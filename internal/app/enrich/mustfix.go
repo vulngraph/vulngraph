@@ -77,6 +77,10 @@ type SupplyChainReachProvider interface {
 	// every repository that could ship a package. Without it a missing or
 	// partial repository lineage is unread, never "no repository ships it".
 	RepoSBOMFullyRead(ctx context.Context) (bool, error)
+	// PackageRuntimeProven reports whether the package is deployed and its
+	// walk found every place it runs (asset.RuntimeProven): untruncated, and
+	// for an image every container runtime inventoried. Contained needs it.
+	PackageRuntimeProven(ctx context.Context, packageID string) (bool, error)
 }
 
 // mustFixInputs are the evidence facts the pure classifier weighs.

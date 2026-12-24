@@ -54,6 +54,23 @@ func TestRepoSBOMCoverage_FullyRead(t *testing.T) {
 	require.False(t, RepoSBOMCoverage{}.FullyRead(), "no repositories at all is no coverage")
 }
 
+// A deployed package's walk found every place it runs only when it is
+// untruncated and, for an image, every container runtime is inventoried.
+func TestRuntimeProven(t *testing.T) {
+	complete := WorkloadInventory{Sources: 1}
+	gap := WorkloadInventory{Sources: 1, Unread: []UnreadRuntime{{ID: "eks"}}}
+	running := DeployEvidence{Lineage: true, ImageLineage: true, Running: true}
+	require.True(t, RuntimeProven(running, complete))
+	require.False(t, RuntimeProven(running, gap), "an uninventoried EKS cluster may run the image too")
+	require.False(t, RuntimeProven(running, WorkloadInventory{}), "no inventory read")
+	truncated := running
+	truncated.Truncated = true
+	require.False(t, RuntimeProven(truncated, complete))
+	require.False(t, RuntimeProven(DeployEvidence{Lineage: true, ImageLineage: true}, complete), "an image no workload runs is not deployed")
+	require.True(t, RuntimeProven(DeployEvidence{Lineage: true, Running: true}, WorkloadInventory{}), "a VM runner needs no container inventory")
+	require.Equal(t, DeployDeployed, ClassifyDeploy(running, gap), "scoring still reads it deployed")
+}
+
 // Only distribution packages ship through the runtime lineage alone.
 func TestRuntimeOnlyPackage(t *testing.T) {
 	for purl, want := range map[string]bool{

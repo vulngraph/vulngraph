@@ -309,9 +309,20 @@ walk returns nothing when no `depends_on` edge names the package, which cannot t
 repository ships it" from "the repository SBOMs were not read", and a repository that declares
 a package may deploy it to a workload the runtime lineage never sees.
 
-Decision: `contained` needs every deploy path the package could take to have been read.
-- The runtime lineage (images and hosts, `runs_package`) resolved with no internet path, as
-  before, and the repository SBOM lineage was read in full (`asset.RepoSBOMCoverage.FullyRead`:
+Decision: `contained` needs every place the package runs, and every deploy path it could take,
+to have been read.
+- The package is deployed and its walk found every place it runs (`asset.RuntimeProven`): the
+  deploy state is `deployed`, no fan-out cap cut the walk, and when it ships in a container
+  image every container runtime has a workload inventory (`WorkloadInventory.Complete`). The
+  package node's graph reach is `ReachNone` whenever the walk did not reach it, whether or not
+  anything runs it, so that alone proves nothing: an image no workload runs is unknown, not
+  "deployed but not internet-reachable", and a package running on an inventoried ECS service
+  while an EKS cluster has no workload inventory may run there too. `ClassifyDeploy` still calls
+  such a package `deployed` for scoring (the score makes no containment claim, so it keeps the
+  one deploy state); only the proof is withheld. A failed inventory read withholds the proof
+  and leaves a running package deployed.
+- The runtime lineage (images and hosts, `runs_package`) found no internet path, as before,
+  and the repository SBOM lineage was read in full (`asset.RepoSBOMCoverage.FullyRead`:
   every readable repository SBOM read). Then the `depends_on` edges name every repository that
   declares it, and the verdict is the ordinary `contained`.
 - A distro package (`asset.RuntimeOnlyPackage`: purl type `apk`, `deb`, `rpm`, `alpm`) has no
@@ -325,8 +336,11 @@ Decision: `contained` needs every deploy path the package could take to have bee
 - Any other package with the SBOMs not all read is blank (unknown), not `contained`, whichever
   lineage resolved. A known-exploited one stays `elevated` (the KEV rule runs first).
 
-The finding context decides `exposure_known` by the same rule: an unread SBOM lineage is no gap
-for a distro package, and the lineage summary says its exposure rests on the runtime lineage.
+The finding context decides `exposure_known` by the same rule (`respond` `rollUpExposure`): a
+measured exposure needs the package absent from every inventoried runtime or deployed with the
+runtime proof, and an unread SBOM lineage is no gap for a distro package. The lineage summary
+says its exposure rests on the runtime lineage, and names the inventory gap of a deployed
+package ("Other workloads may run it too: …").
 The coverage read is estate-wide and cached for a minute. The enrichment logic version moved
 to v17.
 

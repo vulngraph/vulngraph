@@ -2,6 +2,7 @@ package respond
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,40 @@ func TestPackageContext_UnreadSBOMLineageIsAGapOnlyForAPackageItCouldCarry(t *te
 				require.Contains(t, sc.Summary(), "its exposure rests on the runtime lineage")
 			} else {
 				require.NotContains(t, sc.Summary(), "rests on the runtime lineage")
+			}
+		})
+	}
+}
+
+// A package running on an inventoried ECS service is deployed either way, but
+// its exposure is measured only when every container runtime is inventoried:
+// an EKS cluster with no workload inventory may run the image too, so its
+// exposure is unknown and the summary names the gap, as must-fix leaves it
+// uncontained.
+func TestPackageContext_DeployedExposureNeedsEveryRuntimeInventoried(t *testing.T) {
+	ecsRunner := asset.Edge{SrcID: "ecs-api", SrcType: "ecs_service", DstID: "img", EdgeType: "runs_image"}
+	unreadEKS := asset.WorkloadInventory{Sources: 1, Unread: []asset.UnreadRuntime{{ID: "arn:aws:eks:eu-west-1:111111111111:cluster/prod"}}}
+	for _, tc := range []struct {
+		name      string
+		inv       InventoryReader
+		wantKnown bool
+		wantGap   bool
+	}{
+		{"every runtime inventoried", fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1}}, true, false},
+		{"an EKS cluster uninventoried", fakeInventoryReader{inv: unreadEKS}, false, true},
+		{"inventory unreadable", fakeInventoryReader{err: errors.New("ch down")}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := finding.Finding{ID: "f1", Source: "supply_chain", ResourceType: "package", ResourceID: scPkg}
+			blast := fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{{ID: scPkg, Type: "package"}}}}
+			s := NewReadService(blast, nil, edgesBySource{}).
+				WithRepositoryLineage(runtimeReads{image: "img", runners: []asset.Edge{ecsRunner}}).WithWorkloadInventory(tc.inv)
+			pack, err := s.Context(t.Context(), f)
+			require.NoError(t, err)
+			require.Equal(t, asset.DeployDeployed, pack.SupplyChain.DeployState)
+			require.Equal(t, tc.wantKnown, pack.Exposure.EdgeKnown)
+			if tc.wantGap {
+				require.Contains(t, pack.SupplyChain.Summary(), "Other workloads may run it too")
 			}
 		})
 	}

@@ -68,6 +68,25 @@ func ClassifyDeploy(ev DeployEvidence, inv WorkloadInventory) DeployState {
 	return DeployAbsent
 }
 
+// RuntimeProven reports whether a deployed package's walk found every place it
+// runs, so the exposure of the workloads it found is the package's exposure:
+// it is running (DeployDeployed), no fan-out cap cut the walk short, and, when
+// it ships in a container image, every container runtime has a workload
+// inventory (an uninventoried EKS cluster may run the image too). Deployed
+// alone is not enough: ClassifyDeploy calls a package running somewhere
+// deployed whatever the gaps. Must-fix's contained verdict and the finding
+// context's measured exposure both need it.
+func RuntimeProven(ev DeployEvidence, inv WorkloadInventory) bool {
+	return ClassifyDeploy(ev, inv) == DeployDeployed && !ev.Truncated && (!ev.ImageLineage || inv.Complete())
+}
+
+// NeedsInventory reports whether deciding ev's deploy state or its runtime
+// proof (RuntimeProven) can depend on the workload inventory, so a caller
+// reads it only then.
+func NeedsInventory(ev DeployEvidence) bool {
+	return ev.ImageLineage && !ev.Truncated
+}
+
 // Runtime asset types. A managed Kubernetes cluster runs pods the cloud
 // collector cannot see: only a Kubernetes connector inventories them, and
 // nothing matches an AKS or OKE cluster to one, so those stay unread. An

@@ -189,10 +189,18 @@ type fakeSupplyChainReach struct {
 	// repository SBOM read.
 	sbomUnread bool
 	sbomErr    error
+	// runtimeUnproven scripts PackageRuntimeProven: the zero value is a
+	// deployed package whose walk found every place it runs.
+	runtimeUnproven bool
+	runtimeErr      error
 }
 
 func (f fakeSupplyChainReach) RepoSBOMFullyRead(context.Context) (bool, error) {
 	return !f.sbomUnread, f.sbomErr
+}
+
+func (f fakeSupplyChainReach) PackageRuntimeProven(context.Context, string) (bool, error) {
+	return !f.runtimeUnproven, f.runtimeErr
 }
 
 func (f fakeSupplyChainReach) PackageDeployExposure(context.Context, string) (bool, bool, bool, error) {

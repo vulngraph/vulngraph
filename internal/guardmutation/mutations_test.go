@@ -9184,7 +9184,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPackageDeployState", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_supply_chain.go",
-		Old:  "if !ev.Running && ev.ImageLineage && !ev.Truncated && s.Inventory != nil {",
+		Old:  "if asset.NeedsInventory(ev) && s.Inventory != nil {",
 		New:  "if false {",
 		Why:  "the scorer never reads workload inventory coverage, so a package no workload runs is classified without it",
 	},
@@ -9198,8 +9198,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPackageContext_DeployStateAndExposureFromImageLineage", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/repository_lineage.go",
-		Old:  " && path.DeployState != asset.DeployUnknown\n",
-		New:  "\n",
+		Old:  "(path.DeployState == asset.DeployAbsent || path.runtimeProven)",
+		New:  "true",
 		Why:  "exposure of a package with unknown deploy state is reported as measured none instead of unknown",
 	},
 	{
@@ -9243,6 +9243,41 @@ var mutations = []Mutation{
 		Old:  "var runtimeOnlyPurlTypes = []string{\"apk\", \"deb\", \"rpm\", \"alpm\"}",
 		New:  "var runtimeOnlyPurlTypes = []string{\"apk\", \"deb\", \"rpm\", \"alpm\", \"golang\"}",
 		Why:  "a language package, which a repository manifest can declare, is contained on its runtime lineage with its SBOM lineage unread",
+	},
+	{
+		Guard: "TestRuntimeProven", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/deploy_state.go",
+		Old:  "\treturn ClassifyDeploy(ev, inv) == DeployDeployed && !ev.Truncated && (!ev.ImageLineage || inv.Complete())\n",
+		New:  "\treturn ClassifyDeploy(ev, inv) == DeployDeployed && !ev.Truncated\n",
+		Why:  "a package running on one inventoried ECS service is proven to run nowhere else while an EKS cluster nothing inventories may run its image",
+	},
+	{
+		Guard: "TestAssessMustFix_DistroPackageContainedNeedsRuntimeProof", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_supply_chain.go",
+		Old:  "\tif proven, err := scReach.PackageRuntimeProven(ctx, f.ResourceID); err != nil || !proven {\n",
+		New:  "\tif proven, err := scReach.PackageRuntimeProven(ctx, f.ResourceID); false && (err != nil || !proven) {\n",
+		Why:  "an unreached package node reads ReachNone whether or not anything runs it, so an image no workload runs, or one an uninventoried cluster may run, is contained",
+	},
+	{
+		Guard: "TestAssessMustFix_DistroPackageContainedNeedsRuntimeProof", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_supply_chain.go",
+		Old:  "\tif asset.NeedsInventory(ev) && s.Inventory != nil {\n",
+		New:  "\tif !ev.Running && asset.NeedsInventory(ev) && s.Inventory != nil {\n",
+		Why:  "a running package's inventory is never read, so no package on an inventoried ECS service can ever be proven contained",
+	},
+	{
+		Guard: "TestPackageDeployState_RunningPackageIsDeployedButUnprovenWithoutInventory", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_supply_chain.go",
+		Old:  "\t\t\tif !ev.Running {\n\t\t\t\treturn asset.DeployUnknown, asset.WorkloadInventory{}, false,",
+		New:  "\t\t\tif true {\n\t\t\t\treturn asset.DeployUnknown, asset.WorkloadInventory{}, false,",
+		Why:  "an inventory read failure, which only withholds the runtime proof, fails the score of every running package",
+	},
+	{
+		Guard: "TestPackageContext_DeployedExposureNeedsEveryRuntimeInventoried", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "(path.DeployState == asset.DeployAbsent || path.runtimeProven)",
+		New:  "path.DeployState != asset.DeployUnknown",
+		Why:  "the context measures a deployed package as unexposed while an uninventoried cluster may run it, beside a must-fix that leaves it uncontained",
 	},
 	{
 		Guard: "TestRepoSBOMCoverage_ReusesTheReadBriefly", Pkg: "./internal/app/asset",

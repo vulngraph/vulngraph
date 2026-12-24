@@ -18,7 +18,11 @@ limits are in [capabilities](capabilities.md).
   the collector can no longer read never hides a live cluster. Runtimes no
   collector reads cannot be counted as unread: containers on EC2 hosts (Docker), App Runner and
   AWS Batch. An estate running images there can still see `absent` for a package they run. The
-  coverage report shows managed clusters against Kubernetes clusters with an inventory.
+  coverage report shows managed clusters against Kubernetes clusters with an inventory. The same
+  gap withholds must-fix `contained`: a package in an image is contained only when it is deployed,
+  its walk was not cut short and every container runtime has a workload inventory, so a package on
+  an inventoried ECS service while an EKS cluster has none is unknown, and so is an image no
+  workload runs. A non-distro package is also unknown while any readable repository SBOM is unread.
 - **Terraform state ownership of remote modules is medium confidence.** A resource created inside a
   module fetched from git or a registry has no `resource` block in the repo that deploys it, so the repo is
   credited as the deployer, not the author, and the edge says so (`module_source`, `module_ref`,
@@ -82,7 +86,9 @@ limits are in [capabilities](capabilities.md).
   factor scores the floor's own count, with no same-account discount, and must-fix never reads a
   floor below its 5-asset threshold as a small blast: a privilege-escalation path is then
   `elevated`, not `routine`. A floor at or above the threshold is real blast and counts as one.
-  Azure identities, which carry no such edge at all, are unmeasured instead.
+  An isolate or destroy plan on a floor under the verification step's circuit-breaker threshold
+  gets a concern and is escalated to a person, since the breaker cannot clear what the walk did
+  not model. Azure identities, which carry no such edge at all, are unmeasured instead.
 - **Blast radius needs a current correlation sweep.** Correlation never deletes an edge, it only
   re-stamps live ones, and a reader drops an edge 48 hours after its last stamp. When no full
   correlation sweep has completed within that window (or its marker cannot be read), the IAM and
@@ -121,7 +127,8 @@ limits are in [capabilities](capabilities.md).
   freshness window, the same evidence the asset exposure tier needs. Without one every node the
   walk did not reach is unknown, and that holds while the graph is served as well as when it is
   built: once the sweep behind the served graph is older than the window, every node it did not
-  reach is served as unknown until a rebuild. A node whose own metadata claims exposure that no edge draws is
+  reach is served as unknown until a rebuild. A failed full correlation sweep queues that rebuild,
+  so the rebuilt graph's own rows (explore and Cypher) degrade too. A node whose own metadata claims exposure that no edge draws is
   unknown too, and so is a node first seen after the sweep's inventory view. One gap remains:
   the exposure tier also reads unknown for an existing asset whose row was re-written after the
   latest sweep's view (a re-collected asset), while the walk, which reads first-seen times but not

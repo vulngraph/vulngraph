@@ -240,7 +240,10 @@ per-source score breakdown. It backs both the finding-detail UI and the MCP
   remediation policy only changes its queue display); no setting lets a state-changing
   action run without one (ADR 087). The
   destructive subset needs a second admin's grant.
-- **Verification guardrails** force escalation when the verification step raises a concern.
+- **Verification guardrails** force escalation when the verification step raises a concern. An
+  isolate or destroy plan whose blast radius is only a floor (an AWS role or user, see
+  [known limitations](known-limitations.md)) under the circuit breaker's threshold raises one,
+  since the breaker cannot clear what the walk did not model (`respond/cove.go`).
 - **API keys use the same surface as people.** External agents authenticate with
   `Authorization: Bearer gph_<key>` (scopes `read`/`write`/`admin`) against the same REST and
   MCP endpoints (`internal/app/apikey`, `internal/app/mcp`). Live cloud reads over MCP and

@@ -18,7 +18,7 @@ import (
 // the score and to safety_class: this answers "must I fix it NOW?" with evidence,
 // not "how bad is the number". Empty until enriched.
 const (
-	MustFix           = "must_fix"   // reachable AND exploitable AND real blast, present, uncontrolled; or a non-test-mode credential (validity active or unknown) leaked in a public repo
+	MustFix           = "must_fix"   // reachable AND exploitable AND real blast, present, uncontrolled; an observed active compromise; or a non-test-mode credential (validity active or unknown) leaked in a public repo
 	MustFixElevated   = "elevated"   // high-signal but not all must-fix conditions met
 	MustFixContained  = "contained"  // definitively NOT internet-reachable (internal/lateral only)
 	MustFixControlled = "controlled" // an observed compensating control (isControlled) gates a non-exploited privesc path
@@ -390,9 +390,16 @@ func assessSupplyChainMustFix(ctx context.Context, f finding.Finding, scReach Su
 		return "", ""
 	case imageKnown || repoKnown:
 		return MustFixContained, "package is deployed but not internet-reachable — internal/lateral risk only"
+	case f.KnownExploited:
+		return MustFixElevated, kevDeployUnknownDetail
 	}
 	return "", ""
 }
+
+// kevDeployUnknownDetail is the must-fix reason for a known-exploited package
+// whose deployment neither lineage resolved. Blank would drop it from every
+// must-fix view; must_fix would claim a reach nobody measured.
+const kevDeployUnknownDetail = "known-exploited (KEV) vulnerable package — where it runs is unknown (no lineage resolved its deployment), so its reach is unmeasured; held at elevated until a deployment is observed"
 
 // advisoryDownrated reports a package finding whose advisory itself says the
 // CVE is not a vulnerability worth fixing urgently (osv.Hit.Metadata): the CVE
@@ -623,6 +630,14 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	if in.reachKnown && !in.reachable && !in.identity && !exploited {
 		return MustFixContained, "no internet-reachable attack path — internal/lateral risk only"
 	}
+	// An observed active compromise is urgent on the threat itself: the attacker
+	// is already in, so neither an internet path nor a blast radius has to be
+	// shown. A stolen credential in use off its host is the case that needs
+	// this: its identity has no network reach and its blast is often 0 or
+	// unmeasured, so the general bar below could never promote it.
+	if in.activeThreat {
+		return MustFix, activeThreatReason(in)
+	}
 	// The bar: reachable AND exploitable AND real blast AND a live target.
 	// blastKnown gates the blast half exactly as reachKnown gates the reach
 	// half. Honest framing: since
@@ -680,6 +695,12 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 		return MustFixRoutine, "privilege escalation path without the reach or blast radius to promote it"
 	}
 	return MustFixRoutine, NoExploitabilityEvidence
+}
+
+// activeThreatReason says the class rests on the detection itself, then lists
+// the reach and blast evidence that was also read.
+func activeThreatReason(in mustFixInputs) string {
+	return "must fix on the observed threat itself, whatever its reach or blast radius · " + mustFixReason(in)
 }
 
 // NoExploitabilityEvidence is the routine reason for a finding with no

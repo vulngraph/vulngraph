@@ -80,7 +80,7 @@ func TestBulkSyncCopyScale(t *testing.T) {
 	_, wc := openTestDB(t)
 
 	start := time.Now()
-	_, copyErr := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, nil, nil)
+	_, copyErr := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(nil, edges), nil, true, nil, nil)
 	require.NoError(t, copyErr)
 	elapsed := time.Since(start)
 	t.Logf("COPY bulk load of %d nodes / %d edges took %s", len(assets), len(edges), elapsed)
@@ -159,7 +159,7 @@ func TestBulkSyncCopyScaleVerifiedExpiredCost(t *testing.T) {
 	}
 
 	start := time.Now()
-	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(edges), nil, true, verifier, nil)
+	stats, err := bulkSyncCopy(context.Background(), wc, assets, edges, newReachOverlay(nil, edges), nil, true, verifier, nil)
 	require.NoError(t, err)
 	elapsed := time.Since(start)
 	t.Logf("COPY bulk load with verified-expiry check: %d nodes / %d edges / %d candidate ids / %d verify call(s) took %s",

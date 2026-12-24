@@ -10849,7 +10849,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/handler.go",
-		Old:  "\t\t\tPublicRepository: fc.Exposure.PublicRepository,\n",
+		Old:  "\t\t\tPublicRepository:   fc.Exposure.PublicRepository,\n",
 		New:  "",
 		Why:  "the finding context never says the repository is public",
 	},

@@ -28,7 +28,7 @@ func TestToResponse_ExposureNeverContradictsMustFixReason(t *testing.T) {
 	}
 	pack := respond.ContextPack{
 		Finding:  f,
-		Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: true},
+		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: true},
 		Blast:    respond.BlastSummary{Count: 2},
 	}
 	fc := FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)}
@@ -59,7 +59,7 @@ func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 	f := finding.Finding{ID: "f2", Title: "Misconfigured bucket policy"}
 	pack := respond.ContextPack{
 		Finding:  f,
-		Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: false},
+		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 	}
 	fc := FindingContext{ContextPack: pack, Narrative: buildNarrative(pack)}
 	out := ToResponse(fc)
@@ -74,7 +74,7 @@ func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	pack := respond.ContextPack{Finding: f}
 	data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privileged":false,"public_repository":false,"internet_reachable":true,"edge_known":false}`, string(data))
+	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privesc_peer_finding":false,"public_repository":false,"internet_reachable":true,"edge_known":false}`, string(data))
 }
 
 // A public repository discloses source; it is not public access to a running

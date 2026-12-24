@@ -201,7 +201,7 @@ test("a package finding shows where the package is installed, linking to the pac
       id: "f9", source: "osv", type: "vulnerability", severity: "critical", title: "CVE-2026-0001 in example-lib",
       resource_id: PKG, resource_type: "package", score: 95, score_band: "page", known_exploited: true,
       detected_at: "2026-06-14T00:00:00Z",
-      exposure: { internet_facing: false, internet_reachable: false, peers_known: false, privileged: false },
+      exposure: { internet_facing: false, internet_reachable: false, peers_known: false, privesc_peer_finding: false },
       blast: { count: 0, known: false }, provenance: {}, factors: [], peers: [],
     })),
     http.get("/api/beliefs/f9", () => new HttpResponse(null, { status: 404 })),
@@ -225,7 +225,7 @@ test("a package finding whose locations read failed says unknown", async () => {
     http.get("/api/findings/f9", () => HttpResponse.json({
       id: "f9", source: "osv", type: "vulnerability", severity: "critical", title: "CVE-2026-0001 in example-lib",
       resource_id: PKG, score: 95, score_band: "page", known_exploited: true, detected_at: "2026-06-14T00:00:00Z",
-      exposure: { internet_facing: false, internet_reachable: false, peers_known: false, privileged: false },
+      exposure: { internet_facing: false, internet_reachable: false, peers_known: false, privesc_peer_finding: false },
       blast: { count: 0, known: false }, provenance: {}, factors: [], peers: [],
     })),
     http.get("/api/beliefs/f9", () => new HttpResponse(null, { status: 404 })),
@@ -245,7 +245,7 @@ test("a finding on a non-package resource has no install summary", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json({
       id: "f1", source: "cspm", type: "exposure", severity: "high", title: "Public bucket", resource_id: "bucket-1",
       resource_type: "s3_bucket", score: 80, score_band: "page", detected_at: "2026-06-14T00:00:00Z",
-      exposure: { internet_facing: false, internet_reachable: false, peers_known: false, privileged: false },
+      exposure: { internet_facing: false, internet_reachable: false, peers_known: false, privesc_peer_finding: false },
       blast: { count: 0, known: false }, provenance: {}, factors: [], peers: [],
     })),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),

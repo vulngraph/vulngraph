@@ -85,6 +85,13 @@ limits are in [capabilities](capabilities.md).
   use supported rules from regional effective-firewall reads. Unread host projects,
   advanced selectors and ambiguous ordering across multiple hierarchy levels leave
   the endpoint at possible exposure.
+- **"Contained" needs a recent exposure sweep.** The graph reach walk calls a node
+  unreachable (must-fix `contained`) only when a full exposure sweep completed within the edge
+  freshness window, the same evidence the asset exposure tier needs. Without one every node the
+  walk did not reach is unknown. A node whose own metadata claims exposure that no edge draws is
+  unknown too. One gap remains: the exposure tier also reads unknown for an asset row written
+  after the latest sweep's inventory view (a new or re-collected asset), while the walk, which
+  does not read row write times, can call that asset unreachable until the next sweep evaluates it.
 - **Managed exposure is "possible" until a path evaluator exists.** Load balancers (by
   scheme), ECS services (by public IP assignment), Azure web apps, application gateways, load
   balancers and public IPs, and GCP forwarding rules mark exposure from configuration alone, so

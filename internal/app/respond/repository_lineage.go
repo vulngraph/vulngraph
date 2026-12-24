@@ -68,9 +68,11 @@ type SupplyChainPath struct {
 	// that is why DeployState is unknown.
 	InventoryGap string
 	// ExposureTier is the strongest exposed_to_internet tier among Workloads
-	// (asset.PublicAccessConfirmed, PublicAccessPossible, or PublicAccessNone).
-	// Meaningful only when ExposureKnown: an unread lineage or unknown deploy
-	// state is exposure unmeasured, never none.
+	// (asset.PublicAccessConfirmed, PublicAccessPossible, or PublicAccessNone),
+	// or ExposureModeledPath when no workload's edge shows exposure but the
+	// finding's must-fix verdict rests on a modeled path to one
+	// (noteModeledReach). Meaningful only when ExposureKnown: an unread lineage
+	// or unknown deploy state is exposure unmeasured, never none.
 	ExposureTier  string
 	ExposureKnown bool
 	// fingerprintExposureKnown is ExposureKnown judged with the repository read
@@ -88,6 +90,19 @@ func (p *SupplyChainPath) applyExposure(e *ExposureFlags) {
 	if e.EdgeTier == asset.PublicAccessConfirmed {
 		e.InternetFacing = true
 	}
+}
+
+// noteModeledReach records that the finding's must-fix verdict found a modeled
+// internet path to a workload running the package. The lineage read sees only
+// direct exposure edges, so without this a response would say the workloads'
+// exposure is unknown beside a verdict that rests on their reach. A positive
+// path is known whatever the reads missed, as a possible-tier edge is; a direct
+// edge the read found is stronger evidence and stands.
+func (p *SupplyChainPath) noteModeledReach() {
+	if p.ExposureKnown && (p.ExposureTier == asset.PublicAccessConfirmed || p.ExposureTier == asset.PublicAccessPossible) {
+		return
+	}
+	p.ExposureTier, p.ExposureKnown, p.fingerprintExposureKnown = ExposureModeledPath, true, true
 }
 
 // fingerprintParts are the lineage inputs that change the evidence presented to

@@ -64,7 +64,7 @@ func buildNarrative(pack respond.ContextPack) string {
 		if sentence := packageExposureSentence(pack); sentence != "" {
 			s = append(s, sentence)
 		}
-	case pack.Exposure.InternetFacing && pack.Exposure.Privileged:
+	case pack.Exposure.InternetFacing && pack.Exposure.PrivescPeer:
 		s = append(s, "Findings provide evidence of public access and a privilege-escalation path on this resource.")
 	case pack.Exposure.InternetFacing:
 		s = append(s, "A finding provides evidence of public access to this resource.")
@@ -76,7 +76,7 @@ func buildNarrative(pack respond.ContextPack) string {
 	if pack.Exposure.PublicRepository {
 		s = append(s, "The repository is public, so its source is disclosed; that is not public access to a running resource.")
 	}
-	if pack.Exposure.Privileged && !pack.Exposure.InternetFacing {
+	if pack.Exposure.PrivescPeer && !pack.Exposure.InternetFacing {
 		s = append(s, "A peer finding identifies a privilege-escalation path.")
 	}
 	if !pack.Exposure.InternetFacing && transitivelyReachable(f) {
@@ -134,6 +134,8 @@ func packageExposureSentence(pack respond.ContextPack) string {
 		return "A workload running this package has confirmed internet exposure."
 	case pack.Exposure.PossiblyExposed():
 		return "A workload running this package may be reachable from the internet (possible-tier exposure)."
+	case pack.Exposure.ModeledReach():
+		return "A workload running this package has a modeled internet path (the reach its must-fix verdict rests on)."
 	case pack.Exposure.EdgeKnown && sc.State() == asset.DeployDeployed:
 		return "No workload running this package has an observed internet exposure."
 	case pack.Exposure.EdgeKnown:

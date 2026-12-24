@@ -20,7 +20,7 @@ import (
 // with the asset slice it is built from.
 func buildNodeRows(assets []asset.Asset, edges []asset.Edge, sigByResource map[string]NodeSignals, reachComplete bool) map[string][]map[string]any {
 	byLabel := map[string][]map[string]any{}
-	_ = streamNodeRows(assets, newReachOverlay(edges), sigByResource, reachComplete, nil, map[string]string{},
+	_ = streamNodeRows(assets, newReachOverlay(assets, edges), sigByResource, reachComplete, nil, map[string]string{},
 		func(label, _ string, vals []any) error {
 			cols := nodeCSVCols[label]
 			row := make(map[string]any, len(cols))

@@ -259,6 +259,33 @@ test("Must fix (default) lists evidence-backed must-fix findings with their reas
   expect(requestedMustFix).toBe(true);
 });
 
+// An observed active compromise is must-fix on the threat itself, with no internet
+// path or blast radius: the banner must say the set includes it, and the row's
+// reason must say why it is there.
+test("Must fix shows an active compromise with its threat-based reason", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings", ({ request }) => {
+      if (new URL(request.url).searchParams.get("must_fix") === "true") {
+        return HttpResponse.json({
+          items: [{
+            ...sampleFinding, title: "Credentials used outside AWS", enrichment_state: "enriched", must_fix_class: "must_fix",
+            must_fix_reason: "must fix on the observed threat itself, whatever its reach or blast radius · active compromise detected · blast radius unmeasured",
+          }],
+          next_cursor: "",
+        });
+      }
+      return HttpResponse.json({ items: [{ ...sampleFinding, enrichment_state: "enriched" }], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/findings");
+
+  expect(await screen.findByText("Credentials used outside AWS")).toBeInTheDocument();
+  expect(screen.getByText(/must fix on the observed threat itself/)).toBeInTheDocument();
+  expect(screen.getByText("observed active compromise")).toBeInTheDocument();
+});
+
 // The search box wrote ?q= to the URL on every view, but only ClusterView/InstanceView
 // (the All tab) ever read it back — Must fix and Start here share FindingWorklist, which
 // had no search filter at all, so typing a query there silently did nothing.

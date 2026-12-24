@@ -520,7 +520,7 @@ func TestExposureFlags_Observations(t *testing.T) {
 		{"peers read, edge unread, none seen", ExposureFlags{PeersKnown: true}, "unknown", "false"},
 		{"edge read, peers unread, none seen", ExposureFlags{EdgeKnown: true}, "unknown", "unknown"},
 		{"both read, none seen", ExposureFlags{PeersKnown: true, EdgeKnown: true}, "false", "false"},
-		{"positive stands when evidence is partial", ExposureFlags{InternetFacing: true, Privileged: true}, "true", "true"},
+		{"positive stands when evidence is partial", ExposureFlags{InternetFacing: true, PrivescPeer: true}, "true", "true"},
 		{"possible edge", ExposureFlags{EdgeKnown: true, EdgeTier: asset.PublicAccessPossible}, "possible", "unknown"},
 	}
 	for _, tt := range tests {

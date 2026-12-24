@@ -14,7 +14,7 @@ func TestBuildNarrative_PublicAccessAndKEV(t *testing.T) {
 			Title: "RCE in exposed API", ResourceName: "prod-web-1", ResourceType: "ec2_instance",
 			Score: 94, CheckID: "CVE-2024-9999",
 		},
-		Exposure: respond.ExposureFlags{InternetFacing: true, Privileged: true},
+		Exposure: respond.ExposureFlags{InternetFacing: true, PrivescPeer: true},
 		Blast:    respond.BlastSummary{Known: true, Count: 18, ByType: map[string]int{"ec2_instance": 12, "rds_instance": 6}},
 		CVE:      &respond.CVEContext{CVEID: "CVE-2024-9999", EPSS: 0.92, KEV: true, FixedVersion: "2.1.0"},
 	}
@@ -34,7 +34,7 @@ func TestBuildNarrative_SBOMEvidenceAndUnmeasuredRuntime(t *testing.T) {
 			Title: "KEV CVE in unused dependency", ResourceID: "pkg:golang/x/[email protected]", ResourceType: "package",
 			Score: 22, CheckID: "CVE-2023-1111",
 		},
-		Exposure:    respond.ExposureFlags{InternetFacing: false, Privileged: false},
+		Exposure:    respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 		Blast:       respond.BlastSummary{Count: 0},
 		CVE:         &respond.CVEContext{CVEID: "CVE-2023-1111", KEV: true},
 		SupplyChain: &respond.SupplyChainPath{RepoIDs: []string{"org/app"}, RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageComplete},
@@ -61,7 +61,7 @@ func TestBuildNarrative_NotInternetFacingButTransitivelyReachable(t *testing.T) 
 			Score: 78, MustFixClass: "must_fix",
 			MustFixReason: "reachable from an internet-exposed asset (2 hops)",
 		},
-		Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: true},
+		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: true},
 		Blast:    respond.BlastSummary{Count: 2},
 	}
 	n := buildNarrative(pack)
@@ -84,7 +84,7 @@ func TestBuildNarrative_ComposesBlastUnmeasuredFragmentIntoTheSentence(t *testin
 			Score: 78, MustFixClass: "must_fix",
 			MustFixReason: "assumable from an internet-exposed asset · blast radius unmeasured",
 		},
-		Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: false},
+		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 		Blast:    respond.BlastSummary{Count: 0, Known: false},
 	}
 	n := buildNarrative(pack)
@@ -98,7 +98,7 @@ func TestBuildNarrative_ComposesBlastUnmeasuredFragmentIntoTheSentence(t *testin
 func TestBuildNarrative_NotInternetFacingAndNotReachable(t *testing.T) {
 	pack := respond.ContextPack{
 		Finding:  finding.Finding{Title: "Misconfigured bucket policy", ResourceType: "s3_bucket", Score: 30},
-		Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: false},
+		Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 		Blast:    respond.BlastSummary{Count: 0},
 	}
 	n := buildNarrative(pack)

@@ -193,7 +193,7 @@ func loadEngine(t testing.TB, eng GraphEngine, assets []asset.Asset, edges []ass
 	ld, err := eng.Load()
 	require.NoError(t, err)
 	defer ld.Close()
-	_, err = loadGraph(context.Background(), ld, assets, edges, newReachOverlay(edges), sigs, true, nil, nil)
+	_, err = loadGraph(context.Background(), ld, assets, edges, newReachOverlay(nil, edges), sigs, true, nil, nil)
 	require.NoError(t, err)
 }
 

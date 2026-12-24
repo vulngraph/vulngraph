@@ -174,7 +174,7 @@ func (n *HTTPDecisionNotifier) Notify(ctx context.Context, f finding.Finding, d 
 		},
 		Context: ContextPayload{
 			InternetFacing: pack.Exposure.InternetFacing,
-			Privileged:     pack.Exposure.Privileged,
+			Privileged:     pack.Exposure.PrivescPeer,
 			Owner:          fenceOpt(pack.Provenance.Owner),
 			Environment:    fenceOpt(pack.Provenance.Environment),
 			DeployedFrom:   fenceOpt(pack.Provenance.SourceRepo),

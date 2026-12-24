@@ -84,7 +84,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	}
 
 	snap.Assets = filterEngineAssets(snap.Assets, snap.Edges)
-	ov := newReachOverlay(snap.Edges)
+	ov := newReachOverlay(snap.Assets, snap.Edges)
 
 	boosted, bfsErr := computeBoostedScores(ctx, snap.Assets, snap.Edges)
 	if bfsErr != nil {

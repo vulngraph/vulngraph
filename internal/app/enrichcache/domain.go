@@ -86,7 +86,13 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // and reports a seed no walk can leave, or one reaching only sentinels, as
 // unmeasured rather than 0, so findings whose blast factor or must-fix blast
 // axis changed re-enrich once.
-const LogicVersion = "v14"
+// v15: must-fix demotes to contained only on a measured reach (the graph reads
+// a node unknown when no fresh exposure sweep stands behind its seeds, or its
+// own metadata claims an exposure no edge draws); an observed active
+// compromise (a page-floored threat detection) is must_fix on the threat
+// itself; and a KEV package whose deployment no lineage resolved is elevated
+// rather than blank. Findings whose class moves re-enrich once.
+const LogicVersion = "v15"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

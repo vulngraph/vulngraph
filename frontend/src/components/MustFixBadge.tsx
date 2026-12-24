@@ -18,21 +18,21 @@ const MUST_FIX_META: Record<MustFixClass, { label: string; cls: string; icon: ty
     cls: "border-red/40 bg-red/15 text-red",
     icon: Siren,
     title:
-      "Either internet-reachable, exploitable (known-exploited, active threat or privilege escalation), with a blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (one never demotes a known-exploited or active-threat finding) — all confirmed from the graph — or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked",
+      "Either internet-reachable, exploitable (known-exploited, active threat or privilege escalation), with a blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (one never demotes a known-exploited or active-threat finding) — all confirmed from the graph; an observed active compromise (such as stolen credentials in use), whatever its reach or blast radius; or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked",
   },
   elevated: {
     label: "Elevated",
     cls: "border-amber/30 bg-amber/10 text-amber",
     icon: ArrowUpRight,
     title:
-      "High signal, not the full must-fix picture: exploitable and either internet-reachable or with a blast radius of 5+ assets; known-exploited or an active threat but short of must-fix; a confirmed malicious package, a known-exploited package, or vulnerable code or packages deployed to an internet-exposed workload; a non-test-mode credential (validity active or unknown) leaked in a private or internal repository; or a Kubernetes role granted to an identity outside the cluster or to 5+ subjects",
+      "High signal, not the full must-fix picture: exploitable and either internet-reachable or with a blast radius of 5+ assets; known-exploited or an active threat but short of must-fix; a confirmed malicious package, a known-exploited package (including one whose deployment is unknown — the reason says so), or vulnerable code or packages deployed to an internet-exposed workload; a non-test-mode credential (validity active or unknown) leaked in a private or internal repository; or a Kubernetes role granted to an identity outside the cluster or to 5+ subjects",
   },
   contained: {
     label: "Contained",
     cls: "border-border-subtle bg-surface-2 text-text-2",
     icon: ShieldCheck,
     title:
-      "No internet-reachable attack path, so internal/lateral risk only (including a package or code deployed to no internet-exposed workload, and a Kubernetes role granted only to fewer than 5 in-cluster subjects); a Kubernetes role bound to no subject; or a leaked credential known not to work (a test-mode key, or one GitHub's validity check reports inactive). Never applied to a known-exploited or active-threat finding",
+      "A measured absence of any internet-reachable attack path, so internal/lateral risk only — never an unknown reach, such as a public address whose exposure was not evaluated (including a package or code deployed to no internet-exposed workload, and a Kubernetes role granted only to fewer than 5 in-cluster subjects); a Kubernetes role bound to no subject; or a leaked credential known not to work (a test-mode key, or one GitHub's validity check reports inactive). Never applied to a known-exploited or active-threat finding",
   },
   controlled: {
     label: "Controlled",

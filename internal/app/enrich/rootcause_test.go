@@ -92,8 +92,18 @@ func TestSupplyChain_KEVAndMaliciousNeverContained(t *testing.T) {
 	class, _ = assessSupplyChainMustFix(context.Background(), mal, notExposed, nil)
 	assert.Equal(t, MustFixElevated, class)
 
-	// No deployment evidence at all: no claim either way, KEV or not.
-	class, _ = assessSupplyChainMustFix(context.Background(), kev, fakeSupplyChainReach{}, nil)
+	// No deployment evidence at all: a KEV is elevated, saying what is unknown,
+	// never blank (it would leave every must-fix view) and never must_fix.
+	class, reason = assessSupplyChainMustFix(context.Background(), kev, fakeSupplyChainReach{}, nil)
+	assert.Equal(t, MustFixElevated, class)
+	assert.Contains(t, reason, "where it runs is unknown")
+	assert.False(t, ReachabilityEvidenced(class, reason), "an unknown deployment is not reachability evidence")
+	class, _ = assessSupplyChainMustFix(context.Background(), kev, fakeSupplyChainReach{}, fakeReach{ok: false})
+	assert.Equal(t, MustFixElevated, class, "an unmeasured image reach is unknown too")
+
+	// Without KEV the same absence still makes no claim.
+	plain := finding.Finding{Source: "supply_chain", ResourceType: "package", ResourceID: "pkg:npm/z@1"}
+	class, _ = assessSupplyChainMustFix(context.Background(), plain, fakeSupplyChainReach{}, nil)
 	assert.Empty(t, class)
 }
 

@@ -160,6 +160,8 @@ func exposureConcern(br asset.BlastRadius, blastKnown bool, exposure ExposureFla
 		return "an internet-facing asset (exposure confirmed by an exposure edge or a peer finding)"
 	case exposure.PossiblyExposed():
 		return "an asset the internet may reach (possible-tier exposure edge)"
+	case exposure.ModeledReach():
+		return "an asset on a modeled internet path (the must-fix reach assessment)"
 	case !blastKnown:
 		return "an asset with exposure unmeasured (blast radius not walked)"
 	case len(br.Assets) > 0 && asset.PublicIPUnread(br.Assets[0]):

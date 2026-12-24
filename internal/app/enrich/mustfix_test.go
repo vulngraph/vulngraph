@@ -34,8 +34,9 @@ func TestClassifyMustFix(t *testing.T) {
 		// for a compensating control: KEV on an internal host is reachable from
 		// any foothold, and an active-compromise detection already happened.
 		{"KEV + definitively unreachable → elevated, never contained", mustFixInputs{reachKnown: true, reachable: false, exploitable: true, kev: true, present: true}, MustFixElevated},
-		{"active threat + unreachable → elevated, never contained", mustFixInputs{reachKnown: true, reachable: false, exploitable: true, activeThreat: true, present: true}, MustFixElevated},
-		{"active threat ignores a compensating control", mustFixInputs{controlled: true, exploitable: true, activeThreat: true}, MustFixElevated},
+		{"active threat + unreachable → must_fix on the threat, never contained", mustFixInputs{reachKnown: true, reachable: false, exploitable: true, activeThreat: true, present: true}, MustFix},
+		{"active threat ignores a compensating control", mustFixInputs{controlled: true, exploitable: true, activeThreat: true}, MustFix},
+		{"active threat on an identity with blast 0 → must_fix", mustFixInputs{identity: true, exploitable: true, activeThreat: true, blastKnown: true, blast: 0, present: true}, MustFix},
 		{"KEV with unknown reach and small blast → elevated, never routine", mustFixInputs{exploitable: true, kev: true, blast: 1, blastKnown: true}, MustFixElevated},
 		{"low blast → elevated (reachable+exploitable)", mut(full, func(i *mustFixInputs) { i.blast = 1 }), MustFixElevated},
 		{"not present → not must_fix, elevated", mut(full, func(i *mustFixInputs) { i.present = false }), MustFixElevated},
@@ -111,23 +112,28 @@ func TestAssessMustFix_K8sPodMisconfigNotExploitable(t *testing.T) {
 func TestAssessMustFix_ExploitedOnUnreachableHostIsNeverContained(t *testing.T) {
 	seed := asset.Asset{ID: "i-internal", Type: "ec2_instance", LastSeen: time.Now()}
 	unreachable := fakeReach{hops: reachNone, ok: true}
-	for name, f := range map[string]finding.Finding{
-		"KEV": {
+	for name, tc := range map[string]struct {
+		f    finding.Finding
+		want string
+	}{
+		"KEV": {finding.Finding{
 			Source: "vm_vuln", CheckID: "CVE-2021-44228", KnownExploited: true,
 			ResourceType: "ec2_instance", ResourceID: "i-internal",
-		},
-		"crypto mining": {
+		}, MustFixElevated},
+		// An observed compromise is must_fix on the threat itself (ADR 044,
+		// 2026-12-24): the attacker is already in.
+		"crypto mining": {finding.Finding{
 			Source: "aws_guardduty", Type: "threat", CheckID: "CryptoCurrency:EC2/BitcoinTool.B",
 			ResourceType: "ec2_instance", ResourceID: "i-internal",
-		},
-		"credential exfiltration": {
+		}, MustFix},
+		"credential exfiltration": {finding.Finding{
 			Source: "aws_guardduty", Type: "threat", CheckID: "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS",
 			ResourceType: "ec2_instance", ResourceID: "i-internal",
-		},
+		}, MustFix},
 	} {
 		t.Run(name, func(t *testing.T) {
-			class, reason := assessMustFix(context.Background(), f, seed, unreachable, fakeCounter{count: 1}, nil, nil, nil, time.Now())
-			require.Equal(t, MustFixElevated, class)
+			class, reason := assessMustFix(context.Background(), tc.f, seed, unreachable, fakeCounter{count: 1}, nil, nil, nil, time.Now())
+			require.Equal(t, tc.want, class)
 			require.Contains(t, reason, "not reachable from the internet")
 			require.False(t, ReachabilityEvidenced(class, reason),
 				"the unreachable disclosure must not read as positive reachability evidence")
@@ -888,7 +894,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
 // Set for enrichcache v13 (the routine reason reads "no exploitability evidence").
-const classifyMustFixPin = "e77c840a59f1142ee4f28114c843a403b6041521ed9770c44f90d853ab8ca10f"
+const classifyMustFixPin = "23133de5446b71f0330eb36bbf0c59e007e25e7cad4b07c2619d95d3ebad93c6"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}
@@ -1023,7 +1029,7 @@ func TestAssessMustFix_ThreatFindingIsNeverRoutine(t *testing.T) {
 		f    finding.Finding
 		want string
 	}{
-		{"resource credential exfiltration is an active threat", gd("UnauthorizedAccess:IAMUser/ResourceCredentialExfiltration.OutsideAWS", finding.SeverityHigh), MustFixElevated},
+		{"resource credential exfiltration is an active threat", gd("UnauthorizedAccess:IAMUser/ResourceCredentialExfiltration.OutsideAWS", finding.SeverityHigh), MustFix},
 		{"actionable family is elevated", gd("Backdoor:EC2/C&CActivity.B", finding.SeverityMedium), MustFixElevated},
 		{"high-severity marker-less detection is elevated", gd("Execution:Runtime/ReverseShell", finding.SeverityHigh), MustFixElevated},
 		{"unfloored detection has no verdict", gd("Recon:EC2/PortProbeUnprotectedPort", finding.SeverityLow), ""},

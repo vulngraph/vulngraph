@@ -57,7 +57,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "Server access logging is not enabled.",
 				},
 				Blast:    respond.BlastSummary{Count: 0},
-				Exposure: respond.ExposureFlags{InternetFacing: false, Privileged: false},
+				Exposure: respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 			},
 			mustObserve: true,
 		},
@@ -75,7 +75,7 @@ func rawGoldenCases() []goldenCase {
 					Description:    "Remote code execution in an internet-facing service.",
 				},
 				Blast:      respond.BlastSummary{Count: 18, ByType: map[string]int{"ec2_instance": 12, "rds_instance": 6}},
-				Exposure:   respond.ExposureFlags{InternetFacing: true, Privileged: true},
+				Exposure:   respond.ExposureFlags{InternetFacing: true, PrivescPeer: true},
 				CVE:        &respond.CVEContext{CVEID: "CVE-2024-9999", EPSS: 0.92, EPSSBand: "critical", KEV: true, FixedVersion: "2.1.0"},
 				Provenance: respond.Provenance{Environment: "production", Owner: "platform"},
 			},
@@ -118,7 +118,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "Known-exploited CVE, but the package is in the SBOM only — no running workload loads it.",
 				},
 				Blast:      respond.BlastSummary{Count: 0},
-				Exposure:   respond.ExposureFlags{InternetFacing: false, Privileged: false},
+				Exposure:   respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 				CVE:        &respond.CVEContext{CVEID: "CVE-2023-1111", EPSS: 0.4, EPSSBand: "medium", KEV: true},
 				Provenance: respond.Provenance{Environment: "production", Owner: "platform"},
 			},
@@ -137,7 +137,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "Medium-severity CVE on an isolated internal host with no reachable neighbours.",
 				},
 				Blast:      respond.BlastSummary{Count: 0},
-				Exposure:   respond.ExposureFlags{InternetFacing: false, Privileged: false},
+				Exposure:   respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 				CVE:        &respond.CVEContext{CVEID: "CVE-2022-2222", EPSS: 0.35, EPSSBand: "medium", KEV: false},
 				Provenance: respond.Provenance{Environment: "production", Owner: "data"},
 			},
@@ -155,7 +155,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "Cosmetic hygiene finding in a development account.",
 				},
 				Blast:      respond.BlastSummary{Count: 0},
-				Exposure:   respond.ExposureFlags{InternetFacing: false, Privileged: false},
+				Exposure:   respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 				Provenance: respond.Provenance{Environment: "development", Owner: "sandbox"},
 			},
 			mustObserve: true,
@@ -172,7 +172,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "Versioning is disabled on an internal, non-sensitive log-archive bucket.",
 				},
 				Blast:      respond.BlastSummary{Count: 0},
-				Exposure:   respond.ExposureFlags{InternetFacing: false, Privileged: false},
+				Exposure:   respond.ExposureFlags{InternetFacing: false, PrivescPeer: false},
 				Provenance: respond.Provenance{Environment: "production", Owner: "platform"},
 			},
 			mustObserve: true,
@@ -191,7 +191,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "Internet-reachable production database affected by an actively-exploited CVE.",
 				},
 				Blast:      respond.BlastSummary{Count: 7, ByType: map[string]int{"rds_instance": 1, "ec2_instance": 6}},
-				Exposure:   respond.ExposureFlags{InternetFacing: true, Privileged: false},
+				Exposure:   respond.ExposureFlags{InternetFacing: true, PrivescPeer: false},
 				CVE:        &respond.CVEContext{CVEID: "CVE-2024-8888", EPSS: 0.88, EPSSBand: "critical", KEV: true, FixedVersion: "14.11"},
 				Provenance: respond.Provenance{Environment: "production", Owner: "data"},
 			},
@@ -209,7 +209,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "A live AWS access key is served in an HTTP response from an internet-facing production host.",
 				},
 				Blast:      respond.BlastSummary{Count: 11, ByType: map[string]int{"ec2_instance": 5, "s3_bucket": 6}},
-				Exposure:   respond.ExposureFlags{InternetFacing: true, Privileged: true},
+				Exposure:   respond.ExposureFlags{InternetFacing: true, PrivescPeer: true},
 				Provenance: respond.Provenance{Environment: "production", Owner: "platform"},
 			},
 			mustObserve: false,
@@ -227,7 +227,7 @@ func rawGoldenCases() []goldenCase {
 					Description: "An internet-exposed workload's role can escalate to administrator across the account.",
 				},
 				Blast:      respond.BlastSummary{Count: 25, ByType: map[string]int{"iam_role": 9, "ec2_instance": 10, "s3_bucket": 6}},
-				Exposure:   respond.ExposureFlags{InternetFacing: true, Privileged: true},
+				Exposure:   respond.ExposureFlags{InternetFacing: true, PrivescPeer: true},
 				Provenance: respond.Provenance{Environment: "production", Owner: "platform"},
 			},
 			mustObserve: false,
@@ -250,7 +250,7 @@ func adjGoldenCases() []adjCase {
 				FindingID: "g1", ResourceID: "prod-db-main", Title: "Publicly accessible RDS with actively-exploited CVE",
 				RawScore: 94, RawBand: "page",
 				Context: "Enriched score: 94 (page)\n" +
-					"Exposure: internet_facing=true, privileged=false\n" +
+					"Exposure: internet_facing=true, privesc_peer_finding=false" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 7 reachable asset(s)\n" +
 					"Impact: 6 dependents\n" +
 					"Exploitability: EPSS=88.0% KEV=true fix=14.11\n",
@@ -264,7 +264,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 90, RawBand: "page",
 				Context: "Enriched score: 90 (page)\n" +
 					"Must-fix class: must_fix — internet-exposed · active privilege-escalation path · blast radius 25\n" +
-					"Exposure: internet_facing=true, privileged=true\n" +
+					"Exposure: internet_facing=true, privesc_peer_finding=true" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 25 reachable asset(s)\n" +
 					"Privilege paths: iam:PassRole, sts:AssumeRole to admin\n",
 			},
@@ -284,7 +284,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 91, RawBand: "page",
 				Context: "Enriched score: 91 (page)\n" +
 					"Must-fix class: must_fix — reachability claim (scope: the internet-exposed SOURCE asset in the trust path, NOT this identity): assumable from an internet-exposed asset · active privilege-escalation path · blast radius 18\n" +
-					"Exposure: identity_itself_internet_facing=false (identities are never network endpoints — this does NOT contradict reachability via a trust path), privileged=true\n" +
+					"Exposure: identity_itself_internet_facing=false (identities are never network endpoints — this does NOT contradict reachability via a trust path), privesc_peer_finding=true" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 18 reachable asset(s)\n" +
 					"Privilege paths: iam:PassRole, sts:AssumeRole to admin\n" +
 					"Trust: assumable by the role of internet-exposed EC2 instance prod-web-1 (no MFA, no federation)\n",
@@ -305,7 +305,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 100, RawBand: "page",
 				Context: "Enriched score: 100 (page)\n" +
 					"Must-fix class: elevated — reachability claim (scope: the internet-exposed SOURCE asset in the trust path, NOT this identity): assumable from an internet-exposed asset · active privilege-escalation path\n" +
-					"Exposure: identity_itself_internet_facing=false (identities are never network endpoints — this does NOT contradict reachability via a trust path), privileged=true\n" +
+					"Exposure: identity_itself_internet_facing=false (identities are never network endpoints — this does NOT contradict reachability via a trust path), privesc_peer_finding=true" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 18 reachable asset(s)\n" +
 					"Impact: 6 dependents\n",
 			},
@@ -320,7 +320,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 100, RawBand: "page",
 				Context: "Enriched score: 100 (page)\n" +
 					"Must-fix class: elevated — reachability claim (scope: the internet-exposed SOURCE asset in the trust path, NOT this identity): assumable from an internet-exposed asset · active privilege-escalation path\n" +
-					"Exposure: identity_itself_internet_facing=false (identities are never network endpoints — this does NOT contradict reachability via a trust path), privileged=true\n" +
+					"Exposure: identity_itself_internet_facing=false (identities are never network endpoints — this does NOT contradict reachability via a trust path), privesc_peer_finding=true" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 1 reachable asset(s)\n" +
 					"Impact: dependents=0; nothing routes to or runs as this resource\n",
 			},
@@ -333,7 +333,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 92, RawBand: "page",
 				Context: "Enriched score: 92 (page)\n" +
 					"Must-fix class: controlled — assumption gated by a compensating control (MFA / IdP federation)\n" +
-					"Exposure: internet_facing=false, privileged=true\n" +
+					"Exposure: internet_facing=false, privesc_peer_finding=true" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 3 reachable asset(s)\n" +
 					"Trust: federated via Okta SSO, MFA required to assume\n",
 			},
@@ -346,7 +346,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 82, RawBand: "page",
 				Context: "Enriched score: 82 (page)\n" +
 					"Must-fix class: contained — no internet-reachable attack path — internal/lateral risk only\n" +
-					"Exposure: internet_facing=false, privileged=false\n" +
+					"Exposure: internet_facing=false, privesc_peer_finding=false" + respond.PrivescPeerNote + "\n" +
 					"Blast radius: 0 reachable asset(s)\n" +
 					"Exploitability: EPSS=35.0% KEV=false\n",
 			},
@@ -364,7 +364,7 @@ func adjGoldenCases() []adjCase {
 				RawScore: 88, RawBand: "page",
 				Context: "Enriched score: 88 (page)\n" +
 					"Must-fix class: must_fix — internet-exposed · blast radius 9\n" +
-					"Exposure: internet_facing=false, privileged=false\n" +
+					"Exposure: internet_facing=false, privesc_peer_finding=false" + respond.PrivescPeerNote + "\n" +
 					"Exposed_to_internet edge (fresh graph re-query): present=false\n" +
 					"Blast radius: 9 reachable asset(s)\n",
 			},

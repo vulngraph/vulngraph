@@ -29,7 +29,8 @@ func inventoryKeyOnly(ctx context.Context) bool {
 // WithPackageInventory registers submit_package_inventory.
 func (h *Handler) WithPackageInventory(sub pkginv.Submitter) *Handler {
 	h.register(tool{
-		Name: toolSubmitPackageInventory,
+		Name:        toolSubmitPackageInventory,
+		Annotations: annDestructiveWrite,
 		Description: "Submit the installed-package inventory of ONE existing VM, replacing this key's previous inventory for it. " +
 			"Needs an inventory-scoped API key. The inventory is facts, not findings: the server matches vulnerabilities itself, " +
 			"and decides whether the list is believed: complete=true only counts while observed_at is under 7 days old and the os " +

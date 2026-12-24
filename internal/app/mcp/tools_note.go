@@ -35,7 +35,8 @@ var noteInputErrors = []error{
 // unconfirmed until a person confirms it.
 func (h *Handler) WithNotes(w NoteWriter) *Handler {
 	h.register(tool{
-		Name: "add_note",
+		Name:        "add_note",
+		Annotations: annWrite,
 		Description: fmt.Sprintf("Record a short note about an asset or a finding, for people and assistants who look at it later "+
 			"(for example why something is the way it is). The note is context only: it never changes a score, a decision or whether "+
 			"a finding is suppressed, and it is shown as unconfirmed until a person confirms it. It expires after expires_in_days "+

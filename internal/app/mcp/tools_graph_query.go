@@ -253,6 +253,7 @@ const graphQueryDescription = "Answer a natural-language question about the asse
 func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 	h.register(tool{
 		Name:        "graph_query",
+		Annotations: annRead,
 		Description: graphQueryDescription,
 		InputSchema: objSchema(map[string]any{"question": strProp("the natural-language question")}, "question"),
 		limit:       limitLLM,

@@ -152,6 +152,8 @@ type tool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
+	// Annotations is one of the classes in annotations.go.
+	Annotations toolAnnotations `json:"annotations"`
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
 	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
@@ -191,7 +193,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	h := &Handler{tools: map[string]tool{}, liveRole: auth.RoleAdmin, assets: assets}
 	h.registerGraphQuery(graph, cypher)
 	h.register(tool{
-		Name: "get_asset_context",
+		Name:        "get_asset_context",
+		Annotations: annRead,
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
 			"a lower bound; blast_radius_lower_bound true means the walk holds an AWS role or user whose data-plane and out-of-inventory assume grants are not modelled, so the count is a lower bound too, never 'reaches little' (blast_radius_lower_bound_reason says what is missing); blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
@@ -253,7 +256,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	})
 	h.registerListFindings(findings)
 	h.register(tool{
-		Name: "get_finding_context",
+		Name:        "get_finding_context",
+		Annotations: annRead,
 		Description: "Full context for one finding, in the snake_case shape of GET /api/findings/{id}: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; notes_known false means not read, never 'no notes'), code_links (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; code_links_known false means not read), and peer findings on the same resource, and factors_known and reasoning_known (false means that read failed: absent factors or reasoning is then not 'no breakdown' or 'never reasoned'). " +
 			"It carries the finding's lifecycle (first_detected_at, last_observed_at, resolved_at, resolution_reason) and metadata (scanner-native context such as a secret's validity). " +
 			"notes holds at most " + fmt.Sprint(maxContextNotes) + " and code_links at most " + fmt.Sprint(maxContextCodeLinks) +
@@ -298,6 +302,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	if cypher != nil {
 		h.register(tool{
 			Name:        "run_cypher",
+			Annotations: annRead,
 			Description: runCypherDescription(),
 			InputSchema: objSchema(map[string]any{
 				"query":     strProp("Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected)"),

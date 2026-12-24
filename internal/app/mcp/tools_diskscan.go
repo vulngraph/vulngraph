@@ -17,7 +17,8 @@ import (
 // store is wired.
 func (h *Handler) WithDiskScan(runs diskscan.Runs, stamps diskscan.AssetStamps) *Handler {
 	h.register(tool{
-		Name: "get_disk_scan_status",
+		Name:        "get_disk_scan_status",
+		Annotations: annRead,
 		Description: "Whether and how a VM's disk was read by agentless disk scanning. With asset_id: state scanned, not_enabled (the VM's connector has disk scanning off now) or none, a gap code and a reason sentence, " +
 			"and the latest result per volume (snapshot source, observed time, package count). Without asset_id: the most recent disk scan runs. " +
 			"not_enabled and none mean the disk was NOT read: they are unknown, never 'no vulnerabilities'. Read-only; enabling disk scanning is done by an admin in the UI.",

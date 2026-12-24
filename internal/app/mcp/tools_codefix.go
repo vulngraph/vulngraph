@@ -237,7 +237,8 @@ func (h *Handler) addTag(ctx context.Context, cf CodeFix, view map[string]any, p
 // WithCodeFix registers plan_code_fix, propose_code_fix and link_pull_request.
 func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 	h.register(tool{
-		Name: toolPlanCodeFix,
+		Name:        toolPlanCodeFix,
+		Annotations: annWrite,
 		Description: "Where and how to fix a finding in code, and who approves. It changes no repo or finding; for an admin agent allowed link_pull_request it stores a tag (a branch name and trailer) where GitHub's review is the approval. Returns the target repo and path " +
 			"(from fix_location and the declared deploys_from and module_source claims, each with its use), the reviewers " +
 			"(the CODEOWNERS team), the ground rules, the observed review requirement of the repo's default branch, and gate: " +
@@ -264,7 +265,8 @@ func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 		h.registerProposeCodeFix(cf, proposer)
 	}
 	h.register(tool{
-		Name: toolLinkPullRequest,
+		Name:        toolLinkPullRequest,
+		Annotations: annExternalWrite,
 		Description: "Record the pull request you opened for a finding. Vulngraph reads it through its own read-only GitHub App and " +
 			"refuses unless it exists in the plan's repo, targets the repo's default branch, and changes the planned path or " +
 			"something under it. When plan_code_fix gave gate vulngraph_approval, proposal_id of your approved code_fix proposal is " +
@@ -295,7 +297,8 @@ func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 // agent: an agent cannot ask a person to approve a change somewhere else.
 func (h *Handler) registerProposeCodeFix(cf CodeFix, proposer CodeFixProposer) {
 	h.register(tool{
-		Name: toolProposeCodeFix,
+		Name:        toolProposeCodeFix,
+		Annotations: annWrite,
 		Description: "File a code-fix plan for a person to approve when plan_code_fix gave gate vulngraph_approval. The repo and path " +
 			"are the plan's. Approving it runs nothing: it lets you open the pull request with your own GitHub access and link it " +
 			"with link_pull_request. The decision arrives in get_agent_queue. Admin credentials only.",

@@ -46,7 +46,8 @@ type graphExample struct {
 // document an agent reads once, the examples are a long list it searches.
 func (h *Handler) registerSchemaTools() {
 	h.register(tool{
-		Name: toolGetGraphSchema,
+		Name:        toolGetGraphSchema,
+		Annotations: annRead,
 		Description: "Read the graph schema before writing Cypher: the query rules, every queryable node label with its " +
 			"properties (type, meaning, values), the traversable relationships with their (FROM)->(TO) direction, and " +
 			"worked examples. Pass label for one label in full, with every relationship that touches it. " +
@@ -65,7 +66,8 @@ func (h *Handler) registerSchemaTools() {
 		},
 	})
 	h.register(tool{
-		Name: toolListGraphExample,
+		Name:        toolListGraphExample,
+		Annotations: annRead,
 		Description: "List worked Cypher examples to adapt: the console's catalogue and the named investigation queries, " +
 			"each with id, title, description, category and the query. Filter by category or by text in the title, " +
 			"description or query. Examples are validated against the schema; whether one returns rows depends on your data.",

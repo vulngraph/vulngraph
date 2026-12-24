@@ -21,8 +21,9 @@ var searchAssetsArgs = listArgs{
 
 func (h *Handler) registerSearchAssets(assets AssetReader) {
 	h.register(tool{
-		Name:  "search_assets",
-		pages: "assets",
+		Name:        "search_assets",
+		Annotations: annRead,
+		pages:       "assets",
 		Description: "Search for assets by any identifier: IP address, hostname, EC2 instance ID, ARN, resource type, or free text, " +
 			"with the filters of the Assets page. Returns matching assets, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
@@ -94,7 +95,8 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 // WithAssetSummary registers the read-only get_asset_summary tool.
 func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
 	h.register(tool{
-		Name: "get_asset_summary",
+		Name:        "get_asset_summary",
+		Annotations: annRead,
 		Description: "The inventory counts the Assets page shows: total assets, by provider and by type. " +
 			"Provider 'unattributed' is assets with no provider of their own (packages found in scanned container images; each location names its image's provider). " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",

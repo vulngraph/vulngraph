@@ -15,7 +15,8 @@ type EstateOverview interface {
 // WithEstateOverview registers the read-only get_estate_overview tool.
 func (h *Handler) WithEstateOverview(o EstateOverview) *Handler {
 	h.register(tool{
-		Name: "get_estate_overview",
+		Name:        "get_estate_overview",
+		Annotations: annRead,
 		Description: "A small precomputed picture of the estate for orientation: open findings (by severity, score band, top owners and environments), " +
 			"graph size and readiness, connectors and their last sync (one bucket per health of an enabled connector: sync_ok counts only complete, fresh syncs; partial, stale, pending and error are counted apart, as the UI does, and the buckets sum to enabled), " +
 			"inventory changes in the last 24 hours (each with its asset_id and the changed field, old_value and new_value; field image_tag is a container image whose tag moved, its digest unchanged), and suppressions. " +

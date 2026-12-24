@@ -525,6 +525,25 @@ var mutations = []Mutation{
 		Why: "the agent-access guide's tool table loses a registered MCP tool and keeps a name that is not one, so the guide is wrong in both directions",
 	},
 	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_suppress.go",
+		Old:  "\t\tAnnotations: annDestructiveWrite,\n", New: "\t\tAnnotations: annRead,\n",
+		Why: "the admin-gated suppress_finding says readOnlyHint, so a client that trusts the hint runs a suppression as a read",
+	},
+	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_note.go",
+		Old:  "\t\tAnnotations: annWrite,\n", New: "",
+		Why: "add_note is listed with no hints, so a client that treats a tool without hints as a read takes the admin write for one",
+	},
+	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_agent.go",
+		Old:  "\t\tName:        \"claim_work_item\",\n\t\tAnnotations: annWrite,\n",
+		New:  "\t\tName:        \"claim_work_item\",\n\t\tAnnotations: annRead,\n",
+		Why:  "claim_work_item, gated on the analyst role in agentwork rather than in the handler, says readOnlyHint although it takes a lease",
+	},
+	{
 		Guard: "TestInventoryReconcilesShippedWorkloads", Pkg: "./internal/perfassurance",
 		File: "docs/performance/workloads.json",
 		Old:  `"mcp:get_disk_scan_status"`, New: `"mcp:missing_disk_scan_status"`,

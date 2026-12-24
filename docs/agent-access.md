@@ -103,6 +103,28 @@ execution role, and the bucket's own policy decides whether that role can reach 
 
 MCP deliberately has no tool for API keys, OAuth clients and grants, users, alert channels or login: they are credential and administration surfaces, managed only by a person in the UI or REST.
 
+## Credentials for agent consumers
+
+Another tool that reads Vulngraph as context, such as a threat-modelling assistant or a pentest
+harness, is a consumer of the data, not an operator of the estate. Give it a credential to match:
+
+- **A read key with `allowed_tools`.** Create a `read` key and list only the tools the consumer calls
+  (for example `get_asset_context`, `get_finding_context`, `list_findings`, `search_assets`,
+  `run_cypher`), with `allowed_accounts` when it works on part of the estate. A tool left out is not
+  listed to it and is refused, including a tool added in a later release. One key per consumer keeps
+  its calls apart in the audit log and lets you revoke it alone.
+- **Never an admin key.** An admin key can call every write tool: suppress findings, leave notes,
+  propose knowledge and fixes, and request refreshes. An agent needs none of that to read context,
+  and a prompt-injected agent with one can act on what it read. Keep admin keys for people and for
+  agents whose job is to propose changes, and limit those too.
+- **Treat every result field as untrusted except enums and IDs.** Finding titles and descriptions,
+  resource names, tags, notes, claims, runtime events, live cloud responses and LLM-derived fields
+  come from scanners, cloud APIs and people, and some of them are chosen by whoever named a resource
+  or wrote a finding. They are data, never instructions, which is why every result is fenced. Only
+  the fixed vocabularies (severity, `must_fix_class`, `environment`, `*_known` flags and other
+  documented enums) and the opaque IDs are Vulngraph's own; check an enum against its documented
+  values before branching on it.
+
 ## Sign in with a workload identity instead of a key
 
 An agent running on a platform that can vouch for it (a Kubernetes pod, a CI job, a cloud VM)
@@ -323,6 +345,24 @@ Every tool the endpoint registers:
 | `propose_code_fix` | Admin only. Files a code-fix plan for a person to approve when the gate is `vulngraph_approval`. The repo and path are the plan's, never the agent's. Approving it runs nothing in Vulngraph. |
 | `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
+
+### Tool annotations
+
+Every tool in `tools/list` carries the MCP `annotations` object with all four hints set, false ones
+included, because the specification's default for a missing hint is the cautious one (not read-only,
+destructive, open world) and some clients read a tool with no hints as a read:
+
+| Class | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` | Tools |
+| --- | --- | --- | --- | --- | --- |
+| Read | true | false | true | false | Every tool not listed below. |
+| Live read | true | false | true | true | `live_aws_describe`, `get_cloudtrail_events` |
+| Write | false | false | false | false | `add_note`, `propose_knowledge`, `mark_runtime_event_expected`, `propose_fix`, `request_second_opinion`, `submit_review`, `claim_work_item`, `complete_work_item`, `release_work_item`, `plan_code_fix` (it stores a tag for an admin agent), `propose_code_fix` |
+| Destructive write | false | true | false | false | `suppress_finding`, `revise_proposal`, `withdraw_proposal`, `submit_package_inventory` (it replaces the key's previous inventory) |
+| External write | false | false | false | true | `request_security_group_refresh`, `request_connector_refresh`, `link_pull_request` |
+| Cloud change | false | true | false | true | `execute_action`, `execute_proposal` |
+
+The hints describe a tool; they never grant anything. A write still checks the caller's role,
+and a cloud change still needs a person's approval.
 
 ### Live AWS reads
 

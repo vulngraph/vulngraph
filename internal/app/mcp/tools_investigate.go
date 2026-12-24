@@ -28,7 +28,8 @@ type Investigator interface {
 // one, and anyone who can name a resource chooses its name.
 func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Handler {
 	h.register(tool{
-		Name: "investigate_resource",
+		Name:        "investigate_resource",
+		Annotations: annRead,
 		Description: "Full investigation context for ONE resource. Accepts an asset ID, IP address, EC2 instance ID (i-xxx), " +
 			"ARN, or hostname, resolved by exact match only: an identifier that matches several assets (or none) is an " +
 			"error — use search_assets, then call again with the exact asset id. Returns: asset details, findings with " +

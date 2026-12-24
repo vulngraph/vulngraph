@@ -106,7 +106,8 @@ func clamp(v, def, lo, hi int) int {
 
 func (h *Handler) registerExecuteAction(exec ActionExecutor) {
 	h.register(tool{
-		Name: "execute_action",
+		Name:        "execute_action",
+		Annotations: annCloudChange,
 		Description: "Execute a cloud remediation action on a connector. Connector must be read_write mode. " +
 			"Admin only, and every real execution needs an approval_token minted by a DIFFERENT admin " +
 			"(POST /api/executor/approvals with agent=true); without one only dry_run=true is accepted. " +
@@ -189,6 +190,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 	if liveAWS != nil {
 		h.register(tool{
 			Name:        "live_aws_describe",
+			Annotations: annLiveRead,
 			Description: "Query AWS live in real-time using a connector's credentials (admin by default; every call is audited). Supports: describe_instance (EC2), describe_security_group, list_role_policies (IAM), list_attached_role_policies, describe_bucket (S3). Returns fresh data, not cached scan results. Use for alert investigation when you need current state — e.g. 'is this SG rule still there?', 'what policies does this role currently have?'",
 			InputSchema: objSchema(map[string]any{
 				"connector_id": strProp("which AWS connector to use (use list_connectors if unsure)"),
@@ -224,6 +226,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 
 		h.register(tool{
 			Name:        "get_cloudtrail_events",
+			Annotations: annLiveRead,
 			Description: "Get recent CloudTrail API events for a specific resource or principal (admin by default; every call is audited). Shows what AWS API calls were made by or to this resource in the last N hours, including the caller's source_ip and principal_arn. Critical for GuardDuty alert investigation — tells you what the resource DID after compromise. NOTE: CloudTrail's LookupEvents API cannot filter by source IP; to scope by attacker IP, fetch by principal here and match on the returned source_ip, or query CloudTrail Lake/Athena for a full sweep.",
 			InputSchema: objSchema(map[string]any{
 				"connector_id": strProp("which AWS connector to use"),
@@ -253,7 +256,8 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 
 	if connectors != nil {
 		h.register(tool{
-			Name: "list_connectors",
+			Name:        "list_connectors",
+			Annotations: annRead,
 			Description: "List every connector (any provider, enabled or disabled), as GET /api/connectors: ID, type, name, enabled flag, mode, sync status and error (beside status ok, sync_error is a partial-sync note, not a failure), " +
 				"last_synced_at (the last attempt) and last_success_at (RFC 3339), stale (an enabled connector with no success in the stale window) and partially_stale. " +
 				"health is the one verdict to read (ok, partial, stale, pending, error, disabled), the same the UI and Home's 'N/M connectors synced' count: " +

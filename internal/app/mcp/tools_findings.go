@@ -30,8 +30,9 @@ var listFindingsArgs = listArgs{
 
 func (h *Handler) registerListFindings(findings FindingLister) {
 	h.register(tool{
-		Name:  "list_findings",
-		pages: "findings",
+		Name:        "list_findings",
+		Annotations: annRead,
+		pages:       "findings",
 		Description: "List security findings with the filters of the Findings page, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
@@ -114,7 +115,8 @@ func (h *Handler) findingRows(ctx context.Context, fs []finding.Finding) []asset
 // WithFindingSummary registers the read-only get_findings_summary tool.
 func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
 	h.register(tool{
-		Name: "get_findings_summary",
+		Name:        "get_findings_summary",
+		Annotations: annRead,
 		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"\" key is findings with no class; must_fix is the Urgent tab's count), quick_wins (the Quick wins tab's count: safe to fix, pipeline band or above), " +
 			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
 			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +

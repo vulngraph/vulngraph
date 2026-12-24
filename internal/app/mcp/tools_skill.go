@@ -40,7 +40,8 @@ type SkillSource interface {
 func (h *Handler) WithSkills(src SkillSource) *Handler {
 	h.skills = src
 	h.register(tool{
-		Name: toolListSkills,
+		Name:        toolListSkills,
+		Annotations: annRead,
 		Description: "List the investigation skills this credential may load: name, description, source (builtin or estate), version, " +
 			"digest, whether an administrator marked it required, what it applies_to, and the tools it needs (usable false means a " +
 			"needed tool is not available to this credential). Load one with get_skill. A skill is guidance for how to investigate; " +
@@ -61,7 +62,8 @@ func (h *Handler) WithSkills(src SkillSource) *Handler {
 		},
 	})
 	h.register(tool{
-		Name: toolGetSkill,
+		Name:        toolGetSkill,
+		Annotations: annRead,
 		Description: "Load one investigation skill by name: its procedure as markdown in body, with its version and digest. " +
 			"Pass digest (from list_skills) to be sure you load the version you reviewed; a different current digest is refused. " +
 			skillRule + " Every tool call is still checked, and a change still needs a person's approval. " +

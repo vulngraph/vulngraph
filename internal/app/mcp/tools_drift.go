@@ -24,7 +24,8 @@ type DriftAnalysisReader interface {
 // WithDriftAnalysis registers read-only drift analysis tools.
 func (h *Handler) WithDriftAnalysis(reader DriftAnalysisReader) *Handler {
 	h.register(tool{
-		Name: "list_drift_analyses",
+		Name:        "list_drift_analyses",
+		Annotations: annRead,
 		Description: "List advisory LLM analyses of inventory drift batches (one batch = the changes on one connector since the last batch), newest first. " +
 			"Every field is LLM-derived and advisory. scan_recommendation is recommended, not_needed or unknown; unknown means not analysed, never 'no scan needed'. " +
 			"enabled false means analysis is switched off, which is not a verdict.",
@@ -53,7 +54,8 @@ func (h *Handler) WithDriftAnalysis(reader DriftAnalysisReader) *Handler {
 		},
 	})
 	h.register(tool{
-		Name: "get_drift_analysis",
+		Name:        "get_drift_analysis",
+		Annotations: annRead,
 		Description: "One drift batch analysis by batch_id: summary, per-asset changes, exposure judgement, scan recommendation with reason and evidence. " +
 			"LLM-derived and advisory; scan_recommendation unknown means not analysed, never 'no scan needed'.",
 		InputSchema: objSchema(map[string]any{"batch_id": strProp("the batch id from list_drift_analyses")}, "batch_id"),

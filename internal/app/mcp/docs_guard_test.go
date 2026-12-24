@@ -2,12 +2,9 @@ package mcp
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -15,64 +12,12 @@ import (
 )
 
 // registeredToolNames reads the Name of every tool{...} literal in the
-// package's non-test source, resolving package-level string constants. It
-// reads source rather than building a handler so that a tool behind any
-// optional With... registration is found without wiring a fake for it.
+// package's non-test source (toolLiterals).
 func registeredToolNames(t *testing.T) []string {
 	t.Helper()
-	fset := token.NewFileSet()
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err)
-	var files []*ast.File
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, e.Name(), nil, 0)
-		require.NoError(t, err)
-		files = append(files, f)
-	}
-
-	consts := map[string]string{}
-	var lits []*ast.CompositeLit
-	for _, f := range files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.ValueSpec:
-				for i, id := range n.Names {
-					if lit, ok := valueAt(n.Values, i).(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						consts[id.Name], _ = strconv.Unquote(lit.Value)
-					}
-				}
-			case *ast.CompositeLit:
-				if id, ok := n.Type.(*ast.Ident); ok && id.Name == "tool" {
-					lits = append(lits, n)
-				}
-			}
-			return true
-		})
-	}
-
 	var names []string
-	for _, lit := range lits {
-		for _, el := range lit.Elts {
-			kv, ok := el.(*ast.KeyValueExpr)
-			if !ok || kv.Key.(*ast.Ident).Name != "Name" {
-				continue
-			}
-			switch v := kv.Value.(type) {
-			case *ast.BasicLit:
-				name, err := strconv.Unquote(v.Value)
-				require.NoError(t, err)
-				names = append(names, name)
-			case *ast.Ident:
-				name, ok := consts[v.Name]
-				require.Truef(t, ok, "tool name %s is not a string constant in this package", v.Name)
-				names = append(names, name)
-			default:
-				require.Failf(t, "unreadable tool name", "tool name at %s is neither a literal nor a constant", fset.Position(kv.Pos()))
-			}
-		}
+	for _, lit := range toolLiterals(t) {
+		names = append(names, lit.name)
 	}
 	sort.Strings(names)
 	return names

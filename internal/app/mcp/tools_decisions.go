@@ -40,7 +40,8 @@ const defaultDecisionsLimit = 25
 // WithDecisions registers the read-only decision trail and review queue tools.
 func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler {
 	h.register(tool{
-		Name: "get_decisions_summary",
+		Name:        "get_decisions_summary",
+		Annotations: annRead,
 		Description: "Whole-trail aggregates of the agent decision trail, as GET /api/decisions/summary: totals by outcome (observed, escalated, parked for approval, " +
 			"suppressed by verdict), quick wins, unique resources, counts by action class, confidence band and escalation reason, and the findings escalated over and over (hotspots). " +
 			"confidence_reasons counts what each band rested on and cold_start_escalations the insufficient_confidence escalations made in cold start: " +
@@ -55,8 +56,9 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		},
 	})
 	h.register(tool{
-		Name:  "list_decisions",
-		pages: "items",
+		Name:        "list_decisions",
+		Annotations: annRead,
+		pages:       "items",
 		Description: "One page of the agent decision trail, newest first, as GET /api/decisions: each decision's action, actor, target finding (title and resource), " +
 			"the fix guidance if one fits and its confidence_reason. details (the decision's raw audit record: rationale, concerns, plan notes) and target_remediation " +
 			"are left out unless include_details is true; get_finding_context carries the full reasoning of one finding. " + coldStartNote +
@@ -101,7 +103,8 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		},
 	})
 	h.register(tool{
-		Name: "get_review_queue",
+		Name:        "get_review_queue",
+		Annotations: annRead,
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
 			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote + " READ ONLY: this tool cannot approve, deny or resolve anything; " +
 			"only a signed-in person does that.",

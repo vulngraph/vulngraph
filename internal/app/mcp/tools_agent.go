@@ -160,7 +160,8 @@ func workViews(items []agentwork.WorkItem) []map[string]any {
 // nil leaves execute_proposal out.
 func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler {
 	h.register(tool{
-		Name: "propose_fix",
+		Name:        "propose_fix",
+		Annotations: annWrite,
 		Description: "Propose a cloud fix for a person to decide, instead of running it. Same connector_id, action and params as " +
 			"execute_action; the executor resolves them first, so a fix that could not run is refused with the reason. A person " +
 			"approves, denies or asks for changes in Vulngraph; the decision arrives in get_agent_queue. Investigate first " +
@@ -185,7 +186,8 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 		},
 	})
 	h.register(tool{
-		Name: "revise_proposal",
+		Name:        "revise_proposal",
+		Annotations: annDestructiveWrite,
 		Description: "Replace one of your open proposals (pending, approved or changes_requested) with a new revision, for " +
 			"example after a person asked for changes or a reviewer disagreed. Any approval of the old one is void and it " +
 			"needs a new decision. Omitted fields are kept from the old revision; rationale is required.",
@@ -209,6 +211,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "withdraw_proposal",
+		Annotations: annDestructiveWrite,
 		Description: "Withdraw one of your open proposals.",
 		InputSchema: objSchema(map[string]any{"proposal_id": strProp("the proposal to withdraw")}, "proposal_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -221,6 +224,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "get_proposal",
+		Annotations: annRead,
 		Description: "One proposal with its plan, status, the person's decision and every second opinion on it.",
 		InputSchema: objSchema(map[string]any{"proposal_id": strProp("the proposal id")}, "proposal_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -233,6 +237,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "list_my_proposals",
+		Annotations: annRead,
 		Description: "Your proposals, newest first, optionally by status (pending, approved, denied, changes_requested, superseded, withdrawn, executing, executed, failed, outcome_unknown).",
 		InputSchema: objSchema(map[string]any{
 			"statuses": strListProp("statuses to include; empty is all"),
@@ -251,7 +256,8 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 		},
 	})
 	h.register(tool{
-		Name: "request_second_opinion",
+		Name:        "request_second_opinion",
+		Annotations: annWrite,
 		Description: "Ask other agents to review one of your proposals before a person decides it. It goes to the queue as a " +
 			"review item any other agent can take, or to one agent if assignee names it (identity:<id>, oauth:<grant id> or key:<id>), for " +
 			"example a Claude or Codex agent connected to this endpoint. Their verdict and notes appear on the proposal.",
@@ -269,7 +275,8 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 		},
 	})
 	h.register(tool{
-		Name: "submit_review",
+		Name:        "submit_review",
+		Annotations: annWrite,
 		Description: "Give your second opinion on the proposal a review item you claimed is about: agree, disagree or " +
 			"needs_changes, with notes. Read it with get_proposal and check the evidence first. This completes the item.",
 		InputSchema: objSchema(map[string]any{
@@ -286,7 +293,8 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 		},
 	})
 	h.register(tool{
-		Name: "get_agent_queue",
+		Name:        "get_agent_queue",
+		Annotations: annRead,
 		Description: "Your queue, oldest first: investigations people handed to agents (investigate), review requests for " +
 			"other agents' proposals (review), and decisions on your proposals (proposal_decided: approved ones say until when " +
 			"execute_proposal may run them). Claim an item before working on it.",
@@ -304,6 +312,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "claim_work_item",
+		Annotations: annWrite,
 		Description: fmt.Sprintf("Claim a queue item so no other agent works on it. A claim lasts %s; claim again to renew it.", agentwork.LeaseTTL),
 		InputSchema: objSchema(map[string]any{"work_item_id": strProp("the item to claim")}, "work_item_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -316,6 +325,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "complete_work_item",
+		Annotations: annWrite,
 		Description: "Finish an item you claimed, with what you found or did. A review item is finished with submit_review.",
 		InputSchema: objSchema(map[string]any{
 			"work_item_id": strProp("the item you claimed"),
@@ -331,6 +341,7 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 	})
 	h.register(tool{
 		Name:        "release_work_item",
+		Annotations: annWrite,
 		Description: "Hand an item you claimed back to the queue for another agent.",
 		InputSchema: objSchema(map[string]any{"work_item_id": strProp("the item you claimed")}, "work_item_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -353,7 +364,8 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 // without it.
 func (h *Handler) registerExecuteProposal(work AgentWork, exec ApprovedExecutor) {
 	h.register(tool{
-		Name: "execute_proposal",
+		Name:        "execute_proposal",
+		Annotations: annCloudChange,
 		Description: "Carry out one of your proposals that a person approved, once, before its approval expires. The " +
 			"executor re-checks the approval (the approver is still an admin, is not your owner, approved exactly this " +
 			"plan, and no other change ran on the resource since) and runs the change as the connector's execution " +

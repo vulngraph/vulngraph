@@ -3587,7 +3587,7 @@ export interface components {
              */
             enriched_at?: string;
             /**
-             * @description Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.
+             * @description Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). safe needs positive evidence (live, no dependents, non-production, no measured internet path); caution means some of it is missing; risky means dependents, production or an exposure edge. The finding detail shows this same class. Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.
              * @enum {string}
              */
             safety_class: "" | "safe" | "caution" | "risky";
@@ -7129,7 +7129,7 @@ export interface operations {
                 sort?: "detected";
                 limit?: number;
                 min_score?: number;
-                /** @description `true` returns only findings classed structurally safe to fix (the "start here" worklist). */
+                /** @description `true` returns only findings classed safe to fix (the "start here" worklist): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify. */
                 safe?: "true";
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";

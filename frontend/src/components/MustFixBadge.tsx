@@ -68,16 +68,34 @@ function isMustFixClass(v?: string): v is MustFixClass {
 //
 // While the finding is unenriched there is genuinely no verdict yet, and callers
 // should show their pending state instead — pass state and this renders nothing.
+//
+// publicAccess is the page's observed-exposure evidence (exposure.internet_facing).
+// Routine weighs exploitability only, so on an observed-exposed resource "Not
+// urgent" would contradict the "public access observed" pill beside it; the
+// badge then says what routine actually found and the title says why.
 export function MustFixBadge({
   cls,
   state,
+  publicAccess = false,
   className = "",
 }: {
   cls?: string;
   state?: string;
+  publicAccess?: boolean;
   className?: string;
 }) {
   if (state === "never_enriched") return null;
+
+  if (cls === "routine" && publicAccess) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium uppercase text-amber ${className}`}
+        title="Public access was observed on this resource, but the urgency lens found no exploitability evidence (no known-exploited CVE, active threat or privilege-escalation path), so it was not promoted to must fix or elevated. That is not a verdict that it can wait: the exposure is real and the score carries it."
+      >
+        <HelpCircle className="h-3 w-3" /> Exposed · no exploit evidence
+      </span>
+    );
+  }
 
   if (!isMustFixClass(cls)) {
     return (

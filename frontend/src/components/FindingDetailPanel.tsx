@@ -9,7 +9,7 @@ import { KevBadge, ScoreBadge, SeverityBadge } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
 import { openAssistant } from "../lib/assistant";
 import { openVerify } from "../lib/verify";
-import { SafetyBadge, FixLocationLine } from "./SafetyBadge";
+import { SafetyBadge, FixLocationLine, fixSafetyStatement } from "./SafetyBadge";
 import { BeliefPanel } from "./BeliefPanel";
 import { SlideOver } from "./SlideOver";
 import { shortenId } from "../lib/format";
@@ -64,7 +64,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 <ScoreBadge score={f.score} band={f.score_band} />
                 <SeverityBadge severity={f.severity} />
                 {f.known_exploited && <KevBadge />}
-                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
+                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={f.exposure?.internet_facing} />
                 <OwnerBadge finding={f} />
                 <EnvironmentBadge env={f.environment} />
                 <ExposureEvidence exposure={f.exposure} />
@@ -283,15 +283,27 @@ export function ScoreFactors({ finding: f, className = "" }: { finding: FindingC
 
 // SafeToFixSection — how risky the fix is, what to look for, and where to apply it.
 // Pairs with ScoreFactors: why it's a risk + what to check + where to fix.
+//
+// The badge is the finding's safety_class, the value the Start-here list
+// shows, so the list and this page always agree. The decision's own
+// safety_band grades one proposed action and stays on the Decisions page.
 export function SafeToFixSection({ finding: f, className = "" }: { finding: FindingContext; className?: string }) {
-  const has = f.reasoning?.safety_band || (f.impact?.signals?.length ?? 0) > 0 || f.impact?.fix_location?.kind;
-  if (!has) return null;
+  if (!f.impact && !f.safety_class && !f.reasoning?.action_class) return null;
+  const statement = fixSafetyStatement({
+    band: f.safety_class,
+    actionClass: f.reasoning?.action_class,
+    dependents: f.impact?.dependents,
+    dependentsKnown: f.impact?.dependents_known ?? false,
+    environment: f.environment,
+    internetFacing: f.exposure?.internet_facing,
+  });
   return (
     <div className={`rounded-lg border border-border-subtle bg-surface p-3 ${className}`}>
       <div className="mb-2 flex items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wide text-text-3">{f.reasoning?.action_class === "observe" ? "Proposed action" : "Safe to fix"}</span>
-        <SafetyBadge band={f.reasoning?.safety_band} actionClass={f.reasoning?.action_class} />
+        <span className="text-[11px] uppercase tracking-wide text-text-3">Fix safety</span>
+        <SafetyBadge band={f.safety_class} />
       </div>
+      <p className="mb-2 text-[12px] text-text-2">{statement}</p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
         {f.impact?.dependents_known === false ? (
           <span className="text-amber">dependents unknown</span>

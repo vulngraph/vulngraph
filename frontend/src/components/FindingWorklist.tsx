@@ -7,7 +7,7 @@ import { ErrorNote, KevBadge, Loading, ScoreBadge } from "./ui";
 import { BulkSuppressBar, type BulkAccent } from "./BulkSuppressBar";
 import { FindingDetailPanel } from "./FindingDetailPanel";
 import { MustFixBadge } from "./MustFixBadge";
-import { shortenId } from "../lib/format";
+import { distinctResourceLabels, shortenId } from "../lib/format";
 
 // FindingWorklist is the shared machinery behind the opinionated worklists
 // ("Must fix" and "Start here"): selection state, infinite scroll, bulk
@@ -68,6 +68,9 @@ export function FindingWorklist({
         ),
     [data, sq],
   );
+  // Rows of one check repeat their title, so the resource is what tells them
+  // apart: it shows on every width, lengthened where short forms collide.
+  const resourceLabels = useMemo(() => distinctResourceLabels(items.map((f) => f.resource_id)), [items]);
   const allSelected = items.length > 0 && items.every((f) => selected.has(f.id));
 
   function toggle(id: string) {
@@ -144,6 +147,11 @@ export function FindingWorklist({
                   <td className="py-2 max-md:shrink-0 max-md:pr-2"><ScoreBadge score={f.score} band={f.score_band} /></td>
                   <td className="py-2 max-md:min-w-0 max-md:flex-1">
                     <span className="break-words text-text transition-colors group-hover:text-teal">{f.title}</span>
+                    {f.resource_id && (
+                      <div data-cell="resource-inline" className="break-all font-mono text-[11px] text-text-2 md:hidden">
+                        {resourceLabels.get(f.resource_id)}
+                      </div>
+                    )}
                     <div className="mt-0.5 flex items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
                       <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
@@ -168,7 +176,7 @@ export function FindingWorklist({
                   >
                     {whyColumn(f)}
                   </td>
-                  <td className="vg-col-optional max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{shortenId(f.resource_id)}</td>
+                  <td className="vg-col-optional max-w-[14rem] truncate py-2 font-mono text-[11px] text-text-2" title={f.resource_id}>{f.resource_id ? resourceLabels.get(f.resource_id) : shortenId(f.resource_id)}</td>
                 </tr>
               ))}
             </tbody>

@@ -33,7 +33,7 @@ components:
             schema: { type: integer, minimum: 0, maximum: 100 }
           - name: safe
             in: query
-            description: '`true` returns only findings classed structurally safe to fix (the "start here" worklist).'
+            description: '`true` returns only findings classed safe to fix (the "start here" worklist): live, no dependents, classified non-production and measured unreachable from the internet. Exposure checks and identities never qualify.'
             schema: { type: string, enum: ['true'] }
           - name: must_fix
             in: query
@@ -461,7 +461,7 @@ components:
         safety_class:
           type: string
           enum: ['', safe, caution, risky]
-          description: 'Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.'
+          description: 'Advisory "safe to fix" band computed at enrich time from graph structure (no LLM). safe needs positive evidence (live, no dependents, non-production, no measured internet path); caution means some of it is missing; risky means dependents, production or an exposure edge. The finding detail shows this same class. Always present; "" means no verdict — see enrichment_state for whether that is an answer or silence.'
         dependents: { type: integer, minimum: 0, description: Distinct assets that depend on this resource and could break if a fix changed it. }
         unused: { type: boolean, description: Resource looks decommissioned (stale/inactive/orphaned). }
         fix_target: { type: string, description: 'Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region".' }

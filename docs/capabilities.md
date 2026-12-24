@@ -287,6 +287,14 @@ or a non-test-mode credential leaked in a public repository). Vulngraph does not
 itself: a key is called live only when GitHub's secret-scanning validity check reports it
 `active`; with no verdict the reason says "validity unknown", and the key is still treated as
 urgent rather than safe.
+"Safe to fix" (and so the Start here list) needs positive evidence on every axis: the resource
+was seen in the last seven days, nothing in the graph depends on it, its tags classify it as
+non-production, and the reach walk measured no internet path to it. An unknown environment or
+reach is "verify first", never safe. Exposure checks, and findings on identities (the root
+user, IAM users and roles, service accounts), never qualify; an IAM role used in the last 90
+days is risky. The finding page shows the same class as the list. A routine (not urgent)
+verdict on a resource with observed public access says so in its reason and badge, because
+the must-fix class weighs exploitability, not exposure.
 An unknown internet-hop count is kept as unknown rather than scored as 0-hop.
 Familiar role names (managed roles, deployment roles and default service accounts) never
 suppress escalation findings. An observed absence of a modeled internet path remains a

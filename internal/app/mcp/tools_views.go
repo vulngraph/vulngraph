@@ -74,6 +74,14 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
+			if len(clusters) == 0 && offset > 0 {
+				// The total rides on the rows, so a page past the end has
+				// none: read it from the first row instead of reporting 0.
+				_, total, err = r.Clusters(ctx, finding.Filter{Source: source, Limit: 1}, finding.ClusterPage{})
+				if err != nil {
+					return nil, fmt.Errorf("list_finding_clusters: %w", err)
+				}
+			}
 			items := finding.NewClustersResponse(clusters, total).Items
 			items = items[:min(limit, len(items))]
 			out := clustersResult{TotalChecks: total, Total: total, Truncated: offset+len(items) < total, Items: items}

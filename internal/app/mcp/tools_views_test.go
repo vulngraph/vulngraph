@@ -80,6 +80,30 @@ func TestListFindingClusters_PagesByCursor(t *testing.T) {
 	requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"cursor": "x"}), codeInvalidParams)
 }
 
+// pagedClusters serves a page of 4 clusters by offset, as the repo does: the
+// total rides on the rows, so a page past the end carries none.
+type pagedClusters struct{}
+
+func (pagedClusters) Clusters(_ context.Context, f finding.Filter, page finding.ClusterPage) ([]finding.Cluster, int, error) {
+	all := append(sampleClusters(), sampleClusters()...)
+	if page.Offset >= len(all) {
+		return nil, 0, nil
+	}
+	end := min(len(all), page.Offset+max(f.Limit, 1))
+	return all[page.Offset:end], len(all), nil
+}
+
+// A cursor past the last cluster gives an empty page that still says how
+// many checks there are, never total_checks 0.
+func TestListFindingClusters_PastTheEndKeepsTheTotal(t *testing.T) {
+	h := newHandler().WithFindingClusters(pagedClusters{})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"cursor": "9"}))
+	require.Empty(t, got["items"])
+	require.EqualValues(t, 4, got["total_checks"])
+	require.EqualValues(t, 4, got["total"])
+	require.Equal(t, false, got["truncated"])
+}
+
 func TestListFindingClusters_InvalidSourceNeverReachesTheReader(t *testing.T) {
 	var source string
 	f := fakeClusters{gotSource: &source, log: &reads{}}

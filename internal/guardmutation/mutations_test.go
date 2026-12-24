@@ -11944,6 +11944,13 @@ var mutations = []Mutation{
 		Why:  "a decision resolved between the capped scan and the count makes a cut queue read as complete",
 	},
 	{
+		Guard: "TestListFindingClusters_PastTheEndKeepsTheTotal", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_views.go",
+		Old:  "\t\t\tif len(clusters) == 0 && offset > 0 {\n",
+		New:  "\t\t\tif false {\n",
+		Why:  "a cluster cursor past the end reports total_checks 0, which reads as no checks at all",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

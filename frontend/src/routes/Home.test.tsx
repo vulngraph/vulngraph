@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -351,4 +351,39 @@ test("a disabled connector is not counted as partial or unsynced", async () => {
 
   expect(await screen.findByText("1/1")).toBeInTheDocument();
   expect(screen.queryByText(/partial/)).not.toBeInTheDocument();
+});
+
+// A Signals row used to link to ?q=<check> with no view, which opened the
+// Must-fix class tab, whose empty state hid the very finding clicked. The
+// title opens the row's highest-scored finding; without one it opens All.
+test("a signal row opens its top finding, or its instances on the All view", async () => {
+  server.use(
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [
+      { ...clusterData.items[0], top_finding_id: "f-top" },
+      { ...clusterData.items[0], check_id: "CVE-2025-0001", title: "Brotli decompression bomb", top_finding_id: undefined },
+    ] })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect((await screen.findByText("HTTP/2 Stream Cancellation Attack")).closest("a")).toHaveAttribute("href", "/investigate/findings/f-top");
+  const fallback = screen.getByText("Brotli decompression bomb").closest("a")?.getAttribute("href") ?? "";
+  expect(fallback).toContain("view=all");
+  expect(fallback).toContain("q=CVE-2025-0001");
+  expect(screen.getByText("View all findings →").closest("a")).toHaveAttribute("href", "/investigate/findings?view=all");
+});
+
+// A group's fix was its top instance's, which could contradict the fix of
+// the instance beside it. When the instances disagree the row says so.
+test("a signal row whose instances carry different fixes does not show one as the group's", async () => {
+  server.use(
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [
+      { ...clusterData.items[0], remediation_differs: true },
+    ] })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  fireEvent.click(await screen.findByTitle("Expand"));
+  expect(screen.getByText(/fixes differ per instance/)).toBeInTheDocument();
 });

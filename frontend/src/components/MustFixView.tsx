@@ -1,5 +1,6 @@
 import { ShieldAlert, Zap } from "lucide-react";
-import { useFindings } from "../lib/queries";
+import { useFindings, useFindingSummary } from "../lib/queries";
+import type { FindingSummary } from "../lib/api";
 import { Empty } from "./ui";
 import { FindingWorklist } from "./FindingWorklist";
 import { StalenessNote } from "./MustFixBadge";
@@ -30,6 +31,7 @@ export function MustFixView({ search }: { search?: string }) {
   const probed = probe.data?.pages[0]?.items ?? [];
   const pipelineHasNotRun =
     probed.length > 0 && probed.every((f) => f.enrichment_state === "never_enriched");
+  const summary = useFindingSummary();
 
   return (
     <FindingWorklist
@@ -62,7 +64,7 @@ export function MustFixView({ search }: { search?: string }) {
         pipelineHasNotRun ? (
           <Empty message="This list is empty because enrichment has not run — not because nothing is urgent. Findings exist, but none has been assessed, so the must-fix bar has not been applied to anything yet. Treat this as unknown risk, not zero risk." />
         ) : (
-          <Empty message="Nothing meets the must-fix bar right now — no finding is internet-reachable and exploitable with real blast radius, no active compromise was detected, and no credential that may still work is leaked in a public repository. Check 'Start here' for safe quick wins." />
+          <Empty message={mustFixEmptyMessage(summary.data, summary.isError)} />
         )
       }
       footer={(n) => (
@@ -72,4 +74,28 @@ export function MustFixView({ search }: { search?: string }) {
       )}
     />
   );
+}
+
+// mustFixEmptyMessage says only what an empty list proves: nothing is
+// currently classed must-fix. It never asserts that nothing is reachable or
+// exploitable, because a finding with no class (never enriched, or its reach or
+// blast unknown) was not weighed, and an elevated one carries an urgent signal
+// whose evidence fell short of the bar or is unknown. It names how many of each.
+export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed: boolean): string {
+  const head = "No finding is currently classed must-fix.";
+  if (failed || !summary) {
+    return `${head} How many findings are unclassified could not be loaded, so this is not an all-clear.`;
+  }
+  const byClass = summary.by_must_fix_class ?? {};
+  const unclassed = byClass[""] ?? 0;
+  const elevated = byClass.elevated ?? 0;
+  const parts: string[] = [];
+  if (unclassed > 0) {
+    parts.push(`${unclassed.toLocaleString()} finding${unclassed === 1 ? " has" : "s have"} no must-fix class yet (not enriched, or reach or blast evidence was missing), so ${unclassed === 1 ? "it was" : "they were"} not weighed`);
+  }
+  if (elevated > 0) {
+    parts.push(`${elevated.toLocaleString()} ${elevated === 1 ? "is" : "are"} elevated: an urgent signal whose reach or blast is unknown or below the bar`);
+  }
+  if (parts.length === 0) return `${head} Every open finding has a class. Check 'Start here' for safe quick wins.`;
+  return `${head} ${parts.join("; ")}. This is not evidence that nothing is reachable or exploitable.`;
 }

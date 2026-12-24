@@ -13,6 +13,7 @@ import {
   ActionIcon, PatternGroupCard, QueueCard, TIER_META, TONE_CLASSES, actionTone, labelAction, queueVerdicts, tierQueue,
 } from "../components/queue";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
+import { findingsListSearch } from "../lib/findingLinks";
 import { CONFIDENCE_BAND_TITLE, CONFIDENCE_REASON_META, OUTCOME_META, confidenceText } from "../lib/actions";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "ago");
@@ -221,7 +222,7 @@ export function Decisions() {
                   </Link>
                   <Link
                     to="/investigate/findings"
-                    search={{ q: v.title || shortenArn(key) } as Record<string, string>}
+                    search={findingsListSearch({ q: v.title || shortenArn(key) })}
                     className="text-[11px] text-teal hover:underline"
                   >
                     findings →

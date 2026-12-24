@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useDriftEvents, type DriftEvent } from "../lib/queries";
 import { Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { scoreTone } from "../lib/format";
+import { findingsListSearch } from "../lib/findingLinks";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { DriftAnalysisPanel } from "../components/DriftAnalysisPanel";
 
@@ -83,7 +84,7 @@ export function Drift() {
   function goToFindings(ev: DriftEvent, e: React.MouseEvent) {
     e.stopPropagation();
     e.preventDefault();
-    void navigate({ to: "/investigate/findings", search: { q: ev.asset_id } as Record<string, string> });
+    void navigate({ to: "/investigate/findings", search: findingsListSearch({ q: ev.asset_id, grouped: false }) });
   }
 
   const KIND_FILTERS: { value: DriftKindFilter; label: string }[] = [

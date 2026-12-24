@@ -3641,6 +3641,10 @@ export interface components {
             by_environment: {
                 [key: string]: number;
             };
+            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. */
+            by_must_fix_class: {
+                [key: string]: number;
+            };
         };
         /** @description All findings of one check collapsed into a single triage row. */
         FindingCluster: {
@@ -3648,7 +3652,12 @@ export interface components {
             title: string;
             severity: components["schemas"]["Severity"];
             source?: string;
+            /** @description The fix every instance shares. Absent when the instances carry different fixes (see remediation_differs) or none. */
             remediation?: string;
+            /** @description True when the instances carry more than one remediation text, so no single fix describes the group; read each instance's own remediation. */
+            remediation_differs: boolean;
+            /** @description The highest-scored instance: the finding a cluster row's score describes. */
+            top_finding_id?: string;
             /** @description Highest enriched score across the cluster's instances. */
             max_score: number;
             worst_band?: components["schemas"]["ScoreBand"];

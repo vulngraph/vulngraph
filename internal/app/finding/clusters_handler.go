@@ -10,11 +10,18 @@ import (
 
 // ClusterResponse is one check's cluster on the wire.
 type ClusterResponse struct {
-	CheckID        string    `json:"check_id"`
-	Title          string    `json:"title"`
-	Severity       string    `json:"severity"`
-	Source         string    `json:"source"`
-	Remediation    string    `json:"remediation,omitempty"`
+	CheckID  string `json:"check_id"`
+	Title    string `json:"title"`
+	Severity string `json:"severity"`
+	Source   string `json:"source"`
+	// Remediation is set only when every instance carries the same fix; when
+	// they differ RemediationDiffers is true and no one instance's text is
+	// shown as the cluster's.
+	Remediation        string `json:"remediation,omitempty"`
+	RemediationDiffers bool   `json:"remediation_differs"`
+	// TopFindingID is the highest-scored instance, the one a cluster row's
+	// score describes.
+	TopFindingID   string    `json:"top_finding_id,omitempty"`
 	MaxScore       uint8     `json:"max_score"`
 	WorstBand      string    `json:"worst_band,omitempty"`
 	Instances      int       `json:"instances"`
@@ -38,12 +45,23 @@ func NewClustersResponse(clusters []Cluster, totalChecks int) ClustersResponse {
 	for i, c := range clusters {
 		out[i] = ClusterResponse{
 			CheckID: c.CheckID, Title: c.Title, Severity: string(c.Severity), Source: c.Source,
-			Remediation: c.Remediation,
-			MaxScore:    c.MaxScore, WorstBand: c.WorstBand, Instances: c.Instances,
+			Remediation: clusterRemediation(c), RemediationDiffers: c.Remediations > 1,
+			TopFindingID: c.TopFindingID,
+			MaxScore:     c.MaxScore, WorstBand: c.WorstBand, Instances: c.Instances,
 			Resources: c.Resources, KnownExploited: c.KnownExploited, LastDetected: c.LastDetected,
 		}
 	}
 	return ClustersResponse{Items: out, TotalChecks: totalChecks, Truncated: totalChecks > len(out)}
+}
+
+// clusterRemediation is the fix every instance of the cluster shares, or ""
+// when they differ: one instance's fix shown as the group's can contradict
+// the fix of the instance beside it.
+func clusterRemediation(c Cluster) string {
+	if c.Remediations > 1 {
+		return ""
+	}
+	return c.Remediation
 }
 
 // Clusters returns findings grouped by check (the triage view), worst-score

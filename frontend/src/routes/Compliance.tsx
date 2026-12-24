@@ -5,6 +5,7 @@ import { useCompliance, useFindingClusters } from "../lib/queries";
 import type { ComplianceCoverage, FindingCluster } from "../lib/api";
 import { Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
 import { openAssistant } from "../lib/assistant";
+import { findingsListSearch } from "../lib/findingLinks";
 import { ConnectSourceNotice, useNoConnectors } from "../components/ConnectSourceNotice";
 import { ComplianceRequirements } from "./ComplianceRequirements";
 
@@ -102,11 +103,8 @@ function pctBarTone(pct: number): string {
   return "bg-red";
 }
 
-// A Findings link with no `view` lands on the "Must fix" worklist, which
-// ignores `q` entirely — every jump-to-findings link here needs `view: "all"`
-// or the search silently matches nothing.
 function findingsSearch(q: string): Record<string, string> {
-  return { view: "all", q };
+  return findingsListSearch({ q });
 }
 
 // declaredWithoutLiveEvidence: the control has IaC declarations and no live

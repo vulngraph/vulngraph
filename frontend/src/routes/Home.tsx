@@ -27,6 +27,7 @@ import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/fo
 import { openAssistant } from "../lib/assistant";
 import { graphStateLabel, graphUnbuiltNotice } from "../lib/graphStatus";
 import { countConnectorHealth } from "../lib/connectorHealth";
+import { clusterFixText, findingsListSearch } from "../lib/findingLinks";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -177,7 +178,7 @@ export function Home() {
       {(summary.data?.runtime_alerts ?? 0) > 0 && (
         <div className="rounded-lg border border-red/30 bg-red/10 px-4 py-3 text-[13px] text-red">
           {fmt(summary.data?.runtime_alerts ?? 0)} open runtime alert{summary.data?.runtime_alerts === 1 ? "" : "s"} from your sensors, not counted as findings.{" "}
-          <Link to="/investigate/findings" className="underline hover:text-text">Review them →</Link>
+          <Link to="/investigate/findings" search={findingsListSearch({ source: "runtime_sensor", grouped: false })} className="underline hover:text-text">Review them →</Link>
         </div>
       )}
 
@@ -258,6 +259,7 @@ export function Home() {
           error={summary.isError}
           errorLabel="Could not load findings"
           href="/investigate/findings"
+          search={findingsListSearch({ band: "monitor" })}
         />
         <MetricCard
           value={drift.data ? `${fmt(driftTotal)}${driftAtCap ? "+" : ""}` : "—"}
@@ -282,6 +284,7 @@ export function Home() {
             note="Highest-scored open findings"
             linkLabel="View all findings"
             href="/investigate/findings"
+            search={findingsListSearch({})}
           />
           <div className="glass overflow-hidden rounded-xl">
             {topClusters.map((c) => (
@@ -307,7 +310,7 @@ export function Home() {
         ) : (
           <div className="rounded-lg border border-emerald/30 bg-emerald/10 px-4 py-3 text-[13px] text-emerald">
             No actionable findings right now.{" "}
-            <Link to="/investigate/findings" className="underline hover:text-text">Review all findings →</Link>
+            <Link to="/investigate/findings" search={findingsListSearch({})} className="underline hover:text-text">Review all findings →</Link>
           </div>
         )
       )}
@@ -383,13 +386,13 @@ export function Home() {
 // SectionHeader — one title, one plain-language note, one "view all" link. The
 // previous version repeated the count in monospace uppercase micro-type.
 function SectionHeader({
-  title, note, linkLabel, href,
-}: { title: string; note: string; linkLabel: string; href: string }) {
+  title, note, linkLabel, href, search,
+}: { title: string; note: string; linkLabel: string; href: string; search?: Record<string, string> }) {
   return (
     <div className="mb-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-border-subtle pb-2">
       <h2 className="text-[15px] font-semibold text-text">{title}</h2>
       <span className="text-[12px] text-text-3">{note}</span>
-      <Link to={href} className="ml-auto shrink-0 text-[13px] text-teal hover:underline">
+      <Link to={href} search={search} className="ml-auto shrink-0 text-[13px] text-teal hover:underline">
         {linkLabel} →
       </Link>
     </div>
@@ -410,9 +413,10 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
   if (c.instances > 1) factors.push({ kind: "count", count: c.instances, label: "instances" });
 
   // Truncated remediation for inline preview (first sentence, max 120 chars).
-  const remediationPreview = c.remediation
+  const fix = clusterFixText(c);
+  const remediationPreview = fix
     ? (() => {
-        const first = c.remediation.split(/\.\s/)[0];
+        const first = fix.split(/\.\s/)[0];
         return first.length > 120 ? first.slice(0, 118) + "…" : first;
       })()
     : undefined;
@@ -431,13 +435,26 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
         </div>
 
         <div className="min-w-0 flex-1">
-          <Link
-            to="/investigate/findings"
-            search={{ q: c.check_id } as Record<string, string>}
-            className="block truncate text-sm text-text hover:text-teal hover:underline"
-          >
-            {c.title}
-          </Link>
+          {/* The row's score is its highest-scored instance's, so the title
+              opens that finding; a cluster with no instance id opens its
+              instances on the All view, which hides none of them. */}
+          {c.top_finding_id ? (
+            <Link
+              to="/investigate/findings/$id"
+              params={{ id: c.top_finding_id }}
+              className="block truncate text-sm text-text hover:text-teal hover:underline"
+            >
+              {c.title}
+            </Link>
+          ) : (
+            <Link
+              to="/investigate/findings"
+              search={findingsListSearch({ q: c.check_id, grouped: false })}
+              className="block truncate text-sm text-text hover:text-teal hover:underline"
+            >
+              {c.title}
+            </Link>
+          )}
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
             {factors.map((f, i) =>
               f.kind === "kev" ? (
@@ -480,7 +497,7 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[12px] text-text-3">
             <Link
               to="/investigate/findings"
-              search={{ q: c.check_id } as Record<string, string>}
+              search={findingsListSearch({ q: c.check_id, grouped: false })}
               className="text-teal hover:underline"
             >
               View all {fmt(c.instances)} instance{c.instances !== 1 ? "s" : ""} →
@@ -491,7 +508,7 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
                 e.stopPropagation();
                 const facts = [`Check: ${c.check_id}`, `${c.instances} instance${c.instances !== 1 ? "s" : ""}`, `Score: ${c.max_score}`];
                 if (c.known_exploited) facts.push("KEV: yes");
-                if (c.remediation) facts.push(`Remediation: ${c.remediation.split(/\.\s/)[0]}`);
+                if (fix) facts.push(`Remediation: ${fix.split(/\.\s/)[0]}`);
                 openAssistant({ subject: `Finding: ${c.title}`, facts, question: "What is the risk and blast radius?" });
               }}
             >
@@ -652,13 +669,14 @@ function LoopLink({ name, fact, href }: { name: string; fact: string; href: stri
 // looks like a query that just hasn't returned yet. A red exclamation reads as
 // "something is wrong" in a way "—" does not.
 function MetricCard({
-  value, label, sub, accent, href, error, errorLabel,
+  value, label, sub, accent, href, search, error, errorLabel,
 }: {
   value: string;
   label: string;
   sub?: string;
   accent: "red" | "amber" | "emerald" | "teal" | "text";
   href: string;
+  search?: Record<string, string>;
   error?: boolean;
   errorLabel?: string;
 }) {
@@ -672,7 +690,7 @@ function MetricCard({
     teal: "bg-teal", text: "bg-border-subtle",
   }[effectiveAccent];
   return (
-    <Link to={href} className="glass card-hover relative block overflow-hidden rounded-xl p-4">
+    <Link to={href} search={search} className="glass card-hover relative block overflow-hidden rounded-xl p-4">
       {/* Left accent bar */}
       <div className={`absolute bottom-3 left-0 top-3 w-0.5 rounded-full ${accentBg} opacity-70`} />
       <div className="pl-3">

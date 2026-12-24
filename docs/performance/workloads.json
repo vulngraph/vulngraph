@@ -4559,11 +4559,14 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "http:DELETE /api/compliance/exceptions",
         "http:GET /api/compliance",
         "http:GET /api/compliance/frameworks",
         "http:GET /api/compliance/frameworks/{id}",
         "http:GET /api/compliance/frameworks/{id}/export",
+        "http:POST /api/compliance/exceptions",
         "openapi:/api/compliance",
+        "openapi:/api/compliance/exceptions",
         "openapi:/api/compliance/frameworks",
         "openapi:/api/compliance/frameworks/{id}",
         "openapi:/api/compliance/frameworks/{id}/export"
@@ -5808,9 +5811,12 @@
       "entries": [
         "module:internal/app/compliance/domain.go",
         "module:internal/app/compliance/handler.go",
+        "module:internal/app/compliance/handler_exceptions.go",
         "module:internal/app/compliance/repo.go",
+        "module:internal/app/compliance/repo_exceptions.go",
         "module:internal/app/compliance/service.go",
         "module:internal/app/compliance/service_evidence.go",
+        "module:internal/app/compliance/service_exceptions.go",
         "module:internal/app/compliance/service_requirements.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6540,6 +6546,7 @@
         "module:internal/db/sqlcgen/approval_link_nonces.sql.go",
         "module:internal/db/sqlcgen/auth.sql.go",
         "module:internal/db/sqlcgen/code_fix.sql.go",
+        "module:internal/db/sqlcgen/compliance_exception.sql.go",
         "module:internal/db/sqlcgen/connector.sql.go",
         "module:internal/db/sqlcgen/db.go",
         "module:internal/db/sqlcgen/decision_execution.sql.go",
@@ -6641,6 +6648,7 @@
         "migration:migrations/postgres/00041_cost_collect_status.sql",
         "migration:migrations/postgres/00042_reasoning_cache_context_fingerprint.sql",
         "migration:migrations/postgres/00043_reasoning_cache_blast_lower_bound.sql",
+        "migration:migrations/postgres/00044_compliance_exceptions.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

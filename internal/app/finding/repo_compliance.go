@@ -17,9 +17,14 @@ import (
 // A SourceIaC finding names the repository that declares a resource, not a
 // failing resource, and never fails a check, so it is not counted.
 // Discover matching identities using the check index, then validate their current check.
+//
+// The unnamed flag says whether a live finding of the check names no resource:
+// distinctCheckIDs counts such a finding as live (its liveness is unknown), so
+// it is evidence no per-resource decision can account for.
 const openResourcesByCheck = openFindingsCTE + `
-	SELECT check_id, groupUniqArray(resource_id) FROM open_findings
-	WHERE resource_id != '' AND source != '` + SourceIaC + `' AND ` + notVerifiedDead + `
+	SELECT check_id, groupUniqArrayIf(resource_id, resource_id != ''), toUInt8(countIf(resource_id = '') > 0)
+	FROM open_findings
+	WHERE source != '` + SourceIaC + `' AND (resource_id = '' OR ` + notVerifiedDead + `)
 	GROUP BY check_id`
 
 // openResourcesTimeout bounds the export read: it aggregates every open
@@ -30,7 +35,29 @@ const openResourcesTimeout = 30 * time.Second
 // live finding, for the given checks. A check with no open resource-bearing
 // finding is absent from the map.
 func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (map[string][]string, error) {
+	sets, err := r.OpenResourceSets(ctx, checkIDs)
+	if err != nil {
+		return nil, fmt.Errorf("OpenResourcesByCheck: %w", err)
+	}
+	return namedResources(sets), nil
+}
+
+// namedResources is sets reduced to the checks with a named resource.
+func namedResources(sets map[string]CheckResources) map[string][]string {
 	out := map[string][]string{}
+	for id, cr := range sets {
+		if len(cr.Resources) > 0 {
+			out[id] = cr.Resources
+		}
+	}
+	return out
+}
+
+// OpenResourceSets returns, per check with an open live finding among
+// checkIDs, the distinct resources those findings name and whether one of them
+// names none.
+func (r *CHRepo) OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]CheckResources, error) {
+	out := map[string]CheckResources{}
 	if len(checkIDs) == 0 {
 		return out, nil
 	}
@@ -44,15 +71,16 @@ func (r *CHRepo) OpenResourcesByCheck(ctx context.Context, checkIDs []string) (m
 		for rows.Next() {
 			var id string
 			var resources []string
-			if err := rows.Scan(&id, &resources); err != nil {
+			var unnamed uint8
+			if err := rows.Scan(&id, &resources, &unnamed); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
-			out[id] = resources
+			out[id] = CheckResources{Resources: resources, Unnamed: unnamed != 0}
 		}
 		return rows.Err()
 	}, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("OpenResourcesByCheck: %w", err)
+		return nil, fmt.Errorf("OpenResourceSets: %w", err)
 	}
 	return out, nil
 }

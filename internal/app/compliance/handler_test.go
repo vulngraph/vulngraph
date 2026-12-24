@@ -18,9 +18,11 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 			{Control: Control{ID: "1.2", Title: "No checks yet"}, State: StateNotAssessed, StaleClouds: []string{"gcp"}, DeclaredChecks: []string{"gcp-gce-public-ip"}},
 			{Control: Control{ID: "1.3", Title: "Public IPs", CheckIDs: []string{"a", "b"}}, State: StateFailing,
 				FailingChecks: []FailingCheck{
-					{CheckID: "a", Title: "A", Severity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true},
+					{CheckID: "a", Title: "A", Severity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true, ResourceIDs: []string{"r1", "r2", "r3"}},
 					{CheckID: "b", Title: "B", Severity: "low"},
-				}, FailingResources: 3},
+				}, FailingResources: 3, IntendedResources: 1, Exceptions: []Exception{
+					{ControlID: "1.3", ResourceID: "r9", Reason: "ingress", CreatedBy: "a@x", CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)},
+				}},
 			{Control: Control{ID: "1.4", Title: "Azure only", CheckIDs: []string{"az"}}, State: StateOutOfScope},
 		},
 		Frameworks: []FrameworkCoverage{{Framework: FrameworkCIS, Total: 2, Passing: 1, NotAssessed: 1, OutOfScope: 0}},
@@ -37,14 +39,16 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 	require.JSONEq(t, `{
 		"total": 4, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 1, "out_of_scope": 1,
 		"controls": [
-			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null},
-			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null},
+			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0},
+			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0},
 			{"control": {"id": "1.3", "title": "Public IPs", "check_ids": ["a", "b"], "frameworks": []}, "state": "failing", "passing": false, "stale_clouds": [], "declared_checks": [],
 				"failing_checks": [
-					{"check_id": "a", "title": "A", "severity": "high", "remediation": "fix a", "resources": 3},
-					{"check_id": "b", "title": "B", "severity": "low", "remediation": "", "resources": null}
-				], "failing_resources": null},
-			{"control": {"id": "1.4", "title": "Azure only", "check_ids": ["az"], "frameworks": []}, "state": "out_of_scope", "passing": false, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null}
+					{"check_id": "a", "title": "A", "severity": "high", "remediation": "fix a", "resources": 3, "resource_ids": ["r1", "r2", "r3"]},
+					{"check_id": "b", "title": "B", "severity": "low", "remediation": "", "resources": null, "resource_ids": []}
+				], "failing_resources": null, "intended_resources": 1, "exceptions": [
+					{"control_id": "1.3", "resource_id": "r9", "reason": "ingress", "created_by": "a@x", "created_at": "2026-12-01T00:00:00Z", "expires_at": "2027-03-01T00:00:00Z"}
+				]},
+			{"control": {"id": "1.4", "title": "Azure only", "check_ids": ["az"], "frameworks": []}, "state": "out_of_scope", "passing": false, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0}
 		],
 		"frameworks": [{"framework": "CIS", "total": 2, "passing": 1, "failing": 0, "partial": 0, "not_assessed": 1, "out_of_scope": 0}],
 		"clouds": [

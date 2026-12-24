@@ -278,6 +278,8 @@ var sessionOnlyRoutes = []string{
 	"POST /api/alerts/channels",
 	"PUT /api/alerts/channels/{id}",
 	"DELETE /api/alerts/channels/{id}",
+	"POST /api/compliance/exceptions",
+	"DELETE /api/compliance/exceptions",
 }
 
 func TestHighImpactWritesRequireSession(t *testing.T) {

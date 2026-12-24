@@ -227,7 +227,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("serve: COMPLIANCE_FRAMEWORKS: %w", err)
 	}
 	complianceSvc := compliance.NewService(findingSvc, compliance.NewCHInventory(ch), checks.Default(), connectorSvc).
-		WithRequirements(complianceCatalog, findingSvc).WithFrameworkOptIn(complianceOptIn)
+		WithRequirements(complianceCatalog, findingSvc).WithFrameworkOptIn(complianceOptIn).
+		WithExceptions(compliance.NewPGExceptionRepo(pool), adminAudit)
 	metrics.RegisterSources(obs.Sources{
 		QueueDepth: func(ctx context.Context) []obs.QueueStat { return jobs.QueueDepths(ctx, pool) },
 		Connectors: func(ctx context.Context) []obs.ConnectorStat {

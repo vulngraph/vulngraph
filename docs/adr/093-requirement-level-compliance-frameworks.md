@@ -148,3 +148,16 @@ connector can show, for the same reason their requirement files left the build a
 reported only when `COMPLIANCE_FRAMEWORKS` names them; CIS and SOC2 always are. The setting changes
 which tags are shown, never a control's state. CIS-AWS-5.4 (unattached Elastic IPs) is cost hygiene,
 evidences no framework clause, and is no longer a control.
+
+**Amendment (2026-12-24): intended exceptions on the coarse view.** A signed-in admin may mark one
+resource intentionally out of one coarse control's requirement, with a reason and an expiry of at most
+365 days (`compliance_exceptions`, Postgres). Until it expires, a check stops failing that control only
+when every resource its open live findings name is so marked; a finding with no resource ID is never
+covered, so unknown evidence still fails. Only a resource the control fails on at the time can be
+marked, nothing creates a mark automatically, and both mark and revoke are audited. The mark changes
+nothing else: the control then passes only under the rules above (every in-scope check evaluated on a
+fresh cloud), the finding stays open, and the requirement rollup does not read marks. Finding
+suppressions stay a separate decision that never changes a control. This differs from the proposed
+[ADR 110](110-compliance-is-a-findings-view.md), which builds exceptions from suppression rules at the
+check level and never shows an excepted control as passing; the owner chose a per-control,
+per-resource mark that lets the control pass, and ADR 110 must be revised before it is accepted.

@@ -13,6 +13,49 @@ components:
               application/json:
                 schema: { $ref: '#/components/schemas/ComplianceCoverage' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+    complianceExceptions:
+      post:
+        operationId: markComplianceIntended
+        tags: [compliance]
+        summary: Mark a failing resource intentionally out of a control's requirement (admin, signed-in session only)
+        description: >-
+          A person's decision that one resource is intentionally out of one
+          control's requirement (an ingress load balancer internet-facing by
+          design, a repository public on purpose). Until expires_at the control
+          does not fail on that resource; the finding is untouched, and a
+          finding that names no resource is never covered. Only a resource the
+          control fails on now can be marked (409 otherwise). reason and
+          expires_at (at most 365 days away) are required. Upserts the
+          (control, resource) pair. An API key gets 403. Audited as
+          compliance.exception_create.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarkIntendedRequest' }
+        responses:
+          '201':
+            description: Exception recorded.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/ComplianceException' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+      delete:
+        operationId: revokeComplianceIntended
+        tags: [compliance]
+        summary: Revoke an intended exception (admin, signed-in session only)
+        description: Audited as compliance.exception_revoke. The control fails on the resource again.
+        parameters:
+          - { name: control_id, in: query, required: true, schema: { type: string } }
+          - { name: resource_id, in: query, required: true, schema: { type: string } }
+        responses:
+          '204': { description: Exception revoked. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
     listComplianceFrameworks:
       get:
         operationId: listComplianceFrameworks
@@ -67,6 +110,24 @@ components:
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
   schemas:
+    MarkIntendedRequest:
+      type: object
+      required: [control_id, resource_id, reason, expires_at]
+      properties:
+        control_id: { type: string }
+        resource_id: { type: string }
+        reason: { type: string }
+        expires_at: { type: string, format: date-time }
+    ComplianceException:
+      type: object
+      required: [control_id, resource_id, reason, created_by, created_at, expires_at]
+      properties:
+        control_id: { type: string }
+        resource_id: { type: string }
+        reason: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     ComplianceFrameworkSummary:
       type: object
       required: [id, name, version, source, total, passing, failing, unknown, manual]
@@ -228,8 +289,17 @@ components:
           items: { type: string }
     ControlStatus:
       type: object
-      required: [control, state, passing, stale_clouds, declared_checks, failing_checks, failing_resources]
+      required: [control, state, passing, stale_clouds, declared_checks, failing_checks, failing_resources, exceptions, intended_resources]
       properties:
+        exceptions:
+          type: array
+          items: { $ref: '#/components/schemas/ComplianceException' }
+          description: The control's unexpired intended exceptions.
+        intended_resources:
+          type: integer
+          description: >-
+            Resources the control's live checks fail on that an unexpired
+            exception sets aside; they do not fail the control.
         control: { $ref: '#/components/schemas/Control' }
         failing_checks:
           type: array
@@ -281,8 +351,12 @@ components:
           description: state == passing (a partial or not-assessed control is not passing).
     FailingCheck:
       type: object
-      required: [check_id, title, severity, remediation, resources]
+      required: [check_id, title, severity, remediation, resources, resource_ids]
       properties:
+        resource_ids:
+          type: array
+          items: { type: string }
+          description: At most 50 of the failing resources, sorted; resources is the full count.
         check_id: { type: string }
         title: { type: string }
         severity: { type: string }

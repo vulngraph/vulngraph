@@ -1639,6 +1639,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/compliance/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a failing resource intentionally out of a control's requirement (admin, signed-in session only)
+         * @description A person's decision that one resource is intentionally out of one control's requirement (an ingress load balancer internet-facing by design, a repository public on purpose). Until expires_at the control does not fail on that resource; the finding is untouched, and a finding that names no resource is never covered. Only a resource the control fails on now can be marked (409 otherwise). reason and expires_at (at most 365 days away) are required. Upserts the (control, resource) pair. An API key gets 403. Audited as compliance.exception_create.
+         */
+        post: operations["markComplianceIntended"];
+        /**
+         * Revoke an intended exception (admin, signed-in session only)
+         * @description Audited as compliance.exception_revoke. The control fails on the resource again.
+         */
+        delete: operations["revokeComplianceIntended"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/compliance/frameworks": {
         parameters: {
             query?: never;
@@ -5006,6 +5030,16 @@ export interface components {
             verdict: "approved" | "risk_accepted" | "denied";
             note?: string;
         };
+        ComplianceException: {
+            control_id: string;
+            resource_id: string;
+            reason: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         Control: {
             id: string;
             title: string;
@@ -5013,6 +5047,8 @@ export interface components {
             frameworks: string[];
         };
         FailingCheck: {
+            /** @description At most 50 of the failing resources, sorted; resources is the full count. */
+            resource_ids: string[];
             check_id: string;
             title: string;
             severity: string;
@@ -5022,6 +5058,10 @@ export interface components {
             resources: number | null;
         };
         ControlStatus: {
+            /** @description The control's unexpired intended exceptions. */
+            exceptions: components["schemas"]["ComplianceException"][];
+            /** @description Resources the control's live checks fail on that an unexpired exception sets aside; they do not fail the control. */
+            intended_resources: number;
             control: components["schemas"]["Control"];
             /** @description The control's checks with an open live finding, in mapping order: what fails it and how to fix each. Empty unless state is failing. */
             failing_checks: components["schemas"]["FailingCheck"][];
@@ -5093,6 +5133,13 @@ export interface components {
             frameworks: components["schemas"]["FrameworkCoverage"][];
             /** @description Evidence health of every in-scope cloud, in provider order. */
             clouds: components["schemas"]["ComplianceCloud"][];
+        };
+        MarkIntendedRequest: {
+            control_id: string;
+            resource_id: string;
+            reason: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         ComplianceFrameworkSummary: {
             /** @description e.g. nist-800-53-r5, or the id of a custom framework */
@@ -8904,6 +8951,58 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    markComplianceIntended: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkIntendedRequest"];
+            };
+        };
+        responses: {
+            /** @description Exception recorded. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceException"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    revokeComplianceIntended: {
+        parameters: {
+            query: {
+                control_id: string;
+                resource_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exception revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listComplianceFrameworks: {

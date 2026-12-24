@@ -129,21 +129,27 @@ func (f fakeFindings) OpenCheckIDs(_ context.Context, _ string) (finding.OpenChe
 	return splitOpen(f.findings, nil), nil
 }
 
-func (f fakeFindings) OpenResourcesByCheck(_ context.Context, ids []string) (map[string][]string, error) {
+func (f fakeFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {
 	return openResources(f.findings, nil, ids), nil
 }
 
-// openResources is finding.CHRepo.OpenResourcesByCheck over fs: per requested
-// check, the distinct resources of its open live findings that name one.
-func openResources(fs []finding.Finding, dead map[string]bool, ids []string) map[string][]string {
-	out := map[string][]string{}
+// openResources is finding.CHRepo.OpenResourceSets over fs: per requested
+// check with an open live finding, the distinct resources those findings name
+// and whether one names none.
+func openResources(fs []finding.Finding, dead map[string]bool, ids []string) map[string]finding.CheckResources {
+	out := map[string]finding.CheckResources{}
 	for _, fnd := range fs {
-		if fnd.ResourceID == "" || dead[fnd.ResourceID] || fnd.Source == finding.SourceIaC || !slices.Contains(ids, fnd.CheckID) {
+		if fnd.CheckID == "" || dead[fnd.ResourceID] || fnd.Source == finding.SourceIaC || !slices.Contains(ids, fnd.CheckID) {
 			continue
 		}
-		if !slices.Contains(out[fnd.CheckID], fnd.ResourceID) {
-			out[fnd.CheckID] = append(out[fnd.CheckID], fnd.ResourceID)
+		cr := out[fnd.CheckID]
+		switch {
+		case fnd.ResourceID == "":
+			cr.Unnamed = true
+		case !slices.Contains(cr.Resources, fnd.ResourceID):
+			cr.Resources = append(cr.Resources, fnd.ResourceID)
 		}
+		out[fnd.CheckID] = cr
 	}
 	return out
 }
@@ -213,7 +219,7 @@ func (f livenessAwareFindings) OpenCheckIDs(context.Context, string) (finding.Op
 	return splitOpen(f.findings, f.dead), nil
 }
 
-func (f livenessAwareFindings) OpenResourcesByCheck(_ context.Context, ids []string) (map[string][]string, error) {
+func (f livenessAwareFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {
 	return openResources(f.findings, f.dead, ids), nil
 }
 

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronRight, Sparkles } from "lucide-react";
-import { useCompliance, useFindingClusters } from "../lib/queries";
+import { useCompliance, useFindingClusters, useIsAdmin, useMarkIntended, useRevokeIntended } from "../lib/queries";
+import { ExpiryLabel, ExpiryPicker } from "../components/SuppressionExpiry";
+import { expiryBounds, expiryToISO } from "../lib/expiry";
 import type { ComplianceCoverage, FindingCluster } from "../lib/api";
 import { Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
 import { openAssistant } from "../lib/assistant";
@@ -14,6 +16,7 @@ import { ComplianceRequirements } from "./ComplianceRequirements";
 type ControlStatus = ComplianceCoverage["controls"][number];
 type FailingCheck = ControlStatus["failing_checks"][number];
 type Cloud = ComplianceCoverage["clouds"][number];
+type Exception = ControlStatus["exceptions"][number];
 
 // FRAMEWORK_GLOSSARY says what each framework tag is. The tags say which
 // framework a control's checks speak to; they are not an audit of it.
@@ -410,6 +413,42 @@ function DeclaredNote({ c }: { c: ControlStatus }) {
   );
 }
 
+// IntendedNote lists the resources a person marked intentionally out of the
+// control's requirement: they do not fail it until the mark expires.
+function IntendedNote({ c }: { c: ControlStatus }) {
+  const [open, setOpen] = useState(false);
+  const isAdmin = useIsAdmin();
+  const revoke = useRevokeIntended();
+  const exc = c.exceptions ?? [];
+  if (exc.length === 0) return null;
+  const soonest = exc.reduce((a, b) => (a.expires_at < b.expires_at ? a : b));
+  return (
+    <div className="mt-0.5 font-sans text-[10px] text-text-3" data-testid="intended-note">
+      <button type="button" className="underline decoration-dotted hover:text-teal"
+        onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}>
+        {exc.length} resource{exc.length !== 1 ? "s" : ""} intended
+      </button>
+      {", "}<ExpiryLabel expiresAt={soonest.expires_at} />
+      {open && (
+        <ul className="mt-1 space-y-1" onClick={(e) => e.stopPropagation()}>
+          {exc.map((x: Exception) => (
+            <li key={x.resource_id} className="flex flex-wrap items-center gap-2" data-testid="intended-exception">
+              <span className="font-mono text-text-2">{x.resource_id}</span>
+              <span>“{x.reason}” · {x.created_by} · <ExpiryLabel expiresAt={x.expires_at} /></span>
+              {isAdmin && (
+                <button type="button" className="text-teal hover:underline" disabled={revoke.isPending}
+                  onClick={() => revoke.mutate({ controlId: c.control.id, resourceId: x.resource_id })}>
+                  Revoke
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: Map<string, FindingCluster> }) {
   const [open, setOpen] = useState(false);
   const worstSeverity = c.failing_checks.reduce<string>(
@@ -436,6 +475,7 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
           </div>
           <ControlMeta c={c} />
           <DeclaredNote c={c} />
+          <IntendedNote c={c} />
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 text-[11px] tabular-nums text-text-2">
           {worstSeverity && <SeverityBadge severity={worstSeverity} />}
@@ -448,7 +488,7 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
       {open && (
         <div className="space-y-2 bg-bg/40 px-4 py-3">
           {c.failing_checks.map((f) => (
-            <FailingCheckCard key={f.check_id} check={f} cluster={clusters.get(f.check_id)} />
+            <FailingCheckCard key={f.check_id} controlId={c.control.id} check={f} cluster={clusters.get(f.check_id)} />
           ))}
         </div>
       )}
@@ -456,7 +496,7 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
   );
 }
 
-function FailingCheckCard({ check: f, cluster: cl }: { check: FailingCheck; cluster?: FindingCluster }) {
+function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: string; check: FailingCheck; cluster?: FindingCluster }) {
   const title = f.title || cl?.title || f.check_id;
   const fix = f.remediation || (cl && !cl.remediation_differs ? cl.remediation : "") || "";
   return (
@@ -476,6 +516,18 @@ function FailingCheckCard({ check: f, cluster: cl }: { check: FailingCheck; clus
               <span className="text-text-3">Fix: </span>
               <span className="text-text-2">{fix}</span>
             </div>
+          )}
+          {(f.resource_ids ?? []).length > 0 && (
+            <ul className="mt-1.5 space-y-1">
+              {f.resource_ids.map((r) => (
+                <ResourceRow key={r} controlId={controlId} resourceId={r} />
+              ))}
+              {f.resources !== null && f.resources > f.resource_ids.length && (
+                <li className="text-[11px] text-text-3">
+                  and {f.resources - f.resource_ids.length} more — open "View findings" for every one
+                </li>
+              )}
+            </ul>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -505,6 +557,66 @@ function FailingCheckCard({ check: f, cluster: cl }: { check: FailingCheck; clus
   );
 }
 
+// ResourceRow is one failing resource. An admin can mark it intended for this
+// control: a form asks for the reason and the expiry, never a browser dialog.
+function ResourceRow({ controlId, resourceId }: { controlId: string; resourceId: string }) {
+  const isAdmin = useIsAdmin();
+  const mark = useMarkIntended();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [expiry, setExpiry] = useState(() => expiryBounds().initial);
+  return (
+    <li className="text-[11px]" data-testid="failing-resource">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="break-all font-mono text-text-2">{resourceId}</span>
+        {isAdmin && !open && (
+          <button type="button" className="text-teal hover:underline" onClick={() => setOpen(true)}>
+            Mark intended
+          </button>
+        )}
+      </div>
+      {open && (
+        <form
+          aria-label={`Mark ${resourceId} intended`}
+          className="mt-1 flex flex-wrap items-end gap-2 rounded border border-border-subtle bg-surface-2 p-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!reason.trim()) return;
+            mark.mutate(
+              { controlId, resourceId, reason: reason.trim(), expiresAt: expiryToISO(expiry) },
+              { onSuccess: () => setOpen(false) },
+            );
+          }}
+        >
+          <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-text-3">
+            Why is this intended?
+            <textarea
+              aria-label="reason"
+              required
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={2}
+              placeholder="e.g. public ingress load balancer for the API"
+              className="rounded border border-border-subtle bg-surface px-1.5 py-1 text-[11px] text-text"
+            />
+          </label>
+          <ExpiryPicker value={expiry} onChange={setExpiry} label="until" ariaLabel="exception expiry" />
+          <button type="submit" disabled={!reason.trim() || mark.isPending}
+            className="rounded border border-teal/30 bg-teal/10 px-2 py-1 text-teal hover:bg-teal/20 disabled:opacity-50">
+            Save
+          </button>
+          <button type="button" className="px-2 py-1 text-text-3 hover:text-text" onClick={() => setOpen(false)}>
+            Cancel
+          </button>
+          {mark.isError && (
+            <span className="w-full text-red" role="alert">{(mark.error as Error).message}</span>
+          )}
+        </form>
+      )}
+    </li>
+  );
+}
+
 // unassessedReason says why a control with no failing finding cannot pass, in
 // terms of what would unblock it.
 function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; stale: boolean } {
@@ -531,6 +643,7 @@ function UnassessedRow({ status: c, clouds }: { status: ControlStatus; clouds: C
           <span className="text-sm text-text-2">{c.control.title}</span>
           <ControlMeta c={c} />
           <DeclaredNote c={c} />
+          <IntendedNote c={c} />
           <p className="mt-1 text-[11px] leading-snug text-text-3" data-testid="unassessed-reason">
             {why}{" "}
             {stale && <Link to="/connectors" className="text-teal hover:underline">Open connectors →</Link>}
@@ -550,6 +663,7 @@ function PlainRow({ status: c, detail }: { status: ControlStatus; detail: string
       <span className="text-sm text-text-2">{c.control.title}</span>
       <ControlMeta c={c} />
       <DeclaredNote c={c} />
+      <IntendedNote c={c} />
       <p className="mt-1 text-[11px] leading-snug text-text-3">{detail}</p>
     </div>
   );

@@ -247,6 +247,15 @@ type CodeFixTag struct {
 	LastRefusedAt   pgtype.Timestamptz
 }
 
+type ComplianceException struct {
+	ControlID  string
+	ResourceID string
+	Reason     string
+	CreatedBy  string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+}
+
 type Connector struct {
 	ID                 string
 	Type               string

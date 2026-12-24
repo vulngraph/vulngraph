@@ -54,6 +54,11 @@ type ControlStatusResponse struct {
 	// null when a failing check's findings name no resource (unknown, never 0).
 	FailingChecks    []FailingCheckResponse `json:"failing_checks"`
 	FailingResources *int                   `json:"failing_resources"`
+	// Exceptions: the control's unexpired intended exceptions.
+	// IntendedResources: resources its live checks fail on that an exception
+	// sets aside.
+	Exceptions        []ExceptionResponse `json:"exceptions"`
+	IntendedResources int                 `json:"intended_resources"`
 }
 
 // FailingCheckResponse is one check failing a control. Resources is null when
@@ -64,6 +69,8 @@ type FailingCheckResponse struct {
 	Severity    string `json:"severity"`
 	Remediation string `json:"remediation"`
 	Resources   *int   `json:"resources"`
+	// ResourceIDs: at most 50 of those resources, sorted.
+	ResourceIDs []string `json:"resource_ids"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -107,6 +114,7 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 			DeclaredChecks:   orEmpty(st.DeclaredChecks),
 			FailingChecks:    failingCheckResponses(st.FailingChecks),
 			FailingResources: countOrNil(st.FailingResources, st.FailingResourcesKnown),
+			Exceptions:       exceptionResponses(st.Exceptions), IntendedResources: st.IntendedResources,
 		})
 	}
 	for _, f := range c.Frameworks {
@@ -119,7 +127,15 @@ func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
 	out := make([]FailingCheckResponse, 0, len(fcs))
 	for _, fc := range fcs {
 		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, Severity: fc.Severity,
-			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown)})
+			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown), ResourceIDs: orEmpty(fc.ResourceIDs)})
+	}
+	return out
+}
+
+func exceptionResponses(es []Exception) []ExceptionResponse {
+	out := make([]ExceptionResponse, 0, len(es))
+	for _, e := range es {
+		out = append(out, exceptionResponse(e))
 	}
 	return out
 }

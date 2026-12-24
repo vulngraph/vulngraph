@@ -283,7 +283,46 @@ type Status struct {
 	// measurement, never "fails on nothing".
 	FailingResources      int  `json:"failing_resources"`
 	FailingResourcesKnown bool `json:"failing_resources_known"`
+	// Exceptions are the control's unexpired intended exceptions.
+	// IntendedResources counts the resources its live checks fail on that an
+	// exception sets aside.
+	Exceptions        []Exception `json:"exceptions"`
+	IntendedResources int         `json:"intended_resources"`
 }
+
+// Exception is a person's decision that one resource is intentionally out of
+// one control's requirement (an ingress load balancer internet-facing by
+// design, a repository public on purpose). Until ExpiresAt the control does
+// not fail on that resource; the finding itself is untouched, and a finding
+// that names no resource is never covered. Made only by a signed-in admin,
+// never automatically, and audited.
+type Exception struct {
+	ControlID  string    `json:"control_id"`
+	ResourceID string    `json:"resource_id"`
+	Reason     string    `json:"reason"`
+	CreatedBy  string    `json:"created_by"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// Expired reports whether the exception has stopped applying at now.
+func (e Exception) Expired(now time.Time) bool { return !now.Before(e.ExpiresAt) }
+
+// Exception errors.
+var (
+	ErrUnknownControl     = errors.New("compliance: unknown control")
+	ErrMissingResource    = errors.New("compliance: resource_id is required")
+	ErrMissingReason      = errors.New("compliance: a reason is required")
+	ErrResourceNotFailing = errors.New("compliance: the control does not fail on that resource")
+	ErrExceptionNotFound  = errors.New("compliance: exception not found")
+)
+
+// Audit actions and target of an exception change.
+const (
+	AuditActionExceptionCreate = "compliance.exception_create"
+	AuditActionExceptionRevoke = "compliance.exception_revoke"
+	AuditTargetException       = "compliance_exception"
+)
 
 // FailingCheck is one check failing a control, with the fix the check
 // prescribes and the resources it fails on.
@@ -296,6 +335,8 @@ type FailingCheck struct {
 	// ResourcesKnown is false when its findings name no resource.
 	Resources      int  `json:"resources"`
 	ResourcesKnown bool `json:"resources_known"`
+	// ResourceIDs are the first maxListedResources of those resources, sorted.
+	ResourceIDs []string `json:"resource_ids"`
 }
 
 // FrameworkCoverage is the per-state rollup for one framework.

@@ -11,14 +11,17 @@ type Ctl = {
   passing: boolean;
   stale_clouds: string[];
   declared_checks: string[];
-  failing_checks: { check_id: string; title: string; severity: string; remediation: string; resources: number | null }[];
+  failing_checks: { check_id: string; title: string; severity: string; remediation: string; resources: number | null; resource_ids: string[] }[];
   failing_resources: number | null;
+  exceptions: { control_id: string; resource_id: string; reason: string; created_by: string; created_at: string; expires_at: string }[];
+  intended_resources: number;
 };
 
 function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {}): Ctl {
   return {
     control: { id, title, check_ids: [`${id}-check`], frameworks: ["SOC2"] },
     state, passing: state === "passing", stale_clouds: [], declared_checks: [], failing_checks: [], failing_resources: null,
+    exceptions: [], intended_resources: 0,
     ...extra,
   };
 }
@@ -26,20 +29,20 @@ function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {})
 const CONTROLS: Ctl[] = [
   ctl("CIS-AWS-5.2", "Subnets do not auto-assign public IPs", "failing", {
     control: { id: "CIS-AWS-5.2", title: "Subnets do not auto-assign public IPs", check_ids: ["aws-subnet-auto-assign-public-ip"], frameworks: [] },
-    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", severity: "low", remediation: "Turn it off.", resources: 40 }],
+    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", severity: "low", remediation: "Turn it off.", resources: 40, resource_ids: [] }],
     failing_resources: 40,
   }),
   ctl("SOC2-CC6.3-AWS", "IAM principals hold no privesc", "failing", {
     control: { id: "SOC2-CC6.3-AWS", title: "IAM principals hold no privesc", check_ids: ["aws-privesc-18", "aws-privesc-02"], frameworks: ["SOC2", "HIPAA"] },
     failing_checks: [
-      { check_id: "aws-privesc-18", title: "Privilege escalation: ec2:ModifyInstanceAttribute", severity: "high", remediation: "Scope the permissions.", resources: 96 },
-      { check_id: "aws-privesc-02", title: "Privilege escalation: iam:SetDefaultPolicyVersion", severity: "critical", remediation: "", resources: null },
+      { check_id: "aws-privesc-18", title: "Privilege escalation: ec2:ModifyInstanceAttribute", severity: "high", remediation: "Scope the permissions.", resources: 96, resource_ids: [] },
+      { check_id: "aws-privesc-02", title: "Privilege escalation: iam:SetDefaultPolicyVersion", severity: "critical", remediation: "", resources: null, resource_ids: [] },
     ],
     failing_resources: null,
   }),
   ctl("CIS-AWS-4.1", "EC2 not internet-exposed", "failing", {
     control: { id: "CIS-AWS-4.1", title: "EC2 not internet-exposed", check_ids: ["aws-ec2-public-ip"], frameworks: ["SOC2"] },
-    failing_checks: [{ check_id: "aws-ec2-public-ip", title: "EC2 instance has a public IP", severity: "low", remediation: "Remove the public IP.", resources: 70 }],
+    failing_checks: [{ check_id: "aws-ec2-public-ip", title: "EC2 instance has a public IP", severity: "low", remediation: "Remove the public IP.", resources: 70, resource_ids: ["i-1", "i-2"] }],
     failing_resources: 70,
   }),
   ctl("CIS-AWS-2.1", "S3 buckets not public", "not_assessed", { stale_clouds: ["aws"] }),
@@ -233,4 +236,72 @@ test("PCI-DSS and HIPAA appear only when the server reports them (COMPLIANCE_FRA
   expect(screen.getByText(/AICPA Trust Services Criteria/)).toBeInTheDocument();
   expect(screen.queryByText(/protected health information/)).not.toBeInTheDocument();
   expect(screen.queryByText("HIPAA")).not.toBeInTheDocument();
+});
+
+const IN_30_DAYS = new Date(Date.now() + 30 * 24 * 3600_000).toISOString();
+
+test("an admin marks a failing resource intended through a form with a reason and an expiry", async () => {
+  mockCompliance();
+  let posted: Record<string, string> | undefined;
+  server.use(http.post("/api/compliance/exceptions", async ({ request }) => {
+    posted = (await request.json()) as Record<string, string>;
+    return HttpResponse.json({ ...posted, created_by: "admin@example.com", created_at: new Date().toISOString() }, { status: 201 });
+  }));
+  renderApp("/compliance");
+
+  fireEvent.click(await screen.findByText("EC2 not internet-exposed"));
+  const rows = await screen.findAllByTestId("failing-resource");
+  expect(rows.map((r) => r.querySelector("span")?.textContent)).toEqual(["i-1", "i-2"]);
+  expect(screen.getByText(/and 68 more/)).toBeInTheDocument();
+  fireEvent.click(within(rows[0]).getByRole("button", { name: "Mark intended" }));
+
+  const form = await screen.findByRole("form", { name: "Mark i-1 intended" });
+  const save = within(form).getByRole("button", { name: "Save" });
+  expect(save).toBeDisabled();
+  expect(within(form).getByLabelText("exception expiry")).toHaveValue(new Date(Date.now() + 90 * 24 * 3600_000).toLocaleDateString("sv"));
+  fireEvent.change(within(form).getByLabelText("reason"), { target: { value: "bastion, by design" } });
+  fireEvent.click(save);
+
+  await waitFor(() => expect(posted).toBeDefined());
+  expect(posted?.control_id).toBe("CIS-AWS-4.1");
+  expect(posted?.resource_id).toBe("i-1");
+  expect(posted?.reason).toBe("bastion, by design");
+  expect(new Date(posted?.expires_at ?? "").getTime()).toBeGreaterThan(Date.now() + 89 * 24 * 3600_000);
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Mark i-1 intended" })).not.toBeInTheDocument());
+});
+
+test("a non-admin sees the failing resources but cannot mark one intended", async () => {
+  mockCompliance();
+  server.use(meHandler("viewer"));
+  renderApp("/compliance");
+
+  fireEvent.click(await screen.findByText("EC2 not internet-exposed"));
+  expect(await screen.findAllByTestId("failing-resource")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Mark intended" })).not.toBeInTheDocument();
+});
+
+test("a control lists its intended resources with their expiry, and an admin can revoke one", async () => {
+  const exceptions = [
+    { control_id: "CIS-AWS-4.1", resource_id: "i-bastion", reason: "bastion, by design", created_by: "a@x", created_at: "2026-12-01T00:00:00Z", expires_at: IN_30_DAYS },
+    { control_id: "CIS-AWS-4.1", resource_id: "i-vpn", reason: "vpn endpoint", created_by: "a@x", created_at: "2026-12-01T00:00:00Z", expires_at: IN_30_DAYS },
+  ];
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "CIS-AWS-4.1" ? { ...c, exceptions, intended_resources: 2 } : c)),
+  });
+  let revoked: string | undefined;
+  server.use(http.delete("/api/compliance/exceptions", ({ request }) => {
+    revoked = new URL(request.url).search;
+    return new HttpResponse(null, { status: 204 });
+  }));
+  renderApp("/compliance");
+
+  const note = await screen.findByTestId("intended-note");
+  expect(note).toHaveTextContent("2 resources intended, expires in 30d");
+  fireEvent.click(within(note).getByRole("button", { name: "2 resources intended" }));
+  const items = within(note).getAllByTestId("intended-exception");
+  expect(items[0]).toHaveTextContent("i-bastion");
+  expect(items[0]).toHaveTextContent("bastion, by design");
+  fireEvent.click(within(items[0]).getByRole("button", { name: "Revoke" }));
+  await waitFor(() => expect(revoked).toBe("?control_id=CIS-AWS-4.1&resource_id=i-bastion"));
 });

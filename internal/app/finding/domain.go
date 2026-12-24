@@ -216,6 +216,15 @@ type OpenChecks struct {
 	Declared []string
 }
 
+// CheckResources is one check's open live evidence: the distinct resources its
+// findings name, and whether any of its findings names no resource (Unnamed).
+// An unnamed finding is evidence about a resource nobody can point at, so no
+// per-resource decision can account for it.
+type CheckResources struct {
+	Resources []string
+	Unnamed   bool
+}
+
 // OpenKey is the narrow identity of an open finding: enough for a caller to
 // decide whether it is a resolution candidate without hydrating the full row.
 type OpenKey struct {

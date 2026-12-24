@@ -28,6 +28,7 @@ import {
   type PackageFindingsRollup,
   type BlastRadius,
   type ComplianceCoverage,
+  type ComplianceException,
   type ComplianceFramework,
   type ComplianceFrameworkList,
   type Connector,
@@ -1369,6 +1370,29 @@ export function useDecisionsInfinite(filter: DecisionFilter = {}) {
 
 export function useCompliance() {
   return useQuery({ queryKey: ["compliance"], queryFn: () => api.get<ComplianceCoverage>("/api/compliance") });
+}
+
+// Mark a failing resource intentionally out of one control's requirement
+// (admin, signed-in session only). reason and expiresAt (RFC 3339) are required.
+export function useMarkIntended() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: { controlId: string; resourceId: string; reason: string; expiresAt: string }) =>
+      api.post<ComplianceException>("/api/compliance/exceptions", {
+        control_id: p.controlId, resource_id: p.resourceId, reason: p.reason, expires_at: p.expiresAt,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
+  });
+}
+
+// Revoke an intended exception: the control fails on the resource again.
+export function useRevokeIntended() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (p: { controlId: string; resourceId: string }) =>
+      api.del<void>(`/api/compliance/exceptions?${new URLSearchParams({ control_id: p.controlId, resource_id: p.resourceId })}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["compliance"] }),
+  });
 }
 
 // Requirement-level compliance frameworks (ADR 093).

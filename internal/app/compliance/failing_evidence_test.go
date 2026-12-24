@@ -63,7 +63,7 @@ func TestCompute_FailingControlsNameTheirChecksAndResources(t *testing.T) {
 
 type openResourcesErr struct{ fakeFindings }
 
-func (openResourcesErr) OpenResourcesByCheck(context.Context, []string) (map[string][]string, error) {
+func (openResourcesErr) OpenResourceSets(context.Context, []string) (map[string]finding.CheckResources, error) {
 	return nil, errors.New("ch down")
 }
 

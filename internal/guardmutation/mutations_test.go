@@ -1356,10 +1356,31 @@ var mutations = []Mutation{
 		Why:  "a control tagged and rolled up under HIPAA or PCI-DSS on an estate nobody said holds PHI or cardholder data",
 	},
 	{
+		Guard: "TestCompute_IntendedExceptionSetsAResourceAside", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "		if e.Expired(now) {\n			continue\n		}",
+		New:  "		if false {\n			continue\n		}",
+		Why:  "an intended exception that has expired still setting its resource aside, so a control nobody re-reviewed keeps not failing",
+	},
+	{
+		Guard: "TestCompute_IntendedExceptionSetsAResourceAside", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "unnamed := !read || cr.Unnamed || len(cr.Resources) == 0",
+		New:  "unnamed := !read || len(cr.Resources) == 0",
+		Why:  "a control passing once its named resources are marked intended while a finding naming no resource still fails it",
+	},
+	{
+		Guard: "TestMarkIntended", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "	if !failsOn {",
+		New:  "	if false {",
+		Why:  "an exception made for a resource the control does not fail on, set aside in advance for whatever later lands on it",
+	},
+	{
 		Guard: "TestCompute_FailingControlsNameTheirChecksAndResources", Pkg: "./internal/app/compliance",
-		File: "internal/app/compliance/service.go",
-		Old:  "fc.Resources, fc.ResourcesKnown = len(res), len(res) > 0",
-		New:  "fc.Resources, fc.ResourcesKnown = len(res), true",
+		File: "internal/app/compliance/service_exceptions.go",
+		Old:  "fc.Resources, fc.ResourcesKnown = len(rest), !ce.unknown[id]",
+		New:  "fc.Resources, fc.ResourcesKnown = len(rest), true",
 		Why:  "a failing check whose findings name no resource reported as failing on zero resources",
 	},
 	{
@@ -12022,8 +12043,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCompute_IaCEvidenceNeverFailsAControl", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service.go",
-		Old:  "failingChecks, declared := setOf(open.Live), setOf(open.Declared)",
-		New:  "failingChecks, declared := setOf(append(open.Live, open.Declared...)), setOf(open.Declared)",
+		Old:  "live, declared := setOf(open.Live), setOf(open.Declared)",
+		New:  "live, declared := setOf(append(open.Live, open.Declared...)), setOf(open.Declared)",
 		Why:  "sample Terraform in a fork fails CIS-GCP-4.1 in an estate with no GCP connector: a declaration read as a live control failure",
 	},
 	{
@@ -12064,8 +12085,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOpenCheckIDsSplitsDeclaredFromLive", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/repo_compliance.go",
-		Old:  "WHERE resource_id != '' AND source != '` + SourceIaC + `' AND ",
-		New:  "WHERE resource_id != '' AND ",
+		Old:  "WHERE source != '` + SourceIaC + `' AND (resource_id = '' OR ",
+		New:  "WHERE (resource_id = '' OR ",
 		Why:  "the auditor export counts the repository that declares a resource as a failing resource",
 	},
 	{

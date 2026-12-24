@@ -22,7 +22,7 @@ import (
 // findings exist.
 type CheckIDs interface {
 	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
-	OpenResources
+	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]finding.CheckResources, error)
 }
 
 // Inventory supplies, among spec.Types, one representative live asset per
@@ -81,6 +81,10 @@ type Service struct {
 	// optIn is the opt-in frameworks COMPLIANCE_FRAMEWORKS enables
 	// (WithFrameworkOptIn); none by default.
 	optIn []string
+	// exceptions and audit back the intended exceptions
+	// (service_exceptions.go); set by WithExceptions.
+	exceptions ExceptionStore
+	audit      Auditor
 }
 
 // WithFrameworkOptIn reports the opt-in frameworks fws (ParseFrameworkOptIn)
@@ -125,7 +129,9 @@ func NewService(findings CheckIDs, inventory Inventory, registry *checks.Registr
 // none did. A check on a stale cloud (cloudEvidence, the gate the requirement
 // rollup applies) evaluated nothing anyone can vouch for.
 // An IaC finding never fails a control: it is what a repository declares, not
-// what runs, and is reported apart in DeclaredChecks (ADR 111).
+// what runs, and is reported apart in DeclaredChecks (ADR 111). A resource a
+// person marked intended for the control (an unexpired Exception) does not
+// fail it; a finding that names no resource always can.
 // Uses a distinct-check_id query so accuracy is not bounded by the findings
 // page size.
 func (s *Service) Compute(ctx context.Context) (Coverage, error) {
@@ -139,13 +145,22 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
 
-	failingChecks, declared := setOf(open.Live), setOf(open.Declared)
+	live, declared := setOf(open.Live), setOf(open.Declared)
+	sets, err := s.liveResourceSets(ctx, live)
+	if err != nil {
+		return Coverage{}, fmt.Errorf("Compute: %w", err)
+	}
+	exc, err := s.activeExceptions(ctx)
+	if err != nil {
+		return Coverage{}, fmt.Errorf("Compute: %w", err)
+	}
 
 	cov := Coverage{Total: len(controls), Controls: make([]Status, 0, len(controls)), Clouds: sortedClouds(ev.clouds)}
 	// Per-framework rollup: a control counts toward every framework it satisfies.
 	fwCov := map[string]*FrameworkCoverage{}
 	for _, c := range controls {
-		state := controlState(c, failingChecks, ev)
+		ce := evidenceFor(c, live, sets, exc[c.ID])
+		state := controlState(c, ce.failing, ev)
 		countState(&cov.Passing, &cov.Failing, &cov.Partial, &cov.NotAssessed, &cov.OutOfScope, state)
 		c.Frameworks = s.frameworks(c.ID)
 		for _, fw := range c.Frameworks {
@@ -157,11 +172,13 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 			fc.Total++
 			countState(&fc.Passing, &fc.Failing, &fc.Partial, &fc.NotAssessed, &fc.OutOfScope, state)
 		}
-		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing,
-			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared)})
-	}
-	if err := s.attachFailingEvidence(ctx, cov.Controls, failingChecks); err != nil {
-		return Coverage{}, fmt.Errorf("Compute: %w", err)
+		st := Status{Control: c, State: state, Passing: state == StatePassing,
+			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared),
+			Exceptions: exceptionsOf(exc[c.ID]), IntendedResources: ce.intended}
+		if state == StateFailing {
+			st.FailingChecks, st.FailingResources, st.FailingResourcesKnown = s.failingChecksOf(c, ce)
+		}
+		cov.Controls = append(cov.Controls, st)
 	}
 	// Stable framework order for the UI.
 	for _, fw := range frameworkOrder {
@@ -186,51 +203,6 @@ func countState(passing, failing, partial, notAssessed, outOfScope *int, state s
 	default:
 		*notAssessed++
 	}
-}
-
-// attachFailingEvidence fills each failing control's failing checks and the
-// distinct resources they fail on, read with OpenResourcesByCheck, which
-// shares the failing set's definition of open and alive, so a count cannot
-// disagree with the state. A failing check whose findings name no resource
-// leaves its count, and its control's, unknown: never zero.
-func (s *Service) attachFailingEvidence(ctx context.Context, sts []Status, failing map[string]bool) error {
-	var ids []string
-	for _, st := range sts {
-		for _, id := range st.Control.CheckIDs {
-			if failing[id] {
-				ids = append(ids, id)
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	slices.Sort(ids)
-	resources, err := s.findings.OpenResourcesByCheck(ctx, slices.Compact(ids))
-	if err != nil {
-		return fmt.Errorf("attachFailingEvidence: %w", err)
-	}
-	for i, st := range sts {
-		if st.State != StateFailing {
-			continue
-		}
-		seen, known := map[string]bool{}, true
-		for _, id := range st.Control.CheckIDs {
-			if !failing[id] {
-				continue
-			}
-			res := resources[id]
-			fc := s.failingCheck(id)
-			fc.Resources, fc.ResourcesKnown = len(res), len(res) > 0
-			known = known && fc.ResourcesKnown
-			for _, r := range res {
-				seen[r] = true
-			}
-			sts[i].FailingChecks = append(sts[i].FailingChecks, fc)
-		}
-		sts[i].FailingResources, sts[i].FailingResourcesKnown = len(seen), known
-	}
-	return nil
 }
 
 // failingCheck is a check's title, severity and fix, from the registry or,

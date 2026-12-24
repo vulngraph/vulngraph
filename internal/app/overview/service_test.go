@@ -99,8 +99,8 @@ func goodSources() (Sources, *fakeFindings) {
 			{Type: "gcp", Enabled: true, SyncStatus: connector.SyncOK, LastSuccessAt: &older},
 		}},
 		Drift: fakeDrift{events: []asset.DriftEvent{
-			{Kind: asset.DriftKindNewAsset, AssetName: "vm-1", AssetType: "ec2_instance", DetectedAt: t0.Add(-time.Hour)},
-			{Kind: asset.DriftKindNewExposure, AssetName: "lb-1", AssetType: "load_balancer", DetectedAt: t0.Add(-2 * time.Hour)},
+			{Kind: asset.DriftKindNewAsset, AssetID: "i-0001", AssetName: "vm-1", AssetType: "ec2_instance", DetectedAt: t0.Add(-time.Hour)},
+			{Kind: asset.DriftKindNewExposure, AssetID: "arn:lb/1", AssetName: "lb-1", AssetType: "load_balancer", DetectedAt: t0.Add(-2 * time.Hour)},
 		}},
 		Suppressions: fakeSuppressions{now: t0, list: []suppress.Suppression{
 			{ExpiresAt: t0.Add(24 * time.Hour)},
@@ -138,8 +138,9 @@ func TestGet_AssemblesEverySection(t *testing.T) {
 	require.Equal(t, ConnectorsSection{
 		Known: true, Total: 7, Enabled: 6, ByType: map[string]int{"aws": 2, "github": 2, "gcp": 3},
 		// A partial or stale sync keeps sync_status ok but is not synced.
-		SyncOK: 1, Partial: 2, Stale: 1, NeverSucceeded: 1, OldestSuccessAt: c.OldestSuccessAt,
+		SyncOK: 1, Partial: 2, Stale: 1, Pending: 1, Errored: 1, NeverSucceeded: 1, OldestSuccessAt: c.OldestSuccessAt,
 	}, c)
+	require.Equal(t, c.Enabled, c.SyncOK+c.Partial+c.Stale+c.Pending+c.Errored, "every enabled connector is in one bucket")
 	require.Equal(t, t0.Add(-30*time.Hour), *c.OldestSuccessAt)
 
 	require.True(t, ov.Changes.Known)

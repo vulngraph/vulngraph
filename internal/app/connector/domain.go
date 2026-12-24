@@ -218,6 +218,10 @@ const (
 	HealthDisabled Health = "disabled"
 )
 
+// Healths is every Health value, for a tally that must give each one a
+// bucket. TestHealthsListsEveryHealth keeps it complete.
+var Healths = []Health{HealthOK, HealthPartial, HealthStale, HealthPending, HealthError, HealthDisabled}
+
 // Health classifies the connector. A note beside SyncOK is the partial-sync
 // note (a skipped region, a missing permission), so it is partial even before
 // the streak reaches PartiallyStale.

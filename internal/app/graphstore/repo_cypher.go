@@ -132,6 +132,8 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 	nodeByInternalID := map[explore.ElementID]string{} // engine-internal ID → asset ID
 	var nodes []explore.Node
 	var edges []explore.Edge
+	// ends[i] are edges[i]'s endpoints, resolved once every row is read.
+	var ends [][2]explore.ElementID
 	var rows []map[string]any
 	scalarCols := map[string]bool{}
 	truncated := false
@@ -153,10 +155,9 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 		}
 		m := rowMap(cols, vals)
 		m = flattenPaths(m)
-		// Two passes per row: collect every node first so nodeByInternalID is fully
-		// populated before any relationship in the SAME row is resolved. The row
-		// map iterates in random order, so a single pass would leave an edge's
-		// src/dst empty whenever the relationship column came before its endpoints.
+		// Nodes, then relationships, then scalars. A relationship's endpoints are
+		// resolved after the last row, so an endpoint returned in a later row, or
+		// not returned at all, still names its node.
 		for _, v := range m {
 			typed, ok := v.(explore.NodeValue)
 			if !ok {
@@ -197,12 +198,8 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 			// makes "asserted vs guessed" visible at the point of display instead of
 			// being recomputed or silently lost.
 			confidence, _ := typed.Properties["confidence"].(string)
-			edges = append(edges, explore.Edge{
-				SrcID:      nodeByInternalID[typed.SourceID],
-				DstID:      nodeByInternalID[typed.DestinationID],
-				EdgeType:   edgeLabel,
-				Confidence: confidence,
-			})
+			edges = append(edges, explore.Edge{EdgeType: edgeLabel, Confidence: confidence})
+			ends = append(ends, [2]explore.ElementID{typed.SourceID, typed.DestinationID})
 		}
 		// Third pass: scalar/tabular columns (anything that isn't a node or
 		// relationship) — aggregates and bare-property RETURNs. Without this a
@@ -221,6 +218,20 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 		if len(scalarRow) > 0 {
 			rows = append(rows, scalarRow)
 		}
+	}
+
+	// An endpoint the result returned resolves to its node; one it did not
+	// (the internet sentinel matched anonymously) is read from the graph, so
+	// no edge points at an empty id.
+	nodeKey := func(id explore.ElementID) string {
+		if k, ok := nodeByInternalID[id]; ok {
+			return k
+		}
+		k, _ := q.NodeKey(id)
+		return k
+	}
+	for i := range edges {
+		edges[i].SrcID, edges[i].DstID = nodeKey(ends[i][0]), nodeKey(ends[i][1])
 	}
 
 	columns := make([]string, 0, len(scalarCols))

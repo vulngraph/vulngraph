@@ -362,6 +362,11 @@ func (q *nativeQuerier) QueryUntrusted(cypher string, budget ResultBudget) (Resu
 	return q.opened(rows), nil
 }
 
+// NodeKey resolves an ElementID on the snapshot its result was read from.
+func (q *nativeQuerier) NodeKey(id explore.ElementID) (string, bool) {
+	return q.e.cat.NodeKey(q.snap, id)
+}
+
 // classifyNativeError maps the executor's classes to the explore sentinels.
 func classifyNativeError(err error) error {
 	var ne *graphnative.Error

@@ -324,14 +324,7 @@ func (s *Service) connectors(ctx context.Context) (ConnectorsSection, error) {
 			continue
 		}
 		sec.Enabled++
-		switch c.Health(now) {
-		case connector.HealthOK:
-			sec.SyncOK++
-		case connector.HealthPartial:
-			sec.Partial++
-		case connector.HealthStale:
-			sec.Stale++
-		}
+		sec.countHealth(c.Health(now))
 		if c.LastSuccessAt == nil {
 			sec.NeverSucceeded++
 			continue
@@ -342,6 +335,25 @@ func (s *Service) connectors(ctx context.Context) (ConnectorsSection, error) {
 		}
 	}
 	return sec, nil
+}
+
+// countHealth adds an enabled connector to its health's bucket. Every
+// connector.Health of an enabled connector has one
+// (TestConnectorsSection_EveryHealthHasABucket); a disabled one is in none.
+func (sec *ConnectorsSection) countHealth(h connector.Health) {
+	switch h {
+	case connector.HealthOK:
+		sec.SyncOK++
+	case connector.HealthPartial:
+		sec.Partial++
+	case connector.HealthStale:
+		sec.Stale++
+	case connector.HealthPending:
+		sec.Pending++
+	case connector.HealthError:
+		sec.Errored++
+	case connector.HealthDisabled:
+	}
 }
 
 // changeKindRank orders kinds for the events list: new exposures first.
@@ -375,7 +387,14 @@ func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
 		if name == "" {
 			name = e.AssetID
 		}
-		sec.Events = append(sec.Events, ChangeEvent{Kind: string(e.Kind), Asset: name, AssetType: e.AssetType, DetectedAt: e.DetectedAt.UTC()})
+		field := e.Field
+		if e.ImageTagMoved() {
+			field = "image_tag"
+		}
+		sec.Events = append(sec.Events, ChangeEvent{
+			Kind: string(e.Kind), Asset: name, AssetID: e.AssetID, AssetType: e.AssetType,
+			Field: field, OldValue: e.OldValue, NewValue: e.NewValue, DetectedAt: e.DetectedAt.UTC(),
+		})
 	}
 	return sec, nil
 }

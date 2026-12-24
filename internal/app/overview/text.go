@@ -16,6 +16,9 @@ const (
 	maxNameBytes = 20
 	// maxKindBytes truncates the kind and type words of a listed change.
 	maxKindBytes = 16
+	// maxIDBytes truncates a listed change's asset id. The line names the
+	// changed field; its old and new values are left to the JSON.
+	maxIDBytes = 24
 	// maxListed caps every comma-separated list.
 	maxListed = 4
 )
@@ -82,7 +85,8 @@ func (c ConnectorsSection) line() string {
 	if !c.Known {
 		return "connectors: not measured"
 	}
-	parts := []string{fmt.Sprintf("connectors: %d (%d enabled, %d synced ok, %d partial, %d stale)", c.Total, c.Enabled, c.SyncOK, c.Partial, c.Stale)}
+	parts := []string{fmt.Sprintf("connectors: %d (%d enabled: %d synced ok, %d partial, %d stale, %d pending, %d error)",
+		c.Total, c.Enabled, c.SyncOK, c.Partial, c.Stale, c.Pending, c.Errored)}
 	if s := counts(c.ByType, nil); s != "" {
 		parts = append(parts, "by type "+s)
 	}
@@ -121,7 +125,12 @@ func (c ChangesSection) line() string {
 		events = events[:MaxChangeEvents]
 	}
 	for _, e := range events {
-		fmt.Fprintf(&b, "- %s %s (%s) %s\n", clipTo(e.Kind, maxKindBytes), clip(e.Asset), clipTo(e.AssetType, maxKindBytes), stamp(e.DetectedAt))
+		field := ""
+		if e.Field != "" {
+			field = " " + clipTo(e.Field, maxKindBytes)
+		}
+		fmt.Fprintf(&b, "- %s %s (%s, id %s)%s %s\n", clipTo(e.Kind, maxKindBytes), clip(e.Asset),
+			clipTo(e.AssetType, maxKindBytes), clipTail(e.AssetID, maxIDBytes), field, stamp(e.DetectedAt))
 	}
 	return b.String()
 }
@@ -185,6 +194,21 @@ func nameCounts(list []NameCount) string {
 // become spaces and the result is cut to maxNameBytes (or the given limit) on
 // a rune boundary.
 func clip(s string) string { return clipTo(s, maxNameBytes) }
+
+// clipTail is clip for an id or a changed value, cut to limit from the front:
+// the end of an ARN or an image reference (the resource name, the tag, the
+// digest's last characters) is what tells two apart.
+func clipTail(s string, limit int) string {
+	s = clipTo(s, len(s))
+	if len(s) <= limit {
+		return s
+	}
+	cut := len(s) - limit
+	for cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return "..." + s[cut:]
+}
 
 func clipTo(s string, limit int) string {
 	s = strings.Map(func(r rune) rune {

@@ -162,4 +162,6 @@ func TestStampTrustedAccountOwnership_FeedsTheCheck(t *testing.T) {
 	require.Contains(t, c.EvidenceFor(sweep[1])["account_ownership"], "trusts an account Vulngraph reads (account "+connectedAcct+", connector conn-b)")
 	require.True(t, c.Violates(sweep[2]))
 	require.Equal(t, "medium", string(c.SeverityFor(sweep[2])))
+	require.Contains(t, c.EvidenceFor(sweep[2])["account_ownership"], "not members of any organization whose member list was read",
+		"the stored organization (the collector's aws_organization) made the member list read")
 }

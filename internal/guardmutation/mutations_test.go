@@ -14717,6 +14717,13 @@ var mutations = []Mutation{
 		New:  "\tcase false:\n",
 		Why:  "every stale walk re-walks the whole corpus, so a pass that never fully converges re-enriches the estate again and again",
 	},
+	{
+		Guard: "TestReconcile_UnmeasuredEvidenceIsNotConfirmed", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\tif in.MustFixClass == \"unproven\" {\n",
+		New:  "\tif false {\n",
+		Why:  "about 2.7k unproven privesc-15 findings become confirmed high-confidence beliefs",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

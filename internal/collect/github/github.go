@@ -64,6 +64,9 @@ type Collector struct {
 	manifestTree func(ctx context.Context, baseURL, token string, r repo) []string
 	// manifestFile fetches one file's content. Seam for tests; defaults to fetchFileContent.
 	manifestFile func(ctx context.Context, baseURL, token string, r repo, path string) (string, bool)
+	// sourceScanConcurrency bounds how many repositories' source scans run at
+	// once; New sets workflowConcurrency.
+	sourceScanConcurrency int
 	// workflowTree lists a repo's .github/workflows/*.{yml,yaml} blob paths
 	// (default-branch tree, capped). Seam for tests.
 	workflowTree func(ctx context.Context, baseURL, token string, r repo) ([]string, bool)
@@ -132,7 +135,7 @@ func (c *Collector) SetTFStateAWS(obj tfStateReader, bucketAcct bucketAccountRes
 }
 
 func New() *Collector {
-	c := &Collector{client: safenet.New(httpTimeout), baseURL: defaultBaseURL}
+	c := &Collector{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, sourceScanConcurrency: workflowConcurrency}
 	c.manifestTree = c.listManifestPaths
 	c.manifestFile = c.fetchFileContent
 	c.workflowTree = c.workflowPathsChecked

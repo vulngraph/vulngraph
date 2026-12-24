@@ -41,19 +41,23 @@ func TestCollect_FullSweepStampsEveryRepositoryRead(t *testing.T) {
 // an unread repository.
 func TestCollect_DeadlineDuringSourceScanKeepsTheReadPart(t *testing.T) {
 	c := newTestCollector(fakeGitHub(t, 4))
+	// One scan at a time, repo2 last (it was read most recently): a scan
+	// releases its slot only after recording its repository, so every other
+	// repository is recorded before repo2's scan starts and ends the sweep.
+	c.sourceScanConcurrency = 1
+	cfg := validConfig(t)
+	cfg[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(map[string]time.Time{"org/repo2": time.Now()})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tree := c.workflowTree
 	c.workflowTree = func(rctx context.Context, baseURL, token string, r repo) ([]string, bool) {
 		if r.FullName == "org/repo2" {
-			// Let the other repositories finish their scans, then end the sweep.
-			time.Sleep(500 * time.Millisecond)
 			cancel()
 			return nil, false
 		}
 		return tree(rctx, baseURL, token, r)
 	}
-	res, err := c.Collect(ctx, validConfig(t))
+	res, err := c.Collect(ctx, cfg)
 	require.NoError(t, err, "a cut sweep returns what it read")
 	require.True(t, res.Partial)
 	require.Equal(t, []string{"org/repo2"}, res.UnreadScopes)

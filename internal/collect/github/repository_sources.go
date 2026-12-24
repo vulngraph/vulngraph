@@ -35,7 +35,7 @@ type repositorySources struct {
 func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory, stateAccountID string, cache derivationCache) repositorySources {
 	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Read: map[string]bool{}, Coverage: map[string]map[string]string{}, IaCPosture: map[string]iacPosture{}}
 	index := newAppScopeIndex(apps.Snapshot, repos)
-	sem := make(chan struct{}, workflowConcurrency)
+	sem := make(chan struct{}, max(c.sourceScanConcurrency, 1))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, r := range repos {

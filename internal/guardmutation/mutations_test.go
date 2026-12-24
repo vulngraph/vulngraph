@@ -11881,6 +11881,20 @@ var mutations = []Mutation{
 		Why:  "list_connectors leaves out the scope reads GET /api/connectors carries, so an agent cannot see which region or repository a partial connector last read",
 	},
 	{
+		Guard: "TestFilterEngineAssetsFollowsTheLoadRule", Pkg: "./internal/app/graphstore",
+		File: "internal/graphschema/digest.go",
+		Old:  "Any other asset, such as a zero-score elastic_ip or security_group with no such edge,",
+		New:  "Any other asset",
+		Why:  "the load rule no longer names the pruned zero-score types, so an agent reads elastic_ip 0 in the graph as none in the estate",
+	},
+	{
+		Guard: "TestGetGraphStats_ComparesLoadedWithInventoryPerType", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_graphstats.go",
+		Old:  "\t\t\tif t == \"\" || graphschema.IsSentinelNodeType(t) {\n",
+		New:  "\t\t\tif t == \"\" {\n",
+		Why:  "get_graph_stats counts the internet sentinel as a loaded asset type, which no inventory holds",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

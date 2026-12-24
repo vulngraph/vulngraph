@@ -3,15 +3,19 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // registerGraphStats registers get_graph_stats: node counts plus the build state of
 // GET /api/graph/status, so an agent can tell an empty or draining graph from
 // a healthy one.
-func (h *Handler) registerGraphStats(stats GraphStats) {
+func (h *Handler) registerGraphStats(stats GraphStats, cypher GraphCypher) {
 	h.register(tool{
 		Name:        "get_graph_stats",
 		Annotations: annRead,
@@ -19,6 +23,8 @@ func (h *Handler) registerGraphStats(stats GraphStats) {
 			"Also the fields of GET /api/graph/status: state (ready or not_ready), node_count, stale_seconds (seconds since the last build; null if never built) and worker_capacity (the worker's state, reason and limited_since; throttled or capacity_blocked is a limited worker holding work back, so the graph may be draining or behind; " +
 			"busy is every slot at its configured cap in use with work waiting its turn, not a limit; waiting counts admissions waiting in process and deferred those returned to the queue; null when not reported). " +
 			"While the worker is held at start-up for database migrations the call fails saying so (the operator must run the migrate job). " +
+			"by_type compares, per asset type, the nodes the graph loaded with the assets in the inventory (loaded null: that type's label is not counted); by_type_known false means it could not be read, with the reason. " +
+			"load_rule states which assets the graph holds: " + graphschema.LoadRule + ". " +
 			"Use to gauge graph coverage before running Cypher queries.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -39,7 +45,12 @@ func (h *Handler) registerGraphStats(stats GraphStats) {
 				lastBuilt = &t
 			}
 			st := explore.GraphStatusFromHealth(hl)
+			byType, known, reason := h.graphCoverage(ctx, cypher)
 			return map[string]any{
+				"load_rule":      graphschema.LoadRule,
+				"by_type":        byType,
+				"by_type_known":  known,
+				"by_type_reason": reason,
 				"nodes": map[string]int64{
 					"assets": assets,
 					"roles":  roles,
@@ -54,4 +65,107 @@ func (h *Handler) registerGraphStats(stats GraphStats) {
 			}, nil
 		},
 	})
+}
+
+// typeCoverage is one asset type's graph coverage. Loaded is nil when the
+// type's label is not counted.
+type typeCoverage struct {
+	Type      string `json:"type"`
+	Loaded    *int64 `json:"loaded"`
+	Inventory int64  `json:"inventory"`
+}
+
+// graphCoverage compares the graph's nodes per asset type with the
+// inventory's. Any read that fails makes the comparison unknown, with why:
+// a half-read comparison would show a loaded type as pruned.
+func (h *Handler) graphCoverage(ctx context.Context, cypher GraphCypher) ([]typeCoverage, bool, string) {
+	if cypher == nil || h.assetSummary == nil {
+		return []typeCoverage{}, false, "this server has no graph query or inventory count to compare"
+	}
+	sum, err := h.assetSummary.Summary(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("mcp: get_graph_stats inventory counts unavailable")
+		return []typeCoverage{}, false, "the inventory counts could not be read"
+	}
+	loaded, counted, err := loadedByType(ctx, cypher)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("mcp: get_graph_stats graph counts unavailable")
+		return []typeCoverage{}, false, "the graph's counts could not be read"
+	}
+	types := map[string]bool{}
+	for t := range sum.ByType {
+		types[t] = true
+	}
+	for t := range loaded {
+		types[t] = true
+	}
+	out := make([]typeCoverage, 0, len(types))
+	for t := range types {
+		c := typeCoverage{Type: t, Inventory: int64(sum.ByType[t])}
+		if counted[graphschema.LabelForAssetType(t)] {
+			n := loaded[t]
+			c.Loaded = &n
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Inventory != out[j].Inventory {
+			return out[i].Inventory > out[j].Inventory
+		}
+		return out[i].Type < out[j].Type
+	})
+	return out, true, ""
+}
+
+// loadedByType counts the graph's nodes per asset type, over every queryable
+// label that holds assets: by its type property, or as its one asset type.
+// counted names the labels it read. Sentinel nodes are not inventory.
+func loadedByType(ctx context.Context, cypher GraphCypher) (map[string]int64, map[string]bool, error) {
+	out, counted := map[string]int64{}, map[string]bool{}
+	for _, name := range graphschema.QueryableNodeLabels() {
+		n, _ := graphschema.NodeLabelByName(name)
+		byProp := slices.ContainsFunc(n.Props, func(p graphschema.Prop) bool { return p.Name == "type" })
+		var q string
+		switch {
+		case byProp:
+			q = "MATCH (n:" + graphschema.CypherLabel(name) + ") RETURN n.type AS asset_type, count(n) AS c"
+		case len(n.AssetTypes) == 1:
+			q = "MATCH (n:" + graphschema.CypherLabel(name) + ") RETURN count(n) AS c"
+		default:
+			continue
+		}
+		res, err := cypher.RunCypher(ctx, q, 0, 0)
+		if err != nil {
+			return nil, nil, fmt.Errorf("loadedByType %s: %w", name, err)
+		}
+		for _, row := range res.Rows {
+			t, _ := row["asset_type"].(string)
+			if !byProp {
+				t = n.AssetTypes[0]
+			}
+			if t == "" || graphschema.IsSentinelNodeType(t) {
+				continue
+			}
+			out[t] += countValue(row["c"])
+		}
+		counted[name] = true
+	}
+	return out, counted, nil
+}
+
+// countValue reads a count cell, whatever numeric type the engine gave it.
+func countValue(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case int32:
+		return int64(n)
+	case uint64:
+		return int64(n)
+	case float64:
+		return int64(n)
+	}
+	return 0
 }

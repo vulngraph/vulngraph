@@ -89,7 +89,7 @@ func graphSchemaResult(label, format string) (any, error) {
 		if format == "json" {
 			return rawSchema()
 		}
-		return map[string]any{"schema": graphschema.Digest()}, nil
+		return map[string]any{"schema": graphschema.Digest(), "load_rule": graphschema.LoadRule}, nil
 	}
 	n, ok := labelByName(label)
 	if !ok {

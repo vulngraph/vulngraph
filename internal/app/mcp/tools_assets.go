@@ -99,6 +99,7 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 
 // WithAssetSummary registers the read-only get_asset_summary tool.
 func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
+	h.assetSummary = s
 	h.register(tool{
 		Name:        "get_asset_summary",
 		Annotations: annRead,

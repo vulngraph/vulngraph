@@ -559,8 +559,8 @@ type ExcludedRegion struct {
 
 // Why a region is excluded from a cloud's assessment.
 const (
-	// ExcludedUnreachable: never read in full and unreachable from the
-	// collector's network for more than a day (connector.UnreachableRegions).
+	// ExcludedUnreachable: never read in full, and unreachable from the
+	// collector's network on every sync for more than 24h (connector.UnreachableRegions).
 	ExcludedUnreachable = "unreachable"
 	// ExcludedByAdmin: an admin dropped it (connector.ExcludedRegions).
 	ExcludedByAdmin = "excluded"

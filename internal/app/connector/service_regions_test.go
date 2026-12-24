@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -15,6 +16,28 @@ func (f *fakeRepo) SetExcludedRegions(_ context.Context, id string, excluded, un
 	}
 	sc.ExcludedRegions, sc.UnreachableRegions = excluded, unreachable
 	f.rows[id] = sc
+	return nil
+}
+
+func (f *fakeRepo) UnreachableScopes(_ context.Context, connectorID string) (map[string]time.Time, error) {
+	return maps.Clone(f.unreachable[connectorID]), nil
+}
+
+func (f *fakeRepo) RecordUnreachableScopes(_ context.Context, connectorID string, unreachable, reached []string, at time.Time) error {
+	if f.unreachable == nil {
+		f.unreachable = map[string]map[string]time.Time{}
+	}
+	if f.unreachable[connectorID] == nil {
+		f.unreachable[connectorID] = map[string]time.Time{}
+	}
+	for _, s := range reached {
+		delete(f.unreachable[connectorID], s)
+	}
+	for _, s := range unreachable {
+		if _, ok := f.unreachable[connectorID][s]; !ok {
+			f.unreachable[connectorID][s] = at
+		}
+	}
 	return nil
 }
 
@@ -72,4 +95,21 @@ func TestSetExcludedRegions_ReadBackOnTheConnector(t *testing.T) {
 	resp := ToResponse(got)
 	require.Equal(t, []string{"ap-east-1"}, resp.ExcludedRegions)
 	require.Equal(t, []string{"me-south-1"}, resp.UnreachableRegions)
+}
+
+// A scope's unreachable run starts at its first unreachable sweep, survives
+// later unreachable sweeps, and ends the moment a sweep reaches it.
+func TestRecordUnreachableScopes_KeepsTheFirstSighting(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	first := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, svc.RecordUnreachableScopes(ctx, "c", []string{"me-south-1"}, nil, first))
+	require.NoError(t, svc.RecordUnreachableScopes(ctx, "c", []string{"me-south-1", "ap-east-1"}, []string{"eu-west-1"}, first.Add(time.Hour)))
+	got, err := svc.UnreachableScopes(ctx, "c")
+	require.NoError(t, err)
+	require.Equal(t, map[string]time.Time{"me-south-1": first, "ap-east-1": first.Add(time.Hour)}, got)
+	require.NoError(t, svc.RecordUnreachableScopes(ctx, "c", nil, []string{"me-south-1"}, first.Add(2*time.Hour)))
+	got, err = svc.UnreachableScopes(ctx, "c")
+	require.NoError(t, err)
+	require.Equal(t, map[string]time.Time{"ap-east-1": first.Add(time.Hour)}, got, "reaching a scope ends its run")
 }

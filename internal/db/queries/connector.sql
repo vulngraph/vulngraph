@@ -287,6 +287,21 @@ SET read_at = GREATEST(connector_scope_reads.read_at, EXCLUDED.read_at);
 -- name: ListConnectorScopeReads :many
 SELECT scope, read_at FROM connector_scope_reads WHERE connector_id = $1;
 
+-- name: MarkConnectorScopesUnreachable :exec
+-- DO NOTHING keeps the first sighting: since is when the run of unreachable
+-- sweeps began.
+INSERT INTO connector_unreachable_scopes (connector_id, scope, since)
+SELECT DISTINCT @connector_id::uuid, s.scope, @since::timestamptz
+FROM unnest(@scopes::text[]) AS s(scope)
+ON CONFLICT (connector_id, scope) DO NOTHING;
+
+-- name: ClearConnectorScopesUnreachable :exec
+DELETE FROM connector_unreachable_scopes
+WHERE connector_id = @connector_id::uuid AND scope = ANY(@scopes::text[]);
+
+-- name: ListConnectorUnreachableScopes :many
+SELECT scope, since FROM connector_unreachable_scopes WHERE connector_id = $1;
+
 -- name: ListAllConnectorScopeReads :many
 -- The oldest @per_connector scope reads of every connector, oldest first, with
 -- each connector's total, for the connector list: an installation with

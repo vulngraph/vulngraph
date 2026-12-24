@@ -317,6 +317,12 @@ type ConnectorScopeRead struct {
 	ReadAt      time.Time
 }
 
+type ConnectorUnreachableScope struct {
+	ConnectorID string
+	Scope       string
+	Since       time.Time
+}
+
 type CostCollectRun struct {
 	ID      bool
 	Enabled bool

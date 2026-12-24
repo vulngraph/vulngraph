@@ -53,4 +53,16 @@ func TestPGRepo_ExcludedRegions_AcrossRealPostgres(t *testing.T) {
 	got, err = svc.Get(ctx, created.ID)
 	require.NoError(t, err)
 	require.Empty(t, got.UnreachableRegions, "a region read again is no longer a gap")
+
+	first := time.Now().Add(-48 * time.Hour).UTC().Truncate(time.Microsecond)
+	require.NoError(t, svc.RecordUnreachableScopes(ctx, created.ID, []string{"me-south-1", "me-south-1"}, nil, first))
+	require.NoError(t, svc.RecordUnreachableScopes(ctx, created.ID, []string{"me-south-1", "ap-east-1"}, []string{"eu-west-1"}, time.Now()))
+	runs, err := svc.UnreachableScopes(ctx, created.ID)
+	require.NoError(t, err)
+	require.True(t, first.Equal(runs["me-south-1"]), "a later unreachable sweep keeps the run's start")
+	require.Contains(t, runs, "ap-east-1")
+	require.NoError(t, svc.RecordUnreachableScopes(ctx, created.ID, nil, []string{"me-south-1"}, time.Now()))
+	runs, err = svc.UnreachableScopes(ctx, created.ID)
+	require.NoError(t, err)
+	require.NotContains(t, runs, "me-south-1", "a sweep that reaches the region ends its run")
 }

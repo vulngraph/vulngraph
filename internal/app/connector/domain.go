@@ -186,9 +186,9 @@ type Connector struct {
 	// successful sync left out as a known coverage gap, not a partial sync:
 	// the regions an admin excluded (ConfigKeyExcludedRegions) and the regions
 	// excluded as unreachable (never read in full, and unreachable from the
-	// collector's network more than DefaultStaleAfter after the connector was
-	// added). Whatever reads the connector as covering its cloud must name
-	// them, never present the cloud as wholly read.
+	// collector's network on every sync for more than DefaultStaleAfter, see
+	// connector_unreachable_scopes). Whatever reads the connector as covering its
+	// cloud must name them, never present the cloud as wholly read.
 	ExcludedRegions    []string
 	UnreachableRegions []string
 }

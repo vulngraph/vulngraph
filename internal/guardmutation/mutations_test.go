@@ -10569,7 +10569,7 @@ var mutations = []Mutation{
 		Why:  "a sweep CIEM made partial (its SCP evidence unreadable) records no reason, so the connector shows only the generic fallback note",
 	},
 	{
-		Guard: "TestSweepRecordFor_AnyOtherShortfallStaysPartial", Pkg: "./internal/jobs",
+		Guard: "TestObserveCoverageGap_AnyOtherShortfallStaysPartial", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_coverage.go",
 		Old:  "if !res.Partial || !res.BudgetOnly || budgetNote != \"\" ||",
 		New:  "if !res.Partial || budgetNote != \"\" ||",
@@ -10581,6 +10581,13 @@ var mutations = []Mutation{
 		Old:  "if _, read := reads.at[s]; read || hasAssetIn(res, s) {",
 		New:  "if _, read := reads.at[s]; read {",
 		Why:  "a region something was collected from is excluded as if it held no inventory, so its controls pass without it",
+	},
+	{
+		Guard: "TestUnreachableGap", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_coverage.go",
+		Old:  "if !running || now.Sub(since) <= connector.DefaultStaleAfter {",
+		New:  "if (!running || now.Sub(since) <= connector.DefaultStaleAfter) && false {",
+		Why:  "one transient dial failure excludes a region, so its controls pass without it after a single bad sweep",
 	},
 	{
 		Guard: "TestList_RiskOrderListsUnscoredAssetsLast", Pkg: "./internal/app/asset",

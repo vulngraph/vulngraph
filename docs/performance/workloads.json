@@ -6730,6 +6730,7 @@
         "migration:migrations/postgres/00047_connector_partial_cause.sql",
         "migration:migrations/postgres/00048_alert_channel_owner_keys.sql",
         "migration:migrations/postgres/00049_connector_excluded_regions.sql",
+        "migration:migrations/postgres/00050_connector_unreachable_scopes.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -6859,6 +6860,7 @@
         "module:internal/app/connector/repo.go",
         "module:internal/app/connector/repo_deletion_candidates.go",
         "module:internal/app/connector/repo_kubernetes.go",
+        "module:internal/app/connector/repo_regions.go",
         "module:internal/app/connector/repo_org_batch.go",
         "module:internal/app/connector/repo_retirement.go",
         "module:internal/app/connector/service.go",

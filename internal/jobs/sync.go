@@ -316,6 +316,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemUnread != ""
 	}
+	reads := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}
+	var gap coverageGap
+	if runErr == nil {
+		// A sweep whose only shortfall is regions excluded as unreachable read
+		// everything it can, so it reconciles like a complete one (gapOnly).
+		if gap = observeCoverageGap(ctx, w.connectors, c.ID, res, reads, partialNote, ciemUnread, start); gap.only {
+			res.Partial, partial = false, false
+		}
+	}
 	if runErr == nil {
 		needBackfill = stored.checksFP != checksFP
 
@@ -638,10 +647,11 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	reads, now := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}, time.Now()
-	rec := sweepRecordFor(res, runErr == nil, partial, partialNote, ciemUnread, reads, c.CreatedAt, now)
+	rec := sweepRecordFor(res, gap, partial, partialNote, ciemUnread, reads, c.CreatedAt, time.Now())
+	// A gap-only sweep is no clean no-op: its backoff must not grow, so the
+	// excluded region is retried at the normal cadence.
 	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, rec.note,
-		cleanNoOp(runErr, skipped, rec.partial, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {
+		cleanNoOp(runErr, skipped, rec.partial || gap.only, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

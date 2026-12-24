@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ConfigKeyExcludedRegions is an AWS connector's optional list (csv) of
@@ -56,6 +57,26 @@ func validateExcludedRegions(typ Type, cfg map[string]string) error {
 func (s *Service) SetExcludedRegions(ctx context.Context, id string, excluded, unreachable []string) error {
 	if err := s.repo.SetExcludedRegions(ctx, id, excluded, unreachable); err != nil {
 		return fmt.Errorf("SetExcludedRegions: %w", err)
+	}
+	return nil
+}
+
+// UnreachableScopes returns since when each of connectorID's scopes has been
+// unreachable on every sweep; a scope reached since is absent.
+func (s *Service) UnreachableScopes(ctx context.Context, connectorID string) (map[string]time.Time, error) {
+	since, err := s.repo.UnreachableScopes(ctx, connectorID)
+	if err != nil {
+		return nil, fmt.Errorf("UnreachableScopes: %w", err)
+	}
+	return since, nil
+}
+
+// RecordUnreachableScopes records a sweep's reach: the scopes it found
+// unreachable keep (or start) their run at at, and the scopes it reached end
+// theirs.
+func (s *Service) RecordUnreachableScopes(ctx context.Context, connectorID string, unreachable, reached []string, at time.Time) error {
+	if err := s.repo.RecordUnreachableScopes(ctx, connectorID, unreachable, reached, at); err != nil {
+		return fmt.Errorf("RecordUnreachableScopes: %w", err)
 	}
 	return nil
 }

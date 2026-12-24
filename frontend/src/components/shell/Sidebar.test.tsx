@@ -160,3 +160,32 @@ describe("every page is reachable from the sidebar", () => {
     }
   });
 });
+
+// Every sidebar icon is monochrome: drawn in currentColor at one stroke width
+// and size, with no fixed colour class or fill of its own, so only the active
+// entry's icon turns teal, through CSS (.vg-nav-item[aria-current="page"] svg).
+test("every sidebar icon is monochrome; only CSS colours the active one", async () => {
+  server.use(meHandler("admin"));
+  renderApp(QUIET_PAGE);
+  const nav = await mainNav();
+  const icons = Array.from(nav.querySelectorAll("a.vg-nav-item svg"));
+  expect(icons.length).toBeGreaterThan(10);
+  const widths = new Set<string | null>();
+  const sizes = new Set<string>();
+  for (const svg of icons) {
+    const label = svg.closest("a")?.textContent ?? "";
+    expect(svg.getAttribute("stroke"), label).toBe("currentColor");
+    widths.add(svg.getAttribute("stroke-width"));
+    sizes.add(`${svg.getAttribute("width")}x${svg.getAttribute("height")} ${svg.getAttribute("class")?.match(/h-\d+ w-\d+/)?.[0]}`);
+    expect(svg.getAttribute("class") ?? "", label).not.toMatch(/\btext-(?!text)\w+/);
+    for (const el of [svg, ...Array.from(svg.querySelectorAll("*"))]) {
+      for (const attr of ["fill", "stroke", "color"]) {
+        const v = el.getAttribute(attr);
+        if (v !== null) expect(["none", "currentColor"], `${label}: ${el.tagName} ${attr}=${v}`).toContain(v);
+      }
+      expect(el.getAttribute("style") ?? "", label).not.toMatch(/color|fill|stroke/);
+    }
+  }
+  expect(widths.size, "one stroke width").toBe(1);
+  expect(sizes.size, "one size").toBe(1);
+});

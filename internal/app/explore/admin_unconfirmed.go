@@ -13,10 +13,17 @@ import (
 const AdminUnconfirmedCountQuery = `MATCH (r:IamRole) WHERE r.admin_known = 0 AND r.admin_unless_scp = 1
 RETURN r.type AS type, count(r) AS n`
 
+// adminUnconfirmedCaps bound the count's read: it returns one row per type,
+// at most a few, so a cap well above that never cuts a row, and a result the
+// engine still marks truncated is not a count.
+const adminUnconfirmedCaps = 16
+
 // AdminUnconfirmed is what an admin answer about AWS roles and users leaves
 // out: the principals that hold admin policies while only their unread SCPs
 // keep the verdict unknown. They are never counted as admin. Known false means
 // the count could not be read, so the answer may miss them; it is never zero.
+// The count is estate-wide: it is not narrowed to the question's own filters
+// (an account, a name), and the note says so.
 type AdminUnconfirmed struct {
 	Known bool
 	Roles int
@@ -37,7 +44,8 @@ func (a AdminUnconfirmed) Note() string {
 	if a.Roles+a.Users == 1 {
 		have = "has"
 	}
-	return fmt.Sprintf("%s %s admin policies; admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin",
+	return fmt.Sprintf("across the estate (not narrowed to this question's filters), %s %s admin policies; "+
+		"admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin",
 		principalCount(a.Roles, a.Users), have)
 }
 
@@ -71,9 +79,13 @@ func AsksIAMAdmin(question, filterText string) bool {
 // UnconfirmedAdmins reads AdminUnconfirmed from the graph. A failed read is
 // Known false, never a zero count.
 func UnconfirmedAdmins(ctx context.Context, runner CypherRunner) AdminUnconfirmed {
-	res, err := runner.RunCypher(ctx, AdminUnconfirmedCountQuery, 1, 1)
+	res, err := runner.RunCypher(ctx, AdminUnconfirmedCountQuery, adminUnconfirmedCaps, adminUnconfirmedCaps)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("explore: unconfirmed admin count unread")
+		return AdminUnconfirmed{}
+	}
+	if res.Truncated {
+		log.FromContext(ctx).Warn().Msg("explore: unconfirmed admin count cut by the engine's caps")
 		return AdminUnconfirmed{}
 	}
 	out := AdminUnconfirmed{Known: true}

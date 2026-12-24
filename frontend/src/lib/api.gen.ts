@@ -5709,7 +5709,7 @@ export interface components {
             }[];
             /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
             confirmed_only_exposure: boolean;
-            /** @description Present on an admin question whose query applies the AWS role and user admin signal: the roles and users whose own and boundary policies grant admin while their organization's SCPs were not read (admin_unless_scp = 1). They are never counted as admin. known false means the count could not be read, so the answer may leave such principals out; it is never zero. */
+            /** @description Present on an admin question whose query applies the AWS role and user admin signal: the roles and users whose own and boundary policies grant admin while their organization's SCPs were not read (admin_unless_scp = 1). They are never counted as admin. The count is estate-wide, not narrowed to the question's own filters (an account, a name). known false means the count could not be read in full, so the answer may leave such principals out; it is never zero. */
             admin_unconfirmed?: {
                 known: boolean;
                 roles: number;

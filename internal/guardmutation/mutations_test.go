@@ -14118,6 +14118,13 @@ var mutations = []Mutation{
 		New:  "\tif false && emailOwner.MatchString(v) {",
 		Why:  "one person tagged by handle and by email is two owners, so the findings summary lists both and an owner filter finds half their findings",
 	},
+	{
+		Guard: "TestTranslateAndRunCypher_CountsUnconfirmedAdmins", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/admin_unconfirmed.go",
+		Old:  "\tif res.Truncated {\n",
+		New:  "\tif false && res.Truncated {\n",
+		Why:  "a count the engine cut at its caps reads as known, so the users past the first row drop out of an answer that says it counted them",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

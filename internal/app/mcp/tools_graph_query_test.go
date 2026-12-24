@@ -250,7 +250,8 @@ func TestGraphQuery_AdminAnswerNamesUnconfirmedAdmins(t *testing.T) {
 	}
 	noSpec := pathGraph{specErr: explore.ErrNoSeed}
 	out := call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{Known: true, Roles: 3}})
-	require.Equal(t, []any{"3 roles have admin policies; admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin"}, out["warnings"])
+	require.Equal(t, []any{explore.AdminUnconfirmed{Known: true, Roles: 3}.Note()}, out["warnings"])
+	require.Contains(t, out["warnings"].([]any)[0], "3 roles have admin policies; admin unconfirmed because SCPs were not read")
 
 	out = call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{Known: true}})
 	require.NotContains(t, out, "warnings", "none unconfirmed: nothing to add")

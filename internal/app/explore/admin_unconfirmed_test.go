@@ -18,7 +18,9 @@ type adminGraph struct {
 	ran  []string
 }
 
-func (g *adminGraph) RunCypher(_ context.Context, q string, _, _ int) (Result, error) {
+// RunCypher honours maxNodes as the engine does for a tabular result: rows
+// past the cap are cut and the result is marked truncated.
+func (g *adminGraph) RunCypher(_ context.Context, q string, maxNodes, _ int) (Result, error) {
 	g.ran = append(g.ran, q)
 	if q != AdminUnconfirmedCountQuery {
 		return Result{}, nil
@@ -26,7 +28,11 @@ func (g *adminGraph) RunCypher(_ context.Context, q string, _, _ int) (Result, e
 	if g.err != nil {
 		return Result{}, g.err
 	}
-	return Result{Columns: []string{"type", "n"}, Rows: g.rows}, nil
+	rows, truncated := g.rows, false
+	if len(rows) > maxNodes {
+		rows, truncated = rows[:maxNodes], true
+	}
+	return Result{Columns: []string{"type", "n"}, Rows: rows, Truncated: truncated}, nil
 }
 
 const adminCypher = "MATCH (r:IamRole) WHERE r.admin_known = 1 AND r.is_admin = 1 RETURN r LIMIT 50"
@@ -43,6 +49,8 @@ func TestTranslateAndRunCypher_CountsUnconfirmedAdmins(t *testing.T) {
 			&adminGraph{rows: []map[string]any{{"type": "iam_role", "n": float64(3)}, {"type": "iam_user", "n": int64(2)}}},
 			&AdminUnconfirmed{Known: true, Roles: 3, Users: 2}},
 		{"none", "which roles are admin", adminCypher, &adminGraph{}, &AdminUnconfirmed{Known: true}},
+		{"a cut count is unknown, never a partial one", "which roles are admin", adminCypher,
+			&adminGraph{rows: manyTypeRows(adminUnconfirmedCaps + 1)}, &AdminUnconfirmed{}},
 		{"the count failed is unknown, never zero", "which roles are admin", adminCypher,
 			&adminGraph{err: errors.New("engine down")}, &AdminUnconfirmed{}},
 		{"an unreadable count is unknown", "which roles are admin", adminCypher,
@@ -62,10 +70,19 @@ func TestTranslateAndRunCypher_CountsUnconfirmedAdmins(t *testing.T) {
 	}
 }
 
+func manyTypeRows(n int) []map[string]any {
+	rows := make([]map[string]any, n)
+	for i := range rows {
+		rows[i] = map[string]any{"type": "iam_role", "n": float64(1)}
+	}
+	return rows
+}
+
 // The note says how many hold admin policies, that admin is unconfirmed and
 // why; it never says they are admin, and an unread count is never "none".
 func TestAdminUnconfirmed_Note(t *testing.T) {
-	require.Equal(t, "3 roles have admin policies; admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin",
+	require.Equal(t, "across the estate (not narrowed to this question's filters), 3 roles have admin policies; "+
+		"admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin",
 		AdminUnconfirmed{Known: true, Roles: 3}.Note())
 	require.Contains(t, AdminUnconfirmed{Known: true, Roles: 1, Users: 2}.Note(), "1 role and 2 users have admin policies")
 	require.Contains(t, AdminUnconfirmed{Known: true, Users: 1}.Note(), "1 user has admin policies")

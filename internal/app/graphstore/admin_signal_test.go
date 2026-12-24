@@ -199,3 +199,17 @@ func TestAdminUnconfirmedCount_OnTheEngine(t *testing.T) {
 	require.Equal(t, map[string]int64{"iam_role": 2, "iam_user": 1}, counts)
 	require.Equal(t, []string{"known"}, adminIDs(t, svc), "admin unless SCP is never an admin row")
 }
+
+// Through the explore service on the real engine: both types are counted. A
+// one-row cap cuts the second type and is marked truncated, which the
+// service must read as unknown rather than as a smaller count.
+func TestUnconfirmedAdmins_OnTheEngine(t *testing.T) {
+	user := adminRole("u", adminUnlessSCP)
+	user.Type = "iam_user"
+	svc := syncCatalogueFixture(t, []asset.Asset{adminRole("a", adminUnlessSCP), adminRole("b", adminUnlessSCP), user}, stubEdges{}, nil)
+	require.Equal(t, explore.AdminUnconfirmed{Known: true, Roles: 2, Users: 1}, explore.UnconfirmedAdmins(t.Context(), svc))
+
+	cut, err := svc.RunCypher(t.Context(), explore.AdminUnconfirmedCountQuery, 1, 1)
+	require.NoError(t, err)
+	require.True(t, cut.Truncated, "a one-row cap cuts the two-type count")
+}

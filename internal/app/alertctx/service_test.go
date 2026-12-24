@@ -311,13 +311,16 @@ func TestContext_FullContext(t *testing.T) {
 	}}
 	// The rollup, not the stored base score (db-1's 90), ranks the reach.
 	risk := fakeRisk{"b-1": {MaxScore: 95}, "db-1": {MaxScore: 30}}
-	res, err := newSvc(standardStore(), standardBlast(), fs).WithRisk(risk).Context(context.Background(), []string{"i-0123456789abcdef0"})
+	res, err := newSvc(standardStore(), standardBlast(), fs).WithRisk(risk).WithOwners(fakeOwners{}, nil).
+		Context(context.Background(), []string{"i-0123456789abcdef0"})
 	require.NoError(t, err)
 	require.Len(t, res.Assets, 1)
 	a := res.Assets[0]
 
 	assert.Equal(t, "prod", a.Asset.Environment)
+	assert.Equal(t, "tag:environment", a.Asset.EnvironmentSource)
 	assert.Equal(t, "payments", a.Asset.Owner)
+	assert.Equal(t, "tag", a.Asset.OwnerSource)
 	assert.Equal(t, uint8(71), a.Asset.RiskScore)
 
 	assert.True(t, a.Exposure.Known)

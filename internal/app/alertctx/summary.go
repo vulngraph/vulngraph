@@ -18,7 +18,7 @@ func finish(ac *AssetContext) {
 			where = append(where, v)
 		}
 	}
-	if a.Environment != "" {
+	if a.Environment != "" && a.Environment != string(asset.EnvUnknown) {
 		where = append(where, "env "+a.Environment)
 	}
 	if a.Owner != "" {

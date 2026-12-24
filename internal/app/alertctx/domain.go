@@ -122,14 +122,22 @@ type Availability struct {
 // AssetSummary is the identity of a resolved asset. Free-text fields originate
 // from cloud data and are untrusted.
 type AssetSummary struct {
-	ID          string
-	Name        string
-	Type        string
-	Provider    string
-	AccountID   string
-	Region      string
-	Environment string
+	ID        string
+	Name      string
+	Type      string
+	Provider  string
+	AccountID string
+	Region    string
+	// Environment is asset.ClassifyEnvironment's verdict (prod, staging, dev or
+	// unknown, never empty), the one the asset API serves; EnvironmentSource
+	// names its evidence, empty when unknown.
+	Environment       string
+	EnvironmentSource string
+	// Owner is the ADR 089 owner (asset ResolveOwner), the one the asset API
+	// serves, and OwnerSource its tier: tag, codeowners, iac, none (resolved:
+	// nobody owns it) or unknown (not resolved). Owner is empty for the last two.
 	Owner       string
+	OwnerSource string
 	PublicIP    string
 	PrivateIP   string
 	Domain      string

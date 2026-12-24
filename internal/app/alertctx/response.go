@@ -45,14 +45,19 @@ type IdentifierMatchResp struct {
 }
 
 type AssetSummaryResponse struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Provider    string `json:"provider"`
-	AccountID   string `json:"account_id"`
-	Region      string `json:"region"`
-	Environment string `json:"environment"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Provider  string `json:"provider"`
+	AccountID string `json:"account_id"`
+	Region    string `json:"region"`
+	// Environment is prod, staging, dev or unknown; EnvironmentSource names the
+	// evidence, empty when unknown (as GET /api/assets/{id}).
+	Environment       string `json:"environment"`
+	EnvironmentSource string `json:"environment_source"`
+	// Owner is the resolved owner team, empty when OwnerSource is none or unknown.
 	Owner       string `json:"owner"`
+	OwnerSource string `json:"owner_source"`
 	PublicIP    string `json:"public_ip"`
 	PrivateIP   string `json:"private_ip"`
 	Domain      string `json:"domain"`
@@ -151,7 +156,8 @@ func assetResponse(a AssetContext) AssetResponse {
 	r := AssetResponse{
 		Asset: AssetSummaryResponse{
 			ID: s.ID, Name: s.Name, Type: s.Type, Provider: s.Provider, AccountID: s.AccountID,
-			Region: s.Region, Environment: s.Environment, Owner: s.Owner, PublicIP: s.PublicIP,
+			Region: s.Region, Environment: s.Environment, EnvironmentSource: s.EnvironmentSource,
+			Owner: s.Owner, OwnerSource: s.OwnerSource, PublicIP: s.PublicIP,
 			PrivateIP: s.PrivateIP, Domain: s.Domain, RiskScore: int(s.RiskScore),
 			RiskScoreSource: string(s.RiskScoreSource), LastSeen: s.LastSeen,
 		},

@@ -110,15 +110,17 @@ func privilegeTierOf(seed asset.Asset, resourceType string) string {
 // going stale. Lets the reasoner weigh "owned prod resource, real risk" against
 // "orphaned, no owner, isolated — no meaningful risk". Derived from the seed asset.
 type Provenance struct {
-	Connector   string // prov_connector_type stamped at sync (e.g. "aws")
-	AccountID   string
-	Region      string
-	Owner       string // owner/team tag, if any
-	Environment string // the owner's own environment tag value, if any (shown to the reasoner)
+	Connector string // prov_connector_type stamped at sync (e.g. "aws")
+	AccountID string
+	Region    string
+	Owner     string // owner/team tag, if any
+	// Environment is string(Env.Env): prod, staging, dev or unknown, the value
+	// the asset API and alert context serve. It is what the reasoner is shown
+	// and what the reason fingerprint (prov:env) hashes.
+	Environment string
 	AgeBucket   string // "new" | "established" | "stale" | "" (unknown)
-	// Env is the classified environment (asset.ClassifyEnvironment), which is
-	// what the safety band decides on. Kept beside the raw label rather than
-	// replacing it so the reason fingerprint (prov:env) does not churn.
+	// Env is the classified environment (asset.ClassifyEnvironment) with its
+	// evidence, which the safety band decides on.
 	Env asset.EnvClassification
 
 	// Supply-chain lineage: the github repo that deploys to
@@ -542,17 +544,19 @@ func ownerTag(seed asset.Asset, keys []string) string {
 }
 
 // provenanceOf derives the seed asset's origin. Connector comes from the
-// prov_connector_type metadata stamped at sync; owner/environment
-// reuse the tag reader; age is bucketed against the service clock.
+// prov_connector_type metadata stamped at sync; the owner is the owner tag;
+// the environment is the shared classifier's; age is bucketed against the
+// service clock.
 func (s *Service) provenanceOf(seed asset.Asset) Provenance {
+	env := asset.ClassifyEnvironment(seed)
 	return Provenance{
 		Connector:   seed.Metadata["prov_connector_type"],
 		AccountID:   seed.AccountID,
 		Region:      seed.Region,
 		Owner:       ownerTag(seed, s.ownerTagKeys),
-		Environment: envTag(seed),
+		Environment: string(env.Env),
 		AgeBucket:   ageBucket(s.now(), seed),
-		Env:         asset.ClassifyEnvironment(seed),
+		Env:         env,
 	}
 }
 

@@ -869,13 +869,13 @@ components:
             account_id: { type: string }
             region: { type: string }
             owner: { type: string }
-            environment: { type: string }
+            environment: { type: string, enum: [prod, staging, dev, unknown], description: "The environment classifier's verdict on the resource (the same as classified_environment and GET /api/assets/{id}); absent when the finding has no resource asset." }
             age_bucket: { type: string }
             source_repo: { type: string }
             source_confidence: { type: string }
             source_reason: { type: string, description: 'Why the deploying-repo link was graded below high.' }
             source_candidates: { type: integer, minimum: 0, description: "Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent)." }
-            classified_environment: { type: string, description: "The environment classifier's verdict, which the safety band decides on; environment above is the owner's own tag value." }
+            classified_environment: { type: string, description: "The environment classifier's verdict, which the safety band decides on; environment above carries the same value." }
             classified_environment_source: { type: string, description: The evidence the classifier used. }
         impact:
           type: object

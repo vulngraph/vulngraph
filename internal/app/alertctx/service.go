@@ -49,6 +49,27 @@ type Service struct {
 	findings FindingLister
 	scores   PropagatedScores // nil: every asset reports its stored score
 	risk     RiskReader       // nil: top_reachable is unranked and risk_known false
+	owners   OwnerResolver    // nil: every owner is unknown
+	// ownerTagKeys are the owner tag keys; nil means asset.DefaultOwnerTagKeys.
+	ownerTagKeys []string
+}
+
+// OwnerResolver resolves an asset's single owner (ADR 089). asset.Service
+// implements it; the asset API serves the same verdict.
+type OwnerResolver interface {
+	ResolveOwner(ctx context.Context, a asset.Asset, tagKeys []string) (asset.Ownership, error)
+}
+
+// OwnerUnknown is the owner source of an asset whose owner was not resolved:
+// no resolver is wired or its lookup failed. It is not "none", which is a
+// resolved "nobody owns it".
+const OwnerUnknown = "unknown"
+
+// WithOwners resolves each asset's owner as the asset API does, with the same
+// tag keys; without it every owner is unknown.
+func (s *Service) WithOwners(r OwnerResolver, tagKeys []string) *Service {
+	s.owners, s.ownerTagKeys = r, tagKeys
+	return s
 }
 
 // RiskReader reads the finding rollup of resources, the one measure the

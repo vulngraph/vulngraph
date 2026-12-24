@@ -314,7 +314,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
 	// Risk score is the graph-engine-served post-BFS one where a graph engine tier holds the asset.
-	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc).WithRisk(assetRisk)
+	// Owner is the asset API's resolver with the same tag keys, so both agree.
+	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc).WithRisk(assetRisk).
+		WithOwners(assetSvc, ownerTagKeys(getenv))
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)

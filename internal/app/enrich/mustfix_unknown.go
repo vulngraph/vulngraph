@@ -1,5 +1,12 @@
 package enrich
 
+import (
+	"context"
+	"fmt"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+)
+
 // A blank must-fix class is unknown, never clean, and always says why: an
 // analyst reading it learns which evidence would decide it.
 
@@ -28,3 +35,30 @@ const (
 	unknownDeploymentDetail = "unknown: where this package runs was not resolved — no container image, VM or repository lineage reaches it, so whether anything reachable from outside runs it is unmeasured"
 	unknownLineageTruncated = "unknown: the deployment lineage walk stopped at its fan-out cap, so finding none of the workloads it read reachable from outside is a sample, not containment"
 )
+
+// unresolvedDeploymentReason is why a package's deployment is unknown: the
+// images it ships in, none known to run, when the lineage counts any (a failed
+// count says nothing more), else that no lineage reaches it.
+func unresolvedDeploymentReason(ctx context.Context, f finding.Finding, scReach SupplyChainReachProvider) string {
+	if scReach != nil {
+		if n, atLeast, err := scReach.PackageImages(ctx, f.ResourceID); err == nil && n > 0 {
+			return unknownImagesNotRunning(n, atLeast)
+		}
+	}
+	return unknownDeploymentDetail
+}
+
+// unknownImagesNotRunning is the reason for a package shipped in images no
+// workload is known to run: the Where card names those images, so "no image
+// lineage reaches it" contradicted it.
+func unknownImagesNotRunning(images int, atLeast bool) string {
+	n := fmt.Sprintf("%d", images)
+	if atLeast {
+		n = "at least " + n
+	}
+	noun := "container images"
+	if images == 1 && !atLeast {
+		noun = "container image"
+	}
+	return "unknown: shipped in " + n + " " + noun + ", none known to run, so whether anything reachable from outside runs it is unmeasured"
+}

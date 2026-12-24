@@ -88,6 +88,10 @@ type SupplyChainReachProvider interface {
 	// walk found every place it runs (asset.RuntimeProven): untruncated, and
 	// for an image every container runtime inventoried. Contained needs it.
 	PackageRuntimeProven(ctx context.Context, packageID string) (bool, error)
+	// PackageImages reports how many container images ship the package
+	// (atLeast when the walk was cut), so an unresolved deployment says it
+	// ships in images none known to run, never that no image lineage reaches it.
+	PackageImages(ctx context.Context, packageID string) (images int, atLeast bool, err error)
 }
 
 // mustFixInputs are the evidence facts the pure classifier weighs.
@@ -423,7 +427,7 @@ func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyCh
 	case f.KnownExploited:
 		return MustFixElevated, kevDeployUnknownDetail
 	}
-	return "", unknownDeploymentDetail
+	return "", unresolvedDeploymentReason(ctx, f, scReach)
 }
 
 // kevDeployUnknownDetail is the must-fix reason for a known-exploited package

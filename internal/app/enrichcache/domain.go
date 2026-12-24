@@ -135,7 +135,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v26: an assume-chain privilege-escalation path whose escalation is unknown
 // is classed unproven (below elevated) instead of elevated or routine, and an
 // account root user with console access and no MFA is at least elevated, so
-// every privilege-escalation and root finding re-enriches once.
+// every privilege-escalation and root finding re-enriches once. In the same
+// version a package shipped in container images no workload is known to run
+// says so ("shipped in N images, none known to run") instead of claiming no
+// image lineage reaches it.
 const LogicVersion = "v26"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.

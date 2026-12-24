@@ -14067,9 +14067,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAssessMustFix_BlankClassAlwaysSaysWhy", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
-		Old:  "\treturn \"\", unknownDeploymentDetail\n",
-		New:  "\treturn \"\", \"\"\n",
+		File: "internal/app/enrich/mustfix_unknown.go",
+		Old:  "\treturn unknownDeploymentDetail\n",
+		New:  "\treturn \"\"\n",
 		Why:  "a package whose deployment is unresolved renders unknown with no reason",
 	},
 	{
@@ -14512,6 +14512,21 @@ var mutations = []Mutation{
 		Old:  "\t\topts.Priority = enrichSweepPriority\n",
 		New:  "",
 		Why:  "the KEV walk's jobs wait behind the whole corpus pass at the lowest priority",
+	},
+	// ── A package shipped in images says so ────────────────────────────────
+	{
+		Guard: "TestSupplyChainMustFix_ShippedInImagesNoneKnownToRun", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix_unknown.go",
+		Old:  "err == nil && n > 0 {\n\t\t\treturn unknownImagesNotRunning(n, atLeast)",
+		New:  "err == nil && n < 0 {\n\t\t\treturn unknownImagesNotRunning(n, atLeast)",
+		Why:  "a package the Where card shows in 19 images reads 'no container image, VM or repository lineage reaches it'",
+	},
+	{
+		Guard: "TestPackageImages_CountsImagesNoWorkloadRuns", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_supply_chain.go",
+		Old:  "return deployExposure{lineage: true, imageLineage: true, images: len(imageIDs), truncated: runners.Truncated}, nil",
+		New:  "return deployExposure{lineage: true, imageLineage: true, truncated: runners.Truncated}, nil",
+		Why:  "an image no workload runs is not counted, so its package claims no image ships it",
 	},
 }
 

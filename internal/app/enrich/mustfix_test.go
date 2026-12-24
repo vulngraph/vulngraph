@@ -193,6 +193,13 @@ type fakeSupplyChainReach struct {
 	// deployed package whose walk found every place it runs.
 	runtimeUnproven bool
 	runtimeErr      error
+	// images scripts PackageImages: how many images ship the package.
+	images        int
+	imagesAtLeast bool
+}
+
+func (f fakeSupplyChainReach) PackageImages(context.Context, string) (int, bool, error) {
+	return f.images, f.imagesAtLeast, nil
 }
 
 func (f fakeSupplyChainReach) RepoSBOMFullyRead(context.Context) (bool, error) {

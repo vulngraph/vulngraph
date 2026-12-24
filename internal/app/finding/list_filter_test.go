@@ -2,6 +2,7 @@ package finding
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,59 @@ func TestParseListFilter_MustFixClass(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, f.MustFixClass)
 		})
+	}
+}
+
+// The list and the clusters take the same check filters; an unknown category
+// or provider is a 400, never a filter silently dropped.
+func TestParseCheckFilters(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		want    Filter
+		wantErr bool
+	}{
+		{"", Filter{}, false},
+		{"category=audit&provider=gcp&q=+flow+log+", Filter{Category: "audit", Provider: "gcp", Search: "flow log"}, false},
+		{"checks=a, b,,c", Filter{CheckIDIn: []string{"a", "b", "c"}}, false},
+		{"category=logs", Filter{}, true},
+		{"provider=azure", Filter{}, true},
+		{"q=" + strings.Repeat("x", maxSearchLen+1), Filter{}, true},
+		{"checks=" + strings.Repeat("c,", maxCheckIDs+1), Filter{}, true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			q, err := url.ParseQuery(tc.query)
+			require.NoError(t, err)
+			for name, parse := range map[string]func(url.Values) (Filter, error){
+				"list": ParseListFilter, "clusters": ParseClusterFilter,
+			} {
+				f, err := parse(q)
+				if tc.wantErr {
+					require.Error(t, err, name)
+					continue
+				}
+				require.NoError(t, err, name)
+				require.Equal(t, tc.want.Category, f.Category, name)
+				require.Equal(t, tc.want.Provider, f.Provider, name)
+				require.Equal(t, tc.want.Search, f.Search, name)
+				require.Equal(t, tc.want.CheckIDIn, f.CheckIDIn, name)
+			}
+		})
+	}
+}
+
+// Every category and provider name is a predicate the query can format: a
+// rule whose placeholders do not match its columns would emit broken SQL.
+func TestCheckFilterRulesFormat(t *testing.T) {
+	for name := range checkCategories {
+		conds, _ := identityConds(Filter{Category: name}, "f.check_id", "f.source")
+		require.Len(t, conds, 1)
+		require.NotContains(t, conds[0], "%!", name)
+		require.Contains(t, conds[0], "f.check_id", name)
+	}
+	for name := range checkProviders {
+		conds, _ := identityConds(Filter{Provider: name}, "f.check_id", "f.source")
+		require.Len(t, conds, 1)
+		require.NotContains(t, conds[0], "%!", name)
 	}
 }
 

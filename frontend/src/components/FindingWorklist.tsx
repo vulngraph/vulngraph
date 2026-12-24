@@ -23,9 +23,6 @@ export interface FindingWorklistProps {
   // The already-invoked useFindings result. The caller owns the filter so it can
   // also read the query state (e.g. for a probe-informed empty state).
   query: FindingsQuery;
-  // Free-text search over title/check_id/resource_id, applied client-side over
-  // the fetched page — same pattern as ClusterView/InstanceView on the All tab.
-  search?: string;
   // Accent for the bulk-suppress toolbar.
   accent: BulkAccent;
   // Header text and per-row renderer for the evidence ("why") column.
@@ -40,7 +37,7 @@ export interface FindingWorklistProps {
 }
 
 export function FindingWorklist({
-  banner, query, search = "", accent, whyHeader, whyColumn, emptyState, footer,
+  banner, query, accent, whyHeader, whyColumn, emptyState, footer,
 }: FindingWorklistProps) {
   const isAdmin = useIsAdmin();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -54,19 +51,9 @@ export function FindingWorklist({
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
   useInfiniteSentinel(sentinelRef, query);
 
-  const sq = search.trim().toLowerCase();
   const items = useMemo(
-    () =>
-      (data?.pages.flatMap((p) => p.items) ?? [])
-        .filter((f) => !f.is_suppressed)
-        .filter(
-          (f) =>
-            !sq ||
-            f.title.toLowerCase().includes(sq) ||
-            (f.check_id ?? "").toLowerCase().includes(sq) ||
-            (f.resource_id ?? "").toLowerCase().includes(sq),
-        ),
-    [data, sq],
+    () => (data?.pages.flatMap((p) => p.items) ?? []).filter((f) => !f.is_suppressed),
+    [data],
   );
   // Rows of one check repeat their title, so the resource is what tells them
   // apart: it shows on every width, lengthened where short forms collide.
@@ -152,10 +139,10 @@ export function FindingWorklist({
                         {resourceLabels.get(f.resource_id)}
                       </div>
                     )}
-                    <div className="mt-0.5 flex items-center gap-2 text-[11px] text-text-3">
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
                       <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
-                      {f.check_id && <span className="font-mono">{f.check_id}</span>}
+                      {f.check_id && <span data-cell="check-id" className="min-w-0 break-all font-mono">{f.check_id}</span>}
                       {/* Explicit full-page escape hatch — the row itself opens the panel. */}
                       <Link
                         to="/investigate/findings/$id"

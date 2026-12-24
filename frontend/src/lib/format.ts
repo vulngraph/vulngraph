@@ -130,16 +130,17 @@ export function bandTone(band?: string): string {
 }
 
 const BAND_LABEL: Record<ScoreBand, string> = {
-  page: "critical",
-  high: "high",
-  pipeline: "medium",
+  page: "top band",
+  high: "high band",
+  pipeline: "medium band",
   monitor: "monitor",
 };
 
 // bandLabel maps the wire-level band name (page/high/pipeline/monitor — the
 // enrich pipeline's own vocabulary for what each score range triggers) to the
-// word people read. The lowest band keeps its own name: calling it "low"
-// collides with the scanner's "low" severity, which is a different scale.
+// words people read. Each label names a band, never a bare severity word: a
+// "Critical" score chip was read as the scanner's critical severity, which is
+// a different scale (Home calls the page band the top risk band).
 export function bandLabel(band?: string): string {
   return band && band in BAND_LABEL ? BAND_LABEL[band as ScoreBand] : "";
 }

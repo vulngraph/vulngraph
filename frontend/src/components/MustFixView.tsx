@@ -1,5 +1,5 @@
 import { ShieldAlert, Zap } from "lucide-react";
-import { useFindings, useFindingSummary } from "../lib/queries";
+import { useFindings, useFindingSummary, type FindingFilter } from "../lib/queries";
 import type { FindingSummary } from "../lib/api";
 import { Empty } from "./ui";
 import { FindingWorklist } from "./FindingWorklist";
@@ -18,8 +18,10 @@ import { StalenessNote } from "./MustFixBadge";
 // The selection/table/bulk-suppress/infinite-scroll machinery is shared with
 // "Start here" via FindingWorklist; what is specific to must-fix is the query,
 // the banner, the urgency evidence column, and the empty-state probe below.
-export function MustFixView({ search }: { search?: string }) {
-  const query = useFindings({ must_fix: true, sort: "score" });
+// filter is the toolbar's shared filters, applied on the server like All's.
+export function MustFixView({ filter = {} }: { filter?: FindingFilter }) {
+  const query = useFindings({ ...filter, must_fix: true, sort: "score" });
+  const narrowed = isNarrowed(filter);
 
   // An empty must-fix list has two very different causes, which must not both
   // read as "Nothing meets the must-fix bar — that's the goal": either the
@@ -36,7 +38,6 @@ export function MustFixView({ search }: { search?: string }) {
   return (
     <FindingWorklist
       query={query}
-      search={search}
       accent="red"
       banner={
         <div className="mb-3 rounded border border-red/20 bg-red/5 px-3 py-2 text-[11px] text-red">
@@ -61,7 +62,9 @@ export function MustFixView({ search }: { search?: string }) {
         </span>
       )}
       emptyState={
-        pipelineHasNotRun ? (
+        narrowed ? (
+          <Empty message="No must-fix-class finding matches these filters." />
+        ) : pipelineHasNotRun ? (
           <Empty message="This list is empty because enrichment has not run — not because nothing is urgent. Findings exist, but none has been assessed, so the must-fix bar has not been applied to anything yet. Treat this as unknown risk, not zero risk." />
         ) : (
           <Empty message={mustFixEmptyMessage(summary.data, summary.isError)} />
@@ -74,6 +77,12 @@ export function MustFixView({ search }: { search?: string }) {
       )}
     />
   );
+}
+
+// isNarrowed reports whether any shared filter is set, so an empty list is
+// said to be empty under the filters rather than empty outright.
+export function isNarrowed(filter: FindingFilter): boolean {
+  return Object.values(filter).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
 }
 
 // mustFixEmptyMessage says only what an empty list proves: nothing is

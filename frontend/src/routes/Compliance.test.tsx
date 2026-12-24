@@ -291,6 +291,55 @@ test("with no connectors the page says nothing has been evaluated", async () => 
   expect(await screen.findByText("Nothing is connected yet.")).toBeInTheDocument();
 });
 
+test("a failing control's findings are read by its checks, not from the global top clusters", async () => {
+  mockCompliance();
+  const requested: string[] = [];
+  server.use(
+    http.get("/api/findings/clusters", ({ request }) => {
+      const checks = new URL(request.url).searchParams.get("checks") ?? "";
+      requested.push(checks);
+      // The estate-wide top page does not hold this check; only a read by
+      // check id returns it.
+      const items = checks.split(",").includes("aws-privesc-1") ? CLUSTERS.items : [];
+      return HttpResponse.json({ items, total_checks: items.length, truncated: false });
+    }),
+  );
+  renderApp("/compliance");
+
+  expect((await screen.findAllByText("Root account has an active access key")).length).toBeGreaterThan(0);
+  expect(screen.getByText("2 affected resources →")).toBeInTheDocument();
+  expect(requested).toEqual(["aws-privesc-1"]);
+});
+
+test("with a framework chosen, a group header counts only the controls its rows are drawn from", async () => {
+  mockCompliance();
+  const control = (id: string, state: string, frameworks: string[]) => ({
+    control: { id, title: `Control ${id}`, check_ids: [`chk-${id}`], frameworks },
+    state,
+    passing: state === "passing",
+    stale_clouds: [] as string[],
+  });
+  server.use(
+    http.get("/api/compliance", () =>
+      HttpResponse.json({
+        ...COMPLIANCE,
+        controls: [
+          control("cis-aws-1", "failing", ["CIS"]),
+          control("cis-aws-2", "failing", ["SOC2"]),
+          control("cis-aws-3", "passing", ["CIS"]),
+        ],
+      }),
+    ),
+  );
+  renderApp("/compliance?framework=CIS");
+
+  expect(await screen.findByText("Control cis-aws-1")).toBeInTheDocument();
+  expect(screen.queryByText("Control cis-aws-2")).not.toBeInTheDocument();
+  // The header counts the two CIS controls of the family, not the SOC2 one.
+  expect(screen.getByText("1/2 passing")).toBeInTheDocument();
+  expect(screen.queryByText("2 failing")).not.toBeInTheDocument();
+});
+
 test("with a connector configured there is no connect-a-source banner", async () => {
   mockCompliance();
   renderApp("/compliance");

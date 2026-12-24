@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronRight, Sparkles } from "lucide-react";
-import { useCompliance, useFindingClusters } from "../lib/queries";
+import { useCompliance, useFindingClustersForChecks } from "../lib/queries";
 import type { ComplianceCoverage, FindingCluster } from "../lib/api";
 import { Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
 import { openAssistant } from "../lib/assistant";
@@ -136,9 +136,15 @@ export function Compliance() {
   const [showLegend, setShowLegend] = useState(false);
   const { data, isLoading, isError, error } = useCompliance();
   const noConnectors = useNoConnectors();
-  const clusters = useFindingClusters();
+  // The clusters of exactly the failing controls' checks, however they rank
+  // across the estate: the global top-500 page left a failing control whose
+  // checks score lower with no findings to show.
+  const failingCheckIDs = (data?.controls ?? [])
+    .filter((c) => c.state === "failing")
+    .flatMap((c) => c.control.check_ids);
+  const clusters = useFindingClustersForChecks(failingCheckIDs);
   const clustersByCheck = new Map<string, FindingCluster>();
-  for (const c of clusters.data?.items ?? []) {
+  for (const c of clusters.items) {
     clustersByCheck.set(c.check_id, c);
   }
 
@@ -192,16 +198,20 @@ export function Compliance() {
     [data]
   );
 
+  // scopedControls are the controls the framework and search filters select;
+  // group headers count these, so a header never counts controls its rows
+  // were filtered out of. "Failing only" then hides the rest of the scope,
+  // which leaves exactly the header's failing count as rows.
   const searchLower = q.trim().toLowerCase();
-  const visibleControls = (data?.controls ?? []).filter((c) => {
+  const scopedControls = (data?.controls ?? []).filter((c) => {
     if (frameworkFilter && !c.control.frameworks.includes(frameworkFilter)) return false;
-    if (failingOnly && c.state !== "failing") return false;
     if (searchLower) {
       const haystack = `${c.control.title} ${c.control.id} ${c.control.check_ids.join(" ")}`.toLowerCase();
       if (!haystack.includes(searchLower)) return false;
     }
     return true;
   });
+  const visibleControls = scopedControls.filter((c) => !failingOnly || c.state === "failing");
 
   const groups = new Map<string, ControlStatus[]>();
   for (const c of visibleControls) {
@@ -211,20 +221,20 @@ export function Compliance() {
     groups.set(fw, list);
   }
 
+  const scopedGroups = new Map<string, ControlStatus[]>();
+  for (const c of scopedControls) {
+    const fw = frameworkOf(c.control.id);
+    const list = scopedGroups.get(fw) ?? [];
+    list.push(c);
+    scopedGroups.set(fw, list);
+  }
   // Summary stats — always computed from the full unfiltered control set so
   // the banner stays stable regardless of toolbar filters below.
-  const allGroups = new Map<string, ControlStatus[]>();
-  for (const c of data?.controls ?? []) {
-    const fw = frameworkOf(c.control.id);
-    const list = allGroups.get(fw) ?? [];
-    list.push(c);
-    allGroups.set(fw, list);
-  }
   const overallPct = data && data.total > 0
     ? Math.round((data.passing / data.total) * 100)
     : null;
   // Real per-framework coverage from the server, not the fake dash-prefix
-  // taxonomy `allGroups` groups controls by.
+  // taxonomy the groups below use.
   const fullyCoveredFrameworks = (data?.frameworks ?? []).filter(
     (fw) => fw.total > 0 && fw.passing === fw.total
   ).length;
@@ -271,7 +281,7 @@ export function Compliance() {
       {(isLoading || clusters.isLoading) && <Loading />}
       {isError && <ErrorNote message={(error as Error).message} />}
       {!isLoading && !isError && clustersFailed && (
-        <ErrorNote message={`Could not load the finding data behind these controls: ${(clusters.error as Error)?.message ?? "unknown error"}. Failing-control detail is unavailable until this succeeds.`} />
+        <ErrorNote message={`Could not load the finding data behind these controls: ${(clusters.error as Error | null)?.message ?? "unknown error"}. Failing-control detail is unavailable until this succeeds.`} />
       )}
       {ready && data && data.controls.length === 0 && <Empty message="No controls evaluated yet." />}
       {ready && data && data.controls.length > 0 && (
@@ -451,7 +461,7 @@ export function Compliance() {
                 key={fw}
                 framework={fw}
                 displayControls={controls}
-                allControls={allGroups.get(fw) ?? controls}
+                scopedControls={scopedGroups.get(fw) ?? controls}
                 clustersByCheck={clustersByCheck}
                 failingOnly={failingOnly}
               />
@@ -470,25 +480,25 @@ export function Compliance() {
 function FrameworkGroup({
   framework,
   displayControls,
-  allControls,
+  scopedControls,
   clustersByCheck,
   failingOnly,
 }: {
   framework: string;
   displayControls: ControlStatus[];
-  allControls: ControlStatus[];
+  scopedControls: ControlStatus[];
   clustersByCheck: Map<string, FindingCluster>;
   failingOnly: boolean;
 }) {
-  // Header stats always come from the framework's full control set — stable
-  // regardless of the "failing only" toggle, same philosophy as the summary
-  // banner above. displayControls (already filtered by the caller) is only
-  // ever what actually renders below.
-  const pass = allControls.filter((c) => c.passing).length;
-  const fail = allControls.filter((c) => c.state === "failing").length;
-  const notAssessed = allControls.filter((c) => c.state === "not_assessed").length;
-  const partial = allControls.filter((c) => c.state === "partial").length;
-  const pct = allControls.length > 0 ? Math.round((pass / allControls.length) * 100) : 0;
+  // Header stats count the family's controls under the framework and search
+  // filters (the rows' own scope), stable under the "failing only" toggle.
+  // displayControls (already filtered by the caller) is only ever what
+  // actually renders below.
+  const pass = scopedControls.filter((c) => c.passing).length;
+  const fail = scopedControls.filter((c) => c.state === "failing").length;
+  const notAssessed = scopedControls.filter((c) => c.state === "not_assessed").length;
+  const partial = scopedControls.filter((c) => c.state === "partial").length;
+  const pct = scopedControls.length > 0 ? Math.round((pass / scopedControls.length) * 100) : 0;
 
   // Default-open only frameworks with failing controls while triaging
   // ("failing only" on, so every rendered group has at least one failing
@@ -506,7 +516,7 @@ function FrameworkGroup({
       >
         <ChevronRight className={`h-3 w-3 text-text-3 transition-transform ${open ? "rotate-90" : ""}`} />
         <span className="font-display text-sm text-text">{framework}</span>
-        <span className="text-[11px] tabular-nums text-text-3">{pass}/{allControls.length} passing</span>
+        <span className="text-[11px] tabular-nums text-text-3">{pass}/{scopedControls.length} passing</span>
         {fail > 0 ? (
           <span className="text-[11px] text-red">{fail} failing</span>
         ) : notAssessed === 0 && partial === 0 ? (

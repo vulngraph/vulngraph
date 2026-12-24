@@ -12,6 +12,11 @@ describe("score bands", () => {
     expect(bandLabel("auto")).toBe("");
     // Not "low": that word is a scanner severity, a different scale.
     expect(bandLabel("monitor")).toBe("monitor");
+    // A score band is never labelled with a bare severity word: a "Critical"
+    // chip was read as critical severity.
+    for (const band of server) {
+      expect(["critical", "high", "medium", "low", "info"]).not.toContain(bandLabel(band));
+    }
     expect(bandTone("high")).toBe("text-orange");
   });
 

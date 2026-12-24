@@ -1,5 +1,6 @@
 import { ShieldCheck, GitBranch, Cloud } from "lucide-react";
-import { useFindings } from "../lib/queries";
+import { useFindings, type FindingFilter } from "../lib/queries";
+import { isNarrowed } from "./MustFixView";
 import { SCORE_THRESHOLDS } from "../lib/format";
 import type { Finding } from "../lib/api";
 import { Empty } from "./ui";
@@ -61,13 +62,13 @@ function WhySafe({ f }: { f: Finding }) {
   );
 }
 
-export function StartHereView({ search }: { search?: string }) {
-  const query = useFindings({ safe: true, min_score: START_HERE_MIN_SCORE, sort: "score" });
+// filter is the toolbar's shared filters, applied on the server like All's.
+export function StartHereView({ filter = {} }: { filter?: FindingFilter }) {
+  const query = useFindings({ ...filter, safe: true, min_score: START_HERE_MIN_SCORE, sort: "score" });
 
   return (
     <FindingWorklist
       query={query}
-      search={search}
       accent="teal"
       banner={
         <div className="mb-3 rounded border border-teal/20 bg-teal/5 px-3 py-2 text-[11px] text-teal">
@@ -78,9 +79,11 @@ export function StartHereView({ search }: { search?: string }) {
       }
       whyHeader={<>Why it&apos;s safe to fix</>}
       whyColumn={(f) => <WhySafe f={f} />}
-      emptyState={
+      emptyState={isNarrowed(filter) ? (
+        <Empty message="No safe quick win matches these filters." />
+      ) : (
         <Empty message="No safe quick wins yet. As enrichment scores your environment, high-signal findings that are safe to fix land here — check back after the first sync completes." />
-      }
+      )}
       footer={(n) => (
         <>
           <ShieldCheck className="h-3 w-3 text-teal" /> {n} safe quick win{n === 1 ? "" : "s"}

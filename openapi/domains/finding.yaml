@@ -59,6 +59,22 @@ components:
             in: query
             description: Only findings whose asset classifies into this environment.
             schema: { type: string, enum: [prod, staging, dev, unknown] }
+          - name: category
+            in: query
+            description: Only findings whose check id names this type (the server holds each rule).
+            schema: { type: string, enum: [privesc, k8s, exposure, dns, cert, vulnerability, network, audit] }
+          - name: provider
+            in: query
+            description: Only findings whose check id (or, for github, source) names this provider.
+            schema: { type: string, enum: [aws, gcp, github, kubernetes] }
+          - name: q
+            in: query
+            description: Case-insensitive substring of the latest title, the check id or the resource id.
+            schema: { type: string, maxLength: 200 }
+          - name: checks
+            in: query
+            description: Only these exact check ids, comma-separated (at most 200).
+            schema: { type: string }
           - name: cursor
             in: query
             description: Opaque cursor from a prior response's `next_cursor`; pages forward.
@@ -98,12 +114,32 @@ components:
           - name: source
             in: query
             schema: { type: string }
+          - name: category
+            in: query
+            description: Only findings whose check id names this type (the server holds each rule).
+            schema: { type: string, enum: [privesc, k8s, exposure, dns, cert, vulnerability, network, audit] }
+          - name: provider
+            in: query
+            description: Only findings whose check id (or, for github, source) names this provider.
+            schema: { type: string, enum: [aws, gcp, github, kubernetes] }
+          - name: q
+            in: query
+            description: Case-insensitive substring of the latest title, the check id or the resource id.
+            schema: { type: string, maxLength: 200 }
+          - name: checks
+            in: query
+            description: Only these exact check ids, comma-separated (at most 200).
+            schema: { type: string }
         responses:
           '200':
-            description: Findings collapsed into one cluster per check.
+            description: >-
+              Findings collapsed into one cluster per check. The filters narrow
+              the instances before they are grouped, so `total_checks` and
+              `truncated` describe the filtered set.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/FindingClusters' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
     getCostAtRisk:

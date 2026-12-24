@@ -77,9 +77,10 @@ test("renders a finding's full context", async () => {
   expect(screen.getByText(/CISA KEV/)).toBeInTheDocument();
   expect(screen.getByText("4 reachable")).toBeInTheDocument();
   expect(screen.getByText("aws-ec2-public-ip")).toBeInTheDocument();
-  // a peer's band chip reads the severity word, not the wire value
+  // a peer's band chip names the score band: not the wire value, and not a
+  // bare word that reads as the detection severity
   const peerRow = screen.getByText("aws-ec2-public-ip").parentElement!;
-  expect(within(peerRow).getByText("high")).toHaveClass("text-orange");
+  expect(within(peerRow).getByText("high band")).toHaveClass("text-orange");
   // the 7-step AHC trace renders confidence evidence + the CoVe concern
   expect(screen.getByText(/41% decayed success rate/)).toBeInTheDocument();
   expect(screen.getByText(/isolate would sever prod traffic/)).toBeInTheDocument();

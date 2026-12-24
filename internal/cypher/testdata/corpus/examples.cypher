@@ -246,10 +246,10 @@ ORDER BY svc.internet_hops, img.score DESC
 LIMIT 50
 
 // vulngraph-corpus: k8s-internet-exposed-services
-MATCH (svc:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE svc.type IN ['k8s_service', 'k8s_ingress']
-RETURN svc
-ORDER BY svc.score DESC
+MATCH (w)-[e:ExposedToInternet|ExposedToInternetK8sWorkload]->(i:Asset {id: 'internet'})
+WHERE w.type IN ['k8s_ingress', 'k8s_pod', 'k8s_deployment']
+RETURN w, e, i
+ORDER BY w.score DESC
 LIMIT 40
 
 // vulngraph-corpus: k8s-workloads-with-iam
@@ -353,9 +353,10 @@ RETURN h, f, r, s, sec
 LIMIT 50
 
 // vulngraph-corpus: sg-open-to-internet
-MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})
+MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(i:Asset {id: 'internet'})
+WHERE e.via = 'aws_sg_world_open'
 MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
-RETURN a, c, sg
+RETURN a, e, i, c, sg
 ORDER BY a.score DESC
 LIMIT 50
 

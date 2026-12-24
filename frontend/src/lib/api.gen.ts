@@ -7141,6 +7141,14 @@ export interface operations {
                 owner?: string;
                 /** @description Only findings whose asset classifies into this environment. */
                 environment?: "prod" | "staging" | "dev" | "unknown";
+                /** @description Only findings whose check id names this type (the server holds each rule). */
+                category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
+                /** @description Only findings whose check id (or, for github, source) names this provider. */
+                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Case-insensitive substring of the latest title, the check id or the resource id. */
+                q?: string;
+                /** @description Only these exact check ids, comma-separated (at most 200). */
+                checks?: string;
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
                 cursor?: string;
             };
@@ -7190,6 +7198,14 @@ export interface operations {
         parameters: {
             query?: {
                 source?: string;
+                /** @description Only findings whose check id names this type (the server holds each rule). */
+                category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
+                /** @description Only findings whose check id (or, for github, source) names this provider. */
+                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Case-insensitive substring of the latest title, the check id or the resource id. */
+                q?: string;
+                /** @description Only these exact check ids, comma-separated (at most 200). */
+                checks?: string;
             };
             header?: never;
             path?: never;
@@ -7197,7 +7213,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Findings collapsed into one cluster per check. */
+            /** @description Findings collapsed into one cluster per check. The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -7206,6 +7222,7 @@ export interface operations {
                     "application/json": components["schemas"]["FindingClusters"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };

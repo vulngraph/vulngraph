@@ -395,3 +395,26 @@ test("a filter with no matches says no decisions match, not that there are none"
   expect(screen.getByText(/3,323 decisions are on the trail; none of them is waiting for approval/)).toBeInTheDocument();
   expect(screen.queryByText("No agent decisions yet.")).not.toBeInTheDocument();
 });
+
+// The Must-fix tab is a pre-filtered worklist that may not hold the
+// escalated finding, so the link opens All with the search applied.
+test("a repeated-escalation row's findings link opens the All view", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [decision], next_cursor: "" })),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 2, observed: 0, escalated: 2, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+        action_classes: {}, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {},
+        hotspots: [{ target_id: "f9", target_title: "Role can escalate", target_resource: "arn:aws:iam::111111111111:role/r", count: 2, latest: "2026-06-14T00:00:00Z" }],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  const link = await screen.findByRole("link", { name: "findings →" });
+  const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
+  expect(search.get("view")).toBe("all");
+  expect(search.get("q")).toBe("Role can escalate");
+});

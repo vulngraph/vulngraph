@@ -83,7 +83,7 @@ test("a band filter on the grouped view keeps that band and every band above it"
   await openAllView();
   expect(await screen.findByText("Pipeline cluster")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "High" }));
+  fireEvent.click(screen.getByRole("button", { name: "High band" }));
   await waitFor(() => expect(screen.queryByText("Pipeline cluster")).not.toBeInTheDocument());
   expect(screen.getByText("Page cluster")).toBeInTheDocument();
   expect(screen.getByText("High cluster")).toBeInTheDocument();
@@ -288,17 +288,20 @@ test("Must fix shows an active compromise with its threat-based reason", async (
 
 // The search box wrote ?q= to the URL on every view, but only ClusterView/InstanceView
 // (the All tab) ever read it back — Must fix and Start here share FindingWorklist, which
-// had no search filter at all, so typing a query there silently did nothing.
+// had no search filter at all, so typing a query there silently did nothing. The
+// search now runs on the server, so it reaches past the first page.
 test("Must fix applies the ?q= search filter, not just the All tab", async () => {
   server.use(
     meHandler("viewer"),
     http.get("/api/findings", ({ request }) => {
-      if (new URL(request.url).searchParams.get("must_fix") === "true") {
+      const params = new URL(request.url).searchParams;
+      if (params.get("must_fix") === "true") {
+        const q = (params.get("q") ?? "").toLowerCase();
         return HttpResponse.json({
           items: [
             { ...sampleFinding, id: "f1", title: "EC2 instance has a public IP", enrichment_state: "enriched" },
             { ...sampleFinding, id: "f2", title: "S3 bucket is publicly readable", enrichment_state: "enriched" },
-          ],
+          ].filter((f) => f.title.toLowerCase().includes(q)),
           next_cursor: "",
         });
       }
@@ -418,11 +421,11 @@ test("passes the min_score filter to the API", async () => {
   await screen.findByText(/No findings match/);
   // The flat view derives the threshold from the shared band filter in the
   // page toolbar, using the server's band boundaries.
-  fireEvent.click(screen.getByRole("button", { name: "High" }));
+  fireEvent.click(screen.getByRole("button", { name: "High band" }));
   await waitFor(() => expect(seen).toContain(String(minScore("high"))));
 
   // Medium is the server's pipeline band, which starts where reasoning starts.
-  fireEvent.click(screen.getByRole("button", { name: "Medium" }));
+  fireEvent.click(screen.getByRole("button", { name: "Medium band" }));
   await waitFor(() => expect(seen).toContain(String(minScore("pipeline"))));
 });
 
@@ -455,7 +458,7 @@ test("the filter bar is visible on every view, not just All", async () => {
   expect(await screen.findByPlaceholderText(/search findings/)).toBeInTheDocument();
   expect(screen.getByLabelText("Source filter")).toBeInTheDocument();
   // ...but the band pills are not, since Must fix defines its own tier.
-  expect(screen.queryByRole("button", { name: "Critical" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Top band" })).not.toBeInTheDocument();
 });
 
 test("a ?view=signals alias lands on All with the High band applied", async () => {
@@ -579,7 +582,7 @@ test("a band filter says how many unscored issues it hides", async () => {
   expect(await screen.findByText("Unscored cluster")).toBeInTheDocument();
   expect(screen.queryByText(/unscored issue.* hidden by this filter/)).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "High" }));
+  fireEvent.click(screen.getByRole("button", { name: "High band" }));
   expect(await screen.findByText(/1 unscored issue hidden by this filter/)).toBeInTheDocument();
   expect(screen.queryByText("Unscored cluster")).not.toBeInTheDocument();
 });
@@ -610,4 +613,120 @@ test("expanding a large cluster prefetches only the first rows' context", async 
   expect(await screen.findByText("i-39")).toBeInTheDocument();
   await waitFor(() => expect(detailFetches.size).toBe(10));
   expect(detailFetches.has("f-39")).toBe(false);
+});
+
+// The type, provider and search filters ran in the browser over the top 500
+// clusters, so a match ranked below them read "0 matching". They are sent to
+// the server, which applies them before the cap; the truncation note then
+// describes the filtered set.
+test("the grouped view filters by type, provider and search on the server", async () => {
+  const seen: URLSearchParams[] = [];
+  const audit = { ...sampleCluster, check_id: "gcp-flow-logs-off", title: "VPC flow logs off", worst_band: "high", max_score: 70 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", ({ request }) => {
+      const p = new URL(request.url).searchParams;
+      seen.push(p);
+      const match = p.get("category") === "audit" && p.get("provider") === "gcp" && p.get("q") === "flow log";
+      return HttpResponse.json({ items: match ? [audit] : [], total_checks: match ? 1 : 0, truncated: false });
+    }),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+  );
+
+  renderApp("/investigate/findings?view=all&category=audit&provider=gcp&q=flow+log");
+
+  expect(await screen.findByText("VPC flow logs off")).toBeInTheDocument();
+  expect(seen.at(-1)?.get("checks")).toBeNull();
+});
+
+test("a filtered read that is still truncated says it shows the top of the filtered set", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", ({ request }) => {
+      const filtered = new URL(request.url).searchParams.get("category") === "vulnerability";
+      return HttpResponse.json({ items: [sampleCluster], truncated: filtered, total_checks: filtered ? 900 : 1 });
+    }),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+  );
+
+  renderApp("/investigate/findings?view=all&category=vulnerability");
+  const line = (await screen.findByText(/needs? attention/)).closest("span")!;
+  expect(line.textContent).toMatch(/showing the top 1 of 900 matching checks by score$/);
+});
+
+test("the flat view sends the type, provider, search and check filters to the server", async () => {
+  const seen: URLSearchParams[] = [];
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", ({ request }) => {
+      seen.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ items: [], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/findings?view=all&grouped=false&category=dns&provider=aws&q=takeover&checks=a,b");
+  await screen.findByText(/No findings match/);
+  const p = seen.at(-1)!;
+  expect([p.get("category"), p.get("provider"), p.get("q"), p.get("checks")]).toEqual(["dns", "aws", "takeover", "a,b"]);
+});
+
+// Changing a filter on Must fix used to switch to All without a word.
+test("changing a filter on Must fix keeps the tab and filters the worklist", async () => {
+  const seen: URLSearchParams[] = [];
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", ({ request }) => {
+      seen.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ items: [], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/findings");
+  fireEvent.change(await screen.findByLabelText("Type filter"), { target: { value: "network" } });
+
+  await waitFor(() =>
+    expect(seen.some((p) => p.get("must_fix") === "true" && p.get("category") === "network")).toBe(true));
+  expect(screen.getByRole("tab", { name: "Must-fix class" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("No must-fix-class finding matches these filters.")).toBeInTheDocument();
+});
+
+test("a worklist tab says the band and check filters apply on All only", async () => {
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/findings?view=startHere&band=page");
+  expect(await screen.findByRole("note")).toHaveTextContent("The score band filter applies on All only");
+});
+
+test("the band chips name a score band, not a severity", async () => {
+  server.use(meHandler("viewer"), ...grouped([sampleCluster]));
+
+  renderApp("/investigate/findings?view=all");
+  const top = await screen.findByRole("button", { name: "Top band" });
+  expect(top).toHaveAttribute("title", expect.stringMatching(/not the detection severity/));
+  expect(screen.queryByRole("button", { name: "Critical" })).not.toBeInTheDocument();
+});
+
+// At 390 px a long GuardDuty check id held the Must-fix row 248 px wider than
+// the screen: the id wraps inside its cell instead.
+test("a long check id on a worklist row wraps", async () => {
+  const id = "guardduty-unauthorizedaccess-iamuser-instancecredentialexfiltration-outsideaws";
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", () =>
+      HttpResponse.json({ items: [{ ...sampleFinding, check_id: id, must_fix_class: "must_fix", enrichment_state: "enriched" }], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/findings");
+  const cell = await screen.findByText(id);
+  expect(cell).toHaveClass("break-all", "min-w-0");
+  expect(cell.parentElement).toHaveClass("flex-wrap", "min-w-0");
 });

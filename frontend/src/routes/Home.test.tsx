@@ -61,6 +61,17 @@ test("renders the posture snapshot with key metrics", async () => {
   expect(screen.getByText("KEV")).toBeInTheDocument();
 });
 
+// The Must-fix tab never holds a finding scored below the pipeline threshold,
+// so the tile that counts them opens All.
+test("the below-threshold tile opens the All view", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+
+  const label = await screen.findByText("findings scored below the pipeline threshold");
+  const search = new URLSearchParams(label.closest("a")?.getAttribute("href")?.split("?")[1]);
+  expect(search.get("view")).toBe("all");
+});
+
 test("action cards lead with the page-band count and a quiet decide state", async () => {
   server.use(...baseHandlers());
   renderApp("/");

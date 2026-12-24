@@ -5954,6 +5954,7 @@
         "module:internal/app/finding/repo_alert_only.go",
         "module:internal/app/finding/repo_base_risk.go",
         "module:internal/app/finding/repo_compliance.go",
+        "module:internal/app/finding/repo_check_filters.go",
         "module:internal/app/finding/repo_enrichment.go",
         "module:internal/app/finding/repo_enrichment_checks.go",
         "module:internal/app/finding/repo_enrichment_page.go",

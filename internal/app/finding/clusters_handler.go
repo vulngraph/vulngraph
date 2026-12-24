@@ -65,9 +65,15 @@ func clusterRemediation(c Cluster) string {
 }
 
 // Clusters returns findings grouped by check (the triage view), worst-score
-// first, optionally scoped by ?source=. Route: GET /api/findings/clusters.
+// first, optionally narrowed by ?source=, ?category=, ?provider=, ?q= and
+// ?checks=. Route: GET /api/findings/clusters.
 func (h *Handler) Clusters(w http.ResponseWriter, r *http.Request) {
-	clusters, totalChecks, err := h.svc.Clusters(r.Context(), Filter{Source: r.URL.Query().Get("source")})
+	f, err := ParseClusterFilter(r.URL.Query())
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
+	clusters, totalChecks, err := h.svc.Clusters(r.Context(), f)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("finding clusters failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to cluster findings"))

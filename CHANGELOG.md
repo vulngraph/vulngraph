@@ -149,6 +149,12 @@ contain breaking changes; they are called out in its entry.
 - The fix-safety block was headed "Safe to fix" beside VERIFY FIRST or RISKY, and said "removing it should not break other assets" for fixes that remove nothing (enabling root MFA, adding Lambda auth). It now reads "Fix safety" with one statement built from what the fix does and what depends on the resource; unknown dependents read as unknown, and an ungraded resource (a package with 24 dependents) reads "Not graded".
 - A finding with observed public access (a Lambda URL without IAM auth) read CRITICAL and "Not urgent", with a reach factor saying "modeled internet path". Its routine reason and badge now say it is exposed with no exploit evidence, and a directly internet-facing reach factor says public access was observed.
 - A privesc finding's score factor said "1 reachable assets" while its decision trace said 3. They are the same walk read at different times: the factor now says "1 reachable asset at the last scoring", and the trace labels its count as decision-time and names the live count when that differs.
+- Findings' type, provider and search filters ran in the browser over the top 500 checks (grouped) or the loaded page (instances), so `category=audit`, `provider=gcp` or `q=flow log` said "0 matching" while matches existed. `GET /api/findings` and `GET /api/findings/clusters` take `category`, `provider`, `q` and `checks`, applied on the server before the cap (an unknown category or provider is a 400), and the truncation note describes the filtered set.
+- Changing a filter on the Must-fix class or Start here tab silently switched to All. The tab now stays and filters its own list; the band and check filters, which apply on All only, say so with a link to All.
+- The Findings "Critical" chip was the top score band, not severity, so a CRITICAL-severity finding was not under it. Band chips and labels now read "Top band", "High band" and "Medium band".
+- Posture's framework group headers counted the whole family ("CIS-AWS 0/7 · 6 failing" above one row); they count the controls the framework and search select. A failing control whose checks ranked below the estate's top 500 showed no findings; each failing control's checks are now read directly.
+- A long check id on the Must-fix list overflowed the page at phone width; it wraps.
+- The graph examples' regression corpus (`internal/cypher/testdata/corpus/examples.cypher`) is regenerated for the changed quick starts.
 
 ## [0.1.7] - 2026-12-23
 

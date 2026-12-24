@@ -1,7 +1,7 @@
 // TanStack Query hooks + mutations over the typed api client. queryOptions-style
 // factories keep keys and fetchers colocated.
 import { useEffect } from "react";
-import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
 import {
   api,
@@ -131,7 +131,7 @@ export function useLogout() {
 
 // ── Findings ────────────────────────────────────────────────────────────────
 
-export interface FindingFilter {
+export type FindingFilter = {
   source?: string;
   severity?: string;
   resource_id?: string;
@@ -143,6 +143,22 @@ export interface FindingFilter {
   owner?: string; // owner team, or "unowned" (server-side; ADR 089)
   environment?: string; // prod | staging | dev | unknown (server-side)
   limit?: number; // page size; the API caps it. Used for cheap probes, not just paging.
+} & FindingCheckFilter;
+
+// FindingCheckFilter narrows findings by what their check names; the list and
+// the clusters endpoint both apply it on the server, over every open finding.
+export interface FindingCheckFilter {
+  category?: string; // the server defines each category; the UI sends its name
+  provider?: string;
+  q?: string; // substring of the latest title, check id or resource id
+  checks?: string[]; // exact check ids
+}
+
+function setCheckParams(params: URLSearchParams, f: FindingCheckFilter) {
+  if (f.category) params.set("category", f.category);
+  if (f.provider) params.set("provider", f.provider);
+  if (f.q?.trim()) params.set("q", f.q.trim());
+  if (f.checks && f.checks.length > 0) params.set("checks", f.checks.join(","));
 }
 
 // useFindings pages through findings with keyset pagination: each page
@@ -165,6 +181,7 @@ export function useFindings(filter: FindingFilter = {}) {
       if (filter.owner) params.set("owner", filter.owner);
       if (filter.environment) params.set("environment", filter.environment);
       if (filter.limit) params.set("limit", String(filter.limit));
+      setCheckParams(params, filter);
       if (pageParam) params.set("cursor", pageParam);
       const qs = params.toString();
       return api.get<FindingPage>(`/api/findings${qs ? `?${qs}` : ""}`);
@@ -175,15 +192,52 @@ export function useFindings(filter: FindingFilter = {}) {
 
 // useFindingClusters fetches findings grouped by check (worst-score first) — the
 // triage view that collapses thousands of instances into the few dozen real issues.
-export function useFindingClusters(source?: string) {
-  return useQuery({
-    queryKey: ["finding-clusters", source ?? ""],
+export function useFindingClusters(filter: FindingClusterFilter = {}) {
+  return useQuery(findingClustersQuery(filter));
+}
+
+export type FindingClusterFilter = FindingCheckFilter & { source?: string };
+type FindingClusters = { items: FindingCluster[]; total_checks: number; truncated: boolean };
+
+function findingClustersQuery(filter: FindingClusterFilter) {
+  return queryOptions({
+    queryKey: ["finding-clusters", filter],
     // total_checks/truncated: the server caps items at 500 — the UI must
     // disclose truncation, never present items.length as the population.
-    queryFn: () =>
-      api.get<{ items: FindingCluster[]; total_checks: number; truncated: boolean }>(
-        `/api/findings/clusters${source ? `?source=${encodeURIComponent(source)}` : ""}`,
-      ),
+    // The filters run on the server first, so the cap applies to the
+    // filtered set.
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (filter.source) params.set("source", filter.source);
+      setCheckParams(params, filter);
+      const qs = params.toString();
+      return api.get<FindingClusters>(`/api/findings/clusters${qs ? `?${qs}` : ""}`);
+    },
+  });
+}
+
+// CLUSTER_CHECKS_PER_REQUEST keeps each ?checks= request well under the
+// server's 200-id bound and a proxy's URL length limit.
+const CLUSTER_CHECKS_PER_REQUEST = 100;
+
+// useFindingClustersForChecks reads the clusters of exactly these checks,
+// however they rank: Posture shows a failing control's findings even when its
+// checks score below the top of the estate. A set of at most
+// CLUSTER_CHECKS_PER_REQUEST ids cannot be truncated by the 500-cluster cap.
+export function useFindingClustersForChecks(checkIDs: string[]) {
+  const ids = [...new Set(checkIDs)].sort();
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += CLUSTER_CHECKS_PER_REQUEST) {
+    chunks.push(ids.slice(i, i + CLUSTER_CHECKS_PER_REQUEST));
+  }
+  return useQueries({
+    queries: chunks.map((checks) => findingClustersQuery({ checks })),
+    combine: (results) => ({
+      items: results.flatMap((r) => r.data?.items ?? []),
+      isLoading: results.some((r) => r.isLoading),
+      isError: results.some((r) => r.isError),
+      error: results.find((r) => r.error)?.error ?? null,
+    }),
   });
 }
 

@@ -10,10 +10,12 @@ import (
 
 // Escalation verdicts on a detected path (PrivescFinding.Escalation).
 //
-// There is deliberately no "disproven": showing that a path reaches nothing
-// the holder lacks needs data the collectors do not read (resource-based
-// policies naming the target, policy variables, chains through the target's
-// own grants), so an assume-chain path is proven or unknown, never cleared.
+// A refuted assume-chain path raises no finding at all (refuteAssumeChains):
+// every principal it can reach was read, sits in the holder's own account,
+// cannot escalate on its own, and grants nothing the holder lacks (or, for
+// sts:AssumeRole, refuses the holder). Anything less is unknown, and the
+// detail names what was not measured. Resource-based policies naming a target
+// are not read here, as they are not for any CIEM tier.
 const (
 	// EscalationProven: the path reaches authority the principal does not hold.
 	EscalationProven = "proven"
@@ -58,11 +60,16 @@ var proofDetails = map[string]proofWording{
 // pendingProof is an assume-chain finding whose verdict waits for every
 // principal's tier, and possibly for principals other connectors read.
 type pendingProof struct {
-	finding    int
-	rule       string
-	source     string
-	sourceTier privilegeTier
-	targets    []string // the principals the path is known to reach
+	finding       int
+	rule          string
+	source        string
+	sourceAccount string
+	sourceTier    privilegeTier
+	sourcePerms   []EffectivePermission
+	targets       []string // the principals the path is known to reach
+	// open are the grant scopes that reach principals nobody can enumerate:
+	// a policy variable, or a pattern over accounts this sweep does not hold.
+	open []string
 }
 
 // proofIndex answers target tiers from one sweep's analysis.
@@ -70,16 +77,28 @@ type proofIndex struct {
 	byID  map[string]asset.Asset
 	roles []asset.Asset
 	tiers map[string]privilegeTier
+	// perms are each evaluated principal's effective permissions.
+	perms map[string][]EffectivePermission
+	// roleAccounts are the accounts whose roles this sweep holds: a pattern
+	// confined to one of them reaches only roles enumerated here.
+	roleAccounts map[string]bool
+	// escalates marks principals with a detected path of their own: a chain
+	// can continue through them.
+	escalates map[string]bool
 }
 
-func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier) *proofIndex {
-	idx := &proofIndex{byID: map[string]asset.Asset{}, tiers: tiers}
+func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier, perms map[string][]EffectivePermission) *proofIndex {
+	idx := &proofIndex{byID: map[string]asset.Asset{}, tiers: tiers, perms: perms,
+		roleAccounts: map[string]bool{}, escalates: map[string]bool{}}
 	for _, a := range assets {
 		if isIAMAsset(a.Type) {
 			idx.byID[a.ID] = a
 		}
 		if a.Type == "iam_role" {
 			idx.roles = append(idx.roles, a)
+			if a.AccountID != "" {
+				idx.roleAccounts[a.AccountID] = true
+			}
 		}
 	}
 	return idx
@@ -170,17 +189,19 @@ func trustAdmits(role asset.Asset, principalARN string) admission {
 // reached returns the principals a path's grant is known to reach: every
 // concrete principal ARN it names, plus every role in the sweep a wildcard or
 // pattern scope covers. A scope with a policy variable (${aws:username}, …)
-// resolves only at request time and reaches nothing decidable.
-func (idx *proofIndex) reached(rule, source string, perms []EffectivePermission) []string {
+// resolves only at request time and reaches nothing decidable; it, and a
+// pattern that also covers accounts whose roles the sweep does not hold, are
+// returned as open.
+func (idx *proofIndex) reached(rule, source string, perms []EffectivePermission) (targets, open []string) {
 	action := assumeChainRules[rule]
 	seen := map[string]bool{}
-	var targets []string
 	patterns := false
 	for _, scope := range AllowedResourceScopes(perms, action) {
 		switch {
 		case strings.Contains(scope, "${"):
 			// Resolves only at request time: not a target, and not a pattern
 			// over the sweep's roles either.
+			open = append(open, scope)
 		case isConcretePrincipalARN(scope):
 			if !seen[scope] {
 				seen[scope] = true
@@ -188,6 +209,9 @@ func (idx *proofIndex) reached(rule, source string, perms []EffectivePermission)
 			}
 		default:
 			patterns = true
+			if !idx.roleAccounts[scopeAccount(scope)] {
+				open = append(open, scope)
+			}
 		}
 	}
 	if patterns {
@@ -199,7 +223,7 @@ func (idx *proofIndex) reached(rule, source string, perms []EffectivePermission)
 			targets = append(targets, role.ID)
 		}
 	}
-	return targets
+	return targets, open
 }
 
 // allowedOnResource reports whether action is allowed on arn by some Allow
@@ -229,7 +253,7 @@ func (pp pendingProof) verdict(idx *proofIndex, external func(pendingProof, stri
 			return EscalationProven, words.proven
 		}
 	}
-	return EscalationUnknown, words.unknown
+	return EscalationUnknown, words.unknown + "; not measured: " + strings.Join(pp.gaps(idx), "; ")
 }
 
 // ExternalTargetIDs are the principals an undecided assume-chain finding

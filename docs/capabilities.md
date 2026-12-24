@@ -416,9 +416,17 @@ never hidden behind a pre-filtered tab; All is also the default when Urgent is e
 | `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`. |
 
 An assume-chain privilege escalation (`aws-privesc-15`, `-16`) carries an `escalation` verdict of
-`proven` or `unknown`, never "disproven": it is proven when a role it reaches is known to be admin and,
-for `sts:AssumeRole`, that role's trust admits the principal without a condition. An unknown path is
-held at `elevated`, never promoted to `must_fix` and never demoted for being unknown.
+`proven` or `unknown`: it is proven when a role it reaches is known to be admin and, for
+`sts:AssumeRole`, that role's trust admits the principal without a condition. It is refuted, and
+raises no finding, when every role it reaches was read, sits in the principal's own account, has no
+escalation path of its own and grants nothing the principal does not already hold (or, for
+`sts:AssumeRole`, its trust refuses the principal). An unknown path names what was not measured in
+`escalation_detail` (a grant over accounts whose roles were not read, a role not read, a role in
+another account, a role that can escalate further, a role granting more), and is held at `elevated`,
+never promoted to `must_fix` and never demoted for being unknown. A principal whose own identity
+policies already allow every action on every resource raises no privilege-escalation finding: its
+techniques reach nothing it does not hold, and service control policies bind every principal of its
+account alike.
 
 **Blast radius is measured or says why not.** Every view (the asset and finding pages, the finding,
 asset and alert context, `investigate_resource`, the score's blast factor and the must-fix blast axis)

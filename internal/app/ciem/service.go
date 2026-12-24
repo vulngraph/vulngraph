@@ -92,6 +92,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 	unevaluable := map[string]bool{}
 	adminEscalationProven := map[string]bool{}
 	scopeMax := map[string]privilegeTier{}
+	permsByAsset := map[string][]EffectivePermission{}
 	// aws-privesc-19/-28's scope names an EC2 instance, not a principal, so
 	// resolveTargetPrincipals can never resolve it; see resolveSSMInstanceTargets.
 	ec2Roles := ec2InstanceRoleByID(assets)
@@ -122,13 +123,104 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		}
 		tier := principalTier(string(a.Provider), a.Metadata["roles"], perms, a.AccountID)
 		tierByAsset[a.ID] = tier
+		permsByAsset[a.ID] = perms
 		if tier > scopeMax[a.AccountID] {
 			scopeMax[a.AccountID] = tier
 		}
 	}
-	result.proof = newProofIndex(assets, tierByAsset)
+	result.proof = newProofIndex(assets, tierByAsset, permsByAsset)
 
+	// Detect every principal's paths first: whether an assume-chain path is
+	// refuted depends on whether its targets can escalate on their own.
+	detected := detectAll(ctx, assets, organizationPolicies, ec2Roles)
 	pathsByAsset := map[string][]PrivescResult{}
+	for _, d := range detected {
+		result.proof.escalates[d.asset.ID] = true
+	}
+	for _, d := range detected {
+		a, perms, paths := d.asset, d.perms, refuteAssumeChains(d, result.proof)
+		if len(paths) == 0 {
+			continue
+		}
+		pathsByAsset[a.ID] = paths
+		result.Paths = append(result.Paths, paths...)
+		if d.identityAdmin {
+			paths = nil // graded and scored below, never reported
+		}
+
+		// One finding per detected path, severity capped twice, taking whichever
+		// ceiling is lower: by who can actually assume the principal
+		// (federated/MFA → medium; specific-principal → high), and by the
+		// privilege delta — a technique that reaches nothing above what the principal
+		// already holds is not an escalation.
+		tier, sMax := tierByAsset[a.ID], scopeMax[a.AccountID]
+		for _, p := range paths {
+			pathTier, pathMax := tier, sMax
+			if a.Provider == asset.ProviderAzure && !azureTierCoversScopes(tier, perms, p.Resources) {
+				pathTier, pathMax = tierNormal, tierNormal
+			}
+			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
+			if assumeChainRules[p.Rule.ID] != "" {
+				result.pending = append(result.pending, result.proof.pending(len(result.Findings), p.Rule.ID, a, tier, perms))
+			}
+			result.Findings = append(result.Findings, PrivescFinding{
+				PrincipalID:   a.ID,
+				PrincipalType: a.Type,
+				PrincipalName: a.Name,
+				RuleID:        p.Rule.ID,
+				Technique:     p.Rule.Technique,
+				Description:   p.Rule.Description,
+				Severity:      sev,
+				Steps:         p.Steps,
+				Resources:     p.Resources,
+				Escalation:    EscalationProven,
+			})
+		}
+
+		// Bump the asset's risk score based on worst detected privesc severity.
+		// BFS picks up the elevated score on the next graph rebuild and propagates
+		// it outward to adjacent assets (EC2s executing as this role, etc.).
+		bumped := a
+		bumped.RiskScore = privescScore(pathsByAsset[a.ID], a)
+		result.ScoredAssets = append(result.ScoredAssets, bumped)
+
+		logger.Debug().Str("asset_id", a.ID).Int("paths", len(pathsByAsset[a.ID])).Int("findings", len(paths)).
+			Str("trust_entry", a.Metadata["trust_entry"]).
+			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
+	}
+
+	for _, pp := range result.pending {
+		f := &result.Findings[pp.finding]
+		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
+	}
+
+	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
+	// The analysis result carries the same tier interpretation as its scores.
+	StampTiers(result.ScoredAssets, result.Tiers)
+	return result
+}
+
+// detectedPaths is one principal's detected paths and the permissions they
+// were detected from.
+type detectedPaths struct {
+	asset asset.Asset
+	perms []EffectivePermission
+	paths []PrivescResult
+	// identityAdmin: the principal's own identity policies already grant
+	// every action on every resource (see identityAdmin). Its paths still
+	// grade its tier and score its node, but raise no finding, whatever its
+	// tier reads: escalating to authority it already holds is moot, an SCP
+	// binds every principal of its account alike so no technique lifts it
+	// past one, and SCPs never bind the management account. Assuming a role
+	// in another account is that account's trust decision, not this
+	// principal's escalation.
+	identityAdmin bool
+}
+
+// detectAll runs path detection over every IAM principal.
+func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies map[string][]Policy, ec2Roles map[string]string) []detectedPaths {
+	logger := log.FromContext(ctx)
+	var out []detectedPaths
 	for _, a := range assets {
 		if !isIAMAsset(a.Type) {
 			continue
@@ -164,67 +256,13 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		}
 
 		paths := DetectPrivescPaths(principal, perms)
+		resolveSSMInstanceTargets(paths, ec2Roles)
 		if len(paths) == 0 {
 			continue
 		}
-		resolveSSMInstanceTargets(paths, ec2Roles)
-
-		result.Paths = append(result.Paths, paths...)
-		pathsByAsset[a.ID] = paths
-
-		// One finding per detected path, severity capped twice, taking whichever
-		// ceiling is lower: by who can actually assume the principal
-		// (federated/MFA → medium; specific-principal → high), and by the
-		// privilege delta — a technique that reaches nothing above what the principal
-		// already holds is not an escalation.
-		tier, sMax := tierByAsset[a.ID], scopeMax[a.AccountID]
-		for _, p := range paths {
-			pathTier, pathMax := tier, sMax
-			if a.Provider == asset.ProviderAzure && !azureTierCoversScopes(tier, perms, p.Resources) {
-				pathTier, pathMax = tierNormal, tierNormal
-			}
-			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
-			if assumeChainRules[p.Rule.ID] != "" {
-				result.pending = append(result.pending, pendingProof{
-					finding: len(result.Findings), rule: p.Rule.ID, source: a.ID, sourceTier: tier,
-					targets: result.proof.reached(p.Rule.ID, a.ID, perms),
-				})
-			}
-			result.Findings = append(result.Findings, PrivescFinding{
-				PrincipalID:   a.ID,
-				PrincipalType: a.Type,
-				PrincipalName: a.Name,
-				RuleID:        p.Rule.ID,
-				Technique:     p.Rule.Technique,
-				Description:   p.Rule.Description,
-				Severity:      sev,
-				Steps:         p.Steps,
-				Resources:     p.Resources,
-				Escalation:    EscalationProven,
-			})
-		}
-
-		// Bump the asset's risk score based on worst detected privesc severity.
-		// BFS picks up the elevated score on the next graph rebuild and propagates
-		// it outward to adjacent assets (EC2s executing as this role, etc.).
-		bumped := a
-		bumped.RiskScore = privescScore(paths, a)
-		result.ScoredAssets = append(result.ScoredAssets, bumped)
-
-		logger.Debug().Str("asset_id", a.ID).Int("paths", len(paths)).
-			Str("trust_entry", a.Metadata["trust_entry"]).
-			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
+		out = append(out, detectedPaths{asset: a, perms: perms, paths: paths, identityAdmin: identityAdmin(principal)})
 	}
-
-	for _, pp := range result.pending {
-		f := &result.Findings[pp.finding]
-		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
-	}
-
-	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
-	// The analysis result carries the same tier interpretation as its scores.
-	StampTiers(result.ScoredAssets, result.Tiers)
-	return result
+	return out
 }
 
 // effectivePermissions dispatches to the right evaluator for each provider.

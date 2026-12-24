@@ -130,7 +130,7 @@ func TestAWSServiceLinkedRole_ExactExemption(t *testing.T) {
 }
 
 func TestAnalyzeAWS_MissingOrganizationCoverageRetainsCandidate(t *testing.T) {
-	raw, err := json.Marshal([]Policy{identity(orgFullDocument)})
+	raw, err := json.Marshal([]Policy{identity(orgLambdaDocument)})
 	require.NoError(t, err)
 	principal := asset.Asset{ID: "arn:aws:iam::111:user/operator", Type: "iam_user", Provider: asset.ProviderAWS, AccountID: "111",
 		Metadata: map[string]string{"policies": string(raw), "permission_boundary_complete": "true"}}

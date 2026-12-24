@@ -16,10 +16,12 @@ func trustNaming(principal, condition string) map[string]string {
 // The live shape: staging-web holds sts:AssumeRole on one role whose own
 // privilege tier is unknown. An assume-chain path is proven when a principal it
 // can reach is known to be of a higher tier and, for sts:AssumeRole, its trust
-// admits the holder without a Condition. Everything else is unknown — there is
-// no "disproven": a target the holder seems to out-rank can still lead
-// further (its own AssumeRole into an admin that refuses the holder directly,
-// resource policies naming it, policy variables), and none of that is read.
+// admits the holder without a Condition. It is refuted, and raises no finding,
+// when every principal it reaches is read, in the holder's account, has no path
+// of its own and grants nothing the holder lacks (or refuses the holder).
+// Everything else is unknown, and the detail names what was not measured: a
+// target that can lead further (its own AssumeRole into an admin that refuses
+// the holder directly), an unread target, a policy variable.
 func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 	const acct, noSCP = "111111111111", "333333333333"
 	arn := func(account, name string) string { return "arn:aws:iam::" + account + ":role/" + name }
@@ -65,24 +67,36 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 		want   string
 		detail string
 	}{
-		{"assume a role whose tier is unknown (live staging-web)", roleAsset(arn(acct, "staging-web"), nil, assume(arn(acct, "external-gateway"))), "aws-privesc-15", EscalationUnknown, w15.unknown},
+		{"assume a role whose tier is unknown (live staging-web)", roleAsset(arn(acct, "staging-web"), nil, assume(arn(acct, "external-gateway"))), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: " + arn(acct, "external-gateway") + ": its policies were not read"},
 		{"assume an admin role that trusts it", roleAsset(arn(acct, "hopper"), nil, assume(arn(acct, "admin"))), "aws-privesc-15", EscalationProven, w15.proven},
-		{"assume a role whose grants it already holds", roleAsset(arn(acct, "hopper-superset"), nil, assume(arn(acct, "reader"), readS3)), "aws-privesc-15", EscalationUnknown, w15.unknown},
+		{"assume a role whose grants it already holds", roleAsset(arn(acct, "hopper-superset"), nil, assume(arn(acct, "reader"), readS3)), "aws-privesc-15", refuted, ""},
+		{"assume a role granting more than it holds", roleAsset(arn(acct, "hopper-subset"), nil, assume(arn(acct, "reader"))), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: " + arn(acct, "reader") + " grants permissions this principal does not hold"},
 		{"pivot through a target that can reach an admin", roleAsset(arn(acct, "h"), nil, assume(arn(acct, "pivot"), stmt("sts:AssumeRole", arn(acct, "admin-for-pivot")))), "aws-privesc-15", EscalationUnknown, ""},
-		{"assume an admin whose trust does not admit it", roleAsset(arn(acct, "outsider"), nil, assume(arn(acct, "admin-for-ci"))), "aws-privesc-15", EscalationUnknown, ""},
+		{"assume an admin whose trust does not admit it", roleAsset(arn(acct, "outsider"), nil, assume(arn(acct, "admin-for-ci"))), "aws-privesc-15", refuted, ""},
 		{"assume an admin whose trust admits it only under a Condition", roleAsset(arn(acct, "hopper-gated"), nil, assume(arn(acct, "admin-gated"))), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume an admin whose trust names a session principal", roleAsset(arn(acct, "pivot-2"), nil, assume(arn(acct, "admin-session"))), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume an admin whose SCP coverage was not read", roleAsset(arn(acct, "hopper-noscp-admin"), nil, assume(arn(noSCP, "admin"))), "aws-privesc-15", EscalationUnknown, ""},
-		{"assume a role outside the sweep", roleAsset(arn(acct, "hopper-far"), nil, assume("arn:aws:iam::999999999999:role/vendor")), "aws-privesc-15", EscalationUnknown, ""},
-		{"assume a role named by a policy variable", roleAsset(arn(acct, "hopper-var"), nil, assume(arn(acct, "${aws:username}"))), "aws-privesc-15", EscalationUnknown, ""},
+		{"assume a role outside the sweep", roleAsset(arn(acct, "hopper-far"), nil, assume("arn:aws:iam::999999999999:role/vendor")), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: arn:aws:iam::999999999999:role/vendor was not read"},
+		{"assume a role in another inventoried account", roleAsset(arn(acct, "hopper-cross"), nil, assume(arn(noSCP, "admin"))), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: " + arn(noSCP, "admin") + " is in another account, under other service control policies"},
+		{"assume a role named by a policy variable", roleAsset(arn(acct, "hopper-var"), nil, assume(arn(acct, "${aws:username}"))), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: the grant on " + arn(acct, "${aws:username}") + " resolves only at request time"},
+		{"assume any role in accounts the sweep does not hold", roleAsset(arn(acct, "hopper-wide"), nil, assume("arn:aws:iam::*:role/ingest-*")), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: the grant on arn:aws:iam::*:role/ingest-* reaches roles in accounts whose roles were not read"},
 		{"assume any role, and an admin's trust admits it", roleAsset(arn(acct, "ci"), nil, assume("*")), "aws-privesc-15", EscalationProven, ""},
 		{"assume any role, only a conditional admin trust admits it", roleAsset(arn(acct, "hopper-gated"), nil, assume("*")), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume any role, no admin's trust admits it", roleAsset(arn(acct, "hopper-any"), nil, assume("*")), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume a pattern covering an admitting admin", roleAsset(arn(acct, "ci"), nil, assume(arn(acct, "admin-*"))), "aws-privesc-15", EscalationProven, ""},
-		{"admin holder", roleAsset(arn(acct, "root-like"), nil, allowAll), "aws-privesc-15", EscalationUnknown, ""},
+		{"admin holder raises nothing", roleAsset(arn(acct, "root-like"), nil, allowAll), "aws-privesc-15", refuted, ""},
 		{"rewrite any trust in an account holding an admin", roleAsset(arn(acct, "trust-writer"), nil, rewrite("*")), "aws-privesc-16", EscalationProven, w16.proven},
-		{"rewrite the trust of an unread role", roleAsset(arn(acct, "trust-writer-one"), nil, rewrite(arn(acct, "external-gateway"))), "aws-privesc-16", EscalationUnknown, w16.unknown},
-		{"rewrite the trust of a reader", roleAsset(arn(acct, "trust-writer-two"), nil, rewrite(arn(acct, "reader"))), "aws-privesc-16", EscalationUnknown, w16.unknown},
+		{"rewrite the trust of an unread role", roleAsset(arn(acct, "trust-writer-one"), nil, rewrite(arn(acct, "external-gateway"))), "aws-privesc-16", EscalationUnknown,
+			w16.unknown + "; not measured: " + arn(acct, "external-gateway") + ": its policies were not read"},
+		{"rewrite the trust of a reader", roleAsset(arn(acct, "trust-writer-two"), nil, rewrite(arn(acct, "reader"))), "aws-privesc-16", EscalationUnknown,
+			w16.unknown + "; not measured: " + arn(acct, "reader") + " grants permissions this principal does not hold"},
+		{"rewrite the trust of a role it already out-grants", roleAsset(arn(acct, "trust-writer-three"), nil, identityPolicy(stmt("iam:UpdateAssumeRolePolicy", arn(acct, "reader"))+","+readS3)), "aws-privesc-16", refuted, ""},
 		{"a grant-writing technique is an escalation by construction", roleAsset(arn(acct, "putter-2"), nil,
 			identityPolicy(stmt("iam:PutRolePolicy", "*"))), "aws-privesc-06", EscalationProven, ""},
 	}
@@ -94,14 +108,27 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 				in[i].Metadata["permission_boundary_complete"] = "true"
 			}
 			in = append(in, orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true}))
-			found := findingFor(t, AnalyzeIAMAssets(context.Background(), in), tc.source.ID, tc.rule)
+			res := AnalyzeIAMAssets(context.Background(), in)
+			if tc.want == refuted {
+				for _, f := range res.Findings {
+					require.Falsef(t, f.PrincipalID == tc.source.ID && f.RuleID == tc.rule, "refuted path still reported: %s", f.EscalationDetail)
+				}
+				return
+			}
+			found := findingFor(t, res, tc.source.ID, tc.rule)
 			require.Equal(t, tc.want, found.Escalation)
 			if tc.detail != "" {
 				require.Equal(t, tc.detail, found.EscalationDetail)
 			}
+			if found.Escalation == EscalationUnknown {
+				require.Contains(t, found.EscalationDetail, "; not measured: ", "an unknown verdict names what was not measured")
+			}
 		})
 	}
 }
+
+// refuted marks a test case whose path must raise no finding.
+const refuted = "refuted"
 
 func joinStatements(more []string) string {
 	out := ""

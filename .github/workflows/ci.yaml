@@ -338,18 +338,19 @@ jobs:
   # gate has to be the same on both. Nothing here is skipped by event.
 
   guard-mutation:
-    name: structural guards bite (${{ matrix.shard }}/5)
+    name: structural guards bite (${{ matrix.shard }}/8)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The harness mutates one guard at a time (about 5 seconds each, after a build
     # warm-up), so the catalogue splits cleanly: each shard has its own checkout
-    # and audits every fifth mutation.
+    # and audits every eighth mutation. At five shards the catalogue's growth
+    # pushed a shard past the 40-minute test timeout; eight keep each near 25.
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
-      GUARD_SHARD: ${{ matrix.shard }}/5
+      GUARD_SHARD: ${{ matrix.shard }}/8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -26,20 +26,22 @@ func collectVolumes(ctx context.Context, client ec2API, region, accountID string
 		}
 		for _, v := range out.Volumes {
 			id := awssdk.ToString(v.VolumeId)
+			meta := map[string]string{
+				"encrypted":  fmt.Sprintf("%t", awssdk.ToBool(v.Encrypted)),
+				"kms_key_id": awssdk.ToString(v.KmsKeyId),
+				"state":      string(v.State),
+				"size_gb":    fmt.Sprintf("%d", awssdk.ToInt32(v.Size)),
+			}
+			setCreatedAt(meta, v.CreateTime)
 			assets = append(assets, asset.Asset{
-				ID:        id,
-				Name:      nameTag(v.Tags, id),
-				Type:      "ebs_volume",
-				Provider:  asset.ProviderAWS,
-				Region:    region,
-				AccountID: accountID,
-				Tags:      tagMap(v.Tags),
-				Metadata: map[string]string{
-					"encrypted":  fmt.Sprintf("%t", awssdk.ToBool(v.Encrypted)),
-					"kms_key_id": awssdk.ToString(v.KmsKeyId),
-					"state":      string(v.State),
-					"size_gb":    fmt.Sprintf("%d", awssdk.ToInt32(v.Size)),
-				},
+				ID:           id,
+				Name:         nameTag(v.Tags, id),
+				Type:         "ebs_volume",
+				Provider:     asset.ProviderAWS,
+				Region:       region,
+				AccountID:    accountID,
+				Tags:         tagMap(v.Tags),
+				Metadata:     meta,
 				DiscoveredAt: now,
 				LastSeen:     now,
 			})

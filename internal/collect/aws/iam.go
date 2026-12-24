@@ -278,6 +278,7 @@ func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, groups *
 	if u.CreateDate != nil {
 		userMeta["created_days"] = daysSince(now, *u.CreateDate) // same role as on roles: age gates "never used"
 	}
+	setCreatedAt(userMeta, u.CreateDate)
 	// Password last used (days since last console login, -1 = never) —
 	// straight from ListUsers, so it is always an observation.
 	userMeta["password_last_used_days"] = "-1"

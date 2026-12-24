@@ -72,6 +72,7 @@ func collectLoadBalancers(ctx context.Context, client elbv2API, region, accountI
 				// observation (FSBP ELB.13 wants at least two).
 				"availability_zone_count": strconv.Itoa(len(lb.AvailabilityZones)),
 			}
+			setCreatedAt(meta, lb.CreatedTime)
 			if internetFacing {
 				// The scheme is configuration; security groups, listeners and
 				// routes have not been evaluated, so this is never confirmed.

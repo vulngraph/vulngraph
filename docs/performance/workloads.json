@@ -901,6 +901,7 @@
         "collection:internal/collect/aws:collectLaunchTemplates",
         "collection:internal/collect/aws:collectSpotFleetRequests",
         "module:internal/collect/aws/autoscaling.go",
+        "module:internal/collect/aws/created_at.go",
         "module:internal/collect/aws/ec2_fields.go",
         "module:internal/collect/aws/instances.go",
         "module:internal/collect/aws/instances_userdata.go",

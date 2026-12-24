@@ -53,6 +53,7 @@ func collectSnapshots(ctx context.Context, client ec2API, region, accountID stri
 				"volume_gb": fmt.Sprintf("%d", awssdk.ToInt32(s.VolumeSize)),
 				"state":     string(s.State),
 			}
+			setCreatedAt(meta, s.StartTime)
 			if public != nil {
 				meta["public"] = fmt.Sprintf("%t", public[id])
 				meta["public_access"] = snapshotPublicAccess(public[id])

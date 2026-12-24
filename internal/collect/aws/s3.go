@@ -199,6 +199,7 @@ func collectS3Buckets(ctx context.Context, client s3API, acct accountBPA, accoun
 			meta := map[string]string{
 				"public_access": publicAccess,
 			}
+			setCreatedAt(meta, b.CreationDate)
 			// bpa_all_enabled: all four Block Public Access flags are on for
 			// the bucket, counting the account's. Absent when the bucket's own
 			// block was unreadable and the account's alone does not settle it.

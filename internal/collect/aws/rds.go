@@ -97,6 +97,7 @@ func collectRDSInstances(ctx context.Context, client rdsAPI, region, accountID s
 				"auto_minor_version_upgrade": strconv.FormatBool(awssdk.ToBool(db.AutoMinorVersionUpgrade)),
 				"copy_tags_to_snapshot":      strconv.FormatBool(awssdk.ToBool(db.CopyTagsToSnapshot)),
 			}
+			setCreatedAt(meta, db.InstanceCreateTime)
 			// The master user NAME (never a credential): FSBP RDS.25 fails the
 			// engine defaults an attacker tries first.
 			if u := awssdk.ToString(db.MasterUsername); u != "" {

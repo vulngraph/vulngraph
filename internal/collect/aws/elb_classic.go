@@ -136,6 +136,7 @@ func classicAsset(lb elbtypes.LoadBalancerDescription, region, accountID string,
 		"plaintext_listeners":           strings.Join(plaintext, ","),
 		"non_acm_certificate_listeners": strings.Join(nonACM, ","),
 	}
+	setCreatedAt(meta, lb.CreatedTime)
 	if internetFacing {
 		// Scheme alone: security groups and listeners are not evaluated.
 		meta["public_access"] = asset.PublicAccessPossible

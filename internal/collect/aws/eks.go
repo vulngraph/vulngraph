@@ -120,6 +120,7 @@ func eksClusterAsset(c *ekstypes.Cluster, name, region, accountID string, now ti
 	if v := awssdk.ToString(c.PlatformVersion); v != "" {
 		meta["platform_version"] = v
 	}
+	setCreatedAt(meta, c.CreatedAt)
 	// Status separates "cluster has no workload inventory because collection is
 	// blind" from "cluster is being torn down" — the reconciliation signal must
 	// not page on a DELETING cluster.

@@ -68,7 +68,9 @@ const (
 
 type hostileHarness struct {
 	// gated counts the runs long enough for the light-read check to apply.
-	gated     atomic.Int32
+	gated atomic.Int32
+	// checked counts the runs that reached the checks at all.
+	checked   atomic.Int32
 	svc       *Service
 	eng       *nativeEngine
 	poolBytes int64
@@ -254,6 +256,7 @@ func (h *hostileHarness) check(t *testing.T, name, q string, deadline time.Durat
 	t.Helper()
 	o := h.run(q, deadline)
 	h.log(t, name, o)
+	h.checked.Add(1)
 	assert.NotEqual(t, hostilePanic, o.class, "%s panicked: %v", name, o.err)
 	if mustFail {
 		assert.NotEqual(t, hostileOK, o.class, "%s must be an error", name)
@@ -282,8 +285,15 @@ func (h *hostileHarness) check(t *testing.T, name, q string, deadline time.Durat
 
 // requireLightReadsChecked fails a test none of whose runs lasted long enough
 // for the light-read check to apply: a check that never applies cannot fail.
-func (h *hostileHarness) requireLightReadsChecked(t *testing.T) {
+// runs is how many runs the whole test makes; when -run narrowed it to fewer,
+// the runs that would meet the gate may be the ones left out, so it is not
+// required.
+func (h *hostileHarness) requireLightReadsChecked(t *testing.T, runs int) {
 	t.Helper()
+	if n := int(h.checked.Load()); n < runs {
+		t.Logf("light-read gate not required: %d of %d runs reached the checks (-run narrowed the test)", n, runs)
+		return
+	}
 	require.Positive(t, h.gated.Load(), "no run met the light-read gate (%d control reads), so light reads were never checked", lightControlGate)
 }
 
@@ -384,6 +394,12 @@ func TestHostileQueriesStayBounded(t *testing.T) {
 		query: head + strings.Repeat("WITH * ", stars) + "RETURN v0"})
 	const deadline = time.Second
 	depthCap := h.hasValueDepthCap()
+	runs := 0
+	for _, tc := range cases {
+		if !tc.deep || depthCap {
+			runs++
+		}
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.deep && !depthCap {
@@ -392,7 +408,7 @@ func TestHostileQueriesStayBounded(t *testing.T) {
 			h.check(t, tc.name, tc.query, deadline, tc.mustFail)
 		})
 	}
-	h.requireLightReadsChecked(t)
+	h.requireLightReadsChecked(t, runs)
 	t.Run("many cached star variants", func(t *testing.T) { h.checkPlanCacheBounded(t) })
 }
 
@@ -511,13 +527,14 @@ func TestHostileQueriesStayBoundedRandom(t *testing.T) {
 	h := newHostileHarness(t)
 	g := hostileGen{r: rand.New(rand.NewPCG(101, 7))}
 	const deadline = 250 * time.Millisecond
-	for i := range 50 {
+	const runs = 50
+	for i := range runs {
 		q := g.query()
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			h.check(t, q, q, deadline, false)
 		})
 	}
-	h.requireLightReadsChecked(t)
+	h.requireLightReadsChecked(t, runs)
 }
 
 // A caller query holding its whole lane pool cannot fail an internal read:

@@ -58,7 +58,10 @@ func ratedPackage(f finding.Finding) string {
 	if p := f.Metadata[finding.DistroRatedPackageKey]; p != "" {
 		return "source package " + p
 	}
-	return "the source package of " + installedPackage(f)
+	if p := installedPackage(f); p != "" {
+		return "the source package of " + p
+	}
+	return "its source package (name not recorded)"
 }
 
 // findingPurl is the package URL a package finding is about: the resource of
@@ -72,7 +75,7 @@ func findingPurl(f finding.Finding) string {
 }
 
 // installedPackage names the installed package from the finding's purl
-// ("pkg:deb/debian/openssh-client@…" → openssh-client).
+// ("pkg:deb/debian/openssh-client@…" → openssh-client); "" when there is none.
 func installedPackage(f finding.Finding) string {
 	p := findingPurl(f)
 	if i := strings.LastIndex(p, "/"); i >= 0 {
@@ -81,7 +84,7 @@ func installedPackage(f finding.Finding) string {
 	if name, _, _ := strings.Cut(p, "@"); name != "" {
 		return name
 	}
-	return "this package"
+	return ""
 }
 
 // ratingDistro names the distribution whose rating it is, from the purl's

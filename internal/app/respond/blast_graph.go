@@ -60,6 +60,15 @@ type reachRisk struct {
 
 func (r reachRisk) score(id string) uint8 { return r.byID[id].MaxScore }
 
+// rank is the sort key of a reachable asset (asset.RankScore): an image whose
+// risk sits unmeasured on its packages ranks above every score, never as 0.
+func (r reachRisk) rank(a asset.Asset) int { return asset.RankScore(a, r.byID[a.ID]) }
+
+// unknown reports that an asset's score is not its risk (asset.RiskUnmeasured).
+func (r reachRisk) unknown(a asset.Asset) bool {
+	return r.known && asset.RiskUnmeasured(a, r.byID[a.ID])
+}
+
 // setGraph fills the bounded graph lists and the whole-walk counts.
 func (s *BlastSummary) setGraph(br asset.BlastRadius, risk reachRisk) {
 	s.GraphAssetsTotal, s.GraphEdgesTotal = len(br.Assets), len(br.Edges)
@@ -72,7 +81,7 @@ func (s *BlastSummary) setGraph(br asset.BlastRadius, risk reachRisk) {
 	s.GraphAssets = make([]AssetRef, 0, len(kept))
 	inGraph := make(map[string]bool, len(kept))
 	for _, a := range kept {
-		s.GraphAssets = append(s.GraphAssets, AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)})
+		s.GraphAssets = append(s.GraphAssets, AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID), ScoreUnknown: risk.unknown(a)})
 		inGraph[a.ID] = true
 	}
 	s.GraphEdges, s.GraphEdgesTruncated = boundedGraphEdges(br.Edges, inGraph, maxGraphEdges, s.GraphAssetsTruncated)
@@ -85,7 +94,7 @@ func boundedGraphAssets(assets []asset.Asset, limit int, risk reachRisk) []asset
 		return assets
 	}
 	rest := append([]asset.Asset(nil), assets[1:]...)
-	sort.SliceStable(rest, func(i, j int) bool { return risk.score(rest[i].ID) > risk.score(rest[j].ID) })
+	sort.SliceStable(rest, func(i, j int) bool { return risk.rank(rest[i]) > risk.rank(rest[j]) })
 	return append([]asset.Asset{assets[0]}, rest[:limit-1]...)
 }
 
@@ -187,7 +196,7 @@ func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
 	}
 	candidates := make([]asset.Asset, 0, len(assets)-1)
 	for _, a := range assets[1:] {
-		if risk.score(a.ID) > 0 {
+		if risk.rank(a) > 0 {
 			candidates = append(candidates, a)
 		}
 	}
@@ -195,14 +204,14 @@ func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
 		return nil
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return risk.score(candidates[i].ID) > risk.score(candidates[j].ID)
+		return risk.rank(candidates[i]) > risk.rank(candidates[j])
 	})
 	if len(candidates) > n {
 		candidates = candidates[:n]
 	}
 	refs := make([]AssetRef, len(candidates))
 	for i, a := range candidates {
-		refs[i] = AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)}
+		refs[i] = AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID), ScoreUnknown: risk.unknown(a)}
 	}
 	return refs
 }

@@ -25,6 +25,9 @@ type ReachableRow struct {
 	Provider  string `json:"provider,omitempty"`
 	AccountID string `json:"account_id,omitempty"`
 	MaxScore  *uint8 `json:"max_score,omitempty"`
+	// RiskUnknownReason says why max_score is absent beside a read rollup: a
+	// container image's findings sit on its packages (asset.PackageRiskReason).
+	RiskUnknownReason string `json:"risk_unknown_reason,omitempty"`
 }
 
 // RankReachable returns the reachable assets worst finding first, at most
@@ -47,7 +50,9 @@ func RankReachable(ctx context.Context, r RiskReader, reachable []asset.Asset, l
 	riskKnown = risk != nil || (r != nil && len(reachable) == 0)
 	ordered := slices.Clone(reachable)
 	if riskKnown {
-		slices.SortStableFunc(ordered, func(a, b asset.Asset) int { return cmp.Compare(risk[b.ID].MaxScore, risk[a.ID].MaxScore) })
+		slices.SortStableFunc(ordered, func(a, b asset.Asset) int {
+			return cmp.Compare(asset.RankScore(b, risk[b.ID]), asset.RankScore(a, risk[a.ID]))
+		})
 	}
 	if limit > 0 && len(ordered) > limit {
 		ordered, cut = ordered[:limit], true
@@ -55,7 +60,10 @@ func RankReachable(ctx context.Context, r RiskReader, reachable []asset.Asset, l
 	rows = make([]ReachableRow, len(ordered))
 	for i, a := range ordered {
 		rows[i] = ReachableRow{ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider), AccountID: a.AccountID}
-		if riskKnown {
+		switch {
+		case riskKnown && asset.RiskUnmeasured(a, risk[a.ID]):
+			rows[i].RiskUnknownReason = asset.PackageRiskReason
+		case riskKnown:
 			score := risk[a.ID].MaxScore
 			rows[i].MaxScore = &score
 		}

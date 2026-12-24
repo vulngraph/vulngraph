@@ -4091,8 +4091,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSummarizeBlast_ReachableRiskIsTheFindingRollup", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
-		Old:  "AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID)})\n\t\tinGraph[a.ID] = true",
-		New:  "AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore})\n\t\tinGraph[a.ID] = true",
+		Old:  "AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: risk.score(a.ID), ScoreUnknown: risk.unknown(a)})\n\t\tinGraph[a.ID] = true",
+		New:  "AssetRef{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.RiskScore, ScoreUnknown: risk.unknown(a)})\n\t\tinGraph[a.ID] = true",
 		Why:  "the finding page's graph shows the stored base score as max_score, 80 for an asset with no finding",
 	},
 	{
@@ -4210,7 +4210,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRankReachable", Pkg: "./internal/app/assetctx",
 		File: "internal/app/assetctx/reach_rank.go",
-		Old:  "return cmp.Compare(risk[b.ID].MaxScore, risk[a.ID].MaxScore)",
+		Old:  "return cmp.Compare(asset.RankScore(b, risk[b.ID]), asset.RankScore(a, risk[a.ID]))",
 		New:  "return cmp.Compare(b.RiskScore, a.RiskScore)",
 		Why:  "the reachable lists rank by the stored graph base score, which reads 0 for an asset whose worst finding is medium",
 	},
@@ -14723,6 +14723,28 @@ var mutations = []Mutation{
 		Old:  "\tif in.MustFixClass == \"unproven\" {\n",
 		New:  "\tif false {\n",
 		Why:  "about 2.7k unproven privesc-15 findings become confirmed high-confidence beliefs",
+	},
+	// ── Review follow-ups: images in reachable rankings are unknown ─────────
+	{
+		Guard: "TestRankReachable_ImageRiskIsUnmeasured", Pkg: "./internal/app/assetctx",
+		File: "internal/app/asset/package_risk.go",
+		Old:  "\tif RiskUnmeasured(a, r) {\n\t\treturn 101\n\t}\n",
+		New:  "",
+		Why:  "a reachable image carrying KEV packages ranks last as a known 0 in get_asset_context's reachable list",
+	},
+	{
+		Guard: "TestSummarizeBlast_ImageRiskIsUnknown", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/blast_graph.go",
+		Old:  "\treturn r.known && asset.RiskUnmeasured(a, r.byID[a.ID])\n",
+		New:  "\treturn false && asset.RiskUnmeasured(a, r.byID[a.ID])\n",
+		Why:  "the decide prompt and the finding page show a reachable image's unread package risk as score 0",
+	},
+	{
+		Guard: "TestSummarizeBlast_ImageRiskIsUnknown", Pkg: "./internal/app/alertctx",
+		File: "internal/app/alertctx/sections.go",
+		Old:  "\t\t\tRiskUnknown: asset.RiskUnmeasured(a, risk[a.ID])})",
+		New:  "\t\t\tRiskUnknown: false})",
+		Why:  "get_alert_context lists a reachable image with KEV packages at max_score 0",
 	},
 }
 

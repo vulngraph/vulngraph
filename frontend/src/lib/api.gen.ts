@@ -3026,7 +3026,7 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
-            /** @description Beside a ranking, the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings. */
+            /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
             rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
@@ -3761,6 +3761,8 @@ export interface components {
                     type: string;
                     /** @description The asset's worst open finding score. */
                     max_score: number;
+                    /** @description max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score. */
+                    risk_unknown?: boolean;
                 }[];
                 /** @description The reachable assets' finding rollup was read; false leaves top_reachable empty. */
                 risk_known: boolean;
@@ -4419,6 +4421,8 @@ export interface components {
                     name?: string;
                     type?: string;
                     max_score?: number;
+                    /** @description max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score. */
+                    risk_unknown?: boolean;
                 }[];
                 /** @description Bounded BFS asset list for the blast-radius graph view — eliminates a second API call. */
                 graph_assets?: {
@@ -4426,6 +4430,8 @@ export interface components {
                     name?: string;
                     type?: string;
                     max_score?: number;
+                    /** @description max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score. */
+                    risk_unknown?: boolean;
                 }[];
                 /** @description Bounded BFS edges between the listed assets, for the blast-radius graph view. */
                 graph_edges?: {

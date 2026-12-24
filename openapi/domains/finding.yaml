@@ -904,6 +904,7 @@ components:
                   name: { type: string }
                   type: { type: string }
                   max_score: { type: integer }
+                  risk_unknown: { type: boolean, description: "max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score." }
             graph_assets:
               type: array
               description: Bounded BFS asset list for the blast-radius graph view — eliminates a second API call.
@@ -914,6 +915,7 @@ components:
                   name: { type: string }
                   type: { type: string }
                   max_score: { type: integer }
+                  risk_unknown: { type: boolean, description: "max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score." }
             graph_edges:
               type: array
               description: Bounded BFS edges between the listed assets, for the blast-radius graph view.

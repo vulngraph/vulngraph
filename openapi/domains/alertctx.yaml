@@ -129,6 +129,8 @@ components:
                   name: { type: string }
                   type: { type: string }
                   max_score: { type: integer, description: The asset's worst open finding score. }
+                  risk_unknown: { type: boolean, description: "max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score." }
+
             risk_known: { type: boolean, description: "The reachable assets' finding rollup was read; false leaves top_reachable empty." }
             truncated: { type: boolean }
             lower_bound: { type: boolean, description: "count is only a floor: the walk holds an AWS IAM role or user whose data-plane and out-of-inventory assume grants are not modelled." }

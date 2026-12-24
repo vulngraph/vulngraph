@@ -288,7 +288,7 @@ components:
         rank_unranked_types:
           type: array
           items: { type: string }
-          description: Beside a ranking, the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings.
+          description: Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry.
         scan_partial: { type: boolean, description: 'An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
     AssetRow:
       description: An asset as a list row, with what explains it.

@@ -266,6 +266,10 @@ func buildPrompt(pack respond.ContextPack) string {
 			if name == "" {
 				name = a.ID
 			}
+			if a.ScoreUnknown {
+				fmt.Fprintf(&b, "  %s (%s, score=unknown: its findings sit on the packages it ships, not read here)\n", fence(name), a.Type)
+				continue
+			}
 			fmt.Fprintf(&b, "  %s (%s, score=%d)\n", fence(name), a.Type, a.Score)
 		}
 	}

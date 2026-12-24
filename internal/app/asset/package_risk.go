@@ -22,6 +22,23 @@ var PackageRiskTypes = []string{"container_image"}
 // RiskHeldByPackages reports whether the type is one of PackageRiskTypes.
 func RiskHeldByPackages(assetType string) bool { return slices.Contains(PackageRiskTypes, assetType) }
 
+// RiskUnmeasured reports that r is not a's risk: an image's own rollup, with
+// its package findings not rolled in.
+func RiskUnmeasured(a Asset, r AssetRisk) bool {
+	return RiskHeldByPackages(a.Type) && !r.IncludesPackages
+}
+
+// RankScore is the key a risk-ranked list of reachable assets sorts by,
+// highest first: the worst finding score, or above every score for an asset
+// whose risk is unmeasured (RiskUnmeasured). Its packages may carry anything
+// up to a KEV, so an unmeasured image never sorts as clean.
+func RankScore(a Asset, r AssetRisk) int {
+	if RiskUnmeasured(a, r) {
+		return 101
+	}
+	return int(r.MaxScore)
+}
+
 // PackageRiskReader reads the findings on the packages an asset ships, rolled
 // into one AssetRisk with IncludesPackages set. A failed read, or packages
 // that could not be judged, is an error: the image's risk is then unmeasured.

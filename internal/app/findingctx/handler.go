@@ -351,6 +351,9 @@ type blastAssetResp struct {
 	Name  string `json:"name,omitempty"`
 	Type  string `json:"type,omitempty"`
 	Score uint8  `json:"max_score"`
+	// RiskUnknown: max_score is not the asset's risk (a container image's
+	// findings sit on its packages), so it is unmeasured, never 0.
+	RiskUnknown bool `json:"risk_unknown,omitempty"`
 }
 
 type blastEdgeResp struct {
@@ -588,7 +591,7 @@ func blastAssets(refs []respond.AssetRef) []blastAssetResp {
 	}
 	out := make([]blastAssetResp, len(refs))
 	for i, a := range refs {
-		out[i] = blastAssetResp{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.Score}
+		out[i] = blastAssetResp{ID: a.ID, Name: a.Name, Type: a.Type, Score: a.Score, RiskUnknown: a.ScoreUnknown}
 	}
 	return out
 }

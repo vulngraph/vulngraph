@@ -138,7 +138,9 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // every privilege-escalation and root finding re-enriches once. In the same
 // version a package shipped in container images no workload is known to run
 // says so ("shipped in N images, none known to run") instead of claiming no
-// image lineage reaches it.
+// image lineage reaches it. And a workload that runs a container image
+// (runs_image, runs_container) counts as its dependent, which moves the stored
+// safety class of the images and containers workloads run.
 const LogicVersion = "v26"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.

@@ -1062,16 +1062,20 @@ var IdentityAssetTypes = []string{
 //   - accesses_secret an iam_role or service account reads this secret; deleting
 //     or rotating it breaks that workload
 //   - depends_on / runs_package  the SBOM and image edges into a package
+//   - runs_image / runs_container  a workload (ECS service, pod) runs this image
+//     or container; the blast walk reaches those workloads along the same edges,
+//     so leaving them out read "0 dependents" beside a radius that holds them
 //
 // Deliberately excluded: deploys_to (the deploying repo is the fix OWNER, not a
-// runtime dependent) and owns (account ownership, not dependency — counting it
-// would make every AWS resource permanently "risky"). See enrich/safety.go for
+// runtime dependent), owns (account ownership, not dependency — counting it
+// would make every AWS resource permanently "risky") and holds_image (a disk
+// holding an image does not run it). See enrich/safety.go for
 // the measured per-type evidence and for the resource types whose dependents
 // count is not answerable at all.
 var DependentEdgeTypes = []string{
 	"dns_points_to", "executes_as", "federated_access",
 	"can_assume", "has_role", "binds", "targets", "routes_to", "accesses_secret",
-	"depends_on", "runs_package",
+	"depends_on", "runs_package", "runs_image", "runs_container",
 }
 
 // K8sRBACBindingTypes are the Kubernetes RBAC GRANT objects — the ones that

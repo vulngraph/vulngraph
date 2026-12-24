@@ -304,6 +304,8 @@ func TestDependentEdgeTypes(t *testing.T) {
 		{"binds", "a RoleBinding references this Role"},
 		{"targets", "a Service routes traffic to this workload"},
 		{"routes_to", "an ingress or an AWS load balancer forwards traffic to this service"},
+		{"runs_image", "a workload runs this image; the blast walk reaches it along the same edge"},
+		{"runs_container", "a workload runs this container; the blast walk reaches it along the same edge"},
 	}
 	for _, r := range required {
 		t.Run(r.edgeType, func(t *testing.T) {
@@ -348,6 +350,7 @@ func TestAssessSafety_DependencyClassesAreNotSafe(t *testing.T) {
 		{"k8s role a binding references", "k8s_role:ns/r", "binds", []string{"k8s_role_binding:ns/b"}, 1},
 		{"pod a service routes to", "k8s_pod:ns/p", "targets", []string{"k8s_service:ns/s"}, 1},
 		{"secret a role reads", "arn:aws:secretsmanager:...:s", "accesses_secret", []string{"arn:aws:iam::1:role/r"}, 1},
+		{"image two ECS services run", "image/team/api:v1", "runs_image", []string{"arn:aws:ecs:svc/a", "arn:aws:ecs:svc/b"}, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

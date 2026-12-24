@@ -52,10 +52,3 @@ func projectedContextMetadata(a asset.Asset) (map[string]string, bool) {
 	delete(projected, "policies")
 	return projected, true
 }
-
-// projectContextRow applies the context projection to a freshly decoded row.
-func projectContextRow(a *asset.Asset) {
-	if projectsContextPolicies(*a) {
-		delete(a.Metadata, "policies")
-	}
-}

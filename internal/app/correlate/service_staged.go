@@ -46,11 +46,14 @@ type StagedViewStats struct {
 	ReplayPasses            int   `json:"replay_passes"`
 	ReplayRows              int64 `json:"replay_rows"`
 	ReplayBytes             int64 `json:"replay_bytes"`
-	ReplayChargeBytes       int64 `json:"replay_charge_bytes"`
-	SpoolReadCalls          int64 `json:"spool_read_calls"`
-	SpoolReadBytes          int64 `json:"spool_read_bytes"`
-	OutputRows              int   `json:"output_rows"`
-	OutputBytes             int64 `json:"output_bytes"`
+	// ReplayPolicyBytes is the part of ReplayBytes that is principals'
+	// identity policies, read only by the rules that evaluate them.
+	ReplayPolicyBytes int64 `json:"replay_policy_bytes"`
+	ReplayChargeBytes int64 `json:"replay_charge_bytes"`
+	SpoolReadCalls    int64 `json:"spool_read_calls"`
+	SpoolReadBytes    int64 `json:"spool_read_bytes"`
+	OutputRows        int   `json:"output_rows"`
+	OutputBytes       int64 `json:"output_bytes"`
 }
 
 type StagedViewObserver interface {
@@ -66,7 +69,7 @@ type stagedView interface {
 	Count(types []string) int
 	Accounts(types []string) []string
 	Read(context.Context, []string, *string, int, int64, func([]asset.Asset) error) error
-	ReadContext(context.Context, []string, *string, int, int64, bool, func([]asset.Asset) error) error
+	ReadProjected(context.Context, []string, *string, int, int64, bool, func([]asset.Asset) error) error
 	StageEdges([]asset.Edge) error
 	StageAnnotations([]asset.Annotation) error
 	Publish(context.Context, func([]asset.Edge) error, func([]asset.Annotation) error) (int, error)
@@ -437,7 +440,11 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 		}
 	}
 	called := false
-	err = snapshot.Read(ctx, pageTypes, nil, s.staged.PageRows, s.staged.PageBytes, func(page []asset.Asset) error {
+	// A page row of a rule that never reads identity policies is read
+	// without them, as its context is: decoding them changes no edge, and
+	// charging them sized pages for documents nothing reads.
+	project := !evaluatesIdentityPolicies(rule)
+	err = snapshot.ReadProjected(ctx, pageTypes, nil, s.staged.PageRows, s.staged.PageBytes, project, func(page []asset.Asset) error {
 		called = true
 		input := make([]asset.Asset, 0, len(contextRows)+len(page))
 		input = append(input, contextRows...)
@@ -466,7 +473,7 @@ func (s *Service) readStagedContext(ctx context.Context, snapshot stagedView, ru
 		return nil, err
 	}
 	var input []asset.Asset
-	err := snapshot.ReadContext(ctx, types, account, maxRows, s.staged.ContextBytes, project, func(page []asset.Asset) error {
+	err := snapshot.ReadProjected(ctx, types, account, maxRows, s.staged.ContextBytes, project, func(page []asset.Asset) error {
 		// A context is indivisible. More than one page is a budget failure, never
 		// a truncated context presented to a rule as complete.
 		if input != nil {

@@ -128,15 +128,16 @@ func TestStagedIAMRulesCompleteAtProductionScale(t *testing.T) {
 	limits := DefaultStagedViewLimits()
 	require.Greater(t, principalBytes, limits.ContextBytes, "the fixture must exceed the budget the old single-context shape needed")
 
-	rules := []Rule{IAMCanAssume{}, EC2InstanceProfile{}, ExecutesAs{}, DeclaredIdentityOwnership{}, SecretAccess{},
-		IAMEffectivePermissions{}, FederationTrust{}, IRSATrust{}, HumanIdentityFederation{}}
+	// Every rule, so each that pages or holds principals without reading their
+	// identity policies (ExecutesAs and SharedSecurityGroup page them) is
+	// compared with the unstaged derivation, which reads every row whole.
 	expected := &fakeWriter{}
-	_, err := NewService(fakeLoader{assets: rows}, expected, rules).Correlate(context.Background())
+	_, err := NewService(fakeLoader{assets: rows}, expected, freshRules()).Correlate(context.Background())
 	require.NoError(t, err)
 	got := &fakeWriter{}
 	observer := &stagedCostObserver{}
 	loader := &stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}
-	_, err = NewService(loader, got, rules).WithViewMetrics(observer).WithStagedViews(limits).Correlate(context.Background())
+	_, err = NewService(loader, got, freshRules()).WithViewMetrics(observer).WithStagedViews(limits).Correlate(context.Background())
 	require.NoError(t, err)
 
 	want, have := edgeSet(t, expected.got), edgeSet(t, got.got)
@@ -151,7 +152,34 @@ func TestStagedIAMRulesCompleteAtProductionScale(t *testing.T) {
 	require.Positive(t, byRule["declared_identity_ownership"])
 	require.Positive(t, byRule["secret_access"])
 	require.Len(t, observer.costs, 1)
-	require.True(t, observer.costs[0].PublicationComplete)
+	cost := observer.costs[0]
+	require.True(t, cost.PublicationComplete)
+
+	// The identity policies are read by the three passes that evaluate them,
+	// IAMCanAssume's grant index, IAMEffectivePermissions and SecretAccess,
+	// each reading every principal once, and by no other replay.
+	var policyBytes int64
+	for _, kind := range []string{"iam_role", "iam_user"} {
+		for _, refs := range loader.snapshot.groups[kind] {
+			for _, ref := range refs {
+				policyBytes += ref.policies.size
+			}
+		}
+	}
+	require.Positive(t, policyBytes)
+	require.Equal(t, 3*policyBytes, cost.ReplayPolicyBytes)
+	require.Less(t, cost.ReplayBytes, 3*policyBytes+cost.SpoolBytes*int64(len(freshRules())), "every other replay reads frame heads")
+}
+
+// freshRules is allRules with fresh state for each service.
+func freshRules() []Rule {
+	rules := slices.Clone(allRules)
+	for i, rule := range rules {
+		if _, ok := rule.(*CIAccess); ok {
+			rules[i] = &CIAccess{}
+		}
+	}
+	return rules
 }
 
 // A complete context drops identity policy documents and is charged for what
@@ -174,7 +202,7 @@ func TestContextProjectionDropsIdentityPoliciesOnly(t *testing.T) {
 	types := []string{"iam_role", "iam_user", "gcp_service_account"}
 	var paged, held []asset.Asset
 	require.NoError(t, s.Read(t.Context(), types, nil, 10, 1<<20, func(page []asset.Asset) error { paged = append(paged, page...); return nil }))
-	require.NoError(t, s.ReadContext(t.Context(), types, nil, 10, 1<<20, true, func(page []asset.Asset) error { held = append(held, page...); return nil }))
+	require.NoError(t, s.ReadProjected(t.Context(), types, nil, 10, 1<<20, true, func(page []asset.Asset) error { held = append(held, page...); return nil }))
 	byID := func(list []asset.Asset) map[string]asset.Asset {
 		out := map[string]asset.Asset{}
 		for _, a := range list {
@@ -226,6 +254,48 @@ func TestStagedCanAssumePartialMatchesUnstaged(t *testing.T) {
 	require.Equal(t, edgeSet(t, expected.got), edgeSet(t, got.got))
 }
 
+// A partial run of every rule over principals with identity policies, paged
+// small, agrees with the unstaged full sweep (as TestStagedPartialAgreesWithFullSweep
+// defines it), whether a rule read its principals whole or as frame heads only.
+func TestStagedPartialProjectionAgreesWithUnstaged(t *testing.T) {
+	rows := append(iamEstate(60, 20), stagedFixture()...)
+	// No changed user: a role that names one keeps its stored can_assume edge
+	// when only the user changed (canAssumeEdges), which a full sweep re-derives.
+	var changed []string
+	for _, a := range rows {
+		switch {
+		case a.Type == "iam_role" && (strings.HasSuffix(a.ID, "r-0000") || strings.HasSuffix(a.ID, "r-0004")),
+			a.ID == "i-00000", a.ID == "vm-01":
+			changed = append(changed, a.ID)
+		}
+	}
+	require.Len(t, changed, 4)
+	full := &fakeWriter{}
+	_, err := NewService(fakeLoader{assets: rows}, full, freshRules()).Correlate(context.Background())
+	require.NoError(t, err)
+	want := edgeSet(t, full.got)
+	got := &fakeWriter{}
+	observer := &stagedCostObserver{}
+	limits := DefaultStagedViewLimits()
+	limits.PageRows = 7
+	_, err = NewService(&stagedFakeLoader{fakeLoader: fakeLoader{assets: rows}}, got, freshRules()).WithViewMetrics(observer).WithStagedViews(limits).PartialCorrelate(context.Background(), changed)
+	require.NoError(t, err)
+	have := edgeSet(t, got.got)
+	require.NotEmpty(t, have)
+	for key, props := range have {
+		require.Equal(t, want[key], props, "partial edge %s differs from the full derivation", key)
+	}
+	for _, e := range full.got {
+		if slices.Contains(changed, e.SrcID) || slices.Contains(changed, e.DstID) {
+			key := e.SrcID + "|" + e.SrcType + "|" + e.EdgeType + "|" + e.DstID + "|" + e.DstType
+			require.Contains(t, have, key, "partial run missed an edge of a changed asset")
+		}
+	}
+	require.Len(t, observer.costs, 1)
+	require.Positive(t, observer.costs[0].ReplayPolicyBytes)
+	require.Less(t, observer.costs[0].ReplayPolicyBytes, observer.costs[0].ReplayBytes)
+}
+
 // The grant index is charged to the context budget: an estate whose grants
 // alone exceed it fails the pass instead of dropping principals.
 func TestStagedCanAssumeGrantIndexIsBudgeted(t *testing.T) {
@@ -251,6 +321,8 @@ var identityPolicyReaders = []string{"principalPolicySet", "notActionWidenings"}
 var policyKeyReadersExempt = map[string]string{
 	"trustPolicies":           "reads the trust entry, which a context keeps for a role without trust_policy",
 	"projectsContextPolicies": "tests the key's presence to project it",
+	"appendStagedSourceFrame": "stores the key apart, so a projected read never reads it",
+	"decodeFrame":             "restores the key from a whole frame",
 }
 
 func TestPolicyEvaluatingRulesPagePrincipals(t *testing.T) {

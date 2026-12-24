@@ -12459,6 +12459,20 @@ var mutations = []Mutation{
 		Why:  "a complete context keeps every user's identity policy documents and outgrows its budget",
 	},
 	{
+		Guard: "TestStagedIAMRulesCompleteAtProductionScale", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/service_staged.go",
+		Old:  "\tproject := !evaluatesIdentityPolicies(rule)\n\terr = snapshot.ReadProjected(",
+		New:  "\tproject := false\n\terr = snapshot.ReadProjected(",
+		Why:  "every page of a rule that never reads identity policies reads and decodes them again, the bulk of the correlate replay",
+	},
+	{
+		Guard: "TestSplitFrameHeadOmitsOnlyIdentityPolicies", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/repo_staged_frame.go",
+		Old:  "\t\tdelete(metadata, \"policies\")\n",
+		New:  "",
+		Why:  "a projected read decodes every principal's identity policies from its head, and a whole read finds them twice",
+	},
+	{
 		Guard: "TestStagedCanAssumeGrantIndexIsBudgeted", Pkg: "./internal/app/correlate",
 		File: "internal/app/correlate/service_staged_iam.go",
 		Old:  "\t\tif used+bytes > s.staged.ContextBytes {\n",

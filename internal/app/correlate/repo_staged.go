@@ -20,15 +20,21 @@ type stagedRef struct {
 	offset int64
 	size   int64
 }
+
+// stagedInputRef locates a source row: its frame head in the input spool and,
+// for a row whose identity policies a projected read drops, those policies in
+// the policy spool (appendStagedSourceFrame). Heads stay dense in the input
+// spool, so a projected replay never reads a policy byte.
 type stagedInputRef struct {
 	stagedRef
-	charge int64
-	// contextSaving is what projectContextRow removes from the row's charge
-	// when a complete context holds it (zero when it removes nothing).
+	policies stagedRef
+	charge   int64
+	// contextSaving is what a projected read removes from the row's charge
+	// (zero when it removes nothing).
 	contextSaving int64
 }
 
-// chargeFor is the row's charge as a page row, or as a context row.
+// chargeFor is the row's charge as read whole, or projected.
 func (r stagedInputRef) chargeFor(context bool) int64 {
 	if context {
 		return r.charge - r.contextSaving
@@ -65,17 +71,23 @@ func mergeKeyOf(e asset.Edge) mergeKey {
 
 type stagedFile struct {
 	input, output *os.File
-	groups        map[string]map[string][]stagedInputRef
-	narrowed      map[string]bool
-	edges         []stagedEdgeRef
-	annotations   []stagedRef
-	edgeIndex     map[string]int
-	decodeBuffer  []byte
-	encodeBuffer  []byte
-	readFile      *os.File
-	readOffset    int64
-	limits        StagedViewLimits
-	stats         StagedViewStats
+	// policies holds the identity policies split from input frames, read
+	// only by the replays that evaluate them.
+	policies     *os.File
+	inputBytes   int64
+	policyBytes  int64
+	policyBuffer []byte
+	groups       map[string]map[string][]stagedInputRef
+	narrowed     map[string]bool
+	edges        []stagedEdgeRef
+	annotations  []stagedRef
+	edgeIndex    map[string]int
+	decodeBuffer []byte
+	encodeBuffer []byte
+	readFile     *os.File
+	readOffset   int64
+	limits       StagedViewLimits
+	stats        StagedViewStats
 }
 
 func newStagedFile(limits StagedViewLimits) (*stagedFile, error) {
@@ -91,7 +103,12 @@ func newStagedFile(limits StagedViewLimits) (*stagedFile, error) {
 		_ = input.Close()
 		return nil, fmt.Errorf("create output snapshot: %w", err)
 	}
-	return &stagedFile{input: input, output: output, groups: make(map[string]map[string][]stagedInputRef), edgeIndex: make(map[string]int), limits: limits}, nil
+	policies, err := newAnonymousStagedFile("vulngraph-correlate-policies-*")
+	if err != nil {
+		_ = errors.Join(input.Close(), output.Close())
+		return nil, fmt.Errorf("create policy snapshot: %w", err)
+	}
+	return &stagedFile{input: input, output: output, policies: policies, groups: make(map[string]map[string][]stagedInputRef), edgeIndex: make(map[string]int), limits: limits}, nil
 }
 
 // StageView consumes exactly one source query before returning a usable snapshot.
@@ -227,7 +244,8 @@ func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {
 			return err
 		}
 	}
-	s.encodeBuffer = appendStagedSourceFrame(s.encodeBuffer[:0], a)
+	var head int
+	s.encodeBuffer, head = appendStagedSourceFrame(s.encodeBuffer[:0], a)
 	size := int64(len(s.encodeBuffer))
 	if (s.limits.Rows > 0 && s.stats.SourceRows >= s.limits.Rows) || s.stats.SpoolBytes+size > s.limits.DiskBytes || logicalBytes > s.limits.PageBytes || size > s.limits.PageBytes {
 		return fmt.Errorf("source row/disk/row-size ceiling: %w", ErrStagedBudget)
@@ -241,14 +259,22 @@ func (s *stagedFile) appendInput(writer io.Writer, a asset.Asset) error {
 	if err := s.chargeIndex(charge); err != nil {
 		return err
 	}
-	if _, err := writer.Write(s.encodeBuffer); err != nil {
+	if _, err := writer.Write(s.encodeBuffer[:head]); err != nil {
 		return fmt.Errorf("write input snapshot: %w", err)
+	}
+	policies := stagedRef{offset: s.policyBytes, size: size - int64(head)}
+	if policies.size > 0 {
+		if _, err := s.policies.Write(s.encodeBuffer[head:]); err != nil {
+			return fmt.Errorf("write policy snapshot: %w", err)
+		}
 	}
 	if s.groups[a.Type] == nil {
 		s.groups[a.Type] = make(map[string][]stagedInputRef)
 	}
-	s.groups[a.Type][a.AccountID] = append(s.groups[a.Type][a.AccountID], stagedInputRef{stagedRef: stagedRef{offset: s.stats.SpoolBytes, size: size}, charge: logicalBytes, contextSaving: logicalBytes - contextBytes})
+	s.groups[a.Type][a.AccountID] = append(s.groups[a.Type][a.AccountID], stagedInputRef{stagedRef: stagedRef{offset: s.inputBytes, size: int64(head)}, policies: policies, charge: logicalBytes, contextSaving: logicalBytes - contextBytes})
 	s.stats.SourceRows++
+	s.inputBytes += int64(head)
+	s.policyBytes += policies.size
 	s.stats.SpoolBytes += size
 	s.stats.SourceChargeBytes += logicalBytes
 	return nil
@@ -300,14 +326,15 @@ func (s *stagedFile) Read(ctx context.Context, types []string, account *string, 
 	return s.read(ctx, types, account, maxRows, maxBytes, false, consume)
 }
 
-// ReadContext is Read for a complete rule context. With project, each row is
-// projected (projectContextRow) and charged as projected, as CheckContext
-// charged it.
-func (s *stagedFile) ReadContext(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, project bool, consume func([]asset.Asset) error) error {
+// ReadProjected is Read that, with project, reads each row without the
+// identity policies only some rules evaluate (staged_context.go): only its
+// frame head is read and decoded, and it is charged as projected, as
+// CheckContext charged it.
+func (s *stagedFile) ReadProjected(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, project bool, consume func([]asset.Asset) error) error {
 	return s.read(ctx, types, account, maxRows, maxBytes, project, consume)
 }
 
-func (s *stagedFile) read(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, asContext bool, consume func([]asset.Asset) error) error {
+func (s *stagedFile) read(ctx context.Context, types []string, account *string, maxRows int, maxBytes int64, project bool, consume func([]asset.Asset) error) error {
 	if maxRows <= 0 || maxBytes <= 0 {
 		return fmt.Errorf("invalid replay page budget: %w", ErrStagedBudget)
 	}
@@ -325,7 +352,7 @@ func (s *stagedFile) read(ctx context.Context, types []string, account *string, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		charge := ref.chargeFor(asContext)
+		charge := ref.chargeFor(project)
 		if charge > maxBytes {
 			return fmt.Errorf("single context row: %w", ErrStagedBudget)
 		}
@@ -339,18 +366,10 @@ func (s *stagedFile) read(ctx context.Context, types []string, account *string, 
 		// A consumer may retain a complete context, so subsequent pages use
 		// a new backing array.
 		page = append(page, asset.Asset{})
-		data, err := s.readFrame(s.input, ref.stagedRef)
-		if err != nil {
+		if err := s.readSourceRow(ref, project, &page[len(page)-1]); err != nil {
 			return err
-		}
-		if err := decodeStagedSourceFrame(data, &page[len(page)-1]); err != nil {
-			return err
-		}
-		if asContext {
-			projectContextRow(&page[len(page)-1])
 		}
 		s.stats.ReplayRows++
-		s.stats.ReplayBytes += ref.size
 		s.stats.ReplayChargeBytes += charge
 		pageBytes += charge
 	}
@@ -358,6 +377,37 @@ func (s *stagedFile) read(ctx context.Context, types []string, account *string, 
 		return consume(page)
 	}
 	return nil
+}
+
+// readSourceRow decodes one source row, without its identity policies when
+// project, so only its head is read.
+func (s *stagedFile) readSourceRow(ref stagedInputRef, project bool, row *asset.Asset) error {
+	head, err := s.readFrame(s.input, ref.stagedRef)
+	if err != nil {
+		return err
+	}
+	s.stats.ReplayBytes += ref.size
+	if project || ref.policies.size == 0 {
+		return decodeStagedSourceHead(head, row)
+	}
+	if ref.policies.size > s.limits.PageBytes {
+		return fmt.Errorf("decode row ceiling: %w", ErrStagedBudget)
+	}
+	// The decoder reads one frame, so the head and its policies are joined.
+	whole := ref.size + ref.policies.size
+	if int64(cap(s.policyBuffer)) < whole {
+		s.policyBuffer = make([]byte, whole)
+	}
+	data := append(s.policyBuffer[:0], head...)[:whole]
+	n, err := s.policies.ReadAt(data[ref.size:], ref.policies.offset)
+	s.stats.SpoolReadCalls++
+	s.stats.SpoolReadBytes += int64(n)
+	if int64(n) < ref.policies.size {
+		return fmt.Errorf("read staged policies: %w", errors.Join(err, io.ErrUnexpectedEOF))
+	}
+	s.stats.ReplayBytes += ref.policies.size
+	s.stats.ReplayPolicyBytes += ref.policies.size
+	return decodeStagedSourceFrame(data, row)
 }
 
 func (s *stagedFile) readJSON(file *os.File, ref stagedRef, target any) error {
@@ -545,7 +595,7 @@ func (s *stagedFile) Publish(ctx context.Context, edgeSink func([]asset.Edge) er
 
 func (s *stagedFile) Stats() StagedViewStats { return s.stats }
 func (s *stagedFile) Close() error {
-	return errors.Join(s.input.Close(), s.output.Close())
+	return errors.Join(s.input.Close(), s.output.Close(), s.policies.Close())
 }
 
 // Only the nine projected source columns belong in the replay spool. The

@@ -601,16 +601,17 @@ func TestOSVWorker_ReconcileSkipsIncompleteBinaryNameAnswer(t *testing.T) {
 	require.Empty(t, store.resolved)
 }
 
-// Ubuntu 24.04's HWE kernel binary "linux-aws" is built from linux-aws-7.0,
-// but asked by its own name it matches the 6.8 linux-aws SOURCE, whose
-// unfixed CVEs OSV reports for any version. Only an advisory enumerating the
-// installed version describes it; a sourced binary keeps OSV's verdict.
+// An unsourced binary asked by its own name matches its namesake source at any
+// version: SSM reports snapd 2.78, a version the Ubuntu snapd source never
+// shipped (it ships 2.78+ubuntu24.04), and OSV still answers with every snapd
+// CVE left unfixed. Only an advisory enumerating the installed version
+// describes it; a sourced binary keeps OSV's verdict.
 func TestOSVWorker_UnsourcedBinaryKeepsOnlyAdvisoriesForShippedVersions(t *testing.T) {
 	const noble = "Ubuntu:24.04:LTS"
-	p := osv.Package{Ecosystem: noble, Name: "linux-aws", Version: "7.0.0-1021.22~24.04.1"}
-	other := ubuntuRecord(t, "CVE-2026-0001", noble, "linux-aws", "6.8.0-1073.79")
-	own := ubuntuRecord(t, "CVE-2026-0002", noble, "linux-aws", "6.8.0-1073.79", p.Version)
-	purl := "pkg:deb/ubuntu/linux-aws@" + p.Version
+	p := osv.Package{Ecosystem: noble, Name: "snapd", Version: "2.78"}
+	other := ubuntuRecord(t, "CVE-2026-0001", noble, "snapd", "2.78+ubuntu24.04")
+	own := ubuntuRecord(t, "CVE-2026-0002", noble, "snapd", "2.78+ubuntu24.04", p.Version)
+	purl := "pkg:deb/ubuntu/snapd@" + p.Version
 
 	tests := []struct {
 		name   string
@@ -618,7 +619,7 @@ func TestOSVWorker_UnsourcedBinaryKeepsOnlyAdvisoriesForShippedVersions(t *testi
 		want   []string
 	}{
 		{name: "unsourced binary keeps only the advisory naming its version", want: []string{"CVE-2026-0002"}},
-		{name: "a node naming its source keeps OSV's verdict", source: "linux-aws", want: []string{"CVE-2026-0001", "CVE-2026-0002"}},
+		{name: "a node naming its source keeps OSV's verdict", source: "snapd", want: []string{"CVE-2026-0001", "CVE-2026-0002"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -636,11 +637,47 @@ func TestOSVWorker_UnsourcedBinaryKeepsOnlyAdvisoriesForShippedVersions(t *testi
 			var got []string
 			for _, f := range store.recorded {
 				got = append(got, f.CheckID)
-				require.Equal(t, "linux-aws", f.Metadata[advisoryQueryKey])
+				require.Equal(t, "snapd", f.Metadata[advisoryQueryKey])
 			}
 			require.ElementsMatch(t, tc.want, got)
 		})
 	}
+}
+
+// Ubuntu 24.04's backported kernel binary "linux-aws" 7.0.0-1021.22~24.04.1 is
+// built from linux-aws-7.0; asked by its own name it matched the 6.8 linux-aws
+// source. Unsourced, it is asked by the source its version names, keeps the
+// advisories that source enumerates for it, and resolves the stale findings the
+// old binary-name question raised.
+func TestOSVWorker_UnsourcedBackportedKernelAskedByItsSource(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	const version = "7.0.0-1021.22~24.04.1"
+	src := osv.Package{Ecosystem: noble, Name: "linux-aws-7.0", Version: version}
+	purl := "pkg:deb/ubuntu/linux-aws@" + version
+	staleID := dbutil.DeterministicID("CVE-2026-0001", purl)
+	keptID := dbutil.DeterministicID("CVE-2026-0002", purl)
+	imageID := dbutil.DeterministicID("CVE-2026-0003", purl)
+	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{
+		src: {ubuntuRecord(t, "CVE-2026-0002", noble, "linux-aws-7.0", version)},
+	}}
+	store := &fakeFindingStore{list: []finding.Finding{
+		{ID: staleID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0001", Metadata: map[string]string{"advisory": "UBUNTU-CVE-2026-0001"}},
+		{ID: keptID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0002", Metadata: map[string]string{"advisory": "UBUNTU-CVE-2026-0002"}},
+		{ID: imageID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0003", Metadata: map[string]string{"origin": "container_image"}},
+	}}
+	w := &OSVWorker{
+		querier:  q,
+		assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, noble, "linux-aws", version)}},
+		findings: store,
+	}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+	require.Equal(t, []osv.Package{src}, q.queried)
+	require.Len(t, store.recorded, 1)
+	require.Equal(t, keptID, store.recorded[0].ID)
+	require.Equal(t, "linux-aws-7.0", store.recorded[0].Metadata[advisoryQueryKey])
+	require.Len(t, store.resolved, 1, "only the stale finding the old question raised resolves")
+	require.Equal(t, staleID, store.resolved[0].ID)
+	require.Equal(t, finding.ReasonFixed, store.reasons[staleID])
 }
 
 // ubuntuRecord is a per-CVE Ubuntu OSV record whose entry for (ecosystem,

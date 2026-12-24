@@ -117,9 +117,11 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	//
 	// unsourced holds the purls of source-keyed packages whose node carries no
 	// source name (dpkg via SSM, GCP OS Config — or an image-scanned node last
-	// rewritten by one of those). They are still asked by binary name, which
-	// matches only binaries that share their source's name, so the answer is a
-	// lower bound and the reconcile must never read an absence there as a fix.
+	// rewritten by one of those). They are asked by binary name, or by the
+	// source an Ubuntu backported kernel's version names
+	// (distro.UbuntuKernelSource). Either matches only some of the source's
+	// binaries, so the answer is a lower bound: the reconcile reads an absence
+	// there as a fix only for a finding that same question raised.
 	//
 	// held keeps the purls of recently-scanned packages until the pass is
 	// over: one first seen after its package's scan (a new binary under an
@@ -337,7 +339,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	// untouched — absence there means "not re-checked", not "resolved").
 	if len(unsourced) > 0 {
 		logger.Info().Int("packages", len(unsourced)).
-			Msg("osv refresh: source-keyed distro packages without a source name asked by binary name — lower bound; only findings raised by that same question are reconciled")
+			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
 	}
 	w.reconcile(ctx, inv, purlFor, incomplete, unsourced, found)
 
@@ -377,16 +379,16 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	// has a lower-bound `found`, so resolving its "missing" findings could close a
 	// still-valid advisory — strictly worse than leaving it to dangle.
 	//
-	// A binary-name answer is still the whole answer to the binary-name
-	// question: a finding THIS job raised from that same question
-	// (askedByBinary) and absent from it now is fixed or withdrawn.
+	// A lower-bound answer is still the whole answer to its own question: a
+	// finding THIS job raised from that same question (askedUnsourced) and
+	// absent from it now is fixed or withdrawn.
 	scannedPurls := make(map[string]bool, len(purlFor))
-	askedByBinary := map[string]string{}
+	askedUnsourced := map[string]string{}
 	for pkg, purls := range purlFor {
 		if !incomplete[pkg] {
 			for _, purl := range purls {
 				if unsourced[purl] {
-					askedByBinary[purl] = pkg.Name
+					askedUnsourced[purl] = pkg.Name
 				} else {
 					scannedPurls[purl] = true
 				}
@@ -415,7 +417,7 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 			// the advisory is gone from the fresh scan, close it.
 			case scannedPurls[f.ResourceID] && !currentIDs[f.ID]:
 				toFix = append(toFix, f)
-			case askedByBinary[f.ResourceID] != "" && !currentIDs[f.ID] && raisedByQuery(f, askedByBinary[f.ResourceID]):
+			case askedUnsourced[f.ResourceID] != "" && !currentIDs[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
 				toFix = append(toFix, f)
 			}
 		}

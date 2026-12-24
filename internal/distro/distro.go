@@ -84,11 +84,20 @@ func MatchedByOSV(ecosystem string) bool {
 // against the source package at the SOURCE version, so a binary that carries its
 // source identity is asked by that: Debian's libssl3 by openssl, a binNMU
 // "1.2-3+b1" by its source's "1.2-3", gcc 4:12.2.0-3 by gcc-defaults 1.203.
-// sourceVersion is empty when it equals the binary's. Everything else — a
-// binary-keyed family, a language ecosystem, a binary with no source name — is
-// asked by its own name and version.
+// sourceVersion is empty when it equals the binary's. An Ubuntu backported
+// kernel binary with no source name is asked by the source its version names
+// (UbuntuKernelSource). Everything else — a binary-keyed family, a language
+// ecosystem, a binary with no source name — is asked by its own name and
+// version.
 func AdvisoryQuery(ecosystem, name, version, sourceName, sourceVersion string) (queryName, queryVersion string) {
-	if f, ok := FamilyOf(ecosystem); !ok || !f.SourceKeyed || sourceName == "" {
+	f, ok := FamilyOf(ecosystem)
+	if !ok || !f.SourceKeyed {
+		return name, version
+	}
+	if sourceName == "" {
+		if src, srcVersion, ok := UbuntuKernelSource(ecosystem, name, version); ok {
+			return src, srcVersion
+		}
 		return name, version
 	}
 	if sourceVersion != "" {

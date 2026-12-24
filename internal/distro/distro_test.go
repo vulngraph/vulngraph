@@ -74,6 +74,9 @@ func TestAdvisoryQuery(t *testing.T) {
 		{"rocky", "Rocky Linux:9", "openssl-libs", "3.0.7-24.el9", "openssl", "", "openssl", "3.0.7-24.el9"},
 		{"red hat is binary-keyed", "Red Hat:9", "openssl-libs", "1:3.0.7-24.el9", "openssl", "", "openssl-libs", "1:3.0.7-24.el9"},
 		{"no source name: the binary is all there is", "Debian:12", "libssl3", "3.0.11-1", "", "", "libssl3", "3.0.11-1"},
+		{"unsourced ubuntu backported kernel asked by its source", "Ubuntu:24.04:LTS", "linux-aws", "7.0.0-1021.22~24.04.1", "", "", "linux-aws-7.0", "7.0.0-1021.22~24.04.1"},
+		{"a recorded source wins over kernel inference", "Ubuntu:24.04:LTS", "linux-aws", "7.0.0-1021.22~24.04.1", "linux-meta-aws-7.0", "", "linux-meta-aws-7.0", "7.0.0-1021.22~24.04.1"},
+		{"unsourced release kernel keeps its own name", "Ubuntu:24.04:LTS", "linux-aws", "6.8.0-1076.82", "", "", "linux-aws", "6.8.0-1076.82"},
 		{"language ecosystem", "npm", "lodash", "4.17.20", "x", "y", "lodash", "4.17.20"},
 	}
 	for _, tt := range tests {

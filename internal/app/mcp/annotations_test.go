@@ -197,6 +197,33 @@ var writeTools = map[string]string{
 	"execute_proposal":               "annCloudChange",
 }
 
+// liveReadTools are the reads that call a cloud API live (annLiveRead);
+// every other read is annRead.
+var liveReadTools = map[string]bool{
+	"live_aws_describe":     true,
+	"get_cloudtrail_events": true,
+}
+
+// TestAnnotationClassValues pins each class's four hints to their literal
+// values, so a class cannot be weakened (a cloud change losing
+// destructiveHint) while every tool still names it.
+func TestAnnotationClassValues(t *testing.T) {
+	want := map[string]toolAnnotations{
+		"annRead":             {ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: false},
+		"annLiveRead":         {ReadOnlyHint: true, DestructiveHint: false, IdempotentHint: true, OpenWorldHint: true},
+		"annWrite":            {ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: false},
+		"annDestructiveWrite": {ReadOnlyHint: false, DestructiveHint: true, IdempotentHint: false, OpenWorldHint: false},
+		"annExternalWrite":    {ReadOnlyHint: false, DestructiveHint: false, IdempotentHint: false, OpenWorldHint: true},
+		"annCloudChange":      {ReadOnlyHint: false, DestructiveHint: true, IdempotentHint: false, OpenWorldHint: true},
+	}
+	require.Len(t, annotationClasses, len(want), "a class was added or removed: pin its hints here")
+	for name, got := range annotationClasses {
+		w, ok := want[name]
+		require.Truef(t, ok, "class %s has no pinned hints", name)
+		assert.Equalf(t, w, got, "class %s's hints changed", name)
+	}
+}
+
 // roleGatedReads are the tools gated on a role that only read. Every other
 // role-gated tool is taken to write and must be in writeTools.
 var roleGatedReads = map[string]string{
@@ -226,10 +253,14 @@ func TestEveryMCPToolDeclaresAnnotations(t *testing.T) {
 			continue
 		}
 		want, pinned := writeTools[lit.name]
-		if pinned {
+		switch {
+		case pinned:
 			assert.Equalf(t, want, lit.annotations, "%s (%s) is pinned to %s in writeTools but declares %s", lit.name, lit.pos, want, lit.annotations)
-		} else {
+		case liveReadTools[lit.name]:
+			assert.Equalf(t, "annLiveRead", lit.annotations, "%s (%s) reads a cloud API live but declares %s", lit.name, lit.pos, lit.annotations)
+		default:
 			assert.Truef(t, ann.ReadOnlyHint, "%s (%s) declares %s, a write, but is not in writeTools: pin it there with its class", lit.name, lit.pos, lit.annotations)
+			assert.NotEqualf(t, "annLiveRead", lit.annotations, "%s (%s) declares annLiveRead but is not in liveReadTools", lit.name, lit.pos)
 		}
 		if !lit.gated {
 			continue
@@ -243,6 +274,10 @@ func TestEveryMCPToolDeclaresAnnotations(t *testing.T) {
 	}
 	require.NotZero(t, gatedWrites, "no role-gated write found: the gate derivation no longer reads the handlers")
 
+	for name := range liveReadTools {
+		_, ok := byName[name]
+		assert.Truef(t, ok, "liveReadTools names %s, which is not a registered tool", name)
+	}
 	for name, class := range writeTools {
 		_, ok := byName[name]
 		assert.Truef(t, ok, "writeTools names %s (%s), which is not a registered tool", name, class)

@@ -563,6 +563,20 @@ var mutations = []Mutation{
 		Why: "suppress_finding says destructiveHint false, so a client treats hiding a finding as a purely additive write",
 	},
 	{
+		Guard: "TestAnnotationClassValues", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/annotations.go",
+		Old:  "annCloudChange = toolAnnotations{DestructiveHint: true, OpenWorldHint: true}",
+		New:  "annCloudChange = toolAnnotations{OpenWorldHint: true}",
+		Why:  "the cloud-change class loses destructiveHint while every tool still names it, so execute_action reads as a non-destructive write",
+	},
+	{
+		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cloud.go",
+		Old:  "\t\t\tName:        \"live_aws_describe\",\n\t\t\tAnnotations: annLiveRead,\n",
+		New:  "\t\t\tName:        \"live_aws_describe\",\n\t\t\tAnnotations: annRead,\n",
+		Why:  "live_aws_describe says openWorldHint false, so a client takes a live AWS call for a read of Vulngraph's own data",
+	},
+	{
 		Guard: "TestInventoryReconcilesShippedWorkloads", Pkg: "./internal/perfassurance",
 		File: "docs/performance/workloads.json",
 		Old:  `"mcp:get_disk_scan_status"`, New: `"mcp:missing_disk_scan_status"`,

@@ -23,9 +23,9 @@ func TestShippedUnder(t *testing.T) {
 		want     bool
 	}{
 		{
-			// The 6.8 linux-aws source never published a 7.0 version: the
-			// installed binary is the HWE kernel built from linux-aws-7.0.
-			name: "binary sharing a different source's name is dropped",
+			// The record's linux-aws-7.0 entry lists the installed version:
+			// it is that source's package, not the 6.8 linux-aws one.
+			name: "another source of the same release lists the version",
 			pkg:  hwe,
 			affected: []affectedPkg{
 				entry(noble, "linux-aws", "6.8.0-1070.76", "6.8.0-1073.79"),
@@ -34,9 +34,35 @@ func TestShippedUnder(t *testing.T) {
 			want: false,
 		},
 		{
-			name:     "version the source shipped is kept",
+			name:     "above everything its own entry lists",
+			pkg:      hwe,
+			affected: []affectedPkg{entry(noble, "linux-aws", "6.8.0-1070.76", "6.8.0-1073.79")},
+			want:     false,
+		},
+		{
+			name:     "below everything its own entry lists",
+			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "7.81.0-1"},
+			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.15", "8.5.0-2ubuntu10.16")},
+			want:     false,
+		},
+		{
+			name:     "listed version is kept",
 			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "8.5.0-2ubuntu10.16"},
 			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.15", "8.5.0-2ubuntu10.16")},
+			want:     true,
+		},
+		{
+			// A version between two listed ones the list lacks: the list may
+			// be stale, and staleness is no evidence.
+			name:     "unlisted version inside the span is kept",
+			pkg:      Package{Ecosystem: noble, Name: "snapd", Version: "2.78"},
+			affected: []affectedPkg{entry(noble, "snapd", "2.76.3+ubuntu24.04", "2.78+ubuntu24.04")},
+			want:     true,
+		},
+		{
+			name:     "a span bound is inside",
+			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "8.5.0-2ubuntu10.15"},
+			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.16", "8.5.0-2ubuntu10.15")},
 			want:     true,
 		},
 		{
@@ -46,40 +72,28 @@ func TestShippedUnder(t *testing.T) {
 			want:     true,
 		},
 		{
-			name:     "binNMU of a version the source never shipped is dropped",
+			name:     "binNMU of a version above the span is dropped",
 			pkg:      Package{Ecosystem: "Debian:12", Name: "bash", Version: "5.2.15-9+b1"},
-			affected: []affectedPkg{entry("Debian:12", "bash", "5.2.15-2")},
+			affected: []affectedPkg{entry("Debian:12", "bash", "5.2.15-2", "5.2.15-3")},
 			want:     false,
 		},
 		{
-			name:     "an entry enumerating no versions says nothing and is kept",
+			name:     "an entry enumerating no versions says nothing",
 			pkg:      hwe,
 			affected: []affectedPkg{entry(noble, "linux-aws")},
 			want:     true,
 		},
 		{
-			name:     "only the package's own release counts",
+			name:     "another release's entries are no evidence",
 			pkg:      hwe,
-			affected: []affectedPkg{entry("Ubuntu:26.04:LTS", "linux-aws", "7.0.0-1021.22~24.04.1"), entry(noble, "linux-aws", "6.8.0-1073.79")},
-			want:     false,
-		},
-		{
-			name:     "another release's enumeration alone is no evidence",
-			pkg:      hwe,
-			affected: []affectedPkg{entry("Ubuntu:22.04:LTS", "linux-aws", "5.15.0-1127.134")},
+			affected: []affectedPkg{entry("Ubuntu:22.04:LTS", "linux-aws", "5.15.0-1127.134"), entry("Ubuntu:26.04:LTS", "linux-aws-7.0", "7.0.0-1021.22~24.04.1")},
 			want:     true,
 		},
 		{
-			name:     "any matching entry of the release is enough",
+			name:     "any own entry spanning the version is enough",
 			pkg:      hwe,
-			affected: []affectedPkg{entry(noble, "linux-aws", "6.8.0-1073.79"), entry(noble, "linux-aws", "7.0.0-1021.22~24.04.1")},
+			affected: []affectedPkg{entry(noble, "linux-aws", "6.8.0-1073.79"), entry(noble, "linux-aws", "7.0.0-1018.19~24.04.1", "7.0.0-1030.30~24.04.1")},
 			want:     true,
-		},
-		{
-			name:     "a version string is matched exactly, not by prefix",
-			pkg:      Package{Ecosystem: noble, Name: "curl", Version: "8.5.0-2ubuntu10.1"},
-			affected: []affectedPkg{entry(noble, "curl", "8.5.0-2ubuntu10.16")},
-			want:     false,
 		},
 		{
 			name:     "no affected entries at all is kept",

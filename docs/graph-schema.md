@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `99974dc1bff59eaa`.
+Schema fingerprint: `32e330928f3f89a2`.
 
 ## Query rules
 
@@ -43,7 +43,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
 | `encrypted` | int | encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm | 0, 1, 2 |
 | `public` | flag | 1 = public_tier is 1 or 2: configuration makes it public or possibly public (a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance), 0 = not public or not observed. Distinct from exposed |  |
-| `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed) | 0, 1, 2, 3 |
+| `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed). SG: by ingress | 0, 1, 2, 3 |
 | `expires_at` | string | certificate expiry, RFC 3339 UTC; empty for non-certificates |  |
 | `days_until_expiry` | int | days until the certificate expires; also 0 for non-certificates, so filter on type or expires_at <> '' |  |
 | `expiring_soon` | flag | 1 = the collector flagged the certificate as expiring soon, 0 = not flagged or not a certificate |  |
@@ -799,15 +799,15 @@ LIMIT 50
 
 ### Network
 
-**Instances a security group opens to 0.0.0.0/0** (`sg-open-to-internet`). EC2 instances the exposure rule found open to the whole internet (0.0.0.0/0 or ::/0) through a security-group rule, with their security groups. Exposure through an unread or prefix-list group is not included.
+**Security groups open to 0.0.0.0/0** (`sg-open-to-internet`). Security groups whose ingress admits 0.0.0.0/0 or ::/0 on a port a posture check reports (the aws-sg-open-* checks and the world-open admin-port check), attached or not, with the assets they protect. The same set as those posture findings; a group open only on TCP 80/443 is not listed.
 
 ```cypher
-MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(i:Asset {id: 'internet'})
-WHERE e.via = 'aws_sg_world_open'
-MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
-RETURN a, e, i, c, sg
-ORDER BY a.score DESC
-LIMIT 50
+MATCH (sg:Asset {type: 'security_group'})
+WHERE sg.public_tier = 1
+OPTIONAL MATCH (a:Asset)-[c:ConnectedViaSG]->(sg)
+RETURN sg, c, a
+ORDER BY sg.score DESC
+LIMIT 500
 ```
 
 **Lateral movement via SG rules** (`lateral-via-sg`). Internet-exposed assets and every asset whose security group admits theirs — lateral movement inside the VPC

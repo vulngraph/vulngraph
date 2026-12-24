@@ -340,10 +340,10 @@
   },
   {
     "id": "sg-open-to-internet",
-    "title": "Instances a security group opens to 0.0.0.0/0",
-    "description": "EC2 instances the exposure rule found open to the whole internet (0.0.0.0/0 or ::/0) through a security-group rule, with their security groups. Exposure through an unread or prefix-list group is not included.",
+    "title": "Security groups open to 0.0.0.0/0",
+    "description": "Security groups whose ingress admits 0.0.0.0/0 or ::/0 on a port a posture check reports (the aws-sg-open-* checks and the world-open admin-port check), attached or not, with the assets they protect. The same set as those posture findings; a group open only on TCP 80/443 is not listed.",
     "category": "Network",
-    "cypher": "MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(i:Asset {id: 'internet'})\nWHERE e.via = 'aws_sg_world_open'\nMATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})\nRETURN a, e, i, c, sg\nORDER BY a.score DESC\nLIMIT 50"
+    "cypher": "MATCH (sg:Asset {type: 'security_group'})\nWHERE sg.public_tier = 1\nOPTIONAL MATCH (a:Asset)-[c:ConnectedViaSG]->(sg)\nRETURN sg, c, a\nORDER BY sg.score DESC\nLIMIT 500"
   },
   {
     "id": "lateral-via-sg",

@@ -353,12 +353,12 @@ RETURN h, f, r, s, sec
 LIMIT 50
 
 // vulngraph-corpus: sg-open-to-internet
-MATCH (a:Asset {exposed: 1})-[e:ExposedToInternet]->(i:Asset {id: 'internet'})
-WHERE e.via = 'aws_sg_world_open'
-MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
-RETURN a, e, i, c, sg
-ORDER BY a.score DESC
-LIMIT 50
+MATCH (sg:Asset {type: 'security_group'})
+WHERE sg.public_tier = 1
+OPTIONAL MATCH (a:Asset)-[c:ConnectedViaSG]->(sg)
+RETURN sg, c, a
+ORDER BY sg.score DESC
+LIMIT 500
 
 // vulngraph-corpus: lateral-via-sg
 MATCH (a:Asset {exposed: 1})-[:ExposedToInternet]->(:Asset {id: 'internet'})

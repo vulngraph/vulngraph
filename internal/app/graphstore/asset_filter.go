@@ -164,11 +164,17 @@ const NodeBudget = 430_000
 // An asset is retained if ALL of the following are true:
 //   - Its type is NOT in neverKeepTypes (pure topology, never in a query)
 //   - AND: it appears in at least one security edge, OR has RiskScore > 0,
-//     OR its type is in alwaysKeepTypes
+//     OR its type is in alwaysKeepTypes, OR it is a security group open to the
+//     internet (an unattached world-open group is still one to close)
 //
 // Assets excluded by this filter are still in ClickHouse and returned by the
 // asset API; they are simply not traversable via Cypher. No named query
 // may reference a never-keep type.
+// worldOpenGroup is a security group whose ingress fails a world-open check.
+func worldOpenGroup(a asset.Asset) bool {
+	return a.Type == "security_group" && securityGroupPublicTier(a) == publicTierPossible
+}
+
 func filterEngineAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset {
 	if len(assets) == 0 {
 		return assets
@@ -191,7 +197,7 @@ func filterEngineAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset 
 		if neverKeepTypes[a.Type] {
 			continue // hard exclude — never loaded into the graph engine
 		}
-		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] {
+		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] || worldOpenGroup(a) {
 			out = append(out, a)
 		}
 	}

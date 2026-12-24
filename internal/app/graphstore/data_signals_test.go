@@ -54,8 +54,8 @@ func TestAssetPublicTier(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, assetPublicTier(tt.meta))
-			require.Equal(t, tt.wantPublic, assetPublic(tt.meta))
+			require.Equal(t, tt.want, assetPublicTier(asset.Asset{Metadata: tt.meta}))
+			require.Equal(t, tt.wantPublic, assetPublic(asset.Asset{Metadata: tt.meta}))
 		})
 	}
 }
@@ -64,12 +64,12 @@ func TestAssetPublicTier(t *testing.T) {
 // an unobserved exposure config must not set the `public` column, because every
 // "public sensitive data" query filters on it.
 func TestAssetPublicNeverPublicOnUnknown(t *testing.T) {
-	require.Equal(t, int32(0), assetPublic(map[string]string{
+	require.Equal(t, int32(0), assetPublic(asset.Asset{Metadata: map[string]string{
 		"public": "true", "public_access": PublicAccessUnknown,
-	}), "an unreadable bucket must not be reported as public")
-	require.Equal(t, int32(1), assetPublic(map[string]string{
+	}}), "an unreadable bucket must not be reported as public")
+	require.Equal(t, int32(1), assetPublic(asset.Asset{Metadata: map[string]string{
 		"public": "true", "public_access": asset.PublicAccessConfirmed,
-	}))
+	}}))
 }
 
 // TestPublicAccessUnknownLiteral pins the wire value shared with the collectors

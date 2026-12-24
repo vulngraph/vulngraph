@@ -33,6 +33,8 @@ var SyncMetadataKeys = []string{
 	"expires_at",          // certificate expiry
 	"expiring_soon",       // certificate expiry
 	"grants_admin",        // trust/permission node
+	"ingress",             // security-group ingress rules (securityGroupPublicTier)
+	"ingress_rules",       // security-group ingress rule count: "0" is read and empty
 	"public",              // config-level public exposure (assetPublic)
 	"public_access",       // public tier: confirmed vs possible (assetPublicTier)
 	"publicly_accessible", // RDS/CloudSQL network reachability

@@ -485,7 +485,10 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
   const isAdmin = useIsAdmin();
   // A link that names its checks shows every one of them, monitor band
   // included: hiding one would leave the count it came from unmatched.
-  const [showExpected, setShowExpected] = useState(checks.length > 0);
+  // band=monitor (Home's below-threshold tile) asks for the monitor band
+  // itself: it lists only those checks, shown rather than folded away.
+  const monitorOnly = band === "monitor";
+  const [showExpected, setShowExpected] = useState(checks.length > 0 || monitorOnly);
   // Source, provider, type, search and the check set narrow on the server,
   // before the 500-cluster cap, so a match ranked below the top 500 is found.
   const { data, isLoading, isError } = useFindingClusters({ source, provider, category, q: search, checks });
@@ -493,7 +496,8 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
   const sq = search.trim();
   const serverFiltered = !!(source || provider || category || sq || checks.length > 0);
 
-  const filtered = all.filter((c) => !isFilterBand(band) || bandAtLeast(c.worst_band, band));
+  const filtered = all.filter((c) =>
+    monitorOnly ? c.worst_band === "monitor" : !isFilterBand(band) || bandAtLeast(c.worst_band, band));
   // A band filter ranks an unscored cluster (no band yet, still enriching)
   // below every band, so it vanishes with no sign it exists.
   const unscoredHidden = isFilterBand(band) ? all.filter((c) => !c.worst_band).length : 0;

@@ -90,6 +90,10 @@ type DecisionPayload struct {
 // or route the action (e.g. high blast + internet-facing = urgent).
 type ContextPayload struct {
 	InternetFacing bool `json:"internet_facing"`
+	// Privileged is deprecated and kept for receivers that read it: it has
+	// always carried the privesc peer flag (PrivescPeerFinding), never the
+	// resource's privilege. #305 kept the name so no consumer breaks.
+	Privileged bool `json:"privileged"`
 	// PrivescPeerFinding is a ciem_privesc finding on the resource; false is
 	// none found, never "not privileged". PrivilegeTier is an identity's own
 	// CIEM tier (unknown when not graded), absent for any other resource.
@@ -184,6 +188,7 @@ func (n *HTTPDecisionNotifier) Notify(ctx context.Context, f finding.Finding, d 
 		},
 		Context: ContextPayload{
 			InternetFacing:     pack.Exposure.InternetFacing,
+			Privileged:         pack.Exposure.PrivescPeer,
 			PrivescPeerFinding: pack.Exposure.PrivescPeer,
 			PrivilegeTier:      pack.PrivilegeTier,
 			Owner:              fenceOpt(pack.Provenance.Owner),

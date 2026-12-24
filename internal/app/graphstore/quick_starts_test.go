@@ -20,34 +20,32 @@ func quickStartIDs(t *testing.T, svc *Service, id string) []string {
 	return ids
 }
 
-// "Instances a security group opens to 0.0.0.0/0" returns only instances whose
-// exposure the rule traced to a world-open SG rule, not every exposed asset
-// that happens to sit in a security group.
-func TestQuickStart_SGOpenToWorldChecksTheRule(t *testing.T) {
+// "Security groups open to 0.0.0.0/0" lists the groups whose ingress fails a
+// world-open posture check, at every tier and whether or not anything is
+// attached: the same set as those posture findings. It used to start from
+// confirmed-exposed instances and missed groups on possible-tier load
+// balancers and unattached groups.
+func TestQuickStart_SGOpenToWorldListsTheGroups(t *testing.T) {
 	svc, err := Open(64, 0, "")
 	require.NoError(t, err)
 	defer svc.Close()
 
-	exposed := func(id, via string) asset.Edge {
-		e := pathEdge(id, "ec2_instance", "internet", "internet", "exposed_to_internet")
-		e.Properties["via"] = via
-		return e
+	sg := func(id, ingress string) asset.Asset {
+		return asset.Asset{ID: id, Name: id, Type: "security_group", Provider: "aws", Metadata: map[string]string{"ingress": ingress}}
 	}
 	assets := []asset.Asset{
-		{ID: "i-open", Name: "open", Type: "ec2_instance", Provider: "aws", PublicIP: "203.0.113.10"},
-		{ID: "i-unread", Name: "unread", Type: "ec2_instance", Provider: "aws", PublicIP: "203.0.113.11"},
-		{ID: "sg-open", Name: "open", Type: "security_group", Provider: "aws"},
-		{ID: "sg-unread", Name: "unread", Type: "security_group", Provider: "aws"},
+		sg("sg-ssh", `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]`),
+		sg("sg-unattached", `[{"protocol":"-1","from_port":0,"to_port":0,"cidrs":["::/0"]}]`),
+		sg("sg-https", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		sg("sg-office", `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["198.51.100.0/24"]}]`),
+		{ID: "nlb-1", Name: "nlb", Type: "load_balancer", Provider: "aws"},
 	}
 	edges := []asset.Edge{
-		exposed("i-open", "aws_sg_world_open"),
-		exposed("i-unread", "aws_sg_unknown"),
-		pathEdge("i-open", "ec2_instance", "sg-open", "security_group", "connected_via_sg"),
-		pathEdge("i-unread", "ec2_instance", "sg-unread", "security_group", "connected_via_sg"),
+		pathEdge("nlb-1", "load_balancer", "sg-ssh", "security_group", "connected_via_sg"),
 	}
 	require.NoError(t, svc.SyncFromSources(t.Context(), 0, stubAssets{assets}, stubEdges{edges}, nil))
 
-	require.ElementsMatch(t, []string{"i-open", "sg-open", "internet"}, quickStartIDs(t, svc, "sg-open-to-internet"))
+	require.ElementsMatch(t, []string{"sg-ssh", "nlb-1", "sg-unattached"}, quickStartIDs(t, svc, "sg-open-to-internet"))
 }
 
 // The exposure a public Service creates lands on the workloads it selects; a

@@ -162,7 +162,7 @@ func (s *Service) BlastRadiusMeasure(ctx context.Context, seedID string, depth i
 	if !loaded {
 		return 0, "", ErrBlastSeedMissing
 	}
-	if err := engineBlastSeed(m.typ); err != nil {
+	if err := engineBlastSeed(m.typ, seedID); err != nil {
 		return 0, "", fmt.Errorf("BlastRadiusMeasure: %w", err)
 	}
 	n, lowerBound, err := adj.measure(ctx, seedID, seedDepth(depth, m.typ))

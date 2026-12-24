@@ -58,7 +58,7 @@
   "MATCH (n:Asset) WHERE NOT (n)-[:ConnectedViaSG]-\u003e() RETURN n.id": "ok [\"n.id\"] rows=4 sha=40561af0f7e98165",
   "MATCH (n:Asset) WHERE n.id STARTS WITH 'sg' RETURN n.id, lower(n.name), upper(n.name), size(n.name)": "ok [\"n.id\",\"LOWER(n.name)\",\"UPPER(n.name)\",\"SIZE(n.name)\"] rows=2 sha=2288cddf66326765",
   "MATCH (n:Asset) WHERE n.name = 1 RETURN n.name": "failed: Conversion exception: Cast failed. Could not convert \"web,\"prod\"\" to INT64.",
-  "MATCH (n:Asset) WHERE n.score \u003e 1 RETURN *": "ok [\"n\"] rows=3 sha=517d882744d55afb",
+  "MATCH (n:Asset) WHERE n.score \u003e 1 RETURN *": "ok [\"n\"] rows=3 sha=a878df2b69e16797",
   "MATCH (n:Asset) WHERE n.score IN [40, 50] RETURN n.id": "ok [\"n.id\"] rows=2 sha=fd7f108cd59d899c",
   "MATCH (n:Asset) WITH n ORDER BY n.score DESC LIMIT 2 RETURN n.id": "ok [\"n.id\"] rows=2 sha=fd7f108cd59d899c",
   "MATCH (n:Asset) WITH n.provider AS p, count(*) AS c RETURN p, c": "ok [\"p\",\"c\"] rows=2 sha=75d3b66f78642fa0",

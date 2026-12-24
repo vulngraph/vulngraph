@@ -786,3 +786,14 @@ test("why-urgent chips name the evidence the reason states", async () => {
   expect(urgentChips("not reachable from the internet (exploitable from any internal foothold) · blast radius 3")).toEqual([]);
   expect(urgentChips(undefined)).toEqual([]);
 });
+
+// Home's below-threshold tile links band=monitor. That band used to be ignored
+// as a filter, so the link opened All with the monitor band folded away: the
+// findings it counted were hidden. It now lists only monitor-band checks.
+test("a band=monitor link lists the monitor band, shown", async () => {
+  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20 };
+  server.use(meHandler("viewer"), ...grouped([sampleCluster, monitor]));
+  renderApp("/investigate/findings?view=all&band=monitor");
+  expect(await screen.findByText("Low-signal check")).toBeInTheDocument();
+  expect(screen.queryByText("EC2 instance has a public IP")).not.toBeInTheDocument();
+});

@@ -29,9 +29,9 @@ const LABELS: Record<string, string> = {
 };
 
 // Keys that are bookkeeping, or whole recorded documents, rather than facts a
-// row can show. admin_known and is_admin are the asset's own admin_known and
-// is_admin fields, which the page states as one row.
-const INTERNAL_KEYS = new Set(["admin_known", "context_repo_id", "is_admin", "organization_membership", "trust_policy"]);
+// row can show. admin_known, is_admin and admin_denies are the asset's own
+// fields of those names, which the page states as one row.
+const INTERNAL_KEYS = new Set(["admin_denies", "admin_known", "context_repo_id", "is_admin", "organization_membership", "trust_policy"]);
 
 function isInternal(key: string): boolean {
   return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key);

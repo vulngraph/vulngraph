@@ -156,7 +156,7 @@ export function AssetDetail() {
                 )}
                 <Row label="Environment" value={environmentLabel(asset.data.environment, asset.data.environment_source)} />
                 {asset.data.admin_known !== undefined && (
-                  <Row label="Administrator" value={adminLabel(asset.data.admin_known, asset.data.is_admin)} />
+                  <Row label="Administrator" value={adminLabel(asset.data.admin_known, asset.data.is_admin, asset.data.admin_denies)} />
                 )}
                 <Row label="Last seen" value={`${timeAgo(asset.data.last_seen)} (${new Date(asset.data.last_seen).toLocaleString()})`} />
               </dl>
@@ -413,10 +413,12 @@ function isIdentityAsset(type?: string): boolean {
   return ["iam_user", "iam_role", "gcp_service_account", "service_account"].includes(type);
 }
 // adminLabel states an AWS role's or user's admin signal. An unread policy,
-// boundary or SCP leaves it unknown, which is never shown as "no".
-function adminLabel(known: boolean, isAdmin?: boolean): string {
+// boundary or SCP leaves it unknown, which is never shown as "no". A narrow
+// Deny an admin holds (a region lock, a CloudTrail guardrail) is named.
+function adminLabel(known: boolean, isAdmin?: boolean, denies?: string): string {
   if (!known) return "unknown — policies, boundary or SCPs not fully read";
-  return isAdmin ? "yes — unrestricted (every action, every resource)" : "no";
+  if (!isAdmin) return "no";
+  return denies ? `yes — every action, every resource, except ${denies}` : "yes — unrestricted (every action, every resource)";
 }
 
 // RawMetadata keeps the internal metadata (provenance stamps, snapshots, JSON

@@ -121,6 +121,9 @@ type AssetResponse struct {
 	// "not admin". Both are absent on every other asset.
 	AdminKnown *bool `json:"admin_known,omitempty"`
 	IsAdmin    *bool `json:"is_admin,omitempty"`
+	// AdminDenies lists the narrow Denies an admin holds beside its grant (a
+	// region lock, a CloudTrail guardrail); absent unless is_admin is true.
+	AdminDenies string `json:"admin_denies,omitempty"`
 }
 
 type ownerResponse struct {
@@ -394,6 +397,9 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		resp.AdminKnown = &known
 		if known {
 			resp.IsAdmin = &isAdmin
+		}
+		if isAdmin {
+			resp.AdminDenies = a.Metadata[MetaAdminDenies]
 		}
 	}
 	return resp

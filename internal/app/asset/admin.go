@@ -1,17 +1,20 @@
 package asset
 
 // The admin signal CIEM stamps on AWS IAM roles and users (ciem.StampAdmin):
-// whether the principal holds unrestricted administrator authority, an Allow
-// of every action on every resource that no permissions boundary, SCP or
-// explicit Deny narrows.
+// whether the principal holds administrator authority, an Allow of every
+// action on every resource that no permissions boundary or SCP narrows and no
+// Deny on a privilege-relevant action (ciem.PrivilegeRelevantActions) takes
+// away.
 //
 // admin_known is "true" only when that was decided from fully read evidence.
 // It is "false", and is_admin absent, when the identity policies, the
 // boundary or the organization's SCPs could not be read or evaluated well
-// enough to tell: unknown is never written as "not admin".
+// enough to tell: unknown is never written as "not admin". admin_denies lists
+// the narrow Denies an admin holds (a region lock, a CloudTrail guardrail).
 const (
-	MetaIsAdmin    = "is_admin"
-	MetaAdminKnown = "admin_known"
+	MetaIsAdmin     = "is_admin"
+	MetaAdminKnown  = "admin_known"
+	MetaAdminDenies = "admin_denies"
 )
 
 // AdminSignalApplies reports whether a is a principal the admin signal is

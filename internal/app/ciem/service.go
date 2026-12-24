@@ -122,7 +122,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			continue // the main pass logs and skips this asset too
 		}
 		if asset.AdminSignalApplies(a) {
-			result.Admin[a.ID] = awsAdminVerdict(a, p.Policies, perms, result.OrganizationPolicyCoverage[a.ID])
+			result.Admin[a.ID] = awsAdminVerdict(a, p, result.OrganizationPolicyCoverage[a.ID])
 		}
 		if a.Provider == asset.ProviderAWS {
 			adminEscalationProven[a.ID] = awsGuardrailsPermitAdmin(p.Policies)

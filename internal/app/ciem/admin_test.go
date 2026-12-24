@@ -3,6 +3,7 @@ package ciem
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,30 @@ var (
 	allowAllMFA  = map[string]any{"Effect": "Allow", "Action": "*", "Resource": "*", "Condition": map[string]any{"Bool": map[string]any{"aws:MultiFactorAuthPresent": "true"}}}
 	allowNotIAM  = map[string]any{"Effect": "Allow", "NotAction": "iam:*", "Resource": "*"}
 	denyS3Delete = map[string]any{"Effect": "Deny", "Action": "s3:DeleteBucket", "Resource": "*"}
+	denyIAM      = map[string]any{"Effect": "Deny", "Action": "iam:*", "Resource": "*"}
+	denyPassRole = map[string]any{"Effect": "Deny", "Action": "iam:PassRole", "Resource": "*"}
+	// denyIAMOnOneRole guards one role: whether it takes admin away depends on
+	// what the principal would write, so it is unknown.
+	denyIAMOnOneRole = map[string]any{"Effect": "Deny", "Action": "iam:*", "Resource": "arn:aws:iam::111:role/security-audit"}
+	denyIAMNoMFA     = map[string]any{"Effect": "Deny", "Action": "iam:*", "Resource": "*",
+		"Condition": map[string]any{"BoolIfExists": map[string]any{"aws:MultiFactorAuthPresent": "false"}}}
+	denyOnlyS3  = map[string]any{"Effect": "Deny", "NotAction": "s3:*", "Resource": "*"}
+	denyLogsMFA = map[string]any{"Effect": "Deny", "Action": "logs:DeleteLogGroup", "Resource": "*",
+		"Condition": map[string]any{"Bool": map[string]any{"aws:MultiFactorAuthPresent": "false"}}}
+)
+
+// SCP documents: the common guardrails a member account sits under.
+const (
+	scpGuardrails = `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},` +
+		`{"Effect":"Deny","Action":["organizations:LeaveOrganization","cloudtrail:DeleteTrail","cloudtrail:StopLogging"],"Resource":"*"}]}`
+	scpRegionLock = `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},` +
+		`{"Effect":"Deny","NotAction":["iam:*","organizations:*","sts:*","support:*","cloudfront:*","route53:*"],"Resource":"*",` +
+		`"Condition":{"StringNotEquals":{"aws:RequestedRegion":["eu-west-1"]}}}]}`
+	// scpRegionLockAll locks every action to one region, IAM and STS included:
+	// whether the principal keeps admin depends on the region it calls.
+	scpRegionLockAll = `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},` +
+		`{"Effect":"Deny","NotAction":["support:*"],"Resource":"*","Condition":{"StringNotEquals":{"aws:RequestedRegion":["eu-west-1"]}}}]}`
+	scpDenyIAM = `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"iam:*","Resource":"*"}]}`
 )
 
 func adminPrincipal(id, typ string, policies string, meta map[string]string) asset.Asset {
@@ -83,7 +108,29 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		{name: "iam:* only is one step from admin, not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowIAM)) }, org: &standalone, want: notAdmin},
 		{name: "NotAction allow widens to * but is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowNotIAM)) }, org: &standalone, want: unknown},
 		{name: "conditional *:* is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAllMFA)) }, org: &standalone, want: unknown},
-		{name: "explicit deny narrows *:*", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyS3Delete)) }, org: &standalone, want: notAdmin},
+		// Denies: a narrow one leaves admin and is noted; one covering a
+		// privilege-relevant action whole takes admin away; one that may or may
+		// not (a Condition, a resource scope) leaves it unknown.
+		{name: "narrow identity deny stays admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyS3Delete)) },
+			org: &standalone, want: adminWith("s3:DeleteBucket")},
+		{name: "guardrail SCP stays admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpGuardrails)), want: adminWith("cloudtrail:DeleteTrail", "cloudtrail:StopLogging", "organizations:LeaveOrganization")},
+		{name: "region-lock SCP exempting IAM, STS and Organizations stays admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpRegionLock)), want: adminWith("all but iam:*|organizations:*|sts:*|support:*|cloudfront:*|route53:* (conditional)")},
+		{name: "region-lock SCP over IAM too is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpRegionLockAll)), want: unknown},
+		{name: "conditional deny on a narrow action stays admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyLogsMFA)) },
+			org: &standalone, want: adminWith("logs:DeleteLogGroup (conditional)")},
+		{name: "iam:* deny is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAM)) }, org: &standalone, want: notAdmin},
+		{name: "iam:* deny in a read SCP is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpDenyIAM)), want: notAdmin},
+		{name: "PassRole deny is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyPassRole)) }, org: &standalone, want: notAdmin},
+		{name: "deny of all but s3 is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyOnlyS3)) }, org: &standalone, want: notAdmin},
+		{name: "conditional iam deny is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAMNoMFA)) }, org: &standalone, want: unknown},
+		{name: "iam deny on one role is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAMOnOneRole)) }, org: &standalone, want: unknown},
+		{name: "boundary deny on iam is not admin", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowAll, denyIAM))
+		}, org: &standalone, want: notAdmin},
 		{name: "boundary limits *:* to s3", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowStatement("s3:*", "*")))
 		}, org: &standalone, want: notAdmin},
@@ -128,14 +175,15 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 			got, ok := res.Admin[id]
 			require.True(t, ok, "every AWS role and user gets an admin verdict")
 			require.Equal(t, tc.want, got)
-			if got.IsAdmin {
-				require.Equal(t, TierAdmin, res.Tiers[id].Tier, "is_admin is the admin tier, never a second definition")
+			if res.Tiers[id].Tier == TierAdmin {
+				require.True(t, got.IsAdmin, "an admin-tier principal is always is_admin")
 			}
 
 			stamped := []asset.Asset{principal}
 			StampAdmin(stamped, res.Admin)
 			isAdmin, known := asset.AdminVerdict(stamped[0])
-			require.Equal(t, tc.want, AdminVerdict{IsAdmin: isAdmin, Known: known}, "the stamp reads back as the verdict")
+			require.Equal(t, AdminVerdict{IsAdmin: tc.want.IsAdmin, Known: tc.want.Known}, AdminVerdict{IsAdmin: isAdmin, Known: known}, "the stamp reads back as the verdict")
+			require.Equal(t, strings.Join(tc.want.Denies, ", "), stamped[0].Metadata[asset.MetaAdminDenies])
 			if !known {
 				require.NotContains(t, stamped[0].Metadata, asset.MetaIsAdmin, "an unknown principal carries no is_admin to misread")
 			}
@@ -144,6 +192,10 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func adminWith(denies ...string) AdminVerdict {
+	return AdminVerdict{IsAdmin: true, Known: true, Denies: denies}
+}
 
 // The signal is stated for AWS roles and users only. A GCP service account,
 // an Azure principal or an IAM group gets no verdict, and the reader says
@@ -176,11 +228,14 @@ func TestAnalyze_ScoredAssetsCarryAdminSignal(t *testing.T) {
 // StampAdmin copies metadata, and a principal that turns unknown loses an
 // is_admin left from an earlier verdict.
 func TestStampAdmin_CopiesAndClears(t *testing.T) {
-	shared := map[string]string{asset.MetaIsAdmin: "true", asset.MetaAdminKnown: "true"}
-	assets := []asset.Asset{{ID: "a", Metadata: shared}, {ID: "b", Metadata: shared}}
-	StampAdmin(assets, map[string]AdminVerdict{"a": {}})
+	shared := map[string]string{asset.MetaIsAdmin: "true", asset.MetaAdminKnown: "true", asset.MetaAdminDenies: "s3:DeleteBucket"}
+	assets := []asset.Asset{{ID: "a", Metadata: shared}, {ID: "b", Metadata: shared}, {ID: "c", Metadata: shared}}
+	StampAdmin(assets, map[string]AdminVerdict{"a": {}, "c": {Known: true}})
 	require.Equal(t, "false", assets[0].Metadata[asset.MetaAdminKnown])
 	require.NotContains(t, assets[0].Metadata, asset.MetaIsAdmin)
+	require.NotContains(t, assets[0].Metadata, asset.MetaAdminDenies)
+	require.Equal(t, "false", assets[2].Metadata[asset.MetaIsAdmin])
+	require.NotContains(t, assets[2].Metadata, asset.MetaAdminDenies, "a principal no longer admin keeps no deny note")
 	require.Equal(t, "true", shared[asset.MetaIsAdmin], "stamping one asset must not leak through a shared map")
 	require.Equal(t, "true", assets[1].Metadata[asset.MetaIsAdmin])
 }

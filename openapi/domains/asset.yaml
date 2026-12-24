@@ -499,9 +499,18 @@ components:
         is_admin:
           type: boolean
           description: >-
-            Present only when admin_known is true. true when the principal holds unrestricted
-            administrator authority: an Allow of every action on every resource that no permissions
-            boundary, SCP or explicit Deny narrows.
+            Present only when admin_known is true. true when the principal holds administrator
+            authority: an Allow of every action on every resource that no permissions boundary or
+            SCP narrows, and no Deny covers a privilege-relevant action (*, iam:*, iam:Create*,
+            iam:Put*Policy, iam:Attach*Policy, iam:PassRole, iam:UpdateAssumeRolePolicy,
+            sts:AssumeRole, organizations:*). A narrower Deny leaves it true and is named in
+            admin_denies.
+        admin_denies:
+          type: string
+          description: >-
+            Present only when is_admin is true and the principal holds narrow Denies beside its
+            grant (a region lock, a CloudTrail guardrail): the denied actions, comma-separated,
+            "(conditional)" marking a Condition-gated one.
     OwnerSource:
       type: string
       description: >-

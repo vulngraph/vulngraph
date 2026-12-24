@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `544ce4d141b31f40`.
+Schema fingerprint: `25479a44267f7170`.
 
 ## Query rules
 
@@ -103,7 +103,7 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable) | -2, -1, 0, 1, 2, 3 |
 | `trust_entry` | string | who can assume the role, from its trust policy: public = wildcard, mixed, federated = IdP or OIDC only (human SSO and machine OIDC alike), cross_account, same_account, service = AWS services only; empty when not collected. Not a compensating control | public, mixed, federated, cross_account, same_account, service |
-| `is_admin` | flag | AWS iam_role/iam_user: 1 = unrestricted admin (Allow * on * that no boundary, SCP or Deny narrows), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score |  |
+| `is_admin` | flag | AWS iam_role/iam_user: 1 = admin (Allow * on * no boundary or SCP narrows, no Deny on iam, sts:AssumeRole or organizations), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score |  |
 | `admin_known` | flag | 1 = is_admin was decided from fully read policies, boundary and SCPs; 0 = unknown (never not-admin) or not an AWS role/user |  |
 
 ### K8sWorkload
@@ -428,7 +428,7 @@ ORDER BY b.score DESC
 LIMIT 50
 ```
 
-**Roles that can escalate to admin** (`roles-escalating-to-admin`). Roles and users, not admin themselves, with a CIEM escalation or trust-policy step to an AWS principal known to hold unrestricted admin. A principal whose admin signal is unknown (admin_known = 0) is never a target, so the list is a lower bound while any remain
+**Roles that can escalate to admin** (`roles-escalating-to-admin`). Roles and users, not admin themselves, with a CIEM escalation or trust-policy step to an AWS principal known to be admin. A principal whose admin signal is unknown (admin_known = 0) is never a target, so the list is a lower bound while any remain
 
 ```cypher
 MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)

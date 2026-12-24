@@ -169,6 +169,22 @@ and IAM deny policies are not resolved by this service-account permission union.
 GCP candidates receive the `high` privilege tier rather than a claim of proven admin or
 escalation to admin; a legacy collector `admin` hint cannot override that distinction.
 
+Every AWS IAM role and user also carries an admin signal, `admin_known` and `is_admin`, on the
+asset (the API, MCP `get_asset_context` and the asset page) and on the graph's `IamRole` nodes.
+It is admin when an exact Allow of every action on every resource survives the permissions
+boundary and the SCPs, and no Deny (identity, boundary or SCP) covers a privilege-relevant
+action whole: `*`, `iam:*`, `iam:Create*`, `iam:Put*Policy`, `iam:Attach*Policy`,
+`iam:PassRole`, `iam:UpdateAssumeRolePolicy`, `sts:AssumeRole` or `organizations:*`. A narrower
+Deny (an SCP denying `organizations:LeaveOrganization` or CloudTrail deletion, a region lock that
+exempts IAM, STS and Organizations) leaves the principal admin, and the asset's `admin_denies`
+names it. The signal is unknown (`admin_known` false, never "not admin") when an identity policy
+was not read, when an Allow of `*` on `*` survives only as an approximation (a Condition, a
+NotAction, an unread boundary or unread SCPs), or when a privilege-relevant Deny is
+Condition-gated or limited to some resources. A principal whose grants hold no `*` on `*` at
+all is known not admin even when its boundary or SCPs were not read: those only ever narrow a
+grant. The CIEM `admin` privilege tier stays stricter (any explicit Deny keeps a principal out
+of it), so every admin-tier principal is `is_admin`, but not the reverse.
+
 For GCS, the bucket's `inherited` public-access prevention setting is not itself a verdict.
 The collector reads the nearest configured boolean policy in the project, folder and
 organization hierarchy. Unconditional enforcement overrides retained public IAM bindings;

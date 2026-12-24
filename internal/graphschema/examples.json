@@ -86,7 +86,7 @@
   {
     "id": "roles-escalating-to-admin",
     "title": "Roles that can escalate to admin",
-    "description": "Roles and users, not admin themselves, with a CIEM escalation or trust-policy step to an AWS principal known to hold unrestricted admin. A principal whose admin signal is unknown (admin_known = 0) is never a target, so the list is a lower bound while any remain",
+    "description": "Roles and users, not admin themselves, with a CIEM escalation or trust-policy step to an AWS principal known to be admin. A principal whose admin signal is unknown (admin_known = 0) is never a target, so the list is a lower bound while any remain",
     "category": "IAM / Privilege escalation",
     "cypher": "MATCH (a:IamRole)-[r:CanEscalateTo|CanAssume]->(t:IamRole)\nWHERE t.admin_known = 1 AND t.is_admin = 1\n  AND NOT (a.admin_known = 1 AND a.is_admin = 1)\nRETURN a, r, t\nORDER BY a.score DESC\nLIMIT 50"
   },

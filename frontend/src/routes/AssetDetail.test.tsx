@@ -460,6 +460,7 @@ test("the list row and the asset page name the same exposure the same way", asyn
 test("an AWS role states its admin signal, and unknown is never no", async () => {
   for (const [signal, want] of [
     [{ admin_known: true, is_admin: true }, "yes — unrestricted (every action, every resource)"],
+    [{ admin_known: true, is_admin: true, admin_denies: "organizations:LeaveOrganization" }, "yes — every action, every resource, except organizations:LeaveOrganization"],
     [{ admin_known: true, is_admin: false }, "no"],
     [{ admin_known: false }, "unknown — policies, boundary or SCPs not fully read"],
   ] as const) {

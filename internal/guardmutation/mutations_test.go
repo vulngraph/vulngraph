@@ -11878,7 +11878,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestEnrich_AwaitingSweepNamesOnlyAnOutage", Pkg: "./internal/app/enrich",
-		File: "internal/app/asset/domain.go",
+		File: "internal/app/asset/blast_stale.go",
 		Old:  "\treturn errors.As(err, &se) && se.Why != StaleNewAsset\n",
 		New:  "\treturn errors.As(err, &se)\n",
 		Why:  "a resource the next sweep will cover is backed off for hours as if correlation were down",

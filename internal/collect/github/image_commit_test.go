@@ -21,9 +21,18 @@ type searchItem struct {
 	date      time.Time
 }
 
-// commitSearchServer answers /search/commits from items keyed by tag; a tag in
-// fail gets that status instead.
-func commitSearchServer(t *testing.T, items map[string][]searchItem, fail map[string]int, calls *atomic.Int32) *httptest.Server {
+// searchReply is one tag's answer: its items, a total_count above them when
+// set, or a status in place of an answer.
+type searchReply struct {
+	items  []searchItem
+	total  int
+	status int
+	// limited marks the status as a rate limit.
+	limited bool
+}
+
+// commitSearchServer answers /search/commits from replies keyed by prefix.
+func commitSearchServer(t *testing.T, replies map[string]searchReply, calls *atomic.Int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/search/commits", r.URL.Path)
@@ -31,22 +40,26 @@ func commitSearchServer(t *testing.T, items map[string][]searchItem, fail map[st
 		q := r.URL.Query().Get("q")
 		fields := strings.Fields(q)
 		require.Len(t, fields, 2, q)
-		tag := strings.TrimPrefix(fields[0], "hash:")
+		prefix := strings.TrimPrefix(fields[0], "hash:")
 		require.Equal(t, "org:example-corp", fields[1])
-		if status := fail[tag]; status != 0 {
-			w.Header().Set("X-RateLimit-Remaining", "0")
-			w.WriteHeader(status)
+		reply := replies[prefix]
+		if reply.status != 0 {
+			if reply.limited {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+			}
+			w.WriteHeader(reply.status)
 			return
 		}
-		var out []map[string]any
-		for _, it := range items[tag] {
+		out := []map[string]any{}
+		for _, it := range reply.items {
 			out = append(out, map[string]any{
 				"sha":        it.sha,
 				"commit":     map[string]any{"committer": map[string]any{"date": it.date.Format(time.RFC3339)}},
 				"repository": map[string]any{"full_name": it.repo},
 			})
 		}
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"total_count": len(out), "items": out}))
+		total := max(reply.total, len(out))
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"total_count": total, "items": out}))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -59,7 +72,12 @@ func noSearchSpacing(t *testing.T) {
 }
 
 func commitCandidates(cands ...asset.ImageTagCandidate) imageTagCandidates {
-	return func(context.Context, int) ([]asset.ImageTagCandidate, error) { return cands, nil }
+	return func(_ context.Context, connector string, _ int) ([]asset.ImageTagCandidate, error) {
+		if connector != "conn-a" {
+			return nil, errors.New("candidates asked for the wrong connector")
+		}
+		return cands, nil
+	}
 }
 
 func installRepos(names ...string) []repo {
@@ -70,98 +88,151 @@ func installRepos(names ...string) []repo {
 	return out
 }
 
+func sha(prefix string) string { return prefix + strings.Repeat("0", 40-len(prefix)) }
+
 func TestCollectImageCommits_Verdicts(t *testing.T) {
 	noSearchSpacing(t)
-	pushed := time.Date(2026, 5, 20, 13, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	pushed := now.Add(-30 * 24 * time.Hour)
 	before, after := pushed.Add(-48*time.Hour), pushed.Add(48*time.Hour)
-	items := map[string][]searchItem{
-		"abc1234": {{"example-corp/infra-tools", "abc1234aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", before}},
-		"bbb2222": {{"example-corp/infra-tools", "bbb2222aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", before},
-			{"example-corp/other", "bbb2222ccccccccccccccccccccccccccccccccc", before}},
-		"ccc3333": {{"example-corp/infra-tools", "ccc3333aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", after}},
-		// A search hit in a repository the installation does not list is not
-		// a readable repository's commit.
-		"ddd4444": {{"elsewhere/repo", "ddd4444aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", before}},
-		// Two commits of one repository sharing the prefix still name one repository.
-		"eee5555": {{"example-corp/infra-tools", "eee5555aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", before},
-			{"example-corp/infra-tools", "eee5555bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", before}},
+	replies := map[string]searchReply{
+		"abc1234": {items: []searchItem{{"example-corp/infra-tools", sha("abc1234"), before}}},
+		// sha-<short> is searched by its hex.
+		"abc5678": {items: []searchItem{{"example-corp/infra-tools", sha("abc5678"), before}}},
+		"bbb2222": {items: []searchItem{{"example-corp/infra-tools", sha("bbb2222"), before},
+			{"example-corp/other", sha("bbb2222f"), before}}},
+		"ccc3333": {items: []searchItem{{"example-corp/infra-tools", sha("ccc3333"), after}}},
+		// The lone hit is in a repository the installation does not list.
+		"ddd4444": {items: []searchItem{{"example-corp/unlisted", sha("ddd4444"), before}}},
+		// Two commits of one repository share the prefix: it names neither.
+		"eee5555": {items: []searchItem{{"example-corp/infra-tools", sha("eee5555a"), before},
+			{"example-corp/infra-tools", sha("eee5555b"), before}}},
+		// More hits than the page returned.
+		"ac10aaa": {items: []searchItem{{"example-corp/infra-tools", sha("ac10aaa"), before}}, total: 11},
 	}
 	var calls atomic.Int32
-	srv := commitSearchServer(t, items, nil, &calls)
+	srv := commitSearchServer(t, replies, &calls)
 	c := newTestCollector(srv)
 	cand := func(tag string) asset.ImageTagCandidate {
 		return asset.ImageTagCandidate{ImageID: "image/sha256:" + tag, Path: "123456789012.dkr.ecr.us-east-1.amazonaws.com/team-app", Tag: tag, PushedAt: pushed}
 	}
-	c.SetImageTagCandidates(commitCandidates(cand("abc1234"), cand("bbb2222"), cand("ccc3333"), cand("ddd4444"),
-		cand("fff6666"), cand("eee5555"), cand("1234567")))
+	c.SetImageTagCandidates(commitCandidates(cand("abc1234"), cand("sha-abc5678"), cand("bbb2222"), cand("ccc3333"),
+		cand("ddd4444"), cand("fff6666"), cand("eee5555"), cand("ac10aaa"), cand("1234567")))
 
-	rows := c.collectImageCommits(context.Background(), srv.URL, "tok", installRepos("example-corp/infra-tools", "example-corp/other"), pushed)
+	rows := c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a",
+		installRepos("example-corp/infra-tools", "example-corp/other"), false, now)
 
 	verdicts := map[string]string{}
 	for _, r := range rows {
 		require.Equal(t, asset.TypeDeclaredImageCommit, r.Type)
-		require.Equal(t, asset.ImageCommitID(r.Metadata["target_id"]), r.ID)
+		require.Equal(t, asset.ImageCommitID("conn-a", r.Metadata["target_id"]), r.ID)
+		require.Equal(t, "conn-a", r.Metadata[asset.MetaImageCommitConnector])
 		require.Equal(t, "2", r.Metadata[asset.MetaImageCommitRepos])
 		verdicts[r.Metadata[asset.MetaImageCommitTag]] = r.Metadata[asset.MetaImageCommitVerdict]
 	}
 	require.Equal(t, map[string]string{
-		"abc1234": asset.ImageCommitMatch,
-		"bbb2222": asset.ImageCommitAmbiguous,
-		"ccc3333": asset.ImageCommitAfterPush,
-		"ddd4444": asset.ImageCommitNoMatch,
-		"fff6666": asset.ImageCommitNoMatch,
-		"eee5555": asset.ImageCommitMatch,
+		"abc1234":     asset.ImageCommitMatch,
+		"sha-abc5678": asset.ImageCommitMatch,
+		"bbb2222":     asset.ImageCommitAmbiguous,
+		"ccc3333":     asset.ImageCommitAfterPush,
+		"ddd4444":     asset.ImageCommitAmbiguous,
+		"fff6666":     asset.ImageCommitNoMatch,
+		"eee5555":     asset.ImageCommitAmbiguous,
+		"ac10aaa":     asset.ImageCommitAmbiguous,
 	}, verdicts, "an all-digit tag is never searched")
-	require.EqualValues(t, 6, calls.Load())
+	require.EqualValues(t, 8, calls.Load())
 
 	match := rows[0]
 	require.Equal(t, "example-corp/infra-tools", match.Metadata["repo"])
 	require.Equal(t, "example-corp/infra-tools", match.Region)
-	require.Equal(t, "abc1234aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", match.Metadata[asset.MetaImageCommitSHA])
+	require.Equal(t, sha("abc1234"), match.Metadata[asset.MetaImageCommitSHA])
 	require.Equal(t, before.Format(time.RFC3339), match.Metadata[asset.MetaImageCommitDate])
-	require.Empty(t, rows[1].Metadata["repo"], "an ambiguous tag names no repository")
+	for _, r := range rows {
+		if r.Metadata[asset.MetaImageCommitVerdict] == asset.ImageCommitAmbiguous {
+			require.Empty(t, r.Metadata["repo"], "an ambiguous tag names no repository")
+		}
+	}
 }
 
-// A failed or rate-limited search stops the checks: the images not yet
-// searched get no row, so they are not recorded as "no match".
-func TestCollectImageCommits_FailedSearchLeavesTheRestUnchecked(t *testing.T) {
+// A rate limit stops the checks: the images not yet searched get no row, so
+// they are not recorded as "no match". A tag GitHub refuses (a 422) skips that
+// one tag only.
+func TestCollectImageCommits_FailedSearches(t *testing.T) {
 	noSearchSpacing(t)
 	var calls atomic.Int32
-	srv := commitSearchServer(t, map[string][]searchItem{
-		"abc1234": {{"example-corp/infra-tools", "abc1234aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", time.Time{}}},
-	}, map[string]int{"bbb2222": http.StatusForbidden}, &calls)
+	srv := commitSearchServer(t, map[string]searchReply{
+		"abc1234": {items: []searchItem{{"example-corp/infra-tools", sha("abc1234"), time.Time{}}}},
+		"bad1234": {status: http.StatusUnprocessableEntity},
+		"bbb2222": {status: http.StatusForbidden, limited: true},
+	}, &calls)
 	c := newTestCollector(srv)
-	c.SetImageTagCandidates(commitCandidates(
-		asset.ImageTagCandidate{ImageID: "image/sha256:a", Path: "ghcr.io/example-corp/app", Tag: "abc1234"},
-		asset.ImageTagCandidate{ImageID: "image/sha256:b", Path: "ghcr.io/example-corp/app", Tag: "bbb2222"},
-		asset.ImageTagCandidate{ImageID: "image/sha256:c", Path: "ghcr.io/example-corp/app", Tag: "ccc3333"},
-	))
-	rows := c.collectImageCommits(context.Background(), srv.URL, "tok", installRepos("example-corp/infra-tools"), time.Now())
+	img := func(tag string) asset.ImageTagCandidate {
+		return asset.ImageTagCandidate{ImageID: "image/sha256:" + tag, Path: "ghcr.io/example-corp/app", Tag: tag}
+	}
+	c.SetImageTagCandidates(commitCandidates(img("bad1234"), img("abc1234"), img("bbb2222"), img("ccc3333")))
+	rows := c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", installRepos("example-corp/infra-tools"), false, time.Now())
 	require.Len(t, rows, 1)
+	require.Equal(t, "image/sha256:abc1234", rows[0].Metadata["target_id"])
 	require.Equal(t, asset.ImageCommitMatch, rows[0].Metadata[asset.MetaImageCommitVerdict],
 		"an unknown push time cannot refute the commit")
-	require.EqualValues(t, 2, calls.Load(), "nothing is searched after the failure")
+	require.EqualValues(t, 3, calls.Load(), "nothing is searched after the rate limit")
 }
 
-func TestCollectImageCommits_NoCandidatesNoSearch(t *testing.T) {
+// A miss on an image pushed in the last six hours is not recorded: commit
+// search may not have indexed its commit yet. A match is.
+func TestCollectImageCommits_RecentPushMissIsNotRecorded(t *testing.T) {
+	noSearchSpacing(t)
+	now := time.Now()
 	var calls atomic.Int32
-	srv := commitSearchServer(t, nil, nil, &calls)
+	srv := commitSearchServer(t, map[string]searchReply{
+		"abc1234": {items: []searchItem{{"example-corp/app", sha("abc1234"), now.Add(-2 * time.Hour)}}},
+	}, &calls)
 	c := newTestCollector(srv)
-	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", installRepos("example-corp/a"), time.Now()),
-		"unwired: nothing is checked")
-	c.SetImageTagCandidates(func(context.Context, int) ([]asset.ImageTagCandidate, error) {
+	c.SetImageTagCandidates(commitCandidates(
+		asset.ImageTagCandidate{ImageID: "image/a", Path: "ghcr.io/example-corp/app", Tag: "abc1234", PushedAt: now.Add(-time.Hour)},
+		asset.ImageTagCandidate{ImageID: "image/b", Path: "ghcr.io/example-corp/app", Tag: "fff1234", PushedAt: now.Add(-time.Hour)},
+		asset.ImageTagCandidate{ImageID: "image/c", Path: "ghcr.io/example-corp/app", Tag: "eee1234", PushedAt: now.Add(-7 * time.Hour)},
+	))
+	rows := c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", installRepos("example-corp/app"), false, now)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.Metadata["target_id"]] = r.Metadata[asset.MetaImageCommitVerdict]
+	}
+	require.Equal(t, map[string]string{"image/a": asset.ImageCommitMatch, "image/c": asset.ImageCommitNoMatch}, got)
+}
+
+// Nothing is checked when the repository listing is partial (a repository
+// missing from it would make an ambiguous prefix look unique), when the
+// connector has no id to key its checks by, when unwired, or when the
+// candidates cannot be read.
+func TestCollectImageCommits_NothingChecked(t *testing.T) {
+	var calls atomic.Int32
+	srv := commitSearchServer(t, map[string]searchReply{
+		"abc1234": {items: []searchItem{{"example-corp/a", sha("abc1234"), time.Time{}}}},
+	}, &calls)
+	c := newTestCollector(srv)
+	repos := installRepos("example-corp/a")
+	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", repos, false, time.Now()), "unwired")
+	c.SetImageTagCandidates(commitCandidates(asset.ImageTagCandidate{ImageID: "image/a", Path: "ghcr.io/example-corp/a", Tag: "abc1234"}))
+	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", repos, true, time.Now()), "partial listing")
+	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", "", repos, false, time.Now()), "no connector id")
+	c.SetImageTagCandidates(func(context.Context, string, int) ([]asset.ImageTagCandidate, error) {
 		return nil, errors.New("clickhouse down")
 	})
-	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", installRepos("example-corp/a"), time.Now()))
+	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", repos, false, time.Now()))
 	require.Zero(t, calls.Load())
 }
 
-func TestCommitShapedTag(t *testing.T) {
-	for tag, want := range map[string]bool{
-		"c0ffee1": true, "0123abc": true, strings.Repeat("a1", 20): true,
-		"abc123": false, "1234567": false, "20240611": false, strings.Repeat("a", 41): false,
-		"ABC1234": false, "v1.2.3": false, "latest": false, "": false, "abc1234-dirty": false,
+func TestCommitPrefix(t *testing.T) {
+	for tag, want := range map[string]string{
+		"c0ffee1": "c0ffee1", "0123abc": "0123abc", strings.Repeat("a1", 20): strings.Repeat("a1", 20),
+		"sha-c0ffee1": "c0ffee1", "sha-0123abcdef": "0123abcdef",
+		"abc123": "", "1234567": "", "sha-1234567": "", "20240611": "", strings.Repeat("a", 41): "",
+		"ABC1234": "", "v1.2.3": "", "latest": "", "": "", "abc1234-dirty": "", "sha-": "", "sha256-abc1234": "",
 	} {
-		require.Equal(t, want, asset.CommitShapedTag(tag), tag)
+		got, ok := asset.CommitPrefix(tag)
+		require.Equal(t, want, got, tag)
+		require.Equal(t, want != "", ok, tag)
+		require.Equal(t, want != "", asset.CommitShapedTag(tag), tag)
 	}
 }

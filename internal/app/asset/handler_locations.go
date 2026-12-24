@@ -71,10 +71,12 @@ type runningWorkloadResp struct {
 }
 
 type imageOwnerResponse struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Provenance string `json:"provenance"`
-	Confidence string `json:"confidence,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Provenance    string `json:"provenance"`
+	Confidence    string `json:"confidence,omitempty"`
+	Tag           string `json:"tag,omitempty"`
+	SearchedRepos string `json:"searched_repos,omitempty"`
 }
 
 // ToLocationsResponse shapes Locations for the wire.

@@ -138,12 +138,16 @@ type RunningWorkload struct {
 }
 
 // ImageOwner is a repository linked to an image. Provenance is the edge's own
-// account of how it was derived; Confidence is its grade.
+// account of how it was derived; Confidence is its grade. Tag and
+// SearchedRepos are set for a tag_commit link: the tag that is the commit,
+// and how many repositories the search covered.
 type ImageOwner struct {
-	ID         string
-	Name       string
-	Provenance string
-	Confidence string
+	ID            string
+	Name          string
+	Provenance    string
+	Confidence    string
+	Tag           string
+	SearchedRepos string
 }
 
 // splitImageName splits a container_image asset name ("registry/repo[:tag]")

@@ -250,7 +250,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	// Image tags that are commits: checked before the source scan, which is
 	// what runs out of time, and independent of it — commit search reaches
 	// every repository the installation can see, read or not.
-	imageCommits := c.collectImageCommits(ctx, baseURL, instToken, repos, time.Now())
+	imageCommits := c.collectImageCommits(ctx, baseURL, instToken, cfg[collect.ConnectorIDConfigKey], repos, reposPartial, time.Now())
 
 	// CI workflow IaC: parse every non-archived repo's .github/workflows/ for
 	// declared cloud-identity intents (role-to-assume / service_account) into

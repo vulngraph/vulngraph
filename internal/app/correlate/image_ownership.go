@@ -41,8 +41,9 @@ import (
 // The second join is by commit: a declared_image_commit row whose verdict is a
 // match says the image's tag is a commit of exactly one repository the GitHub
 // App can read, committed before the image was pushed. That links the one
-// image the row names (provenance "tag_commit", confidence "medium": a tag is
-// set by whoever pushed, so the commit proves the source, not the builder).
+// image the row names (provenance "tag_commit"; confidence "medium" from a
+// 10-character prefix, "low" below: a tag is set by whoever pushed, so the
+// commit proves the source, not the builder).
 // A tag that merely looks like a SHA links nothing.
 type ImageOwnership struct{}
 
@@ -122,43 +123,70 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				}
 			}
 		}
-		for _, e := range imageCommitEdges(g) {
-			if !yield(e) {
-				return
-			}
-		}
+		imageCommitEdges(g, yield)
 	}
 }
 
-// imageCommitEdges links each image whose tag check matched a commit to that
-// commit's repository.
-func imageCommitEdges(g Graph) []asset.Edge {
-	var out []asset.Edge
+// imageCommitEdges links each image whose tag was found to be a commit to that
+// commit's repository, when exactly one GitHub connector matched it and no
+// connector found the tag ambiguous: two installations disagreeing, or one
+// seeing a second commit, means the tag names no single repository. The grade
+// follows the prefix length (asset.StrongCommitPrefix).
+func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
+	byImage := map[string][]asset.Asset{}
+	var images []string
 	for _, d := range g.DeclaredImageCommits() {
-		sha := d.Metadata["commit"]
-		if d.Metadata["verdict"] != asset.ImageCommitMatch || sha == "" {
+		id := d.Metadata["target_id"]
+		if byImage[id] == nil {
+			images = append(images, id)
+		}
+		byImage[id] = append(byImage[id], d)
+	}
+	sort.Strings(images)
+	for _, id := range images {
+		var match asset.Asset
+		matches, ambiguous := 0, false
+		for _, d := range byImage[id] {
+			switch d.Metadata["verdict"] {
+			case asset.ImageCommitMatch:
+				matches++
+				match = d
+			case asset.ImageCommitAmbiguous:
+				ambiguous = true
+			}
+		}
+		sha := match.Metadata["commit"]
+		if matches != 1 || ambiguous || sha == "" {
 			continue
 		}
-		img, ok := g.AssetByID(d.Metadata["target_id"])
+		img, ok := g.AssetByID(id)
 		if !ok || img.Type != "container_image" {
 			continue
 		}
-		repo, ok := g.RepoByFullName(d.Metadata["repo"])
+		repo, ok := g.RepoByFullName(match.Metadata["repo"])
 		if !ok {
 			continue
 		}
-		out = append(out, asset.Edge{
+		tag := match.Metadata["tag"]
+		confidence := confidenceLow
+		if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
+			confidence = confidenceMedium
+		}
+		if !yield(asset.Edge{
 			SrcID: img.ID, SrcType: "container_image",
 			DstID: repo.ID, DstType: "github_repo",
 			EdgeType: EdgeDefinedIn,
 			Properties: map[string]string{
-				"origin":     edgeOrigin,
-				"rule":       "image_ownership",
-				"confidence": confidenceMedium,
-				"provenance": "tag_commit",
-				"commit":     sha,
+				"origin":         edgeOrigin,
+				"rule":           "image_ownership",
+				"confidence":     confidence,
+				"provenance":     "tag_commit",
+				"commit":         sha,
+				"tag":            tag,
+				"searched_repos": match.Metadata["searched_repos"],
 			},
-		})
+		}) {
+			return
+		}
 	}
-	return out
 }

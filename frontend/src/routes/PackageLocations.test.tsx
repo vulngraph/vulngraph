@@ -5,6 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { blastHeading, emptyBlastNotice, imageLabel, installProbe, installedSummary, runningLabel } from "../lib/locations";
+import { provenanceLabel } from "../components/InstalledIn";
 
 const PKG = "pkg:pypi/example-lib@1.2.0";
 const pkgPath = `/api/assets/${encodeURIComponent(PKG)}`;
@@ -55,7 +56,7 @@ const registryImage = {
   running: [],
   owner_known: false,
   owners: [],
-  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories read (9 not read); the image has no tag to match to a commit; OCI source labels are not collected",
+  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories it read (9 not read); the image has no tag to match to a commit; OCI source labels are not collected",
 };
 
 const locations = {
@@ -124,7 +125,7 @@ test("the Installed in table lists each image with its digest, account, running 
   const registry = within(rows[2]);
   expect(registry.getByText("registry only")).toBeInTheDocument();
   expect(registry.getByText("unknown")).toBeInTheDocument();
-  expect(registry.getByText(/found in the 40 repositories read \(9 not read\)/)).toBeInTheDocument();
+  expect(registry.getByText(/found in the 40 repositories it read \(9 not read\)/)).toBeInTheDocument();
   expect(running.getByRole("link", { name: "example/app" })).toHaveAttribute("title", "a file in the repository names this image, medium confidence");
 });
 
@@ -363,4 +364,10 @@ test("an asset page's walk is named for what it counts, never a package's blast 
   expect(blastHeading("out", true, 0)).toEqual({ title: "Blast radius", count: "0 reachable" });
   expect(blastHeading("out", false, 3)).toEqual({ title: "Blast radius", count: "3 reachable" });
   expect(blastHeading("both", false, 2)).toEqual({ title: "Connections", count: "2 connected" });
+});
+
+test("a tag_commit link names the tag and how many repositories the search covered", () => {
+  expect(provenanceLabel({ id: "r", name: "example/app", provenance: "tag_commit", confidence: "low", tag: "abc1234", searched_repos: "51" }))
+    .toBe("the image tag abc1234 is a commit of the repository, the only commit it names among the 51 repositories searched");
+  expect(provenanceLabel({ id: "r", name: "example/app", provenance: "image_ref" })).toBe("a file in the repository names this image");
 });

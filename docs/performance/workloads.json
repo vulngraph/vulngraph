@@ -6181,6 +6181,7 @@
         "module:internal/app/asset/service_derivations.go",
         "module:internal/app/asset/service_edge_liveness.go",
         "module:internal/app/asset/service_exposure.go",
+        "module:internal/app/asset/service_image_base.go",
         "module:internal/app/asset/service_lineage.go",
         "module:internal/app/asset/service_loadset.go",
         "module:internal/app/asset/service_locations.go",

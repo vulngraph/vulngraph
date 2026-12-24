@@ -37,7 +37,7 @@ type fakeRepo struct {
 	// imageBases backs UpsertImageBases/ImageBases.
 	imageBases []ImageBase
 	// imageCoverage and imageCoverageErr back RepoImageCoverage.
-	imageCoverage    RepoImageCoverage
+	imageCoverage    map[string]RepoImageCoverage
 	imageCoverageErr error
 	// searchCalls counts List calls carrying a free-text Search filter — the
 	// six-column ILIKE scan. See TestResolveID_UsesEqualityLookupNotSubstringScan:
@@ -533,12 +533,22 @@ func (f *fakeRepo) RepoSBOMCoverage(context.Context) (RepoSBOMCoverage, error) {
 	return RepoSBOMCoverage{}, nil
 }
 
-func (f *fakeRepo) RepoImageCoverage(context.Context) (RepoImageCoverage, error) {
+func (f *fakeRepo) RepoImageCoverage(context.Context) (map[string]RepoImageCoverage, error) {
 	return f.imageCoverage, f.imageCoverageErr
 }
 
-func (f *fakeRepo) ImageTagCandidates(context.Context, int) ([]ImageTagCandidate, error) {
+func (f *fakeRepo) ImageTagCandidates(context.Context, string, int) ([]ImageTagCandidate, error) {
 	return nil, nil
+}
+
+func (f *fakeRepo) ImageCommitChecks(_ context.Context, imageIDs []string) ([]Asset, error) {
+	var out []Asset
+	for _, a := range f.assets {
+		if a.Type == TypeDeclaredImageCommit && slices.Contains(imageIDs, a.Metadata["target_id"]) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeRepo) LineageSources(ctx context.Context, ids []string, typ string, limit int) ([]Edge, bool, error) {

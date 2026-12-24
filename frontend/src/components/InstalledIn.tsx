@@ -4,12 +4,17 @@ import type { InstalledImage } from "../lib/api";
 import { digest12, imageLabel, installedSummary, runningLabel } from "../lib/locations";
 import { ErrorNote, Loading } from "./ui";
 
+type ImageOwner = InstalledImage["owners"][number];
+
 // provenanceLabel says in words how a repository was linked to an image.
-function provenanceLabel(provenance: string): string {
-  switch (provenance) {
+export function provenanceLabel(o: ImageOwner): string {
+  switch (o.provenance) {
     case "image_ref": return "a file in the repository names this image";
-    case "tag_commit": return "the image tag is a commit of the repository";
-    default: return provenance;
+    case "tag_commit": {
+      const among = o.searched_repos ? `, the only commit it names among the ${o.searched_repos} repositories searched` : "";
+      return `the image tag ${o.tag ?? ""} is a commit of the repository${among}`;
+    }
+    default: return o.provenance;
   }
 }
 
@@ -29,7 +34,7 @@ function OwnerCell({ image }: { image: InstalledImage }) {
     <span className="flex flex-col gap-0.5">
       {image.owners.map((o) => (
         <Link key={o.id} to="/investigate/assets/$id" params={{ id: o.id }}
-          title={`${provenanceLabel(o.provenance)}${o.confidence ? `, ${o.confidence} confidence` : ""}`}
+          title={`${provenanceLabel(o)}${o.confidence ? `, ${o.confidence} confidence` : ""}`}
           className="truncate text-teal hover:underline">
           {o.name}
         </Link>

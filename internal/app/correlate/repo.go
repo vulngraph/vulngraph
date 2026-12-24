@@ -160,7 +160,7 @@ const loadViewTimeout = 5 * time.Minute
 // server-side-projected away) impossible to ship unnoticed. Add the key here
 // FIRST, in the same commit as the rule change that starts reading it.
 var metadataProjectedKeys = []string{
-	"access_key_ids", "commit", "verdict",
+	"access_key_ids", "commit", "verdict", "tag", "searched_repos",
 	"workflow_id", "coverage", "condition",
 	"account_id", "address", "allowed", "custom_name", "denied", "deny_world", "direction",
 	"destination_ranges", "firewall_rules_complete", "network_interfaces", "nsg_rules_complete", "network_interfaces_complete", "direct_public_ip",

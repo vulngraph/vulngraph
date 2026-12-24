@@ -244,6 +244,37 @@ var (
 	ErrQueryResourceLimit = errors.New("explore: graph query exceeded a resource limit")
 )
 
+var (
+	// ErrTranslateFailed is an NL question the configured LLM provider could
+	// not turn into Cypher: the provider refused, errored or timed out.
+	ErrTranslateFailed = errors.New("explore: the LLM provider could not translate the question")
+	// ErrGeneratedNotReadOnly is LLM output the read-only guard refused. It
+	// never reached the engine.
+	ErrGeneratedNotReadOnly = errors.New("explore: generated query is not a permitted read-only query")
+)
+
+// CypherTranslation is what NL→Cypher translation produced. Interpretation
+// and NotApplied are the model's own account of the query, shown beside it so
+// a person can see what was asked for and what the graph could not express;
+// they are never evidence about the result. Interpretation is empty when the
+// model did not give one.
+type CypherTranslation struct {
+	Cypher         string
+	Interpretation string
+	NotApplied     []UnappliedTerm
+	// UnappliedFilters is the service's own check, not the model's: each
+	// filter the question states that the query's MATCH/WHERE does not apply
+	// (UnappliedFilters).
+	UnappliedFilters []string
+}
+
+// UnappliedTerm is a part of the question the generated query does not apply,
+// with the reason the graph cannot express it.
+type UnappliedTerm struct {
+	Term   string
+	Reason string
+}
+
 // CypherQueryTimeout is the engine's time limit for one caller Cypher query.
 // Declared here so the transports can name it in a timeout message.
 const CypherQueryTimeout = 10 * time.Second

@@ -105,7 +105,7 @@ type (
 		// fails (e.g. ErrNoSeed when the graph engine has no matching seed node).
 		// explore.CypherRunner and mcp.GraphCypher are structurally identical;
 		// any value satisfying GraphCypher also satisfies explore.CypherRunner.
-		TranslateAndRunCypher(ctx context.Context, runner explore.CypherRunner, nl string, maxNodes, maxEdges int) (explore.Result, string, error)
+		TranslateAndRunCypher(ctx context.Context, runner explore.CypherRunner, nl string, maxNodes, maxEdges int) (explore.Result, explore.CypherTranslation, error)
 	}
 	// GraphCypher executes raw read-only Cypher against the in-memory graph.
 	// explore.CypherRunner (and explore.EngineRPCRepo) implement this.

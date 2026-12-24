@@ -176,6 +176,7 @@ var ungatedWriteRoutes = map[string]string{
 	"POST /api/graph/query":           "read-only named query by id",
 	"POST /api/graph/translate":       "read-only — translates a question to Cypher without running it",
 	"POST /api/context/alert":         "read-only alert-context lookup; POST only because the identifier list travels in the body",
+	"POST /api/assets/finding-counts": "read-only finding rollup for a set of asset ids; POST only because the id list travels in the body",
 
 	// Credentials that are not a session, each carrying its own gate.
 	"POST /api/mcp":   "JSON-RPC seam behind RequireAuth; its admin-gated tools self-check the session role",

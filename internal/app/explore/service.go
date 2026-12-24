@@ -47,7 +47,7 @@ type Translator interface {
 // CypherTranslator converts natural language to a raw Cypher query.
 // reason.CypherTranslator implements this; nil disables the NL Cypher endpoint.
 type CypherTranslator interface {
-	TranslateToCypher(ctx context.Context, nl string) (string, error)
+	TranslateToCypher(ctx context.Context, nl string) (CypherTranslation, error)
 }
 
 // ErrTranslateUnavailable is returned by Translate when no translator is wired
@@ -87,24 +87,32 @@ func WithCypherTranslator(t CypherTranslator) Option {
 // via the configured LLM provider, validates it is read-only, then executes it
 // against the graph. maxNodes/maxEdges are the caller's caps: <=0 uses the
 // defaults (500/2000), anything above the hard caps (2000/5000) is clamped.
-func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner, nl string, maxNodes, maxEdges int) (Result, string, error) {
+//
+// A translation failure wraps ErrTranslateFailed (and the provider's own
+// error, so a budget refusal stays recognisable); a generated query the guard
+// refuses is ErrGeneratedNotReadOnly. Both return the translation so far, so
+// the caller can show the query that was refused.
+func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner, nl string, maxNodes, maxEdges int) (Result, CypherTranslation, error) {
 	if s.cypherTranslator == nil || runner == nil {
-		return Result{}, "", ErrTranslateUnavailable
+		return Result{}, CypherTranslation{}, ErrTranslateUnavailable
 	}
-	cypher, err := s.cypherTranslator.TranslateToCypher(ctx, nl)
+	tr, err := s.cypherTranslator.TranslateToCypher(ctx, nl)
 	if err != nil {
-		return Result{}, "", fmt.Errorf("TranslateAndRunCypher: translate: %w", err)
+		return Result{}, CypherTranslation{}, fmt.Errorf("TranslateAndRunCypher: %w: %w", ErrTranslateFailed, err)
 	}
 	// Validate before any execution — LLM output never reaches the graph engine unvalidated.
-	if !graphquery.IsReadOnly(cypher) {
-		return Result{}, cypher, fmt.Errorf("TranslateAndRunCypher: generated query is not a permitted read-only query")
+	if !graphquery.IsReadOnly(tr.Cypher) {
+		return Result{}, tr, fmt.Errorf("TranslateAndRunCypher: %w", ErrGeneratedNotReadOnly)
+	}
+	for _, f := range UnappliedFilters(nl, CypherFilterText(tr.Cypher)) {
+		tr.UnappliedFilters = append(tr.UnappliedFilters, f.Name)
 	}
 	maxNodes, maxEdges = CypherCaps(maxNodes, maxEdges)
-	res, err := runner.RunCypher(ctx, cypher, maxNodes, maxEdges)
+	res, err := runner.RunCypher(ctx, tr.Cypher, maxNodes, maxEdges)
 	if err != nil {
-		return Result{}, cypher, fmt.Errorf("TranslateAndRunCypher: execute: %w", err)
+		return Result{}, tr, fmt.Errorf("TranslateAndRunCypher: execute: %w", err)
 	}
-	return res, cypher, nil
+	return res, tr, nil
 }
 
 // Translate turns a natural-language question into a query spec WITHOUT running

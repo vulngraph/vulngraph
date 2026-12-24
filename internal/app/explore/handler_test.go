@@ -145,8 +145,8 @@ func (c *capturingCypher) RunCypher(_ context.Context, _ string, maxNodes, maxEd
 
 type constCypherTranslator struct{}
 
-func (constCypherTranslator) TranslateToCypher(context.Context, string) (string, error) {
-	return "MATCH (n) RETURN n", nil
+func (constCypherTranslator) TranslateToCypher(context.Context, string) (CypherTranslation, error) {
+	return CypherTranslation{Cypher: "MATCH (n) RETURN n"}, nil
 }
 
 // Both Cypher endpoints apply the documented caps: omitted → 500/2000, larger

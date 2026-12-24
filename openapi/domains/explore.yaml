@@ -145,8 +145,12 @@ components:
           Translates a natural-language question into a read-only Cypher
           query via the configured LLM, runs it against the graph, and returns both the
           results and the generated Cypher so the analyst can see, copy, and
-          refine exactly what ran. Returns 400 when translation is unavailable
-          (no LLM provider configured) or 503 when the graph engine is unavailable.
+          refine exactly what ran. Every failure names its reason in the problem
+          detail: 400 when translation is unavailable (no LLM provider
+          configured); 422 when the generated query is not read-only, the engine
+          rejects it, or it exceeds a resource limit; 503 when the AI budget is
+          spent or unreadable, the AI provider errors, or the graph engine is
+          unavailable; 504 when the provider or the engine times out.
         requestBody:
           required: true
           content:
@@ -169,8 +173,10 @@ components:
                 schema: { $ref: '#/components/schemas/NLResult' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '422': { $ref: '../openapi.yaml#/components/responses/UnprocessableEntity' }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+          '504': { $ref: '../openapi.yaml#/components/responses/GatewayTimeout' }
 
     expandNode:
       get:
@@ -654,7 +660,7 @@ components:
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.
-      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher]
+      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher, interpretation, not_applied, unapplied_filters]
       properties:
         nodes:
           type: array
@@ -675,6 +681,20 @@ components:
             type: object
             additionalProperties: true
         generated_cypher: { type: string, description: "The Cypher query Claude generated and executed." }
+        interpretation: { type: string, description: "The model's one-sentence reading of the question in the schema's terms. Empty when the model gave none: unknown, not a claim. Never evidence about the result." }
+        not_applied:
+          type: array
+          description: "Parts of the question the model says the query does not apply, with why the graph cannot express them. The model's own account."
+          items:
+            type: object
+            required: [term, reason]
+            properties:
+              term: { type: string }
+              reason: { type: string, description: "May be empty." }
+        unapplied_filters:
+          type: array
+          description: "The server's own deterministic check, independent of the model: each filter the question states (internet exposure, known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question."
+          items: { type: string }
     TranslateRequest:
       type: object
       required: [natural_language]

@@ -77,6 +77,8 @@ paths:
     $ref: './domains/asset.yaml#/components/pathItems/listAssets'
   /api/assets/summary:
     $ref: './domains/asset.yaml#/components/pathItems/getAssetsSummary'
+  /api/assets/finding-counts:
+    $ref: './domains/asset.yaml#/components/pathItems/getAssetFindingCounts'
   /api/assets/{id}:
     $ref: './domains/asset.yaml#/components/pathItems/getAsset'
   /api/assets/{id}/blast-radius:

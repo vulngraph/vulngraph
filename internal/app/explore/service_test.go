@@ -222,8 +222,8 @@ func TestClamp(t *testing.T) {
 
 type fixedCypherTranslator struct{ q string }
 
-func (f fixedCypherTranslator) TranslateToCypher(context.Context, string) (string, error) {
-	return f.q, nil
+func (f fixedCypherTranslator) TranslateToCypher(context.Context, string) (CypherTranslation, error) {
+	return CypherTranslation{Cypher: f.q}, nil
 }
 
 type capRecordingCypher struct{ nodes, edges int }

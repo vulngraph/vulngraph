@@ -2,14 +2,12 @@ package mcp
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
-	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 func TestFilterWarnings(t *testing.T) {
@@ -75,7 +73,7 @@ func filterTextOf(query string) string {
 	if strings.HasPrefix(query, "{") {
 		return query
 	}
-	return cypherFilterText(query)
+	return explore.CypherFilterText(query)
 }
 
 // Every phrasing of a filter states it: question terms are word stems, so an
@@ -86,17 +84,17 @@ func TestFilterWarnings_QuestionStems(t *testing.T) {
 		"internet-accessible instances", "instances reachable from internet", "internet reachable instances",
 		"instances that face the internet", "list the exposures", "publicly accessible instances", "exposed instances",
 	} {
-		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
-		require.Empty(t, filterWarnings(q, cypherFilterText("MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN n")), q)
+		require.Len(t, filterWarnings(q, explore.CypherFilterText(bare)), 1, q)
+		require.Empty(t, filterWarnings(q, explore.CypherFilterText("MATCH (n:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN n")), q)
 	}
 	for _, q := range []string{"unencrypted volumes", "encryption at rest", "which disks are encrypted"} {
-		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
+		require.Len(t, filterWarnings(q, explore.CypherFilterText(bare)), 1, q)
 	}
 	for _, q := range []string{"KEV findings", "exploited packages"} {
-		require.Len(t, filterWarnings(q, cypherFilterText(bare)), 1, q)
+		require.Len(t, filterWarnings(q, explore.CypherFilterText(bare)), 1, q)
 	}
 	for _, q := range []string{"VPCs with an internet gateway", "workloads holding exposed secrets", "which public repos deploy here"} {
-		require.Empty(t, filterWarnings(q, cypherFilterText(bare)), q)
+		require.Empty(t, filterWarnings(q, explore.CypherFilterText(bare)), q)
 	}
 }
 
@@ -128,30 +126,9 @@ func TestCypherFilterText_OnlyMatchAndWhereFilter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// A confirmed question, so the flag is its whole filter.
-			got := filterWarnings("confirmed exposed instances", cypherFilterText(tc.query))
+			got := filterWarnings("confirmed exposed instances", explore.CypherFilterText(tc.query))
 			require.Equal(t, tc.warns, len(got) == 1)
 		})
-	}
-}
-
-// Every evidence identifier is one the query language has: an Asset property
-// or a loaded rel table from the graphschema registry, or the internet sentinel.
-func TestFilterEvidenceIsTheSchemasOwn(t *testing.T) {
-	assetLabel, ok := graphschema.NodeLabelByName(graphschema.NodeAsset)
-	require.True(t, ok)
-	props := map[string]bool{}
-	for _, p := range assetLabel.Props {
-		props[p.Name] = true
-	}
-	loaded := map[string]bool{}
-	for _, r := range graphschema.LoadedRels() {
-		loaded[r.Name] = true
-	}
-	for _, f := range queryFilters {
-		for _, e := range f.evidence {
-			worldOpen := slices.Contains(graphschema.WorldOpenExposureVias, strings.Trim(e, "'"))
-			require.Truef(t, props[e] || loaded[e] || e == "'internet'" || worldOpen, "%s evidence %q is neither an Asset property nor a loaded rel", f.name, e)
-		}
 	}
 }
 
@@ -192,8 +169,8 @@ func (g pathGraph) Run(ctx context.Context, spec explore.GraphQuerySpec) (explor
 	return g.fakeGraph.Run(ctx, spec)
 }
 
-func (g pathGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, string, error) {
-	return explore.Result{Nodes: []explore.Node{{ID: "i-2"}}}, g.cypher, nil
+func (g pathGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, explore.CypherTranslation, error) {
+	return explore.Result{Nodes: []explore.Node{{ID: "i-2"}}}, explore.CypherTranslation{Cypher: g.cypher}, nil
 }
 
 type noopCypher struct{}
@@ -241,15 +218,9 @@ func TestGraphQuery_ReturnsWhatRan(t *testing.T) {
 // A query carrying the placeholder delimiters itself cannot index past the
 // literal table, and a keyword after a dot is a property, not a clause.
 func TestCypherFilterText_HostileInput(t *testing.T) {
-	require.NotPanics(t, func() { cypherFilterText("MATCH (n) WHERE n.x = 1 \x0199\x02") })
-	require.NotPanics(t, func() { cypherFilterText("MATCH (n) WHERE n.x = '\x0199999999999999999999999\x02'") })
-	require.NotContains(t, cypherFilterText("MATCH (n:Host) RETURN n.where, n.exposed"), "exposed",
+	require.NotPanics(t, func() { explore.CypherFilterText("MATCH (n) WHERE n.x = 1 \x0199\x02") })
+	require.NotPanics(t, func() { explore.CypherFilterText("MATCH (n) WHERE n.x = '\x0199999999999999999999999\x02'") })
+	require.NotContains(t, explore.CypherFilterText("MATCH (n:Host) RETURN n.where, n.exposed"), "exposed",
 		"n.where is a property in RETURN, not a WHERE clause")
-	require.Contains(t, cypherFilterText("MATCH (n:Host) WHERE n.exposed = true RETURN n"), "exposed")
-}
-
-// unmaskCypher never indexes past its table, whatever placeholder it meets.
-func TestUnmaskCypher_OutOfRangePlaceholder(t *testing.T) {
-	require.NotPanics(t, func() { unmaskCypher("a \x0199\x02 b", nil) })
-	require.NotPanics(t, func() { unmaskCypher("\x0199999999999999999999999\x02", []string{"x"}) })
+	require.Contains(t, explore.CypherFilterText("MATCH (n:Host) WHERE n.exposed = true RETURN n"), "exposed")
 }

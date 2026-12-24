@@ -31,6 +31,30 @@ export const FORBIDDEN_MESSAGE =
 // RATE_LIMITED_MESSAGE is the UI copy for a 429 whose body carries no detail.
 export const RATE_LIMITED_MESSAGE = "Rate limited — try again shortly.";
 
+// GRAPH_RESTARTING_MESSAGE is the UI copy for a graph read that met the graph
+// engine down: the worker restarting after a deploy, or still loading the
+// graph from ClickHouse. It clears by itself, and the query retries with
+// backoff (lib/queryClient.ts), so it says so rather than "failed".
+export const GRAPH_RESTARTING_MESSAGE =
+  "The graph engine is restarting or still loading the graph. This page retries by itself in a moment.";
+
+// GRAPH_UNAVAILABLE_DETAIL starts the detail of the server's graph 503
+// (explore.writeIfGraphUnavailable).
+const GRAPH_UNAVAILABLE_DETAIL = "graph engine unavailable";
+
+// graphRestartingMessage is GRAPH_RESTARTING_MESSAGE with the server's reason
+// ("the graph worker refused the connection; it may be restarting").
+function graphRestartingMessage(detail: string): string {
+  const reason = detail.slice(GRAPH_UNAVAILABLE_DETAIL.length).replace(/^:\s*/, "").trim();
+  return reason ? `${GRAPH_RESTARTING_MESSAGE} (${reason})` : GRAPH_RESTARTING_MESSAGE;
+}
+
+// isGraphRestarting reports a graph read refused because the engine is down
+// for now: a 503 whose detail the server wrote for that, never another 503.
+export function isGraphRestarting(e: unknown): boolean {
+  return e instanceof APIError && e.status === 503 && e.detail.startsWith(GRAPH_UNAVAILABLE_DETAIL);
+}
+
 // ROLE_REFUSED_DETAIL is the detail the server's role gate (auth.RequireRole)
 // sends with its 403.
 const ROLE_REFUSED_DETAIL = "insufficient role";
@@ -45,6 +69,7 @@ const ROLE_REFUSED_DETAIL = "insufficient role";
 function statusMessage(status: number, detail: string, fromServer: boolean): string {
   if (status === 403 && (!fromServer || detail === ROLE_REFUSED_DETAIL)) return FORBIDDEN_MESSAGE;
   if (status === 429 && !fromServer) return RATE_LIMITED_MESSAGE;
+  if (status === 503 && detail.startsWith(GRAPH_UNAVAILABLE_DETAIL)) return graphRestartingMessage(detail);
   return detail;
 }
 

@@ -9,7 +9,7 @@
 // screen in place. The URL is untouched, so signing back in lands on the page
 // the user was on. Chat history is cleared at the same moment (lib/chatStorage).
 import { MutationCache, QueryCache, QueryClient, type QueryClientConfig } from "@tanstack/react-query";
-import { isUnauthorized } from "./api";
+import { isGraphRestarting, isUnauthorized } from "./api";
 import { clearChatStorage } from "./chatStorage";
 
 export const ME_KEY = ["me"] as const;
@@ -38,9 +38,36 @@ function isMeKey(key: readonly unknown[]) {
   return key.length === 1 && key[0] === ME_KEY[0];
 }
 
+// A graph engine that is restarting (a worker deploy takes about two minutes)
+// or loading the graph comes back by itself: such a read retries for about
+// that long with backoff, 1 s doubling to 30 s. Any other failure keeps
+// TanStack's default of three retries.
+const GRAPH_RESTART_RETRIES = 8;
+
+export function graphAwareRetry(failures: number, error: unknown): boolean {
+  return failures < (isGraphRestarting(error) ? GRAPH_RESTART_RETRIES : 3);
+}
+
+export function retryBackoff(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, 30_000);
+}
+
+// graphReadRetry retries a graph read only while the engine is restarting:
+// for a read-only Cypher mutation (which TanStack never retries by default)
+// and a query that opts out of the default retries for every other failure.
+export const graphReadRetry = {
+  retry: (failures: number, error: unknown) => isGraphRestarting(error) && failures < GRAPH_RESTART_RETRIES,
+  retryDelay: retryBackoff,
+};
+
 export function createQueryClient(config: QueryClientConfig = {}): QueryClient {
+  const queries = config.defaultOptions?.queries ?? {};
   const qc: QueryClient = new QueryClient({
     ...config,
+    defaultOptions: {
+      ...config.defaultOptions,
+      queries: { retry: graphAwareRetry, retryDelay: retryBackoff, ...queries },
+    },
     queryCache: new QueryCache({
       onError: (error, query) => {
         if (!isUnauthorized(error) || isMeKey(query.queryKey) || query.meta?.skipAuthRedirect) return;

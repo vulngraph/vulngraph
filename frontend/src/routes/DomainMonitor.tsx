@@ -17,6 +17,7 @@ const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 import { api, errorMessage, type GraphResult } from "../lib/api";
 import { GraphView } from "../components/GraphView";
 import { PresetPicker } from "../components/PresetPicker";
+import { graphReadRetry } from "../lib/queryClient";
 
 type Tab = "candidates" | "surface" | "domains";
 
@@ -380,6 +381,7 @@ function AttackSurface() {
   const runQuery = useMutation({
     mutationFn: (cypher: string) =>
       api.post<GraphResult>("/api/graph/cypher", { query: cypher, max_nodes: 300, max_edges: 600 }),
+    ...graphReadRetry,
     onSuccess: setResult,
   });
 

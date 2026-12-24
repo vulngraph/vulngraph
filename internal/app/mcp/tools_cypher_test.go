@@ -42,6 +42,18 @@ func TestRunCypher_RejectionIsInvalidParamsWithHints(t *testing.T) {
 	require.NotContains(t, resp.Error.Message, "RunCypher:", "the wrapping stays in the log")
 }
 
+// The worker's own refusal of an unbound parameter (graphstore's
+// RunCypherBudget, or the engine's "Parameter id not found.") crosses the RPC
+// as a rejection, so an agent whose query got past this tool's own check
+// still gets invalid params naming it, never "tool execution failed".
+func TestRunCypher_WorkerParameterRefusalIsInvalidParams(t *testing.T) {
+	h := cypherHandler(erringCypher{fmt.Errorf("RunCypher: %w", &explore.QueryRejection{Reason: "Parameter id not found."})})
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) RETURN a LIMIT 1"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Contains(t, resp.Error.Message, "Parameter id not found.")
+}
+
 func TestRunCypher_ReadOnlyRefusalIsInvalidParams(t *testing.T) {
 	h := cypherHandler(&fakeCypher{})
 	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (n:Nope) SET n.x = 1"}))

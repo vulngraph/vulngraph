@@ -14,6 +14,7 @@ import { SavedDetections } from "../components/SavedDetections";
 import { CypherEditor, type HistoryEntry } from "../components/CypherEditor";
 import { type SavedQuery } from "../components/SaveQueryDialog";
 import { CYPHER_EXAMPLES, missingConnector, type CypherExample } from "../lib/queryLibrary";
+import { graphReadRetry } from "../lib/queryClient";
 
 // ── Category accent colours (badge + active card) ────────────────────────────
 const CATEGORY_ACCENT: Record<string, { badge: string; active: string; label: string }> = {
@@ -156,6 +157,7 @@ export function Explore() {
 
   const runCypher = useMutation({
     mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
+    ...graphReadRetry,
     onSuccess: (data, variables) => {
       setResult(data);
       setLastRun(variables);

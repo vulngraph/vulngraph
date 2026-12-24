@@ -14,6 +14,7 @@ import { NLQBar } from "../components/NLQBar";
 import { PresetPicker } from "../components/PresetPicker";
 import { Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { timeAgo as timeAgoBase, bandLabel, SCORE_THRESHOLDS } from "../lib/format";
+import { graphReadRetry } from "../lib/queryClient";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -202,6 +203,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
       if (ok.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
       return mergeGraphResults(ok);
     },
+    ...graphReadRetry,
     onSuccess: setResult,
   });
 

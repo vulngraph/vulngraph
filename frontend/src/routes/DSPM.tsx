@@ -15,6 +15,7 @@ import { Empty, Loading, PageHeader } from "../components/ui";
 import { typeMetaFor } from "../lib/assetMeta";
 import { dataClassStyle, isSensitive, confidenceTitle } from "../lib/dataClasses";
 import { scoreTone } from "../lib/format";
+import { graphReadRetry } from "../lib/queryClient";
 
 // ── Graph presets ─────────────────────────────────────────────────────────────
 
@@ -91,6 +92,7 @@ function DataGraph() {
   const runQuery = useMutation({
     mutationFn: (cypher: string) =>
       api.post<GraphResult>("/api/graph/cypher", { query: cypher, max_nodes: 300, max_edges: 600 }),
+    ...graphReadRetry,
     onSuccess: setResult,
   });
 

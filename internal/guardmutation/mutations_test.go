@@ -13033,6 +13033,27 @@ var mutations = []Mutation{
 		New:  "\tif f.Source == finding.SourceIaC && false {\n\t\tb.WriteString(declaredInCodeNote)\n",
 		Why:  "an IaC declaration reaches the reasoner unframed, so its rationale calls a declared attribute confirmed exposure",
 	},
+	{
+		Guard: "TestCypher_UnboundParametersAreRejections", Pkg: "./internal/app/graphstore",
+		File: "internal/graphnative/exec.go",
+		Old:  "\t\t\treturn nil, newError(ClassRejected, \"Parameter %s not found.\", name)\n",
+		New:  "\t\t\treturn nil, newError(ClassRuntime, \"Parameter %s not found.\", name)\n",
+		Why:  "an unbound parameter is an engine failure again, so the worker answers 500 for the caller's own query",
+	},
+	{
+		Guard: "TestCypher_UnboundParametersAreRejections", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_query.go",
+		Old:  "\tif msg := cypher.UnboundParameters(query); msg != \"\" {\n",
+		New:  "\tif msg := cypher.UnboundParameters(query); false && msg != \"\" {\n",
+		Why:  "a pasted named query reaches the engine and its refusal no longer names every missing parameter",
+	},
+	{
+		Guard: "TestCypherHandler_UnboundParametersAre400", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/handler.go",
+		Old:  "\tif msg := cypher.UnboundParameters(req.Query); msg != \"\" {\n",
+		New:  "\tif msg := cypher.UnboundParameters(req.Query); false && msg != \"\" {\n",
+		Why:  "POST /api/graph/cypher sends a query with $id to the worker instead of a 400 naming it",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

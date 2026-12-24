@@ -11420,9 +11420,30 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
-		Old:  "\tcase a.TierSource == tierSourceOrgPolicyUnread:\n",
-		New:  "\tcase false:\n",
+		Old:  "\tcase a.TierSource == tierSourceOrgPolicyUnread:\n\t\treturn AdminReasonSCPsUnread\n",
+		New:  "\tcase false:\n\t\treturn AdminReasonSCPsUnread\n",
 		Why:  "grants left unconfirmed by unread SCPs lose their reason, so the summary never says SCPs are unread and names no remedy",
+	},
+	{
+		Guard: "TestBuildCensus_AdminStatusItCouldNotEvaluateIsCounted", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/admins.go",
+		Old:  "\t\t\tout.Unknown++\n",
+		New:  "",
+		Why:  "principals whose policies were never read or could not be evaluated are counted nowhere, so zero confirmed and zero unconfirmed reads as no admins",
+	},
+	{
+		Guard: "TestUnknownReason", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/admins.go",
+		Old:  "\tcase a.TierSource == tierSourceNoPermData:\n\t\treturn AdminUnknownPoliciesUnread\n",
+		New:  "\tcase a.TierSource == tierSourceNoPermData:\n\t\treturn \"\"\n",
+		Why:  "a principal whose permission set was never read is treated as having no admin grant",
+	},
+	{
+		Guard: "TestWorkloadPresetMatchesTheCensus", Pkg: "./internal/app/identity",
+		File: "frontend/src/routes/Identity.tsx",
+		Old:  "WHERE w.type <> 'human_identity'\n",
+		New:  "",
+		Why:  "the workloads preset draws a person's federation into a role as a workload, which the census does not count",
 	},
 	{
 		Guard: "TestBuildCensus_AdminListIsBoundedAndSaysSo", Pkg: "./internal/app/identity",

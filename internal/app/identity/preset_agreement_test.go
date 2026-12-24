@@ -13,8 +13,9 @@ import (
 )
 
 // workloadRoleRels derives the graph rels into an IAM role that carry the
-// census's workload edges: each type's default rel and its reroutes, less the
-// rel whose source is a person (FederatedAccessAsset: human_identity).
+// census's workload edges: each type's default rel and its reroutes. The
+// census drops a human_identity source; the preset must drop it on the rel
+// that can carry one (TestWorkloadPresetMatchesTheCensus).
 func workloadRoleRels(t *testing.T) []string {
 	t.Helper()
 	byType := map[string]graphschema.EdgeType{}
@@ -28,7 +29,7 @@ func workloadRoleRels(t *testing.T) []string {
 		for _, name := range append([]string{e.Rel}, e.Reroutes...) {
 			r, ok := graphschema.RelByName(name)
 			require.Truef(t, ok, "%s is not a registered rel", name)
-			if r.To != graphschema.NodeIamRole || name == "FederatedAccessAsset" {
+			if r.To != graphschema.NodeIamRole {
 				continue
 			}
 			seen[name] = true
@@ -64,4 +65,11 @@ func TestWorkloadPresetMatchesTheCensus(t *testing.T) {
 	sort.Strings(got)
 	require.Equal(t, workloadRoleRels(t), got)
 	require.Contains(t, got, "HasRole")
+
+	// The census counts an Asset-labelled federation (a GitHub workflow) and
+	// drops a person's: the preset's FederatedAccessAsset statement says the
+	// same.
+	stmt := regexp.MustCompile(`(?s)MATCH \(w:Asset\)-\[r:FederatedAccessAsset\]->\(role:IamRole\)\s*\n(WHERE [^\n]*)`).FindSubmatch(block[1])
+	require.NotNil(t, stmt, "the FederatedAccessAsset statement")
+	require.Equal(t, "WHERE w.type <> '"+workloadHumanSourceType+"'", string(stmt[1]))
 }

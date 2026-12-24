@@ -136,6 +136,7 @@
   "frontend.cypher frontend/src/routes/Identity.tsx#workloads": "ok [\"w\",\"r\",\"role\"] rows=60 sha=c15eb97a5876a89b",
   "frontend.cypher frontend/src/routes/Identity.tsx#workloads.1": "ok [\"w\",\"r\",\"role\"] rows=40 sha=cda59c982daf3d16",
   "frontend.cypher frontend/src/routes/Identity.tsx#workloads.2": "ok [\"w\",\"r\",\"role\"] rows=40 sha=91e0c988fec17fe2",
+  "frontend.cypher frontend/src/routes/Identity.tsx#workloads.3": "ok [\"w\",\"r\",\"role\"] rows=40 sha=ec21418652b8171c",
   "named_queries.cypher attack_path_check": "ok [\"p\"] rows=1 sha=7e43040104baaac5",
   "named_queries.cypher attack_path_check (typed params)": "ok [\"p\"] rows=1 sha=7e43040104baaac5",
   "named_queries.cypher attack_path_internet_to_iam": "ok [\"entry\",\"role\",\"target\"] rows=25 sha=19e4256ec43839fe",

@@ -86,6 +86,61 @@ func TestBuildCensus_NoUnconfirmedAdminsSaysNothing(t *testing.T) {
 	assert.Contains(t, string(b), `"principals":[]`)
 }
 
+func TestUnknownReason(t *testing.T) {
+	cases := []struct {
+		name string
+		in   AdminSignal
+		want string
+	}{
+		{"a grant is unconfirmed, not unknown", AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceNoPermData}, ""},
+		{"known not admin", AdminSignal{Stamped: true, Known: true}, ""},
+		{"permission set unread", AdminSignal{Stamped: true, TierSource: tierSourceNoPermData}, AdminUnknownPoliciesUnread},
+		{"unread before CIEM stamped", AdminSignal{TierSource: tierSourceNoPermData}, AdminUnknownPoliciesUnread},
+		{"a policy could not be evaluated", AdminSignal{Stamped: true, TierSource: tierSourcePolicyUnevaluable}, AdminUnknownUnevaluable},
+		{"unknown for an unnamed reason", AdminSignal{Stamped: true, TierSource: "ciem"}, AdminUnknownUnevaluable},
+		{"never evaluated", AdminSignal{}, AdminUnknownNotEvaluated},
+		{"SCPs unread with no own grant cannot be admin", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, unknownReason(tc.in))
+		})
+	}
+}
+
+// Zero confirmed and zero unconfirmed must not read as "no admins" while some
+// principals' policies were never read or could not be evaluated.
+func TestBuildCensus_AdminStatusItCouldNotEvaluateIsCounted(t *testing.T) {
+	r1 := role("111122223333", "partial-read", fresh())
+	r1.Admin = AdminSignal{Stamped: true, TierSource: tierSourceNoPermData}
+	r2 := role("111122223333", "bad-policy", fresh())
+	r2.Admin = AdminSignal{Stamped: true, TierSource: tierSourcePolicyUnevaluable}
+	r3 := role("111122223333", "reader", fresh())
+	r3.Admin = AdminSignal{Stamped: true, Known: true}
+	u := principal("111122223333", "new-user", true)
+	root := principal("111122223333", "root", true) // root is its own class, never an unevaluated grant
+
+	c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r1, r2, r3}, Principals: []Principal{u, root}}, censusNow)
+
+	assert.Zero(t, c.Admins.Confirmed)
+	assert.Zero(t, c.Admins.Unconfirmed)
+	assert.Equal(t, 3, c.Admins.Unknown)
+	assert.Equal(t, map[string]int{AdminUnknownPoliciesUnread: 1, AdminUnknownUnevaluable: 1, AdminUnknownNotEvaluated: 1}, c.Admins.UnknownByReason)
+	assert.Equal(t, "admin status unknown for 1 principal: policies unread; "+
+		"admin status unknown for 1 principal: policies could not be evaluated; "+
+		"admin status unknown for 1 principal: not evaluated yet", c.Admins.Summary)
+	assert.Contains(t, c.Admins.UnknownReason, "not fully read")
+	assert.Empty(t, c.Admins.Remedy, "no SCP gap, so the SCP remedy does not apply")
+
+	// Alongside unconfirmed grants, the summary names both.
+	r4 := role("111122223333", "admin", fresh())
+	r4.Admin = AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+	c = buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r1, r4}}, censusNow)
+	assert.Equal(t, 1, c.Admins.Unconfirmed)
+	assert.Equal(t, 1, c.Admins.Unknown)
+	assert.Equal(t, "1 principal holds an admin grant, unconfirmed: SCPs unread; admin status unknown for 1 principal: policies unread", c.Admins.Summary)
+}
+
 func TestIdentityQueriesReadTheAdminSignal(t *testing.T) {
 	for _, q := range []string{identityPrincipals, identityRoles} {
 		assert.Contains(t, q, adminSignalColumns)

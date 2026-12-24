@@ -3893,9 +3893,9 @@ export interface components {
             unconfirmed_by_reason: {
                 [key: string]: number;
             };
-            /** @description One statement per reason, e.g. "12 principals hold an admin grant, unconfirmed: SCPs unread". Absent when nothing is unconfirmed. */
+            /** @description One statement per reason, e.g. "12 principals hold an admin grant, unconfirmed: SCPs unread", then one per `unknown_by_reason`, e.g. "admin status unknown for 3 principals: policies unread". Absent when nothing is unconfirmed or unknown. */
             summary?: string;
-            /** @description What evidence is missing for each reason. Absent when nothing is unconfirmed. */
+            /** @description What evidence is missing for each reason. Absent when nothing is unconfirmed or unknown. */
             unknown_reason?: string;
             /** @description How to read the missing SCPs. Present only when `unconfirmed_by_reason.scps_unread` is nonzero. */
             remedy?: string;
@@ -3903,6 +3903,12 @@ export interface components {
             principals: components["schemas"]["IdentityAdminPrincipal"][];
             /** @description True when `principals` holds fewer than `unconfirmed`. */
             principals_truncated: boolean;
+            /** @description Principals with no admin grant seen whose admin status is still unknown, so zero confirmed and zero unconfirmed with a nonzero `unknown` means admin is not established, never "no admins". Account roots are not counted here. */
+            unknown: number;
+            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped and no grant hint yet). */
+            unknown_by_reason: {
+                [key: string]: number;
+            };
         };
         IdentityStaleAccount: {
             account_id: string;

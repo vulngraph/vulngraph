@@ -58,7 +58,7 @@ function censusHandler(overrides: Record<string, unknown> = {}) {
         by_class: { unattributed: 6000, workload: 3000, platform: 700, human_federation: 300 },
         stale_by_class: { unattributed: 1500, workload: 1000, platform: 100, human_federation: 20 },
       },
-      admins: { confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false },
+      admins: { confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false, unknown: 0, unknown_by_reason: {} },
       staleness: {
         threshold_days: 30,
         stale_by_type: { iam_role: 2500, iam_user: 5 },
@@ -150,6 +150,23 @@ test("Identity lists admin grants left unconfirmed by unread SCPs", async () => 
   expect(screen.getByText(/To confirm: connect the AWS Organizations management account/)).toBeInTheDocument();
   expect(screen.getByText("Show the first 1 of 51")).toBeInTheDocument();
   expect(screen.getByText(/OrganizationAccountAccessRole/)).toBeInTheDocument();
+});
+
+// No grant seen is still not "no admins" when some policies were never read.
+test("Identity says admin status is unknown where policies were not read", async () => {
+  const admins = {
+    confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false,
+    unknown: 7, unknown_by_reason: { policies_unread: 7 },
+    summary: "admin status unknown for 7 principals: policies unread",
+    unknown_reason: "their permission sets were not fully read, so an admin grant may be in the unread part",
+  };
+  server.use(meHandler("viewer"), censusHandler({ admins }), emptyAssetsHandler());
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/admin status unknown for 7 principals: policies unread/)).toBeInTheDocument();
+  expect(screen.getByText(/0 confirmed admins/)).toBeInTheDocument();
+  expect(screen.getByText(/Missing: their permission sets were not fully read/)).toBeInTheDocument();
 });
 
 test("Identity shows no admin note when every admin grant is confirmed", async () => {

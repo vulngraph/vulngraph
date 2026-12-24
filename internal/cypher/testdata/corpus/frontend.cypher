@@ -90,6 +90,13 @@ RETURN w, r, role
 ORDER BY role.score DESC
 LIMIT 40
 
+// vulngraph-corpus: frontend/src/routes/Identity.tsx#workloads.3
+MATCH (w:Asset)-[r:FederatedAccessAsset]->(role:IamRole)
+WHERE w.type <> 'human_identity'
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
+
 // vulngraph-corpus: frontend/src/routes/Identity.tsx#human
 MATCH (h:Repo)-[f:FederatedAccess]->(role:IamRole)
 RETURN h, f, role

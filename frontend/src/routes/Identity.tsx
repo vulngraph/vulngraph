@@ -90,8 +90,9 @@ LIMIT 40`,
     color: "sky" as ColorKey,
     badge: "machine" as Badge,
     // The census's own definition (identity.WorkloadRoleEdgeTypes, less a
-    // person's federation), one statement per source label;
-    // TestWorkloadPresetMatchesTheCensus pins the rel list.
+    // person's federation), one statement per source label; an Asset-labelled
+    // federation (a GitHub workflow) counts, a human_identity's does not.
+    // TestWorkloadPresetMatchesTheCensus pins the rel list and that filter.
     cypher: `MATCH (w:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN w, r, role
 ORDER BY role.score DESC
@@ -103,6 +104,12 @@ ORDER BY role.score DESC
 LIMIT 40
 ;;
 MATCH (w:Repo)-[r:FederatedAccess]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
+;;
+MATCH (w:Asset)-[r:FederatedAccessAsset]->(role:IamRole)
+WHERE w.type <> 'human_identity'
 RETURN w, r, role
 ORDER BY role.score DESC
 LIMIT 40`,
@@ -516,10 +523,11 @@ function Tile({ title, value, cls, detail, excluded }: {
 }
 
 // Zero confirmed admins is not "no admins" when principals hold an admin grant
-// the privilege analysis could not confirm (most often: SCPs unread). The note
-// names them, says what is missing and how to read it.
+// the privilege analysis could not confirm (most often: SCPs unread), or when
+// some principals' policies were never read or could not be evaluated. The
+// note names them, says what is missing and how to read it.
 function AdminsNote({ admins }: { admins?: IdentityCensus["admins"] }) {
-  if (!admins || admins.unconfirmed === 0) return null;
+  if (!admins || (admins.unconfirmed === 0 && (admins.unknown ?? 0) === 0)) return null;
   const listed = admins.principals ?? [];
   return (
     <div className="rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
@@ -527,7 +535,7 @@ function AdminsNote({ admins }: { admins?: IdentityCensus["admins"] }) {
         <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
           <span className="font-medium">{admins.summary}.</span>{" "}
-          {admins.confirmed} confirmed admin{admins.confirmed === 1 ? "" : "s"}; the {admins.unconfirmed.toLocaleString()} above are
+          {admins.confirmed} confirmed admin{admins.confirmed === 1 ? "" : "s"}; the principals above count as
           neither admin nor not-admin until confirmed.
           {admins.unknown_reason && <> Missing: {admins.unknown_reason}.</>}
           {admins.remedy && <> To confirm: {admins.remedy}.</>}

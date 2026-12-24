@@ -36,9 +36,27 @@ const (
 	AdminReasonNotEvaluated = "not_evaluated"
 )
 
-// tierSourceOrgPolicyUnread mirrors ciem.TierSourceOrgPolicyUnread; the
-// identity domain reads the stamped string and does not import CIEM.
-const tierSourceOrgPolicyUnread = "organization_policy_unread"
+// Why a principal with no admin grant seen still has an unknown admin status.
+const (
+	// AdminUnknownPoliciesUnread: its permission set was not (fully) read, so
+	// an admin grant may sit in the part nobody saw.
+	AdminUnknownPoliciesUnread = "policies_unread"
+	// AdminUnknownUnevaluable: its policies were read but a policy could not
+	// be parsed or evaluated, or the verdict is unknown for a reason the row
+	// does not name.
+	AdminUnknownUnevaluable = "unevaluable"
+	// AdminUnknownNotEvaluated: CIEM has not stamped a verdict, and no grant
+	// hint was seen; the collector only sets the hint from a complete set.
+	AdminUnknownNotEvaluated = "not_evaluated"
+)
+
+// The privilege_tier_source values the identity domain reads; they mirror
+// ciem.TierSource*, and the identity domain does not import CIEM.
+const (
+	tierSourceOrgPolicyUnread   = "organization_policy_unread"
+	tierSourceNoPermData        = "no_permission_data"
+	tierSourcePolicyUnevaluable = "policy_unevaluable"
+)
 
 // maxAdminPrincipals bounds the unconfirmed list. Principals keeps the first
 // ones in a stable order and PrincipalsTruncated says when more exist.
@@ -71,6 +89,12 @@ type Admins struct {
 	// account and name, at most maxAdminPrincipals of them.
 	Principals          []AdminPrincipal `json:"principals"`
 	PrincipalsTruncated bool             `json:"principals_truncated"`
+	// Unknown is principals with no admin grant seen whose admin status is
+	// still unknown (unknownReason); UnknownByReason partitions it by
+	// AdminUnknown*. Zero confirmed and zero unconfirmed with a nonzero
+	// Unknown is "not established", never "no admins".
+	Unknown         int            `json:"unknown"`
+	UnknownByReason map[string]int `json:"unknown_by_reason"`
 }
 
 // AdminPrincipal is one principal holding an unconfirmed admin grant.
@@ -97,9 +121,36 @@ func unconfirmedReason(a AdminSignal) string {
 	}
 }
 
+// unknownReason is why a principal with no admin grant seen has an unknown
+// admin status, or "" when its status is known or a grant was seen (which
+// unconfirmedReason covers). The mapping from the row:
+//   - privilege_tier_source no_permission_data → policies_unread
+//   - privilege_tier_source policy_unevaluable → unevaluable
+//   - no admin_known stamp and no tier source → not_evaluated
+//   - admin_known=false for any other reason → unevaluable, except
+//     organization_policy_unread: SCPs only remove permissions, so with no
+//     grant in the principal's own fully read policies it cannot be admin.
+func unknownReason(a AdminSignal) string {
+	switch {
+	case a.Grant || a.Known:
+		return ""
+	case a.TierSource == tierSourceNoPermData:
+		return AdminUnknownPoliciesUnread
+	case a.TierSource == tierSourcePolicyUnevaluable:
+		return AdminUnknownUnevaluable
+	case !a.Stamped && a.TierSource == "":
+		return AdminUnknownNotEvaluated
+	case a.TierSource == tierSourceOrgPolicyUnread:
+		return ""
+	case a.Stamped:
+		return AdminUnknownUnevaluable
+	}
+	return ""
+}
+
 // buildAdmins assembles the admin census over the role and user rows.
 func buildAdmins(principals []Principal, roles []Role) Admins {
-	out := Admins{UnconfirmedByReason: map[string]int{}, Principals: []AdminPrincipal{}}
+	out := Admins{UnconfirmedByReason: map[string]int{}, UnknownByReason: map[string]int{}, Principals: []AdminPrincipal{}}
 	var unconfirmed []AdminPrincipal
 	add := func(id, name, typ, acct string, s AdminSignal) {
 		if s.Known && s.IsAdmin {
@@ -109,16 +160,27 @@ func buildAdmins(principals []Principal, roles []Role) Admins {
 		if r := unconfirmedReason(s); r != "" {
 			out.UnconfirmedByReason[r]++
 			unconfirmed = append(unconfirmed, AdminPrincipal{ID: id, Name: name, Type: typ, AccountID: acct, Reason: r})
+			return
+		}
+		if r := unknownReason(s); r != "" {
+			out.UnknownByReason[r]++
+			out.Unknown++
 		}
 	}
 	for _, r := range roles {
 		add(r.ID, r.Name, "iam_role", r.AccountID, r.Admin)
 	}
 	for _, p := range principals {
+		// An account root holds every permission by being root, not by an IAM
+		// grant: it has no policies to read and is counted as its own class.
+		if IsRootPrincipal(p.ID, p.Name) {
+			continue
+		}
 		add(p.ID, p.Name, "iam_user", p.AccountID, p.Admin)
 	}
 	out.Unconfirmed = len(unconfirmed)
 	if out.Unconfirmed == 0 {
+		out.Summary, out.UnknownReason = unknownWords(out.UnknownByReason)
 		return out
 	}
 	rank := map[string]int{AdminReasonSCPsUnread: 0, AdminReasonGrantUnresolved: 1, AdminReasonNotEvaluated: 2}
@@ -138,6 +200,10 @@ func buildAdmins(principals []Principal, roles []Role) Admins {
 	}
 	out.Principals = unconfirmed
 	out.Summary, out.UnknownReason = adminWords(out.UnconfirmedByReason)
+	if us, ur := unknownWords(out.UnknownByReason); us != "" {
+		out.Summary += "; " + us
+		out.UnknownReason += "; " + ur
+	}
 	if out.UnconfirmedByReason[AdminReasonSCPsUnread] > 0 {
 		out.Remedy = adminRemedy
 	}
@@ -161,6 +227,32 @@ func adminWords(by map[string]int) (summary, reason string) {
 		reasons = append(reasons, "the privilege analysis has not run over them since they were collected")
 	}
 	return strings.Join(parts, "; "), strings.Join(reasons, "; ")
+}
+
+// unknownWords states the principals whose admin status is unknown although
+// no grant was seen, so a census with none confirmed never reads as no admins.
+func unknownWords(by map[string]int) (summary, reason string) {
+	var parts, reasons []string
+	if n := by[AdminUnknownPoliciesUnread]; n > 0 {
+		parts = append(parts, fmt.Sprintf("admin status unknown for %d %s: policies unread", n, principalsWord(n)))
+		reasons = append(reasons, "their permission sets were not fully read, so an admin grant may be in the unread part")
+	}
+	if n := by[AdminUnknownUnevaluable]; n > 0 {
+		parts = append(parts, fmt.Sprintf("admin status unknown for %d %s: policies could not be evaluated", n, principalsWord(n)))
+		reasons = append(reasons, "a policy in their permission sets could not be parsed or evaluated")
+	}
+	if n := by[AdminUnknownNotEvaluated]; n > 0 {
+		parts = append(parts, fmt.Sprintf("admin status unknown for %d %s: not evaluated yet", n, principalsWord(n)))
+		reasons = append(reasons, "the privilege analysis has not run over them since they were collected")
+	}
+	return strings.Join(parts, "; "), strings.Join(reasons, "; ")
+}
+
+func principalsWord(n int) string {
+	if n == 1 {
+		return "principal"
+	}
+	return "principals"
 }
 
 func principalsHold(n int) string {

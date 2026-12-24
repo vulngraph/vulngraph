@@ -1,5 +1,5 @@
 import { useRouterState } from "@tanstack/react-router";
-import { Menu } from "lucide-react";
+import { Keyboard, Menu, Search } from "lucide-react";
 import { LogOut } from "../icons";
 import { ThemeSwitcher } from "../ThemeSwitcher";
 import { activeEntry } from "./navItems";
@@ -12,11 +12,15 @@ export function TopBar({
   onSignOut,
   mobileNavOpen,
   onOpenMobileNav,
+  onOpenSearch,
+  onOpenHelp,
 }: {
   email: string;
   onSignOut: () => void;
   mobileNavOpen: boolean;
   onOpenMobileNav: () => void;
+  onOpenSearch: () => void;
+  onOpenHelp: () => void;
 }) {
   const { location } = useRouterState();
   const current = activeEntry(location.pathname, location.search as Record<string, unknown>);
@@ -45,6 +49,26 @@ export function TopBar({
         )}
       </div>
 
+      <button
+        type="button"
+        onClick={onOpenSearch}
+        aria-label="Search"
+        aria-keyshortcuts="Meta+K Control+K /"
+        className="flex items-center gap-2 rounded-btn border border-border-strong px-2 py-1.5 text-[12px] text-text-3 transition-colors hover:bg-surface-3 hover:text-text"
+      >
+        <Search className="h-3.5 w-3.5" />
+        <span className="hidden md:inline">Search</span>
+        <kbd className="vg-kbd hidden md:inline-flex">⌘K</kbd>
+      </button>
+      <button
+        type="button"
+        onClick={onOpenHelp}
+        aria-label="Keyboard shortcuts"
+        title="Keyboard shortcuts (?)"
+        className="hidden rounded-btn p-2 text-text-3 hover:bg-surface-3 hover:text-text md:block"
+      >
+        <Keyboard className="h-3.5 w-3.5" />
+      </button>
       <span className="hidden max-w-[220px] truncate text-[12px] text-text-3 lg:block" title={email}>
         {email}
       </span>

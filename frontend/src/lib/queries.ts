@@ -177,6 +177,36 @@ function setCheckParams(params: URLSearchParams, f: FindingCheckFilter) {
   if (f.checks && f.checks.length > 0) params.set("checks", f.checks.join(","));
 }
 
+// The global search (Cmd-K) asks for a handful of each kind. Findings need
+// MIN_FINDING_SEARCH characters (the server refuses fewer); assets take any.
+export const SEARCH_RESULTS = 5;
+
+export function useSearchFindings(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["search", "findings", term],
+    queryFn: () =>
+      api.get<FindingPage>(`/api/findings?${new URLSearchParams({ q: term, limit: String(SEARCH_RESULTS) })}`),
+    enabled: [...term].length >= MIN_FINDING_SEARCH,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+// useSearchAssets searches one kind of asset: cloud resources or code
+// (repositories and workflows).
+export function useSearchAssets(q: string, kind: "resource" | "code") {
+  const term = q.trim();
+  return useQuery({
+    queryKey: ["search", "assets", kind, term],
+    queryFn: () =>
+      api.get<AssetPage>(`/api/assets?${new URLSearchParams({ q: term, kind, limit: String(SEARCH_RESULTS) })}`),
+    enabled: [...term].length >= MIN_FINDING_SEARCH,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
 // useFindings pages through findings with keyset pagination: each page
 // carries a next_cursor, fed back as ?cursor= for the following page. On a
 // filter change the previous filter's rows stay up, flagged isPlaceholderData,

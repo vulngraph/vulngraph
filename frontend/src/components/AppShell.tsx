@@ -9,6 +9,8 @@ import { applyTheme, useTheme } from "../lib/theme";
 import { readPref, writePref } from "../lib/prefs";
 import { Login } from "../routes/Login";
 import { Button, ErrorNote, PageSkeleton } from "./ui";
+import { CommandPalette } from "./shell/CommandPalette";
+import { ShortcutHelp } from "./shell/ShortcutHelp";
 import { Sidebar } from "./shell/Sidebar";
 import { TopBar } from "./shell/TopBar";
 import { NAV_GROUPS } from "./shell/navItems";
@@ -31,6 +33,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { resolved } = useTheme();
   const [rail, setRail] = useState(() => readPref(RAIL_KEY) === "rail");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // The two app-wide dialogs: the global search and the shortcut list.
+  const [overlay, setOverlay] = useState<"search" | "help" | null>(null);
+  const closeOverlay = useCallback(() => setOverlay(null), []);
 
   // Raw (non-Query) fetches report 401s through notifyUnauthorized; route
   // them through the same session-expiry path as queries and mutations.
@@ -56,9 +61,26 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      // Cmd-K / Ctrl-K opens the search from anywhere, a text field included.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOverlay((o) => (o === "search" ? null : "search"));
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return;
+      // An open dialog owns the keyboard; single keys must not act behind it.
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setOverlay("search");
+        return;
+      }
+      if (e.key === "?") {
+        setOverlay("help");
+        return;
+      }
       if (e.key === "[") {
         toggleRail();
         return;
@@ -92,6 +114,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           onSignOut={() => logout.mutate()}
           mobileNavOpen={mobileNavOpen}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenSearch={() => setOverlay("search")}
+          onOpenHelp={() => setOverlay("help")}
         />
         {/* Bottom padding keeps the assistant's floating button off content. */}
         <main className="mx-auto w-full min-w-0 max-w-[1600px] px-3 pt-4 pb-[var(--fab-clearance)] sm:px-5 sm:pt-6">
@@ -105,6 +129,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </main>
       </div>
+      {overlay === "search" && <CommandPalette isAdmin={user?.role === "admin"} onClose={closeOverlay} />}
+      {overlay === "help" && <ShortcutHelp onClose={closeOverlay} />}
       {user && (
         <Suspense fallback={null}>
           <ChatPanel key={user.id} userId={user.id} />

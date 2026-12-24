@@ -6,10 +6,12 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/db"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 const (
@@ -27,47 +29,36 @@ const (
 	selectDecisionByID = `SELECT id, ts, actor, action, target_type, target_id, details
 		FROM audit_events WHERE action = 'decision' AND id = ? LIMIT 1`
 
-	// selectDecisionsSummary aggregates the whole decision trail in one pass.
-	// audit_events is append-only MergeTree (no versions), so plain aggregates
-	// are exact — no argMax needed. Details is the JSON written by auditFor.
-	selectDecisionsSummary = `SELECT
-			count()                                                 AS total,
-			countIf(outcome = 'observed')                           AS observed,
-			countIf(outcome = 'escalated')                          AS escalated,
-			countIf(outcome = 'parked_for_approval')                AS parked,
-			countIf(outcome = 'suppressed_by_verdict')              AS suppressed_by_verdict,
-			-- excludes suppressed_by_verdict: a denied pattern can carry
-			-- safety='safe' (it's forwarded, not recomputed), and a human
-			-- explicitly refused this action, so it is not a quick win.
-			countIf(safety = 'safe' AND action_class != 'observe'
-				AND outcome != 'suppressed_by_verdict')             AS quick_wins
-		FROM (
-			SELECT
-				JSONExtractString(details, 'outcome')      AS outcome,
-				JSONExtractString(details, 'safety_band')  AS safety,
-				JSONExtractString(details, 'action_class') AS action_class
-			FROM audit_events WHERE action = 'decision'
-		)`
-
-	// selectDecisionClassCounts feeds the banner's action-class, confidence-band
-	// and escalation-reason tallies from ONE scan, split three ways in Go
-	// (cardinality is tiny: ~6 classes x ~4 bands x ~3 reasons). Folding the
-	// reason in keeps DecisionsSummary at one pass per aggregate rather than
-	// adding a fifth full JSONExtract scan of audit_events to the same 10s
-	// budget. Empty values are dropped in Go, not SQL, so a row missing a field
-	// falls out naturally rather than needing a WHERE clause to remember.
+	// selectDecisionGroups groups the whole decision trail in ONE scan by
+	// everything the summary reports — outcome, safety, action class,
+	// confidence band, escalation reason and what the row says about its
+	// outcome history — and DecisionsSummary.AddGroup derives the totals and
+	// the tallies from the groups in Go. Cardinality is tiny (~5 outcomes x 2
+	// x ~6 classes x ~4 bands x ~3 reasons x 4). audit_events is append-only
+	// MergeTree (no versions), so plain aggregates are exact — no argMax
+	// needed. Details is the JSON written by auditFor.
 	//
-	// samples_known and any_samples carry what the confidence reason needs
-	// (memory.ReasonFor) without grouping by the raw sample count.
-	selectDecisionClassCounts = `SELECT
-			JSONExtractString(details, 'action_class')       AS action_class,
-			JSONExtractString(details, 'confidence_band')    AS confidence_band,
-			JSONExtractString(details, 'escalation_reason')  AS escalation_reason,
-			toUInt8(JSONHas(details, 'sample_count'))        AS samples_known,
-			toUInt8(JSONExtractInt(details, 'sample_count') > 0) AS any_samples,
-			count()                                          AS n
-		FROM audit_events WHERE action = 'decision'
-		GROUP BY action_class, confidence_band, escalation_reason, samples_known, any_samples`
+	// The details JSON is parsed ONCE per row, into a named tuple: a
+	// JSONExtractString per field re-parses the document for every field, and
+	// on the decision trail that parse is the whole cost of the read. A
+	// missing or unreadable field reads '' as JSONExtractString's does. A row
+	// whose sample_count is absent or null does not say what its band rested
+	// on (samples_known 0, an unknown reason), as ParseDecisionDetails reads it.
+	selectDecisionGroups = `SELECT
+			d.outcome                                AS outcome,
+			toUInt8(d.safety_band = 'safe')          AS safe,
+			d.action_class                           AS action_class,
+			d.confidence_band                        AS confidence_band,
+			d.escalation_reason                      AS escalation_reason,
+			toUInt8(isNotNull(d.sample_count))       AS samples_known,
+			toUInt8(ifNull(d.sample_count, 0) > 0)   AS any_samples,
+			count()                                  AS n
+		FROM (
+			SELECT JSONExtract(details, 'Tuple(outcome String, safety_band String, action_class String,
+				confidence_band String, escalation_reason String, sample_count Nullable(Int64))') AS d
+			FROM audit_events WHERE action = 'decision'
+		)
+		GROUP BY outcome, safe, action_class, confidence_band, escalation_reason, samples_known, any_samples`
 
 	// selectEscalationHotspots finds findings escalated >= 3 times. LIMIT is a
 	// placeholder, not a bare literal: the live TopEscalatedRepeats path
@@ -132,7 +123,7 @@ func (r *CHRepo) Record(ctx context.Context, e AuditEvent) error {
 // ListDecisions returns the agent decision trail newest-first, one keyset page.
 // A non-empty cursorTS/cursorID seeks past a prior page ((ts,id) < (cursor)).
 // filter's predicates (if any) are ANDed in ahead of the cursor seek, using
-// the same JSONExtractString(details, ...) idiom as selectDecisionsSummary,
+// the JSONExtractString(details, ...) idiom,
 // so a filtered page's keyset pagination continues correctly — page 2 seeks
 // past page 1 within the same filtered set, never the unfiltered one.
 func (r *CHRepo) ListDecisions(ctx context.Context, cursorTS time.Time, cursorID string, limit int, filter DecisionFilter) ([]AuditEvent, error) {
@@ -151,7 +142,7 @@ func (r *CHRepo) ListDecisions(ctx context.Context, cursorTS time.Time, cursorID
 	case OutcomeNeedsAction:
 		query += " AND JSONExtractString(details, 'outcome') IN ('escalated', 'parked_for_approval')"
 	case OutcomeSafeToFix:
-		// Exact match to selectDecisionsSummary's quick_wins countIf, including
+		// Exact match to DecisionsSummary.AddGroup's quick-win rule, including
 		// the suppressed_by_verdict exclusion (a denied pattern can carry
 		// safety='safe' forwarded rather than recomputed, and a human already
 		// refused it, so it is not a quick win). Keeping this identical to the
@@ -194,50 +185,94 @@ func (r *CHRepo) ListDecisions(ctx context.Context, cursorTS time.Time, cursorID
 	return out, nil
 }
 
-// DecisionsSummary aggregates the whole decision trail (four bounded queries,
-// each exact — see the query docs above). Any failed leg fails the call: a
-// partial summary rendered as a complete one is a degraded-input bug class.
-func (r *CHRepo) DecisionsSummary(ctx context.Context) (DecisionsSummary, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+// summaryTimeout bounds each leg of the decision summary.
+const summaryTimeout = 10 * time.Second
 
-	var s DecisionsSummary
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			var total, observed, esc, parked, suppressed, quick uint64
-			if err := rows.Scan(&total, &observed, &esc, &parked, &suppressed, &quick); err != nil {
-				return fmt.Errorf("scan: %w", err)
-			}
-			s.Total, s.Observed = int(total), int(observed)
-			s.Escalated, s.Parked, s.QuickWins = int(esc), int(parked), int(quick)
-			s.SuppressedByVerdict = int(suppressed)
-		}
-		return nil
-	}, selectDecisionsSummary)
-	if err != nil {
+// DecisionsSummary aggregates the whole decision trail: the grouped scan and
+// the distinct-resource count, run concurrently (they are independent). Any
+// failed leg fails the call: a partial summary rendered as a complete one is
+// a degraded-input bug class. Hotspots are read apart (EscalationHotspots),
+// and only when the reasoning cache's repeat counters cannot answer.
+func (r *CHRepo) DecisionsSummary(ctx context.Context) (DecisionsSummary, error) {
+	s := DecisionsSummary{ActionClasses: map[string]int{}, ConfidenceBands: map[string]int{},
+		EscalationReasons: map[string]int{}, ConfidenceReasons: map[string]int{}}
+	var resources int
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		defer recoverLeg(gctx, "groups", &err)
+		return r.decisionGroups(gctx, &s, selectDecisionGroups)
+	})
+	g.Go(func() (err error) {
+		defer recoverLeg(gctx, "resources", &err)
+		resources, err = r.decisionUniqueResources(gctx)
+		return err
+	})
+	if err := g.Wait(); err != nil {
 		return DecisionsSummary{}, fmt.Errorf("DecisionsSummary: %w", err)
 	}
+	s.UniqueResources = resources
+	return s, nil
+}
 
-	s.ActionClasses, s.ConfidenceBands = map[string]int{}, map[string]int{}
-	s.EscalationReasons, s.ConfidenceReasons = map[string]int{}, map[string]int{}
-	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
+// recoverLeg turns a panicking summary leg into its error, logged, so one
+// leg cannot crash the serve pod.
+func recoverLeg(ctx context.Context, leg string, err *error) {
+	if p := recover(); p != nil {
+		log.FromContext(ctx).Error().Any("panic", p).Str("leg", leg).Msg("respond: decision summary leg panicked")
+		*err = fmt.Errorf("%s: panic: %v", leg, p)
+	}
+}
+
+// decisionGroups tallies the groups query (selectDecisionGroups) reads into s.
+func (r *CHRepo) decisionGroups(ctx context.Context, s *DecisionsSummary, query string, args ...any) error {
+	qCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	defer cancel()
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
-			var c ClassCount
-			var samplesKnown, anySamples uint8
+			var g DecisionGroup
+			var safe, samplesKnown, anySamples uint8
 			var n uint64
-			if err := rows.Scan(&c.ActionClass, &c.ConfidenceBand, &c.EscalationReason, &samplesKnown, &anySamples, &n); err != nil {
+			if err := rows.Scan(&g.Outcome, &safe, &g.ActionClass, &g.ConfidenceBand, &g.EscalationReason,
+				&samplesKnown, &anySamples, &n); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
-			c.SamplesKnown, c.AnySamples, c.N = samplesKnown != 0, anySamples != 0, int(n)
-			s.Add(c)
+			g.Safe, g.SamplesKnown, g.AnySamples, g.N = safe != 0, samplesKnown != 0, anySamples != 0, int(n)
+			s.AddGroup(g)
 		}
-		return nil
-	}, selectDecisionClassCounts)
+		return rows.Err()
+	}, query, args...)
 	if err != nil {
-		return DecisionsSummary{}, fmt.Errorf("DecisionsSummary: classes: %w", err)
+		return fmt.Errorf("groups: %w", err)
 	}
+	return nil
+}
 
-	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
+// decisionUniqueResources counts the distinct resources behind the trail.
+func (r *CHRepo) decisionUniqueResources(ctx context.Context) (int, error) {
+	qCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	defer cancel()
+	var n uint64
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			if err := rows.Scan(&n); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+		}
+		return rows.Err()
+	}, selectDecisionUniqueResources)
+	if err != nil {
+		return 0, fmt.Errorf("resources: %w", err)
+	}
+	return int(n), nil
+}
+
+// EscalationHotspots reads the findings escalated at least three times from
+// the audit trail, at most hotspotLimit of them, most escalated first.
+func (r *CHRepo) EscalationHotspots(ctx context.Context) ([]EscalationHotspot, error) {
+	qCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	defer cancel()
+	var out []EscalationHotspot
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var h EscalationHotspot
 			var n uint64
@@ -245,28 +280,14 @@ func (r *CHRepo) DecisionsSummary(ctx context.Context) (DecisionsSummary, error)
 				return fmt.Errorf("scan: %w", err)
 			}
 			h.Count = int(n)
-			s.Hotspots = append(s.Hotspots, h)
+			out = append(out, h)
 		}
-		return nil
+		return rows.Err()
 	}, selectEscalationHotspots, hotspotLimit)
 	if err != nil {
-		return DecisionsSummary{}, fmt.Errorf("DecisionsSummary: hotspots: %w", err)
+		return nil, fmt.Errorf("EscalationHotspots: %w", err)
 	}
-
-	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			var n uint64
-			if err := rows.Scan(&n); err != nil {
-				return fmt.Errorf("scan: %w", err)
-			}
-			s.UniqueResources = int(n)
-		}
-		return nil
-	}, selectDecisionUniqueResources)
-	if err != nil {
-		return DecisionsSummary{}, fmt.Errorf("DecisionsSummary: resources: %w", err)
-	}
-	return s, nil
+	return out, nil
 }
 
 // GetDecision fetches a single decision audit event by ID.

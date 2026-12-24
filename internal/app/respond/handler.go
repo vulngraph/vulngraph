@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -21,6 +22,9 @@ import (
 type DecisionLister interface {
 	ListDecisions(ctx context.Context, cursorTS time.Time, cursorID string, limit int, filter DecisionFilter) ([]AuditEvent, error)
 	DecisionsSummary(ctx context.Context) (DecisionsSummary, error)
+	// EscalationHotspots is the audit-trail count of repeatedly escalated
+	// findings: the fallback when the repeat counters are not wired or fail.
+	EscalationHotspots(ctx context.Context) ([]EscalationHotspot, error)
 }
 
 // Findings resolves a decision's opaque target id to human-readable context.
@@ -298,34 +302,69 @@ func (h *Handler) DecisionsSummary(w http.ResponseWriter, r *http.Request) {
 // DecisionsSummaryReport computes the whole-trail aggregates both transports
 // return: GET /api/decisions/summary and the MCP get_decisions_summary tool.
 func (h *Handler) DecisionsSummaryReport(ctx context.Context) (DecisionsSummaryResponse, error) {
-	s, err := h.decisions.DecisionsSummary(ctx)
-	if err != nil {
-		return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", err)
+	// The trail aggregate and the repeat counters are independent reads (one
+	// ClickHouse, one Postgres): run them concurrently.
+	var (
+		s       DecisionsSummary
+		sErr    error
+		live    []RepeatHotspot
+		liveErr = errors.New("repeat counters not wired")
+		wg      sync.WaitGroup
+		logger  = log.FromContext(ctx)
+	)
+	wg.Go(func() {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.Error().Any("panic", p).Msg("decisions summary: trail aggregate panicked")
+				sErr = fmt.Errorf("trail aggregate panicked: %v", p)
+			}
+		}()
+		s, sErr = h.decisions.DecisionsSummary(ctx)
+	})
+	if h.repeats != nil {
+		wg.Go(func() {
+			defer func() {
+				if p := recover(); p != nil {
+					logger.Error().Any("panic", p).Msg("decisions summary: repeat counters panicked")
+					liveErr = fmt.Errorf("repeat counters panicked: %v", p)
+				}
+			}()
+			live, liveErr = h.repeats.TopEscalatedRepeats(ctx, hotspotLimit)
+		})
+	}
+	wg.Wait()
+	if sErr != nil {
+		return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", sErr)
 	}
 
 	// Hotspots come from the reasoning cache's repeat counters when wired: the
 	// trail-derived count only sees decisions that were actually audited, but
 	// a byte-identical repeat is never re-audited, so that count freezes and
 	// slowly becomes historical trivia, while the counter keeps measuring the
-	// live "escalating over and over" signal. Best-effort: on a failure keep
-	// the trail-derived list rather than dropping the panel.
-	hotspots := s.Hotspots
-	if h.repeats != nil {
-		if live, err := h.repeats.TopEscalatedRepeats(ctx, hotspotLimit); err != nil {
-			log.FromContext(ctx).Warn().Err(err).
-				Msg("repeat hotspots unavailable; falling back to the audit-trail count")
-		} else {
-			hotspots = make([]EscalationHotspot, 0, len(live))
-			for _, l := range live {
-				// A count of 1 is not a hotspot — it has never repeated.
-				if l.Count < 2 {
-					continue
-				}
-				hotspots = append(hotspots, EscalationHotspot{
-					TargetID: l.FindingID, Count: l.Count, Latest: l.Latest,
-				})
+	// live "escalating over and over" signal. Best-effort: on a failure fall
+	// back to the trail-derived list rather than dropping the panel. The trail
+	// count is read only then: it scans the whole decision trail.
+	var hotspots []EscalationHotspot
+	if liveErr == nil {
+		hotspots = make([]EscalationHotspot, 0, len(live))
+		for _, l := range live {
+			// A count of 1 is not a hotspot — it has never repeated.
+			if l.Count < 2 {
+				continue
 			}
+			hotspots = append(hotspots, EscalationHotspot{
+				TargetID: l.FindingID, Count: l.Count, Latest: l.Latest,
+			})
 		}
+	} else {
+		if h.repeats != nil {
+			logger.Warn().Err(liveErr).Msg("repeat hotspots unavailable; falling back to the audit-trail count")
+		}
+		trail, err := h.decisions.EscalationHotspots(ctx)
+		if err != nil {
+			return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", err)
+		}
+		hotspots = trail
 	}
 
 	// Resolve the (<=5) hotspot findings to titles/resources, same best-effort

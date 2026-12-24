@@ -84,7 +84,7 @@ func TestCollectRoles_TrustConditionSemantics(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := semanticsTrustIAM{trust: `{"Version":"2012-10-17","Statement":[` + tt.statements + `]}`}
-			assets, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+			assets, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", time.Now())
 			require.NoError(t, err)
 			for _, a := range assets {
 				if a.Type == "iam_role" {

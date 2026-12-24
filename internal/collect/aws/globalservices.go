@@ -3,8 +3,12 @@ package aws
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -35,7 +39,7 @@ func collectGlobalServices(
 	tally *sweepTally,
 	resultMu *sync.Mutex,
 	result *collect.Result,
-) {
+) (unfinished []string) {
 	type globalTask struct {
 		name string
 		fn   func()
@@ -173,6 +177,7 @@ func collectGlobalServices(
 	}
 
 	globalStarted := time.Now()
+	timing := newServiceTiming()
 	var gwg sync.WaitGroup
 	gsem := make(chan struct{}, len(tasks)) // all are independent — no need to throttle below their own count
 	for _, task := range tasks {
@@ -191,10 +196,12 @@ func collectGlobalServices(
 				}
 			}()
 			tally.started()
+			defer timing.done(ctx, task.name, time.Now())
 			task.fn()
 		}(task)
 	}
 	gwg.Wait()
+	timing.log(ctx, accountID, time.Since(globalStarted))
 	// The IAM crawl and the account-wide listing both emit customer-managed
 	// iam_policy assets; keep one per policy.
 	resultMu.Lock()
@@ -211,6 +218,18 @@ func collectGlobalServices(
 			Dur("elapsed", globalElapsed).
 			Msg("global services collection took longer than expected")
 	}
+	return timing.unfinishedNames()
+}
+
+// globalServicesFunc is collectGlobalServices' shape (Collector.globalServices).
+// It returns the services that were still running when ctx ended.
+type globalServicesFunc = func(ctx context.Context, cfg map[string]string, accountID string, now time.Time, skip skipFunc, tally *sweepTally, resultMu *sync.Mutex, result *collect.Result) []string
+
+func (c *Collector) readGlobalServices() globalServicesFunc {
+	if c.globalServices != nil {
+		return c.globalServices
+	}
+	return collectGlobalServices
 }
 
 // globalAssets adapts an asset-only global collector into a task: a failure
@@ -236,4 +255,60 @@ func globalAssets(
 		result.Assets = append(result.Assets, more...)
 		resultMu.Unlock()
 	}
+}
+
+// serviceTiming is how long each global service took this sweep, logged once
+// at info when they have all returned, a sweep the deadline cut included: the
+// scope's one duration in "connector sync phases" cannot say which service
+// held it. unfinished is the services that returned only once ctx had ended:
+// the ones its end cut off.
+type serviceTiming struct {
+	mu         sync.Mutex
+	took       map[string]time.Duration
+	unfinished map[string]bool
+}
+
+func newServiceTiming() *serviceTiming {
+	return &serviceTiming{took: map[string]time.Duration{}, unfinished: map[string]bool{}}
+}
+
+func (t *serviceTiming) done(ctx context.Context, name string, started time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.took[name] = time.Since(started)
+	if ctx.Err() != nil {
+		t.unfinished[name] = true
+	}
+}
+
+func (t *serviceTiming) unfinishedNames() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Sorted(maps.Keys(t.unfinished))
+}
+
+// slowest is the service that took longest, "" when none ran.
+func (t *serviceTiming) slowest() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	name, took := "", time.Duration(-1)
+	for _, n := range slices.Sorted(maps.Keys(t.took)) {
+		if t.took[n] > took {
+			name, took = n, t.took[n]
+		}
+	}
+	return name
+}
+
+func (t *serviceTiming) log(ctx context.Context, accountID string, total time.Duration) {
+	slowest := t.slowest()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	services := zerolog.Dict()
+	for _, name := range slices.Sorted(maps.Keys(t.took)) {
+		services.Dur(name, t.took[name])
+	}
+	log.FromContext(ctx).Info().Str("account_id", accountID).Dur("total", total).
+		Str("slowest", slowest).Bool("cut", ctx.Err() != nil).Dict("services", services).
+		Msg("global services timing")
 }

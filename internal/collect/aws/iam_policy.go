@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -123,9 +124,11 @@ func jsonHasStar(raw json.RawMessage) bool {
 }
 
 // managedPolicyCache fetches AWS-managed/customer-managed policy documents once
-// per collection (a policy attached to many principals is fetched once).
+// per collection (a policy attached to many principals is fetched once). It is
+// safe for concurrent use: the role and user reads fan out (iam_roles.go).
 type managedPolicyCache struct {
 	client policyDocAPI
+	mu     sync.Mutex
 	docs   map[string]string
 }
 
@@ -139,6 +142,37 @@ func newManagedPolicyCache(c policyDocAPI) *managedPolicyCache {
 	return &managedPolicyCache{client: c, docs: map[string]string{}}
 }
 
+// put records a document read elsewhere (the authorization listing's
+// customer-managed policies), so it is not fetched again.
+func (m *managedPolicyCache) put(policyARN, doc string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.docs[policyARN] = doc
+}
+
+func (m *managedPolicyCache) cached(policyARN string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.docs[policyARN]
+	return d, ok
+}
+
+// prefetch reads every document in arns not yet cached, at most limit at once,
+// so the principals that share them do not each wait on the same first fetch.
+// A failed read is left uncached, and the principal that needs it tries again.
+func (m *managedPolicyCache) prefetch(ctx context.Context, arns []string, limit int) {
+	var missing []string
+	for _, arn := range arns {
+		if _, ok := m.cached(arn); !ok {
+			missing = append(missing, arn)
+		}
+	}
+	_ = forEachBounded(len(missing), limit, func(i int) error {
+		m.document(ctx, missing[i])
+		return nil
+	})
+}
+
 // document returns a managed policy's default-version document. ok is false
 // when it could not be read. Failures are NOT cached: caching "" on one
 // throttle would blank the policy for every other principal it is attached to
@@ -147,7 +181,7 @@ func (m *managedPolicyCache) document(ctx context.Context, policyARN string) (st
 	if policyARN == "" {
 		return "", false
 	}
-	if d, ok := m.docs[policyARN]; ok {
+	if d, ok := m.cached(policyARN); ok {
 		return d, true
 	}
 	pol, err := m.client.GetPolicy(ctx, &iam.GetPolicyInput{PolicyArn: &policyARN})
@@ -161,7 +195,7 @@ func (m *managedPolicyCache) document(ctx context.Context, policyARN string) (st
 		return "", false
 	}
 	doc := decodePolicyDocument(awssdk.ToString(ver.PolicyVersion.Document))
-	m.docs[policyARN] = doc
+	m.put(policyARN, doc)
 	return doc, true
 }
 

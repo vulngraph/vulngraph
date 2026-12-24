@@ -258,7 +258,9 @@ func withSlowReads(c awssdk.HTTPClient) awssdk.HTTPClient {
 }
 
 // slowIAMReads is a per-call option giving one IAM call slowReadTimeout (see
-// there). Only the account-wide reads take it: every other IAM call keeps the
+// there). Only the account-wide reads take it (the authorization listings of
+// iam_groups.go and iam_roles.go, whose pages carry policy documents, and the
+// credential report): every other IAM call keeps the
 // minute, so a silent IAM endpoint cannot hold global services for long.
 func slowIAMReads(o *iam.Options) { o.HTTPClient = withSlowReads(o.HTTPClient) }
 

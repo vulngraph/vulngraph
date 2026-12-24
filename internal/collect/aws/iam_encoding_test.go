@@ -49,7 +49,7 @@ func TestIAMDocumentCollection_PreservesResourceAndGraphEndpoint(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := encodingIAM{policy: encode(policy), trust: encode(trust)}
 			cache := newManagedPolicyCache(client)
-			collected, _, err := collectRoles(t.Context(), client, cache, "1", time.Now())
+			collected, _, err := collectRoles(t.Context(), listed(client), cache, "1", time.Now())
 			require.NoError(t, err)
 			var role asset.Asset
 			for _, a := range collected {

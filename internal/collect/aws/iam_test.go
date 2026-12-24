@@ -108,7 +108,7 @@ func decodePolicies(t *testing.T, meta string) []policyDoc {
 func TestCollectRoles_PoliciesAndTrust(t *testing.T) {
 	c := fakeIAM{}
 	cache := newManagedPolicyCache(c)
-	assets, edges, err := collectRoles(context.Background(), c, cache, "1", time.Now())
+	assets, edges, err := collectRoles(context.Background(), listed(c), cache, "1", time.Now())
 	require.NoError(t, err)
 
 	// Expect one iam_role asset plus one iam_policy asset for AdministratorAccess.
@@ -172,7 +172,7 @@ func TestCollectRoles_LastUsedDays(t *testing.T) {
 	now := time.Now()
 	lastUsed := now.Add(-48 * time.Hour)
 	c := &lastUsedIAM{fakeIAM: fakeIAM{}, lastUsedDate: &lastUsed}
-	assets, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", now)
+	assets, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", now)
 	require.NoError(t, err)
 	var roleAsset *asset.Asset
 	for i := range assets {
@@ -215,7 +215,7 @@ func (failingGetRoleIAM) GetRole(context.Context, *iam.GetRoleInput, ...func(*ia
 // use" — an API failure scored as a fact.
 func TestCollectRoles_GetRoleFailure_OmitsLastUsed(t *testing.T) {
 	c := failingGetRoleIAM{}
-	assets, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+	assets, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", time.Now())
 	require.NoError(t, err, "a GetRole failure never fails role collection")
 	var roleAsset *asset.Asset
 	for i := range assets {
@@ -229,9 +229,9 @@ func TestCollectRoles_GetRoleFailure_OmitsLastUsed(t *testing.T) {
 		"unknown must stay absent, never the never-used sentinel")
 	require.NotContains(t, roleAsset.Metadata, "last_used_observed")
 
-	det := roleDetails(context.Background(), c, "admin-role", time.Now())
-	require.False(t, det.observed)
-	require.Empty(t, det.lastUsedDays)
+	days, observed := roleLastUsed(context.Background(), listed(c), "admin-role", time.Now())
+	require.False(t, observed)
+	require.Empty(t, days)
 }
 
 // A real last-used date on the ListRoles page beats GetRole's "never used" —
@@ -240,7 +240,7 @@ func TestCollectRoles_ListRolesDateBeatsNeverUsed(t *testing.T) {
 	now := time.Now()
 	lastUsed := now.Add(-48 * time.Hour)
 	c := &lastUsedIAM{fakeIAM: fakeIAM{}, lastUsedDate: &lastUsed}
-	assets, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", now)
+	assets, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", now)
 	require.NoError(t, err)
 	for _, a := range assets {
 		if a.Type != "iam_role" {
@@ -388,11 +388,13 @@ func TestCollectUsers_FailedCredentialReadsOmitKeys(t *testing.T) {
 	require.Equal(t, "0", m["active_key_count"])
 }
 
-// A policy listing that failed leaves the policy set incomplete: the policies
-// key is omitted rather than published as the principal's whole grant.
+// A policy read that failed leaves the policy set incomplete: the policies
+// key is omitted rather than published as the principal's whole grant. A
+// role's attachments and inline documents come with the listing, so its
+// failure is an unreadable managed document.
 func TestCollectPrincipals_IncompletePolicySetOmitted(t *testing.T) {
-	c := &degradedIAM{attachedErr: apiErr{code: "Throttling"}}
-	roles, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+	roleC := &degradedIAM{policyErr: apiErr{code: "Throttling"}}
+	roles, _, err := collectRoles(context.Background(), listed(roleC), newManagedPolicyCache(roleC), "1", time.Now())
 	require.NoError(t, err)
 	for _, a := range roles {
 		if a.Type == "iam_role" {
@@ -403,17 +405,18 @@ func TestCollectPrincipals_IncompletePolicySetOmitted(t *testing.T) {
 		}
 	}
 
+	c := &degradedIAM{attachedErr: apiErr{code: "Throttling"}}
 	users, _, err := collectUsers(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
 	require.NoError(t, err)
 	_, present := users[0].Metadata["policies"]
 	require.False(t, present)
 }
 
-// The trust document comes from ListRoles, not from the policy listing that
-// failed, so the role still carries it when `policies` is omitted.
+// The trust document comes with the role's listing row, not from the policy
+// read that failed, so the role still carries it when `policies` is omitted.
 func TestCollectRoles_TrustPolicySurvivesIncompletePolicySet(t *testing.T) {
-	c := &degradedIAM{attachedErr: apiErr{code: "Throttling"}}
-	roles, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+	c := &degradedIAM{policyErr: apiErr{code: "Throttling"}}
+	roles, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", time.Now())
 	require.NoError(t, err)
 	var role asset.Asset
 	for _, a := range roles {
@@ -440,7 +443,7 @@ func TestManagedPolicyCache_FailuresNotCached(t *testing.T) {
 	require.Equal(t, 2, c.getPolicyCalls, "a failed fetch must be retried, not served from cache")
 
 	c.policyErr = apiErr{code: "Throttling"}
-	roles, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+	roles, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", time.Now())
 	require.NoError(t, err)
 	for _, a := range roles {
 		if a.Type == "iam_role" {
@@ -743,7 +746,7 @@ func (boundaryIAM) GetPolicyVersion(_ context.Context, in *iam.GetPolicyVersionI
 
 func TestCollectRoles_AttachesPermissionBoundary(t *testing.T) {
 	c := boundaryIAM{}
-	assets, _, err := collectRoles(context.Background(), c, newManagedPolicyCache(c), "1", time.Now())
+	assets, _, err := collectRoles(context.Background(), listed(c), newManagedPolicyCache(c), "1", time.Now())
 	require.NoError(t, err)
 	var r asset.Asset
 	for _, a := range assets {
@@ -806,10 +809,10 @@ func (c *adminUsageIAM) GetServiceLastAccessedDetails(context.Context, *iam.GetS
 func TestRoleUsage_PopulatesUsageMetrics(t *testing.T) {
 	now := time.Now()
 	c := &adminUsageIAM{lastUsed: now.Add(-120 * time.Hour), now: now}
-	aa := roleUsage(context.Background(), c, "arn:aws:iam::1:role/example-api-role", now)
-	det := roleDetails(context.Background(), c, "example-api-role", now)
-	require.True(t, det.observed)
-	require.Equal(t, "5", det.lastUsedDays) // 120h ≈ 5 days
+	aa := roleUsage(context.Background(), listed(c), "arn:aws:iam::1:role/example-api-role", now)
+	days, observed := roleLastUsed(context.Background(), listed(c), "example-api-role", now)
+	require.True(t, observed)
+	require.Equal(t, "5", days) // 120h ≈ 5 days
 	require.Equal(t, "3", aa["aa_services_granted"])
 	require.Equal(t, "2", aa["aa_services_used"])
 	require.Contains(t, aa["aa_used_services"], "s3")
@@ -838,7 +841,7 @@ func (wildcardTrustIAM) ListRoles(context.Context, *iam.ListRolesInput, ...func(
 func TestCollectRoles_PublicTrustIsGradedTrue(t *testing.T) {
 	c := wildcardTrustIAM{}
 	cache := newManagedPolicyCache(c)
-	assets, _, err := collectRoles(context.Background(), c, cache, "1", time.Now())
+	assets, _, err := collectRoles(context.Background(), listed(c), cache, "1", time.Now())
 	require.NoError(t, err)
 
 	var r *asset.Asset
@@ -869,7 +872,7 @@ func (mfaGatedTrustIAM) ListRoles(context.Context, *iam.ListRolesInput, ...func(
 func TestCollectRoles_MFARequiredIsGradedTrue(t *testing.T) {
 	c := mfaGatedTrustIAM{}
 	cache := newManagedPolicyCache(c)
-	assets, _, err := collectRoles(context.Background(), c, cache, "1", time.Now())
+	assets, _, err := collectRoles(context.Background(), listed(c), cache, "1", time.Now())
 	require.NoError(t, err)
 
 	var r *asset.Asset
@@ -899,7 +902,7 @@ func (noTrustDocIAM) ListRoles(context.Context, *iam.ListRolesInput, ...func(*ia
 func TestCollectRoles_NilTrustDocumentLeavesBothKeysAbsent(t *testing.T) {
 	c := noTrustDocIAM{}
 	cache := newManagedPolicyCache(c)
-	assets, _, err := collectRoles(context.Background(), c, cache, "1", time.Now())
+	assets, _, err := collectRoles(context.Background(), listed(c), cache, "1", time.Now())
 	require.NoError(t, err)
 
 	var r *asset.Asset

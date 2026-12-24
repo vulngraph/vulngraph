@@ -149,3 +149,23 @@ test("DSPM marks a name-guessed classification as a guess", async () => {
   // An edge with no recorded confidence says so rather than implying either.
   expect(screen.getByTitle(/Provenance not recorded/)).toBeInTheDocument();
 });
+
+// A failed summary or worklist is unknown, never a page of zeros or a "graph
+// not ready" story: the tiles show — and the page names what failed.
+test("DSPM shows unknown, not zero, when its API fails", async () => {
+  const unavailable = { status: 503, detail: "graph engine unavailable: the graph worker answered: worker is starting" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/dspm/summary", () => HttpResponse.json(unavailable, { status: 503 })),
+    http.get("/api/dspm/stores", () => HttpResponse.json(unavailable, { status: 503 })),
+  );
+
+  renderApp("/investigate/dspm");
+
+  expect(await screen.findByText(/The counts could not be read/)).toBeInTheDocument();
+  expect(await screen.findByText("The data stores could not be read")).toBeInTheDocument();
+  expect(screen.getAllByText(/worker is starting/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(9);
+  expect(screen.queryByText("0")).not.toBeInTheDocument();
+  expect(screen.queryByText("Graph not ready")).not.toBeInTheDocument();
+});

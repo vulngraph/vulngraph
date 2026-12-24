@@ -548,6 +548,8 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 		case errors.Is(err, explore.ErrWaitingForMigrations):
 			// Fixed text naming the operator action; the wrapped RPC error stays in the log.
 			text = explore.WaitingForMigrationsMessage
+		case errors.Is(err, explore.ErrEngineUnavailable):
+			text = "graph engine unavailable: the graph worker is starting or unreachable; retry shortly"
 		}
 		return map[string]any{
 			"isError": true,

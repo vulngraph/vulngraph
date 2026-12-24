@@ -271,3 +271,18 @@ func (e *QueryResourceLimit) Error() string {
 
 // Is makes errors.Is(err, ErrQueryResourceLimit) match any resource limit.
 func (e *QueryResourceLimit) Is(target error) bool { return target == ErrQueryResourceLimit }
+
+// ErrEngineUnavailable matches every *EngineUnavailable.
+var ErrEngineUnavailable = errors.New("explore: graph engine unavailable")
+
+// EngineUnavailable is a graph call the engine could not take: the worker is
+// starting, restarting or unreachable. Nothing is known about the query or the
+// graph, so a transport answers 503 with Reason, never an empty result.
+type EngineUnavailable struct{ Reason string }
+
+func (e *EngineUnavailable) Error() string {
+	return "explore: graph engine unavailable: " + e.Reason
+}
+
+// Is makes errors.Is(err, ErrEngineUnavailable) match any unavailable engine.
+func (e *EngineUnavailable) Is(target error) bool { return target == ErrEngineUnavailable }

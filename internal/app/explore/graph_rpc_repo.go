@@ -188,6 +188,14 @@ func rpcError(path string, resp *http.Response) error {
 		if p.Detail == WaitingForMigrationsMessage {
 			return fmt.Errorf("RPC %s: %w", path, ErrWaitingForMigrations)
 		}
+		return fmt.Errorf("RPC %s: %w", path, &EngineUnavailable{Reason: "the graph worker answered: " + p.Detail})
+	}
+	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		// No problem body: a proxy in front of a worker that is down or restarting.
+		return fmt.Errorf("RPC %s: %w", path, &EngineUnavailable{
+			Reason: fmt.Sprintf("the graph worker is unreachable (HTTP %d); it may be restarting", resp.StatusCode),
+		})
 	}
 	return fmt.Errorf("RPC %s: HTTP %d", path, resp.StatusCode)
 }

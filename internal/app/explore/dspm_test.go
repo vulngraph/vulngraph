@@ -223,7 +223,7 @@ func TestDSPMSummaryHandler_NoEngine(t *testing.T) {
 	h := NewHandler(nil, nil)
 	rec := httptest.NewRecorder()
 	h.DSPMSummary(rec, httptest.NewRequest(http.MethodGet, "/api/dspm/summary", nil))
-	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 }
 
 func TestDSPMSummaryHandler_QueryError(t *testing.T) {

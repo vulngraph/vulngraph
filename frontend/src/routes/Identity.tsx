@@ -5,7 +5,7 @@ import {
   AlertTriangle, Bot, ChevronRight, GitBranch, Globe, KeyRound,
   Network, Shield, ShieldAlert, Swords, Users, Zap,
 } from "lucide-react";
-import { api, type GraphResult, type IdentityCensus } from "../lib/api";
+import { api, errorMessage, type GraphResult, type IdentityCensus } from "../lib/api";
 import type { Asset } from "../lib/api";
 import { useAssets, useIdentityCensus } from "../lib/queries";
 import { GraphView } from "../components/GraphView";
@@ -307,7 +307,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
         )}
         {runQuery.isError && (
           <div className="flex h-32 items-center justify-center">
-            <span className="text-[11px] text-red">Query failed — graph may not be ready</span>
+            <span className="text-[11px] text-red">Query failed: {errorMessage(runQuery.error)}</span>
           </div>
         )}
         {result && result.nodes.length === 0 && (

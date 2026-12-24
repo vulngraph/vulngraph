@@ -116,7 +116,7 @@ func (h *Handler) Query(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	}
-	if writeIfWaitingForMigrations(w, err) {
+	if writeIfGraphUnavailable(w, err) {
 		return
 	}
 	if err != nil {
@@ -194,8 +194,7 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrTranslateUnavailable):
 		errs.WriteHTTPError(w, errs.InvalidInput("NL query translation is not configured (set an LLM provider: LLM_PROVIDER/LLM_API_KEY or ANTHROPIC_API_KEY)"))
 		return
-	case errors.Is(err, ErrWaitingForMigrations):
-		errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
+	case writeIfGraphUnavailable(w, err):
 		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Str("question", req.Question).
@@ -216,7 +215,7 @@ func (h *Handler) Expand(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("id is required"))
 		return
 	}
-	if writeIfWaitingForMigrations(w, err) {
+	if writeIfGraphUnavailable(w, err) {
 		return
 	}
 	if err != nil {
@@ -325,13 +324,20 @@ const (
 	graphStateWaitingForMigrations = "waiting_for_migrations"
 )
 
-// writeIfWaitingForMigrations answers 503 with the fixed reason when err says
-// the worker is waiting for migrations, and reports whether it did.
-func writeIfWaitingForMigrations(w http.ResponseWriter, err error) bool {
-	if !errors.Is(err, ErrWaitingForMigrations) {
+// writeIfGraphUnavailable answers 503 when err says the graph engine could not
+// take the call (the worker waits for migrations, or is starting or
+// unreachable), and reports whether it did. That is not a failed query: the
+// caller learns why, and a page shows unknown rather than an empty graph.
+func writeIfGraphUnavailable(w http.ResponseWriter, err error) bool {
+	var unavail *EngineUnavailable
+	switch {
+	case errors.Is(err, ErrWaitingForMigrations):
+		errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
+	case errors.As(err, &unavail):
+		errs.WriteHTTPError(w, errs.Unavailable("graph engine unavailable: "+unavail.Reason))
+	default:
 		return false
 	}
-	errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
 	return true
 }
 
@@ -483,8 +489,7 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher exceeded a resource limit")
 		errs.WriteHTTPError(w, errs.Unprocessable(cypherLimitMessage(lim.Reason)))
 		return
-	case errors.Is(err, ErrWaitingForMigrations):
-		errs.WriteHTTPError(w, errs.Unavailable(WaitingForMigrationsMessage))
+	case writeIfGraphUnavailable(w, err):
 		return
 	case errors.Is(err, ErrQueryTimeout):
 		log.FromContext(r.Context()).Warn().Err(err).Msg("graph cypher timed out")

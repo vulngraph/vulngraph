@@ -14,7 +14,7 @@ import { timeAgo as timeAgoBase, scoreTone, SCORE_THRESHOLDS } from "../lib/form
 import { openAssistant } from "../lib/assistant";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
-import { api, type GraphResult } from "../lib/api";
+import { api, errorMessage, type GraphResult } from "../lib/api";
 import { GraphView } from "../components/GraphView";
 import { PresetPicker } from "../components/PresetPicker";
 
@@ -408,7 +408,7 @@ function AttackSurface() {
         {runQuery.isPending && !result && <div className="flex h-64 items-center justify-center"><Loading /></div>}
         {runQuery.isError && (
           <div className="flex h-32 items-center justify-center">
-            <span className="text-[11px] text-red">Query failed — graph may not be ready</span>
+            <span className="text-[11px] text-red">Query failed: {errorMessage(runQuery.error)}</span>
           </div>
         )}
         {result && result.nodes.length === 0 && (

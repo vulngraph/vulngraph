@@ -62,8 +62,9 @@ components:
           query (its memory pool or result cap, or the value nesting depth) is
           a 422, with the engine's reason in `detail`. A query
           that exceeds the engine's per-query timeout is a 504. Results are capped
-          at max_nodes/max_edges. Returns 503 when the in-memory graph engine is
-          unavailable and 500 when it fails.
+          at max_nodes/max_edges. Returns 503, naming why in `detail`, when the
+          in-memory graph engine is unavailable (the worker is starting,
+          restarting or unreachable), and 500 when it fails.
         requestBody:
           required: true
           content:
@@ -300,6 +301,7 @@ components:
                 schema: { $ref: '#/components/schemas/DSPMSummary' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
     dspmStores:
       get:
         operationId: getDSPMStores
@@ -326,6 +328,7 @@ components:
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
   schemas:
     GraphSchemaDocument:

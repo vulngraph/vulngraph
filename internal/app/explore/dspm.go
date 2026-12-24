@@ -334,10 +334,14 @@ func runDSPMAggregate(ctx context.Context, runner CypherRunner, query string) (R
 // DSPMSummaryHandler serves GET /api/dspm/summary.
 func (h *Handler) DSPMSummary(w http.ResponseWriter, r *http.Request) {
 	if h.cypher == nil {
-		errs.WriteHTTPError(w, errs.Internal("graph engine not available"))
+		errs.WriteHTTPError(w, errs.Unavailable("graph engine not available"))
 		return
 	}
 	out, err := DSPMSummaryFrom(r.Context(), h.cypher)
+	if writeIfGraphUnavailable(w, err) {
+		log.FromContext(r.Context()).Warn().Err(err).Msg("dspm summary: graph engine unavailable")
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("dspm summary failed")
 		errs.WriteHTTPError(w, errs.Internal("dspm summary failed: "+err.Error()))
@@ -418,7 +422,7 @@ LIMIT %d`, clause, limit), nil
 // unchanged — only the predicate and the ranking move server-side.
 func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 	if h.cypher == nil {
-		errs.WriteHTTPError(w, errs.Internal("graph engine not available"))
+		errs.WriteHTTPError(w, errs.Unavailable("graph engine not available"))
 		return
 	}
 	lens := DSPMLens(r.URL.Query().Get("lens"))
@@ -432,6 +436,10 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.cypher.RunCypher(r.Context(), query, limit, limit)
+	if writeIfGraphUnavailable(w, err) {
+		log.FromContext(r.Context()).Warn().Err(err).Str("lens", string(lens)).Msg("dspm stores: graph engine unavailable")
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("lens", string(lens)).Msg("dspm stores failed")
 		errs.WriteHTTPError(w, errs.Internal("dspm stores failed: "+err.Error()))

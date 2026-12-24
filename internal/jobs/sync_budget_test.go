@@ -227,12 +227,13 @@ func TestCollectWithinBudget_UnawareCollectorCutAtDeadlineIsForcedPartial(t *tes
 }
 
 // A budget explains a partial sync only with progress: some scope read in
-// full and no unread scope left behind for longer than the stale window. An
-// unreachable region is exempt from the age and named as its own cause.
+// full and no unread scope, an unreachable region included, left behind for
+// longer than the stale window. A region unreachable within the window is
+// named as its own cause.
 func TestSyncPartialCause(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	recent, old := now.Add(-2*time.Hour), now.Add(-48*time.Hour)
-	reads := map[string]time.Time{"org/a": recent, "org/b": recent, "org/stuck": old}
+	reads := scopeReadTimes{known: true, at: map[string]time.Time{"org/a": recent, "org/b": recent, "org/stuck": old}}
 	budget := func(read, unread []string) collect.Result {
 		return collect.Result{Partial: true, BudgetOnly: true, ReadScopes: read, UnreadScopes: unread}
 	}
@@ -264,6 +265,13 @@ func TestSyncPartialCause(t *testing.T) {
 			assert.Equal(t, tc.want, syncPartialCause(tc.res, tc.onlyBudget, reads, tc.created, now))
 		})
 	}
+	t.Run("read times that could not be loaded leave the age unknown, not stale", func(t *testing.T) {
+		unknown := scopeReadTimes{}
+		assert.Empty(t, syncPartialCause(budget([]string{"org/a"}, []string{"org/b"}), true, unknown, recent, now),
+			"an unread part of unknown age is not progress")
+		assert.Equal(t, connector.PartialCauseBudget, syncPartialCause(budget([]string{"org/a"}, nil), true, unknown, old, now),
+			"with nothing left unread no age is needed")
+	})
 }
 
 // delStore records every write deletion reconciliation could make.
@@ -398,31 +406,35 @@ func TestScopeReads_CarryToTheNextSweep(t *testing.T) {
 	first := time.Unix(1000, 0)
 	second := time.Unix(2000, 0)
 
-	cfg := withScopeReads(ctx, store, "conn", base)
+	cfg, known := withScopeReads(ctx, store, "conn", base)
+	assert.True(t, known)
 	assert.NotContains(t, cfg, collect.ScopeReadsConfigKey, "nothing read yet, nothing handed on")
 	recordScopeReads(ctx, store, "conn", nil, first)
 	assert.Zero(t, store.writes, "a sweep that read no scope in full writes nothing")
 
 	recordScopeReads(ctx, store, "conn", []string{"eu-west-1", "global services"}, first)
 	recordScopeReads(ctx, store, "conn", []string{"global services"}, second)
-	cfg = withScopeReads(ctx, store, "conn", base)
+	cfg, _ = withScopeReads(ctx, store, "conn", base)
 	got := collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey])
 	assert.True(t, got["eu-west-1"].Equal(first), "a scope the later sweep did not read keeps its read")
 	assert.True(t, got["global services"].Equal(second))
 	assert.NotContains(t, base, collect.ScopeReadsConfigKey, "the connector's own config map is never written")
 	assert.Equal(t, "eu-west-1", cfg["region"])
-	assert.NotContains(t, withScopeReads(ctx, store, "other", base), collect.ScopeReadsConfigKey,
+	other, _ := withScopeReads(ctx, store, "other", base)
+	assert.NotContains(t, other, collect.ScopeReadsConfigKey,
 		"one connector's reads never reorder another's sweep")
 }
 
-// A store that cannot be read costs only the order, and the sweep's reads are
-// still recorded: a failed read must not cost the write.
+// A store that cannot be read costs the order and leaves the read ages
+// unknown, and the sweep's reads are still recorded: a failed read must not
+// cost the write.
 func TestScopeReads_StoreFailuresFallBackToThePlainOrder(t *testing.T) {
 	ctx := t.Context()
 	base := map[string]string{"region": "eu-west-1"}
 	store := &fakeScopeReadStore{readErr: errors.New("connection refused")}
-	cfg := withScopeReads(ctx, store, "conn", base)
+	cfg, known := withScopeReads(ctx, store, "conn", base)
 	assert.Equal(t, base, cfg)
+	assert.False(t, known, "unread read times are unknown, not none")
 	recordScopeReads(ctx, store, "conn", []string{"r1"}, time.Unix(1, 0))
 	assert.Equal(t, 1, store.writes)
 
@@ -436,11 +448,24 @@ func TestScopeReads_StoreFailuresFallBackToThePlainOrder(t *testing.T) {
 func TestUnreachableSince(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	created := now.Add(-30 * 24 * time.Hour)
-	reads := map[string]time.Time{"eu-west-1": now.Add(-2 * time.Hour), "me-south-1": time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)}
+	reads := scopeReadTimes{known: true, at: map[string]time.Time{"eu-west-1": now.Add(-2 * time.Hour), "me-south-1": time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)}}
 	res := collect.Result{UnreachableScopes: []string{"eu-west-1", "me-south-1", "af-south-1"}}
 	assert.Equal(t, "region me-south-1 unreachable since 2026-11-20T08:00:00Z (its last full read); "+
 		"region af-south-1 unreachable and never read in full", unreachableSince(res, reads, created, now))
 	assert.Empty(t, unreachableSince(collect.Result{UnreachableScopes: []string{"af-south-1"}}, reads, now.Add(-time.Hour), now),
 		"a young connector has not had the window yet")
 	assert.Empty(t, unreachableSince(collect.Result{}, reads, created, now))
+}
+
+// Read times that could not be loaded are unknown, never "never read": the
+// note says so, and says why the sync is not counted as progress.
+func TestUnreachableSince_UnknownReadTimes(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	res := collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"eu-west-1"},
+		UnreadScopes: []string{"me-south-1", "us-east-2"}, UnreachableScopes: []string{"me-south-1"}}
+	note := unreachableSince(res, scopeReadTimes{}, now.Add(-30*24*time.Hour), now)
+	assert.Contains(t, note, "region me-south-1 unreachable; last full read unknown")
+	assert.Contains(t, note, "not counted as progress")
+	assert.NotContains(t, note, "never read in full")
+	assert.Empty(t, syncPartialCause(res, true, scopeReadTimes{}, now.Add(-30*24*time.Hour), now), "the connector stays partial")
 }

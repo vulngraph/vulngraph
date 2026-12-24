@@ -11123,8 +11123,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
-		Old:  "\t\tif now.Sub(lastFullRead(reads, s, created)) > connector.DefaultStaleAfter {\n",
-		New:  "\t\tif false && now.Sub(lastFullRead(reads, s, created)) > connector.DefaultStaleAfter {\n",
+		Old:  "\t\tif now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {\n",
+		New:  "\t\tif false && now.Sub(lastFullRead(reads.at, s, created)) > connector.DefaultStaleAfter {\n",
 		Why:  "a scope no sweep reaches any more (one repository too big for the budget) reads as in progress forever",
 	},
 	{
@@ -11165,8 +11165,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_budget.go",
-		Old:  "\tfor _, s := range res.UnreadScopes {\n\t\tif now.Sub(lastFullRead(reads, s, created))",
-		New:  "\tfor _, s := range res.UnreadScopes {\n\t\tif slices.Contains(res.UnreachableScopes, s) {\n\t\t\tcontinue\n\t\t}\n\t\tif now.Sub(lastFullRead(reads, s, created))",
+		Old:  "\tfor _, s := range res.UnreadScopes {\n\t\tif now.Sub(lastFullRead(reads.at, s, created))",
+		New:  "\tfor _, s := range res.UnreadScopes {\n\t\tif slices.Contains(res.UnreachableScopes, s) {\n\t\t\tcontinue\n\t\t}\n\t\tif now.Sub(lastFullRead(reads.at, s, created))",
 		Why:  "a region an egress rule always blocks is exempt from the age rule, so it reads as in progress forever",
 	},
 	{
@@ -11197,6 +11197,27 @@ var mutations = []Mutation{
 		New:         "\tlightControlGate = 1 << 30\n",
 		Why:         "no run meets the light-read gate, so the check never applies and a hostile query holding light reads up passes unnoticed",
 		MutatesTest: true,
+	},
+	{
+		Guard: "TestUnreachableSince_UnknownReadTimes", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\tif !reads.known {\n\t\tfor _, s := range res.UnreachableScopes {\n",
+		New:  "\tif false {\n\t\tfor _, s := range res.UnreachableScopes {\n",
+		Why:  "read times that could not be loaded read as never read, so the note says \"never read in full\", which nobody measured",
+	},
+	{
+		Guard: "TestSyncPartialCause", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\tif !reads.known && len(res.UnreadScopes) > 0 {\n",
+		New:  "\tif false && !reads.known && len(res.UnreadScopes) > 0 {\n",
+		Why:  "a budget-limited sync whose read times could not be loaded reads as in progress though the age of what it left unread is unknown",
+	},
+	{
+		Guard: "TestScopeReads_StoreFailuresFallBackToThePlainOrder", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_budget.go",
+		Old:  "\t\treturn cfg, false\n",
+		New:  "\t\treturn cfg, true\n",
+		Why:  "a failed read of the scope read times reports them known, so every scope reads as never read",
 	},
 	{
 		Guard: "TestRecordSyncNoted", Pkg: "./internal/app/connector",

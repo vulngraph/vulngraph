@@ -3,13 +3,27 @@ package aws
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
+
+// The services named as cut are the ones that returned only after the scope's
+// context ended; one that finished before is not named.
+func TestServiceTiming_UnfinishedAreTheOnesTheEndCut(t *testing.T) {
+	timing := newServiceTiming()
+	ctx, cancel := context.WithCancel(t.Context())
+	timing.done(ctx, "s3", time.Now())
+	cancel()
+	timing.done(ctx, "iam", time.Now())
+	timing.done(ctx, "route53", time.Now())
+	require.Equal(t, []string{"iam", "route53"}, timing.unfinishedNames())
+}
 
 // One sweep writes one info line naming how long each global service took
 // and one with the IAM read's phases and throttled retries, so the next slow

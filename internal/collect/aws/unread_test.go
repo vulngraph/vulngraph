@@ -3,7 +3,9 @@ package aws
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -124,60 +126,137 @@ func TestCollect_SilentlyCutRegionIsUnread(t *testing.T) {
 func TestRunGlobalScope_CutWhenTheDeadlinePassedWithoutAFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, cut := runGlobalScope(ctx, time.Now(), func(context.Context) { cancel() })
+	_, cut := runGlobalScope(ctx, time.Now(), false, &collect.Result{}, func(context.Context) []string { cancel(); return nil })
 	require.ErrorIs(t, cut, context.Canceled, "a scope that returned nil after the deadline is cut")
 
-	_, cut = runGlobalScope(t.Context(), time.Now(), func(context.Context) {})
+	_, cut = runGlobalScope(t.Context(), time.Now(), false, &collect.Result{}, func(context.Context) []string { return nil })
 	require.NoError(t, cut, "a scope that returned before the deadline is not cut")
 }
 
-// Global services hold at most their share of the budget: past it they are
-// cut with errGlobalServicesShare while the sweep's own context lives on for
-// the scopes behind them. The share is of the whole budget, so a scope
-// started late is cut by the sweep's deadline first, with its error.
+// Global services hold at most their share of the budget — half behind other
+// scopes, all but the regions' reserve when they lead: past it they are cut
+// with errGlobalServicesShare, named in the note, while the sweep's own
+// context lives on for the scopes behind them. The share is of the whole
+// budget, so a scope started late is cut by the sweep's deadline first, with
+// its error, and the budget note covers it.
 func TestRunGlobalScope_HeldToItsShare(t *testing.T) {
-	sweepStart := time.Now()
-	ctx, cancel := context.WithDeadline(t.Context(), sweepStart.Add(400*time.Millisecond))
-	defer cancel()
-	took, cut := runGlobalScope(ctx, sweepStart, func(ctx context.Context) { <-ctx.Done() })
-	require.ErrorIs(t, cut, errGlobalServicesShare)
-	require.NotErrorIs(t, cut, context.DeadlineExceeded, "a share cut must not read as the deadline (sweepLedger.finish)")
-	require.NoError(t, ctx.Err(), "the sweep goes on")
-	require.Less(t, took, 350*time.Millisecond)
-	require.GreaterOrEqual(t, took, 150*time.Millisecond)
+	const budget = 500 * time.Millisecond
+	for _, tt := range []struct {
+		name     string
+		led      bool
+		min, max time.Duration
+		share    string
+	}{
+		{"behind other scopes: half", false, 200 * time.Millisecond, 300 * time.Millisecond, "(0s of 1s)"},
+		{"leading: all but the regions' reserve", true, 350 * time.Millisecond, 450 * time.Millisecond, "(0s of 1s)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sweepStart := time.Now()
+			ctx, cancel := context.WithDeadline(t.Context(), sweepStart.Add(budget))
+			defer cancel()
+			var res collect.Result
+			took, cut := runGlobalScope(ctx, sweepStart, tt.led, &res, func(ctx context.Context) []string { <-ctx.Done(); return []string{"iam", "s3"} })
+			require.ErrorIs(t, cut, errGlobalServicesShare)
+			require.NotErrorIs(t, cut, context.DeadlineExceeded, "a share cut must not read as the deadline (sweepLedger.finish)")
+			require.NoError(t, ctx.Err(), "the sweep goes on")
+			require.GreaterOrEqual(t, took, tt.min)
+			require.Less(t, took, tt.max)
+			require.Equal(t, []string{"global services used their share of the collection budget " + tt.share + "; iam, s3 not fully read; they lead the next sweep"}, res.PartialReasons)
+		})
+	}
 
 	late, cancelLate := context.WithDeadline(t.Context(), time.Now().Add(50*time.Millisecond))
 	defer cancelLate()
-	_, cut = runGlobalScope(late, time.Now().Add(-time.Hour), func(ctx context.Context) { <-ctx.Done() })
+	var res collect.Result
+	_, cut := runGlobalScope(late, time.Now().Add(-time.Hour), false, &res, func(ctx context.Context) []string { <-ctx.Done(); return nil })
 	require.ErrorIs(t, cut, context.DeadlineExceeded)
+	require.Empty(t, res.PartialReasons, "the deadline's own note explains a deadline cut")
 }
 
-// Global services that lead the sweep and run past their share are cut there:
-// the regions behind them are still read, and global services, unread and not
-// stamped, lead the next sweep again.
-func TestCollect_GlobalServicesHoldOnlyTheirShare(t *testing.T) {
+func TestShareCutReason(t *testing.T) {
+	require.Equal(t, "global services used their share of the collection budget (16m0s of 20m0s); iam not fully read; they lead the next sweep",
+		shareCutReason(16*time.Minute, 20*time.Minute, []string{"iam"}))
+	require.Equal(t, "global services used their share of the collection budget (10m0s of 20m0s); some of them not fully read; they lead the next sweep",
+		shareCutReason(10*time.Minute, 20*time.Minute, nil))
+}
+
+// globalSweeps runs Collect sweeps of regions r1..r3 and a global services
+// scope that needs need of each sweep's budget, handing each sweep's read
+// stamps to the next the way sync does.
+type globalSweeps struct {
+	c      *Collector
+	cfg    map[string]string
+	budget time.Duration
+	reads  map[string]time.Time
+	n      int
+}
+
+func newGlobalSweeps(t *testing.T, budget, need time.Duration) *globalSweeps {
+	t.Helper()
 	noNetworkCfg(t)
-	at := func(sec int64) time.Time { return time.Unix(sec, 0) }
 	cfg := staticKeysFor("123456789012")
-	cfg["region"], cfg["regions"] = "r1", "r1,r2"
-	cfg[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(map[string]time.Time{"r1": at(2), "r2": at(2), globalServicesScope: at(1)})
+	cfg["region"], cfg["regions"] = "r1", "r1,r2,r3"
 	c := withSTS(&Collector{newClient: regionClient("r1", fakeRegion())}, &fakeSTS{account: "123456789012"})
-	var globalRan bool
-	c.globalServices = func(ctx context.Context, _ map[string]string, _ string, _ time.Time, _ skipFunc, _ *sweepTally, _ *sync.Mutex, _ *collect.Result) {
-		globalRan = true
-		<-ctx.Done() // an IAM read that would run on to any deadline
+	c.globalServices = func(ctx context.Context, _ map[string]string, _ string, _ time.Time, _ skipFunc, _ *sweepTally, _ *sync.Mutex, _ *collect.Result) []string {
+		select {
+		case <-ctx.Done():
+			return []string{"iam"}
+		case <-time.After(need):
+			return nil
+		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	return &globalSweeps{c: c, cfg: cfg, budget: budget, reads: map[string]time.Time{}}
+}
+
+func (s *globalSweeps) sweep(t *testing.T) collect.Result {
+	t.Helper()
+	cfg := maps.Clone(s.cfg)
+	cfg[collect.ScopeReadsConfigKey] = collect.EncodeScopeReads(s.reads)
+	ctx, cancel := context.WithTimeout(t.Context(), s.budget)
 	defer cancel()
-
-	res, err := c.Collect(ctx, cfg)
-
+	res, err := s.c.Collect(ctx, cfg)
 	require.NoError(t, err)
-	require.True(t, globalRan)
+	s.n++
+	for _, scope := range res.ReadScopes {
+		s.reads[scope] = time.Unix(int64(s.n), 0)
+	}
+	return res
+}
+
+// Global services that never finish and lead the sweep are cut at all but
+// the regions' reserve: the regions behind them are still read, the cut is
+// named, and global services, unread and not stamped, lead the next sweep.
+func TestCollect_GlobalServicesHoldOnlyTheirShare(t *testing.T) {
+	s := newGlobalSweeps(t, 4*time.Second, time.Hour)
+	s.reads = map[string]time.Time{"r1": time.Unix(2, 0), "r2": time.Unix(2, 0), "r3": time.Unix(2, 0), globalServicesScope: time.Unix(1, 0)}
+
+	res := s.sweep(t)
+
 	require.True(t, res.Partial)
 	require.Equal(t, []string{globalServicesScope}, res.UnreadScopes)
-	require.ElementsMatch(t, []string{"r1", "r2"}, res.ReadScopes, "global services leading did not stamp themselves read")
-	require.Less(t, res.ScopeDurations[globalServicesScope], 3*time.Second, "held to half the budget")
+	require.ElementsMatch(t, []string{"r1", "r2", "r3"}, res.ReadScopes, "global services leading did not stamp themselves read")
+	require.Less(t, res.ScopeDurations[globalServicesScope], 3600*time.Millisecond, "the regions keep their reserve")
+	require.Contains(t, res.PartialReasons, "global services used their share of the collection budget (3s of 4s); iam not fully read; they lead the next sweep")
+}
+
+// Global services that need 70% of the budget (more than the half they get
+// behind other scopes) are read in full within two sweeps, and again at
+// least every second sweep after, while every region is read every sweep.
+func TestCollect_GlobalServicesNeedingMostOfTheBudgetMakeProgress(t *testing.T) {
+	const budget = 1500 * time.Millisecond
+	s := newGlobalSweeps(t, budget, budget*7/10)
+	lastGlobal := 0
+	for sweep := 1; sweep <= 4; sweep++ {
+		res := s.sweep(t)
+		require.Subset(t, res.ReadScopes, []string{"r1", "r2", "r3"}, "sweep %d: the regions advance", sweep)
+		if slices.Contains(res.ReadScopes, globalServicesScope) {
+			lastGlobal = sweep
+		} else {
+			require.Contains(t, res.UnreadScopes, globalServicesScope)
+		}
+		require.LessOrEqual(t, sweep-lastGlobal, 1, "sweep %d: global services unread for two sweeps running", sweep)
+	}
+	require.NotZero(t, lastGlobal)
 }
 
 func TestSweepLedger(t *testing.T) {

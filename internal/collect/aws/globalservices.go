@@ -39,7 +39,7 @@ func collectGlobalServices(
 	tally *sweepTally,
 	resultMu *sync.Mutex,
 	result *collect.Result,
-) {
+) (unfinished []string) {
 	type globalTask struct {
 		name string
 		fn   func()
@@ -196,7 +196,7 @@ func collectGlobalServices(
 				}
 			}()
 			tally.started()
-			defer timing.done(task.name, time.Now())
+			defer timing.done(ctx, task.name, time.Now())
 			task.fn()
 		}(task)
 	}
@@ -218,10 +218,12 @@ func collectGlobalServices(
 			Dur("elapsed", globalElapsed).
 			Msg("global services collection took longer than expected")
 	}
+	return timing.unfinishedNames()
 }
 
 // globalServicesFunc is collectGlobalServices' shape (Collector.globalServices).
-type globalServicesFunc = func(ctx context.Context, cfg map[string]string, accountID string, now time.Time, skip skipFunc, tally *sweepTally, resultMu *sync.Mutex, result *collect.Result)
+// It returns the services that were still running when ctx ended.
+type globalServicesFunc = func(ctx context.Context, cfg map[string]string, accountID string, now time.Time, skip skipFunc, tally *sweepTally, resultMu *sync.Mutex, result *collect.Result) []string
 
 func (c *Collector) readGlobalServices() globalServicesFunc {
 	if c.globalServices != nil {
@@ -258,20 +260,31 @@ func globalAssets(
 // serviceTiming is how long each global service took this sweep, logged once
 // at info when they have all returned, a sweep the deadline cut included: the
 // scope's one duration in "connector sync phases" cannot say which service
-// held it.
+// held it. unfinished is the services that returned only once ctx had ended:
+// the ones its end cut off.
 type serviceTiming struct {
-	mu   sync.Mutex
-	took map[string]time.Duration
+	mu         sync.Mutex
+	took       map[string]time.Duration
+	unfinished map[string]bool
 }
 
 func newServiceTiming() *serviceTiming {
-	return &serviceTiming{took: map[string]time.Duration{}}
+	return &serviceTiming{took: map[string]time.Duration{}, unfinished: map[string]bool{}}
 }
 
-func (t *serviceTiming) done(name string, started time.Time) {
+func (t *serviceTiming) done(ctx context.Context, name string, started time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.took[name] = time.Since(started)
+	if ctx.Err() != nil {
+		t.unfinished[name] = true
+	}
+}
+
+func (t *serviceTiming) unfinishedNames() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Sorted(maps.Keys(t.unfinished))
 }
 
 // slowest is the service that took longest, "" when none ran.

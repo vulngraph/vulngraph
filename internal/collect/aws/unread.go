@@ -3,7 +3,9 @@ package aws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -31,20 +33,38 @@ func sweepScopes(cfg map[string]string, regions []string, withGlobal bool) []str
 	return out
 }
 
-// globalServicesShare is the most of the collection budget global services
-// may hold, as a divisor of it: half. Their services run concurrently and the
-// slowest (IAM, on a large account) sets the scope's time; without a cap one
-// slow read ran on to the deadline from wherever in the order it started, and
-// every scope behind it went unread (a sweep logged 832 s of global services
-// and left me-south-1 unstarted). With it, at least half the budget is left
-// for the regions however global services fare.
-const globalServicesShare = 2
+// Global services' share of the collection budget. Their services run
+// concurrently and the slowest (IAM, on a large account) sets the scope's
+// time; without a cap one slow read ran on to the deadline from wherever in
+// the order it started, and every scope behind it went unread (a sweep logged
+// 832 s of global services and left me-south-1 unstarted).
+//
+// Behind other scopes they hold at most half the budget (globalServicesShare,
+// a divisor). Leading the sweep, they hold all of it but regionsReserve (a
+// divisor: a fifth), so the regions always advance. A cut global scope is not
+// stamped read (errGlobalServicesShare), so it is the least recently read
+// scope and leads the next sweep with the larger share: global services that
+// need up to four fifths of the budget are read in full within two sweeps,
+// and the regions are read in turn with what is left.
+const (
+	globalServicesShare = 2
+	regionsReserve      = 5
+)
+
+// globalServicesBudget is how long global services may run in a collection
+// budget of budget: they lead the sweep when led.
+func globalServicesBudget(budget time.Duration, led bool) time.Duration {
+	if led {
+		return budget - budget/regionsReserve
+	}
+	return budget / globalServicesShare
+}
 
 // errGlobalServicesShare is why global services stopped when they used their
 // share. It is deliberately not context.DeadlineExceeded: sweepLedger.finish
 // stamps a scope the deadline cut while it led, and a scope cut by its share
 // did not have the whole budget. Left unstamped, it is the least recently read
-// scope and leads the next sweep, which resumes it with a fresh share.
+// scope and leads the next sweep, which resumes it with the leading share.
 var errGlobalServicesShare = errors.New("global services used their share of the collection budget")
 
 // runGlobalScope runs global services and returns how long they took and why
@@ -56,23 +76,43 @@ var errGlobalServicesShare = errors.New("global services used their share of the
 // scope that finished right at either end is then read again first next
 // sweep, which costs nothing. A ctx without a deadline has no budget to share.
 // The caller does not start the scope once ctx has ended.
-func runGlobalScope(ctx context.Context, sweepStart time.Time, fn func(ctx context.Context)) (took time.Duration, cut error) {
+//
+// A share cut is named in result's PartialReasons (shareCutReason): the
+// collection budget itself did not run out, so the sync's budget note says
+// nothing about it.
+func runGlobalScope(ctx context.Context, sweepStart time.Time, led bool, result *collect.Result, fn func(ctx context.Context) []string) (took time.Duration, cut error) {
 	scoped, cancel := ctx, context.CancelFunc(func() {})
+	var share, budget time.Duration
 	if deadline, ok := ctx.Deadline(); ok {
-		share := deadline.Sub(sweepStart) / globalServicesShare
+		budget = deadline.Sub(sweepStart)
+		share = globalServicesBudget(budget, led)
 		scoped, cancel = context.WithDeadlineCause(ctx, time.Now().Add(share), errGlobalServicesShare)
 	}
 	defer cancel()
 	started := time.Now()
-	fn(scoped)
+	unfinished := fn(scoped)
 	took = time.Since(started)
 	if err := ctx.Err(); err != nil {
 		return took, err
 	}
 	if scoped.Err() != nil {
-		return took, context.Cause(scoped)
+		cut = context.Cause(scoped)
+		if errors.Is(cut, errGlobalServicesShare) {
+			result.PartialReasons = append(result.PartialReasons, shareCutReason(share, budget, unfinished))
+		}
+		return took, cut
 	}
 	return took, nil
+}
+
+// shareCutReason is the connector note for global services cut at their share.
+func shareCutReason(share, budget time.Duration, unfinished []string) string {
+	what := "some of them"
+	if len(unfinished) > 0 {
+		what = strings.Join(unfinished, ", ")
+	}
+	return fmt.Sprintf("global services used their share of the collection budget (%s of %s); %s not fully read; they lead the next sweep",
+		share.Round(time.Second), budget.Round(time.Second), what)
 }
 
 // sweepLedger is what one sweep did with its scopes: unread names the ones not

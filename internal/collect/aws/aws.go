@@ -267,8 +267,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			break
 		}
 		if scope == globalServicesScope {
-			took, cut := runGlobalScope(ctx, now, func(ctx context.Context) {
-				c.readGlobalServices()(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+			took, cut := runGlobalScope(ctx, now, leads, &result, func(ctx context.Context) []string {
+				return c.readGlobalServices()(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
 			})
 			scopeDurations[globalServicesScope] = took
 			swept.finish(globalServicesScope, cut, leads)

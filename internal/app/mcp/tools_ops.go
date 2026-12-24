@@ -33,7 +33,8 @@ type SuppressionLister interface {
 // WithDriftEvents registers the read-only list_drift_events tool.
 func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 	h.register(tool{
-		Name: "list_drift_events",
+		Name:        "list_drift_events",
+		Annotations: annRead,
 		Description: "Inventory changes (new assets, new exposures, changed assets) within a lookback window, newest first, as GET /api/drift/events, " +
 			"each with its open-finding count (findings_known false means the findings were not read, not that there are none). " +
 			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means the limit cut the read, " +
@@ -93,7 +94,8 @@ const (
 // WithSuppressionList registers the read-only list_suppressions tool.
 func (h *Handler) WithSuppressionList(l SuppressionLister) *Handler {
 	h.register(tool{
-		Name: "list_suppressions",
+		Name:        "list_suppressions",
+		Annotations: annRead,
 		Description: "Suppressions (findings silenced until an expiry), as GET /api/suppressions, each with who suppressed it, why, when it expires and whether it has expired. " +
 			"status filters: active (not yet expired), expiring (active and expiring within " + fmt.Sprint(int(suppress.ExpiryNoticeWindow/(24*time.Hour))) +
 			" days; a subset of active) or expired (the finding is back in triage). Omit it for all. Read only.",

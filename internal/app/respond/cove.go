@@ -201,22 +201,3 @@ func envConcernLabel(c asset.EnvClassification) string {
 	}
 	return "unknown-environment (treated as production)"
 }
-
-func envTag(a asset.Asset) string {
-	return tagOf(a, "environment", "env", "Environment", "Env")
-}
-
-// tagOf returns the first non-empty value among the given tag or metadata keys,
-// checking tags before metadata for each key. The shared reader for the handful
-// of "what does the owner call this" lookups (environment, owner, team).
-func tagOf(a asset.Asset, keys ...string) string {
-	for _, k := range keys {
-		if v := a.Tags[k]; v != "" {
-			return v
-		}
-		if v := a.Metadata[k]; v != "" {
-			return v
-		}
-	}
-	return ""
-}

@@ -52,6 +52,17 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, sem chan struct{
 		ac.Blast = summarizeBlast(a.ID, br, s.reachRisk(ctx, br))
 		return ""
 	})
+	if s.owners != nil {
+		spawn(ctx, wg, sem, "owner", func(string) { ac.Asset.Owner, ac.Asset.OwnerSource = "", OwnerUnknown }, func() string {
+			o, err := s.owners.ResolveOwner(ctx, a, s.ownerTagKeys)
+			if err != nil {
+				log.FromContext(ctx).Error().Err(err).Str("asset_id", a.ID).Msg("alertctx: owner lookup failed")
+				return "owner lookup failed"
+			}
+			ac.Asset.Owner, ac.Asset.OwnerSource = clean(o.Team), string(o.Source)
+			return ""
+		})
+	}
 	onFindingsFail := func(reason string) {
 		ac.Findings = Findings{Availability: Availability{Reason: reason}}
 		if isIdentity(a.Type) {
@@ -275,28 +286,18 @@ func isIdentity(assetType string) bool {
 	return false
 }
 
+// summarize is the asset block before its owner is resolved (fill): until
+// then the owner is unknown, never unowned.
 func summarize(a asset.Asset) AssetSummary {
+	env := asset.ClassifyEnvironment(a)
 	return AssetSummary{
 		ID: a.ID, Name: clean(a.Name), Type: a.Type, Provider: string(a.Provider),
 		AccountID: a.AccountID, Region: a.Region,
-		Environment: clean(tagOf(a, "environment", "env", "Environment", "Env")),
-		Owner:       clean(tagOf(a, "owner", "Owner", "team", "Team", "app.kubernetes.io/part-of")),
+		Environment: string(env.Env), EnvironmentSource: env.Source,
+		OwnerSource: OwnerUnknown,
 		PublicIP:    a.PublicIP, PrivateIP: a.PrivateIP, Domain: clean(a.Domain),
 		RiskScore: a.RiskScore, RiskScoreSource: RiskSourceStored, LastSeen: a.LastSeen,
 	}
-}
-
-// tagOf returns the first non-empty tag or metadata value among keys.
-func tagOf(a asset.Asset, keys ...string) string {
-	for _, k := range keys {
-		if v := a.Tags[k]; v != "" {
-			return v
-		}
-		if v := a.Metadata[k]; v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // clean makes cloud-originated text safe to embed in a one-line summary and

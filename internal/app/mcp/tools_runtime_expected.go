@@ -36,7 +36,8 @@ var expectedInputErrors = []error{
 // suggestion until a person confirms it.
 func (h *Handler) WithRuntimeExpected(w ExpectationWriter) *Handler {
 	h.register(tool{
-		Name: "mark_runtime_event_expected",
+		Name:        "mark_runtime_event_expected",
+		Annotations: annWrite,
 		Description: fmt.Sprintf("Suggest that one runtime rule on one workload is expected (for example a release job that opens a shell), "+
 			"with a reason. It is a suggestion a person must confirm: it never hides events, never changes a score or a decision, and "+
 			"does not count as expected until a person confirms it. It lapses after expires_in_days (1-%d). The rule must have events on "+

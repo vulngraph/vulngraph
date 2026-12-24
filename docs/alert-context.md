@@ -35,8 +35,12 @@ not.
 ## Per-asset context
 
 For each resolved asset (at most 5 are expanded; the rest are listed in
-`omitted_assets`): type, provider, account, region, `environment` and `owner`
-when tagged, `risk_score`; direct internet exposure; attacker-direction blast
+`omitted_assets`): type, provider, account, region, `environment` (always
+present: `prod`, `staging`, `dev` or `unknown`, classified as on the asset page,
+with `environment_source` naming the evidence), `owner` with `owner_source`
+(the owner the asset page shows, from tags, CODEOWNERS or the declaring repo:
+`tag`, `codeowners`, `iac`, `none` when nobody owns it, or `unknown` when it
+could not be resolved, which is never "unowned"), `risk_score`; direct internet exposure; attacker-direction blast
 radius (count, counts by type, top reachable assets by risk); open findings (by
 severity, must-fix with `must_fix_reason`, top by score); and, for identities,
 whether privilege-escalation paths exist (`can_escalate`, CIEM technique ids).

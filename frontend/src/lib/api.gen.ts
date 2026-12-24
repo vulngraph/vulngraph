@@ -3325,10 +3325,20 @@ export interface components {
             provider: string;
             account_id: string;
             region: string;
-            /** @description From the environment/env tag when present, else empty. */
-            environment: string;
-            /** @description From the owner/team tag when present, else empty. */
+            /**
+             * @description The environment classifier's verdict, the same GET /api/assets/{id} serves. unknown is a real answer: no tag, metadata, namespace or account name said, or they disagreed.
+             * @enum {string}
+             */
+            environment: "prod" | "staging" | "dev" | "unknown";
+            /** @description The evidence (tag:<key>, metadata:<key>, namespace, account_id, or conflict:<tier> when they disagreed); empty when nothing matched. */
+            environment_source: string;
+            /** @description The resolved owner team (ADR 089), the same GET /api/assets/{id} serves as owner.team. Empty when owner_source is none or unknown. */
             owner: string;
+            /**
+             * @description Where the owner came from. none means resolved and nobody owns it; unknown means the owner could not be resolved, never that nobody owns it.
+             * @enum {string}
+             */
+            owner_source: "tag" | "codeowners" | "iac" | "none" | "unknown";
             public_ip: string;
             private_ip: string;
             domain: string;
@@ -3994,7 +4004,11 @@ export interface components {
                 account_id?: string;
                 region?: string;
                 owner?: string;
-                environment?: string;
+                /**
+                 * @description The environment classifier's verdict on the resource (the same as classified_environment and GET /api/assets/{id}); absent when the finding has no resource asset.
+                 * @enum {string}
+                 */
+                environment?: "prod" | "staging" | "dev" | "unknown";
                 age_bucket?: string;
                 source_repo?: string;
                 source_confidence?: string;
@@ -4002,7 +4016,7 @@ export interface components {
                 source_reason?: string;
                 /** @description Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent). */
                 source_candidates?: number;
-                /** @description The environment classifier's verdict, which the safety band decides on; environment above is the owner's own tag value. */
+                /** @description The environment classifier's verdict, which the safety band decides on; environment above carries the same value. */
                 classified_environment?: string;
                 /** @description The evidence the classifier used. */
                 classified_environment_source?: string;

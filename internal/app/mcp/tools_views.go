@@ -35,7 +35,8 @@ type clustersResult struct {
 // WithFindingClusters registers the read-only list_finding_clusters tool.
 func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 	h.register(tool{
-		Name: "list_finding_clusters",
+		Name:        "list_finding_clusters",
+		Annotations: annRead,
 		Description: "Findings grouped by check, worst score first, as GET /api/findings/clusters (the grouped Findings view): " +
 			"per check its title, severity, source, remediation (only when every instance shares one fix; remediation_differs is true when they differ), top_finding_id (the highest-scored instance), worst score and band, how many findings (instances) on how many resources, " +
 			"whether it is known exploited, and when it was last detected. total_checks is the true number of checks; " +
@@ -76,7 +77,8 @@ type BeliefReader interface {
 // shape of GET /api/findings/{id}/context.
 func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
 	h.register(tool{
-		Name: "get_finding_belief",
+		Name:        "get_finding_belief",
+		Annotations: annRead,
 		Description: "The adjudicator's current belief on one finding, as GET /api/beliefs/{finding_id}: its claim, the severity and confidence it reached, " +
 			"its status and provenance, and the evidence it cites. A belief is a judgement with its grounds, not a fact: weigh the evidence. " +
 			"A finding with no belief yet is an error (not adjudicated), never a clean verdict.",
@@ -111,7 +113,8 @@ type SavedQueryReader interface {
 // running one is run_cypher with its text, under that tool's own guard.
 func (h *Handler) WithSavedQueries(r SavedQueryReader) *Handler {
 	h.register(tool{
-		Name: "list_saved_queries",
+		Name:        "list_saved_queries",
+		Annotations: annRead,
 		Description: "The saved Cypher queries, as GET /api/saved-queries: name, description, the Cypher text, its schedule and alerting, and the outcome of its newest run " +
 			"(schedule_error set means the stored schedule can never fire, so the detection is not running). " +
 			"This only lists them: to run one, pass its cypher to run_cypher.",
@@ -137,7 +140,8 @@ type PolicyReader interface {
 // the admin-only PUT.
 func (h *Handler) WithPolicy(r PolicyReader) *Handler {
 	h.register(tool{
-		Name: "get_policy",
+		Name:        "get_policy",
+		Annotations: annRead,
 		Description: "The autonomy policy, as GET /api/policy: the score at or above which a fix is suggested and the mode of each action class. " +
 			"Read only: it cannot be changed here, and only read-only observe actions ever run without a person's approval, whatever the policy says.",
 		InputSchema: objSchema(nil),

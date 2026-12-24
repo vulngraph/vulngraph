@@ -162,7 +162,7 @@ components:
 
     AlertAssetSummary:
       type: object
-      required: [id, name, type, provider, account_id, region, environment, owner, public_ip, private_ip, domain, risk_score, risk_score_source, last_seen]
+      required: [id, name, type, provider, account_id, region, environment, environment_source, owner, owner_source, public_ip, private_ip, domain, risk_score, risk_score_source, last_seen]
       properties:
         id: { type: string }
         name: { type: string }
@@ -170,8 +170,16 @@ components:
         provider: { type: string }
         account_id: { type: string }
         region: { type: string }
-        environment: { type: string, description: 'From the environment/env tag when present, else empty.' }
-        owner: { type: string, description: 'From the owner/team tag when present, else empty.' }
+        environment:
+          type: string
+          enum: [prod, staging, dev, unknown]
+          description: 'The environment classifier''s verdict, the same GET /api/assets/{id} serves. unknown is a real answer: no tag, metadata, namespace or account name said, or they disagreed.'
+        environment_source: { type: string, description: 'The evidence (tag:<key>, metadata:<key>, namespace, account_id, or conflict:<tier> when they disagreed); empty when nothing matched.' }
+        owner: { type: string, description: 'The resolved owner team (ADR 089), the same GET /api/assets/{id} serves as owner.team. Empty when owner_source is none or unknown.' }
+        owner_source:
+          type: string
+          enum: [tag, codeowners, iac, none, unknown]
+          description: 'Where the owner came from. none means resolved and nobody owns it; unknown means the owner could not be resolved, never that nobody owns it.'
         public_ip: { type: string }
         private_ip: { type: string }
         domain: { type: string }

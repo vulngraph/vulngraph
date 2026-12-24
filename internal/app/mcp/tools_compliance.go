@@ -105,8 +105,9 @@ func optionalBool(args map[string]any, key string) (bool, error) {
 // of GET /api/compliance/frameworks/{id} and /frameworks.
 func (h *Handler) registerCompliance(comp ComplianceComputer) {
 	h.register(tool{
-		Name:  "get_compliance",
-		pages: "requirements",
+		Name:        "get_compliance",
+		Annotations: annRead,
+		pages:       "requirements",
 		// Only the framework form pages; the summaries take no cursor or limit.
 		pagedWhen: func(args map[string]any) bool { id, _ := args["framework"].(string); return id != "" },
 		narrow:    complianceNarrow,

@@ -45,7 +45,8 @@ const knowledgeInstructions = "Before answering who owns something, who to escal
 func (h *Handler) WithKnowledge(r note.KnowledgeSource) *Handler {
 	h.knowledge = r
 	h.register(tool{
-		Name: toolSearchKnowledge,
+		Name:        toolSearchKnowledge,
+		Annotations: annRead,
 		Description: "Search the claims a person declared (the repo an asset deploys from, the accountable team, reviewers, a runbook, " +
 			"a tracker, an escalation channel, a ground rule) by relation, subject and text, at most 20. text is matched as words " +
 			"against the claim's value. Each result has the fields of get_asset_context's knowledge items, including use: rely only on " +

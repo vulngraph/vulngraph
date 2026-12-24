@@ -31,7 +31,8 @@ type validateIssue struct {
 // needs no graph engine and spends no Cypher budget.
 func (h *Handler) registerValidateCypher() {
 	h.register(tool{
-		Name: toolValidateCypher,
+		Name:        toolValidateCypher,
+		Annotations: annRead,
 		Description: "Check a Cypher query before run_cypher, without running it: the read-only guard plus a schema check " +
 			"for unknown labels, relationships and properties, relationships that are not loaded, a relationship used against " +
 			"its direction, an unescaped `Group`, the package labels Cypher cannot query, and flags compared to true/false. " +

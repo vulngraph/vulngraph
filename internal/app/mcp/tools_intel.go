@@ -30,7 +30,8 @@ type candidatesResult struct {
 // WithIntel registers the read-only list_intel_domains and list_phishing_candidates tools.
 func (h *Handler) WithIntel(r IntelReader) *Handler {
 	h.register(tool{
-		Name: "list_intel_domains",
+		Name:        "list_intel_domains",
+		Annotations: annRead,
 		Description: "The domains monitored for lookalikes, as GET /api/intel/domains: each with its id, the domain and when monitoring began. " +
 			"These are the domains phishing candidates are matched against.",
 		InputSchema: objSchema(nil),
@@ -43,7 +44,8 @@ func (h *Handler) WithIntel(r IntelReader) *Handler {
 		},
 	})
 	h.register(tool{
-		Name: "list_phishing_candidates",
+		Name:        "list_phishing_candidates",
+		Annotations: annRead,
 		Description: "Lookalike domains found for the monitored domains, as GET /api/intel/phishing: the candidate and the domain it imitates, the certificate issuer and dates, " +
 			"its similarity score, the AI triage verdict with its confidence and reasoning, and who cleared it. " +
 			"status is pending (the default: genuinely suspected, awaiting a person), confirmed, dismissed (a person said no) or auto_dismissed (cleared without a person). " +

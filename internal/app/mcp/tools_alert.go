@@ -22,7 +22,8 @@ type AlertContexter interface {
 // behind it are wired, like the graph tools.
 func (h *Handler) WithAlertContext(c AlertContexter) *Handler {
 	h.register(tool{
-		Name: "get_alert_context",
+		Name:        "get_alert_context",
+		Annotations: annRead,
 		Description: "Graph context for an alert. Give it the identifiers the alert carries (any mix of: asset id, " +
 			"ARN incl. assumed-role session ARN, EC2 instance id, public or private IP, hostname/DNS name, email, " +
 			"k8s namespace/name) and it resolves each to graph assets (with match_type and confidence), then returns per " +

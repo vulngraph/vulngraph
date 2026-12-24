@@ -37,7 +37,8 @@ var proposalInputErrors = []error{
 // the caller may not see.
 func (h *Handler) WithProposals(p KnowledgeProposer) *Handler {
 	h.register(tool{
-		Name: toolProposeKnowledge,
+		Name:        toolProposeKnowledge,
+		Annotations: annWrite,
 		Description: fmt.Sprintf("Propose a claim (the repo an asset deploys from, the accountable team, a runbook ...) for a person to "+
 			"review. relation, subject_kind (asset or account), subject_id and value are typed as for search_knowledge's claims. evidence "+
 			"lists up to %d references that show it, at least one {kind: asset|finding, id} you can read, plus optionally {kind: run, id} "+

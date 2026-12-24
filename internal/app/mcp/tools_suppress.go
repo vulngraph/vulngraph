@@ -26,7 +26,8 @@ var errNeedsHuman = errors.New("refused: this finding can only be suppressed by 
 // enforces it from the session.
 func (h *Handler) registerSuppressFinding(findingCtx FindingContextReader, sup SuppressionWriter) {
 	h.register(tool{
-		Name: "suppress_finding",
+		Name:        "suppress_finding",
+		Annotations: annDestructiveWrite,
 		Description: fmt.Sprintf("Suppress a low-urgency finding with a reason so it stops entering the decision pipeline, until the expiry (1-%d days) lapses and it re-enters triage. "+
 			"Refused for critical, must-fix, page/high-band or not-yet-scored findings: those need a person in the UI. Admin only.", mcpSuppressMaxDays),
 		InputSchema: objSchema(map[string]any{

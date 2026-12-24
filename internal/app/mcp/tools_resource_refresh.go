@@ -31,6 +31,7 @@ func (h *Handler) WithResourceRefresh(q groupRefreshQueue, assets AssetReader, c
 	h.register(tool{
 		limit:       limitResourceRefresh,
 		Name:        "request_security_group_refresh",
+		Annotations: annExternalWrite,
 		Description: "Request an audited AWS reread of one inventoried EC2 security group in the connector home region. Requires admin. Use after a discrepancy; poll get_resource_refresh_status with the returned ID. Never submit replacement rules.",
 		InputSchema: objSchema(map[string]any{"connector_id": strProp("AWS account connector ID"), "resource_id": strProp("EC2 security group ID")}, "connector_id", "resource_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -67,7 +68,9 @@ func (h *Handler) WithResourceRefresh(q groupRefreshQueue, assets AssetReader, c
 			return refreshReceipt(job), nil
 		}})
 	h.register(tool{
-		limit: limitResourceRefresh, Name: "request_connector_refresh",
+		limit:       limitResourceRefresh,
+		Name:        "request_connector_refresh",
+		Annotations: annExternalWrite,
 		Description: "Request an audited full inventory of one enabled cloud or Kubernetes connector, followed by estate-wide correlation and worker graph sync. Use for GCP firewall precedence, Azure NSG attachments, OCI compartment inventory, Cloudflare DNS or other discrepancies that need surrounding resources. Requires admin.",
 		InputSchema: objSchema(map[string]any{"connector_id": strProp("Inventory connector ID")}, "connector_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -103,6 +106,7 @@ func (h *Handler) WithResourceRefresh(q groupRefreshQueue, assets AssetReader, c
 	})
 	h.register(tool{
 		Name:        "get_resource_refresh_status",
+		Annotations: annRead,
 		Description: "Get the durable progress of an admin-requested resource or connector refresh. worker_graph_ready confirms worker graph sync after correlation; serving replicas may lag.",
 		InputSchema: objSchema(map[string]any{"refresh_id": strProp("ID returned by the refresh request")}, "refresh_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {

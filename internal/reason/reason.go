@@ -387,13 +387,13 @@ func provenanceLine(p respond.Provenance) string {
 		}
 		parts = append(parts, s)
 	}
-	// Environment and Owner are free-form cloud tags (Metadata["environment"] /
-	// a tagOf() lookup over owner/Owner/team/Team/app.kubernetes.io/part-of) —
-	// anyone with resource-tag write on the underlying cloud resource sets
-	// these, not just the account's operator. Fenced, as is SourceRepo (a repo
-	// name anyone who can create a repo in the org chooses). Connector/
-	// AccountID/Region/AgeBucket/SourceConfidence are operator-configured or
-	// derived, not attacker-settable text.
+	// Owner is a free-form cloud tag (asset.TagOwner over the owner tag keys)
+	// that anyone with resource-tag write on the underlying cloud resource
+	// sets, not just the account's operator; Environment is classified from
+	// such tags, so it is chosen through them too. Both are fenced, as is
+	// SourceRepo (a repo name anyone who can create a repo in the org chooses).
+	// Connector/AccountID/Region/AgeBucket/SourceConfidence are
+	// operator-configured or derived, not attacker-settable text.
 	if p.Environment != "" {
 		parts = append(parts, "env="+fence(p.Environment))
 	}

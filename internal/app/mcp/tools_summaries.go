@@ -26,7 +26,8 @@ type IdentityCensus interface {
 // WithIdentitySummary registers the read-only get_identity_summary tool.
 func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 	h.register(tool{
-		Name: "get_identity_summary",
+		Name:        "get_identity_summary",
+		Annotations: annRead,
 		Description: "The identity census, as GET /api/identity/summary: distinct people (deduplicated across accounts, not raw principal rows), " +
 			"workload identities, roles split by purpose, and staleness, with the populations each figure excludes. " +
 			"humans.distinct_known false means the people count was NOT MEASURED: either no IAM user's console access was read and no directory identity is collected, " +
@@ -52,7 +53,8 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 		return h
 	}
 	h.register(tool{
-		Name: "get_dspm_summary",
+		Name:        "get_dspm_summary",
+		Annotations: annRead,
 		Description: "The data-security tiles, as GET /api/dspm/summary: classified stores (total, sensitive, secret vaults, internal), " +
 			"how sensitivity was reached (asserted by a tag or resource type versus inferred from a name), exposure " +
 			"(public_confirmed, public_possible, public_unobserved, network_exposed), per-class counts, and encryption at rest. " +
@@ -87,7 +89,8 @@ type CostAtRiskReader interface {
 // WithCostSummary registers the read-only get_cost_summary tool.
 func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskReader) *Handler {
 	h.register(tool{
-		Name: "get_cost_summary",
+		Name:        "get_cost_summary",
+		Annotations: annRead,
 		Description: "Cost context, in two parts. collection is GET /api/cost/status: per-connector cost collection outcome and the IAM permission collection needs, " +
 			"so an empty cost view is explained (collected false means no cost data was stored, not that spend is zero). " +
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (findings scoring 60 or more on cost-bearing resources): the true total, " +
@@ -130,7 +133,8 @@ const noLLMBudgetNote = "No monthly LLM budget is configured: monthly_budget_usd
 // it is admin only.
 func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
 	h.register(tool{
-		Name: "get_llm_usage",
+		Name:        "get_llm_usage",
+		Annotations: annRead,
 		Description: "This month's LLM spend and budgets, as GET /api/llm/usage (admin only): spend by purpose and model, the interactive/background split, " +
 			"the monthly, interactive and per-user budgets, and unrecorded spend. A budget of 0 means unlimited; monthly_budget_configured says whether one is set. " +
 			"default_price_used_for_models lists the models whose recorded calls were charged at the high fallback price, from what each call stored; " +

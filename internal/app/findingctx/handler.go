@@ -321,8 +321,8 @@ type provenanceResp struct {
 	SourceReason     string `json:"source_reason,omitempty"`
 	SourceCandidates int    `json:"source_candidates"`
 	// ClassifiedEnvironment is the environment classifier's verdict on the
-	// resource, which the safety band decides on; environment above is the
-	// owner's own tag value. ClassifiedEnvironmentSource names the evidence.
+	// resource, which the safety band decides on; environment above carries
+	// the same value. ClassifiedEnvironmentSource names the evidence.
 	ClassifiedEnvironment       string `json:"classified_environment,omitempty"`
 	ClassifiedEnvironmentSource string `json:"classified_environment_source,omitempty"`
 }

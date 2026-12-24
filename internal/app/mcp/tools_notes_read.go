@@ -109,8 +109,9 @@ func (h *Handler) WithNoteReads(r NoteReader) *Handler {
 
 func (h *Handler) registerListNotes(r NoteReader) {
 	h.register(tool{
-		Name:  "list_notes",
-		pages: "notes",
+		Name:        "list_notes",
+		Annotations: annRead,
+		pages:       "notes",
 		// Only claims=all pages; the subject and relation forms take no cursor or limit.
 		pagedWhen: func(args map[string]any) bool { return args["claims"] == "all" },
 		narrow:    listNotesNarrow,
@@ -194,7 +195,8 @@ func readNotes(ctx context.Context, r NoteReader, args map[string]any, allClaims
 
 func (h *Handler) registerNoteGaps(r NoteReader) {
 	h.register(tool{
-		Name: "get_note_gaps",
+		Name:        "get_note_gaps",
+		Annotations: annRead,
 		Description: "Where agents asked for an asset's fix location over the last 7 days and nothing answered, for those that at least two distinct credentials asked about, " +
 			"as GET /api/notes/gaps: the subject, its account, how many lookups and credentials, and the deploys_from claim the account's IaC supports, if any " +
 			"(suggestions_known false means the suggestions could not be read, so a gap with no suggestion says nothing). " +
@@ -218,8 +220,9 @@ func (h *Handler) registerNoteGaps(r NoteReader) {
 
 func (h *Handler) registerNoteSuggestions(r NoteReader) {
 	h.register(tool{
-		Name:  "list_note_suggestions",
-		pages: "suggestions",
+		Name:        "list_note_suggestions",
+		Annotations: annRead,
+		pages:       "suggestions",
 		// limit counts accounts, and an account can hold more than one suggestion.
 		pageUnit: "account",
 		Description: fmt.Sprintf("Account claims the account's own IaC supports, as GET /api/notes/suggestions: per account the relation, the proposed value, how many of its resources agree "+

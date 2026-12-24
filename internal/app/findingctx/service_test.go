@@ -82,6 +82,19 @@ func TestContext_AssemblesAllSections(t *testing.T) {
 	require.Equal(t, "kev", fc.Factors[0].Source)
 }
 
+// A cached plan recorded with LLM residue (a stray closer, a zero-width
+// space) reads clean in the finding context, as on the Decisions page.
+func TestContext_CachedPlanTextIsCleaned(t *testing.T) {
+	find := fakeFindings{f: finding.Finding{ID: "f1"}}
+	reason := fakeReason{entry: reasoncache.Entry{
+		ActionClass: "observe", Summary: "watch it.\u200b", Rationale: "Nothing changes until a person approves running it.}\u200b",
+	}}
+	fc, err := svc(find, reason, fakeFactors{}).Context(context.Background(), "f1")
+	require.NoError(t, err)
+	require.Equal(t, "watch it.", fc.Reasoning.Summary)
+	require.Equal(t, "Nothing changes until a person approves running it.", fc.Reasoning.Rationale)
+}
+
 func TestContext_NotFound_Propagates(t *testing.T) {
 	find := fakeFindings{err: finding.ErrNotFound}
 	_, err := svc(find, fakeReason{}, fakeFactors{}).Context(context.Background(), "missing")

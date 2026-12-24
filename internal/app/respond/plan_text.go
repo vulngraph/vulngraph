@@ -66,10 +66,37 @@ var leakedContainer = regexp.MustCompile(`(?i)[ \t]*(?:</?(?:p|div|span)\s*/?>[ 
 // array closers after it ("}, ”}, "]).
 var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
 
+// invisibleChars are the zero-width and invisible format characters a model
+// leaks into plain text: zero-width space, non-joiner and joiner, word
+// joiner, BOM and soft hyphen. They render as nothing, so they carry no
+// meaning in a plan's prose and only break copying and matching.
+var invisibleChars = strings.NewReplacer("\u200b", "", "\u200c", "", "\u200d", "", "\u2060", "", "\ufeff", "", "\u00ad", "")
+
+// strayCloser is a run of } and ] at the end of prose: after a letter,
+// digit or sentence punctuation, not after a quote (a quoted value's closer
+// is trailingJSONResidue's to judge).
+var strayCloser = regexp.MustCompile(`([\pL\pN.!?)])[ \t]*[}\]][\s}\]]*$`)
+
+// trimUnpairedClosers drops the } and ] prose ends with when the text opens
+// neither: "…running it.}" is the end of a JSON object the field never
+// opened. Text that opens a brace or bracket anywhere ({"Effect": "Deny"},
+// [v2]) keeps its closers.
+func trimUnpairedClosers(text string) string {
+	if strings.ContainsAny(text, "{[") {
+		return text
+	}
+	if loc := strayCloser.FindStringSubmatchIndex(text); loc != nil {
+		return strings.TrimSpace(text[:loc[3]])
+	}
+	return text
+}
+
 // CleanPlanText is the text a plan's summary or rationale is recorded and
-// shown with: cut at a leaked control token, leaked <br>, <p>, <div> and
-// <span> tags dropped (a <br> before a newline keeps the newline), and JSON
-// closer residue at the end removed ("…on it.”}<br>" reads "…on it.").
+// shown with: cut at a leaked control token, invisible characters removed,
+// leaked <br>, <p>, <div> and <span> tags dropped (a <br> before a newline
+// keeps the newline), and JSON closer residue at the end removed ("…on
+// it.”}<br>" reads "…on it."), as is a trailing } or ] that closes nothing
+// ("…running it.}").
 // The residue is the close of a JSON string whose opening quote was never in
 // the field, so it is removed only when its quote has no partner: an odd
 // number of unescaped straight quotes, or a ” with no “ for it. A plan that
@@ -77,7 +104,7 @@ var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
 // The reasoner applies it to every fresh plan and Decide to every cached one;
 // the decision and queue responses apply it to rows recorded before it.
 func CleanPlanText(text string) string {
-	text = lineBreak.ReplaceAllStringFunc(StripControlTokens(text), func(m string) string {
+	text = lineBreak.ReplaceAllStringFunc(invisibleChars.Replace(StripControlTokens(text)), func(m string) string {
 		if strings.HasSuffix(m, "\n") {
 			return "\n"
 		}
@@ -87,7 +114,7 @@ func CleanPlanText(text string) string {
 	if loc := trailingJSONResidue.FindStringIndex(text); loc != nil && unpairedQuote(text, text[loc[0]:]) {
 		text = strings.TrimSpace(text[:loc[0]])
 	}
-	return text
+	return trimUnpairedClosers(text)
 }
 
 // unpairedQuote reports whether the quote opening residue closes a string

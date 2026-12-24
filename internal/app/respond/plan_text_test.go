@@ -115,6 +115,12 @@ func TestCleanPlanText(t *testing.T) {
 		{"pin the tag [v2]", "pin the tag [v2]"},
 		{"versions <2.0 and <none> are affected", "versions <2.0 and <none> are affected"},
 		{"a | b and <tag>", "a | b and <tag>"},
+		// A stray closer the text never opened, and invisible characters.
+		{"Nothing changes until a person approves running it.}", "Nothing changes until a person approves running it."},
+		{"Nothing changes until a person approves running it.}\u200b", "Nothing changes until a person approves running it."},
+		{"approve it.]} ", "approve it."},
+		{"zero\u200bwidth\ufeff text\u2060 stays readable", "zerowidth text stays readable"},
+		{"restrict {the policy}", "restrict {the policy}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

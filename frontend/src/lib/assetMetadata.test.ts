@@ -27,6 +27,18 @@ describe("presentMetadata", () => {
     expect(byKey.handler).toBeUndefined();
   });
 
+  test("group policies read as their names, like the user's own", () => {
+    const { rows } = presentMetadata({
+      group_policies: '[{"name":"group admins: AdministratorAccess","document":"{}"},{"name":"group admins: deny-billing"}]',
+      group_policies_complete: "true",
+    });
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    expect(byKey.group_policies).toMatchObject({ label: "Group policies", value: "group admins: AdministratorAccess, group admins: deny-billing" });
+    expect(byKey.group_policies.items).toBeUndefined();
+    expect(byKey.group_policies_complete.label).toBe("Group policies read");
+    expect(presentMetadata({ group_policies: "[]" }).rows[0].value).toBe("none");
+  });
+
   test("the CIEM admin signal is bookkeeping, a Workspace identity's is_admin a fact", () => {
     const aws = presentMetadata({ admin_known: "true", is_admin: "true", admin_denies: "s3:DeleteBucket" });
     expect(aws.rows).toEqual([]);

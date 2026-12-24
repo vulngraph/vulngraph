@@ -2441,6 +2441,20 @@ var mutations = []Mutation{
 		Why:  "an IAM user's group policy documents stay in the frame head, so every complete context carries them and a large estate outgrows the context budget",
 	},
 	{
+		Guard: "TestAnalyze_UserWithUnreadGroupsIsNotGraded", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/privilege_tier.go",
+		Old:  "groupsRead := a.Type != \"iam_user\" || a.Metadata[MetaGroupPoliciesComplete] == \"true\"",
+		New:  "groupsRead := true",
+		Why:  "a user whose groups were not read grades standard with no paths, so a throttled group read resolves the findings its groups give it and they reopen on the next good sweep",
+	},
+	{
+		Guard: "TestCollectUsers_GroupPolicies", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/iam_user_groups.go",
+		Old:  "\t\tcomplete = complete && gp.ok\n",
+		New:  "\t\tcomplete = complete || gp.ok\n",
+		Why:  "a group whose policies could not be read is published as part of the user's whole group grant",
+	},
+	{
 		Guard: "TestStampAdmin_CopiesAndClears", Pkg: "./internal/app/ciem",
 		File: "internal/app/ciem/admin.go",
 		Old:  "\t\tdelete(meta, asset.MetaAdminDenies)\n",

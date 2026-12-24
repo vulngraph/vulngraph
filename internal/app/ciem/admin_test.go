@@ -306,3 +306,30 @@ func TestStampAdmin_CopiesAndClears(t *testing.T) {
 	require.Equal(t, "true", shared[asset.MetaIsAdmin], "stamping one asset must not leak through a shared map")
 	require.Equal(t, "true", assets[1].Metadata[asset.MetaIsAdmin])
 }
+
+// A user whose groups were not read holds an unknown share of its grants:
+// its tier is unknown and it is not graded, never standard with no paths,
+// so a throttled group read cannot resolve the findings its groups give it.
+func TestAnalyze_UserWithUnreadGroupsIsNotGraded(t *testing.T) {
+	standalone := orgAsset(t, AWSOrganizationEvidence{AccountID: adminAccount, Applicability: "exempt", Reason: "standalone", Complete: true})
+	for _, tc := range []struct {
+		name   string
+		meta   map[string]string
+		tier   string
+		graded bool
+	}{
+		{"groups read, in none", nil, TierStandard, true},
+		{"groups not read", map[string]string{MetaGroupPoliciesComplete: "false", MetaGroupPolicies: ""}, TierUnknown, false},
+		{"stored before groups were read", map[string]string{MetaGroupPoliciesComplete: "", MetaGroupPolicies: ""}, TierUnknown, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := adminPrincipal("arn:aws:iam::111:user/reader", "iam_user", policySet(t, policyEntry(t, "identity", allowS3Read)), tc.meta)
+			res := AnalyzeIAMAssets(context.Background(), []asset.Asset{u, standalone})
+			require.Equal(t, tc.tier, res.Tiers[u.ID].Tier)
+			stamped := []asset.Asset{u}
+			StampAWSOrganizationCoverage(stamped, res.OrganizationPolicyCoverage)
+			StampTiers(stamped, res.Tiers)
+			require.Equal(t, tc.graded, Graded(stamped[0]))
+		})
+	}
+}

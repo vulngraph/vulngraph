@@ -105,8 +105,11 @@ func permissionDataObserved(a asset.Asset) bool {
 		}
 		return true
 	default:
+		// An IAM user's permissions include its groups': until they were read
+		// the set is a subset, never the whole grant.
 		_, ok := a.Metadata["policies"]
-		return ok && a.Metadata[MetaAWSOrganizationComplete] == "true"
+		groupsRead := a.Type != "iam_user" || a.Metadata[MetaGroupPoliciesComplete] == "true"
+		return ok && groupsRead && a.Metadata[MetaAWSOrganizationComplete] == "true"
 	}
 }
 

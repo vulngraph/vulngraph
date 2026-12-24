@@ -514,16 +514,32 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 			if (a.Type == "iam_role" || a.Type == "iam_user") && boundaryReadUnknown(a.Metadata["permission_boundary_complete"], policies) {
 				p.Policies = append(p.Policies, Policy{Type: PolicyBoundary, Incomplete: true})
 			}
-			if raw := a.Metadata[MetaGroupPolicies]; a.Type == "iam_user" && raw != "" {
-				groups, err := parsePolicies(raw)
+			if a.Type == "iam_user" {
+				groups, err := userGroupPolicies(a)
 				if err != nil {
-					return Principal{}, fmt.Errorf("principalFromAsset %s: group policies: %w", a.ID, err)
+					return Principal{}, fmt.Errorf("principalFromAsset %s: %w", a.ID, err)
 				}
 				p.Policies = append(p.Policies, groups...)
 			}
 		}
 	}
 	return p, nil
+}
+
+// userGroupPolicies returns what an IAM user holds through its groups. When
+// the memberships or group policies were not read (MetaGroupPoliciesComplete
+// not "true", a row stored before the collector read groups included), it is
+// an unread identity policy: the evaluation is approximate and the principal
+// is not graded (permissionDataObserved), never "nothing through its groups".
+func userGroupPolicies(a asset.Asset) ([]Policy, error) {
+	if a.Metadata[MetaGroupPoliciesComplete] != "true" {
+		return []Policy{{Name: "unread group policies", Type: PolicyIdentity, Incomplete: true}}, nil
+	}
+	groups, err := parsePolicies(a.Metadata[MetaGroupPolicies])
+	if err != nil {
+		return nil, fmt.Errorf("group policies: %w", err)
+	}
+	return groups, nil
 }
 
 func principalTypeFor(assetType string) string {

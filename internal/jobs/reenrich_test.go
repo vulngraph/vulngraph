@@ -60,9 +60,22 @@ type fakeMarker struct {
 	err      error
 	stale    int
 	staleErr error
+	// stalePages scripts StaleLogicIDs; staleAfter records its cursors.
+	stalePages [][]string
+	staleAfter []string
 }
 
 func (f *fakeMarker) StaleLogic(context.Context) (int, error) { return f.stale, f.staleErr }
+
+func (f *fakeMarker) StaleLogicIDs(_ context.Context, afterID string, _ int) ([]string, error) {
+	f.staleAfter = append(f.staleAfter, afterID)
+	if len(f.stalePages) == 0 {
+		return nil, f.staleErr
+	}
+	page := f.stalePages[0]
+	f.stalePages = f.stalePages[1:]
+	return page, f.staleErr
+}
 
 func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
 	f.marked++
@@ -96,9 +109,19 @@ func TestReenrichWorker_EmptyPageMeansConvergedAndMarks(t *testing.T) {
 // marks the pass complete over them. An unread count fails the round.
 func TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged(t *testing.T) {
 	marker := &fakeMarker{stale: 336}
-	w := &ReenrichWorker{findings: &fakePager{}, cache: marker}
+	pager := &fakePager{}
+	w := &ReenrichWorker{findings: pager, cache: marker}
 	require.NoError(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
 	require.Zero(t, marker.marked, "336 findings on the old logic are not a converged corpus")
+
+	// The stale walk reads only the stale ids, never the corpus.
+	marker.stalePages = [][]string{{"f-stale"}}
+	stale := reenrichJob(4, time.Now().Unix())
+	stale.Args.StaleWalk, stale.Args.Restarts = true, 1
+	calls := pager.calls
+	require.NoError(t, w.Work(context.Background(), stale))
+	require.Equal(t, []string{""}, marker.staleAfter)
+	require.Equal(t, calls, pager.calls, "a stale walk never walks the whole corpus again")
 
 	job := reenrichJob(3, time.Now().Unix())
 	job.Args.Restarts = reenrichMaxRestarts
@@ -109,6 +132,19 @@ func TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged(t *testing.T) {
 	w = &ReenrichWorker{findings: &fakePager{}, cache: failing}
 	require.Error(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
 	require.Zero(t, failing.marked)
+}
+
+// A round's continuation keeps the walk's phase, cursor and restart count: a
+// dropped Corpus sent the corpus walk back to the KEV walk, its cursor to the
+// start every other round, and a dropped Restarts let stale walks repeat
+// without bound. A skipped round keeps its cursor and round, and spends a skip.
+func TestNextRound_CarriesThePhase(t *testing.T) {
+	cutoff := time.Unix(1_700_000_000, 0)
+	cur := ReenrichAllArgs{Round: 7, Skips: 2, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-100", Corpus: true, StaleWalk: true, Restarts: 2}
+	require.Equal(t, ReenrichAllArgs{Round: 8, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-200", Corpus: true, StaleWalk: true, Restarts: 2},
+		nextRound(cur, cutoff, false, "f-200"))
+	require.Equal(t, ReenrichAllArgs{Round: 7, Skips: 3, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-100", Corpus: true, StaleWalk: true, Restarts: 2},
+		nextRound(cur, cutoff, true, "ignored"))
 }
 
 // A pass walks the known-exploited findings first, at a priority above the

@@ -12,19 +12,14 @@ import (
 
 const countStaleLogicEnrichCache = `-- name: CountStaleLogicEnrichCache :one
 SELECT count(*) FROM enrich_cache
-WHERE input_fp <> '' AND enriched_at >= $1::timestamptz
-  AND logic_version <> $2::text
+WHERE input_fp <> '' AND logic_version <> $1::text
 `
 
-type CountStaleLogicEnrichCacheParams struct {
-	Since        time.Time
-	LogicVersion string
-}
-
-// Cached entries of live findings (a fingerprint, re-enriched since @since)
-// whose verdict was computed under another LogicVersion than @logic_version.
-func (q *Queries) CountStaleLogicEnrichCache(ctx context.Context, arg CountStaleLogicEnrichCacheParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countStaleLogicEnrichCache, arg.Since, arg.LogicVersion)
+// Cached entries of open findings (a fingerprint: a resolved or vanished
+// finding's is cleared) whose verdict was computed under another LogicVersion
+// than @logic_version, however long ago.
+func (q *Queries) CountStaleLogicEnrichCache(ctx context.Context, logicVersion string) (int64, error) {
+	row := q.db.QueryRow(ctx, countStaleLogicEnrichCache, logicVersion)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -88,6 +83,40 @@ UPDATE enrich_cache SET input_fp = '' WHERE finding_id = ANY($1::text[])
 func (q *Queries) InvalidateEnrichFingerprints(ctx context.Context, findingIds []string) error {
 	_, err := q.db.Exec(ctx, invalidateEnrichFingerprints, findingIds)
 	return err
+}
+
+const listStaleLogicEnrichCache = `-- name: ListStaleLogicEnrichCache :many
+SELECT finding_id FROM enrich_cache
+WHERE input_fp <> '' AND logic_version <> $1::text AND finding_id > $2::text
+ORDER BY finding_id
+LIMIT $3::int
+`
+
+type ListStaleLogicEnrichCacheParams struct {
+	LogicVersion string
+	AfterID      string
+	Lim          int32
+}
+
+// The ids CountStaleLogicEnrichCache counts, in id order after @after_id.
+func (q *Queries) ListStaleLogicEnrichCache(ctx context.Context, arg ListStaleLogicEnrichCacheParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStaleLogicEnrichCache, arg.LogicVersion, arg.AfterID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var finding_id string
+		if err := rows.Scan(&finding_id); err != nil {
+			return nil, err
+		}
+		items = append(items, finding_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pruneFindingAlertStates = `-- name: PruneFindingAlertStates :execrows

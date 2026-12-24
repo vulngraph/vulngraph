@@ -147,13 +147,23 @@ func (r *PGRepo) PruneAlertStates(ctx context.Context, olderThan time.Time) (int
 	return n, nil
 }
 
-// CountStaleLogic counts the cached entries of live findings (a fingerprint,
-// enriched since since) computed under a LogicVersion other than the current
-// one: findings still serving an older version's verdict.
-func (r *PGRepo) CountStaleLogic(ctx context.Context, since time.Time) (int, error) {
-	n, err := r.q.CountStaleLogicEnrichCache(ctx, sqlcgen.CountStaleLogicEnrichCacheParams{Since: since, LogicVersion: LogicVersion})
+// CountStaleLogic counts the cached entries of open findings computed under a
+// LogicVersion other than the current one: findings still serving an older
+// version's verdict.
+func (r *PGRepo) CountStaleLogic(ctx context.Context) (int, error) {
+	n, err := r.q.CountStaleLogicEnrichCache(ctx, LogicVersion)
 	if err != nil {
 		return 0, fmt.Errorf("CountStaleLogic: %w", err)
 	}
 	return int(n), nil
+}
+
+// StaleLogicIDs lists, in id order after afterID, up to limit of the ids
+// CountStaleLogic counts.
+func (r *PGRepo) StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error) {
+	ids, err := r.q.ListStaleLogicEnrichCache(ctx, sqlcgen.ListStaleLogicEnrichCacheParams{LogicVersion: LogicVersion, AfterID: afterID, Lim: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
+	}
+	return ids, nil
 }

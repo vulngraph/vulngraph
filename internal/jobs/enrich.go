@@ -177,6 +177,20 @@ func (w *EnrichWorker) backstop() time.Duration {
 	return defaultEnrichMaxAge
 }
 
+// forgetFingerprint clears the cached fingerprint of a finding that is gone
+// or resolved, so it is no longer counted among the open findings on an older
+// logic version (enrichcache.StaleLogic): a finding that aged out without a
+// resolve would otherwise hold a re-enrichment pass open forever.
+// Best-effort: a failed clear leaves it counted until the next visit.
+func (w *EnrichWorker) forgetFingerprint(ctx context.Context, findingID string) {
+	if w.cache == nil {
+		return
+	}
+	if err := w.cache.InvalidateFingerprints(ctx, []string{findingID}); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("finding_id", findingID).Msg("enrich: clearing a gone finding's fingerprint failed")
+	}
+}
+
 // Timeout overrides River's 1-minute default. Enrich runs several graph/CH
 // reads (safety, exposure, blast radius) per finding; under a deep enrich
 // backlog a CH pool wait can exceed a minute, so the default killed
@@ -203,6 +217,7 @@ func (w *EnrichWorker) Work(ctx context.Context, job *river.Job[EnrichArgs]) err
 	f, err := w.findings.Get(ctx, job.Args.FindingID)
 	if err != nil {
 		if errors.Is(err, finding.ErrNotFound) {
+			w.forgetFingerprint(ctx, job.Args.FindingID)
 			return nil
 		}
 		return fmt.Errorf("Work: get finding %s: %w", job.Args.FindingID, err)
@@ -212,6 +227,7 @@ func (w *EnrichWorker) Work(ctx context.Context, job *river.Job[EnrichArgs]) err
 	// every time a correlate sweep re-enqueued its resource.
 	if f.Resolved() {
 		log.FromContext(ctx).Debug().Str("finding_id", f.ID).Msg("enrich skipped — finding resolved")
+		w.forgetFingerprint(ctx, f.ID)
 		return nil
 	}
 	// An alert-only runtime sensor finding is never scored (ADR 103).

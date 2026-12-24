@@ -14494,16 +14494,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged", Pkg: "./internal/jobs",
 		File: "internal/jobs/reenrich.go",
-		Old:  "\t\tif stale > 0 {\n",
-		New:  "\t\tif stale < 0 {\n",
+		Old:  "\tif stale > 0 {\n",
+		New:  "\tif stale < 0 {\n",
 		Why:  "a pass marks the corpus converged while findings enriched by a pod on the old version still serve the old verdict",
 	},
 	// ── A logic bump reaches known-exploited findings first ────────────────
 	{
 		Guard: "TestReenrichWorker_KEVFindingsFirst", Pkg: "./internal/jobs",
 		File: "internal/jobs/reenrich.go",
-		Old:  "\tpage := w.findings.OpenKEVIDsBehindCutoff\n",
-		New:  "\tpage := w.findings.OpenIDsBehindCutoff\n",
+		Old:  "\treturn w.findings.OpenKEVIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)\n",
+		New:  "\treturn w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)\n",
 		Why:  "a Debian-unimportant KEV keeps its page band for hours while an id-ordered pass works through everything else first",
 	},
 	{
@@ -14655,8 +14655,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAccountName", Pkg: "./internal/app/connector",
 		File: "internal/app/connector/service_account_name.go",
-		Old:  "return a.Name, nil",
-		New:  "return c.Name, nil",
+		Old:  "\treturn name, nil\n}",
+		New:  "\treturn name + c.Name, nil\n}",
 		Why:  "an org child's account is named by the id-derived child connector name, not its Organizations name",
 	},
 	{
@@ -14701,6 +14701,21 @@ var mutations = []Mutation{
 		Old:  "CatalogSeverity: fc.CatalogSeverity, Severity: fc.CatalogSeverity,",
 		New:  "CatalogSeverity: fc.CatalogSeverity,",
 		Why:  "an external MCP agent reading failing_checks[].severity silently loses it the release it was renamed",
+	},
+	// ── Review follow-ups: the re-enrichment pass converges ─────────────────
+	{
+		Guard: "TestNextRound_CarriesThePhase", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\tRound: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,\n\t\tCorpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts,\n",
+		New:  "\t\tRound: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,\n",
+		Why:  "the corpus walk falls back to the KEV walk and restarts from the first id every other round, and the stale-walk limit never binds",
+	},
+	{
+		Guard: "TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\tcase args.StaleWalk && w.cache != nil:\n",
+		New:  "\tcase false:\n",
+		Why:  "every stale walk re-walks the whole corpus, so a pass that never fully converges re-enriches the estate again and again",
 	},
 }
 

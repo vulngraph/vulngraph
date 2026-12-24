@@ -16,11 +16,18 @@ ON CONFLICT (finding_id) DO UPDATE SET
     graph_reach   = EXCLUDED.graph_reach;
 
 -- name: CountStaleLogicEnrichCache :one
--- Cached entries of live findings (a fingerprint, re-enriched since @since)
--- whose verdict was computed under another LogicVersion than @logic_version.
+-- Cached entries of open findings (a fingerprint: a resolved or vanished
+-- finding's is cleared) whose verdict was computed under another LogicVersion
+-- than @logic_version, however long ago.
 SELECT count(*) FROM enrich_cache
-WHERE input_fp <> '' AND enriched_at >= @since::timestamptz
-  AND logic_version <> @logic_version::text;
+WHERE input_fp <> '' AND logic_version <> @logic_version::text;
+
+-- name: ListStaleLogicEnrichCache :many
+-- The ids CountStaleLogicEnrichCache counts, in id order after @after_id.
+SELECT finding_id FROM enrich_cache
+WHERE input_fp <> '' AND logic_version <> @logic_version::text AND finding_id > @after_id::text
+ORDER BY finding_id
+LIMIT @lim::int;
 
 -- name: InvalidateEnrichFingerprints :exec
 -- Forces the next enrich of each finding past the change-gate while keeping

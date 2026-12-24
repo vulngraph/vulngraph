@@ -56,8 +56,12 @@ func (f *fakeVersionRepo) LastFullPassVersion(context.Context) (string, error) {
 	return f.stored, f.readErr
 }
 
-func (f *fakeVersionRepo) CountStaleLogic(context.Context, time.Time) (int, error) {
+func (f *fakeVersionRepo) CountStaleLogic(context.Context) (int, error) {
 	return f.stale, f.staleErr
+}
+
+func (f *fakeVersionRepo) StaleLogicIDs(context.Context, string, int) ([]string, error) {
+	return nil, f.staleErr
 }
 
 func (f *fakeVersionRepo) SetLastFullPassVersion(_ context.Context, v string) error {

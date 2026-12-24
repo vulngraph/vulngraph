@@ -70,6 +70,7 @@ func TestGroundingConcerns(t *testing.T) {
 func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 	unmeasured := ContextPack{Blast: BlastSummary{Known: false, UnmeasuredReason: "the graph does not walk package"}}
 	measured := ContextPack{Blast: BlastSummary{Known: true}}
+	floor := ContextPack{Blast: BlastSummary{Known: true, LowerBound: "sts:AssumeRole grants are not modelled"}}
 	role := func(tier string) ContextPack {
 		return ContextPack{Blast: BlastSummary{Known: true}, PrivilegeTier: tier}
 	}
@@ -89,6 +90,11 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 		{"not privileged with the standard tier", role("standard"), "The role is not privileged (tier standard).", false},
 		{"privilege unknown said as unknown", role(PrivilegeUnknown), "The role's privilege is unknown; verify its policies.", false},
 		{"not an identity", role(""), "The bucket is not privileged.", false},
+		{"limited damage beside a floor", floor, "The damage potential is limited, so observe.", true},
+		{"zero blast radius beside a floor", floor, "Zero blast radius, so observe.", true},
+		{"reaches nothing beside a floor", floor, "The role reaches nothing else.", true},
+		{"floor said as a floor", floor, "The blast radius is at least 0: its S3 and assume grants are not modelled.", false},
+		{"limited damage beside a measured walk", measured, "The damage potential is limited.", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

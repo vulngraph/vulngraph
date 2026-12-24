@@ -371,7 +371,7 @@ func blastLine(bl respond.BlastSummary) string {
 	}
 	line := fmt.Sprintf("- Blast radius: %d reachable asset(s)", bl.Count)
 	if bl.LowerBound != "" {
-		line = fmt.Sprintf("- Blast radius: at least %d reachable asset(s) — a lower bound, not a small blast radius: %s", bl.Count, fence(bl.LowerBound))
+		line = fmt.Sprintf("- Blast radius: at least %d reachable asset(s) — a lower bound, not a small blast radius; do not describe its damage potential as limited or contained: %s", bl.Count, fence(bl.LowerBound))
 	}
 	if bl.Truncated {
 		line += " (truncated)"

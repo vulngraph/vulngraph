@@ -13472,8 +13472,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_AWSIdentityIsALowerBound", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\t\tresult.LowerBound = BlastLowerBoundOf(result.Assets)\n",
-		New:  "",
+		Old:  "\tif dir == DirAttack || dir == DirOut {\n\t\treturn BlastLowerBoundOf(assets)",
+		New:  "\tif dir == \"\" {\n\t\treturn BlastLowerBoundOf(assets)",
 		Why:  "the ClickHouse walk of an AWS role reports what has an edge as all it reaches: blast radius 1, known",
 	},
 	{
@@ -14365,6 +14365,22 @@ var mutations = []Mutation{
 		Old:  "\t\t\treturn nil // the sweep read the head: the rest is a backlog\n",
 		New:  "\t\t\tcontinue\n",
 		Why:  "a backlog the sweep is reading from its head is named stuck, so a healthy large installation is told to cut its repositories",
+	},
+	// ── Zero is not clean: an empty walk from an AWS identity is a floor ───
+	{
+		Guard: "TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\t\tresult.LowerBound = blastLowerBoundFor(dir, result.Assets)\n\t\treturn result, nil\n\t}\n\tids :=",
+		New:  "\t\treturn result, nil\n\t}\n\tids :=",
+		Why: "a role whose grants have no edge returns blast {count:0, lower_bound:false}, so the Where card says " +
+			"\"reaches no other asset\" and the decision reasons the role's damage potential as limited",
+	},
+	{
+		Guard: "TestGroundingConcerns_UnmeasuredClaims", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/grounding.go",
+		Old:  "if pack.Blast.Known && pack.Blast.LowerBound != \"\" &&",
+		New:  "if false && pack.Blast.LowerBound != \"\" &&",
+		Why:  "a rationale that calls a floor-of-0 role's damage limited is audited as grounded",
 	},
 }
 

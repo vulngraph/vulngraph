@@ -50,6 +50,9 @@ test("ask-in-English generates Cypher, runs it, and shows the query", async () =
         edges: [],
         truncated: false,
         generated_cypher: generated,
+        interpretation: "internet-exposed assets",
+        not_applied: [],
+        unapplied_filters: [],
       }),
     ),
   );
@@ -58,11 +61,11 @@ test("ask-in-English generates Cypher, runs it, and shows the query", async () =
 
   const input = await screen.findByPlaceholderText(/internet-exposed assets/);
   fireEvent.change(input, { target: { value: "exposed ec2 instances" } });
-  fireEvent.click(screen.getByRole("button", { name: /Generate/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Ask AI/ }));
 
-  // NLQBar previews the generated Cypher first — nothing touches the editor
-  // until the analyst confirms.
-  fireEvent.click(await screen.findByRole("button", { name: /Run in graph/ }));
+  // The answer comes from the returned rows, and the question stays.
+  expect(await screen.findByText(/Found 1 node/)).toBeInTheDocument();
+  expect(screen.getByDisplayValue("exposed ec2 instances")).toBeInTheDocument();
 
   // Generated Cypher lands in the editor; results rendered.
   expect(await screen.findByDisplayValue(generated)).toBeInTheDocument();

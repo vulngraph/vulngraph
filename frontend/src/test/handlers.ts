@@ -47,4 +47,9 @@ export const defaultHandlers = [
   http.get("/api/policy", () => HttpResponse.json({ id: "default", suggest_threshold: 70, action_rules: {}, updated_at: "2026-01-01T00:00:00Z", updated_by: "system" })),
   http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
   http.get("/api/assets/summary", () => HttpResponse.json({ total: 0, by_provider: {}, by_type: {} })),
+  // A graph result's table view reads finding counts for its nodes: none by default.
+  http.post("/api/assets/finding-counts", async ({ request }) => {
+    const { ids } = (await request.json()) as { ids: string[] };
+    return HttpResponse.json({ known: true, counts: ids.map((id) => ({ id, finding_count: 0, max_score: 0 })) });
+  }),
 ];

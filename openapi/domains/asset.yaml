@@ -48,6 +48,38 @@ components:
                 schema: { $ref: '#/components/schemas/AssetSummary' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
+    getAssetFindingCounts:
+      post:
+        operationId: getAssetFindingCounts
+        tags: [assets]
+        summary: Open-finding counts for a set of assets
+        description: >-
+          The open-finding rollup for up to 1000 asset ids, for a view that
+          already holds the assets (a graph result's table view). Read-only: POST
+          only because the id list travels in the body. Every requested id is
+          answered once; known false means the rollup could not be read, and the
+          counts are then absent rather than 0.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ids]
+                properties:
+                  ids:
+                    type: array
+                    description: "At most 1000 distinct ids. Empty and repeated ids are dropped before the cap is applied, so a longer list of repeats is accepted."
+                    items: { type: string }
+        responses:
+          '200':
+            description: The rollup per asset id.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/AssetFindingCounts' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+
     getAsset:
       get:
         operationId: getAsset
@@ -174,6 +206,21 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
   schemas:
+    AssetFindingCounts:
+      type: object
+      required: [known, counts]
+      properties:
+        known: { type: boolean, description: "False when the finding rollup could not be read: counts is then empty, and every asset's findings are unmeasured, never 0." }
+        counts:
+          type: array
+          items:
+            type: object
+            required: [id, finding_count, max_score]
+            properties:
+              id: { type: string }
+              finding_count: { type: integer, description: "Open findings on the asset." }
+              max_score: { type: integer, description: "Highest enriched finding score (0-100); 0 with finding_count 0." }
+              risk_band: { type: string, description: "Score band of the worst finding; absent with no findings." }
     AssetPage:
       type: object
       description: A page of assets. next_cursor is present only when more may follow.

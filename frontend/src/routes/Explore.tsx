@@ -5,11 +5,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { api, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
 import { useAssetSummary, useConnectors } from "../lib/queries";
 import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "../lib/graphStatus";
-import { Empty, ErrorNote, KevBadge } from "../components/ui";
-import { scoreTone } from "../lib/format";
+import { Empty, ErrorNote } from "../components/ui";
 import { NLQBar } from "../components/NLQBar";
-import { NetworkCell } from "../components/NetworkCell";
-import { GraphView, type GroupBy } from "../components/GraphView";
+import { GraphView, type GraphViewNode, type GroupBy } from "../components/GraphView";
+import { useGraphViewMode } from "../components/graph/viewMode";
 import { SavedDetections } from "../components/SavedDetections";
 import { CypherEditor, type HistoryEntry } from "../components/CypherEditor";
 import { type SavedQuery } from "../components/SaveQueryDialog";
@@ -200,7 +199,7 @@ export function Explore() {
   }, []);
 
   // NLQBar has already run the generated Cypher server-side (POST /api/graph/nl)
-  // and the analyst confirmed it in the preview — so land the query in the
+  // and answers it in words above the result — so land the query in the
   // editor and adopt the result it came with instead of executing it twice.
   function handleNLQ(cypher: string, _label: string, nlResult?: NLResult) {
     setQuery(cypher);
@@ -260,8 +259,8 @@ export function Explore() {
         <p className="text-[11px] text-text-3">Query your security graph — ask in plain English or write Cypher.</p>
       </div>
 
-      {/* NL Ask box — NLQBar owns the one NL→Cypher path (/api/graph/nl) and
-          shows the generated Cypher for review before it touches the editor. */}
+      {/* NL Ask box — NLQBar owns the one NL→Cypher path (/api/graph/nl), answers
+          from the returned rows and lands the generated Cypher in the editor. */}
       <NLQBar
         className="mb-3"
         onQuery={handleNLQ}
@@ -515,7 +514,6 @@ export function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEd
 
 function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
-  const [viewMode, setViewMode] = useState<"graph" | "table">("graph");
   const [extra, setExtra] = useState<{ nodes: GResultNode[]; edges: GResultEdge[]; known: boolean }>({ nodes: [], edges: [], known: true });
   const [expandingId, setExpandingId] = useState<string | null>(null);
 
@@ -538,6 +536,19 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
     () => (result ? mergeGraph(result, extra.nodes, extra.edges, extra.known) : undefined),
     [result, extra],
   );
+
+  const gvNodes = useMemo<GraphViewNode[]>(
+    () => (merged?.nodes ?? []).map((n) => ({
+      id: n.id, label: n.name || n.id, sub: n.type, provider: n.provider, account: n.account_id, region: n.region,
+      risk: n.max_score ?? 0, graphScore: n.score ?? 0, exposed: n.exposed, hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
+      network: n.public_ip || n.domain ? { public_ip: n.public_ip, domain: n.domain } : merged?.addresses_known ? {} : undefined,
+      addressUnknown: !merged?.addresses_known,
+    })),
+    [merged],
+  );
+  // The graph/table choice is the page's (remembered), so the group-by
+  // controls can follow it.
+  const [viewMode, setViewMode] = useGraphViewMode("graph", gvNodes);
 
   if (!result || !merged) return null;
 
@@ -563,28 +574,15 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
         )}
         {expandedCount > 0 && <span className="text-sky">+{expandedCount} from expand</span>}
 
-        {!isScalar && merged.nodes.length > 0 && (
+        {!isScalar && merged.nodes.length > 0 && viewMode === "graph" && !tooMany && (
           <span className="ml-auto flex items-center gap-1">
-            {/* Graph / Table toggle */}
-            <span className="flex items-center rounded border border-border-subtle p-0.5 mr-2">
-              {(["graph", "table"] as const).map((v) => (
-                <button key={v} onClick={() => setViewMode(v)}
-                  className={`rounded px-2 py-0.5 text-[11px] capitalize transition-colors ${viewMode === v ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
-                  {v === "graph" ? "⬡ Graph" : "≡ Table"}
-                </button>
-              ))}
-            </span>
-            {viewMode === "graph" && !tooMany && (
-              <>
-                <span className="text-[11px] uppercase">group by</span>
-                {GROUP_OPTIONS.map((o) => (
-                  <button key={o.value} onClick={() => setGroupBy(o.value)}
-                    className={`rounded px-1.5 py-0.5 text-[11px] ${groupBy === o.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
-                    {o.label}
-                  </button>
-                ))}
-              </>
-            )}
+            <span className="text-[11px] uppercase">group by</span>
+            {GROUP_OPTIONS.map((o) => (
+              <button key={o.value} onClick={() => setGroupBy(o.value)}
+                className={`rounded px-1.5 py-0.5 text-[11px] ${groupBy === o.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
+                {o.label}
+              </button>
+            ))}
           </span>
         )}
       </div>
@@ -612,27 +610,25 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
             ? ` The graph holds only ${graphNodeCount} asset node${graphNodeCount === 1 ? "" : "s"}, so this may be an empty graph rather than an empty match.`
             : "")
         } />
-      ) : viewMode === "table" ? (
-        <ResultTable nodes={merged.nodes} edges={merged.edges} addressesKnown={merged.addresses_known} navigate={navigate} />
-      ) : tooMany ? (
-        <div className="glass rounded-lg p-6 text-center">
-          <div className="mb-2 text-sm text-text">{merged.nodes.length} nodes</div>
-          <div className="mb-3 text-[11px] text-text-3">Too many nodes to render as a graph. Tighten your WHERE clause, or cap it below.</div>
-          {onLimit50 && (
-            <button onClick={onLimit50}
-              className="rounded border border-teal/40 px-3 py-1.5 text-[12px] text-teal hover:bg-teal/10 transition-colors">
-              Limit to 50 &amp; re-run
-            </button>
-          )}
-        </div>
       ) : (
         <GraphView
           centerId={centerId}
           groupBy={groupBy}
-          nodes={merged.nodes.map((n) => ({
-            id: n.id, label: n.name || n.id, sub: n.type, provider: n.provider, account: n.account_id,
-            risk: n.max_score, exposed: n.exposed, hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
-          }))}
+          view={viewMode}
+          onViewChange={setViewMode}
+          graphUnavailable={tooMany ? (
+            <div className="glass rounded-lg p-6 text-center">
+              <div className="mb-2 text-sm text-text">{merged.nodes.length} nodes</div>
+              <div className="mb-3 text-[11px] text-text-3">Too many nodes to render as a graph — the table lists them all. Tighten your WHERE clause, or cap it below.</div>
+              {onLimit50 && (
+                <button onClick={onLimit50}
+                  className="rounded border border-teal/40 px-3 py-1.5 text-[12px] text-teal hover:bg-teal/10 transition-colors">
+                  Limit to 50 &amp; re-run
+                </button>
+              )}
+            </div>
+          ) : undefined}
+          nodes={gvNodes}
           edges={merged.edges.map((e) => ({ source: e.src_id, target: e.dst_id, label: e.edge_type }))}
           onNodeClick={(id) => navigate({ to: "/investigate/assets/$id", params: { id } })}
           onExpand={(id) => expand.mutate(id)}
@@ -716,156 +712,6 @@ function ScalarResult({ columns, rows }: { columns: string[]; rows: Record<strin
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-type NodeSortKey = "name" | "type" | "provider" | "region" | "score" | "max_score";
-
-// The two scores a graph node carries, named apart. Quick starts filter and
-// order on `score`, so that is the column beside them; `max_score` is a
-// different number and says so.
-const NODE_SCORE_TITLES: Partial<Record<NodeSortKey, string>> = {
-  score:
-    "Graph risk: the node's risk score after propagation along its graph paths (n.score — what the quick starts filter and order on). Not the finding score the Assets page shows.",
-  max_score:
-    "Worst finding: the highest score among the node's open findings, including vulnerable packages it runs, as of the last graph refresh (n.max_score). The Assets page counts only the asset's own findings, read live, so the two can differ.",
-};
-
-function ResultTable({ nodes, edges, addressesKnown, navigate }: { nodes: GResultNode[]; edges: GResultEdge[]; addressesKnown: boolean; navigate: ReturnType<typeof useNavigate> }) {
-  const [sort, setSort] = useState<{ key: NodeSortKey; dir: 1 | -1 } | null>(null);
-
-  const sortedNodes = useMemo(() => {
-    if (!sort) return nodes;
-    const { key, dir } = sort;
-    return [...nodes].sort((a, b) => {
-      const av = key === "name" ? (a.name || a.id) : a[key];
-      const bv = key === "name" ? (b.name || b.id) : b[key];
-      if (av === bv) return 0;
-      if (av === null || av === undefined) return 1;
-      if (bv === null || bv === undefined) return -1;
-      if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
-      return String(av).localeCompare(String(bv)) * dir;
-    });
-  }, [nodes, sort]);
-
-  function toggleSort(key: NodeSortKey) {
-    setSort((prev) => (prev?.key === key ? (prev.dir === 1 ? { key, dir: -1 } : null) : { key, dir: 1 }));
-  }
-
-  function sortArrow(key: NodeSortKey) {
-    return sort?.key === key ? (sort.dir === 1 ? " ▲" : " ▼") : "";
-  }
-
-  return (
-    <div className="space-y-4">
-      {/* Nodes table */}
-      {nodes.length > 0 && (
-        <div>
-          <div className="mb-1.5 text-[12px] text-text-3">{nodes.length} row{nodes.length !== 1 ? "s" : ""}</div>
-          <div className="overflow-x-auto rounded-lg border border-border-subtle">
-            <table className="w-full border-collapse text-[12px]">
-              <thead>
-                <tr className="border-b border-border-subtle bg-surface">
-                  {([["name", "Name"], ["type", "Type"], ["provider", "Provider"], ["region", "Region"], ["score", "Graph risk"], ["max_score", "Worst finding"]] as const).map(([key, label]) => (
-                    <th key={key}>
-                      <button onClick={() => toggleSort(key)} title={NODE_SCORE_TITLES[key]}
-                        className="flex w-full items-center gap-1 px-3 py-2 text-left font-medium text-text-3 uppercase tracking-wide hover:text-text-2 transition-colors">
-                        {label}{sortArrow(key)}
-                      </button>
-                    </th>
-                  ))}
-                  <th className="px-3 py-2 text-left font-medium text-text-3 uppercase tracking-wide">Address</th>
-                  <th className="px-3 py-2 text-left font-medium text-text-3 uppercase tracking-wide">Signals</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedNodes.map((n) => (
-                  <tr key={n.id}
-                    onClick={() => navigate({ to: "/investigate/assets/$id", params: { id: n.id } })}
-                    className="group cursor-pointer border-b border-border-subtle odd:bg-surface/40 hover:bg-surface transition-colors">
-                    <td className="px-3 py-2">
-                      <div className="font-medium text-text group-hover:text-teal transition-colors">{n.name || n.id}</div>
-                      <div className="font-mono text-[11px] text-text-3 truncate max-w-xs" title={n.id}>{n.id}</div>
-                    </td>
-                    <td className="px-3 py-2 text-text-2">{n.type}</td>
-                    <td className="px-3 py-2">
-                      {n.provider && (
-                        <span className="rounded border border-border-subtle px-1.5 py-0.5 text-[11px] uppercase text-text-3">{n.provider}</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-text-3">{n.region ?? "—"}</td>
-                    <td className="px-3 py-2">
-                      {(n.score ?? 0) > 0 && (
-                        <span className={`font-medium tabular-nums ${scoreTone(n.score ?? 0)}`}>
-                          {n.score}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {(n.max_score ?? 0) > 0 && (
-                        <span className={`font-medium tabular-nums ${scoreTone(n.max_score ?? 0)}`}>
-                          {n.max_score}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                      {!addressesKnown && !n.public_ip && !n.domain
-                        ? <span className="text-[11px] text-text-3" title="Address lookup failed">unknown</span>
-                        : <NetworkCell a={n} />}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex gap-1">
-                        {n.toxic_combo && <span className="rounded border border-red/30 bg-red/10 px-1 py-0.5 text-[11px] text-red">toxic</span>}
-                        {n.exposed && <span className="rounded border border-orange/30 bg-orange/10 px-1 py-0.5 text-[11px] text-orange">exposed</span>}
-                        {n.has_kev && <KevBadge />}
-                        {n.exploitable && <span className="rounded border border-red/30 bg-red/10 px-1 py-0.5 text-[11px] text-red">exploitable</span>}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Edges table */}
-      {edges.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-border-subtle">
-          <div className="border-b border-border-subtle bg-surface px-3 py-1.5 text-[12px] uppercase tracking-wide text-text-3">
-            Relationships ({edges.length})
-          </div>
-          <table className="w-full border-collapse text-[12px]">
-            <thead>
-              <tr className="border-b border-border-subtle bg-surface/50">
-                <th className="px-3 py-1.5 text-left font-medium text-text-3">From</th>
-                <th className="px-3 py-1.5 text-left font-medium text-text-3">Relationship</th>
-                <th className="px-3 py-1.5 text-left font-medium text-text-3">To</th>
-              </tr>
-            </thead>
-            <tbody>
-              {edges.map((e, i) => (
-                <tr key={i} className="border-b border-border-subtle odd:bg-surface/40 hover:bg-surface">
-                  <td
-                    className="px-3 py-1.5 font-mono text-[11px] text-teal hover:underline cursor-pointer truncate max-w-xs"
-                    onClick={() => navigate({ to: '/investigate/assets/$id', params: { id: e.src_id } })}
-                    title={`Open ${e.src_id}`}
-                  >{e.src_id}</td>
-                  <td className="px-3 py-1.5">
-                    <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[11px] text-teal">{e.edge_type}</span>
-                  </td>
-                  <td
-                    className="px-3 py-1.5 font-mono text-[11px] text-teal hover:underline cursor-pointer truncate max-w-xs"
-                    onClick={() => navigate({ to: '/investigate/assets/$id', params: { id: e.dst_id } })}
-                    title={`Open ${e.dst_id}`}
-                  >{e.dst_id}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
     </div>
   );
 }

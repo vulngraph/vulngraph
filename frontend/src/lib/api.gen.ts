@@ -184,6 +184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/finding-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open-finding counts for a set of assets
+         * @description The open-finding rollup for up to 1000 asset ids, for a view that already holds the assets (a graph result's table view). Read-only: POST only because the id list travels in the body. Every requested id is answered once; known false means the rollup could not be read, and the counts are then absent rather than 0.
+         */
+        post: operations["getAssetFindingCounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}": {
         parameters: {
             query?: never;
@@ -1874,8 +1894,12 @@ export interface paths {
          * @description Translates a natural-language question into a read-only Cypher
          *     query via the configured LLM, runs it against the graph, and returns both the
          *     results and the generated Cypher so the analyst can see, copy, and
-         *     refine exactly what ran. Returns 400 when translation is unavailable
-         *     (no LLM provider configured) or 503 when the graph engine is unavailable.
+         *     refine exactly what ran. Every failure names its reason in the problem
+         *     detail: 400 when translation is unavailable (no LLM provider
+         *     configured); 422 when the generated query is not read-only, the engine
+         *     rejects it, or it exceeds a resource limit; 503 when the AI budget is
+         *     spent or unreadable, the AI provider errors, or the graph engine is
+         *     unavailable; 504 when the provider or the engine times out.
          */
         post: operations["queryNL"];
         delete?: never;
@@ -2799,6 +2823,19 @@ export interface components {
             by_type: {
                 [key: string]: number;
             };
+        };
+        AssetFindingCounts: {
+            /** @description False when the finding rollup could not be read: counts is then empty, and every asset's findings are unmeasured, never 0. */
+            known: boolean;
+            counts: {
+                id: string;
+                /** @description Open findings on the asset. */
+                finding_count: number;
+                /** @description Highest enriched finding score (0-100); 0 with finding_count 0. */
+                max_score: number;
+                /** @description Score band of the worst finding; absent with no findings. */
+                risk_band?: string;
+            }[];
         };
         Edge: {
             src_id: string;
@@ -5415,6 +5452,8 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
+            /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
+            result_rows?: number;
         };
         TranslateRequest: {
             natural_language: string;
@@ -5455,6 +5494,24 @@ export interface components {
             }[];
             /** @description The Cypher query Claude generated and executed. */
             generated_cypher: string;
+            /** @description The model's one-sentence reading of the question in the schema's terms. Empty when the model gave none: unknown, not a claim. Never evidence about the result. */
+            interpretation: string;
+            /** @description Parts of the question the model says the query does not apply, with why the graph cannot express them. The model's own account. */
+            not_applied: {
+                term: string;
+                /** @description May be empty. */
+                reason: string;
+            }[];
+            /** @description The server's own deterministic check, independent of the model: each filter the question states (internet exposure, world-open ingress (0.0.0.0/0), known exploited (KEV), encryption, admin) that the query's MATCH patterns and WHERE conditions do not apply. The result then answers a broader question. */
+            unapplied_filters: {
+                name: string;
+                /** @description How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin exists only on permission sets). Absent when there is nothing to add. */
+                hint?: string;
+            }[];
+            /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
+            confirmed_only_exposure: boolean;
+            /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
+            result_rows?: number;
         };
         WorkerCapacity: {
             /**
@@ -6672,6 +6729,35 @@ export interface operations {
                     "application/json": components["schemas"]["AssetSummary"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getAssetFindingCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description At most 1000 distinct ids. Empty and repeated ids are dropped before the cap is applied, so a longer list of repeats is accepted. */
+                    ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The rollup per asset id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetFindingCounts"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };
@@ -9436,8 +9522,10 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            422: components["responses"]["UnprocessableEntity"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
+            504: components["responses"]["GatewayTimeout"];
         };
     };
     getGraphStatus: {

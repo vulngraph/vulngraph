@@ -43,6 +43,26 @@ var cypherSystemPrompt = cypherPromptHead + "SCHEMA — " + graphschema.NodeLabe
 
 const cypherPromptHead = `You are a graph database expert. Convert the security analyst's natural-language question into a valid read-only Cypher query.
 
+` + cypherPromptEnvelope
+
+// cypherPromptEnvelope is the reply shape parseCypherReply reads. The examples
+// below show only the CYPHER part.
+const cypherPromptEnvelope = `REPLY FORMAT — exactly these sections, in this order, as plain text:
+INTERPRETATION: one sentence saying what the query looks for, in the schema's terms (labels, relationships, filters)
+NOT_APPLIED: <term> | <why the graph cannot express it>   (one line per part of the question the query does NOT apply; omit the line when the query applies all of it)
+CYPHER:
+<the query>
+
+Never drop a condition silently: a word in the question that narrows the answer (admin, production, a name, a date, a count) is either applied in the query or listed under NOT_APPLIED. Never approximate a condition with a different one (for example, a risk score is not admin).
+
+Example reply:
+INTERPRETATION: IAM roles with a CanEscalateTo privilege-escalation path to another IAM role, riskiest target first
+NOT_APPLIED: admin | no IamRole property or loaded edge records administrator permissions, so all escalation targets are shown
+CYPHER:
+MATCH (r:IamRole)-[e:CanEscalateTo]->(t:IamRole)
+RETURN r, e, t
+ORDER BY t.score DESC LIMIT 50
+
 `
 
 const cypherPromptSentinel = `Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. "Exposed", "internet-exposed", "internet-facing", "public-facing" and "reachable from the internet" mean EVERY exposure tier: match the ExposedToInternet (or ExposedToInternetK8sWorkload) edge to the sentinel and do NOT require exposed: 1. exposed = 1 is the confirmed tier only; load balancers, ECS services and API gateways stay possible-tier until a path evaluator proves them, so requiring it returns none of them. Require exposed: 1 on the source node only when the question asks for confirmed exposure. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
@@ -165,7 +185,8 @@ ORDER BY grp
 
 const cypherPromptRules = `
 RULES:
-- Return ONLY the Cypher query — no explanation, no markdown fences
+- Reply in the REPLY FORMAT above — no other explanation, no markdown fences
+- Admin: no IamRole property or loaded edge says a role holds administrator permissions (policy attachments are not loaded). Do not approximate admin; list it under NOT_APPLIED. Admin IS expressible for Identity Center permission sets: grants_admin = 1 on PermissionSet and the GrantsAdmin edge
 - For "how many"/"count"/"total"/"average" questions, use an aggregate (count/sum/avg/min/max) with an AS alias and RETURN the scalar — do NOT return whole nodes. Aggregate results come back as a table, not a graph. An aggregate RETURN needs no LIMIT
 - To break a count down by a dimension, RETURN the grouping key plus the aggregate (e.g. RETURN a.provider AS provider, count(*) AS n)
 - Always add LIMIT (max 200) for queries that RETURN nodes/edges
@@ -181,29 +202,70 @@ const cypherPromptRulesTail = `- Variable-length paths need an explicit upper bo
 - ProtectedBy direction is (instance|load_balancer)-[:ProtectedBy]->(security_group/NSG) — the protected resource is the source node
 - Never use CREATE, MERGE, SET, DELETE, DROP, COPY, ALTER, CALL, or any write operation`
 
-// TranslateToCypher converts a natural-language security question to Cypher.
-func (t *CypherTranslator) TranslateToCypher(ctx context.Context, nl string) (string, error) {
+// TranslateToCypher converts a natural-language security question to Cypher,
+// with the model's own reading of the question and the parts it could not apply.
+func (t *CypherTranslator) TranslateToCypher(ctx context.Context, nl string) (explore.CypherTranslation, error) {
 	if strings.TrimSpace(nl) == "" {
-		return "", fmt.Errorf("TranslateToCypher: empty question")
+		return explore.CypherTranslation{}, fmt.Errorf("TranslateToCypher: empty question")
 	}
-	cypher, err := t.doer.do(ctx, cypherSystemPrompt, nl)
+	reply, err := t.doer.do(ctx, cypherSystemPrompt, nl)
 	if err != nil {
-		return "", fmt.Errorf("TranslateToCypher: %w", err)
+		return explore.CypherTranslation{}, fmt.Errorf("TranslateToCypher: %w", err)
 	}
-	// Strip markdown code fences if the model added them despite instructions.
-	cypher = strings.TrimSpace(cypher)
-	if strings.HasPrefix(cypher, "```") {
-		lines := strings.Split(cypher, "\n")
-		var inner []string
-		for _, l := range lines {
-			if strings.HasPrefix(l, "```") {
-				continue
+	return parseCypherReply(reply), nil
+}
+
+// parseCypherReply reads the REPLY FORMAT envelope. A reply without the CYPHER:
+// marker is taken as a bare query (what the model returns when it follows the
+// examples rather than the format), with no interpretation: an absent
+// interpretation is unknown, and the UI then shows only what the query itself
+// says. The query is validated by the caller, never here.
+func parseCypherReply(reply string) explore.CypherTranslation {
+	reply = stripFences(strings.TrimSpace(reply))
+	head, query, found := cutLine(reply, "CYPHER:")
+	if !found {
+		return explore.CypherTranslation{Cypher: reply}
+	}
+	tr := explore.CypherTranslation{Cypher: stripFences(strings.TrimSpace(query))}
+	for _, line := range strings.Split(head, "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "INTERPRETATION:"); ok {
+			tr.Interpretation = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "NOT_APPLIED:"); ok {
+			term, reason, _ := strings.Cut(v, "|")
+			if term = strings.TrimSpace(term); term != "" {
+				tr.NotApplied = append(tr.NotApplied, explore.UnappliedTerm{Term: term, Reason: strings.TrimSpace(reason)})
 			}
-			inner = append(inner, l)
 		}
-		cypher = strings.TrimSpace(strings.Join(inner, "\n"))
 	}
-	return cypher, nil
+	return tr
+}
+
+// cutLine splits s at the first line that starts with marker; the text after
+// the marker on that line belongs to the second half.
+func cutLine(s, marker string) (before, after string, found bool) {
+	if strings.HasPrefix(s, marker) {
+		return "", s[len(marker):], true
+	}
+	if i := strings.Index(s, "\n"+marker); i >= 0 {
+		return s[:i], s[i+1+len(marker):], true
+	}
+	return s, "", false
+}
+
+// stripFences drops markdown code-fence lines the model adds despite the rules.
+func stripFences(s string) string {
+	if !strings.Contains(s, "```") {
+		return s
+	}
+	var inner []string
+	for _, l := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			continue
+		}
+		inner = append(inner, l)
+	}
+	return strings.TrimSpace(strings.Join(inner, "\n"))
 }
 
 // graphSystemPrompt advertises exactly the rel tables the structured expand

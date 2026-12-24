@@ -176,6 +176,11 @@ type Result struct {
 	Truncated bool             `json:"truncated"` // hit the node/edge budget
 	Columns   []string         `json:"columns"`   // scalar/tabular column order
 	Rows      []map[string]any `json:"rows"`      // one entry per scalar result row
+	// ResultRows is how many rows the Cypher query returned before nodes and
+	// edges were deduplicated, so a caller can tell a LIMIT was reached. nil
+	// when the producer did not count them (a traversal, an older worker):
+	// unknown, not zero.
+	ResultRows *int `json:"result_rows,omitempty"`
 }
 
 // NonNil guarantees the slices marshal as JSON arrays, never null. The OpenAPI
@@ -243,6 +248,39 @@ var (
 	// ErrQueryResourceLimit matches every *QueryResourceLimit.
 	ErrQueryResourceLimit = errors.New("explore: graph query exceeded a resource limit")
 )
+
+var (
+	// ErrTranslateFailed is an NL question the configured LLM provider could
+	// not turn into Cypher: the provider refused, errored or timed out.
+	ErrTranslateFailed = errors.New("explore: the LLM provider could not translate the question")
+	// ErrGeneratedNotReadOnly is LLM output the read-only guard refused. It
+	// never reached the engine.
+	ErrGeneratedNotReadOnly = errors.New("explore: generated query is not a permitted read-only query")
+)
+
+// CypherTranslation is what NL→Cypher translation produced. Interpretation
+// and NotApplied are the model's own account of the query, shown beside it so
+// a person can see what was asked for and what the graph could not express;
+// they are never evidence about the result. Interpretation is empty when the
+// model did not give one.
+type CypherTranslation struct {
+	Cypher         string
+	Interpretation string
+	NotApplied     []UnappliedTerm
+	// UnappliedFilters and ConfirmedOnlyExposure are the service's own check,
+	// not the model's: each filter the question states that the query's
+	// MATCH/WHERE does not apply, and an exposure question the query keeps to
+	// the confirmed tier (see UnappliedFilters, ConfirmedOnlyExposure).
+	UnappliedFilters      []UnappliedFilter
+	ConfirmedOnlyExposure bool
+}
+
+// UnappliedTerm is a part of the question the generated query does not apply,
+// with the reason the graph cannot express it.
+type UnappliedTerm struct {
+	Term   string
+	Reason string
+}
 
 // CypherQueryTimeout is the engine's time limit for one caller Cypher query.
 // Declared here so the transports can name it in a timeout message.

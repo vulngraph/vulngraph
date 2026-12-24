@@ -135,8 +135,8 @@ func (fakeGraph) Translate(_ context.Context, nl string) (explore.GraphQuerySpec
 func (fakeGraph) Run(_ context.Context, _ explore.GraphQuerySpec) (explore.Result, error) {
 	return explore.Result{Nodes: []explore.Node{{ID: "i-1", Type: "ec2_instance"}}}, nil
 }
-func (fakeGraph) TranslateAndRunCypher(_ context.Context, _ explore.CypherRunner, _ string, _, _ int) (explore.Result, string, error) {
-	return explore.Result{}, "", nil
+func (fakeGraph) TranslateAndRunCypher(_ context.Context, _ explore.CypherRunner, _ string, _, _ int) (explore.Result, explore.CypherTranslation, error) {
+	return explore.Result{}, explore.CypherTranslation{}, nil
 }
 
 type fakeSuppress struct {

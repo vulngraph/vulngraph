@@ -77,8 +77,8 @@ func (g budgetGraph) Translate(context.Context, string) (explore.GraphQuerySpec,
 	return explore.GraphQuerySpec{}, g.err
 }
 
-func (g budgetGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, string, error) {
-	return explore.Result{}, "", g.err
+func (g budgetGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, explore.CypherTranslation, error) {
+	return explore.Result{}, explore.CypherTranslation{}, g.err
 }
 
 // An LLM budget refusal is said plainly, not as "tool execution failed".

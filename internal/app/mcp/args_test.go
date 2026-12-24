@@ -51,8 +51,8 @@ func (noTranslatorGraph) Translate(context.Context, string) (explore.GraphQueryS
 	return explore.GraphQuerySpec{}, explore.ErrTranslateUnavailable
 }
 
-func (noTranslatorGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, string, error) {
-	return explore.Result{}, "", explore.ErrTranslateUnavailable
+func (noTranslatorGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner, string, int, int) (explore.Result, explore.CypherTranslation, error) {
+	return explore.Result{}, explore.CypherTranslation{}, explore.ErrTranslateUnavailable
 }
 
 func TestSearchAssets_Limit(t *testing.T) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -14,7 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useForceLayout } from "./graph/useForceLayout";
 import { computeAttackPaths, type AttackPath } from "./graph/attackPaths";
-import { edgeLabel, edgeType, shortenLabel, typeLabel } from "./graph/labels";
+import { edgeLabel, edgeType, isSentinelNode, shortenLabel, typeLabel } from "./graph/labels";
 import { AttackPathPanel } from "./graph/AttackPathPanel";
 import { NodeContextMenu, type MenuAction } from "./graph/NodeContextMenu";
 import { NodePeekPanel } from "./graph/NodePeekPanel";
@@ -24,6 +24,9 @@ import { SUPER_PREFIX, degreeMap, pathToTarget, flatLayout, groupedLayout } from
 import { GraphLegend } from "./graph/GraphLegend";
 import { useEdgePalette } from "./graph/palette";
 import { openAssistant } from "../lib/assistant";
+import { GraphTable } from "./graph/GraphTable";
+import { useGraphViewMode, type GraphViewMode } from "./graph/viewMode";
+import type { NetworkAddress } from "./NetworkCell";
 
 // Custom node + edge registries — module-level for stable references.
 const nodeTypes = { asset: AssetNode };
@@ -50,6 +53,11 @@ export type GraphViewNode = {
   risk?: number; // 0–100, drives the node colour + size
   provider?: string;
   account?: string; // account_id / project — grouping key
+  region?: string;
+  graphScore?: number; // n.score (graph risk after propagation), shown in the table when a caller has it
+  network?: NetworkAddress; // public/private address, shown in the table when a caller has it
+  addressUnknown?: boolean; // the address lookup failed: an empty address is unknown, not absent
+  synthetic?: boolean; // drawn without an asset behind it (a sentinel): no asset page, no findings
   findings?: number; // finding count, shown in the peek panel when known
   // Projected security signals (graph node properties) — drive the peek badges.
   exposed?: boolean;
@@ -62,6 +70,7 @@ export type GraphViewEdge = {
   source: string;
   target: string;
   label?: string; // edge_type
+  rel?: string; // the relationship as the result named it (CanEscalateTo), for the table
 };
 
 // sentinelEndpoint maps an edge whose endpoint the query didn't return (graph engine emits
@@ -84,6 +93,10 @@ export function GraphView({
   onExpand,
   expandingId,
   onQueryFromNode,
+  viewKey,
+  view: viewProp,
+  onViewChange,
+  graphUnavailable,
 }: {
   nodes: GraphViewNode[];
   edges: GraphViewEdge[];
@@ -99,6 +112,15 @@ export function GraphView({
   // onQueryFromNode lets the Cypher workbench build the next query from this
   // node — wired to "Explore →" in the peek panel.
   onQueryFromNode?: (id: string, name: string) => void;
+  // viewKey names the page whose graph/table choice is remembered
+  // (localStorage); without one the choice lasts while the view is mounted.
+  viewKey?: string;
+  // view + onViewChange make the graph/table choice controlled by the caller.
+  view?: GraphViewMode;
+  onViewChange?: (v: GraphViewMode) => void;
+  // graphUnavailable replaces the canvas (not the table) when the caller knows
+  // the result is too large to draw.
+  graphUnavailable?: ReactNode;
 }) {
   const palette = useEdgePalette();
   const [peek, setPeek] = useState<GraphViewNode | null>(null);
@@ -129,7 +151,7 @@ export function GraphView({
     return rawEdges
       .map((e) => {
         const label = e.label ? edgeType(e.label) : e.label;
-        return { ...e, label, source: e.source || sentinelEndpoint(label), target: e.target || sentinelEndpoint(label) };
+        return { ...e, label, rel: e.rel ?? e.label, source: e.source || sentinelEndpoint(label), target: e.target || sentinelEndpoint(label) };
       })
       .filter((e) => e.source && e.target && e.source !== e.target);
   }, [rawEdges]);
@@ -143,7 +165,7 @@ export function GraphView({
       for (const id of [e.source, e.target]) {
         if (id && !present.has(id)) {
           present.add(id);
-          extra.push({ id, label: id === "internet" ? "Internet" : id, sub: id === "internet" ? "external" : "" });
+          extra.push({ id, label: id === "internet" ? "Internet" : id, sub: id === "internet" ? "external" : "", synthetic: true });
         }
       }
     }
@@ -151,6 +173,21 @@ export function GraphView({
   }, [rawNodes, edges]);
 
   const deg = useMemo(() => degreeMap(edges), [edges]);
+
+  const [ownView, setOwnView] = useGraphViewMode(viewKey, nodes);
+  const view = viewProp ?? ownView;
+  // Switching views leaves fullscreen: it belongs to the canvas, and coming
+  // back to the graph should not reopen it over the page.
+  const setView = (v: GraphViewMode) => {
+    setFullscreen(false);
+    if (onViewChange) onViewChange(v);
+    else setOwnView(v);
+  };
+  // Nodes with no asset page: drawn without an asset behind them, or a sentinel.
+  const synthetic = useMemo(() => new Set(nodes.filter((n) => n.synthetic || isSentinelNode(n.id, n.sub)).map((n) => n.id)), [nodes]);
+  // The canvas unmounts in table view: drop its instance so no timer or key
+  // handler calls into a torn-down React Flow.
+  useEffect(() => { if (view !== "graph") setRfApi(null); }, [view]);
 
   const nodeById = useMemo(() => {
     const m = new Map<string, GraphViewNode>();
@@ -165,7 +202,10 @@ export function GraphView({
 
   // Force layout runs in a worker for connected, ungrouped graphs. Edgeless and
   // grouped results use the grid / super-node layouts instead.
-  const forceEnabled = !grouped && layoutMode === "force" && edges.length > 0;
+  // No layout work while the canvas is not drawn (table view, or a result the
+  // caller says is too large to draw).
+  const canvasShown = view === "graph" && !graphUnavailable;
+  const forceEnabled = canvasShown && !grouped && layoutMode === "force" && edges.length > 0;
   const forcePos = useForceLayout(nodes, edges, forceEnabled);
 
   const computedNodes = useMemo(
@@ -484,10 +524,26 @@ export function GraphView({
     { value: "findings", label: "Has findings" },
   ];
 
+  const isFullscreen = fullscreen && view === "graph";
+  const viewToggle = (
+    <div role="group" aria-label="Result view" className="flex items-center gap-0.5 rounded border border-border-subtle p-0.5">
+      {(["graph", "table"] as const).map((v) => (
+        <button key={v} aria-pressed={view === v} onClick={() => setView(v)}
+          className={`rounded px-2 py-0.5 text-[11px] ${view === v ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
+          {v === "graph" ? "Graph" : "Table"}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
-    <div className={fullscreen ? "fixed inset-0 z-50 flex flex-col bg-bg p-3" : "relative"}>
-      {/* In-graph filter bar — refine the rendered result without re-querying. */}
-      {!grouped && nodes.length > 0 && (
+    <div className={isFullscreen ? "fixed inset-0 z-50 flex flex-col bg-bg p-3" : "relative"}>
+      {/* Grouped canvas: the filters don't apply to super-nodes, but the table toggle does. */}
+      {grouped && view === "graph" && nodes.length > 0 && (
+        <div className="mb-2 flex justify-end">{viewToggle}</div>
+      )}
+      {/* Filter bar — refines the rendered result (canvas or table) without re-querying. */}
+      {(!grouped || view === "table") && nodes.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <input
             value={search}
@@ -522,6 +578,7 @@ export function GraphView({
               className="text-[11px] text-text-3 underline hover:text-text-2">clear</button>
           )}
           <div className="ml-auto flex items-center gap-1.5">
+            {view === "graph" && (<>
             <button onClick={() => setFullscreen((v) => !v)} title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"}
               className="rounded border border-border-subtle px-1.5 py-0.5 text-[11px] text-text-2 hover:bg-surface-3">
               {fullscreen ? "⤢ Exit" : "⛶ Fullscreen"}
@@ -549,10 +606,17 @@ export function GraphView({
                 ⚡ Attack paths ({attackPaths.length})
               </button>
             )}
+            </>)}
+            {viewToggle}
           </div>
         </div>
       )}
-      <div style={fullscreen ? undefined : { height }} className={`relative rounded-lg border border-border-subtle bg-[var(--g-canvas)] ${fullscreen ? "min-h-0 flex-1" : ""}`}>
+      {view === "table" ? (
+        <GraphTable nodes={nodes} edges={edges} passes={matchesFilter} synthetic={synthetic} onOpen={onNodeClick} />
+      ) : graphUnavailable ? (
+        graphUnavailable
+      ) : (
+      <div style={isFullscreen ? undefined : { height }} className={`relative rounded-lg border border-border-subtle bg-[var(--g-canvas)] ${isFullscreen ? "min-h-0 flex-1" : ""}`}>
         <ReactFlow
           nodes={displayNodes}
           edges={rfEdges}
@@ -679,6 +743,7 @@ export function GraphView({
 
       {!grouped && nodes.length > 0 && <GraphLegend />}
       </div>
+      )}
     </div>
   );
 }

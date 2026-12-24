@@ -188,6 +188,7 @@ func newMux(h Handlers) *http.ServeMux {
 
 	mux.HandleFunc("GET /api/assets", authH.RequireAuth(h.Asset.List))
 	mux.HandleFunc("GET /api/assets/summary", authH.RequireAuth(h.Asset.Summary))
+	mux.HandleFunc("POST /api/assets/finding-counts", authH.RequireAuth(h.Asset.FindingCounts))
 	mux.HandleFunc("GET /api/assets/{id}", authH.RequireAuth(h.Asset.Get))
 	mux.HandleFunc("GET /api/assets/{id}/blast-radius", authH.RequireAuth(h.Asset.BlastRadius))
 	mux.HandleFunc("GET /api/assets/{id}/locations", authH.RequireAuth(h.Asset.Locations))

@@ -155,57 +155,6 @@ func (h *Handler) Translate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusOK, spec)
 }
 
-// nlRequest is the body for POST /api/graph/nl.
-type nlRequest struct {
-	Question string `json:"question"`
-	MaxNodes int    `json:"max_nodes,omitempty"`
-	MaxEdges int    `json:"max_edges,omitempty"`
-}
-
-// nlResponse wraps the graph result plus the generated Cypher so the UI can
-// show the analyst exactly what query ran — inspectable and copyable.
-type nlResponse struct {
-	graphResultResponse
-	GeneratedCypher string `json:"generated_cypher"`
-}
-
-// NL handles POST /api/graph/nl — turns a natural-language question into a
-// Cypher query via the configured LLM provider and executes it against
-// the graph in one step, within the requested (clamped) node/edge caps.
-// The response includes the generated Cypher so analysts can see, copy, and
-// refine it manually via POST /api/graph/cypher.
-func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
-	if h.cypher == nil {
-		errs.WriteHTTPError(w, errs.Unavailable("graph engine not available"))
-		return
-	}
-	var req nlRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with a question field"))
-		return
-	}
-	if req.Question == "" {
-		errs.WriteHTTPError(w, errs.InvalidInput("question is required"))
-		return
-	}
-
-	res, cypher, err := h.svc.TranslateAndRunCypher(r.Context(), h.cypher, req.Question, req.MaxNodes, req.MaxEdges)
-	switch {
-	case errors.Is(err, ErrTranslateUnavailable):
-		errs.WriteHTTPError(w, errs.InvalidInput("NL query translation is not configured (set an LLM provider: LLM_PROVIDER/LLM_API_KEY or ANTHROPIC_API_KEY)"))
-		return
-	case writeIfGraphUnavailable(w, err):
-		return
-	case err != nil:
-		log.FromContext(r.Context()).Error().Err(err).Str("question", req.Question).
-			Str("cypher", cypher).Msg("nl graph query failed")
-		errs.WriteHTTPError(w, errs.Internal("query failed"))
-		return
-	}
-
-	writeJSON(r.Context(), w, http.StatusOK, nlResponse{graphResultResponse: h.withAddresses(r.Context(), res), GeneratedCypher: cypher})
-}
-
 // Expand returns a node's neighborhood. Route: GET /api/graph/expand?id=&dir=.
 func (h *Handler) Expand(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")

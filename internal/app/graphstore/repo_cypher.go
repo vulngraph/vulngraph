@@ -137,6 +137,7 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 	var rows []map[string]any
 	scalarCols := map[string]bool{}
 	truncated := false
+	resultRows := 0
 
 	for res.HasNext() {
 		if len(nodes) >= budget.MaxNodes || len(edges) >= budget.MaxEdges || len(rows) >= budget.MaxNodes {
@@ -153,6 +154,7 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 		if err != nil {
 			return explore.Result{}, fmt.Errorf("execCypher: %w", err)
 		}
+		resultRows++
 		m := rowMap(cols, vals)
 		m = flattenPaths(m)
 		// Nodes, then relationships, then scalars. A relationship's endpoints are
@@ -241,7 +243,7 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 		}
 	}
 
-	return explore.Result{Nodes: nodes, Edges: dedupeEdges(edges), Rows: rows, Columns: columns, Truncated: truncated}, nil
+	return explore.Result{Nodes: nodes, Edges: dedupeEdges(edges), Rows: rows, Columns: columns, Truncated: truncated, ResultRows: &resultRows}, nil
 }
 
 // blastRadiusCountCap is the node budget for blast-radius counting.

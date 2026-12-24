@@ -223,6 +223,7 @@ export type DriftAnalysisList = Schemas["DriftAnalysisList"];
 export type Asset = Schemas["Asset"];
 export type AssetPage = Schemas["AssetPage"];
 export type AssetSummary = Schemas["AssetSummary"];
+export type AssetFindingCounts = Schemas["AssetFindingCounts"];
 // The identity census. Deliberately NOT derivable from AssetSummary.by_type —
 // a person is not an asset row, and "workload identity" is not one asset type.
 export type IdentityCensus = Schemas["IdentityCensus"];

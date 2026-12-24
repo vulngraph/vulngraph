@@ -71,6 +71,16 @@ the reasoner logs `model does not support the provider's reasoning mode`.
   Sent non-strict; replies are validated in code either way, and a malformed reply fails the
   job rather than acting on it.
 - **Streaming** (SSE) — chat and plan refinement.
+- **A plain-text reply format** — Ask AI (natural-language → Cypher). The model replies with an
+  `INTERPRETATION:` line, a `NOT_APPLIED:` line per part of the question it could not express, and
+  the query after `CYPHER:`. A model that returns only the query still works; the page then shows
+  what the query checked but no interpretation. The generated query always goes through the
+  read-only guard before it runs.
+
+If Ask AI reports "the AI provider returned an error", the provider rejected the call: the server
+log (`nl graph query failed: provider error`) holds its reply. A common cause is a model served on
+the other backend's API, for example a Claude model behind an endpoint that only accepts
+`/v1/messages` configured with `LLM_PROVIDER=openai`.
 
 Local or cheaper hosted models are candidates to evaluate, not validated substitutes for
 every task. Run the golden-set gate against your model before trusting its proposals.

@@ -182,7 +182,7 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
 // At 390 px a long unbroken name (an ECR image ref) must truncate inside the
 // header rather than widen the page: the title's flex ancestors need min-w-0.
 test("the header title can shrink below its content width", async () => {
-  const image = { ...asset, id: "img-2", type: "container_image", name: "640168457429.dkr.ecr.eu-central-1.amazonaws.com/airgap-management" };
+  const image = { ...asset, id: "img-2", type: "container_image", name: "123456789012.dkr.ecr.eu-central-1.amazonaws.com/example-service" };
   server.use(
     meHandler("viewer"),
     http.get("/api/assets/img-2", () => HttpResponse.json(image)),

@@ -130,7 +130,7 @@ func TestCostCollectWorker_EveryConnectorEndsInOneOutcome(t *testing.T) {
 			{ID: "gcp-1", Type: "gcp"},
 		},
 		configs: map[string]map[string]string{
-			"11111111-aaaa-4bbb-8ccc-000000000001": {"region": "us-east-1", "role_arn": "arn:aws:iam::463754717262:role/GraphReadOnly"},
+			"11111111-aaaa-4bbb-8ccc-000000000001": {"region": "us-east-1", "role_arn": "arn:aws:iam::210987654321:role/GraphReadOnly"},
 			"11111111-aaaa-4bbb-8ccc-000000000002": {"region": "us-east-1", "account_id": "237124340075", "role_arn": "arn:aws:iam::237124340075:role/GraphReadOnly"},
 			"11111111-aaaa-4bbb-8ccc-000000000003": {"region": "us-east-1", "aws_access_key_id": "AKIAEXAMPLE"},
 		},
@@ -142,7 +142,7 @@ func TestCostCollectWorker_EveryConnectorEndsInOneOutcome(t *testing.T) {
 	require.NoError(t, newCostWorker(conns, costs, m, okAWSConfig).Work(context.Background(), nil))
 
 	require.Equal(t, []collectCall{
-		{"11111111-aaaa-4bbb-8ccc-000000000001", "463754717262"},
+		{"11111111-aaaa-4bbb-8ccc-000000000001", "210987654321"},
 		{"11111111-aaaa-4bbb-8ccc-000000000002", "237124340075"},
 		{"11111111-aaaa-4bbb-8ccc-000000000003", ""},
 	}, costs.collected, "the account comes from the config or the role ARN, else it is unknown (\"\")")

@@ -366,7 +366,7 @@ test("filter chips count partial and stale connectors apart from ok", async () =
   expect(screen.queryByText("old")).not.toBeInTheDocument();
 });
 
-// pg-staging read partially_stale with an empty sync_error: the card must still
+// A connector that read partially_stale with an empty sync_error: the card must still
 // say the syncs are partial rather than show nothing.
 test("a partially stale connector with no note still explains itself", async () => {
   server.use(

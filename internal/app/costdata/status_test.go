@@ -283,7 +283,7 @@ func TestStatuses_ReadsStoredAttempts(t *testing.T) {
 func TestNewStatusResponse_ClassifiesAndHidesRawErrors(t *testing.T) {
 	resp := NewStatusResponse(StatusReport{Connectors: []CollectStatus{
 		{ConnectorID: "b4876c7d-3760-42af-906b-4b0484a18a0e", AccountID: "b4876c7d-3760-42af-906b-4b0484a18a0e", Outcome: OutcomeCredentialError},
-		{ConnectorID: "c-2", AccountID: "463754717262", Outcome: OutcomePermissionDenied},
+		{ConnectorID: "c-2", AccountID: "210987654321", Outcome: OutcomePermissionDenied},
 		{ConnectorID: "c-3", Outcome: OutcomeConfigError},
 	}})
 	require.Len(t, resp.Connectors, 3)
@@ -294,7 +294,7 @@ func TestNewStatusResponse_ClassifiesAndHidesRawErrors(t *testing.T) {
 	require.Contains(t, uuidRow.Detail, "trusts the worker identity")
 
 	require.True(t, resp.Connectors[1].AccountKnown)
-	require.Equal(t, "463754717262", resp.Connectors[1].AccountID)
+	require.Equal(t, "210987654321", resp.Connectors[1].AccountID)
 	require.Contains(t, resp.Connectors[1].Detail, RequiredIAMPermission)
 
 	require.False(t, resp.Connectors[2].AccountKnown)

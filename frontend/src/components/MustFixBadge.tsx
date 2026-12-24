@@ -84,14 +84,28 @@ export function MustFixBadge({
   cls,
   state,
   publicAccess = false,
+  possibleAccess = false,
   className = "",
 }: {
   cls?: string;
   state?: string;
   publicAccess?: boolean;
+  // possibleAccess: the resource's exposure is graded possible, not observed.
+  possibleAccess?: boolean;
   className?: string;
 }) {
   if (state === "never_enriched") return null;
+
+  if (cls === "routine" && possibleAccess && !publicAccess) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium uppercase text-amber ${className}`}
+        title="Public access to this resource is possible but not confirmed, and the urgency lens found no exploitability evidence (no known-exploited CVE, active threat or privilege-escalation path), so it was not promoted. That is not a verdict that it can wait: confirm whether it is reachable."
+      >
+        <HelpCircle className="h-3 w-3" /> Possibly exposed · no exploit evidence
+      </span>
+    );
+  }
 
   if (cls === "routine" && publicAccess) {
     return (

@@ -66,7 +66,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 <ScoreBadge score={f.score} band={f.score_band} />
                 <SeverityBadge severity={f.severity} />
                 {f.known_exploited && <KevBadge />}
-                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={observedPublicAccess(f.exposure)} />
+                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={observedPublicAccess(f.exposure)} possibleAccess={possiblePublicAccess(f.exposure)} />
                 <OwnerBadge finding={f} />
                 <EnvironmentBadge env={f.environment} />
                 <ExposureEvidence exposure={f.exposure} />
@@ -226,9 +226,15 @@ export function observedPublicAccess(exposure?: FindingContext["exposure"]): boo
   return !(exposure.edge_known && exposure.edge_tier === "possible");
 }
 
+// possiblePublicAccess: an exposure finding on a resource whose own exposure
+// edges grade it possible, not confirmed.
+export function possiblePublicAccess(exposure?: FindingContext["exposure"]): boolean {
+  return !!exposure?.internet_facing && !observedPublicAccess(exposure);
+}
+
 export function ExposureEvidence({ exposure }: { exposure?: FindingContext["exposure"] }) {
   if (!exposure) return null;
-  const possible = exposure.internet_facing && !observedPublicAccess(exposure);
+  const possible = possiblePublicAccess(exposure);
   return <>
     {possible
       ? <Pill label="public access possible (not confirmed)" className="border-amber/30 bg-amber/10 text-amber" />

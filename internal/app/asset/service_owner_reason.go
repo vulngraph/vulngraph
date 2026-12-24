@@ -29,11 +29,23 @@ const ownerReasonUnread = "why no repository is linked could not be read"
 // source labels.
 const ownerReasonOCI = "OCI source labels are not collected"
 
+// ConnectorNames returns each connector's display name by id, so a reason names
+// the connector a person configured rather than its id.
+type ConnectorNames func(ctx context.Context) (map[string]string, error)
+
+// WithConnectorNames wires the connector names the owner reason uses. Without
+// it, or when the read fails, a connector is named by its short id.
+func (s *Service) WithConnectorNames(fn ConnectorNames) *Service {
+	s.connectorNames = fn
+	return s
+}
+
 // lineageEvidence is what fillOwnerReasons read once for every image.
 type lineageEvidence struct {
 	coverage map[string]RepoImageCoverage // by GitHub connector
 	checks   map[string][]Asset           // commit checks by image id
 	liveRepo map[string]bool              // matched repositories still listed
+	names    map[string]string            // connector display names by id
 }
 
 // fillOwnerReasons says, for each image no repository is linked to, which
@@ -59,7 +71,7 @@ func (s *Service) fillOwnerReasons(ctx context.Context, out *Locations) {
 			im.OwnerReason = ownerReasonUnread
 			continue
 		}
-		im.OwnerReason = ownerReason(im.Tag, ev.checks[im.ID], ev.coverage, ev.liveRepo)
+		im.OwnerReason = ownerReason(im.Tag, ev.checks[im.ID], ev)
 	}
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("Locations: image lineage evidence unreadable; owner reason unknown")
@@ -76,6 +88,14 @@ func (s *Service) readLineageEvidence(ctx context.Context, imageIDs []string) (l
 		return lineageEvidence{}, fmt.Errorf("commit checks: %w", err)
 	}
 	ev := lineageEvidence{coverage: cov, checks: map[string][]Asset{}, liveRepo: map[string]bool{}}
+	if s.connectorNames != nil {
+		// A name is a courtesy: an unread one falls back to the id.
+		if names, err := s.connectorNames(ctx); err == nil {
+			ev.names = names
+		} else {
+			log.FromContext(ctx).Warn().Err(err).Msg("Locations: connector names unreadable; reasons name connectors by id")
+		}
+	}
 	var matched []string
 	for _, r := range rows {
 		ev.checks[r.Metadata["target_id"]] = append(ev.checks[r.Metadata["target_id"]], r)
@@ -98,22 +118,33 @@ func (s *Service) readLineageEvidence(ctx context.Context, imageIDs []string) (l
 // ownerReason states every lineage path that was tried for an image and why
 // none linked it, per GitHub connector: the repositories naming its path (with
 // how many were not read) and its tag as a commit; then the OCI labels
-// Vulngraph does not collect.
-func ownerReason(tag string, checks []Asset, coverage map[string]RepoImageCoverage, liveRepo map[string]bool) string {
+// Vulngraph does not collect. A connector's match that another connector
+// contradicts (a second match, or an ambiguous tag) says it linked nothing.
+func ownerReason(tag string, checks []Asset, ev lineageEvidence) string {
 	byConnector := map[string]Asset{}
-	matches := 0
+	matches, ambiguous := 0, false
 	for _, c := range checks {
 		byConnector[c.Metadata[MetaImageCommitConnector]] = c
-		if c.Metadata[MetaImageCommitVerdict] == ImageCommitMatch {
+		switch c.Metadata[MetaImageCommitVerdict] {
+		case ImageCommitMatch:
 			matches++
+		case ImageCommitAmbiguous:
+			ambiguous = true
 		}
 	}
-	connectors := make([]string, 0, len(coverage)+len(byConnector))
-	for id := range coverage {
+	blocked := ""
+	switch {
+	case matches > 1:
+		blocked = "another GitHub connector also matched the tag"
+	case ambiguous:
+		blocked = "another GitHub connector found the tag ambiguous"
+	}
+	connectors := make([]string, 0, len(ev.coverage)+len(byConnector))
+	for id := range ev.coverage {
 		connectors = append(connectors, id)
 	}
 	for id := range byConnector {
-		if _, ok := coverage[id]; !ok {
+		if _, ok := ev.coverage[id]; !ok {
 			connectors = append(connectors, id)
 		}
 	}
@@ -121,23 +152,26 @@ func ownerReason(tag string, checks []Asset, coverage map[string]RepoImageCovera
 
 	var parts []string
 	if len(connectors) == 0 {
-		parts = append(parts, "no GitHub connector has read any repository", tagReason(tag, Asset{}, false, liveRepo))
+		parts = append(parts, "no GitHub connector has read any repository", tagReason(tag, Asset{}, false, ev.liveRepo, ""))
 	}
 	for _, id := range connectors {
 		check, checked := byConnector[id]
-		parts = append(parts, fmt.Sprintf("GitHub connector %s: %s, and %s", shortID(id), pathReason(coverage[id]), tagReason(tag, check, checked, liveRepo)))
-	}
-	if matches > 1 {
-		parts = append(parts, "more than one GitHub connector matched the tag, so nothing is linked")
+		parts = append(parts, fmt.Sprintf("GitHub connector %s: %s, and %s", connectorLabel(id, ev.names),
+			pathReason(ev.coverage[id]), tagReason(tag, check, checked, ev.liveRepo, blocked)))
 	}
 	return strings.Join(append(parts, ownerReasonOCI), "; ")
 }
 
-func shortID(id string) string {
-	if id == "" {
-		return "(unnamed)"
+// connectorLabel names a connector by its configured name, or by its short id
+// when the name is unknown.
+func connectorLabel(id string, names map[string]string) string {
+	if name := names[id]; name != "" {
+		return fmt.Sprintf("%q", name)
 	}
-	if len(id) > 8 {
+	switch {
+	case id == "":
+		return "(unnamed)"
+	case len(id) > 8:
 		return id[:8]
 	}
 	return id
@@ -161,7 +195,9 @@ func pathReason(cov RepoImageCoverage) string {
 	return reason
 }
 
-func tagReason(tag string, check Asset, checked bool, liveRepo map[string]bool) string {
+// tagReason says what one connector's commit check found. blocked, when set,
+// is why a match of this connector links nothing.
+func tagReason(tag string, check Asset, checked bool, liveRepo map[string]bool, blocked string) string {
 	switch {
 	case tag == "":
 		return "the image has no tag to match to a commit"
@@ -182,6 +218,10 @@ func tagReason(tag string, check Asset, checked bool, liveRepo map[string]bool) 
 		if !liveRepo[repo] {
 			return fmt.Sprintf("tag %q is commit %s of %s, which is no longer in the GitHub inventory, so nothing is linked",
 				tag, check.Metadata[MetaImageCommitSHA], repo)
+		}
+		if blocked != "" {
+			return fmt.Sprintf("tag %q is commit %s of %s, but %s, so nothing is linked",
+				tag, check.Metadata[MetaImageCommitSHA], repo, blocked)
 		}
 		return fmt.Sprintf("tag %q is commit %s of %s, the only one of its %s repositories; the link appears after the next correlation",
 			tag, check.Metadata[MetaImageCommitSHA], repo, repos)

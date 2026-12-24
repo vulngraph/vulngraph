@@ -178,6 +178,45 @@ func TestCollectImageCommits_FailedSearches(t *testing.T) {
 	require.EqualValues(t, 3, calls.Load(), "nothing is searched after the rate limit")
 }
 
+// A 403 that is no rate limit is the token refused the search: every later
+// tag would be refused too, so the checks stop instead of skipping tag by tag.
+func TestCollectImageCommits_RefusedTokenStopsTheChecks(t *testing.T) {
+	noSearchSpacing(t)
+	var calls atomic.Int32
+	srv := commitSearchServer(t, map[string]searchReply{
+		"abc1234": {status: http.StatusForbidden},
+		"bbb2222": {items: []searchItem{{"example-corp/app", sha("bbb2222"), time.Time{}}}},
+	}, &calls)
+	c := newTestCollector(srv)
+	c.SetImageTagCandidates(commitCandidates(
+		asset.ImageTagCandidate{ImageID: "image/a", Path: "ghcr.io/example-corp/app", Tag: "abc1234"},
+		asset.ImageTagCandidate{ImageID: "image/b", Path: "ghcr.io/example-corp/app", Tag: "bbb2222"},
+	))
+	require.Empty(t, c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", installRepos("example-corp/app"), false, time.Now()))
+	require.EqualValues(t, 1, calls.Load())
+}
+
+// A miss records the push time it was judged against; with none, the row
+// carries none, which the candidate read re-checks after a day.
+func TestCollectImageCommits_MissRecordsThePushTime(t *testing.T) {
+	noSearchSpacing(t)
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	var calls atomic.Int32
+	srv := commitSearchServer(t, nil, &calls)
+	c := newTestCollector(srv)
+	pushed := now.Add(-48 * time.Hour)
+	c.SetImageTagCandidates(commitCandidates(
+		asset.ImageTagCandidate{ImageID: "image/dated", Path: "ghcr.io/example-corp/app", Tag: "abc1234", PushedAt: pushed},
+		asset.ImageTagCandidate{ImageID: "image/undated", Path: "ghcr.io/example-corp/app", Tag: "bbb2222"},
+	))
+	rows := c.collectImageCommits(context.Background(), srv.URL, "tok", "conn-a", installRepos("example-corp/app"), false, now)
+	require.Len(t, rows, 2)
+	require.Equal(t, pushed.Format(time.RFC3339), rows[0].Metadata[asset.MetaPushedAt])
+	_, has := rows[1].Metadata[asset.MetaPushedAt]
+	require.False(t, has)
+	require.Equal(t, asset.ImageCommitNoMatch, rows[1].Metadata[asset.MetaImageCommitVerdict])
+}
+
 // A miss on an image pushed in the last six hours is not recorded: commit
 // search may not have indexed its commit yet. A match is.
 func TestCollectImageCommits_RecentPushMissIsNotRecorded(t *testing.T) {

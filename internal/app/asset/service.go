@@ -89,7 +89,8 @@ type Service struct {
 	now            func() time.Time
 	repo           Repo
 	deletionProofs DeletionProofs
-	loadSet        LoadSetMarker // nil = load-set writes are not recorded
+	connectorNames ConnectorNames // nil = reasons name connectors by id
+	loadSet        LoadSetMarker  // nil = load-set writes are not recorded
 	inventory      inventoryCache
 	sweepMarker    sweepMarkerCache
 	sbomCoverage   sbomCoverageCache

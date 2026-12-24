@@ -31,16 +31,30 @@ func TestLocations_OwnerReasonStatesTheEvidencePerConnector(t *testing.T) {
 	row := commitCheckRow("11111111-aaaa", other.ID, ImageCommitNoMatch)
 	f.assets[row.ID] = row
 
-	l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+	names := func(context.Context) (map[string]string, error) {
+		return map[string]string{"22222222-bbbb": "example org app"}, nil
+	}
+	l, err := NewService(f).WithConnectorNames(names).Locations(context.Background(), testPkgID, LocationsFilter{})
 	require.NoError(t, err)
 	require.Empty(t, imageByID(t, l, "image/sha256:aaa").OwnerReason, "a linked image needs no reason")
 	require.Equal(t,
 		"GitHub connector 11111111: no workflow, compose file or other file naming this image path was found in the 40 repositories it read "+
 			`(2 read in part, 9 not read), and tag "c0ffee1" matches no commit on the default branch of the 51 repositories its installation can read; `+
-			"GitHub connector 22222222: no workflow, compose file or other file naming this image path was found in the 3 repositories it read, "+
+			`GitHub connector "example org app": no workflow, compose file or other file naming this image path was found in the 3 repositories it read, `+
 			`and tag "c0ffee1" looks like a commit SHA but has not been checked against its commits yet; `+
 			"OCI source labels are not collected",
 		imageByID(t, l, "image/sha256:bbb").OwnerReason)
+}
+
+// Unreadable connector names fall back to ids; the reason still answers.
+func TestLocations_OwnerReasonConnectorNamesUnread(t *testing.T) {
+	f := locationsFixture()
+	f.imageCoverage = map[string]RepoImageCoverage{"22222222-bbbb": {Read: 3}}
+	l, err := NewService(f).WithConnectorNames(func(context.Context) (map[string]string, error) {
+		return nil, errors.New("postgres down")
+	}).Locations(context.Background(), testPkgID, LocationsFilter{})
+	require.NoError(t, err)
+	require.Contains(t, imageByID(t, l, "image/sha256:bbb").OwnerReason, "GitHub connector 22222222: ")
 }
 
 // Evidence that cannot be read is said to be unread, and the locations read
@@ -55,15 +69,27 @@ func TestLocations_OwnerReasonUnreadEvidence(t *testing.T) {
 
 func TestOwnerReason(t *testing.T) {
 	cov := map[string]RepoImageCoverage{"conn-a": {Read: 5}}
+	live := map[string]bool{"example-corp/a": true, "example-corp/b": true}
 	require.Equal(t, `no GitHub connector has read any repository; tag "abc1234" looks like a commit SHA but has not been checked against its commits yet; OCI source labels are not collected`,
-		ownerReason("abc1234", nil, nil, nil))
-	two := []Asset{
-		commitCheckRow("conn-a", "img", ImageCommitMatch, "repo", "example-corp/a", MetaImageCommitSHA, "abc1234ff"),
-		commitCheckRow("conn-b", "img", ImageCommitMatch, "repo", "example-corp/b", MetaImageCommitSHA, "abc1234ee"),
-	}
-	got := ownerReason("abc1234", two, cov, map[string]bool{"example-corp/a": true, "example-corp/b": true})
+		ownerReason("abc1234", nil, lineageEvidence{}))
+	matchA := commitCheckRow("conn-a", "img", ImageCommitMatch, "repo", "example-corp/a", MetaImageCommitSHA, "abc1234ff")
+
+	two := []Asset{matchA, commitCheckRow("conn-b", "img", ImageCommitMatch, "repo", "example-corp/b", MetaImageCommitSHA, "abc1234ee")}
+	got := ownerReason("abc1234", two, lineageEvidence{coverage: cov, liveRepo: live})
 	require.Contains(t, got, "GitHub connector conn-b: none of its repositories' files have been read")
-	require.Contains(t, got, "more than one GitHub connector matched the tag, so nothing is linked")
+	require.Contains(t, got, `tag "abc1234" is commit abc1234ff of example-corp/a, but another GitHub connector also matched the tag, so nothing is linked`)
+	require.NotContains(t, got, "the link appears after the next correlation")
+
+	// A match beside another connector's ambiguous verdict links nothing either.
+	contradicted := []Asset{matchA, commitCheckRow("conn-b", "img", ImageCommitAmbiguous)}
+	got = ownerReason("abc1234", contradicted, lineageEvidence{coverage: cov, liveRepo: live})
+	require.Contains(t, got, `tag "abc1234" is commit abc1234ff of example-corp/a, but another GitHub connector found the tag ambiguous, so nothing is linked`)
+	require.NotContains(t, got, "the link appears after the next correlation")
+
+	// A match beside another connector's miss is pending, not contradicted.
+	pending := []Asset{matchA, commitCheckRow("conn-b", "img", ImageCommitNoMatch)}
+	require.Contains(t, ownerReason("abc1234", pending, lineageEvidence{coverage: cov, liveRepo: live}),
+		"the link appears after the next correlation")
 }
 
 func TestTagReason(t *testing.T) {
@@ -94,7 +120,7 @@ func TestTagReason(t *testing.T) {
 			`tag "abc1234" was checked against commits, but the result is unreadable`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, tagReason(tc.tag, tc.check, tc.checked, live))
+			require.Equal(t, tc.want, tagReason(tc.tag, tc.check, tc.checked, live, ""))
 		})
 	}
 }

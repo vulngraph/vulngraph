@@ -61,7 +61,8 @@ type commitAnswer struct {
 }
 
 // errSearchStop is a search failure that ends the sweep's checks (a rate
-// limit, a server error, a transport error); any other failure skips one tag.
+// limit, a refused token, a server error, a transport error); any other
+// failure (a 422 for a prefix GitHub does not accept) skips one tag.
 var errSearchStop = errors.New("commit search unavailable")
 
 // collectImageCommits checks commit-shaped image tags against the commits of
@@ -164,6 +165,11 @@ func imageCommitRow(cand asset.ImageTagCandidate, connectorID string, answer com
 		asset.MetaImageCommitRepos:     strconv.Itoa(searched),
 		asset.MetaImageCommitVerdict:   asset.ImageCommitNoMatch,
 	}
+	// An unknown push time cannot tell a miss from a commit not yet indexed:
+	// the candidate read re-checks such a miss after a day, not 14.
+	if !cand.PushedAt.IsZero() {
+		meta[asset.MetaPushedAt] = cand.PushedAt.UTC().Format(time.RFC3339)
+	}
 	commits := map[string]commitHit{}
 	for _, h := range answer.hits {
 		commits[strings.ToLower(h.repo)+"@"+h.sha] = h
@@ -226,7 +232,10 @@ func (c *Collector) searchCommits(ctx context.Context, baseURL, token, prefix, q
 		_, limited := secondaryLimit(resp)
 		limited = limited || resp.Header.Get("X-RateLimit-Remaining") == "0"
 		apiErr := &apiError{status: resp.StatusCode, rateLimited: limited}
-		if limited || resp.StatusCode >= http.StatusInternalServerError {
+		// A 401/403 that is not a rate limit is the token refused the search:
+		// every later tag would be refused the same way.
+		denied := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+		if limited || denied || resp.StatusCode >= http.StatusInternalServerError {
 			return commitAnswer{}, fmt.Errorf("searchCommits: %w: %w", errSearchStop, apiErr)
 		}
 		return commitAnswer{}, fmt.Errorf("searchCommits: %w", apiErr)

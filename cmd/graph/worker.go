@@ -142,7 +142,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// Every asset and edge write records itself against the load-set marker, so
 	// the graph engine sync below can skip reading a load set nothing changed.
 	loadSetSvc := loadset.NewService(loadset.NewPGRepo(pool))
-	assetSvc := asset.NewService(assetRepo).WithDeletionProofs(connectorSvc).WithLoadSetMarker(loadSetSvc)
+	assetSvc := asset.NewService(assetRepo).WithDeletionProofs(connectorSvc).WithLoadSetMarker(loadSetSvc).
+		WithConnectorNames(connectorNames(connectorSvc))
 
 	// Which default-on outbound feeds this pod runs; logs once what is off. The
 	// VM collectors read it too: a VM on a distribution whose advisory feed is off

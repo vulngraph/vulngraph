@@ -5337,6 +5337,7 @@
         "module:cmd/graph/aws_org_wire.go",
         "module:cmd/graph/bypass_auth.go",
         "module:cmd/graph/collect_registry.go",
+        "module:cmd/graph/connector_names.go",
         "module:cmd/graph/decision_execution_wire.go",
         "module:cmd/graph/decision_notifiers.go",
         "module:cmd/graph/demo.go",

@@ -19,6 +19,9 @@ import (
 const (
 	imageCommitMatchRecheck = 90 * 24 * time.Hour
 	imageCommitMissRecheck  = 14 * 24 * time.Hour
+	// imageCommitUndatedRecheck is the re-check of a miss on an image whose
+	// push time is unknown: its commit may simply not have been indexed yet.
+	imageCommitUndatedRecheck = 24 * time.Hour
 	// imageCommitRotation is how often the candidate order is reshuffled, so
 	// a backlog larger than a sweep's budget cannot starve any image.
 	imageCommitRotation = time.Hour
@@ -30,15 +33,17 @@ const commitTagRE = `:(?:sha-)?([0-9a-f]{7,40})$`
 
 // selectImageTagCandidates picks live container images whose tag is
 // commit-shaped and that hold no current commit check by one connector, in an
-// order that changes every imageCommitRotation. It reads the container_image
-// rows whose name carries such a tag (the name filter runs before the
-// aggregation), and that connector's checks; LIMIT bounds the result.
+// order that changes every imageCommitRotation. It aggregates only the images
+// some row of which named such a tag (that id filter runs before the
+// aggregation), over all of their rows, so an image whose newest name dropped
+// the tag is not picked by an older one; LIMIT bounds the result.
 var selectImageTagCandidates = `SELECT id, latest_name, pushed FROM (
 	SELECT id, argMax(name, synced_at) AS latest_name,
 		argMaxIf(JSONExtractString(metadata, '` + MetaPushedAt + `'), synced_at,
 			JSONExtractString(metadata, '` + MetaPushedAt + `') != '') AS pushed
 	FROM assets
-	WHERE type = 'container_image' AND match(name, '` + commitTagRE + `') AND ` + inventoryReadCond + `
+	WHERE type = 'container_image' AND ` + inventoryReadCond + ` AND id IN (
+		SELECT id FROM assets WHERE type = 'container_image' AND match(name, '` + commitTagRE + `'))
 	GROUP BY id
 ) WHERE match(extract(latest_name, '` + commitTagRE + `'), '[a-f]')
 	AND id NOT IN (
@@ -46,8 +51,10 @@ var selectImageTagCandidates = `SELECT id, latest_name, pushed FROM (
 		WHERE type = '` + TypeDeclaredImageCommit + `' AND JSONExtractString(metadata, '` + MetaImageCommitConnector + `') = ?
 		GROUP BY id
 		HAVING max(last_seen) > now() - toIntervalSecond(
-			if(JSONExtractString(argMax(metadata, synced_at), '` + MetaImageCommitVerdict + `') = '` + ImageCommitMatch + `', ` +
-	strconv.Itoa(int(imageCommitMatchRecheck.Seconds())) + `, ` + strconv.Itoa(int(imageCommitMissRecheck.Seconds())) + `))
+			multiIf(JSONExtractString(argMax(metadata, synced_at), '` + MetaImageCommitVerdict + `') = '` + ImageCommitMatch + `', ` +
+	strconv.Itoa(int(imageCommitMatchRecheck.Seconds())) + `,
+				JSONExtractString(argMax(metadata, synced_at), '` + MetaPushedAt + `') = '', ` +
+	strconv.Itoa(int(imageCommitUndatedRecheck.Seconds())) + `, ` + strconv.Itoa(int(imageCommitMissRecheck.Seconds())) + `))
 	)
 ORDER BY sipHash64(id, intDiv(toUnixTimestamp(now()), ` + strconv.Itoa(int(imageCommitRotation.Seconds())) + `))
 LIMIT ?`

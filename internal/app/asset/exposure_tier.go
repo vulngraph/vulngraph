@@ -105,6 +105,19 @@ func (s *Service) AllEdges(ctx context.Context, proj SyncProjection) (EdgeSyncRe
 	return out, nil
 }
 
+// ExposureSwept reports whether a full exposure sweep stands behind the
+// exposed_to_internet edges (SweepFresh), so that a resource with none of
+// them is unexposed rather than unread. An unreadable marker is an error,
+// which a caller reads as unswept. The marker read is the one BlastCorrelated
+// reuses (latestSweepCached).
+func (s *Service) ExposureSwept(ctx context.Context) (bool, error) {
+	sweep, err := s.latestSweepCached(ctx)
+	if err != nil {
+		return false, fmt.Errorf("ExposureSwept: %w", err)
+	}
+	return SweepFresh(sweep, s.now()), nil
+}
+
 // SweepFresh reports whether a full exposure sweep completed within the edge
 // freshness window. Without one, a missing exposed_to_internet edge is not an
 // answer: the sweep's own edges have aged out of every fresh read. The graph's

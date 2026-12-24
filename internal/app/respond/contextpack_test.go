@@ -117,12 +117,17 @@ func TestBuildContextPack_NoSeed_EmptyProvenance(t *testing.T) {
 }
 
 // fakeLineage answers inbound reads with edges and EdgesOut with out, or with
-// outErr when set.
+// outErr when set. A fresh exposure sweep stands behind it unless unswept or
+// sweptErr says otherwise.
 type fakeLineage struct {
-	edges  []asset.Edge
-	out    []asset.Edge
-	outErr error
+	edges    []asset.Edge
+	out      []asset.Edge
+	outErr   error
+	unswept  bool
+	sweptErr error
 }
+
+func (f fakeLineage) ExposureSwept(context.Context) (bool, error) { return !f.unswept, f.sweptErr }
 
 func (f fakeLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, error) {
 	return f.out, f.outErr
@@ -493,6 +498,12 @@ func TestBuildContextPack_ExposureFromGraphEdge(t *testing.T) {
 		{"strongest tier wins", fakeLineage{out: []asset.Edge{exposedEdge(possible), exposedEdge(confirmed)}}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
 		{"observed none tier", fakeLineage{out: []asset.Edge{exposedEdge(none)}}, "svc", false, asset.PublicAccessNone, true, "false"},
 		{"read, no edge", fakeLineage{}, "svc", false, asset.PublicAccessNone, true, "false"},
+		// Without a fresh exposure sweep the edges have aged out of every
+		// read: none of them is no answer, as asset.ExposureTier decides it.
+		{"no edge, no fresh sweep", fakeLineage{unswept: true}, "svc", false, "", false, "unknown"},
+		{"no edge, sweep marker unreadable", fakeLineage{sweptErr: errors.New("clickhouse: timeout")}, "svc", false, "", false, "unknown"},
+		{"observed none tier, no fresh sweep", fakeLineage{out: []asset.Edge{exposedEdge(none)}, unswept: true}, "svc", false, "", false, "unknown"},
+		{"a drawn edge is evidence without a fresh sweep", fakeLineage{out: []asset.Edge{exposedEdge(confirmed)}, unswept: true}, "svc", true, asset.PublicAccessConfirmed, true, "true"},
 		{"edge read failed", fakeLineage{outErr: errors.New("clickhouse: timeout")}, "svc", false, "", false, "unknown"},
 		{"no lineage seam", nil, "svc", false, "", false, "unknown"},
 		{"no resource has nothing to read", nil, "", false, asset.PublicAccessNone, true, "false"},

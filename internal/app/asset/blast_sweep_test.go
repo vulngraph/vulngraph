@@ -234,3 +234,21 @@ func TestBlastCorrelated_MissingRowIsNotFoundNotStale(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	require.NotErrorIs(t, err, ErrBlastStale)
 }
+
+// A resource with no exposed_to_internet edge is unexposed only while a fresh
+// exposure sweep stands behind the edges.
+func TestExposureSwept(t *testing.T) {
+	repo := newFakeRepo()
+	swept, err := NewService(repo).ExposureSwept(t.Context())
+	require.NoError(t, err)
+	assert.True(t, swept)
+
+	repo.sweep = Sweep{ViewVersion: time.Now().Add(-50 * time.Hour), CompletedAt: time.Now().Add(-49 * time.Hour)}
+	swept, err = NewService(repo).ExposureSwept(t.Context())
+	require.NoError(t, err)
+	assert.False(t, swept, "a sweep beyond the freshness window stands behind nothing")
+
+	repo.sweepErr = errors.New("clickhouse: timeout")
+	_, err = NewService(repo).ExposureSwept(t.Context())
+	require.Error(t, err)
+}

@@ -231,6 +231,9 @@ type Lineage interface {
 	// EdgesOut reads the edges of one type leaving srcID — used for the
 	// resource's own exposed_to_internet edges.
 	EdgesOut(ctx context.Context, srcID, edgeType string) ([]asset.Edge, error)
+	// ExposureSwept reports whether a fresh exposure sweep stands behind
+	// those edges (asset.SweepFresh); without one, none of them is no answer.
+	ExposureSwept(ctx context.Context) (bool, error)
 }
 
 // FactorsReader reads the per-source score breakdown for a finding from the
@@ -451,7 +454,22 @@ func (s *Service) exposureEdgeTier(ctx context.Context, resourceID string) (tier
 			tier = asset.PublicAccessPossible
 		}
 	}
-	return tier, true
+	if tier != asset.PublicAccessNone {
+		return tier, true
+	}
+	// No edge is "none" only when a fresh exposure sweep drew none, as
+	// asset.Service.ExposureTier decides it: once the sweep's own edges have
+	// aged out of every read, an exposed resource has none either.
+	swept, err := s.lineage.ExposureSwept(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
+			Msg("respond: exposure sweep marker unreadable — exposure reported as unknown")
+		return "", false
+	}
+	if !swept {
+		return "", false
+	}
+	return asset.PublicAccessNone, true
 }
 
 // maxFederatedRepos caps federated repo IDs in the identity chain so the prompt

@@ -11604,6 +11604,20 @@ var mutations = []Mutation{
 		Why:  "the blast walk's parts drop out of the full fingerprint, so a changed walk reuses a plan and every stored fingerprint moves",
 	},
 	{
+		Guard: "TestBuildContextPack_ExposureFromGraphEdge", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/contextpack.go",
+		Old:  "\tif !swept {\n\t\treturn \"\", false\n\t}\n",
+		New:  "\t_ = swept\n",
+		Why:  "a resource whose exposure edges aged out with the last good sweep is shown to the reasoner as not internet-facing, measured",
+	},
+	{
+		Guard: "TestExposureSwept", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/exposure_tier.go",
+		Old:  "\treturn SweepFresh(sweep, s.now()), nil\n",
+		New:  "\treturn !sweep.CompletedAt.IsZero(), nil\n",
+		Why:  "a sweep whose edges have aged out still vouches that a resource with no exposure edge is unexposed",
+	},
+	{
 		Guard: "TestDecide_StaleBlastIsAFreshnessChangeOnly", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
 		Old:  "\t\tbr.UnmeasuredReason, br.SweepOutage = asset.BlastUnmeasuredReason(err), asset.SweepOutage(err)\n\t\treturn br, false\n\t}\n\tif errors.Is(err, asset.ErrDeleted)",

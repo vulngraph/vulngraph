@@ -30,13 +30,19 @@ const (
 	// attempt and a sync a probe asks for. A busy account keeps writing, so
 	// without it the account would sync back to back.
 	changeSyncFloor = 15 * time.Minute
+	// changeSyncBudget is the most change-triggered syncs one account gets an
+	// hour. An account still writing past it is one whose writes the probe
+	// cannot tell from churn, so it falls back to its periodic schedule.
+	changeSyncBudget = 2
 	// changeProbeConcurrency bounds accounts probed at once. Each probe reads
-	// its regions concurrently (aws.ProbeChanges).
+	// all its regions at once (aws.ProbeChanges).
 	changeProbeConcurrency = 6
-	// changeProbeTimeout bounds one account's probe.
-	changeProbeTimeout = 90 * time.Second
+	// changeProbeTimeout bounds one account's probe: its region reads, which
+	// run in one wave, plus the connector and scope reads around them.
+	changeProbeTimeout = aws.ProbeRegionTimeout + 15*time.Second
 	// changeProbePhase bounds every probe of one tick, inside the sweep job's
-	// own five minutes: an account not started by then is probed next tick.
+	// own five minutes: an account not started by then is probed next tick,
+	// and the tick order rotates so it is not the same one each time.
 	changeProbePhase = 3 * time.Minute
 )
 
@@ -49,6 +55,12 @@ type awsChangeProber interface {
 type changeConnectors interface {
 	Get(ctx context.Context, id string) (connector.Connector, error)
 	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)
+}
+
+// changeSyncClient inserts the syncs a probe asks for and counts the recent ones.
+type changeSyncClient interface {
+	jobInserter
+	jobLister
 }
 
 // awsProber returns the registered AWS collector's probe, nil when none is registered.
@@ -67,25 +79,45 @@ func awsProber(registry *collect.Registry) awsChangeProber {
 // changeTrigger is one account a probe found written since its last read.
 type changeTrigger struct {
 	connector connector.Connector
-	write     aws.ScopeWrite
+	write     aws.ScopeWrite // the earliest write
+	scopes    []string       // every written scope
 }
 
-// probeChangedConnectors probes each candidate and returns the ones written
-// since their last read, in candidate order. A probe that fails, or reads
-// only part of an account's history, is logged and asks for nothing: the
-// account keeps its periodic schedule.
+// probeEligible reports whether a probe may bring c's sync forward. A
+// connector whose last sync failed keeps its periodic retry cadence: syncing
+// it on every write would retry a failure far more often than that.
+func probeEligible(c connector.Connector) bool {
+	return c.LastSyncedAt != nil && c.LastSuccessAt != nil && !c.LastSuccessAt.Before(*c.LastSyncedAt)
+}
+
+// rotateCandidates starts the candidate list at an offset that moves every
+// tick, so a tick that runs out of time leaves different accounts each time.
+func rotateCandidates(candidates []connector.Connector, now time.Time) []connector.Connector {
+	if len(candidates) < 2 {
+		return candidates
+	}
+	offset := int((now.Unix() / int64(enqueueCheckInterval/time.Second)) % int64(len(candidates)))
+	return append(slices.Clone(candidates[offset:]), candidates[:offset]...)
+}
+
+// probeChangedConnectors probes each eligible candidate and returns the ones
+// written since their last read. A probe that fails, or reads only part of an
+// account's history, is logged, counted and asks for nothing: the account
+// keeps its periodic schedule.
 func probeChangedConnectors(ctx context.Context, store changeConnectors, prober awsChangeProber, metrics *obs.Metrics, candidates []connector.Connector, now time.Time) []changeTrigger {
+	candidates = slices.DeleteFunc(slices.Clone(candidates), func(c connector.Connector) bool { return !probeEligible(c) })
 	if len(candidates) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, changeProbePhase)
+	candidates = rotateCandidates(candidates, now)
+	phase, cancel := context.WithTimeout(ctx, changeProbePhase)
 	defer cancel()
 	found := make([]*changeTrigger, len(candidates))
-	if skipped := eachConnector(ctx, len(candidates), func(ctx context.Context, i int) {
+	skipped := eachConnector(phase, len(candidates), func(ctx context.Context, i int) {
 		found[i] = probeConnector(ctx, store, prober, metrics, candidates[i].ID, now)
-	}); skipped > 0 {
-		log.FromContext(ctx).Warn().Int("accounts", skipped).
-			Msg("change probe: the tick ran out of time; these accounts are probed next tick")
+	})
+	if skipped > 0 {
+		countUnprobed(ctx, store, metrics, candidates[len(candidates)-skipped:])
 	}
 	var out []changeTrigger
 	for _, t := range found {
@@ -94,6 +126,25 @@ func probeChangedConnectors(ctx context.Context, store changeConnectors, prober 
 		}
 	}
 	return out
+}
+
+// countUnprobed counts the scopes of accounts the tick had no time for as
+// unread: nothing is known about them this tick.
+func countUnprobed(ctx context.Context, store changeConnectors, metrics *obs.Metrics, unprobed []connector.Connector) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	ids := make([]string, len(unprobed))
+	for i, c := range unprobed {
+		ids[i] = c.ID
+		reads, err := store.ScopeReads(ctx, c.ID)
+		if err != nil || len(reads) == 0 {
+			metrics.ObserveChangeProbe(obs.ChangeProbeUnread, 1)
+			continue
+		}
+		metrics.ObserveChangeProbe(obs.ChangeProbeUnread, len(reads))
+	}
+	log.FromContext(ctx).Warn().Strs("connector_ids", ids).
+		Msg("change probe: the tick ran out of time; these accounts are unread this tick; the order rotates, so later ticks reach them")
 }
 
 func probeConnector(ctx context.Context, store changeConnectors, prober awsChangeProber, metrics *obs.Metrics, id string, now time.Time) *changeTrigger {
@@ -133,13 +184,13 @@ func probeConnector(ctx context.Context, store changeConnectors, prober awsChang
 	if !ok {
 		return nil
 	}
-	return &changeTrigger{connector: c, write: earliest}
+	return &changeTrigger{connector: c, write: earliest, scopes: probe.Scopes()}
 }
 
 // eachConnector runs fn for i in [0, n) with at most changeProbeConcurrency
 // in flight, each under changeProbeTimeout, and returns how many it did not
-// start because ctx ended. A panicking call is logged and leaves index i as
-// fn left it.
+// start because ctx ended: always the last ones. A panicking call is logged
+// and leaves index i as fn left it.
 func eachConnector(ctx context.Context, n int, fn func(context.Context, int)) int {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, changeProbeConcurrency)
@@ -156,7 +207,7 @@ func eachConnector(ctx context.Context, n int, fn func(context.Context, int)) in
 			defer func() { <-sem }()
 			defer func() {
 				if rec := recover(); rec != nil {
-					log.FromContext(ctx).Error().Any("panic", rec).Msg("change probe panicked; that account keeps its periodic schedule")
+					log.FromContext(ctx).Error().Any("panic", rec).Msg("change probe: an account's probe panicked; it keeps its periodic schedule")
 				}
 			}()
 			cctx, cancel := context.WithTimeout(ctx, changeProbeTimeout)
@@ -168,29 +219,85 @@ func eachConnector(ctx context.Context, n int, fn func(context.Context, int)) in
 	return 0
 }
 
-// scheduleChangeSync inserts the sync a probe asked for, no earlier than
-// changeSyncFloor after the connector's last sync attempt. An already queued
-// or scheduled sync covers the write and absorbs this one. A running sync may
-// have read the scope before the write; the scope then keeps its older read
-// time, so the next tick's probe finds the write again and asks once more.
-func scheduleChangeSync(ctx context.Context, client jobInserter, t changeTrigger, now time.Time) error {
+// recentChangeSyncs counts the change-triggered syncs inserted for id in the
+// last hour, up to one past changeSyncBudget.
+func recentChangeSyncs(ctx context.Context, client jobLister, id string, now time.Time) (int, error) {
+	list, err := client.JobList(ctx, river.NewJobListParams().Kinds(SyncConnectorArgs{}.Kind()).
+		Where("args->>'connector_id' = @connector_id AND args->>'changed_at' IS NOT NULL AND created_at > @since",
+			river.NamedArgs{"connector_id": id, "since": now.Add(-time.Hour)}).
+		First(changeSyncBudget+1))
+	if err != nil {
+		return 0, fmt.Errorf("recentChangeSyncs: %w", err)
+	}
+	return len(list.Jobs), nil
+}
+
+// scheduleChangeSync inserts the sync a probe asked for, unless the account
+// already used its hourly budget, no earlier than changeSyncFloor after the
+// connector's last sync attempt and never later than its periodic sync is
+// due, which it would otherwise displace (SyncConnectorArgs is unique while
+// scheduled). An already queued or scheduled sync covers the write and
+// absorbs this one. A running sync may have read the scope before the write;
+// the scope then keeps its older read time, so the next tick's probe finds
+// the write again and asks once more.
+func scheduleChangeSync(ctx context.Context, client changeSyncClient, metrics *obs.Metrics, t changeTrigger, base time.Duration, now time.Time) error {
+	logger := log.FromContext(ctx).With().Str("connector_id", t.connector.ID).
+		Strs("scopes", t.scopes).Str("event_source", t.write.EventSource).Str("event_name", t.write.EventName).
+		Time("event_time", t.write.At).Logger()
+	n, err := recentChangeSyncs(ctx, client, t.connector.ID, now)
+	if err != nil {
+		return fmt.Errorf("scheduleChangeSync: %w", err)
+	}
+	if n >= changeSyncBudget {
+		metrics.ObserveChangeSyncBudgetExhausted()
+		logger.Warn().Int("budget_per_hour", changeSyncBudget).
+			Msg("change probe: account used its hourly change-triggered syncs; this write waits for the periodic sweep")
+		return nil
+	}
 	at := now
-	if last := t.connector.LastSyncedAt; last != nil && last.Add(changeSyncFloor).After(now) {
-		at = last.Add(changeSyncFloor)
+	if last := t.connector.LastSyncedAt; last != nil {
+		at = laterOf(now, earlierOf(last.Add(changeSyncFloor), last.Add(backoffInterval(int(t.connector.SyncStreak), base))))
 	}
 	var opts *river.InsertOpts
 	if at.After(now) {
 		opts = &river.InsertOpts{ScheduledAt: at}
 	}
-	res, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: t.connector.ID, ChangedAt: t.write.At.UnixMilli()}, opts)
+	res, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: t.connector.ID, ChangedAt: t.write.At.UnixMilli(), ChangedScopes: t.scopes}, opts)
 	if err != nil {
 		return fmt.Errorf("scheduleChangeSync: %s: %w", t.connector.ID, err)
 	}
-	log.FromContext(ctx).Info().Str("connector_id", t.connector.ID).
-		Str("scope", t.write.Scope).Str("event_source", t.write.EventSource).Str("event_name", t.write.EventName).
-		Time("event_time", t.write.At).Time("sync_at", at).Bool("reprobe_after_running_sync", !futureSyncCoversChange(res)).
+	logger.Info().Time("sync_at", at).Bool("reprobe_after_running_sync", !futureSyncCoversChange(res)).
 		Msg("sync sweep: CloudTrail shows a write since the last read — sync scheduled")
 	return nil
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func earlierOf(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// readChangedScopes reports whether a sync read every scope its probe found
+// written. Only then do its findings reflect the change; anything less is
+// unknown, and is not measured as the change reaching them.
+func readChangedScopes(changed, read []string) bool {
+	if len(changed) == 0 {
+		return false
+	}
+	for _, scope := range changed {
+		if !slices.Contains(read, scope) {
+			return false
+		}
+	}
+	return true
 }
 
 type changeOriginKey struct{}

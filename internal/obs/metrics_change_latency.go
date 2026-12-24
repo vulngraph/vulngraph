@@ -26,8 +26,9 @@ const (
 )
 
 type changeMetrics struct {
-	latency *prometheus.HistogramVec
-	probes  *prometheus.CounterVec
+	latency   *prometheus.HistogramVec
+	probes    *prometheus.CounterVec
+	overspend prometheus.Counter
 }
 
 func newChangeMetrics() changeMetrics {
@@ -43,11 +44,15 @@ func newChangeMetrics() changeMetrics {
 			Namespace: namespace, Subsystem: "change", Name: "probe_scopes_total",
 			Help: "AWS scopes the change probe looked at, by outcome: changed = written since the last read (a sync is scheduled); quiet = history read in full, no write; unread = the history could not be read in full, so nothing is known and the scope keeps its periodic schedule. A persistent unread share is a blind spot of the probe, never a clean estate.",
 		}, []string{"outcome"}),
+		overspend: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "change", Name: "sync_budget_exhausted_total",
+			Help: "Change probes that found a write but asked for no sync, because the account had already used its hourly budget of change-triggered syncs. The account falls back to its periodic schedule; a steady rate here is an account whose writes the probe cannot tell from churn.",
+		}),
 	}
 }
 
 func (c changeMetrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{c.latency, c.probes}
+	return []prometheus.Collector{c.latency, c.probes, c.overspend}
 }
 
 // ObserveChangeLatency records one change reaching stage after seconds.
@@ -56,6 +61,15 @@ func (m *Metrics) ObserveChangeLatency(stage string, seconds float64) {
 		return
 	}
 	m.change.latency.WithLabelValues(stage).Observe(seconds)
+}
+
+// ObserveChangeSyncBudgetExhausted counts one probe whose write waits for the
+// periodic sweep because its account used its change-triggered sync budget.
+func (m *Metrics) ObserveChangeSyncBudgetExhausted() {
+	if m == nil {
+		return
+	}
+	m.change.overspend.Inc()
 }
 
 // ObserveChangeProbe counts n scopes with the given probe outcome.

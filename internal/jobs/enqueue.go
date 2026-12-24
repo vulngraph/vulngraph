@@ -145,7 +145,7 @@ func (w *EnqueueWorker) Work(ctx context.Context, _ *river.Job[EnqueueSyncsArgs]
 	}
 	changed := 0
 	for _, t := range probeChangedConnectors(ctx, w.connectors, w.probe, w.metrics, probe, now) {
-		if err := scheduleChangeSync(ctx, client, t, now); err != nil {
+		if err := scheduleChangeSync(ctx, client, w.metrics, t, base, now); err != nil {
 			return fmt.Errorf("Work: %w", err)
 		}
 		changed++

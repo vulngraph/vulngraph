@@ -49,15 +49,20 @@ func (f *fakeHistory) LookupEvents(_ context.Context, in *cloudtrail.LookupEvent
 	return out, nil
 }
 
+const ownRole = "arn:aws:iam::123456789012:role/GraphReadOnly"
+
 func write(source, name string, at time.Time) cloudtrailtypes.Event {
-	return cloudtrailtypes.Event{EventSource: sdk.String(source), EventName: sdk.String(name), EventTime: sdk.Time(at), CloudTrailEvent: sdk.String(`{}`)}
+	return withRecord(source, name, at, `{"userIdentity":{"type":"AssumedRole","sessionContext":{"sessionIssuer":{"arn":"arn:aws:iam::123456789012:role/Admin"}}}}`)
+}
+
+func withRecord(source, name string, at time.Time, record string) cloudtrailtypes.Event {
+	return cloudtrailtypes.Event{EventSource: sdk.String(source), EventName: sdk.String(name), EventTime: sdk.Time(at), CloudTrailEvent: sdk.String(record)}
 }
 
 func TestProbeChanges_ReportsEarliestRelevantWritePerScopeSinceItsRead(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	read := now.Add(-20 * time.Minute)
-	failed := write("ec2.amazonaws.com", "RunInstances", now.Add(-time.Minute))
-	failed.CloudTrailEvent = sdk.String(`{"errorCode":"UnauthorizedOperation"}`)
+	failed := withRecord("ec2.amazonaws.com", "RunInstances", now.Add(-time.Minute), `{"errorCode":"UnauthorizedOperation"}`)
 	history := &fakeHistory{pages: map[string][][]cloudtrailtypes.Event{
 		"eu-west-1": {
 			{failed, write("logs.amazonaws.com", "CreateLogStream", now.Add(-2*time.Minute)), write("ec2.amazonaws.com", "AuthorizeSecurityGroupIngress", now.Add(-5*time.Minute))},
@@ -65,7 +70,7 @@ func TestProbeChanges_ReportsEarliestRelevantWritePerScopeSinceItsRead(t *testin
 		},
 		"us-east-1": {{write("iam.amazonaws.com", "AttachRolePolicy", now.Add(-3*time.Minute)), write("sts.amazonaws.com", "AssumeRole", now.Add(-time.Minute))}},
 	}}
-	got := probeChanges(context.Background(), history, "us-east-1", map[string]time.Time{
+	got := probeChanges(context.Background(), history, "us-east-1", probeIdentity{roleARN: ownRole}, map[string]time.Time{
 		"eu-west-1": read, "us-east-1": read, globalServicesScope: read,
 	}, now)
 
@@ -74,6 +79,7 @@ func TestProbeChanges_ReportsEarliestRelevantWritePerScopeSinceItsRead(t *testin
 		{Scope: globalServicesScope, EventSource: "iam.amazonaws.com", EventName: "AttachRolePolicy", At: now.Add(-3 * time.Minute)},
 	}, got.Changed, "a write before the scope's read, a failed call and agent noise are not changes")
 	require.Empty(t, got.Unread, "us-east-1 was read in full and is quiet: quiet, not unread")
+	require.Equal(t, []string{"eu-west-1", globalServicesScope}, got.Scopes())
 	earliest, ok := got.Earliest()
 	require.True(t, ok)
 	require.Equal(t, now.Add(-9*time.Minute), earliest.At)
@@ -82,6 +88,53 @@ func TestProbeChanges_ReportsEarliestRelevantWritePerScopeSinceItsRead(t *testin
 		require.Equal(t, cloudtrailtypes.LookupAttributeKeyReadOnly, in.LookupAttributes[0].AttributeKey)
 		require.Equal(t, "false", sdk.ToString(in.LookupAttributes[0].AttributeValue))
 	}
+}
+
+// Every sync starts IAM report jobs and reads as the connector's own role;
+// counting those would re-sync every account about every fifteen minutes.
+// AWS's own calls are churn too, CloudFormation deploys are not.
+func TestRelevantWrite_IgnoresOwnCallsAndAWSServiceChurn(t *testing.T) {
+	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	self := probeIdentity{roleARN: ownRole, accessKeyID: "AKIAOWNKEY"}
+	for name, tc := range map[string]struct {
+		ev   cloudtrailtypes.Event
+		want bool
+	}{
+		"a person's write":               {write("ec2.amazonaws.com", "RunInstances", at), true},
+		"own role":                       {withRecord("ec2.amazonaws.com", "CreateTags", at, `{"userIdentity":{"type":"AssumedRole","sessionContext":{"sessionIssuer":{"arn":"`+ownRole+`"}}}}`), false},
+		"own access key":                 {withRecord("ec2.amazonaws.com", "CreateTags", at, `{"userIdentity":{"type":"IAMUser","accessKeyId":"AKIAOWNKEY"}}`), false},
+		"credential report by anyone":    {write("iam.amazonaws.com", "GenerateCredentialReport", at), false},
+		"last-accessed report by anyone": {write("iam.amazonaws.com", "GenerateServiceLastAccessedDetails", at), false},
+		"AWS service":                    {withRecord("ec2.amazonaws.com", "RunInstances", at, `{"userIdentity":{"type":"AWSService","invokedBy":"autoscaling.amazonaws.com"}}`), false},
+		"invoked by a service":           {withRecord("ec2.amazonaws.com", "CreateTags", at, `{"userIdentity":{"type":"AssumedRole","invokedBy":"autoscaling.amazonaws.com"}}`), false},
+		"AWS internal":                   {withRecord("ec2.amazonaws.com", "CreateTags", at, `{"userIdentity":{"type":"AssumedRole","invokedBy":"AWS Internal"}}`), false},
+		"service-linked role":            {withRecord("ec2.amazonaws.com", "CreateTags", at, `{"userIdentity":{"type":"AssumedRole","sessionContext":{"sessionIssuer":{"arn":"arn:aws:iam::123456789012:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"}}}}`), false},
+		"CloudFormation deploy":          {withRecord("ec2.amazonaws.com", "AuthorizeSecurityGroupIngress", at, `{"userIdentity":{"type":"AssumedRole","invokedBy":"cloudformation.amazonaws.com"}}`), true},
+		"ENI churn":                      {write("ec2.amazonaws.com", "CreateNetworkInterface", at), false},
+		"Security Hub import":            {write("securityhub.amazonaws.com", "BatchImportFindings", at), false},
+		"Config evaluation":              {write("config.amazonaws.com", "PutEvaluations", at), false},
+		"Identity Center portal sign-in": {write("sso.amazonaws.com", "Federate", at), false},
+		"Identity Center assignment":     {write("sso.amazonaws.com", "CreateAccountAssignment", at), true},
+		"permission set policy":          {write("sso.amazonaws.com", "PutInlinePolicyToPermissionSet", at), true},
+		"unparsable record still counts": {withRecord("ec2.amazonaws.com", "RunInstances", at, `not json`), true},
+	} {
+		require.Equal(t, tc.want, relevantWrite(tc.ev, self), name)
+	}
+}
+
+// Identity Center records its events in its home region, which is not the
+// global region; the change still belongs to global services and syncs.
+func TestProbeChanges_IdentityCenterAssignmentIsAGlobalChange(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	read := now.Add(-20 * time.Minute)
+	history := &fakeHistory{pages: map[string][][]cloudtrailtypes.Event{
+		"eu-west-1": {{write("sso.amazonaws.com", "CreateAccountAssignment", now.Add(-4*time.Minute))}},
+	}}
+	got := probeChanges(context.Background(), history, "us-east-1", probeIdentity{roleARN: ownRole}, map[string]time.Time{
+		"eu-west-1": read, globalServicesScope: read,
+	}, now)
+	require.Equal(t, []string{globalServicesScope}, got.Scopes())
+	require.Empty(t, got.Unread)
 }
 
 func TestProbeChanges_UnreadHistoryIsUnknownNotQuiet(t *testing.T) {
@@ -94,29 +147,32 @@ func TestProbeChanges_UnreadHistoryIsUnknownNotQuiet(t *testing.T) {
 		pages: map[string][][]cloudtrailtypes.Event{"eu-west-1": full},
 		errs:  map[string]error{"ap-south-1": errors.New("dial tcp: i/o timeout")},
 	}
-	got := probeChanges(context.Background(), history, "us-east-1", map[string]time.Time{
-		"eu-west-1": now.Add(-10 * time.Minute), "ap-south-1": now.Add(-10 * time.Minute),
+	got := probeChanges(context.Background(), history, "us-east-1", probeIdentity{}, map[string]time.Time{
+		"eu-west-1": now.Add(-10 * time.Minute), "ap-south-1": now.Add(-10 * time.Minute), globalServicesScope: now.Add(-10 * time.Minute),
 	}, now)
 	require.Empty(t, got.Changed)
 	require.Contains(t, got.Unread, "ap-south-1", "a failed read says nothing about the scope")
 	require.Equal(t, "more write events than one probe reads", got.Unread["eu-west-1"], "a capped read is unread, never quiet")
+	require.Contains(t, got.Unread, globalServicesScope, "global services' events can be in any region, so any failed region leaves them unread")
 }
 
-func TestProbeChanges_ReadsNoFurtherBackThanTheLookback(t *testing.T) {
+func TestProbeChanges_ReadsNoFurtherBackThanTheLookbackAndSaysSo(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	history := &fakeHistory{}
-	probeChanges(context.Background(), history, "us-east-1", map[string]time.Time{"eu-west-1": now.Add(-48 * time.Hour)}, now)
+	got := probeChanges(context.Background(), history, "us-east-1", probeIdentity{}, map[string]time.Time{"eu-west-1": now.Add(-48 * time.Hour)}, now)
 	require.Len(t, history.calls, 1)
 	require.Equal(t, now.Add(-ProbeLookback), sdk.ToTime(history.calls[0].StartTime))
 	require.Equal(t, []string{"eu-west-1"}, history.region)
+	require.Contains(t, got.Unread, "eu-west-1", "the history before the lookback was never read, so a quiet answer is unread")
 }
 
-func TestEventScope_GlobalServiceEventsInTheGlobalRegion(t *testing.T) {
-	both := &historyRegion{region: "us-east-1", scopes: map[string]time.Time{"us-east-1": {}, globalServicesScope: {}}}
-	require.Equal(t, globalServicesScope, eventScope(both, "us-east-1", "iam.amazonaws.com"))
-	require.Equal(t, "us-east-1", eventScope(both, "us-east-1", "ec2.amazonaws.com"))
-	globalOnly := &historyRegion{region: "us-east-1", scopes: map[string]time.Time{globalServicesScope: {}}}
-	require.Equal(t, globalServicesScope, eventScope(globalOnly, "us-east-1", "ec2.amazonaws.com"))
-	regional := &historyRegion{region: "eu-west-1", scopes: map[string]time.Time{"eu-west-1": {}}}
-	require.Equal(t, "eu-west-1", eventScope(regional, "us-east-1", "iam.amazonaws.com"))
+func TestScopeOf_GlobalServiceEventsBelongToGlobalServices(t *testing.T) {
+	both := probeScopes{cutoff: map[string]time.Time{"us-east-1": {}, "eu-west-1": {}, globalServicesScope: {}}, global: true}
+	require.Equal(t, globalServicesScope, both.scopeOf("us-east-1", "us-east-1", "iam.amazonaws.com"))
+	require.Equal(t, globalServicesScope, both.scopeOf("eu-west-1", "us-east-1", "sso.amazonaws.com"))
+	require.Equal(t, "us-east-1", both.scopeOf("us-east-1", "us-east-1", "ec2.amazonaws.com"))
+	globalOnly := probeScopes{cutoff: map[string]time.Time{globalServicesScope: {}}, global: true}
+	require.Equal(t, globalServicesScope, globalOnly.scopeOf("us-east-1", "us-east-1", "ec2.amazonaws.com"))
+	regional := probeScopes{cutoff: map[string]time.Time{"eu-west-1": {}}}
+	require.Equal(t, "eu-west-1", regional.scopeOf("eu-west-1", "us-east-1", "iam.amazonaws.com"))
 }

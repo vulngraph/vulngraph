@@ -64,7 +64,7 @@ func pendingStore(t *testing.T) (*Repo, string) {
 	require.NoError(t, err)
 	_, err = rm.Migrate(t.Context(), rivermigrate.DirectionUp, nil)
 	require.NoError(t, err)
-	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00044_enrichment_pending_change_origin.sql"} {
+	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql"} {
 		data, err := migrations.FS.ReadFile(file)
 		require.NoError(t, err)
 		_, err = pool.Exec(t.Context(), strings.Split(string(data), "-- +goose Down")[0])

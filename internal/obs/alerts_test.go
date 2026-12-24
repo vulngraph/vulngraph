@@ -525,6 +525,16 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_migration_target_version":  true,
 		// Per-table counts of the served graph, a sizing signal for dashboards.
 		"graph_engine_node_table_rows": true,
+		// Change-to-finding latency and the probe that feeds it
+		// (metrics_change_latency.go). No SLO is agreed yet: these exist so
+		// production can confirm the 15-30 min target and see the probe's
+		// blind spots before one is set.
+		"graph_change_latency_seconds":             true,
+		"graph_change_latency_seconds_bucket":      true,
+		"graph_change_latency_seconds_sum":         true,
+		"graph_change_latency_seconds_count":       true,
+		"graph_change_probe_scopes_total":          true,
+		"graph_change_sync_budget_exhausted_total": true,
 	}
 
 	referenced := map[string]bool{}

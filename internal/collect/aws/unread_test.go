@@ -534,3 +534,14 @@ func TestSweepScopes(t *testing.T) {
 		})
 	}
 }
+
+// A sync a change probe asked for reads the changed scopes first, even ones
+// read more recently than the rest.
+func TestSweepScopes_ChangedScopesLead(t *testing.T) {
+	at := func(sec int64) time.Time { return time.Unix(sec, 0) }
+	cfg := map[string]string{
+		collect.ScopeReadsConfigKey:     collect.EncodeScopeReads(map[string]time.Time{"a": at(1), "b": at(2), "c": at(9), globalServicesScope: at(8)}),
+		collect.PriorityScopesConfigKey: "c," + globalServicesScope,
+	}
+	require.Equal(t, []string{globalServicesScope, "c", "a", "b"}, sweepScopes(cfg, []string{"a", "b", "c"}, true))
+}

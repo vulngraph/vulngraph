@@ -78,17 +78,35 @@ Nothing it did not read is retired or closed.
 Nothing to set up. Every 5 minutes the worker reads each AWS account's CloudTrail event history
 (`cloudtrail:LookupEvents`, which `SecurityAudit` grants) for write calls since each scope (a region, or the
 global services) was last read in full, going back at most an hour. A write there schedules a full sync of
-the account, no sooner than 15 minutes after its last sync, so a busy account syncs at most about four times
-an hour. A change typically reaches its findings in 15 to 30 minutes: CloudTrail's own delivery (about 5
-minutes, up to 15), the next check, the sync, partial correlation and scoring.
+the account that reads the written scopes first, no sooner than 15 minutes after its last sync and never
+later than its periodic sync. An account gets at most two such syncs an hour; past that its writes wait for
+its periodic sync, and `graph_change_sync_budget_exhausted_total` counts it. A connector whose last sync
+failed is not probed: it keeps its normal retry and backoff. A change typically reaches its findings in 15 to
+30 minutes: CloudTrail's own delivery (about 5 minutes, up to 15), the next check, the sync, partial
+correlation and scoring.
 
-Failed calls and the writes AWS agents make continuously without changing a resource (log streams, SSM
-heartbeats and inventory, ECS state reports, KMS grants, sign-in and session calls) do not count. The
-history only brings a sync forward. A quiet history, or one the worker could not read in full (a denied or
-throttled call, more than 1,000 write events in the window), never postpones a sync: the account keeps its
-periodic schedule, and the scopes it could not read are logged and counted as `unread` in
-`graph_change_probe_scopes_total`. `graph_change_latency_seconds` measures each probed change from its
-CloudTrail event time to its findings being recorded (`findings_recorded`) and scored (`finding_scored`).
+These writes do not count:
+
+- failed calls;
+- calls made by Vulngraph itself (the connector's role or access key), and the IAM report jobs every sync
+  starts (`GenerateCredentialReport`, `GenerateServiceLastAccessedDetails`);
+- calls AWS makes on its own: a `userIdentity` of type `AWSService`, a service-linked role
+  (`role/aws-service-role/...`), or a call another AWS service made for the caller (`invokedBy` an AWS
+  service or `AWS Internal`). A CloudFormation deploy (`invokedBy` `cloudformation.amazonaws.com`) does count;
+- sign-in, session and console-shell calls (`sts`, `signin`, `sso-oauth`, the Identity Center portal's
+  `Authenticate`, `Federate`, `Logout` and `GetRoleCredentials`). Identity Center administration, such as
+  account assignments and permission-set changes, does count;
+- continuous churn: log streams, SSM heartbeats, inventory and sessions, ECS state reports, network
+  interface create, delete, attach and detach, Security Hub finding imports and updates, Config evaluations,
+  Auto Scaling lifecycle heartbeats, KMS grants and Athena queries.
+
+Anything filtered out is still read by the periodic sync. The history only brings a sync forward. A quiet
+history, or one the worker could not read in full (a denied or throttled call, more than 1,000 write events
+in a region, a scope last read before the one-hour lookback, an account the 5-minute check ran out of time
+for), never postpones a sync: the account keeps its periodic schedule, and those scopes are logged and
+counted as `unread` in `graph_change_probe_scopes_total`. `graph_change_latency_seconds` measures each
+probed change from its CloudTrail event time to its findings being recorded (`findings_recorded`) and scored
+(`finding_scored`), only for a sync that read every changed scope in full.
 
 ### Refresh an EC2 security group after a rule change
 

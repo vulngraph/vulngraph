@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,9 +36,11 @@ type SyncConnectorArgs struct {
 	SecurityGroupChange *aws.SecurityGroupChange `json:"security_group_change,omitempty" river:"unique"`
 	// ChangedAt is the unix milliseconds of the earliest CloudTrail write a
 	// change probe found since the last read, 0 when no probe asked for this
-	// sync. Not part of the unique key: a queued sync absorbs a later probe's
-	// request and keeps its own, earlier, value.
-	ChangedAt int64 `json:"changed_at,omitempty"`
+	// sync, and ChangedScopes the scopes it found written, which the sync
+	// reads first. Not part of the unique key: a queued sync absorbs a later
+	// probe's request and keeps its own, earlier, change.
+	ChangedAt     int64    `json:"changed_at,omitempty"`
+	ChangedScopes []string `json:"changed_scopes,omitempty"`
 }
 
 func (SyncConnectorArgs) Kind() string { return "sync_connector" }
@@ -102,9 +106,6 @@ func (SyncWorker) Timeout(_ *river.Job[SyncConnectorArgs]) time.Duration {
 func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]) error {
 	logger := log.FromContext(ctx)
 	start := time.Now()
-	// The findings this sync offers for enrichment carry the change a probe
-	// asked it to read, so their scoring is measured from that change.
-	ctx = withChangeOrigin(ctx, job.Args.ChangedAt)
 
 	c, err := w.connectors.Get(ctx, job.Args.ConnectorID)
 	if err != nil {
@@ -202,6 +203,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
 	cfg := withScopeReads(ctx, w.connectors, c.ID, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID))
+	if len(job.Args.ChangedScopes) > 0 {
+		cfg = maps.Clone(cfg)
+		cfg[collect.PriorityScopesConfigKey] = strings.Join(job.Args.ChangedScopes, ",")
+	}
 	var phases syncPhases
 	defer phases.log(logger, c.ID, start)
 	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
@@ -209,6 +214,16 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// keeps its previous read time.
 	if runErr == nil {
 		recordScopeReads(ctx, w.connectors, c.ID, res.ReadScopes, start)
+	}
+	// A sync a probe asked for measures the change only once it has read
+	// every changed scope; one that did not cannot say the change reached
+	// its findings. Measured, its offered findings carry the change.
+	measured := runErr == nil && job.Args.ChangedAt > 0 && readChangedScopes(job.Args.ChangedScopes, res.ReadScopes)
+	if measured {
+		ctx = withChangeOrigin(ctx, job.Args.ChangedAt)
+	} else if job.Args.ChangedAt > 0 {
+		logger.Info().Str("connector_id", c.ID).Strs("changed_scopes", job.Args.ChangedScopes).
+			Msg("change latency not measured: the sync did not read every changed scope in full")
 	}
 	// What the collector returned is in memory from here: its findings until
 	// they are recorded (sync_findings.go), the rest until this job returns.
@@ -636,7 +651,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		Bool("skipped", skipped).
 		Dur("elapsed", time.Since(start)).
 		Msg("connector synced")
-	if job.Args.ChangedAt > 0 {
+	if measured {
 		lag := time.Since(time.UnixMilli(job.Args.ChangedAt))
 		w.metrics.ObserveChangeLatency(obs.ChangeStageRecorded, lag.Seconds())
 		logger.Info().Str("connector_id", c.ID).Float64("latency_seconds", lag.Seconds()).

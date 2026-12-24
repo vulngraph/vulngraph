@@ -8963,8 +8963,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_NextSweepStartsWithTheLeastRecentlyRead", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/unread.go",
-		Old:  "slices.SortStableFunc(out, func(a, b string) int { return reads[a].Compare(reads[b]) })",
-		New:  "_ = reads",
+		Old:  "\t\treturn reads[a].Compare(reads[b])\n",
+		New:  "\t\treturn reads[a].Compare(reads[a])\n",
 		Why:  "a sweep that always hits its deadline reads the same head of the region list forever and the tail ages out",
 	},
 	{
@@ -8977,22 +8977,22 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_EqualScopesHalfBudgetReadsEveryScope", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/unread.go",
-		Old:  "slices.SortStableFunc(out, func(a, b string) int { return reads[a].Compare(reads[b]) })",
-		New:  "slices.SortStableFunc(out, func(a, b string) int { return reads[b].Compare(reads[a]) })",
+		Old:  "\t\treturn reads[a].Compare(reads[b])\n",
+		New:  "\t\treturn reads[b].Compare(reads[a])\n",
 		Why:  "the most recently read scopes lead, so the same scopes are read every sweep and the rest are never read",
 	},
 	{
 		Guard: "TestSweepScopes_EveryScopeReadInTurn", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/unread.go",
-		Old:  "slices.SortStableFunc(out, func(a, b string) int { return reads[a].Compare(reads[b]) })",
-		New:  "slices.SortStableFunc(out, func(a, b string) int { return reads[b].Compare(reads[a]) })",
+		Old:  "\t\treturn reads[a].Compare(reads[b])\n",
+		New:  "\t\treturn reads[b].Compare(reads[a])\n",
 		Why:  "the most recently read scopes lead, so some scope waits forever for a sweep that has time for it",
 	},
 	{
 		Guard: "TestSweepScopes", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/unread.go",
-		Old:  "slices.SortStableFunc(out, func(a, b string) int { return reads[a].Compare(reads[b]) })",
-		New:  "_ = reads",
+		Old:  "\t\treturn reads[a].Compare(reads[b])\n",
+		New:  "\t\treturn reads[a].Compare(reads[a])\n",
 		Why:  "the order ignores when each scope was last read, so the same tail is unread every sweep",
 	},
 	{

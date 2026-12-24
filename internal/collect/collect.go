@@ -184,6 +184,12 @@ const ConnectorIDConfigKey = "connector_id"
 // Absent outside a sync.
 const ScopeReadsConfigKey = "scope_reads"
 
+// PriorityScopesConfigKey is the cfg key internal/jobs/sync.go sets to the
+// scopes a change probe found written, comma-separated: a collector that
+// orders its scopes reads these first, so the change is read before the
+// collection budget can run out. Absent when no probe asked for the sync.
+const PriorityScopesConfigKey = "priority_scopes"
+
 // EncodeScopeReads renders scope read times for ScopeReadsConfigKey as
 // "scope=unixnano" pairs joined by commas, sorted by scope.
 func EncodeScopeReads(reads map[string]time.Time) string {

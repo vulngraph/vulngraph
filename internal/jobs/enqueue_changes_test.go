@@ -44,9 +44,10 @@ func (p fakeProber) ProbeChanges(_ context.Context, cfg map[string]string, _ map
 	return probe, nil
 }
 
-func TestProbeChangedConnectors_OnlyAWrittenAccountAsksForASync(t *testing.T) {
+func TestProbeChangedConnectors_OnlyAWrittenHealthyAccountAsksForASync(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	read := map[string]time.Time{"eu-west-1": now.Add(-time.Hour), "global services": now.Add(-time.Hour)}
+	synced, failedAt := now.Add(-time.Hour), now.Add(-10*time.Minute)
 	conn := func(id string, enabled bool) connector.Connector {
 		return connector.Connector{ID: id, Type: connector.TypeAWS, Enabled: enabled, Config: map[string]string{"name": id}}
 	}
@@ -55,37 +56,59 @@ func TestProbeChangedConnectors_OnlyAWrittenAccountAsksForASync(t *testing.T) {
 		conns: map[string]connector.Connector{
 			"written": conn("written", true), "quiet": conn("quiet", true), "unread": conn("unread", true),
 			"broken": conn("broken", true), "disabled": conn("disabled", false), "never-read": conn("never-read", true),
+			"failing": conn("failing", true),
 		},
 		reads: map[string]map[string]time.Time{
-			"written": read, "quiet": read, "unread": read, "broken": read, "disabled": read,
+			"written": read, "quiet": read, "unread": read, "broken": read, "disabled": read, "failing": read,
 		},
 	}
+	written := aws.ChangeProbe{Changed: []aws.ScopeWrite{
+		{Scope: "eu-west-1", EventName: "RunInstances", At: late},
+		{Scope: "global services", EventName: "AttachRolePolicy", At: early},
+	}}
 	prober := fakeProber{
-		"written": {Changed: []aws.ScopeWrite{
-			{Scope: "eu-west-1", EventName: "RunInstances", At: late},
-			{Scope: "global services", EventName: "AttachRolePolicy", At: early},
-		}},
+		"written":  written,
+		"failing":  written,
 		"quiet":    {Unread: map[string]string{}},
 		"unread":   {Unread: map[string]string{"eu-west-1": "throttled by AWS (ThrottlingException)"}},
 		"disabled": {Changed: []aws.ScopeWrite{{Scope: "eu-west-1", At: late}}},
 	}
 	var candidates []connector.Connector
-	for _, id := range []string{"written", "quiet", "unread", "broken", "disabled", "never-read"} {
-		candidates = append(candidates, connector.Connector{ID: id})
+	for _, id := range []string{"written", "quiet", "unread", "broken", "disabled", "never-read", "failing"} {
+		c := connector.Connector{ID: id, LastSyncedAt: &synced, LastSuccessAt: &synced}
+		if id == "failing" {
+			c.LastSyncedAt = &failedAt
+		}
+		candidates = append(candidates, c)
 	}
 	got := probeChangedConnectors(t.Context(), store, prober, nil, candidates, now)
-	require.Len(t, got, 1, "quiet, unread, failed, disabled and never-read accounts keep their periodic schedule")
+	require.Len(t, got, 1, "quiet, unread, unreadable, disabled, never-read and failing accounts keep their periodic schedule")
 	require.Equal(t, "written", got[0].connector.ID)
 	require.Equal(t, early, got[0].write.At, "the earliest write is the change the sync is measured from")
+	require.Equal(t, []string{"eu-west-1", "global services"}, got[0].scopes)
 
 	store.err = errors.New("decrypt failed")
 	require.Empty(t, probeChangedConnectors(t.Context(), store, prober, nil, candidates, now))
 }
 
+func TestRotateCandidates_EachTickStartsElsewhere(t *testing.T) {
+	cs := []connector.Connector{{ID: "a"}, {ID: "b"}, {ID: "c"}}
+	start := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	firsts := map[string]bool{}
+	for i := range 3 {
+		got := rotateCandidates(cs, start.Add(time.Duration(i)*enqueueCheckInterval))
+		require.Len(t, got, 3)
+		firsts[got[0].ID] = true
+	}
+	require.Len(t, firsts, 3, "over three ticks every account leads once")
+	require.Equal(t, "a", cs[0].ID, "the caller's slice is not reordered")
+}
+
 type syncInserter struct {
-	args  []river.JobArgs
-	opts  []*river.InsertOpts
-	state rivertype.JobState
+	args   []river.JobArgs
+	opts   []*river.InsertOpts
+	state  rivertype.JobState
+	recent int
 }
 
 func (r *syncInserter) Insert(_ context.Context, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error) {
@@ -97,21 +120,40 @@ func (r *syncInserter) Insert(_ context.Context, args river.JobArgs, opts *river
 	return &rivertype.JobInsertResult{Job: &rivertype.JobRow{}}, nil
 }
 
-func TestScheduleChangeSync_HoldsTheFloorAfterTheLastSync(t *testing.T) {
+func (r *syncInserter) JobList(context.Context, *river.JobListParams) (*river.JobListResult, error) {
+	return &river.JobListResult{Jobs: make([]*rivertype.JobRow, r.recent)}, nil
+}
+
+func TestScheduleChangeSync_HoldsTheFloorAndNeverDisplacesThePeriodicSync(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	write := aws.ScopeWrite{Scope: "eu-west-1", At: now.Add(-7 * time.Minute)}
+	trigger := func(id string, last time.Time) changeTrigger {
+		return changeTrigger{connector: connector.Connector{ID: id, LastSyncedAt: &last}, write: write, scopes: []string{"eu-west-1"}}
+	}
 	recent, old := now.Add(-5*time.Minute), now.Add(-2*time.Hour)
 
 	client := &syncInserter{}
-	require.NoError(t, scheduleChangeSync(t.Context(), client, changeTrigger{connector: connector.Connector{ID: "c1", LastSyncedAt: &recent}, write: write}, now))
-	require.NoError(t, scheduleChangeSync(t.Context(), client, changeTrigger{connector: connector.Connector{ID: "c2", LastSyncedAt: &old}, write: write}, now))
-	require.Equal(t, SyncConnectorArgs{ConnectorID: "c1", ChangedAt: write.At.UnixMilli()}, client.args[0])
+	require.NoError(t, scheduleChangeSync(t.Context(), client, nil, trigger("c1", recent), 2*time.Hour, now))
+	require.NoError(t, scheduleChangeSync(t.Context(), client, nil, trigger("c2", old), 2*time.Hour, now))
+	require.NoError(t, scheduleChangeSync(t.Context(), client, nil, trigger("c3", recent), 8*time.Minute, now))
+	require.Equal(t, SyncConnectorArgs{ConnectorID: "c1", ChangedAt: write.At.UnixMilli(), ChangedScopes: []string{"eu-west-1"}}, client.args[0])
 	require.Equal(t, recent.Add(changeSyncFloor), client.opts[0].ScheduledAt, "a busy account syncs at most once per floor")
 	require.Nil(t, client.opts[1], "an account synced long ago syncs now")
+	require.Equal(t, recent.Add(8*time.Minute), client.opts[2].ScheduledAt, "with SYNC_INTERVAL under the floor, the periodic due time wins")
 
 	running := &syncInserter{state: rivertype.JobStateRunning}
-	require.NoError(t, scheduleChangeSync(t.Context(), running, changeTrigger{connector: connector.Connector{ID: "c1", LastSyncedAt: &old}, write: write}, now),
+	require.NoError(t, scheduleChangeSync(t.Context(), running, nil, trigger("c1", old), 2*time.Hour, now),
 		"a running sync absorbs the request; the next probe asks again if the write postdates its read")
+
+	spent := &syncInserter{recent: changeSyncBudget}
+	require.NoError(t, scheduleChangeSync(t.Context(), spent, nil, trigger("c1", old), 2*time.Hour, now))
+	require.Empty(t, spent.args, "an account past its hourly budget falls back to its periodic schedule")
+}
+
+func TestReadChangedScopes_UnknownIsNotMeasured(t *testing.T) {
+	require.True(t, readChangedScopes([]string{"eu-west-1", "global services"}, []string{"global services", "us-east-1", "eu-west-1"}))
+	require.False(t, readChangedScopes([]string{"eu-west-1", "global services"}, []string{"eu-west-1"}), "a sync that missed a changed scope says nothing about it")
+	require.False(t, readChangedScopes(nil, []string{"eu-west-1"}), "a job without scopes cannot be measured")
 }
 
 // The change a probe asked a sync to read rides along with every finding the

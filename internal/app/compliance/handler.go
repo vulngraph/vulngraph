@@ -50,6 +50,20 @@ type ControlStatusResponse struct {
 	// DeclaredChecks: checks with an open IaC finding — declared in code, no
 	// live evidence. Never a failure; State is decided by live evidence.
 	DeclaredChecks []string `json:"declared_checks"`
+	// FailingChecks: what fails the control and its fix. FailingResources is
+	// null when a failing check's findings name no resource (unknown, never 0).
+	FailingChecks    []FailingCheckResponse `json:"failing_checks"`
+	FailingResources *int                   `json:"failing_resources"`
+}
+
+// FailingCheckResponse is one check failing a control. Resources is null when
+// its findings name no resource.
+type FailingCheckResponse struct {
+	CheckID     string `json:"check_id"`
+	Title       string `json:"title"`
+	Severity    string `json:"severity"`
+	Remediation string `json:"remediation"`
+	Resources   *int   `json:"resources"`
 }
 
 // FrameworkCoverageResponse is the per-state rollup for one framework.
@@ -60,6 +74,7 @@ type FrameworkCoverageResponse struct {
 	Failing     int    `json:"failing"`
 	Partial     int    `json:"partial"`
 	NotAssessed int    `json:"not_assessed"`
+	OutOfScope  int    `json:"out_of_scope"`
 }
 
 // CoverageResponse is the overall control coverage summary.
@@ -69,6 +84,7 @@ type CoverageResponse struct {
 	Failing     int                         `json:"failing"`
 	Partial     int                         `json:"partial"`
 	NotAssessed int                         `json:"not_assessed"`
+	OutOfScope  int                         `json:"out_of_scope"`
 	Controls    []ControlStatusResponse     `json:"controls"`
 	Frameworks  []FrameworkCoverageResponse `json:"frameworks"`
 	Clouds      []CloudResponse             `json:"clouds"`
@@ -78,6 +94,7 @@ type CoverageResponse struct {
 func NewCoverageResponse(c Coverage) CoverageResponse {
 	resp := CoverageResponse{
 		Total: c.Total, Passing: c.Passing, Failing: c.Failing, Partial: c.Partial, NotAssessed: c.NotAssessed,
+		OutOfScope: c.OutOfScope,
 		Controls:   make([]ControlStatusResponse, 0, len(c.Controls)),
 		Frameworks: make([]FrameworkCoverageResponse, 0, len(c.Frameworks)),
 		Clouds:     cloudResponses(c.Clouds),
@@ -87,13 +104,32 @@ func NewCoverageResponse(c Coverage) CoverageResponse {
 			Control: ControlResponse{ID: st.Control.ID, Title: st.Control.Title,
 				CheckIDs: orEmpty(st.Control.CheckIDs), Frameworks: orEmpty(st.Control.Frameworks)},
 			State: st.State, Passing: st.Passing, StaleClouds: orEmpty(st.StaleClouds),
-			DeclaredChecks: orEmpty(st.DeclaredChecks),
+			DeclaredChecks:   orEmpty(st.DeclaredChecks),
+			FailingChecks:    failingCheckResponses(st.FailingChecks),
+			FailingResources: countOrNil(st.FailingResources, st.FailingResourcesKnown),
 		})
 	}
 	for _, f := range c.Frameworks {
 		resp.Frameworks = append(resp.Frameworks, FrameworkCoverageResponse(f))
 	}
 	return resp
+}
+
+func failingCheckResponses(fcs []FailingCheck) []FailingCheckResponse {
+	out := make([]FailingCheckResponse, 0, len(fcs))
+	for _, fc := range fcs {
+		out = append(out, FailingCheckResponse{CheckID: fc.CheckID, Title: fc.Title, Severity: fc.Severity,
+			Remediation: fc.Remediation, Resources: countOrNil(fc.Resources, fc.ResourcesKnown)})
+	}
+	return out
+}
+
+// countOrNil maps an unmeasured count to null, never 0.
+func countOrNil(n int, known bool) *int {
+	if !known {
+		return nil
+	}
+	return &n
 }
 
 func cloudResponses(clouds []CloudEvidence) []CloudResponse {

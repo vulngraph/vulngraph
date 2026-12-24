@@ -1342,6 +1342,20 @@ var mutations = []Mutation{
 		Why:  "a control passing on inventory its cloud's stale or partially failing connector can no longer vouch for",
 	},
 	{
+		Guard: "TestControlState", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "case inScope == 0 && len(c.CheckIDs) > 0:",
+		New:  "case n == 0 && len(c.CheckIDs) > 0:",
+		Why:  "an in-scope control nothing could assess (a stale cloud, unread evidence) filed as out of scope, so the gap it is disappears from view",
+	},
+	{
+		Guard: "TestCompute_FailingControlsNameTheirChecksAndResources", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "fc.Resources, fc.ResourcesKnown = len(res), len(res) > 0",
+		New:  "fc.Resources, fc.ResourcesKnown = len(res), true",
+		Why:  "a failing check whose findings name no resource reported as failing on zero resources",
+	},
+	{
 		Guard: "TestCompute_StaleCloudEvidenceIsNotPassing", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service.go",
 		Old:  "ev.provider[id], ev.stale[id] = string(p), ce.Stale",

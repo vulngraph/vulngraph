@@ -15,11 +15,14 @@ import (
 )
 
 // CheckIDs supplies the check_ids that have open findings, split into live
-// and declared (IaC) evidence. finding.Service implements it. Using distinct
-// check_ids (not paginated findings) ensures compliance coverage is accurate
-// regardless of how many findings exist.
+// and declared (IaC) evidence, and, for the failing ones, the distinct
+// resources they fail on under the same definition of open and alive.
+// finding.Service implements it. Using distinct check_ids (not paginated
+// findings) ensures compliance coverage is accurate regardless of how many
+// findings exist.
 type CheckIDs interface {
 	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
+	OpenResources
 }
 
 // Inventory supplies, among spec.Types, one representative live asset per
@@ -111,16 +114,7 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	fwCov := map[string]*FrameworkCoverage{}
 	for _, c := range controls {
 		state := controlState(c, failingChecks, ev)
-		switch state {
-		case StatePassing:
-			cov.Passing++
-		case StateFailing:
-			cov.Failing++
-		case StatePartial:
-			cov.Partial++
-		default:
-			cov.NotAssessed++
-		}
+		countState(&cov.Passing, &cov.Failing, &cov.Partial, &cov.NotAssessed, &cov.OutOfScope, state)
 		c.Frameworks = frameworksFor(c.ID)
 		for _, fw := range c.Frameworks {
 			fc := fwCov[fw]
@@ -129,19 +123,13 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 				fwCov[fw] = fc
 			}
 			fc.Total++
-			switch state {
-			case StatePassing:
-				fc.Passing++
-			case StateFailing:
-				fc.Failing++
-			case StatePartial:
-				fc.Partial++
-			default:
-				fc.NotAssessed++
-			}
+			countState(&fc.Passing, &fc.Failing, &fc.Partial, &fc.NotAssessed, &fc.OutOfScope, state)
 		}
 		cov.Controls = append(cov.Controls, Status{Control: c, State: state, Passing: state == StatePassing,
 			StaleClouds: staleClouds(c, ev), DeclaredChecks: declaredChecks(c.CheckIDs, declared)})
+	}
+	if err := s.attachFailingEvidence(ctx, cov.Controls, failingChecks); err != nil {
+		return Coverage{}, fmt.Errorf("Compute: %w", err)
 	}
 	// Stable framework order for the UI.
 	for _, fw := range []string{FrameworkCIS, FrameworkSOC2, FrameworkPCIDSS, FrameworkHIPAA} {
@@ -152,6 +140,89 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 	return cov, nil
 }
 
+// countState adds one control in state to its counter.
+func countState(passing, failing, partial, notAssessed, outOfScope *int, state string) {
+	switch state {
+	case StatePassing:
+		*passing++
+	case StateFailing:
+		*failing++
+	case StatePartial:
+		*partial++
+	case StateOutOfScope:
+		*outOfScope++
+	default:
+		*notAssessed++
+	}
+}
+
+// attachFailingEvidence fills each failing control's failing checks and the
+// distinct resources they fail on, read with OpenResourcesByCheck, which
+// shares the failing set's definition of open and alive, so a count cannot
+// disagree with the state. A failing check whose findings name no resource
+// leaves its count, and its control's, unknown: never zero.
+func (s *Service) attachFailingEvidence(ctx context.Context, sts []Status, failing map[string]bool) error {
+	var ids []string
+	for _, st := range sts {
+		for _, id := range st.Control.CheckIDs {
+			if failing[id] {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	resources, err := s.findings.OpenResourcesByCheck(ctx, slices.Compact(ids))
+	if err != nil {
+		return fmt.Errorf("attachFailingEvidence: %w", err)
+	}
+	for i, st := range sts {
+		if st.State != StateFailing {
+			continue
+		}
+		seen, known := map[string]bool{}, true
+		for _, id := range st.Control.CheckIDs {
+			if !failing[id] {
+				continue
+			}
+			res := resources[id]
+			fc := s.failingCheck(id)
+			fc.Resources, fc.ResourcesKnown = len(res), len(res) > 0
+			known = known && fc.ResourcesKnown
+			for _, r := range res {
+				seen[r] = true
+			}
+			sts[i].FailingChecks = append(sts[i].FailingChecks, fc)
+		}
+		sts[i].FailingResources, sts[i].FailingResourcesKnown = len(seen), known
+	}
+	return nil
+}
+
+// failingCheck is a check's title, severity and fix, from the registry or,
+// for a CIEM rule, the rule (the same text sync_ciem stamps on its findings).
+func (s *Service) failingCheck(id string) FailingCheck {
+	if chk, ok := s.registry.ByID(id); ok {
+		return FailingCheck{CheckID: id, Title: chk.Title, Severity: string(chk.Severity), Remediation: chk.Remediation}
+	}
+	if r, ok := privescRules[id]; ok {
+		return FailingCheck{CheckID: id, Title: ciem.PrivescTitle(r.Technique), Severity: r.Severity,
+			Remediation: ciem.PrivescRemediation(r.Technique)}
+	}
+	return FailingCheck{CheckID: id}
+}
+
+// privescRules is every CIEM rule a control maps, by ID.
+var privescRules = func() map[string]ciem.PrivescRule {
+	out := map[string]ciem.PrivescRule{}
+	for _, r := range slices.Concat(ciem.AWSPrivescRules(), ciem.GCPPrivescRules()) {
+		out[r.ID] = r
+	}
+	return out
+}()
+
 // controlState: an open live finding is evidence of failure whatever the
 // inventory says (failing holds live evidence only; an IaC declaration is
 // never in it); without one, the control passes only if every in-scope mapped check
@@ -160,7 +231,8 @@ func (s *Service) Compute(ctx context.Context) (Coverage, error) {
 // for a cloud with neither a configured connector nor inventory is out of
 // scope (a two-cloud control in a single-cloud estate), not a hole in the
 // evidence; a configured cloud with no inventory yet is in scope and
-// unevaluated.
+// unevaluated. A control whose every check is out of scope is out of scope
+// itself: it is reported apart, never as passing or not assessed.
 func controlState(c Control, failing map[string]bool, ev assessment) string {
 	n, inScope := 0, 0
 	for _, id := range c.CheckIDs {
@@ -176,6 +248,8 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 		}
 	}
 	switch {
+	case inScope == 0 && len(c.CheckIDs) > 0:
+		return StateOutOfScope
 	case n == 0:
 		return StateNotAssessed
 	case n < inScope:

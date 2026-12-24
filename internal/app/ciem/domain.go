@@ -155,6 +155,14 @@ type PrivescRule struct {
 	RequiredActions []string // ALL must be present
 }
 
+// PrivescTitle is the title a privilege-escalation finding carries.
+func PrivescTitle(technique string) string { return "Privilege escalation: " + technique }
+
+// PrivescRemediation is the fix a privilege-escalation finding carries.
+func PrivescRemediation(technique string) string {
+	return "Remove or scope the permissions enabling " + technique + "; apply least privilege and a permissions boundary."
+}
+
 // PrivescResult captures a detected privilege escalation path for a principal.
 type PrivescResult struct {
 	Rule            PrivescRule

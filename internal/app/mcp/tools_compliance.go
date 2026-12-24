@@ -114,7 +114,8 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
 			"a control whose cloud evidence is stale never passes: with no failing finding it reads partial or not_assessed and names the cloud in stale_clouds, and one failing on a live finding reads failing; each cloud names the connectors that make it stale in stale_connectors. " +
 			"Only live evidence fails a control: declared_checks are checks with an open IaC finding (declared in code, no live evidence), " +
-			"never a failure, and a cloud with no connector or inventory stays out of scope whatever code declares. " +
+			"never a failure, and a cloud with no connector or inventory stays out of scope whatever code declares: a control whose every check reads such a cloud reads out_of_scope (counted in out_of_scope, never passing or not_assessed). " +
+			"A failing control lists failing_checks (check_id, title, severity, remediation, and resources: distinct live resources, null when its findings name none) and failing_resources (null when any failing check's count is unknown). " +
 			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing, declared and " +
 			"unevaluated checks, gaps, and the evidence age per cloud), every requirement unless paged: limit (1-" + strconv.Itoa(maxRequirementsPage) +
 			") requirements from cursor (next_cursor of the previous page, present while more remain); the counts are always the whole framework's. " +

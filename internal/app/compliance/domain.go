@@ -6,7 +6,7 @@
 // only some did, and is not assessed when none did. No finding is not evidence
 // of compliance when nothing was looked at. A check for a cloud with neither a
 // configured connector nor inventory is out of scope, not a hole in the
-// evidence.
+// evidence; a control whose every check is out of scope is out of scope too.
 package compliance
 
 import (
@@ -217,6 +217,11 @@ const (
 	// checks could evaluate a live asset. The unevaluated checks are not
 	// evidence of compliance, so the control is not passing.
 	StatePartial = "partial"
+	// StateOutOfScope: no open finding, and every check reads a cloud with
+	// neither a configured connector nor inventory. Nothing could have been
+	// looked at, so it is neither a pass nor a hole in the evidence; it is
+	// never counted as passing.
+	StateOutOfScope = "out_of_scope"
 )
 
 // Status is the coverage report for one control. Passing is State ==
@@ -232,6 +237,28 @@ type Status struct {
 	// DeclaredChecks are the control's checks with an open IaC finding:
 	// declared in code, no live evidence. They never change State.
 	DeclaredChecks []string `json:"declared_checks"`
+	// FailingChecks are the control's checks with an open live finding, in
+	// mapping order: what fails it and what to fix.
+	FailingChecks []FailingCheck `json:"failing_checks"`
+	// FailingResources counts the distinct resources with an open live
+	// finding on any failing check. FailingResourcesKnown is false when a
+	// failing check's findings name no resource: the count is then not a
+	// measurement, never "fails on nothing".
+	FailingResources      int  `json:"failing_resources"`
+	FailingResourcesKnown bool `json:"failing_resources_known"`
+}
+
+// FailingCheck is one check failing a control, with the fix the check
+// prescribes and the resources it fails on.
+type FailingCheck struct {
+	CheckID     string `json:"check_id"`
+	Title       string `json:"title"`
+	Severity    string `json:"severity"`
+	Remediation string `json:"remediation"`
+	// Resources counts the distinct resources with an open live finding;
+	// ResourcesKnown is false when its findings name no resource.
+	Resources      int  `json:"resources"`
+	ResourcesKnown bool `json:"resources_known"`
 }
 
 // FrameworkCoverage is the per-state rollup for one framework.
@@ -242,6 +269,7 @@ type FrameworkCoverage struct {
 	Failing     int    `json:"failing"`
 	Partial     int    `json:"partial"`
 	NotAssessed int    `json:"not_assessed"`
+	OutOfScope  int    `json:"out_of_scope"`
 }
 
 // Coverage is the overall compliance summary.
@@ -251,6 +279,7 @@ type Coverage struct {
 	Failing     int                 `json:"failing"`
 	Partial     int                 `json:"partial"`
 	NotAssessed int                 `json:"not_assessed"`
+	OutOfScope  int                 `json:"out_of_scope"`
 	Controls    []Status            `json:"controls"`
 	Frameworks  []FrameworkCoverage `json:"frameworks"`
 	// Clouds is every in-scope cloud's evidence health, in provider order.

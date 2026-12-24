@@ -12,12 +12,18 @@ import (
 // the contract's arrays stay arrays when the domain carries nil slices.
 func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 	cov := Coverage{
-		Total: 2, Passing: 1, Failing: 1, Partial: 0, NotAssessed: 0,
+		Total: 4, Passing: 1, Failing: 1, Partial: 0, NotAssessed: 1, OutOfScope: 1,
 		Controls: []Status{
 			{Control: Control{ID: "1.1", Title: "Root MFA", CheckIDs: []string{"aws_root_mfa"}, Frameworks: []string{FrameworkCIS}}, State: StatePassing, Passing: true},
 			{Control: Control{ID: "1.2", Title: "No checks yet"}, State: StateNotAssessed, StaleClouds: []string{"gcp"}, DeclaredChecks: []string{"gcp-gce-public-ip"}},
+			{Control: Control{ID: "1.3", Title: "Public IPs", CheckIDs: []string{"a", "b"}}, State: StateFailing,
+				FailingChecks: []FailingCheck{
+					{CheckID: "a", Title: "A", Severity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true},
+					{CheckID: "b", Title: "B", Severity: "low"},
+				}, FailingResources: 3},
+			{Control: Control{ID: "1.4", Title: "Azure only", CheckIDs: []string{"az"}}, State: StateOutOfScope},
 		},
-		Frameworks: []FrameworkCoverage{{Framework: FrameworkCIS, Total: 2, Passing: 1, NotAssessed: 1}},
+		Frameworks: []FrameworkCoverage{{Framework: FrameworkCIS, Total: 2, Passing: 1, NotAssessed: 1, OutOfScope: 0}},
 		Clouds: []CloudEvidence{
 			{Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)},
 			{Provider: "gcp", Connectors: 1, HasInventory: true, Stale: true, StaleConnectors: []StaleConnector{
@@ -29,12 +35,18 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 	raw, err := json.Marshal(NewCoverageResponse(cov))
 	require.NoError(t, err)
 	require.JSONEq(t, `{
-		"total": 2, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 0,
+		"total": 4, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 1, "out_of_scope": 1,
 		"controls": [
-			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": []},
-			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"]}
+			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null},
+			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null},
+			{"control": {"id": "1.3", "title": "Public IPs", "check_ids": ["a", "b"], "frameworks": []}, "state": "failing", "passing": false, "stale_clouds": [], "declared_checks": [],
+				"failing_checks": [
+					{"check_id": "a", "title": "A", "severity": "high", "remediation": "fix a", "resources": 3},
+					{"check_id": "b", "title": "B", "severity": "low", "remediation": "", "resources": null}
+				], "failing_resources": null},
+			{"control": {"id": "1.4", "title": "Azure only", "check_ids": ["az"], "frameworks": []}, "state": "out_of_scope", "passing": false, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null}
 		],
-		"frameworks": [{"framework": "CIS", "total": 2, "passing": 1, "failing": 0, "partial": 0, "not_assessed": 1}],
+		"frameworks": [{"framework": "CIS", "total": 2, "passing": 1, "failing": 0, "partial": 0, "not_assessed": 1, "out_of_scope": 0}],
 		"clouds": [
 			{"provider": "aws", "connectors": 1, "has_inventory": true, "evidence_as_of": "2026-12-01T00:00:00Z", "stale": false, "stale_connectors": []},
 			{"provider": "gcp", "connectors": 1, "has_inventory": true, "evidence_as_of": null, "stale": true, "stale_connectors": [
@@ -45,5 +57,5 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 
 	raw, err = json.Marshal(NewCoverageResponse(Coverage{}))
 	require.NoError(t, err)
-	require.JSONEq(t, `{"total":0,"passing":0,"failing":0,"partial":0,"not_assessed":0,"controls":[],"frameworks":[],"clouds":[]}`, string(raw))
+	require.JSONEq(t, `{"total":0,"passing":0,"failing":0,"partial":0,"not_assessed":0,"out_of_scope":0,"controls":[],"frameworks":[],"clouds":[]}`, string(raw))
 }

@@ -183,8 +183,20 @@ inventory, so one stale connector (no successful sync in 24 hours, never synced,
 partial) makes its whole cloud's evidence stale: an unread account can hold the resource that fails
 a control ([ADR 093](adr/093-requirement-level-compliance-frameworks.md)). A control that reads a
 stale cloud cannot pass; with no failing finding it is partial or not assessed, and one failing on a
-live finding stays failing. The Posture banner and each cloud in `GET /api/compliance` name the
-connectors behind it and why (`stale_connectors`, or a cloud-level `stale_reason`).
+live finding stays failing. The Posture scope summary and each cloud in `GET /api/compliance` name
+the connectors behind it and why (`stale_connectors`, or a cloud-level `stale_reason`).
+
+**The Posture page leads with what fails and what to fix.** A scope summary says which clouds are
+assessed, which are stale and why, and which clouds the catalogue covers but nothing connects.
+Failing controls come first, ranked by the worst severity among their failing checks and then by how
+many resources fail. Each lists its failing checks with the check's fix, the distinct live resources
+it fails on (`failing_checks`, `failing_resources`, read under the same definition of open as the
+state; null, shown as "resources unknown", when the findings name no resource) and a link to that
+check's findings. Controls that cannot be assessed yet are grouped apart, each with the reason and
+what unblocks it. A control whose every check reads a cloud with no connector and no inventory is
+`out_of_scope`, counted apart (`out_of_scope`) and listed collapsed at the bottom; it is never a pass
+and never a gap. Framework tags (CIS, SOC2, PCI-DSS, HIPAA) filter the page and show coverage
+counts, not a score; a framework with no control in scope is not offered.
 
 ## Vulnerabilities and supply chain
 

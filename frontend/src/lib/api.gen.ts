@@ -5012,17 +5012,30 @@ export interface components {
             check_ids: string[];
             frameworks: string[];
         };
+        FailingCheck: {
+            check_id: string;
+            title: string;
+            severity: string;
+            /** @description The fix the check prescribes; empty when it names none. */
+            remediation: string;
+            /** @description Distinct resources with an open live finding for this check; null when its findings name no resource. */
+            resources: number | null;
+        };
         ControlStatus: {
             control: components["schemas"]["Control"];
+            /** @description The control's checks with an open live finding, in mapping order: what fails it and how to fix each. Empty unless state is failing. */
+            failing_checks: components["schemas"]["FailingCheck"][];
+            /** @description Distinct resources with an open live finding on any failing check, under the same definition of open and alive as state. null when a failing check's findings name no resource (unmeasured, never 0) or the control is not failing. */
+            failing_resources: number | null;
             /** @description Providers whose evidence is stale (see ComplianceCloud.stale): their checks count as unevaluated, so a control whose only checks read a stale cloud is not_assessed, never passing. */
             stale_clouds: string[];
             /** @description Declared in code; no live evidence. The control's checks with an open IaC finding (on the repository that declares the resource). Never a failure: state is decided by live evidence, and a control whose cloud has no connector stays out of scope whatever code declares. */
             declared_checks: string[];
             /**
-             * @description failing — a mapped check has an open live finding (an IaC finding never fails a control; see declared_checks). passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, the evidence the check reads was never collected, or the check's cloud evidence is stale); absence of findings is not evidence of compliance.
+             * @description failing — a mapped check has an open live finding (an IaC finding never fails a control; see declared_checks). passing — no open finding, and every mapped check evaluated a live asset. partial — no open finding, but only some mapped checks could evaluate anything; the rest are not evidence of compliance. not_assessed — no open finding, and no mapped check could evaluate anything (no applicable assets, no connector, the evidence the check reads was never collected, or the check's cloud evidence is stale); absence of findings is not evidence of compliance. out_of_scope — no open finding, and every mapped check reads a cloud with neither a configured connector nor inventory; nothing could be looked at, so it is neither a pass nor an evidence gap.
              * @enum {string}
              */
-            state: "passing" | "failing" | "partial" | "not_assessed";
+            state: "passing" | "failing" | "partial" | "not_assessed" | "out_of_scope";
             /** @description state == passing (a partial or not-assessed control is not passing). */
             passing: boolean;
         };
@@ -5033,6 +5046,7 @@ export interface components {
             failing: number;
             partial: number;
             not_assessed: number;
+            out_of_scope: number;
         };
         ComplianceCloud: {
             provider: string;
@@ -5073,6 +5087,8 @@ export interface components {
             failing: number;
             partial: number;
             not_assessed: number;
+            /** @description Controls for clouds with no connector and no inventory; total counts them. */
+            out_of_scope: number;
             controls: components["schemas"]["ControlStatus"][];
             frameworks: components["schemas"]["FrameworkCoverage"][];
             /** @description Evidence health of every in-scope cloud, in provider order. */

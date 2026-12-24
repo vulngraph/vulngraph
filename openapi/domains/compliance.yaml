@@ -228,9 +228,22 @@ components:
           items: { type: string }
     ControlStatus:
       type: object
-      required: [control, state, passing, stale_clouds, declared_checks]
+      required: [control, state, passing, stale_clouds, declared_checks, failing_checks, failing_resources]
       properties:
         control: { $ref: '#/components/schemas/Control' }
+        failing_checks:
+          type: array
+          items: { $ref: '#/components/schemas/FailingCheck' }
+          description: >-
+            The control's checks with an open live finding, in mapping order:
+            what fails it and how to fix each. Empty unless state is failing.
+        failing_resources:
+          type: [integer, 'null']
+          description: >-
+            Distinct resources with an open live finding on any failing check,
+            under the same definition of open and alive as state. null when a
+            failing check's findings name no resource (unmeasured, never 0) or
+            the control is not failing.
         stale_clouds:
           type: array
           items: { type: string }
@@ -249,7 +262,7 @@ components:
             declares.
         state:
           type: string
-          enum: [passing, failing, partial, not_assessed]
+          enum: [passing, failing, partial, not_assessed, out_of_scope]
           description: >-
             failing — a mapped check has an open live finding (an IaC finding
             never fails a control; see declared_checks). passing — no open
@@ -259,13 +272,31 @@ components:
             finding, and no mapped check could evaluate anything (no applicable
             assets, no connector, the evidence the check reads was never
             collected, or the check's cloud evidence is stale); absence of
-            findings is not evidence of compliance.
+            findings is not evidence of compliance. out_of_scope — no open
+            finding, and every mapped check reads a cloud with neither a
+            configured connector nor inventory; nothing could be looked at, so
+            it is neither a pass nor an evidence gap.
         passing:
           type: boolean
           description: state == passing (a partial or not-assessed control is not passing).
+    FailingCheck:
+      type: object
+      required: [check_id, title, severity, remediation, resources]
+      properties:
+        check_id: { type: string }
+        title: { type: string }
+        severity: { type: string }
+        remediation:
+          type: string
+          description: The fix the check prescribes; empty when it names none.
+        resources:
+          type: [integer, 'null']
+          description: >-
+            Distinct resources with an open live finding for this check; null
+            when its findings name no resource.
     FrameworkCoverage:
       type: object
-      required: [framework, total, passing, failing, partial, not_assessed]
+      required: [framework, total, passing, failing, partial, not_assessed, out_of_scope]
       properties:
         framework: { type: string }
         total: { type: integer }
@@ -273,15 +304,19 @@ components:
         failing: { type: integer }
         partial: { type: integer }
         not_assessed: { type: integer }
+        out_of_scope: { type: integer }
     ComplianceCoverage:
       type: object
-      required: [total, passing, failing, partial, not_assessed, controls, frameworks, clouds]
+      required: [total, passing, failing, partial, not_assessed, out_of_scope, controls, frameworks, clouds]
       properties:
         total: { type: integer }
         passing: { type: integer }
         failing: { type: integer }
         partial: { type: integer }
         not_assessed: { type: integer }
+        out_of_scope:
+          type: integer
+          description: Controls for clouds with no connector and no inventory; total counts them.
         controls:
           type: array
           items: { $ref: '#/components/schemas/ControlStatus' }

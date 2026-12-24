@@ -123,3 +123,21 @@ tags that come from public, license-clean mappings instead.
   editing the source or the generator, never hand-editing the file.
 - The coarse control view and its CIS/SOC2/PCI/HIPAA tags stay as they are for existing
   readers (chat, MCP, home page).
+
+**Amendment (2026-12-24): the coarse control view reports out-of-scope controls apart.** The
+coarse view already left a check for a cloud with neither a configured connector nor inventory
+out of a control's denominator, but a control whose every check was such a check fell through to
+`not_assessed`. An AWS and GitHub estate read "0/31 passing, 22 not assessed" when 20 of the 22
+were GCP, Azure and Kubernetes controls nothing could ever assess. Such a control is now
+`out_of_scope`, counted in `out_of_scope` (and per framework), and `total` still counts it. The
+rule that decides scope is unchanged, and the new state can never pass: it applies only when no
+mapped check has an open live finding and every mapped check's provider has no enabled collecting
+connector and no inventory, so a control with any check on a configured cloud is decided exactly
+as before (a stale cloud still withholds its pass), and a check whose provider is unknown keeps the
+control in scope. Each failing control also lists its failing checks with the check's title,
+severity and fix and the distinct live resources it fails on, read with
+`finding.OpenResourcesByCheck` as the export's count is; a failing check whose findings name no
+resource has a null count, never 0. The whole-cloud staleness rule above is unchanged: on this
+estate the AWS cloud is stale because two of nine accounts keep finishing partial (one on an
+unrelated service in one region), and per-account precision would not change a result, since every
+AWS control spans every account.

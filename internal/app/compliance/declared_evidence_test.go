@@ -63,7 +63,7 @@ func TestCompute_IaCEvidenceNeverFailsAControl(t *testing.T) {
 		"CIS-K8S-5.1": "k8s-cluster-role-wildcard-verbs", "CIS-K8S-5.1.1": "k8s-rbac-secrets-access",
 	} {
 		st := statusOf(t, cov, id)
-		require.Equal(t, StateNotAssessed, st.State, "%s: a cloud with no connector is out of scope, whatever code declares", id)
+		require.Equal(t, StateOutOfScope, st.State, "%s: a cloud with no connector is out of scope, whatever code declares", id)
 		require.Empty(t, st.StaleClouds, id)
 		require.Equal(t, []string{check}, st.DeclaredChecks, "%s: the declaration is reported apart", id)
 	}

@@ -18,9 +18,10 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
    ![Must fix: the escalation, with its evidence](images/must-fix-dark.png)
 
 3. **Open it.** The finding page leads with where it is: what is affected, where it lives (images, account,
-   region, repository or file), whether it runs, whether it is internet-exposed, what it reaches, where it
-   came from, its owner and the one-line fix, each with "unknown" and the reason when the evidence is
-   missing. Below that come the verdict and the score broken into attack paths, blast radius, identity
+   region, repository or file), whether it runs (from the resource's own run state, never from its
+   presence in the inventory), whether it is internet-exposed, what it reaches, where it came from, its
+   owner and the one-line fix, each with "unknown:" and the reason when the evidence is missing, and
+   "possibly:" when the configuration allows it but nothing confirms it. Below that come the verdict and the score broken into attack paths, blast radius, identity
    hygiene and internet reach; the severity reasoning and the risk story sit under "How this was decided".
    **Verify live** asks the cloud directly whether it is still true before anyone acts.
 

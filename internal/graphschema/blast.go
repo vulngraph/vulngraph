@@ -132,6 +132,9 @@ var blastSinkTypes = map[string]string{
 // principal) has no measurable blast radius.
 const accountReachReason = "an account's reach is every resource in it, held by ownership, which the blast radius does not count"
 
+// RootUserReachReason is why an account's root user has no measurable blast radius.
+const RootUserReachReason = "the root user holds every permission in its account, so its reach is the whole account, which the blast radius does not count"
+
 // AccountRootReason returns why a blast-radius walk cannot measure the reach
 // of an account's root principal, or "" when id is not one. The AWS root user
 // is an iam_user row (arn:<partition>:iam::<account>:root) with no policy or
@@ -140,7 +143,7 @@ const accountReachReason = "an account's reach is every resource in it, held by 
 // measurement.
 func AccountRootReason(id string) string {
 	if IsAWSAccountRoot(id) {
-		return "the root user holds every permission in its account, so its reach is the whole account, which the blast radius does not count"
+		return RootUserReachReason
 	}
 	return ""
 }

@@ -1,10 +1,12 @@
 import { http, HttpResponse } from "msw";
-import { screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { describe, expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import type { FindingWhere, FindingWhereLine } from "../lib/api";
+import type { FindingContext, FindingWhere, FindingWhereLine } from "../lib/api";
+import { WhereCard } from "./WhereCard";
 
 // The Where card leads every finding page, whatever its kind, with the
 // server's where summary: each line, each link, and "unknown — why" for
@@ -57,13 +59,13 @@ const kinds: Record<string, { finding: Record<string, unknown>; where: FindingWh
       what: ln("known", "IAM user root", [{ label: "root", kind: "asset", id: `arn:aws:iam::${ACCOUNT}:root` }]),
       location: ln("known", `in AWS account ${ACCOUNT}, global (not tied to a region)`, [{ label: "root", kind: "asset", id: `arn:aws:iam::${ACCOUNT}:root` }]),
       running: ln("not_applicable", "does not apply: an IAM user is not a workload"),
-      exposure: unknown("no recent correlation sweep has evaluated it"),
+      exposure: ln("possible", "possibly: its settings allow internet access, but no path is confirmed"),
       blast: unknown("the root user holds every permission in its account, so its reach is the whole account, which the blast radius does not count"),
       origin: unknown("no repository is linked to it: no IaC state or deploy link names one"),
       owner, environment: env,
       fix: ln("known", "Enable MFA on the root user."),
     },
-    expect: { location: `AWS account ${ACCOUNT}`, running: "not a workload", exposure: "no recent correlation sweep" },
+    expect: { location: `AWS account ${ACCOUNT}`, running: "not a workload", exposure: "possibly:" },
     links: ["root →"],
   },
   exposure: {
@@ -130,6 +132,22 @@ const kinds: Record<string, { finding: Record<string, unknown>; where: FindingWh
     expect: { location: "in GitHub repository org/app", origin: "the repository itself" },
     links: ["org/app →"],
   },
+  code: {
+    finding: { source: "ghas_code_scanning", type: "code_vulnerability", resource_type: "github_repo", resource_id: "org/app" },
+    where: {
+      kind: "code",
+      what: ln("known", "A flaw in source code: SQL injection", [{ label: "app", kind: "asset", id: "org/app" }]),
+      location: ln("known", "in GitHub repository org/app"),
+      running: unknown("the alert is in source code, and no deployed workload is linked to that code"),
+      exposure: unknown("it is code, not a deployed resource; exposure is measured on what is deployed"),
+      blast: ln("yes", "reaches 3 other assets"),
+      origin: ln("known", "the repository itself: org/app", [{ label: "org/app", kind: "asset", id: "org/app" }]),
+      owner, environment: env,
+      fix: unknown("the source of this finding gave no fix"),
+    },
+    expect: { running: "source code", exposure: "it is code" },
+    links: ["org/app →"],
+  },
   secret: {
     finding: { source: "ghas_secrets", type: "exposure", resource_type: "github_repo", resource_id: "org/app" },
     where: {
@@ -180,9 +198,13 @@ describe("Where card, per finding type", () => {
     for (const label of c.links) {
       expect(within(card).getByRole("link", { name: label })).toBeInTheDocument();
     }
-    // An unknown line says why, never a bare "unknown".
+    // An unknown line says why, never a bare "unknown"; a possible one says "possibly".
     for (const key of LINES) {
       if (c.where[key].state === "unknown") expect(c.where[key].text).toMatch(/^unknown: .+/);
+      if (c.where[key].state === "possible") expect(c.where[key].text).toMatch(/^possibly: .+/);
+      // Uncertain answers read amber, whatever line they are on.
+      const text = within(card).getByText(c.where[key].text);
+      if (c.where[key].state === "unknown" || c.where[key].state === "possible") expect(text).toHaveClass("text-amber");
     }
   });
 
@@ -235,5 +257,19 @@ describe("Where card text stays inside its box", () => {
       expect(wraps, `"${n.textContent}" is not in a wrap-anywhere element`).toBe(true);
     }
     expect(checked).toBeGreaterThan(10);
+  });
+});
+
+// The slide-over has no #blast-radius or #fix section, so it draws no link to one.
+describe("Where card in the slide-over", () => {
+  test("links only to sections that exist where it is drawn", async () => {
+    const f = { ...base, id: "f1", ...kinds.exposure.finding, remediation: "Remove the public statement. Then check the logs.", where: kinds.exposure.where };
+    const root = createRootRoute({ component: () => <WhereCard finding={f as unknown as FindingContext} /> });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    render(<RouterProvider router={router} />);
+    const card = await screen.findByTestId("where-card");
+    expect(within(card).queryByRole("link", { name: "graph →" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("link", { name: "details →" })).not.toBeInTheDocument();
+    expect(card.querySelector('a[href^="#"]')).toBeNull();
   });
 });

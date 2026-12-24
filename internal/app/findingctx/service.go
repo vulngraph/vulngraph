@@ -271,7 +271,8 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		reconcileBlast(out.Reasoning, pack.Blast)
 	}
-	out.Where = buildWhere(out)
+	_, scoped := estatescope.From(ctx)
+	out.Where = buildWhere(out, scoped)
 	return out, nil
 }
 
@@ -289,7 +290,11 @@ func (s *Service) readInstalls(ctx context.Context, f finding.Finding) (*asset.L
 	}
 	filter := asset.LocationsFilter{Limit: maxWhereImages}
 	if scope, ok := estatescope.From(ctx); ok {
-		filter.AccountIn = scope.Accounts()
+		// An empty AccountIn is no limit at all, so a scope of no accounts
+		// reads nothing: the installs stay unknown rather than estate-wide.
+		if filter.AccountIn = scope.Accounts(); len(filter.AccountIn) == 0 {
+			return nil, nil
+		}
 	}
 	loc, err := s.installs.Locations(ctx, f.ResourceID, filter)
 	if err != nil {

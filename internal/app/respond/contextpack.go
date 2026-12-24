@@ -82,6 +82,28 @@ type ContextPack struct {
 	// with no stated tier, and "" for a resource that is not an identity.
 	// Only a stated tier may support "not privileged".
 	PrivilegeTier string
+
+	// SeedRuntime is the resource's own run-state fields as its collector
+	// recorded them (SeedRuntimeKeys), read off the seed row the pack already
+	// holds; nil when no seed row was read. For display only (the finding
+	// page's Where summary): not served raw and not part of the decision.
+	SeedRuntime map[string]string `json:"-"`
+}
+
+// SeedRuntimeKeys are the metadata keys that say whether a workload runs:
+// an instance's or container's state, a pod's phase, a controller's replica
+// counts, a job's active and succeeded pods, an ECS service's desired count.
+var SeedRuntimeKeys = []string{"state", "phase", "replicas", "available_replicas", "desired_scheduled", "active", "succeeded", "desired_count"}
+
+// seedRuntimeOf copies the run-state fields of the seed row.
+func seedRuntimeOf(seed asset.Asset) map[string]string {
+	out := map[string]string{}
+	for _, k := range SeedRuntimeKeys {
+		if v, ok := seed.Metadata[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // PrivilegeUnknown is the tier of an identity whose permissions were not
@@ -321,6 +343,7 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 		seed = br.Assets[0]
 		seedType = seed.Type
 		pack.Provenance = s.provenanceOf(seed)
+		pack.SeedRuntime = seedRuntimeOf(seed)
 		if isWorkload(seed.Type) {
 			s.addSourceRepo(ctx, f, &pack.Provenance)
 		}

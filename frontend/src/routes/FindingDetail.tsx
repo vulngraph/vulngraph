@@ -83,7 +83,7 @@ export function FindingDetail() {
 
       {/* Where first: what is affected, where it is, whether it runs, what it
           reaches and where it came from, before any verdict. */}
-      <WhereCard finding={f} className="mb-3" />
+      <WhereCard finding={f} className="mb-3" anchors />
 
       {/* Verdict — severity, KEV, must-fix class at a glance */}
       <div className="mb-4" data-testid="verdict">

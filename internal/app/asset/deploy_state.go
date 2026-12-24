@@ -219,7 +219,7 @@ func (w WorkloadInventory) Gap() string {
 		sort.Strings(types)
 		parts := make([]string, len(types))
 		for i, t := range types {
-			parts[i] = fmt.Sprintf("%d %s", counts[t], runtimeNoun(t, counts[t]))
+			parts[i] = fmt.Sprintf("%d %s", counts[t], RuntimeNoun(t, counts[t]))
 		}
 		return fmt.Sprintf("%d container %s no workload inventory (%s)",
 			len(w.Unread), pluralVerb(len(w.Unread), "runtime has", "runtimes have"), strings.Join(parts, ", "))
@@ -241,8 +241,8 @@ var runtimeNouns = map[string][2]string{
 	lambdaType:          {"Lambda function", "Lambda functions"},
 }
 
-// runtimeNoun names n runtimes of type t in plain words.
-func runtimeNoun(t string, n int) string {
+// RuntimeNoun names n runtimes of type t in plain words.
+func RuntimeNoun(t string, n int) string {
 	nouns, ok := runtimeNouns[t]
 	if !ok {
 		return strings.ReplaceAll(t, "_", " ")

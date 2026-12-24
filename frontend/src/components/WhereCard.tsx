@@ -12,6 +12,7 @@ const STATE_TONE: Record<string, string> = {
   yes: "bg-orange",
   no: "bg-emerald",
   unknown: "bg-amber",
+  possible: "bg-amber",
   known: "bg-teal",
   not_applicable: "bg-text-3",
 };
@@ -33,7 +34,9 @@ const ROWS: { key: LineKey; label: string }[] = [
   { key: "fix", label: "Fix" },
 ];
 
-export function WhereCard({ finding: f, className = "" }: { finding: FindingContext; className?: string }) {
+// anchors is true on the full finding page, which has the #blast-radius and
+// #fix sections those links jump to; the slide-over has neither.
+export function WhereCard({ finding: f, className = "", anchors = false }: { finding: FindingContext; className?: string; anchors?: boolean }) {
   const w = f.where;
   if (!w) return null;
   return (
@@ -47,7 +50,7 @@ export function WhereCard({ finding: f, className = "" }: { finding: FindingCont
       </div>
       <dl className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 text-[12px] sm:grid-cols-[7.5rem_minmax(0,1fr)]">
         {ROWS.map(({ key, label }) => (
-          <Row key={key} name={key} label={label} line={w[key]} extra={extraLink(key, f)} />
+          <Row key={key} name={key} label={label} line={w[key]} extra={extraLink(key, f, anchors)} />
         ))}
       </dl>
     </section>
@@ -55,13 +58,14 @@ export function WhereCard({ finding: f, className = "" }: { finding: FindingCont
 }
 
 function Row({ name, label, line, extra }: { name: LineKey; label: string; line: FindingWhereLine; extra?: React.ReactNode }) {
-  const tone = RISK_LINES.has(name) || line.state === "unknown" ? STATE_TONE[line.state] : "";
+  const uncertain = line.state === "unknown" || line.state === "possible";
+  const tone = RISK_LINES.has(name) || uncertain ? STATE_TONE[line.state] : "";
   return (
     <div className="contents" data-testid={`where-${name}`} data-state={line.state}>
       <dt className="pt-px text-[11px] uppercase tracking-wide text-text-3">{label}</dt>
       <dd className="min-w-0 text-text-2 wrap-anywhere">
         {tone && <span aria-hidden className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${tone}`} />}
-        <span className={line.state === "unknown" ? "text-amber" : undefined}>{line.text}</span>
+        <span className={uncertain ? "text-amber" : undefined}>{line.text}</span>
         {(line.links?.length || extra) ? (
           <span className="ml-1.5 inline-flex max-w-full flex-wrap gap-x-2 gap-y-0.5 align-baseline">
             {line.links?.map((l) => <WhereLinkView key={`${l.kind}-${l.id}`} kind={l.kind} id={l.id} label={l.label} />)}
@@ -92,7 +96,7 @@ function WhereLinkView({ kind, id, label, plain }: { kind: string; id: string; l
 // extraLink adds the in-app link a line has beside the server's: the owner's
 // and environment's findings, the blast radius graph and the fix guidance on
 // this page.
-function extraLink(key: LineKey, f: FindingContext): React.ReactNode {
+function extraLink(key: LineKey, f: FindingContext, anchors: boolean): React.ReactNode {
   const cls = "text-[11px] text-teal hover:underline";
   switch (key) {
     case "owner":
@@ -108,9 +112,9 @@ function extraLink(key: LineKey, f: FindingContext): React.ReactNode {
         </Link>
       ) : null;
     case "blast":
-      return (f.blast.count ?? 0) > 0 ? <a href="#blast-radius" className={cls}>graph →</a> : null;
+      return anchors && (f.blast.count ?? 0) > 0 ? <a href="#blast-radius" className={cls}>graph →</a> : null;
     case "fix":
-      return f.remediation && f.remediation.trim() !== f.where.fix.text ? <a href="#fix" className={cls}>details →</a> : null;
+      return anchors && f.remediation && f.remediation.trim() !== f.where.fix.text ? <a href="#fix" className={cls}>details →</a> : null;
   }
   return null;
 }

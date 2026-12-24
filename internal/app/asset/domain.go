@@ -744,11 +744,14 @@ func BlastUnwalkable(assetType, id string) error {
 	return nil
 }
 
+// BlastOnlySentinelsWhy is why a walk that reached only sentinels is unmeasured.
+const BlastOnlySentinelsWhy = "it connects only to placeholders (the internet, every secret, a data class), so what it reaches is not recorded"
+
 // BlastOnlySentinels is the unwalkable error for a walk that reached nothing
 // but sentinels (the internet, the wildcard secret, a data class): its count
 // of 0 would read as "touches nothing" while what it reaches is not modelled.
 func BlastOnlySentinels(assetType string) error {
-	return &BlastUnwalkableError{Type: assetType, Why: "it connects only to placeholders (the internet, every secret, a data class), so what it reaches is not recorded"}
+	return &BlastUnwalkableError{Type: assetType, Why: BlastOnlySentinelsWhy}
 }
 
 // BlastUnwalkableReason returns the person-facing reason carried by an

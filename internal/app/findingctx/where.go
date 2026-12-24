@@ -18,23 +18,34 @@ const maxWhereLinks = 3
 // already read: what is affected, where it is, whether it runs, what it
 // exposes and reaches, and where it came from. Pure: every line is derived,
 // and a line whose evidence is missing says unknown and why.
-func buildWhere(fc FindingContext) Where {
+//
+// scoped is an account-limited caller. The supply-chain lineage is read
+// estate-wide, and repositories belong to no account, so for such a caller
+// every line the lineage alone would answer is withheld (defence in depth:
+// the install locations are already read within its accounts).
+func buildWhere(fc FindingContext, scoped bool) Where {
 	f := fc.Finding
 	kind := whereKind(f)
+	if scoped {
+		fc.SupplyChain = nil
+	}
 	w := Where{
 		Kind:        kind,
 		What:        whatLine(f, kind),
 		Location:    locationLine(fc, kind),
-		Running:     runningLine(fc, kind),
-		Exposure:    exposureLine(fc, kind),
+		Running:     runningLine(fc, kind, scoped),
+		Exposure:    exposureLine(fc, kind, scoped),
 		Blast:       blastLine(fc, kind),
-		Origin:      originLine(fc, kind),
+		Origin:      originLine(fc, kind, scoped),
 		Owner:       ownerLine(fc),
 		Environment: environmentLine(fc),
 		Fix:         fixLine(fc),
 	}
 	return w
 }
+
+// lineageWithheld is why a scoped caller is not shown a lineage answer.
+const lineageWithheld = "the estate-wide lineage is not shown to a credential limited to some accounts"
 
 // whereKind picks the evidence a finding's summary is built from.
 func whereKind(f finding.Finding) string {
@@ -43,6 +54,8 @@ func whereKind(f finding.Finding) string {
 		return WhereKindIaC
 	case f.Source == "ghas_secrets":
 		return WhereKindSecret
+	case f.Source == "ghas_code_scanning" || f.Type == "code_vulnerability":
+		return WhereKindCode
 	case f.ResourceType == "package" || strings.HasPrefix(f.ResourceID, "pkg:"):
 		return WhereKindPackage
 	case f.ResourceType == "container_image":
@@ -95,6 +108,8 @@ func whatLine(f finding.Finding, kind string) WhereLine {
 		return line(WhereKnown, capitalize(what)+" declared in code", resourceLinks(f)...)
 	case WhereKindSecret:
 		return line(WhereKnown, "A leaked "+strings.TrimPrefix(f.Title, "Exposed secret: ")+" secret", resourceLinks(f)...)
+	case WhereKindCode:
+		return line(WhereKnown, "A flaw in source code: "+f.Title, resourceLinks(f)...)
 	}
 	if f.ResourceID == "" {
 		return unknown("the finding names no resource")
@@ -116,7 +131,7 @@ func locationLine(fc FindingContext, kind string) WhereLine {
 			}
 		}
 		return line(WhereKnown, where, resourceLinks(f)...)
-	case WhereKindSecret:
+	case WhereKindSecret, WhereKindCode:
 		return line(WhereKnown, "in GitHub repository "+f.ResourceID, resourceLinks(f)...)
 	case WhereKindGitHub:
 		repo := githubRepoOf(f)
@@ -194,17 +209,17 @@ var workloadTypes = map[string]bool{
 	"gce_instance": true, "cloudrun_service": true, "azure_vm": true, "vm": true,
 }
 
-func runningLine(fc FindingContext, kind string) WhereLine {
+func runningLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	f := fc.Finding
 	switch kind {
 	case WhereKindPackage, WhereKindImage:
-		return installsRunningLine(fc)
+		return installsRunningLine(fc, scoped)
 	case WhereKindIaC:
 		if !fc.CodeLinksKnown {
 			return unknown("whether this declaration is deployed could not be read")
 		}
 		if len(fc.CodeLinks) == 0 {
-			return unknown("it is declared in code, and no deployed resource is linked to the declaration")
+			return unknown("it is declared in code, and no live finding of the same check is linked to a resource it declares")
 		}
 		links := make([]WhereLink, 0, maxWhereLinks)
 		open := 0
@@ -214,12 +229,8 @@ func runningLine(fc FindingContext, kind string) WhereLine {
 				open++
 			}
 		}
-		text := fmt.Sprintf("yes: deployed as %s", countNoun(len(fc.CodeLinks), false, "resource", "resources"))
-		if open > 0 {
-			text += fmt.Sprintf(", %d still with the same finding open", open)
-		} else {
-			text += ", where the same finding is resolved"
-		}
+		text := fmt.Sprintf("yes: deployed; %s of the same check %s on resources it declares, %d open",
+			countNoun(len(fc.CodeLinks), false, "live finding", "live findings"), pluralWord(len(fc.CodeLinks), "is", "are"), open)
 		return line(WhereYes, text, links...)
 	case WhereKindSecret:
 		switch f.Metadata[finding.SecretValidityKey] {
@@ -229,19 +240,93 @@ func runningLine(fc FindingContext, kind string) WhereLine {
 			return line(WhereNo, "no: GitHub reports the secret no longer works")
 		}
 		return unknown("GitHub has not said whether the secret still works")
+	case WhereKindCode:
+		return unknown("the alert is in source code, and no deployed workload is linked to that code")
 	case WhereKindGitHub:
 		return line(WhereNotApplicable, "does not apply: a repository or workflow setting, not a running workload")
 	}
-	if fc.Provenance.AgeBucket == "stale" {
-		return unknown("it was not seen in recent syncs, so it may be gone")
-	}
-	if !workloadTypes[f.ResourceType] {
-		return line(WhereNotApplicable, "does not apply: "+article(typeNoun(f.ResourceType))+" is not a workload")
-	}
-	return line(WhereYes, "yes: it was present in the latest sync")
+	return cloudRunningLine(fc)
 }
 
-func installsRunningLine(fc FindingContext) WhereLine {
+// cloudRunningLine says whether a cloud resource runs, only from its own run
+// state; presence in the inventory alone is never "running".
+func cloudRunningLine(fc FindingContext) WhereLine {
+	f := fc.Finding
+	present := fc.Provenance.AgeBucket == "new" || fc.Provenance.AgeBucket == "established"
+	switch {
+	case fc.Provenance.AgeBucket == "stale":
+		return unknown("it was not seen in recent syncs, so it may be gone")
+	case !workloadTypes[f.ResourceType]:
+		text := "does not apply: " + article(typeNoun(f.ResourceType)) + " is not a workload"
+		if present {
+			text += "; it is present in the inventory"
+		}
+		return line(WhereNotApplicable, text)
+	case !present:
+		return unknown("when it was last seen is not known")
+	}
+	rt := fc.SeedRuntime
+	num := func(k string) (int, bool) {
+		n, err := strconv.Atoi(rt[k])
+		return n, err == nil
+	}
+	switch f.ResourceType {
+	case "ec2_instance", "gce_instance", "azure_vm", "vm":
+		switch st := strings.ToLower(rt["state"]); st {
+		case "running":
+			return line(WhereYes, "yes: the instance state is running")
+		case "stopped", "stopping", "terminated", "shutting-down", "suspended", "deallocated":
+			return line(WhereNo, "no: the instance state is "+st)
+		case "":
+		default:
+			return unknown("the instance state is " + st)
+		}
+	case "k8s_pod":
+		switch ph := rt["phase"]; ph {
+		case "Running":
+			return line(WhereYes, "yes: the pod phase is Running")
+		case "Succeeded", "Failed":
+			return line(WhereNo, "no: the pod has finished ("+ph+")")
+		case "":
+		default:
+			return unknown("the pod phase is " + ph)
+		}
+	case "k8s_deployment", "k8s_statefulset":
+		want, okW := num("replicas")
+		avail, okA := num("available_replicas")
+		switch {
+		case okW && want == 0:
+			return line(WhereNo, "no: it is scaled to zero replicas")
+		case okA && avail > 0:
+			return line(WhereYes, fmt.Sprintf("yes: %d of %s available", avail, countNoun(want, false, "replica", "replicas")))
+		case okA && okW:
+			return line(WhereNo, fmt.Sprintf("no: none of its %s is available", countNoun(want, false, "replica", "replicas")))
+		}
+	case "k8s_daemonset":
+		if avail, ok := num("available_replicas"); ok {
+			if avail > 0 {
+				return line(WhereYes, fmt.Sprintf("yes: %s available", countNoun(avail, false, "pod", "pods")))
+			}
+			return line(WhereNo, "no: none of its pods is available")
+		}
+	case "k8s_job":
+		active, okA := num("active")
+		done, okS := num("succeeded")
+		switch {
+		case okA && active > 0:
+			return line(WhereYes, fmt.Sprintf("yes: %s active", countNoun(active, false, "pod", "pods")))
+		case okA && okS && done > 0:
+			return line(WhereNo, "no: the job has finished")
+		}
+	case "ecs_service":
+		if want, ok := num("desired_count"); ok && want == 0 {
+			return line(WhereNo, "no: its desired task count is zero")
+		}
+	}
+	return unknown("it is present in the inventory, but no run state is recorded for it")
+}
+
+func installsRunningLine(fc FindingContext, scoped bool) WhereLine {
 	sc := fc.SupplyChain
 	if fc.InstallsKnown && fc.Installs != nil {
 		loc := fc.Installs
@@ -256,23 +341,40 @@ func installsRunningLine(fc FindingContext) WhereLine {
 			return unknown(loc.RunningGap)
 		case loc.RunningTruncated:
 			return unknown("the workload read was cut short")
-		case len(loc.Images) == 0:
-			return unknown("no container image ships it, so no workload is known to run it")
 		case slices.ContainsFunc(loc.Images, func(im asset.InstalledImage) bool { return !im.RunningKnown }):
 			return unknown("the workload read did not cover every image")
 		case loc.Truncated:
 			return unknown("only the first " + strconv.Itoa(len(loc.Images)) + " images were read, and none of them runs")
+		case !loc.OtherRunnersKnown:
+			return unknown("no image runs, but hosts that run it without an image were not read")
+		case loc.OtherRunners > 0:
+			return unknown(fmt.Sprintf("no image runs, and whether the %s that %s it without an image %s it is not known",
+				countNoun(loc.OtherRunners, loc.OtherRunnersAtLeast, "host", "hosts"), pluralWord(loc.OtherRunners, "has", "have"), runRuns(loc.OtherRunners)))
+		case scoped:
+			return unknown("no image in this credential's accounts runs; " + lineageWithheld)
+		case sc == nil:
+			return unknown("no image runs, but the deployment lineage could not be read")
+		case sc.State() != asset.DeployAbsent:
+			if sc.InventoryGap != "" {
+				return unknown("no image runs, but " + sc.InventoryGap)
+			}
+			return unknown("no image runs, but its deploy state is " + string(sc.State()))
+		case len(loc.Images) == 0:
+			return line(WhereNo, "no: no container image ships it, and no workload runs it")
 		}
 		return line(WhereNo, "no: no workload runs any of these images")
 	}
+	if scoped {
+		return unknown("where it is installed could not be read, and " + lineageWithheld)
+	}
 	if sc == nil {
-		return unknown("where it runs could not be read")
+		return unknown("neither its install locations nor its deployment lineage could be read")
 	}
 	switch sc.State() {
 	case asset.DeployDeployed:
 		return line(WhereYes, fmt.Sprintf("yes: %d %s it", sc.Running, pluralWord(sc.Running, "workload runs", "workloads run")), workloadLinks(sc)...)
 	case asset.DeployAbsent:
-		return line(WhereNo, "no: no workload runs it")
+		return unknown("no workload runs it per its lineage, but its install locations could not be read")
 	}
 	if sc.InventoryGap != "" {
 		return unknown(sc.InventoryGap)
@@ -305,12 +407,17 @@ func workloadLinks(sc *respond.SupplyChainPath) []WhereLink {
 	return out
 }
 
-func exposureLine(fc FindingContext, kind string) WhereLine {
+func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	e := fc.Exposure
 	f := fc.Finding
 	publicNote := ""
 	if e.PublicRepository {
 		publicNote = "; its source code is public, which discloses it but is not internet exposure"
+	}
+	if kind == WhereKindIaC || kind == WhereKindCode {
+		// The exposure flags describe the repository node, not the code's
+		// deployment, so they answer nothing here either way.
+		return unknown("it is code, not a deployed resource; exposure is measured on what is deployed" + publicNote)
 	}
 	switch {
 	case e.InternetFacing:
@@ -318,26 +425,31 @@ func exposureLine(fc FindingContext, kind string) WhereLine {
 	case transitivelyReachable(f):
 		return line(WhereYes, "yes: reachable from an internet-exposed asset"+publicNote)
 	case e.PossiblyExposed():
-		return line(WhereUnknown, "possibly: its settings allow internet access, but no path is confirmed"+publicNote, resourceLinks(f)...)
+		return line(WherePossible, "possibly: its settings allow internet access, but no path is confirmed"+publicNote, resourceLinks(f)...)
 	}
 	if kind == WhereKindPackage || kind == WhereKindImage {
 		sc := fc.SupplyChain
-		if sc == nil || !sc.ExposureKnown {
-			return unknown("no workload running it is known, so whether it is internet-exposed is not measured")
+		switch {
+		case scoped:
+			return unknown(lineageWithheld)
+		case sc == nil:
+			return unknown("the deployment lineage could not be read, so the workloads running it are not known")
+		case !sc.ExposureKnown && sc.State() == asset.DeployUnknown:
+			return unknown("where it runs is unknown, so whether it is internet-exposed is not measured")
+		case !sc.ExposureKnown:
+			return unknown("the internet exposure of the workloads running it was not read")
 		}
 		switch sc.ExposureTier {
 		case asset.PublicAccessConfirmed:
 			return line(WhereYes, "yes: a workload running it is internet-exposed", workloadLinks(sc)...)
 		case asset.PublicAccessPossible:
-			return line(WhereUnknown, "possibly: a workload running it allows internet access, but no path is confirmed", workloadLinks(sc)...)
+			return line(WherePossible, "possibly: a workload running it allows internet access, but no path is confirmed", workloadLinks(sc)...)
 		case asset.PublicAccessNone:
 			return line(WhereNo, "no: no workload running it is internet-exposed")
 		}
 		return line(WhereYes, "yes: a modeled internet path reaches a workload running it")
 	}
 	switch kind {
-	case WhereKindIaC:
-		return unknown("it is code, not a deployed resource; exposure is measured on what is deployed")
 	case WhereKindSecret:
 		return line(WhereNotApplicable, "does not apply: a leaked secret is exposed to whoever can read the repository"+publicNote)
 	}
@@ -393,12 +505,11 @@ func blastLine(fc FindingContext, kind string) WhereLine {
 			text += "; a lower bound: " + b.LowerBound
 		}
 		return line(WhereYes, text, links...)
+	case b.Known && b.LowerBound != "":
+		// As findingSignals.emptyBlastText: a zero that is a floor is no answer.
+		return unknown("nothing modelled is reachable from it, but that is a lower bound: " + b.LowerBound)
 	case b.Known:
-		text := "no: reaches no other asset"
-		if b.LowerBound != "" {
-			text += "; a lower bound: " + b.LowerBound
-		}
-		return line(WhereNo, text)
+		return line(WhereNo, "no: reaches no other asset")
 	}
 	why := b.UnmeasuredReason
 	if why == "" {
@@ -410,13 +521,13 @@ func blastLine(fc FindingContext, kind string) WhereLine {
 	return unknown(why)
 }
 
-func originLine(fc FindingContext, kind string) WhereLine {
+func originLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	f := fc.Finding
 	p := fc.Provenance
 	switch kind {
 	case WhereKindIaC:
 		return line(WhereKnown, "the repository's own code: "+f.ResourceID, resourceLinks(f)...)
-	case WhereKindGitHub, WhereKindSecret:
+	case WhereKindGitHub, WhereKindSecret, WhereKindCode:
 		if repo := githubRepoOf(f); repo != "" {
 			return line(WhereKnown, "the repository itself: "+repo, assetLink(repo, repo))
 		}
@@ -451,16 +562,16 @@ func originLine(fc FindingContext, kind string) WhereLine {
 		return unknown(fmt.Sprintf("%d repositories link to it equally, so none is picked", p.SourceCandidates))
 	}
 	if kind == WhereKindPackage || kind == WhereKindImage {
-		return packageOriginLine(fc)
+		return packageOriginLine(fc, scoped)
 	}
 	return unknown("no repository is linked to it: no IaC state or deploy link names one")
 }
 
-// packageOriginLine names the repositories an image was built from, or that
+// packageOriginLine names the repositories linked to an image, or that
 // depend on the package, from the reads already made.
-func packageOriginLine(fc FindingContext) WhereLine {
+func packageOriginLine(fc FindingContext, scoped bool) WhereLine {
 	if fc.InstallsKnown && fc.Installs != nil {
-		var owners []string
+		var parts, seen []string
 		var links []WhereLink
 		for _, im := range fc.Installs.Images {
 			for _, o := range im.Owners {
@@ -468,16 +579,27 @@ func packageOriginLine(fc FindingContext) WhereLine {
 				if name == "" {
 					name = o.ID
 				}
-				if o.ID == "" || slices.Contains(owners, name) {
+				if o.ID == "" || slices.Contains(seen, name) {
 					continue
 				}
-				owners = append(owners, name)
+				seen = append(seen, name)
 				links = append(links, assetLink(name, o.ID))
+				how := ownerProvenanceWords(o.Provenance, name)
+				if o.Confidence != "" {
+					how += "; " + o.Confidence + " confidence"
+				}
+				parts = append(parts, name+" ("+how+")")
 			}
 		}
-		if len(owners) > 0 {
-			return line(WhereKnown, "built from "+listSome(owners)+" (linked by the image's build provenance)", links...)
+		if len(parts) > 0 {
+			return line(WhereKnown, "linked to "+listSome(parts), links...)
 		}
+		if fc.Installs.OwnersWithheld {
+			return unknown("repositories belong to no account, so a credential limited to some accounts is not shown them")
+		}
+	}
+	if scoped {
+		return unknown(lineageWithheld)
 	}
 	sc := fc.SupplyChain
 	if sc == nil {
@@ -497,6 +619,22 @@ func packageOriginLine(fc FindingContext) WhereLine {
 		return unknown("not every repository SBOM was read, and no image is linked to a repository")
 	}
 	return unknown("no repository depends on it, and no image is linked to a repository")
+}
+
+// ownerProvenanceWords says how an image-to-repository link was derived,
+// from the edge's own provenance; it never claims a build it did not see.
+func ownerProvenanceWords(provenance, repo string) string {
+	switch provenance {
+	case "image_ref":
+		return "a file in " + repo + " names this image"
+	case "iac_manifest":
+		return "a Kubernetes manifest in " + repo + " declares it"
+	case "iac_terraform":
+		return "Terraform in " + repo + " declares it"
+	case "gh_workflow":
+		return "a workflow in " + repo + " references it"
+	}
+	return "a link whose derivation is not recorded"
 }
 
 func ownerLine(fc FindingContext) WhereLine {

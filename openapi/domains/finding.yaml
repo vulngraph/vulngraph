@@ -605,7 +605,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [package, container_image, cloud, iac, github, secret]
+          enum: [package, container_image, cloud, iac, github, secret, code]
           description: Which evidence the summary is built from.
         what: { $ref: '#/components/schemas/FindingWhereLine' }
         location: { $ref: '#/components/schemas/FindingWhereLine' }
@@ -623,11 +623,12 @@ components:
       properties:
         state:
           type: string
-          enum: ['yes', 'no', unknown, known, not_applicable]
+          enum: ['yes', 'no', unknown, possible, known, not_applicable]
           description: >
             yes or no answers the line's question; known is a descriptive line
             that was read; unknown means the evidence is missing (text says
-            why), never "no"; not_applicable is a question this kind of finding
+            why), never "no"; possible means its configuration allows it but no
+            evidence confirms it (text starts "possibly:"); not_applicable is a question this kind of finding
             cannot have an answer to.
         text: { type: string, description: 'One plain sentence, e.g. "in 12 container images (team/api 2.3.0–2.4.1) in account 123456789012, us-east-2".' }
         links:

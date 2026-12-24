@@ -3820,10 +3820,10 @@ export interface components {
         };
         FindingWhereLine: {
             /**
-             * @description yes or no answers the line's question; known is a descriptive line that was read; unknown means the evidence is missing (text says why), never "no"; not_applicable is a question this kind of finding cannot have an answer to.
+             * @description yes or no answers the line's question; known is a descriptive line that was read; unknown means the evidence is missing (text says why), never "no"; possible means its configuration allows it but no evidence confirms it (text starts "possibly:"); not_applicable is a question this kind of finding cannot have an answer to.
              * @enum {string}
              */
-            state: "yes" | "no" | "unknown" | "known" | "not_applicable";
+            state: "yes" | "no" | "unknown" | "possible" | "known" | "not_applicable";
             /** @description One plain sentence, e.g. "in 12 container images (team/api 2.3.0–2.4.1) in account 123456789012, us-east-2". */
             text: string;
             /** @description The pages the line names. Absent when it names none. */
@@ -3841,7 +3841,7 @@ export interface components {
              * @description Which evidence the summary is built from.
              * @enum {string}
              */
-            kind: "package" | "container_image" | "cloud" | "iac" | "github" | "secret";
+            kind: "package" | "container_image" | "cloud" | "iac" | "github" | "secret" | "code";
             what: components["schemas"]["FindingWhereLine"];
             location: components["schemas"]["FindingWhereLine"];
             running: components["schemas"]["FindingWhereLine"];

@@ -45,13 +45,14 @@ export function plainClause(clause: string): string {
     .replace(/^enriched risk score/, "risk score");
 }
 
-// factRepeatsClause reports whether every word of the fact is already in the
-// clause, so the chip would only say again what the prose says.
+// factRepeatsClause reports whether every word of the fact is a whole word of
+// the clause, so the chip would only say again what the prose says. Words are
+// compared whole: "97" is not repeated by "1997", nor "page" by "pages".
 export function factRepeatsClause(fact: string | undefined, clause: string): boolean {
   if (!fact) return true;
-  const words = fact.toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
-  const text = clause.toLowerCase();
-  return words.every((w) => text.includes(w));
+  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9.]+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+  const text = new Set(words(clause));
+  return words(fact).every((w) => text.has(w));
 }
 
 export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {

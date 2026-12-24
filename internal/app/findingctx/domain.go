@@ -74,6 +74,9 @@ const (
 	WhereYes     WhereState = "yes"
 	WhereNo      WhereState = "no"
 	WhereUnknown WhereState = "unknown"
+	// WherePossible is a "possibly": the configuration allows it, but no
+	// evidence confirms it.
+	WherePossible WhereState = "possible"
 	// WhereKnown is a descriptive line that was read (what, where, owner).
 	WhereKnown WhereState = "known"
 	// WhereNotApplicable is a question the finding's kind cannot have an
@@ -89,6 +92,8 @@ const (
 	WhereKindIaC     = "iac"
 	WhereKindGitHub  = "github"
 	WhereKindSecret  = "secret"
+	// WhereKindCode is a code-scanning alert: a flaw in a repository's source.
+	WhereKindCode = "code"
 )
 
 // Where answers, in plain words, what a finding is about and where it is.

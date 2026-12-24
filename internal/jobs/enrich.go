@@ -232,6 +232,9 @@ func (w *EnrichWorker) Work(ctx context.Context, job *river.Job[EnrichArgs]) err
 	}
 	// An alert-only runtime sensor finding is never scored (ADR 103).
 	if f.AlertOnly() {
+		// Never scored, so its cache entry would only ever hold an old
+		// version's fingerprint and keep a re-score pass open.
+		w.forgetFingerprint(ctx, f.ID)
 		return nil
 	}
 

@@ -25,6 +25,13 @@ func TestEnrichWorker_SkipsAlertOnly(t *testing.T) {
 	w := &EnrichWorker{enrich: e, findings: newFakeFetcher(alertOnlyFinding())}
 	require.NoError(t, w.Work(context.Background(), &river.Job[EnrichArgs]{Args: EnrichArgs{FindingID: alertOnlyFinding().ID}}))
 	require.Zero(t, e.calls, "never scored")
+
+	// Its cached fingerprint is cleared: an old-version entry for a finding
+	// that is never scored would hold a re-score pass open forever.
+	cache := newFakeEnrichCache()
+	w = &EnrichWorker{enrich: e, findings: newFakeFetcher(alertOnlyFinding()), cache: cache}
+	require.NoError(t, w.Work(context.Background(), &river.Job[EnrichArgs]{Args: EnrichArgs{FindingID: alertOnlyFinding().ID}}))
+	require.Equal(t, []string{alertOnlyFinding().ID}, cache.invalidated)
 }
 
 func TestRespondWorker_CancelsAlertOnly(t *testing.T) {

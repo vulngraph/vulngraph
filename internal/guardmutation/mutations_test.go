@@ -3314,8 +3314,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEnrichWorker_SkipsAlertOnly", Pkg: "./internal/jobs",
 		File: "internal/jobs/enrich.go",
-		Old:  "\tif f.AlertOnly() {\n\t\treturn nil\n\t}\n",
-		New:  "\tif false {\n\t\treturn nil\n\t}\n",
+		Old:  "\tif f.AlertOnly() {\n",
+		New:  "\tif false {\n",
 		Why:  "the enrich worker scores an alert-only runtime sensor finding (ADR 103)",
 	},
 	{
@@ -14773,6 +14773,13 @@ var mutations = []Mutation{
 		Old:  "\t\tif f.Metadata[finding.EscalationTargetUnreadKey] == \"true\" {\n",
 		New:  "\t\tif false {\n",
 		Why:  "a privesc path whose cross-account targets failed to read is classed unproven on a failed read",
+	},
+	{
+		Guard: "TestEnrichWorker_SkipsAlertOnly", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich.go",
+		Old:  "// version's fingerprint and keep a re-score pass open.\n\t\tw.forgetFingerprint(ctx, f.ID)\n",
+		New:  "// version's fingerprint and keep a re-score pass open.\n",
+		Why:  "an alert-only finding's old-version cache entry is counted stale forever, so the re-score pass never completes",
 	},
 }
 

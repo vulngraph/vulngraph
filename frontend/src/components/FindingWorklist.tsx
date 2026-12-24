@@ -49,7 +49,10 @@ export function FindingWorklist({
   const bulk = useBulkSuppress();
 
   const { data, isLoading, isError, error, hasNextPage, isFetchingNextPage } = query;
-  useInfiniteSentinel(sentinelRef, query);
+  // The previous filter's rows, kept up while the new filter's first page
+  // loads: dimmed and marked busy, and never paged further.
+  const stale = query.isPlaceholderData;
+  useInfiniteSentinel(sentinelRef, { ...query, hasNextPage: hasNextPage && !stale });
 
   const items = useMemo(
     () => (data?.pages.flatMap((p) => p.items) ?? []).filter((f) => !f.is_suppressed),
@@ -87,7 +90,8 @@ export function FindingWorklist({
 
       {isLoading && <Loading />}
       {isError && <ErrorNote message={(error as Error).message} />}
-      {!isLoading && !isError && items.length === 0 && emptyState}
+      {stale && items.length === 0 && <Loading rows={3} />}
+      {!isLoading && !isError && !stale && items.length === 0 && emptyState}
 
       {items.length > 0 && (
         <>
@@ -105,7 +109,11 @@ export function FindingWorklist({
             />
           )}
 
-          <table className="w-full border-collapse text-sm">
+          <table
+            aria-busy={stale || undefined}
+            data-stale={stale ? "true" : undefined}
+            className={`w-full border-collapse text-sm transition-opacity ${stale ? "opacity-50" : ""}`}
+          >
             <thead>
               <tr className="border-b border-border-subtle text-left text-[11px] uppercase text-text-3 max-md:flex">
                 {isAdmin && (

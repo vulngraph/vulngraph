@@ -482,7 +482,10 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
   const [showExpected, setShowExpected] = useState(checks.length > 0 || monitorOnly);
   // Source, provider, type, search and the check set narrow on the server,
   // before the 500-cluster cap, so a match ranked below the top 500 is found.
-  const { data, isLoading, isError } = useFindingClusters({ source, provider, category, q: search, checks });
+  const { data, isLoading, isError, isPlaceholderData } = useFindingClusters({ source, provider, category, q: search, checks });
+  // The previous filter's clusters stay up while the new filter loads: dimmed,
+  // with no count, since those numbers answer the old filter.
+  const stale = isPlaceholderData;
   const all = data?.items ?? [];
   const sq = search.trim();
   const serverFiltered = !!(source || provider || category || sq || checks.length > 0);
@@ -498,8 +501,11 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
 
   return (
     <>
+      {stale && (
+        <div role="status" className="mb-3 text-[11px] text-text-3">Updating…</div>
+      )}
       {/* Actionable count + monitor-band toggle */}
-      {!isLoading && !isError && (
+      {!isLoading && !isError && !stale && (
         <div className="mb-3 flex items-center justify-between text-[11px]">
           <span className="text-text-2">
             {/* A truncated read holds only the top checks, so its count is a floor. */}
@@ -532,7 +538,7 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
           )}
         </div>
       )}
-      {!isLoading && !isError && unscoredHidden > 0 && (
+      {!isLoading && !isError && !stale && unscoredHidden > 0 && (
         <div role="status" className="mb-3 text-[11px] text-amber">
           {unscoredHidden} unscored {unscoredHidden === 1 ? "issue" : "issues"} hidden by this filter — scoring is still running.
         </div>
@@ -541,10 +547,10 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
       {isError && (
         <ErrorNote message="Could not load findings — the service may be temporarily busy. Refresh to retry." />
       )}
-      {!isLoading && !isError && all.length === 0 && (
+      {!isLoading && !isError && !stale && all.length === 0 && (
         <Empty message={serverFiltered ? "No open findings match these filters." : "No findings. Connect a source and run a sync."} />
       )}
-      {!isLoading && !isError && clusters.length === 0 && all.length > 0 && (
+      {!isLoading && !isError && !stale && clusters.length === 0 && all.length > 0 && (
         <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
           {/* Use filtered count not total — "All 500" is misleading when search narrows to 89 */}
           {serverFiltered || band ? (
@@ -565,7 +571,7 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
           )}
         </div>
       )}
-      <div className="space-y-2">
+      <div aria-busy={stale || undefined} className={`space-y-2 transition-opacity ${stale ? "opacity-50" : ""}`}>
         {clusters.map((c) => (
           <ClusterCard key={`${c.source}:${c.check_id}`} cluster={c} isAdmin={isAdmin} />
         ))}

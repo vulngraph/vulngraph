@@ -1,7 +1,7 @@
 // TanStack Query hooks + mutations over the typed api client. queryOptions-style
 // factories keep keys and fetchers colocated.
 import { useEffect } from "react";
-import { queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clearChatStorage } from "./chatStorage";
 import { assetViewQuery, type AssetSort, type AssetView } from "./assetListParams";
 import {
@@ -178,11 +178,15 @@ function setCheckParams(params: URLSearchParams, f: FindingCheckFilter) {
 }
 
 // useFindings pages through findings with keyset pagination: each page
-// carries a next_cursor, fed back as ?cursor= for the following page.
+// carries a next_cursor, fed back as ?cursor= for the following page. On a
+// filter change the previous filter's rows stay up, flagged isPlaceholderData,
+// until the new first page lands; a reader must show them as stale (the
+// worklist dims them), never as the answer to the new filter.
 export function useFindings(filter: FindingFilter = {}) {
   return useInfiniteQuery({
     queryKey: ["findings", filter],
     initialPageParam: "",
+    placeholderData: keepPreviousData,
     retry: false,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
@@ -221,6 +225,9 @@ type FindingClusters = { items: FindingCluster[]; total_checks: number; truncate
 function findingClustersQuery(filter: FindingClusterFilter) {
   return queryOptions({
     queryKey: ["finding-clusters", filter],
+    // A filter change keeps the previous clusters up (isPlaceholderData) until
+    // the new ones land.
+    placeholderData: keepPreviousData,
     // total_checks/truncated: the server caps items at 500 — the UI must
     // disclose truncation, never present items.length as the population.
     // The filters run on the server first, so the cap applies to the
@@ -245,12 +252,18 @@ export function useFindingSummary() {
   });
 }
 
-export function useFinding(id: string) {
-  return useQuery({
+// findingQuery is shared by useFinding and the detail route's loader, which
+// warms it when a link to the finding is hovered or focused.
+export function findingQuery(id: string) {
+  return queryOptions({
     queryKey: ["finding", id],
     queryFn: () => api.get<FindingContext>(`/api/findings/${encodeURIComponent(id)}`),
     enabled: !!id,
   });
+}
+
+export function useFinding(id: string) {
+  return useQuery(findingQuery(id));
 }
 
 // useBelief fetches the belief engine's grounded true-severity belief for a
@@ -877,12 +890,18 @@ export function useLLMUsage(enabled: boolean) {
   });
 }
 
-export function useAsset(id: string) {
-  return useQuery({
+// assetQuery is shared by useAsset and the detail route's loader (see
+// findingQuery).
+export function assetQuery(id: string) {
+  return queryOptions({
     queryKey: ["asset", id],
     queryFn: () => api.get<Asset>(`/api/assets/${encodeURIComponent(id)}`),
     enabled: !!id,
   });
+}
+
+export function useAsset(id: string) {
+  return useQuery(assetQuery(id));
 }
 
 // useBlastRadius fetches the reachability graph for an asset. direction picks
@@ -1526,7 +1545,9 @@ export function useDecisionsInfinite(filter: DecisionFilter = {}) {
 }
 
 export function useCompliance() {
-  return useQuery({ queryKey: ["compliance"], queryFn: () => api.get<ComplianceCoverage>("/api/compliance") });
+  // Controls are evaluated per correlate sweep, so a two-minute-old read is
+  // as current as a new one most of the time.
+  return useQuery({ queryKey: ["compliance"], queryFn: () => api.get<ComplianceCoverage>("/api/compliance"), staleTime: 2 * 60_000 });
 }
 
 // Mark a failing resource intentionally out of one control's requirement

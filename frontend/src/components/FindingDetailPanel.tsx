@@ -5,7 +5,7 @@ import { errorMessage, type Finding, type FindingContext } from "../lib/api";
 import {
   useBelief, useFinding, useIsAdmin, useResolveFinding, useSuppressFinding, useUnsuppressFinding,
 } from "../lib/queries";
-import { KevBadge, ScoreBadge, SeverityBadge } from "./ui";
+import { KevBadge, ScoreBadge, SeverityBadge, Skeleton } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
 import { openAssistant } from "../lib/assistant";
 import { openVerify } from "../lib/verify";
@@ -75,7 +75,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
           ) : q.isError ? (
             <span className="text-[13px] text-text-3">Could not load this finding.</span>
           ) : (
-            <span className="text-[13px] text-text-3">Loading…</span>
+            <span aria-busy="true"><span className="sr-only">Loading…</span><Skeleton className="h-5 w-56" /></span>
           )}
         </div>
         <button

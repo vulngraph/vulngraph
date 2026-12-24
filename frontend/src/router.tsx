@@ -1,5 +1,6 @@
+import type { QueryClient } from "@tanstack/react-query";
 import {
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   createRouter,
   lazyRouteComponent,
@@ -8,6 +9,7 @@ import {
   type RouteComponent,
 } from "@tanstack/react-router";
 import { AppShell } from "./components/AppShell";
+import { assetQuery, findingQuery } from "./lib/queries";
 import { NotFound } from "./routes/NotFound";
 
 // Every page is its own chunk, so the first load fetches the shell and the
@@ -28,7 +30,11 @@ const DomainMonitor = lazyRouteComponent(() => import("./routes/DomainMonitor"),
 const Drift = lazyRouteComponent(() => import("./routes/Drift"), "Drift");
 const OAuthConsent = lazyRouteComponent(() => import("./routes/OAuthConsent"), "OAuthConsent");
 
-const rootRoute = createRootRoute({
+// The router carries the app's QueryClient so a route can warm the queries
+// its page reads.
+export type RouterContext = { queryClient: QueryClient };
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: () => (
     <AppShell>
       <Outlet />
@@ -145,6 +151,26 @@ function investigateChild<const P extends string>(path: P, component: RouteCompo
   return createRoute({ getParentRoute: () => investigateRoute, path, component });
 }
 
+// The detail pages warm their main read when a link to them is hovered or
+// focused (defaultPreload "intent") as well as on navigation. Not awaited: the
+// page renders its skeleton at once and fills in when the read lands.
+const findingDetailRoute = createRoute({
+  getParentRoute: () => investigateRoute,
+  path: "/findings/$id",
+  component: FindingDetail,
+  loader: ({ context, params }) => {
+    void context.queryClient.prefetchQuery(findingQuery(params.id));
+  },
+});
+const assetDetailRoute = createRoute({
+  getParentRoute: () => investigateRoute,
+  path: "/assets/$id",
+  component: AssetDetail,
+  loader: ({ context, params }) => {
+    void context.queryClient.prefetchQuery(assetQuery(params.id));
+  },
+});
+
 
 export const routeTree = rootRoute.addChildren([
   rootRedirect,
@@ -170,10 +196,10 @@ export const routeTree = rootRoute.addChildren([
   investigateRoute.addChildren([
     investigateChild("/graph", Explore),
     investigateChild("/findings", Findings),
-    investigateChild("/findings/$id", FindingDetail),
+    findingDetailRoute,
     investigateChild("/drift", Drift),
     investigateChild("/assets", Assets),
-    investigateChild("/assets/$id", AssetDetail),
+    assetDetailRoute,
     investigateChild("/identity", Identity),
     investigateChild("/dspm", DSPM),
     investigateChild("/domains", DomainMonitor),
@@ -181,7 +207,20 @@ export const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-export const router = createRouter({ routeTree });
+// routerOptions is shared with the test harness. Links preload on intent: the
+// target page's code chunk, and for detail pages their main read. The query
+// cache, not the router, decides freshness (defaultPreloadStaleTime 0).
+export const routerOptions = {
+  defaultPreload: "intent",
+  defaultPreloadStaleTime: 0,
+} as const;
+
+// context.queryClient is set by RouterProvider in main.tsx.
+export const router = createRouter({
+  routeTree,
+  ...routerOptions,
+  context: { queryClient: undefined as unknown as QueryClient },
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

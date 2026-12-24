@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
-import { routeTree } from "../router";
+import { routeTree, routerOptions } from "../router";
 import { createQueryClient } from "../lib/queryClient";
 
 // testClient builds a QueryClient with the app's global error handling (401 →
@@ -23,6 +23,8 @@ export function renderWithClient(ui: ReactNode, client: QueryClient = testClient
 export function renderApp(initialPath: string, client: QueryClient = testClient()) {
   const router = createRouter({
     routeTree,
+    ...routerOptions,
+    context: { queryClient: client },
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   const result = render(

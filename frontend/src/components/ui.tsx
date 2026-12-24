@@ -164,6 +164,30 @@ export function PageSkeleton({ label = "Loading…" }: { label?: string }) {
   );
 }
 
+// DetailSkeleton stands in for a finding or asset page while its record
+// loads: the title, its chips, and the two columns of cards below.
+export function DetailSkeleton({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div aria-busy="true" data-testid="detail-skeleton">
+      <span className="sr-only">{label}</span>
+      <Skeleton className="mb-3 h-7 w-3/5" />
+      <div className="mb-6 flex gap-2">
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-5 w-16" />)}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+        <div className="space-y-4">
+          <Skeleton className="h-40 rounded-card" />
+          <Skeleton className="h-28 rounded-card" />
+        </div>
+        <div className="space-y-4">
+          <Skeleton className="h-24 rounded-card" />
+          <Skeleton className="h-24 rounded-card" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ErrorNote({ message }: { message: string }) {
   return (
     <div className="rounded-card border border-[var(--st-crit-bd)] bg-[var(--st-crit-bg)] p-4 text-[13px] leading-5 break-words text-[var(--st-crit-fg)]">

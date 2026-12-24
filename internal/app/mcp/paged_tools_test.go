@@ -3,6 +3,12 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,8 +63,18 @@ func TestEveryPagedToolPagesARealList(t *testing.T) {
 	for _, c := range pagedCalls {
 		covered[c.tool] = true
 	}
+	// Every tool the source declares with a cursor argument, registered or
+	// not by this handler, is covered and registered here, so a new paged
+	// tool cannot be left out by not wiring it.
+	for _, name := range cursorToolsInSource(t) {
+		require.Truef(t, covered[name], "%s takes a cursor: add its paged forms to pagedCalls", name)
+		tl, ok := h.tools[name]
+		require.Truef(t, ok, "%s takes a cursor: register it in pagedToolsHandler", name)
+		props, _ := tl.InputSchema["properties"].(map[string]any)
+		require.Containsf(t, props, "cursor", "%s", name)
+	}
 	for name, tl := range h.tools {
-		if tl.pages != "" || tl.pagesFor != nil {
+		if props, _ := tl.InputSchema["properties"].(map[string]any); props["cursor"] != nil {
 			require.Truef(t, covered[name], "%s takes a cursor: add its paged forms to pagedCalls", name)
 		}
 	}
@@ -126,5 +142,56 @@ func keysOf(m map[string]any) []string {
 	for k := range m {
 		out = append(out, k)
 	}
+	return out
+}
+
+// cursorToolsInSource names every tool literal in this package's sources
+// whose InputSchema has a cursor property.
+func cursorToolsInSource(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	var out []string
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		require.NoError(t, err)
+		ast.Inspect(f, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			if id, isIdent := lit.Type.(*ast.Ident); !isIdent || id.Name != "tool" {
+				return true
+			}
+			name, cursor := "", false
+			for _, el := range lit.Elts {
+				kv, ok := el.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				switch k, _ := kv.Key.(*ast.Ident); {
+				case k != nil && k.Name == "Name":
+					if s, ok := kv.Value.(*ast.BasicLit); ok && s.Kind == token.STRING {
+						name, _ = strconv.Unquote(s.Value)
+					}
+				case k != nil && k.Name == "InputSchema":
+					ast.Inspect(kv.Value, func(m ast.Node) bool {
+						if s, ok := m.(*ast.BasicLit); ok && s.Value == `"cursor"` {
+							cursor = true
+						}
+						return true
+					})
+				}
+			}
+			if cursor && name != "" {
+				out = append(out, name)
+			}
+			return true
+		})
+	}
+	require.NotEmpty(t, out, "the scan must see the tools")
 	return out
 }

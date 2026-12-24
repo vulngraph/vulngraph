@@ -11959,6 +11959,13 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/paged_tools_test.go", MutatesTest: true,
+		Old: "\t{\"list_drift_events\", map[string]any{\"limit\": 1}},\n",
+		New: "",
+		Why: "a tool that takes a cursor is left out of the paged-tool check, so its cursor may skip the rows the cap cut",
+	},
+	{
+		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",
 		New:  "\t\treturn \"\"\n",

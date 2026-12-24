@@ -265,6 +265,9 @@ func TestCypherEndpoints_RefuseOverlongQueryUnlexed(t *testing.T) {
 	require.NoError(t, err)
 	// Lexing the text, timed in the same run so a loaded machine slows both
 	// sides alike: the guard and the linter each lex it at least once.
+	// Warm the lexer on a slice of the text first, so the sample is not a
+	// cold first call.
+	graphquery.IsReadOnly(q[:len(q)/8])
 	start := time.Now()
 	graphquery.IsReadOnly(q)
 	lex := time.Since(start)

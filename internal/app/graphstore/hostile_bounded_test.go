@@ -45,6 +45,9 @@ const (
 	// hostileSlack is how far past its deadline a query may return on an
 	// idle machine; four times the scheduler lag measured in the run is added.
 	hostileSlack = 250 * time.Millisecond * raceSlowdown
+	// maxLag caps the measured lag the deadline slack may add, so a sampler
+	// stalled for seconds cannot excuse a query that ignores its deadline.
+	maxLag = 500 * time.Millisecond * raceSlowdown
 	// lightReadPause is each light reader's pause between reads.
 	lightReadPause = 5 * time.Millisecond
 	// lightControlGate is how many control reads must finish inside a run
@@ -64,6 +67,8 @@ const (
 )
 
 type hostileHarness struct {
+	// gated counts the runs long enough for the light-read check to apply.
+	gated     atomic.Int32
 	svc       *Service
 	eng       *nativeEngine
 	poolBytes int64
@@ -183,6 +188,8 @@ func (h *hostileHarness) run(q string, deadline time.Duration) hostileOutcome {
 				// collection) is not live heap.
 				runtime.GC()
 				v = heapObjects(live) - base
+				// The collection is the sampler's own work, not scheduler lag.
+				last = time.Now()
 			}
 			if v > peak.Load() {
 				peak.Store(v)
@@ -192,7 +199,7 @@ func (h *hostileHarness) run(q string, deadline time.Duration) hostileOutcome {
 				return
 			case <-tick.C:
 				now := time.Now()
-				out.lag = max(out.lag, now.Sub(last)-period)
+				out.lag = min(max(out.lag, now.Sub(last)-period), maxLag)
 				last = now
 			}
 		}
@@ -257,6 +264,9 @@ func (h *hostileHarness) check(t *testing.T, name, q string, deadline time.Durat
 	assert.Zero(t, h.eng.pool.Used(), "%s left internal pool memory charged", name)
 	require.NoError(t, o.light.err, "%s failed a light internal read", name)
 	require.NoError(t, o.control.err, "%s: the control light read failed", name)
+	if o.control.inside >= lightControlGate {
+		h.gated.Add(1)
+	}
 	if !heldUp(o) {
 		return
 	}
@@ -268,6 +278,13 @@ func (h *hostileHarness) check(t *testing.T, name, q string, deadline time.Durat
 		"%s held up light internal reads twice: %d and %d finished during its runs of %s and %s, %d and %d on the control graph",
 		name, o.light.inside, again.light.inside, o.elapsed.Round(time.Millisecond), again.elapsed.Round(time.Millisecond),
 		o.control.inside, again.control.inside)
+}
+
+// requireLightReadsChecked fails a test none of whose runs lasted long enough
+// for the light-read check to apply: a check that never applies cannot fail.
+func (h *hostileHarness) requireLightReadsChecked(t *testing.T) {
+	t.Helper()
+	require.Positive(t, h.gated.Load(), "no run met the light-read gate (%d control reads), so light reads were never checked", lightControlGate)
 }
 
 // heldUp reports whether light reads beside the query fell to what a query
@@ -375,6 +392,7 @@ func TestHostileQueriesStayBounded(t *testing.T) {
 			h.check(t, tc.name, tc.query, deadline, tc.mustFail)
 		})
 	}
+	h.requireLightReadsChecked(t)
 	t.Run("many cached star variants", func(t *testing.T) { h.checkPlanCacheBounded(t) })
 }
 
@@ -499,6 +517,7 @@ func TestHostileQueriesStayBoundedRandom(t *testing.T) {
 			h.check(t, q, q, deadline, false)
 		})
 	}
+	h.requireLightReadsChecked(t)
 }
 
 // A caller query holding its whole lane pool cannot fail an internal read:
@@ -590,6 +609,9 @@ func TestRunCypherRefusesOverlongQueryUnlexed(t *testing.T) {
 	assert.NotContains(t, err.Error(), "Parser exception", "the parser saw the text")
 	// Against lexing the same text, timed in the same run, so a loaded
 	// machine slows both sides alike.
+	// Warm the lexer on a slice of the text first, so the sample is not a
+	// cold first call.
+	graphquery.IsReadOnly(q[:len(q)/8])
 	start = time.Now()
 	graphquery.IsReadOnly(q)
 	lex := time.Since(start)

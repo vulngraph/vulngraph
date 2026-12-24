@@ -2330,9 +2330,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAnalyze_AdminVerdict", Pkg: "./internal/app/ciem",
-		File: "internal/app/ciem/admin.go",
-		Old:  "if a.Type == \"iam_user\" && a.Metadata[MetaGroupPoliciesComplete] != \"true\" {",
-		New:  "if false {",
+		File: "internal/app/ciem/service.go",
+		Old:  "return []Policy{{Name: \"unread group policies\", Type: PolicyIdentity, Incomplete: true}}, nil",
+		New:  "return nil, nil",
 		Why:  "a user whose groups were never read reads as known not admin, though AdministratorAccess on a group makes it admin",
 	},
 	{

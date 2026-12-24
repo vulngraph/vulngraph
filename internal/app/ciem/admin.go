@@ -40,9 +40,8 @@ func awsAdminVerdict(a asset.Asset, p Principal, organizationComplete bool) Admi
 	if _, read := a.Metadata["policies"]; !read {
 		return AdminVerdict{}
 	}
-	if a.Type == "iam_user" && a.Metadata[MetaGroupPoliciesComplete] != "true" {
-		return AdminVerdict{}
-	}
+	// A user whose groups were not read carries an unread identity policy
+	// (userGroupPolicies), which this loop reads as unknown.
 	for _, pol := range p.Policies {
 		if pol.Incomplete && pol.Type != PolicyBoundary && pol.Type != PolicySCP && pol.Type != PolicyTrust {
 			return AdminVerdict{}

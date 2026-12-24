@@ -673,6 +673,10 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
   );
 }
 
+// PREVIEW_ROWS bounds how many instance rows of an expanded group fetch their
+// context up front; the rest fetch when opened.
+const PREVIEW_ROWS = 10;
+
 // ClusterInstances lazily fetches the instances for one check when expanded.
 // Groups by resource type so it's immediately clear what categories of thing
 // are affected (packages, EC2 instances, IAM roles, etc.) rather than just
@@ -695,10 +699,15 @@ function ClusterInstances({ checkID, isAdmin }: { checkID: string; isAdmin: bool
   const sortedGroups = [...groups.entries()].sort(
     (a, b) => Math.max(...b[1].map((f) => f.score)) - Math.max(...a[1].map((f) => f.score)),
   );
+  // Only the first PREVIEW_ROWS rows, in display order, prefetch a preview.
+  const groupOffsets = sortedGroups.reduce<number[]>((acc, _g, i) => {
+    acc.push(i === 0 ? 0 : acc[i - 1] + sortedGroups[i - 1][1].length);
+    return acc;
+  }, []);
 
   return (
     <div className="space-y-4">
-      {sortedGroups.map(([type, fs]) => (
+      {sortedGroups.map(([type, fs], gi) => (
         <div key={type}>
           <div className="mb-1.5 flex items-center gap-2 text-[11px] uppercase tracking-wide text-text-3">
             <span className="text-text-2">{typeGroupLabel(type)}</span>
@@ -711,8 +720,9 @@ function ClusterInstances({ checkID, isAdmin }: { checkID: string; isAdmin: bool
           </div>
           <table className="w-full border-collapse text-sm">
             <tbody>
-              {fs.map((f) => (
-                <FindingRow key={f.id} finding={f} isAdmin={isAdmin} compact onOpenPanel={setSelectedFindingId} />
+              {fs.map((f, i) => (
+                <FindingRow key={f.id} finding={f} isAdmin={isAdmin} compact
+                  preview={groupOffsets[gi] + i < PREVIEW_ROWS} onOpenPanel={setSelectedFindingId} />
               ))}
             </tbody>
           </table>
@@ -890,7 +900,7 @@ function ToggleBtn({ label, active, onClick }: { label: string; active: boolean;
   );
 }
 
-function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; isAdmin: boolean; compact?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
+function FindingRow({ finding: f, isAdmin, compact, preview, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; isAdmin: boolean; compact?: boolean; preview?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
   const suppress = useSuppressFinding();
   const unsuppress = useUnsuppressFinding();
   const [open, setOpen] = useState(false);
@@ -906,9 +916,10 @@ function FindingRow({ finding: f, isAdmin, compact, selectable, selected, onTogg
   // it" forever, and a pipeline that had never run would look like one that had.
   const isEnriching = f.enrichment_state === "never_enriched";
 
-  // Compact rows eagerly fetch context so the mini-preview populates without
-  // a click. Normal rows stay lazy (only fetch when the row is expanded).
-  const detail = useFinding(compact ? f.id : (open ? f.id : ""));
+  // A compact row marked preview fetches its context up front so the
+  // mini-preview fills without a click; every other row fetches only when
+  // expanded. Expanding a group used to fetch every instance at once.
+  const detail = useFinding((compact && preview) || open ? f.id : "");
 
   const ctx = detail.data;
 

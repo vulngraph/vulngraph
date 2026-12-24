@@ -577,6 +577,25 @@ function avatarColor(id: string): string {
   return colors[h % colors.length];
 }
 
+// iamLastUsedDays is how many days ago an IAM user last signed in: null for
+// never, undefined for unknown. The account root has no password_last_used_days;
+// its last use is root_last_used from the credential report (RFC3339, "" for
+// never), absent when the report was not read.
+export function iamLastUsedDays(meta: Record<string, string>, now: number): number | null | undefined {
+  if (meta["root"] === "true") {
+    const last = meta["root_last_used"];
+    if (last === undefined) return undefined;
+    if (last === "") return null;
+    const t = Date.parse(last);
+    return Number.isNaN(t) ? undefined : Math.max(0, Math.floor((now - t) / 86_400_000));
+  }
+  const raw = meta["password_last_used_days"];
+  if (raw === undefined) return undefined;
+  const n = parseInt(raw, 10);
+  if (Number.isNaN(n)) return undefined;
+  return n < 0 ? null : n;
+}
+
 function PersonRow({ asset, isIamUser, onOpen }: { asset: Asset; isIamUser?: boolean; onOpen: (id: string) => void }) {
   const ps = dirProviderStyle(asset.provider);
   const isAdmin = asset.metadata?.["is_admin"] === "true" || asset.tags?.["is_admin"] === "true";
@@ -589,7 +608,7 @@ function PersonRow({ asset, isIamUser, onOpen }: { asset: Asset; isIamUser?: boo
   const suspended = asset.metadata?.["suspended"] === "true" || asset.metadata?.["status"] === "SUSPENDED";
   const inactive = isIamUser && asset.metadata?.["inactive"] === "true";
   const lastActivity = asset.metadata?.["last_login"] ?? asset.metadata?.["last_sign_in"] ?? asset.metadata?.["password_last_used"];
-  const pwLastUsedDays = isIamUser ? parseInt(asset.metadata?.["password_last_used_days"] ?? "-1", 10) : -1;
+  const lastUsedDays = isIamUser ? iamLastUsedDays(asset.metadata ?? {}, Date.now()) : undefined;
   const activeKeyCount = isIamUser ? parseInt(asset.metadata?.["active_key_count"] ?? "0", 10) : 0;
   const orgUnit = asset.metadata?.["org_unit"] ?? asset.metadata?.["department"] ?? "";
   const fullName = asset.metadata?.["full_name"] ?? asset.metadata?.["display_name"] ?? "";
@@ -597,12 +616,13 @@ function PersonRow({ asset, isIamUser, onOpen }: { asset: Asset; isIamUser?: boo
 
   function lastUsedLabel(): string | null {
     if (!isIamUser) return null;
-    if (pwLastUsedDays < 0) return "never logged in";
-    if (pwLastUsedDays === 0) return "logged in today";
-    return `${pwLastUsedDays}d ago`;
+    if (lastUsedDays === undefined) return "last login unknown";
+    if (lastUsedDays === null) return "never logged in";
+    if (lastUsedDays === 0) return "logged in today";
+    return `${lastUsedDays}d ago`;
   }
   const lastUsed = lastUsedLabel();
-  const isStaleUser = isIamUser && (pwLastUsedDays < 0 || pwLastUsedDays > 90);
+  const isStaleUser = isIamUser && (lastUsedDays === null || (lastUsedDays !== undefined && lastUsedDays > 90));
 
   return (
     <button type="button" onClick={() => onOpen(asset.id)}

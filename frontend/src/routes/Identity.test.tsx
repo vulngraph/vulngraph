@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { countFederatedEdges, federationPaths } from "./Identity";
+import { countFederatedEdges, federationPaths, iamLastUsedDays } from "./Identity";
 
 // The census the backend returns for an estate. Representative fixture
 // numbers exercising the shape: humans behind IAM console principal rows,
@@ -308,4 +308,16 @@ test("federationPaths names only the evidence that exists", () => {
   expect(federationPaths({ ...none, saml_federation_roles: 3 })).toBe("3 roles trusting a SAML provider");
   expect(federationPaths({ ...none, sso_federation_roles: 40, saml_federation_roles: 2 })).toBe("40 AWSReservedSSO_* roles, 2 roles trusting a SAML provider");
   expect(federationPaths(none)).toBe("");
+});
+
+// The account root has no password_last_used_days; its last use is
+// root_last_used. Reading only the former called every root "never logged in".
+test("iamLastUsedDays reads the root's last use and keeps unknown apart from never", () => {
+  const now = Date.parse("2026-12-24T00:00:00Z");
+  expect(iamLastUsedDays({ root: "true", root_last_used: "2026-12-14T00:00:00Z" }, now)).toBe(10);
+  expect(iamLastUsedDays({ root: "true", root_last_used: "" }, now)).toBeNull();
+  expect(iamLastUsedDays({ root: "true" }, now)).toBeUndefined();
+  expect(iamLastUsedDays({ password_last_used_days: "-1" }, now)).toBeNull();
+  expect(iamLastUsedDays({ password_last_used_days: "3" }, now)).toBe(3);
+  expect(iamLastUsedDays({}, now)).toBeUndefined();
 });

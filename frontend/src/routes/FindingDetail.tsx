@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import {
   useAssetLocations, useBelief, useEscalationPaths, useFinding,
@@ -183,7 +183,18 @@ export function FindingDetail() {
         <Card>
           <SectionTitle>Affected resource</SectionTitle>
           <dl className="space-y-1.5 text-xs">
-            <Row label="Resource" value={cleanResourceId(f.resource_id)} mono={!!(f.resource_id)} />
+            {f.resource_id ? (
+              <div className="flex justify-between gap-4">
+                <dt className="shrink-0 text-text-3">Resource</dt>
+                <dd className="min-w-0 truncate text-right font-mono text-[11px]" title={f.resource_id}>
+                  <Link to="/investigate/assets/$id" params={{ id: f.resource_id }} className="text-teal hover:underline">
+                    {cleanResourceId(f.resource_id)}
+                  </Link>
+                </dd>
+              </div>
+            ) : (
+              <Row label="Resource" value="—" />
+            )}
             {f.resource_id && f.resource_id !== cleanResourceId(f.resource_id) && (
               <div className="flex justify-between gap-4">
                 <dt className="text-text-3">Full ID</dt>

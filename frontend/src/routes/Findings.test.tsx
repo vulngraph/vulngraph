@@ -583,3 +583,31 @@ test("a band filter says how many unscored issues it hides", async () => {
   expect(await screen.findByText(/1 unscored issue hidden by this filter/)).toBeInTheDocument();
   expect(screen.queryByText("Unscored cluster")).not.toBeInTheDocument();
 });
+
+// Expanding a group of many instances fetches context for the first rows only,
+// not one /api/findings/<id> per instance.
+test("expanding a large cluster prefetches only the first rows' context", async () => {
+  const detailFetches = new Set<string>();
+  const many = Array.from({ length: 40 }, (_, i) => ({ ...sampleFinding, id: `f-${i}`, resource_id: `i-${i}` }));
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      if (!params.has("check_id")) return HttpResponse.json({ items: [], next_cursor: "" });
+      return HttpResponse.json({ items: many, next_cursor: "" });
+    }),
+    http.get("/api/findings/:id", ({ params }) => {
+      detailFetches.add(String(params.id));
+      return HttpResponse.json({ ...sampleFinding, id: params.id });
+    }),
+  );
+
+  renderApp("/investigate/findings");
+  await openAllView();
+  const titleLink = await screen.findByText("EC2 instance has a public IP");
+  fireEvent.click(titleLink.closest("[role='button']")!);
+  expect(await screen.findByText("i-39")).toBeInTheDocument();
+  await waitFor(() => expect(detailFetches.size).toBe(10));
+  expect(detailFetches.has("f-39")).toBe(false);
+});

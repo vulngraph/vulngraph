@@ -86,7 +86,7 @@ export function BeliefPanel({ belief }: { belief: Belief | null | undefined }) {
                 <span className="mt-0.5 shrink-0 text-violet-300/70">·</span>
                 <span className="min-w-0 flex-1">
                   {e.clause}
-                  <span className="ml-1.5 whitespace-nowrap rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-3">
+                  <span className="ml-1.5 inline-block max-w-full break-all rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-text-3">
                     {e.source}
                     {e.fact ? `: ${e.fact}` : ""}
                   </span>

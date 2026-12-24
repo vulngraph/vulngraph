@@ -296,7 +296,7 @@ function CandidatesTab() {
               ? autoCount > 0
                 ? `No domains are awaiting review. ${autoCount} look-alike${autoCount === 1 ? " was" : "s were"} cleared automatically — see "Cleared".`
                 : "No pending phishing candidates. Look-alike domains appear here when found in CT logs — add domains to monitor in the Monitored Domains tab."
-              : `No ${status.replace("_", " ")} candidates.`
+              : `No ${(STATUS_TABS.find((t) => t.key === status)?.label ?? status).toLowerCase()} candidates.`
           }
         />
       )}

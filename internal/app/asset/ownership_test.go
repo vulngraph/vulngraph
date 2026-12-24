@@ -168,18 +168,35 @@ func TestNormalizeOwner(t *testing.T) {
 		"@acme/Payments": "payments",
 		"@alice":         "alice",
 		" Payments ":     "payments",
-		"dev@acme.io":    "dev@acme.io",
+		"dev@acme.io":    "dev",
 		"repo:acme/x":    "repo:acme/x",
-		// A case difference is the same owner. An email, its local part and a
-		// first name are not provably one person (no directory maps them on
-		// this path), so they stay three owners rather than being guessed into
-		// one.
-		"Jane.Doe@Example.COM": "jane.doe@example.com",
+		// One canonical form: a case difference is the same owner, and so is an
+		// email and the bare handle its local part spells, so the same person
+		// tagged both ways is one owner in every count, filter and route. A
+		// first name alone is not provably that person and stays apart.
+		"Jane.Doe@Example.COM": "jane.doe",
 		"jane.doe":             "jane.doe",
 		"Jane":                 "jane",
+		// Not an email: no dotted domain, a space or a path.
+		"team@":            "team@",
+		"ops@localhost":    "ops@localhost",
+		"a b@example.com":  "a b@example.com",
+		"repo:a@b.c/x":     "repo:a@b.c/x",
+		" Ops@Example.org": "ops",
 	} {
 		assert.Equal(t, want, NormalizeOwner(in), in)
 	}
+}
+
+// The prod shape: one person tagged owner=jane.doe on one resource and
+// owner=Jane.Doe@example.com on another resolves to one owner.
+func TestResolveOwnership_EmailAndHandleAreOneOwner(t *testing.T) {
+	a := ResolveOwnership(Asset{Tags: map[string]string{"owner": "jane.doe"}}, OwnershipEvidence{}, nil)
+	b := ResolveOwnership(Asset{Tags: map[string]string{"owner": "Jane.Doe@example.com"}}, OwnershipEvidence{}, nil)
+	assert.Equal(t, "jane.doe", a.Team)
+	assert.Equal(t, a.Team, b.Team)
+	repo := Asset{ID: "org/infra", Type: "github_repo", Metadata: map[string]string{MetaCodeowners: "* jane.doe@example.com\n"}}
+	assert.Equal(t, "jane.doe", ResolveOwnership(repo, OwnershipEvidence{}, nil).Team, "a CODEOWNERS email is the same owner")
 }
 
 func TestOwnerTagKeys_ConfiguredFirstDeduped(t *testing.T) {

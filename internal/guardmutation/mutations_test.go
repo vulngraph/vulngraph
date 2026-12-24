@@ -14111,6 +14111,13 @@ var mutations = []Mutation{
 		New:  "\tif len(ports) == 0 {\n\t\treturn \"\"\n",
 		Why:  "every HTTP listener redirecting is written as the empty value, which reads the same as a key nobody read",
 	},
+	{
+		Guard: "TestResolveOwnership_EmailAndHandleAreOneOwner", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/ownership.go",
+		Old:  "\tif emailOwner.MatchString(v) {",
+		New:  "\tif false && emailOwner.MatchString(v) {",
+		Why:  "one person tagged by handle and by email is two owners, so the findings summary lists both and an owner filter finds half their findings",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

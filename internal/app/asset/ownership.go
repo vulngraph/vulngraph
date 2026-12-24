@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -89,10 +90,22 @@ func TagOwner(a Asset, keys []string) (value, key string) {
 	return "", ""
 }
 
-// NormalizeOwner folds an owner label into the form owners are stored, filtered
-// and routed on: trimmed and lower-cased, with a CODEOWNERS team handle reduced
-// to the team name ("@acme/payments" → "payments") so it meets the same team's
-// `team=payments` tag. A user handle loses only its "@".
+// emailOwner matches an owner written as an email address: one "@" between a
+// local part and a dotted domain, no slash or space. ownerEmailRE is the same
+// pattern for ClickHouse's match() (ownerTagExpr).
+var emailOwner = regexp.MustCompile(ownerEmailRE)
+
+const ownerEmailRE = `^[^@/\s]+@[^@/\s]+\.[^@/\s]+$`
+
+// NormalizeOwner folds an owner label into the one canonical form owners are
+// stored, filtered, counted and routed on: trimmed and lower-cased, with a
+// CODEOWNERS team handle reduced to the team name ("@acme/payments" →
+// "payments") so it meets the same team's `team=payments` tag, a user handle
+// without its "@", and an email reduced to its local part
+// ("jane.doe@example.com" → "jane.doe") so the person tagged by email in one
+// place and by handle in another is one owner, not two. An installation is one
+// organization, so two people sharing a local part across domains is the
+// rarer error than one person split in two.
 func NormalizeOwner(v string) string {
 	v = strings.ToLower(strings.TrimSpace(v))
 	if strings.HasPrefix(v, "@") {
@@ -100,6 +113,10 @@ func NormalizeOwner(v string) string {
 		if i := strings.LastIndex(v, "/"); i >= 0 {
 			v = v[i+1:]
 		}
+		return v
+	}
+	if emailOwner.MatchString(v) {
+		v, _, _ = strings.Cut(v, "@")
 	}
 	return v
 }

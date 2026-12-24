@@ -255,9 +255,10 @@ func tagPred(t TagFilter) pred {
 }
 
 // ownerTagCond is TagOwner then NormalizeOwner in SQL: the first owner key
-// with a non-blank value, lower-cased, with "@org/team" reduced to "team" and
-// a user handle's "@" dropped. The keys are bound, never interpolated; the
-// caller appends the normalised team as the last arg.
+// with a non-blank value, lower-cased, with "@org/team" reduced to "team", a
+// user handle's "@" dropped and an email reduced to its local part. The keys
+// are bound, never interpolated; the caller appends the normalised team as the
+// last arg.
 func ownerTagCond(keys []string) (string, []any) {
 	expr, args := ownerTagExpr(keys)
 	return expr + " = ?", args
@@ -273,8 +274,13 @@ func ownerTagExpr(keys []string) (string, []any) {
 		args = append(args, k, k)
 	}
 	raw := "lower(multiIf(" + strings.Join(parts, ", ") + ", ''))"
-	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + raw + ", 2)), -1), " + raw + ")"
-	return expr, append(append(append([]any{}, args...), args...), args...)
+	// raw appears five times; the email pattern is bound between its third
+	// and fourth use.
+	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + raw + ", 2)), -1), " +
+		"if(match(" + raw + ", ?), arrayElement(splitByChar('@', " + raw + "), 1), " + raw + "))"
+	out := append(append(append([]any{}, args...), args...), args...)
+	out = append(out, ownerEmailRE)
+	return expr, append(append(out, args...), args...)
 }
 
 // listKeys builds the page-key SELECT (type, id, synced_at of the current

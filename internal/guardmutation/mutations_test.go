@@ -3555,6 +3555,13 @@ var mutations = []Mutation{
 		Why:  "a record's escaped target is matched as written, so a takeover check misses the decoded name",
 	},
 	{
+		Guard: "TestExposureClaimingIDs_NoneOnlyWhereTheGoReadDecodes", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_exposure.go",
+		Old:  "\t\tarrayAll(kv -> JSONType(kv.2) = 'String', JSONExtractKeysAndValuesRaw(props)) AND\n",
+		New:  "",
+		Why:  "the internet-facing filter drops an edge graded none beside a non-string property, which the list row and the asset read call possibly exposed",
+	},
+	{
 		Guard: "TestList_ExposureClaimFollowsTheAssetReadRule", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/handler.go",
 		Old:  "\t\tpage.Items[i].ExposureTier = claims[a.ID]\n",
@@ -9563,9 +9570,23 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/plan_text.go",
-		Old:  "lineBreak.ReplaceAllStringFunc(invisibleChars.Replace(StripControlTokens(text)), func",
+		Old:  "lineBreak.ReplaceAllStringFunc(stripInvisible(StripControlTokens(text)), func",
 		New:  "lineBreak.ReplaceAllStringFunc(StripControlTokens(text), func",
 		Why:  "a zero-width space the model leaked stays in the rationale, after its last word",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "&& !joinsTwo(rs, i) {",
+		New:  "&& i >= 0 {",
+		Why:  "plan cleaning breaks an emoji ZWJ sequence and a Persian word's zero-width non-joiner",
+	},
+	{
+		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/plan_text.go",
+		Old:  "&& !joinsTwo(rs, i) {",
+		New:  "&& i < 0 {",
+		Why:  "a zero-width joiner leaked at the end of a rationale, joining nothing, is kept",
 	},
 	{
 		Guard: "TestCleanPlanText", Pkg: "./internal/app/respond",
@@ -10976,9 +10997,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcile_BlankMustFixClassDoesNotConfirmReach", Pkg: "./internal/app/belief",
 		File: "internal/app/belief/reconcile.go",
-		Old:  "\tif in.MustFixClass == \"\" {\n",
-		New:  "\tif false {\n",
+		Old:  "\tif in.MustFixClass == \"\" {\n\t\t// Set before the floors append to it",
+		New:  "\tif false {\n\t\t// Set before the floors append to it",
 		Why:  "the claim of an unclassified finding says \"no must-fix signal\", as if reach had been weighed",
+	},
+	{
+		Guard: "TestReconcile_BlankMustFixClassDoesNotConfirmReach", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\tif in.MustFixClass == \"\" {\n\t\tev = append(",
+		New:  "\tif in.MustFixClass == \"\" {\n\t\tclaim = \"score-derived true severity; reach and exposure are unknown\"\n\t\tev = append(",
+		Why:  "the unclassified wording overwrites the high-floor clause, so a finding raised to High no longer says why",
 	},
 	{
 		Guard: "TestAnalyze_TierSourceNamesUnreadOrganizationPolicy", Pkg: "./internal/app/ciem",

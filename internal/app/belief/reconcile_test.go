@@ -34,6 +34,13 @@ func TestReconcile_BlankMustFixClassDoesNotConfirmReach(t *testing.T) {
 			require.NoError(t, b.Validate())
 		})
 	}
+	// The blank-class wording must not overwrite a floor's clause: a
+	// pipeline-band finding raised to High by a reach-independent signal says
+	// why it is High.
+	floored := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 55, Band: "pipeline", HighFloor: true}, now)
+	require.Equal(t, finding.SeverityHigh, floored.Severity)
+	require.Contains(t, floored.Claim, "reach and exposure are unknown")
+	require.Contains(t, floored.Claim, "floors it at high")
 	routine := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 80, Band: "page", MustFixClass: "routine"}, now)
 	require.Equal(t, StatusConfirmed, routine.Status, "a weighed routine verdict is a class, not missing evidence")
 }

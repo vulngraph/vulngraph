@@ -302,6 +302,17 @@ func TestList_ExposureClaimFollowsTheAssetReadRule(t *testing.T) {
 	require.Equal(t, map[string]string{"bucket": "", "lb": PublicAccessConfirmed, "graded-none": ""}, got)
 }
 
+// The internet-facing filter reads an edge as none only where the Go read
+// does: decodeMap decodes a flat object of string values, or nothing, and an
+// edge it cannot decode is possible. Without the all-strings clause an edge
+// graded none beside a non-string property is dropped from the filter while
+// the list row and the asset read call it possibly exposed.
+func TestExposureClaimingIDs_NoneOnlyWhereTheGoReadDecodes(t *testing.T) {
+	require.Contains(t, exposureClaimingIDs, "arrayAll(kv -> JSONType(kv.2) = 'String', JSONExtractKeysAndValuesRaw(props))")
+	require.Nil(t, decodeMap(`{"public_access":"none","ports":[22]}`), "a non-string property fails the whole decode")
+	require.Equal(t, PublicAccessPossible, ExposureEdgeTier(decodeMap(`{"public_access":"none","ports":[22]}`)))
+}
+
 // A failed edge read is unknown, never none.
 func TestGet_ExposureTierUnreadableIsUnknown(t *testing.T) {
 	repo := newFakeRepo()

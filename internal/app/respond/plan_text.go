@@ -67,10 +67,38 @@ var leakedContainer = regexp.MustCompile(`(?i)[ \t]*(?:</?(?:p|div|span)\s*/?>[ 
 var trailingJSONResidue = regexp.MustCompile(`["”]\s*[}\]][\s}\]]*$`)
 
 // invisibleChars are the zero-width and invisible format characters a model
-// leaks into plain text: zero-width space, non-joiner and joiner, word
-// joiner, BOM and soft hyphen. They render as nothing, so they carry no
-// meaning in a plan's prose and only break copying and matching.
-var invisibleChars = strings.NewReplacer("\u200b", "", "\u200c", "", "\u200d", "", "\u2060", "", "\ufeff", "", "\u00ad", "")
+// leaks into plain text and that carry no meaning in a plan's prose: zero-width
+// space, word joiner, BOM and soft hyphen. They render as nothing and only
+// break copying and matching.
+var invisibleChars = strings.NewReplacer("\u200b", "", "\u2060", "", "\ufeff", "", "\u00ad", "")
+
+// stripInvisible removes invisibleChars, and a zero-width non-joiner or joiner
+// (U+200C, U+200D) that joins nothing: at the start or end of the text, or
+// beside anything but a letter, mark or symbol. Between two of those it is
+// content: an emoji ZWJ sequence or a Persian word's ZWNJ.
+func stripInvisible(text string) string {
+	rs := []rune(invisibleChars.Replace(text))
+	out := make([]rune, 0, len(rs))
+	for i, r := range rs {
+		if (r == '\u200c' || r == '\u200d') && !joinsTwo(rs, i) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+// joinsTwo reports whether the rune at i sits between two joinable runes.
+func joinsTwo(rs []rune, i int) bool {
+	return i > 0 && i+1 < len(rs) && joinable(rs[i-1]) && joinable(rs[i+1])
+}
+
+// joinable reports whether a zero-width (non-)joiner beside r can be content:
+// a letter, a combining mark (an emoji variation selector is one) or a symbol
+// (emoji are So).
+func joinable(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsMark(r) || unicode.Is(unicode.So, r) || unicode.Is(unicode.Sk, r)
+}
 
 // strayCloser is a run of } and ] at the end of prose: after a letter,
 // digit or sentence punctuation, not after a quote (a quoted value's closer
@@ -104,7 +132,7 @@ func trimUnpairedClosers(text string) string {
 // The reasoner applies it to every fresh plan and Decide to every cached one;
 // the decision and queue responses apply it to rows recorded before it.
 func CleanPlanText(text string) string {
-	text = lineBreak.ReplaceAllStringFunc(invisibleChars.Replace(StripControlTokens(text)), func(m string) string {
+	text = lineBreak.ReplaceAllStringFunc(stripInvisible(StripControlTokens(text)), func(m string) string {
 		if strings.HasSuffix(m, "\n") {
 			return "\n"
 		}

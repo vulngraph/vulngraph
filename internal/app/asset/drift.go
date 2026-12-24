@@ -3,7 +3,6 @@ package asset
 import (
 	"context"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -92,7 +91,8 @@ FROM assets
 WHERE first_discovered_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
 GROUP BY id
-ORDER BY detected_at DESC
+HAVING (detected_at, id) < (?, ?)
+ORDER BY detected_at DESC, id DESC
 LIMIT ?
 `
 
@@ -122,42 +122,34 @@ WHERE e.edge_type = 'exposed_to_internet'
   AND e.synced_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
 GROUP BY e.src_id
-ORDER BY detected_at DESC
+HAVING (detected_at, id) < (?, ?)
+ORDER BY detected_at DESC, id DESC
 LIMIT ?
 `
 
-// mergeDriftEvents sorts a combined new+changed event set newest-first and
-// truncates to limit. Each source query already applies its own LIMIT, so
-// without this step a multi-query merge can return up to N times the
-// requested limit, ordered as "all of query 1, then all of query 2" rather
-// than one true newest-first feed — the frontend needs both the order and
-// the count to reflect the whole merged set.
-func mergeDriftEvents(events []DriftEvent, limit int) []DriftEvent {
-	sort.SliceStable(events, func(i, j int) bool {
-		return events[i].DetectedAt.After(events[j].DetectedAt)
-	})
-	if limit > 0 && len(events) > limit {
-		events = events[:limit]
-	}
-	return events
-}
-
 // DriftRead is one bounded drift read. Truncated is true when any underlying
-// query returned as many rows as its limit, so the feed may hold more than the
-// events returned and counts taken from it are lower bounds.
+// query returned as many rows as its limit or the merge cut the page, so the
+// feed may hold more than the events returned and counts taken from it are
+// lower bounds. Next, set when Truncated, is the key the next page continues
+// after (pageDrift).
 type DriftRead struct {
 	Events    []DriftEvent
 	Truncated bool
+	Next      DriftKey
 }
 
 // ReadDrift returns recent inventory changes within the lookback window,
-// newest-first, truncated to limit. withFindings adds each event's open-finding
-// count and explanation; a caller that does not show them skips that query.
-func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error) {
+// newest-first, truncated to limit, after q.After. WithFindings adds each
+// event's open-finding count and explanation; a caller that does not show
+// them skips that query.
+func (r *CHRepo) ReadDrift(ctx context.Context, q DriftQuery) (DriftRead, error) {
+	limit, kind := q.Limit, q.Kind
 	if limit <= 0 {
 		limit = 100
 	}
-	secs := int(since.Seconds())
+	secs := int(q.Since.Seconds())
+	bound := q.bound()
+	var cuts []DriftKey
 
 	var events []DriftEvent
 
@@ -186,33 +178,35 @@ func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, 
 
 	// The ClickHouse-only feed has new assets and new exposures; it has no
 	// change or removal source, so those kinds read empty here.
-	truncated := false
 	if kind == "" || kind == DriftKindNewAsset {
 		err := r.ch.Select(ctx, func(rows driver.Rows) error {
 			return scanRow(rows, DriftKindNewAsset)
-		}, driftNewAssets, secs, limit)
+		}, driftNewAssets, secs, bound.At, bound.AssetID, limit)
 		if err != nil {
 			return DriftRead{}, fmt.Errorf("ReadDrift new_asset: %w", err)
 		}
-		truncated = len(events) >= limit
+		if len(events) >= limit {
+			cuts = append(cuts, keyOf(events[len(events)-1]))
+		}
 	}
 	if kind == "" || kind == DriftKindNewExposure {
 		before := len(events)
 		err := r.ch.Select(ctx, func(rows driver.Rows) error {
 			return scanRow(rows, DriftKindNewExposure)
-		}, driftNewExposures, secs, limit)
+		}, driftNewExposures, secs, bound.At, bound.AssetID, limit)
 		if err != nil {
 			return DriftRead{}, fmt.Errorf("ReadDrift new_exposure: %w", err)
 		}
-		truncated = truncated || len(events)-before >= limit
+		if len(events)-before >= limit {
+			cuts = append(cuts, keyOf(events[len(events)-1]))
+		}
 	}
 
-	truncated = truncated || len(events) > limit
-	events = mergeDriftEvents(events, limit)
-	if withFindings {
+	events, next, truncated := pageDrift(events, cuts, limit)
+	if q.WithFindings {
 		events = r.enrichWithFindings(ctx, events)
 	}
-	return DriftRead{Events: events, Truncated: truncated}, nil
+	return DriftRead{Events: events, Truncated: truncated, Next: next}, nil
 }
 
 // findingsForAssets returns finding counts and worst score per resource_id.
@@ -461,7 +455,8 @@ SELECT
 FROM connector_asset_hashes
 WHERE first_seen_at >= now() - ($1 * INTERVAL '1 second')
   AND change_count = 0
-ORDER BY first_seen_at DESC
+  AND (first_seen_at, asset_id) < ($3, $4)
+ORDER BY first_seen_at DESC, asset_id DESC
 LIMIT $2
 `
 
@@ -479,8 +474,9 @@ FROM connector_asset_hashes
 WHERE last_changed_at >= now() - ($1 * INTERVAL '1 second')
   AND change_count > 0
   AND (curr_public_ip != prev_public_ip OR curr_name != prev_name)
+  AND (last_changed_at, asset_id) < ($3, $4)
   %s
-ORDER BY last_changed_at DESC
+ORDER BY last_changed_at DESC, asset_id DESC
 LIMIT $2
 `
 
@@ -578,18 +574,21 @@ type assetCtx struct {
 // assets, then enriches each event with type/provider context from ClickHouse.
 // DriftSource uses it in place of the ClickHouse-only ReadDrift when a
 // Postgres pool is wired. Truncated reflects the Postgres row counts, taken
-// before events of non-inventory assets are dropped.
-func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error) {
+// before events of non-inventory assets are dropped, and the page ends at the
+// newest row a cut query ended on, so dropping events never skips one.
+func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, q DriftQuery) (DriftRead, error) {
+	limit, kind := q.Limit, q.Kind
 	if limit <= 0 {
 		limit = 100
 	}
-	secs := int(since.Seconds())
+	secs := int(q.Since.Seconds())
+	bound := q.bound()
 
 	var events []DriftEvent
-	truncated := false
+	var cuts []DriftKey
 
 	if kind == "" || kind == DriftKindNewAsset {
-		rows, err := pool.Query(ctx, pgDriftNew, secs, limit)
+		rows, err := pool.Query(ctx, pgDriftNew, secs, limit, bound.At, bound.AssetID)
 		if err != nil {
 			return DriftRead{}, fmt.Errorf("ReadPGDrift new: %w", err)
 		}
@@ -608,12 +607,14 @@ func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.D
 		if err := rows.Err(); err != nil {
 			return DriftRead{}, fmt.Errorf("ReadPGDrift new rows: %w", err)
 		}
-		truncated = len(events) >= limit
+		if len(events) >= limit {
+			cuts = append(cuts, keyOf(events[len(events)-1]))
+		}
 	}
 
 	if clause, ok := pgDriftChangedKind[kind]; ok {
 		before := len(events)
-		rows, err := pool.Query(ctx, fmt.Sprintf(pgDriftChanged, clause), secs, limit)
+		rows, err := pool.Query(ctx, fmt.Sprintf(pgDriftChanged, clause), secs, limit, bound.At, bound.AssetID)
 		if err != nil {
 			return DriftRead{}, fmt.Errorf("ReadPGDrift changed: %w", err)
 		}
@@ -633,7 +634,9 @@ func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.D
 		if err := rows.Err(); err != nil {
 			return DriftRead{}, fmt.Errorf("ReadPGDrift changed rows: %w", err)
 		}
-		truncated = truncated || len(events)-before >= limit
+		if len(events)-before >= limit {
+			cuts = append(cuts, keyOf(events[len(events)-1]))
+		}
 	}
 
 	if len(events) == 0 {
@@ -641,12 +644,11 @@ func (r *CHRepo) ReadPGDrift(ctx context.Context, pool pgDriftPool, since time.D
 	}
 
 	events = r.enrichAssetContext(ctx, events)
-	truncated = truncated || len(events) > limit
-	events = mergeDriftEvents(events, limit)
-	if withFindings {
+	events, next, truncated := pageDrift(events, cuts, limit)
+	if q.WithFindings {
 		events = r.enrichWithFindings(ctx, events)
 	}
-	return DriftRead{Events: events, Truncated: truncated}, nil
+	return DriftRead{Events: events, Truncated: truncated, Next: next}, nil
 }
 
 // enrichAssetContext fills in each event's type/provider/region/account/domain/

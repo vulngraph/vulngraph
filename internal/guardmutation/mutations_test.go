@@ -11825,6 +11825,27 @@ var mutations = []Mutation{
 		Why:  "a real finding source (aws_guardduty) is refused as unknown, so its findings cannot be filtered",
 	},
 	{
+		Guard: "TestPageDrift_EndsAtTheNewestCut", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/drift_page.go",
+		Old:  "\t\tevents, truncated = events[:complete], true\n",
+		New:  "\t\ttruncated = complete >= 0\n",
+		Why:  "a drift page runs past the newest row a cut query ended on, so the next page starts after events that query never returned and they are never read",
+	},
+	{
+		Guard: "TestDriftQueries_PageByTheSameKey", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/drift.go",
+		Old:  "  AND (first_seen_at, asset_id) < ($3, $4)\nORDER BY first_seen_at DESC, asset_id DESC\n",
+		New:  "ORDER BY first_seen_at DESC\n",
+		Why:  "the new-asset drift query ignores the page key, so every page repeats the first and older events stay unreachable",
+	},
+	{
+		Guard: "TestListDriftEvents_PagesWithCursorUntilAndKind", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_ops.go",
+		Old:  "\t\t\t\tout[\"next_cursor\"] = asset.EncodeDriftCursor(read.Next)\n",
+		New:  "",
+		Why:  "list_drift_events gives no cursor, so events past the cap in the window (215 of 422) cannot be reached",
+	},
+	{
 		Guard: "TestEveryPagedToolPagesARealList", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_compliance.go",
 		Old:  "\t\treturn \"items\"\n",

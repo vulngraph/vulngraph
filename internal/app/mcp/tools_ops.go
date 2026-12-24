@@ -21,7 +21,7 @@ const (
 
 // DriftEventReader reads inventory drift events. *asset.DriftSource implements it.
 type DriftEventReader interface {
-	EventsRead(ctx context.Context, since time.Duration, limit int) (asset.DriftRead, error)
+	Read(ctx context.Context, q asset.DriftQuery) (asset.DriftRead, error)
 }
 
 // SuppressionLister lists suppressions, expired ones included. *suppress.Service implements it.
@@ -35,13 +35,18 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 	h.register(tool{
 		Name:        "list_drift_events",
 		Annotations: annRead,
-		Description: "Inventory changes (new assets, new exposures, changed assets) within a lookback window, newest first, as GET /api/drift/events, " +
+		pages:       "events",
+		Description: "Inventory changes (new assets, new exposures, removed exposures, changed assets) within a lookback window, newest first, as GET /api/drift/events, " +
 			"each with its open-finding count (findings_known false means the findings were not read, not that there are none). " +
-			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means the limit cut the read, " +
-			"so more changes exist than are shown and returned is a lower bound: narrow since or raise limit. For a credential limited to some accounts, only events of those accounts are returned.",
+			"One page at a time: pass next_cursor back as cursor for the next page, present while the window holds more; until ends the window at a time, and kind narrows the read itself, so the limit applies to that kind alone. " +
+			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means more changes exist than are shown: page on with next_cursor. " +
+			"For a credential limited to some accounts, only events of those accounts are returned.",
 		InputSchema: objSchema(map[string]any{
-			"since": strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 24h, max 720h)"),
-			"limit": intProp(fmt.Sprintf("max events (1-%d, default %d)", maxDriftEventsLimit, defaultDriftEventsLimit)),
+			"since":  strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 24h, max 720h)"),
+			"until":  strProp("optional: only events detected before this RFC 3339 time (e.g. 2026-12-24T08:00:00Z)"),
+			"kind":   strProp("optional: new_asset, new_exposure, removed_exposure or changed"),
+			"limit":  intProp(fmt.Sprintf("max events (1-%d, default %d)", maxDriftEventsLimit, defaultDriftEventsLimit)),
+			"cursor": strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			since := defaultDriftEventsSince
@@ -66,7 +71,11 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 			if limit == 0 {
 				limit = defaultDriftEventsLimit
 			}
-			read, err := r.EventsRead(ctx, since, limit)
+			q, err := driftQuery(args, since, limit)
+			if err != nil {
+				return nil, fmt.Errorf("list_drift_events: %w", err)
+			}
+			read, err := r.Read(ctx, q)
 			if err != nil {
 				return nil, fmt.Errorf("list_drift_events: %w", err)
 			}
@@ -78,10 +87,51 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 			}
 			// The read's limit cuts it before scoping, so a cut read has no
 			// total: returned counts what is shown, and count_at_least says more exist.
-			return map[string]any{"events": events, "returned": len(events), "count_at_least": read.Truncated, "truncated": read.Truncated}, nil
+			out := map[string]any{"events": events, "returned": len(events), "count_at_least": read.Truncated, "truncated": read.Truncated}
+			if !read.Next.IsZero() {
+				out["next_cursor"] = asset.EncodeDriftCursor(read.Next)
+			}
+			return out, nil
 		},
 	})
 	return h
+}
+
+// driftQuery reads list_drift_events' kind, until and cursor into one read;
+// until and cursor together keep the tighter of the two.
+func driftQuery(args map[string]any, since time.Duration, limit int) (asset.DriftQuery, error) {
+	q := asset.DriftQuery{Since: since, Limit: limit, WithFindings: true}
+	kind, err := optionalString(args, "kind")
+	if err != nil {
+		return q, err
+	}
+	var ok bool
+	if q.Kind, ok = asset.ParseDriftKind(kind); !ok {
+		return q, fmt.Errorf("%w: kind must be new_asset, new_exposure, removed_exposure or changed", errInvalidParams)
+	}
+	until, err := optionalString(args, "until")
+	if err != nil {
+		return q, err
+	}
+	if until != "" {
+		t, perr := time.Parse(time.RFC3339, until)
+		if perr != nil {
+			return q, fmt.Errorf("%w: until must be an RFC 3339 time, e.g. 2026-12-24T08:00:00Z", errInvalidParams)
+		}
+		q.After = asset.UntilKey(t)
+	}
+	cursor, err := optionalString(args, "cursor")
+	if err != nil {
+		return q, err
+	}
+	if cursor != "" {
+		k, perr := asset.ParseDriftCursor(cursor)
+		if perr != nil {
+			return q, fmt.Errorf("%w: cursor is not one this server issued", errInvalidParams)
+		}
+		q.After = asset.TighterBound(q.After, k)
+	}
+	return q, nil
 }
 
 // Suppression statuses list_suppressions filters by.

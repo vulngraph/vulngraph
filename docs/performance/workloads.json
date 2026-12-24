@@ -6194,6 +6194,7 @@
         "module:internal/app/asset/domain_list.go",
         "module:internal/app/asset/drift.go",
         "module:internal/app/asset/drift_handler.go",
+        "module:internal/app/asset/drift_page.go",
         "module:internal/app/asset/drift_source.go",
         "module:internal/app/asset/edge_confidence.go",
         "module:internal/app/asset/environment.go",

@@ -603,6 +603,8 @@ func (s *Service) RecordSyncNoted(ctx context.Context, id string, runErr error, 
 		status, msg = SyncError, runErr.Error()
 	} else if partial && msg == "" {
 		msg = partialNoNote
+		log.FromContext(ctx).Warn().Str("connector_id", id).
+			Msg("connector: sync recorded partial with no reason; the connector shows the generic fallback note — a collector set Partial without PartialReasons")
 	}
 	if err := s.repo.SetSyncResult(ctx, id, status, msg, at, cleanNoOp, partial); err != nil {
 		return fmt.Errorf("RecordSync: %w", err)

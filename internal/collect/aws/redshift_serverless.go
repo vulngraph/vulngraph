@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -79,16 +80,20 @@ func collectRedshiftServerlessResources(ctx context.Context, client redshiftServ
 	}
 
 	namespaces := make([]*rsstypes.Namespace, len(names))
+	errs := make([]error, len(names))
 	eachBounded(ctx, len(names), redshiftCallTimeout, "redshift-serverless:GetNamespace", func(ctx context.Context, i int) {
 		out, err := client.GetNamespace(ctx, &redshiftserverless.GetNamespaceInput{NamespaceName: awssdk.String(names[i])})
+		errs[i] = err
 		if err == nil && out != nil {
 			namespaces[i] = out.Namespace
 		}
 	})
 	unread := 0
+	var unreadErr error
 	for i, ns := range namespaces {
 		if ns == nil {
 			unread++
+			unreadErr = cmp.Or(unreadErr, errs[i])
 			continue
 		}
 		assets = append(assets, asset.Asset{
@@ -106,6 +111,7 @@ func collectRedshiftServerlessResources(ctx context.Context, client redshiftServ
 	if unread > 0 {
 		log.FromContext(ctx).Warn().Str("region", region).Int("namespaces", len(names)).Int("unread", unread).
 			Msg("redshift-serverless: GetNamespace failed for some namespaces (check redshift-serverless:GetNamespace); their admin username and log exports are unknown this sweep, sweep flagged partial")
+		notePartial(ctx, region, fmt.Sprintf("redshift serverless namespaces (%d of %d)", unread, len(names)), "redshift-serverless:GetNamespace "+errorClass(unreadErr))
 	}
 	return assets, unread > 0, nil
 }

@@ -267,6 +267,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// of what is hashed, ingested and checked (see analyzeIAM).
 	var ciemInput []asset.Asset
 	var ciemResult ciem.AnalysisResult
+	// ciemUnread is why CIEM could not read its organization evidence, for
+	// the connector's note.
+	var ciemUnread string
 	// partial widens res.Partial with a CIEM input that could not be read
 	// (an account's SCP set): the privesc findings it withheld must not be
 	// resolved for their absence, and the sweep is not a clean no-op.
@@ -280,9 +283,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if c.Type == connector.TypeAWS && w.assets != nil {
 			alignGuardDutyPods(ctx, w.assets, w.findings, res.Assets, res.Findings)
 		}
-		var ciemPartial bool
-		ciemInput, ciemResult, ciemPartial, runErr = analyzeIAM(ctx, w.assets, res.Assets)
-		partial = partial || ciemPartial
+		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, res.Assets)
+		partial = partial || ciemUnread != ""
 	}
 	if runErr == nil {
 		needBackfill = stored.checksFP != checksFP
@@ -606,7 +608,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, syncNote(partialNote, res.PartialReasons), cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
+	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, syncNote(partialNote, res.PartialReasons, ciemUnread), cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)

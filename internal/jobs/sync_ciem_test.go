@@ -44,7 +44,7 @@ func TestAnalyzeIAM_TierReachesChecks(t *testing.T) {
 	// GCP only: fetchSCPAssets has no AWS account to read, so no store is needed.
 	_, res, partial, err := analyzeIAM(context.Background(), nil, swept)
 	require.NoError(t, err)
-	require.False(t, partial)
+	require.Empty(t, partial)
 	require.NotEmpty(t, res.Tiers)
 	require.NotEmpty(t, res.ScoredAssets)
 	for _, scored := range res.ScoredAssets {
@@ -81,7 +81,7 @@ func TestAnalyzeIAM_FingerprintIncludesCurrentScoreWithoutRestampNoise(t *testin
 	first := observation(time.Now().Add(-time.Minute))
 	_, result, partial, err := analyzeIAM(t.Context(), nil, first)
 	require.NoError(t, err)
-	require.False(t, partial)
+	require.Empty(t, partial)
 	require.NotEmpty(t, result.ScoredAssets)
 	require.Positive(t, first[0].RiskScore)
 	// Isolate score from the already-stamped tier and all other fields: the
@@ -93,7 +93,7 @@ func TestAnalyzeIAM_FingerprintIncludesCurrentScoreWithoutRestampNoise(t *testin
 	repeat := observation(time.Now())
 	_, _, partial, err = analyzeIAM(t.Context(), nil, repeat)
 	require.NoError(t, err)
-	require.False(t, partial)
+	require.Empty(t, partial)
 	require.Equal(t, asset.ConnectorFingerprint(first), asset.ConnectorFingerprint(repeat))
 	require.Equal(t, asset.ContentHash(first[0]), asset.ContentHash(repeat[0]))
 }
@@ -167,7 +167,7 @@ func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.
 	capped := []asset.Asset{awsRole("arn:role/known")}
 	_, _, partial, err := analyzeIAM(ctx, scpStore{scps: []asset.Asset{readOnlySCP(t)}}, capped)
 	require.NoError(t, err)
-	require.False(t, partial)
+	require.Empty(t, partial)
 	require.Equal(t, ciem.TierStandard, capped[0].Metadata[ciem.MetaPrivilegeTier])
 	require.True(t, ciem.Graded(capped[0]))
 
@@ -184,7 +184,11 @@ func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.
 			swept := []asset.Asset{awsRole("arn:role/known"), awsRole("arn:role/new")}
 			_, res, partial, err := analyzeIAM(ctx, tc.store, swept)
 			require.NoError(t, err)
-			require.Equal(t, tc.partial, partial)
+			require.Equal(t, tc.partial, partial != "")
+			if tc.partial {
+				require.Contains(t, partial, "service control policies of 1 accounts could not be read", "the note says what CIEM did not read")
+				require.Contains(t, partial, "privilege tiers and organization coverage are unknown")
+			}
 			for _, a := range swept {
 				require.Equal(t, ciem.TierUnknown, a.Metadata[ciem.MetaPrivilegeTier])
 				require.Equal(t, "false", a.Metadata[ciem.MetaAWSOrganizationComplete])
@@ -225,7 +229,7 @@ func TestAnalyzeIAM_ObservedOrganizationAndServiceLinkedControls(t *testing.T) {
 			swept := []asset.Asset{awsRole(tc.roleID)}
 			_, result, partial, err := analyzeIAM(context.Background(), scpStore{scps: []asset.Asset{tc.scp}}, swept)
 			require.NoError(t, err)
-			require.False(t, partial)
+			require.Empty(t, partial)
 			require.True(t, ciem.Graded(swept[0]))
 			require.Equal(t, tc.admin, swept[0].Metadata[ciem.MetaPrivilegeTier] == ciem.TierAdmin)
 			found := false

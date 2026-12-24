@@ -75,6 +75,7 @@ func collectS3(ctx context.Context, cfg map[string]string, accountID string, now
 	if mrapErr != nil {
 		log.FromContext(ctx).Warn().Err(mrapErr).Str("account_id", accountID).
 			Msg("s3: Multi-Region Access Point listing failed (check s3:ListMultiRegionAccessPoints); sweep flagged partial")
+		notePartial(ctx, "", "s3 multi-region access points", errorClass(mrapErr))
 		partial = true
 	}
 	return append(assets, mraps...), edges, partial, acct, nil
@@ -297,6 +298,11 @@ func collectS3Buckets(ctx context.Context, client s3API, acct accountBPA, accoun
 		logger.Warn().Int("dropped", dropped).Int("buckets", totalBuckets).Str("account_id", accountID).
 			Bool("ctx_deadline_exceeded", ctx.Err() != nil).
 			Msg("s3: some listed buckets were not emitted (deadline or panic); sweep flagged partial")
+		class := "the collector panicked"
+		if ctx.Err() != nil {
+			class = errorClass(ctx.Err())
+		}
+		notePartial(ctx, "", fmt.Sprintf("s3 buckets (%d of %d listed)", dropped, totalBuckets), class)
 	}
 	return assets, edges, dropped > 0, nil
 }

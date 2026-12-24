@@ -52,7 +52,7 @@ func TestRegionsFor_ExplicitOverride(t *testing.T) {
 	}}
 	got, fellBack, err := c.regionsFor(context.Background(), map[string]string{"regions": "eu-west-1, us-east-1 , ap-south-1"})
 	require.NoError(t, err)
-	require.False(t, fellBack)
+	require.NoError(t, fellBack)
 	require.Equal(t, []string{"eu-west-1", "us-east-1", "ap-south-1"}, got)
 }
 
@@ -66,7 +66,7 @@ func TestRegionsFor_FallbackIsFlagged(t *testing.T) {
 	}}
 	got, fellBack, err := c.regionsFor(context.Background(), map[string]string{"region": "eu-west-1"})
 	require.NoError(t, err)
-	require.True(t, fellBack)
+	require.Error(t, fellBack)
 	require.Equal(t, []string{"eu-west-1"}, got)
 }
 
@@ -80,6 +80,8 @@ func TestCollect_RegionEnumerationFailure_MarksPartial(t *testing.T) {
 	res, err := c.Collect(context.Background(), map[string]string{"region": "eu-west-1"})
 	require.NoError(t, err)
 	require.True(t, res.Partial, "a fallback region list must flag the sweep partial")
+	require.Contains(t, res.PartialReasons, "the account's regions could not be listed (ec2:DescribeRegions failed: boom), so only the base region eu-west-1 was swept",
+		"the note names the read that failed, where, and why")
 }
 
 // cancelingEC2 ends the collection's deadline while the first region is being read.

@@ -69,6 +69,7 @@ func collectEKSClusters(ctx context.Context, client eksAPI, region, accountID st
 					log.FromContext(ctx).Warn().Err(err).
 						Str("cluster", name).Str("region", region).
 						Msg("eks describe cluster failed and the account is unknown; cluster omitted, sweep flagged partial")
+					notePartial(ctx, region, "eks clusters (a cluster with no ARN and an unknown account)", "eks:DescribeCluster "+errorClass(err))
 					partial = true
 					continue
 				}
@@ -92,6 +93,7 @@ func collectEKSClusters(ctx context.Context, client eksAPI, region, accountID st
 			if a.ID == "" {
 				log.FromContext(ctx).Warn().Str("cluster", name).Str("region", region).
 					Msg("eks cluster has no ARN and the account is unknown; cluster omitted, sweep flagged partial")
+				notePartial(ctx, region, "eks clusters (a cluster with no ARN and an unknown account)", "eks:DescribeCluster returned no ARN")
 				partial = true
 				continue
 			}

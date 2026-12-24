@@ -42,7 +42,7 @@ func (sw *ecsSweep) collectLatestTaskDefinitions(ctx context.Context, client ecs
 		if err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("region", sw.region).
 				Msg("ecs: task definition families unavailable (check ecs:ListTaskDefinitionFamilies); standalone task definitions not graded this sweep")
-			sw.partial = true
+			sw.unread(ctx, "ecs task definition families", "ecs:ListTaskDefinitionFamilies "+errorClass(err))
 			return
 		}
 		families = append(families, out.Families...)
@@ -52,7 +52,7 @@ func (sw *ecsSweep) collectLatestTaskDefinitions(ctx context.Context, client ecs
 		if err := checkTokenAdvanced(token, out.NextToken); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("region", sw.region).
 				Msg("ecs: task definition family listing did not advance; standalone task definitions not graded this sweep")
-			sw.partial = true
+			sw.unread(ctx, "ecs task definition families", "the listing's page token did not advance")
 			return
 		}
 		token = out.NextToken
@@ -130,13 +130,13 @@ func (sw *ecsSweep) collectCapacityProviders(ctx context.Context, client ecsAPI)
 		if err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("region", sw.region).
 				Msg("ecs: capacity providers unavailable (check ecs:DescribeCapacityProviders); not graded this sweep")
-			sw.partial = true
+			sw.unread(ctx, "ecs capacity providers", "ecs:DescribeCapacityProviders "+errorClass(err))
 			return
 		}
 		if len(page.Failures) > 0 {
 			log.FromContext(ctx).Warn().Int("failures", len(page.Failures)).Str("region", sw.region).
 				Msg("ecs: some capacity providers could not be described")
-			sw.partial = true
+			sw.unread(ctx, "ecs capacity providers", ecsFailuresClass("ecs:DescribeCapacityProviders", page.Failures))
 		}
 		for _, cp := range page.CapacityProviders {
 			asg := cp.AutoScalingGroupProvider
@@ -175,7 +175,7 @@ func (sw *ecsSweep) collectCapacityProviders(ctx context.Context, client ecsAPI)
 		if err := checkTokenAdvanced(token, page.NextToken); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("region", sw.region).
 				Msg("ecs: capacity provider listing did not advance; not graded this sweep")
-			sw.partial = true
+			sw.unread(ctx, "ecs capacity providers", "the listing's page token did not advance")
 			return
 		}
 		token = page.NextToken

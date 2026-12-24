@@ -41,13 +41,19 @@ func recordSync(ctx context.Context, connectors syncRecorder, id string, runErr 
 
 // syncNote is the connector's note for a sync that succeeded partially: why the
 // collection deadline cut it short, then what the collector says it could not
-// read. Empty when neither applies.
-func syncNote(budgetNote string, reasons []string) string {
+// read, then what the sync itself could not read (more: the CIEM organization
+// evidence). Empty when none applies.
+func syncNote(budgetNote string, reasons []string, more ...string) string {
 	var parts []string
 	if budgetNote != "" {
 		parts = append(parts, budgetNote)
 	}
 	parts = append(parts, reasons...)
+	for _, m := range more {
+		if m != "" {
+			parts = append(parts, m)
+		}
+	}
 	return strings.Join(parts, "; ")
 }
 

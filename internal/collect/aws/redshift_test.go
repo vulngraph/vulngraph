@@ -263,9 +263,13 @@ func TestRedshiftServerlessWorkgroupsAndNamespaces(t *testing.T) {
 
 	// A namespace that cannot be read is not emitted, and the sweep says so.
 	f.namespaces = nil
-	got, partial, err = collectRedshiftServerlessResources(context.Background(), f, "eu-west-1", "1", time.Now())
+	reasons := notedReasons(t.Context(), func(ctx context.Context) {
+		got, partial, err = collectRedshiftServerlessResources(ctx, f, "eu-west-1", "1", time.Now())
+	})
 	require.NoError(t, err)
 	require.True(t, partial)
+	require.Len(t, reasons, 1)
+	require.Contains(t, reasons[0], "redshift serverless namespaces (1 of 1) not fully read (eu-west-1): redshift-serverless:GetNamespace ")
 	require.Len(t, got, 2)
 }
 

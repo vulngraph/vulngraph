@@ -64,6 +64,18 @@ type ecsSweep struct {
 	partial         bool
 }
 
+// unread flags the sweep partial and notes what it did not read and why.
+func (sw *ecsSweep) unread(ctx context.Context, what, class string) {
+	notePartial(ctx, sw.region, what, class)
+	sw.partial = true
+}
+
+// ecsFailuresClass says why an ECS describe call left some of what it was
+// asked for undescribed: ECS returns those as Failures, not as an error.
+func ecsFailuresClass(call string, failures []ecstypes.Failure) string {
+	return fmt.Sprintf("%s could not describe %d (%s)", call, len(failures), awssdk.ToString(failures[0].Reason))
+}
+
 // collectECSResources lists clusters and their services. A service whose tasks
 // get a public IP (assignPublicIp ENABLED) is a real internet entry point, so
 // the flag is stamped for the exposure check; a service behind a load balancer
@@ -113,7 +125,7 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 		}
 		if len(desc.Failures) > 0 {
 			log.FromContext(ctx).Warn().Int("failures", len(desc.Failures)).Msg("ecs: some clusters could not be described")
-			sw.partial = true
+			sw.unread(ctx, "ecs clusters", ecsFailuresClass("ecs:DescribeClusters", desc.Failures))
 		}
 		clusters = append(clusters, desc.Clusters...)
 	}
@@ -135,7 +147,7 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 			// this sweep. Partial, so an image that dropped out is not read as gone.
 			log.FromContext(ctx).Warn().Err(err).Str("cluster", arn).
 				Msg("ecs: running task images unavailable; services collected without images")
-			sw.partial = true
+			sw.unread(ctx, "ecs running task images", errorClass(err))
 		} else {
 			// Written only when the listing succeeded: these tasks' images are
 			// scanned by nothing, and an unknown count must not read as zero.
@@ -179,7 +191,7 @@ func (sw *ecsSweep) linkLoadBalancers(ctx context.Context, tgClient targetGroupA
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).
 			Msg("ecs: target group lookup failed; load balancer → service links missing this sweep")
-		sw.partial = true
+		sw.unread(ctx, "ecs load balancer → service links (target groups)", errorClass(err))
 		return
 	}
 	for _, serviceARN := range slices.Sorted(maps.Keys(sw.tgByService)) {
@@ -244,7 +256,11 @@ func collectECSServices(ctx context.Context, client ecsAPI, sw *ecsSweep, cluste
 			// absent executes_as edge must not read as "runs as nothing".
 			log.FromContext(ctx).Warn().Err(err).Str("task_definition", taskDefARN).
 				Msg("ecs: task definition unavailable; service collected without role or containers")
-			sw.partial = true
+			class := "ecs:DescribeTaskDefinition returned no task definition"
+			if err != nil {
+				class = "ecs:DescribeTaskDefinition " + errorClass(err)
+			}
+			sw.unread(ctx, "ecs service task definitions", class)
 			taskDefCache[taskDefARN] = nil
 			return nil
 		}
@@ -261,7 +277,7 @@ func collectECSServices(ctx context.Context, client ecsAPI, sw *ecsSweep, cluste
 		if len(desc.Failures) > 0 {
 			log.FromContext(ctx).Warn().Int("failures", len(desc.Failures)).Str("cluster", clusterARN).
 				Msg("ecs: some services could not be described")
-			sw.partial = true
+			sw.unread(ctx, "ecs services", ecsFailuresClass("ecs:DescribeServices", desc.Failures))
 		}
 		for _, s := range desc.Services {
 			sw.addService(s, clusterARN, taskDefFor(awssdk.ToString(s.TaskDefinition)), tasks)

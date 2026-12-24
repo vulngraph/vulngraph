@@ -114,6 +114,8 @@ func readSecurityGroupChange(ctx context.Context, client ec2API, account, region
 	a, edge := securityGroupObservation(group, region, account, now)
 	var result collect.Result
 	result.Partial = true
+	result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
+		"a targeted read of security group %s in %s after its rules changed; nothing else in the account was read", change.GroupID, region))
 	result.Assets = append(result.Assets, a)
 	if edge != nil {
 		result.Edges = append(result.Edges, *edge)

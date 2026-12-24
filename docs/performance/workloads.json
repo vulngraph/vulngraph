@@ -1403,6 +1403,7 @@
         "collector:TypeAWS",
         "module:internal/collect/aws/aws.go",
         "module:internal/collect/aws/unread.go",
+        "module:internal/collect/aws/partial_notes.go",
         "module:internal/collect/aws/regions.go",
         "module:internal/collect/aws/region_reach.go",
         "module:internal/collect/aws/proxy_connect.go",

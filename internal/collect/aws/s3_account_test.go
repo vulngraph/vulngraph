@@ -10,6 +10,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3control"
 	s3ctypes "github.com/aws/aws-sdk-go-v2/service/s3control/types"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 type fakeS3Control struct {
@@ -96,15 +98,24 @@ func TestCollectS3Buckets_DroppedBucketsArePartial(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	got, _, partial, err := collectS3Buckets(ctx, &fakeS3{buckets: buckets}, accountBPA{}, "111", time.Now())
+	var got []asset.Asset
+	var partial bool
+	var err error
+	reasons := notedReasons(ctx, func(ctx context.Context) {
+		got, _, partial, err = collectS3Buckets(ctx, &fakeS3{buckets: buckets}, accountBPA{}, "111", time.Now())
+	})
 	require.NoError(t, err)
 	require.Empty(t, got)
 	require.True(t, partial, "buckets never queued are unemitted, not deleted")
+	require.Equal(t, []string{"s3 buckets (2 of 2 listed) not fully read (global): cancelled"}, reasons)
 
-	got, _, partial, err = collectS3Buckets(context.Background(), &fakeS3{buckets: buckets, panicOn: "a"}, accountBPA{}, "111", time.Now())
+	reasons = notedReasons(t.Context(), func(ctx context.Context) {
+		got, _, partial, err = collectS3Buckets(ctx, &fakeS3{buckets: buckets, panicOn: "a"}, accountBPA{}, "111", time.Now())
+	})
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.True(t, partial, "a panicking bucket is dropped and flags the result partial")
+	require.Equal(t, []string{"s3 buckets (1 of 2 listed) not fully read (global): the collector panicked"}, reasons)
 }
 
 // Only NoSuchWebsiteConfiguration is "no website"; any other error leaves the

@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,13 +48,22 @@ func TestResponseContractECSExplicitFailuresMustDegrade(t *testing.T) {
 			client := ecs.NewFromConfig(awssdk.Config{Region: "us-east-1", Credentials: awssdk.AnonymousCredentials{}, HTTPClient: srv.Client()}, func(o *ecs.Options) {
 				o.BaseEndpoint = awssdk.String(srv.URL)
 			})
-			_, _, partial, err := collectECSResources(t.Context(), client, &fakeTargetGroups{}, "us-east-1", "123456789012", time.Now())
+			var partial bool
+			var err error
+			reasons := notedReasons(t.Context(), func(ctx context.Context) {
+				_, _, partial, err = collectECSResources(ctx, client, &fakeTargetGroups{}, "us-east-1", "123456789012", time.Now())
+			})
 			if failed == "" {
 				require.NoError(t, err)
 				require.False(t, partial)
 			} else {
 				require.True(t, seen)
 				require.True(t, err != nil || partial, "HTTP 200 with per-resource failures is incomplete")
+				if partial {
+					require.Len(t, reasons, 1)
+					require.Regexp(t, `^ecs .+ not fully read \(us-east-1\): .*(could not describe 1 \(ACCESS_DENIED\)|could not be described)`, reasons[0],
+						"the note says what ECS left undescribed")
+				}
 			}
 		})
 	}

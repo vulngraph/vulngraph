@@ -37,6 +37,7 @@ func collectEKSNodegroups(ctx context.Context, client eksNodegroupAPI, clusters 
 		if err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("cluster", c.Name).Str("region", region).
 				Msg("eks: node groups unavailable (check eks:ListNodegroups); not graded this sweep")
+			notePartial(ctx, region, "eks node groups", "eks:ListNodegroups "+errorClass(err))
 			partial = true
 			continue
 		}

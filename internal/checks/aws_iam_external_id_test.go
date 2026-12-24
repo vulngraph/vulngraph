@@ -2,11 +2,13 @@ package checks
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
 func TestForeignAccountTrustWithoutExternalID(t *testing.T) {
@@ -89,45 +91,57 @@ func TestForeignAccountTrustWithoutExternalID_InOrganization(t *testing.T) {
 	}
 }
 
-// A role trusting accounts this estate operates (a connector covers them, or
-// the organization lists them) is not the vendor confused-deputy case. Any
-// trusted account the estate does not know still fires, and the finding says
-// whether it is a third party or its ownership was not read.
+// A role trusting a member of an organization whose member list was read is
+// not the vendor confused-deputy case. An account only a connector reads still
+// fires, at low, named for the connector: reading an account does not show who
+// operates it. Any other account fires at medium, and the finding says whether
+// it is outside every organization read or its ownership was not read.
 func TestForeignAccountTrustWithoutExternalID_EstateAccounts(t *testing.T) {
-	const self, sibling, sibling2, vendor = "111111111111", "222222222222", "333333333333", "999999999999"
-	role := func(ownership, known string, principals ...string) asset.Asset {
+	const self, member, member2, connected, vendor = "111111111111", "222222222222", "333333333333", "444444444444", "999999999999"
+	stamp := func(o AccountOwnership) string { return o.Encode() }
+	role := func(ownership string, principals ...string) asset.Asset {
 		quoted, _ := json.Marshal(principals)
 		trust := `{"Statement":[{"Effect":"Allow","Principal":{"AWS":` + string(quoted) + `},"Action":"sts:AssumeRole"}]}`
 		pol, _ := json.Marshal([]iamPolicyEntry{{Name: "t", Type: "trust", Document: trust}})
 		meta := map[string]string{"policies": string(pol)}
 		if ownership != "" {
-			meta[MetaTrustedAccountOwnership] = ownership + ":" + known
+			meta[MetaTrustedAccountOwnership] = ownership
 		}
 		return asset.Asset{ID: "arn:aws:iam::" + self + ":role/r", Type: "iam_role", AccountID: self, Metadata: meta}
 	}
 	arn := func(acct string) string { return "arn:aws:iam::" + acct + ":role/ingest" }
+	members := stamp(AccountOwnership{MembersRead: true, Members: []string{member, member2}})
+	viaConnector := stamp(AccountOwnership{MembersRead: true, Connectors: map[string]string{connected: "conn-a"}})
+	connectorsOnly := stamp(AccountOwnership{Connectors: map[string]string{connected: "conn-a"}})
+	connectorUnread := fmt.Sprintf(externalIDConnectorOnly, "account "+connected+", connector conn-a")
 	tests := []struct {
 		name           string
 		a              asset.Asset
 		want           bool
+		wantSeverity   finding.Severity
 		wantPrincipals string
 		wantOwnership  string
 		wantNotListed  string
 	}{
-		{name: "sibling covered by a connector", a: role(AccountOwnershipConnectors, sibling, arn(sibling))},
-		{name: "sibling listed by the organization", a: role(AccountOwnershipOrganization, sibling, arn(sibling))},
-		{name: "two siblings, both known", a: role(AccountOwnershipOrganization, sibling+","+sibling2, arn(sibling), arn(sibling2))},
-		{name: "bare-id sibling", a: role(AccountOwnershipConnectors, sibling, sibling)},
-		{name: "vendor with the member list read is a third party", a: role(AccountOwnershipOrganization, "", arn(vendor)),
-			want: true, wantPrincipals: arn(vendor), wantOwnership: externalIDThirdParty},
-		{name: "vendor with only connectors read may be a member", a: role(AccountOwnershipConnectors, "", arn(vendor)),
-			want: true, wantPrincipals: arn(vendor), wantOwnership: externalIDMemberListUnread},
-		{name: "ownership never stamped is unknown", a: role("", "", arn(sibling)),
-			want: true, wantPrincipals: arn(sibling), wantOwnership: externalIDOwnershipUnknown},
-		{name: "sibling known, vendor reported alone", a: role(AccountOwnershipOrganization, sibling, arn(sibling), arn(vendor)),
-			want: true, wantPrincipals: arn(vendor), wantOwnership: externalIDThirdParty, wantNotListed: sibling},
-		{name: "an unknown mode is never organization-complete", a: role("something-else", "", arn(vendor)),
-			want: true, wantPrincipals: arn(vendor), wantOwnership: externalIDMemberListUnread},
+		{name: "organization member", a: role(members, arn(member))},
+		{name: "two organization members", a: role(members, arn(member), arn(member2))},
+		{name: "bare-id organization member", a: role(members, member)},
+		{name: "connector-read account fires low, named for its connector", a: role(viaConnector, arn(connected)),
+			want: true, wantSeverity: finding.SeverityLow, wantPrincipals: arn(connected), wantOwnership: connectorUnread},
+		{name: "connector-read account with no member list read", a: role(connectorsOnly, arn(connected)),
+			want: true, wantSeverity: finding.SeverityLow, wantPrincipals: arn(connected), wantOwnership: connectorUnread},
+		{name: "vendor with the member list read", a: role(stamp(AccountOwnership{MembersRead: true}), arn(vendor)),
+			want: true, wantSeverity: finding.SeverityMedium, wantPrincipals: arn(vendor), wantOwnership: externalIDThirdParty},
+		{name: "vendor with no member list read may be a member", a: role(connectorsOnly, arn(vendor)),
+			want: true, wantSeverity: finding.SeverityMedium, wantPrincipals: arn(vendor), wantOwnership: externalIDMemberListUnread},
+		{name: "a connector account beside a vendor is medium", a: role(viaConnector, arn(connected), arn(vendor)),
+			want: true, wantSeverity: finding.SeverityMedium, wantPrincipals: arn(connected) + "," + arn(vendor), wantOwnership: externalIDThirdParty},
+		{name: "ownership never stamped is unknown", a: role("", arn(member)),
+			want: true, wantSeverity: finding.SeverityMedium, wantPrincipals: arn(member), wantOwnership: externalIDOwnershipUnknown},
+		{name: "an unparseable stamp is unknown", a: role("members:"+member, arn(member)),
+			want: true, wantSeverity: finding.SeverityMedium, wantPrincipals: arn(member), wantOwnership: externalIDOwnershipUnknown},
+		{name: "member exempt, vendor reported alone", a: role(members, arn(member), arn(vendor)),
+			want: true, wantSeverity: finding.SeverityMedium, wantPrincipals: arn(vendor), wantOwnership: externalIDThirdParty, wantNotListed: member + "," + member2},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,10 +149,11 @@ func TestForeignAccountTrustWithoutExternalID_EstateAccounts(t *testing.T) {
 			if !tc.want {
 				return
 			}
+			assert.Equal(t, tc.wantSeverity, awsIAMRoleThirdPartyNoExternalID.SeverityFor(tc.a))
 			ev := awsIAMRoleThirdPartyNoExternalID.EvidenceFor(tc.a)
 			assert.Equal(t, tc.wantPrincipals, ev["trusted_principals"])
 			assert.Equal(t, tc.wantOwnership, ev["account_ownership"])
-			assert.Equal(t, tc.wantNotListed, ev["trusted_estate_accounts_not_reported"])
+			assert.Equal(t, tc.wantNotListed, ev["trusted_organization_members_not_reported"])
 		})
 	}
 }

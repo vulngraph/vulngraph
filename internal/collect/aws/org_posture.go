@@ -35,8 +35,8 @@ import (
 // organization-wide gap is one finding, not one per account.
 
 const (
-	orgPostureType        = "aws_organization"
-	orgAccountPostureType = "aws_org_account"
+	orgPostureType        = asset.TypeAWSOrganization
+	orgAccountPostureType = asset.TypeAWSOrgAccount
 )
 
 type orgPostureAPI interface {

@@ -311,7 +311,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			if w.assets != nil {
 				stored = w.assets
 			}
-			stampTrustedAccountOwnership(ctx, w.connectors, stored, res.Assets)
+			stampTrustedAccountOwnership(ctx, w.connectors, stored, res.Assets, start)
 		}
 		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemUnread != ""

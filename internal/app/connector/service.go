@@ -277,25 +277,26 @@ func (s *Service) ConnectorByAccountID(ctx context.Context, accountID string) (s
 	return "", false, nil
 }
 
-// AWSAccountIDs returns the account of every enabled AWS connector: the
-// accounts this deployment operates. Like ConnectorByAccountID it reads each
+// AWSConnectorAccounts maps the account of every enabled AWS connector to
+// that connector's id: the accounts this deployment reads. Reading an account
+// does not show who operates it. Like ConnectorByAccountID it reads each
 // stored config, bounded by the small count of AWS connectors.
-func (s *Service) AWSAccountIDs(ctx context.Context) ([]string, error) {
+func (s *Service) AWSConnectorAccounts(ctx context.Context) (map[string]string, error) {
 	conns, err := s.List(ctx, true)
 	if err != nil {
-		return nil, fmt.Errorf("AWSAccountIDs: %w", err)
+		return nil, fmt.Errorf("AWSConnectorAccounts: %w", err)
 	}
-	var out []string
+	out := map[string]string{}
 	for _, c := range conns {
 		if c.Type != TypeAWS {
 			continue
 		}
 		full, err := s.getStored(ctx, c.ID)
 		if err != nil {
-			return nil, fmt.Errorf("AWSAccountIDs: get %q: %w", c.ID, err)
+			return nil, fmt.Errorf("AWSConnectorAccounts: get %q: %w", c.ID, err)
 		}
 		if acct := awsAccountID(full.Config); acct != "" {
-			out = append(out, acct)
+			out[acct] = full.ID
 		}
 	}
 	return out, nil

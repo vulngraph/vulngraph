@@ -107,7 +107,7 @@ describe("TypedAssetSection RDS exposure chip", () => {
 // not evidence, and a missing answer is unknown rather than private.
 describe("ExposureStatus", () => {
   test.each([
-    { tier: "confirmed" as const, text: "Internet-exposed (confirmed)" },
+    { tier: "confirmed" as const, text: "Internet-exposed" },
     { tier: "possible" as const, text: "Possibly internet-exposed" },
     { tier: "none" as const, text: "Not internet-exposed" },
     { tier: "unknown" as const, text: "Exposure unknown" },
@@ -144,7 +144,7 @@ describe("TypedAssetSection exposure chips", () => {
 
   test("a confirmed instance is shown as confirmed", () => {
     render(<TypedAssetSection type="ec2_instance" meta={{ state: "running" }} exposureTier="confirmed" />);
-    expect(screen.getByText("Internet-exposed (confirmed)")).toBeInTheDocument();
+    expect(screen.getByText("Internet-exposed")).toBeInTheDocument();
   });
 });
 

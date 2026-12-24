@@ -284,6 +284,26 @@ func TestList_ScopedCallerLearnsNothingFromTheRanking(t *testing.T) {
 	require.Equal(t, 1, page.RankWindow)
 }
 
+// The list row and the asset page read one exposure source: for every edge
+// grade, a row's claim is the asset read's tier whenever that tier is a claim,
+// so the list cannot say "possible" where the page says confirmed (or the
+// reverse).
+func TestList_ExposureMatchesTheAssetRead(t *testing.T) {
+	for _, grade := range []string{PublicAccessConfirmed, PublicAccessPossible, "", "garbage"} {
+		repo := newFakeRepo()
+		repo.assets["web"] = Asset{ID: "web", Name: "web", Type: "ec2_instance"}
+		props := map[string]string{}
+		if grade != "" {
+			props[EdgePropPublicAccess] = grade
+		}
+		repo.edges["web"] = []Edge{{SrcID: "web", EdgeType: "exposed_to_internet", DstID: "internet", Properties: props}}
+		_, page, body := getList(t, listHandler(&listFake{fakeRepo: repo}, nil, nil), "")
+		require.Len(t, page.Items, 1, body)
+		require.Equal(t, exposureTierOf(t, repo, "web"), page.Items[0].ExposureTier, "grade %q", grade)
+		require.True(t, page.Items[0].ExposureKnown)
+	}
+}
+
 // A failed exposure read is unknown on every row, never "no claim".
 func TestList_ExposureUnreadIsUnknown(t *testing.T) {
 	repo := newFakeRepo()

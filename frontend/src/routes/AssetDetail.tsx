@@ -7,6 +7,7 @@ import { GraphView } from "../components/GraphView";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase } from "../lib/format";
 import { presentMetadata } from "../lib/assetMetadata";
+import { exposureView, isExposureClaim } from "../lib/exposure";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
 import { useAssetClassification, ClassificationBadges } from "../components/DataClassification";
@@ -99,7 +100,8 @@ export function AssetDetail() {
           {(() => {
             const meta = typeMetaFor(asset.data.type);
             const Icon = meta.icon;
-            const internetFacing = asset.data.exposure_tier === "confirmed" || asset.data.exposure_tier === "possible";
+            const exposure = exposureView(asset.data.exposure_tier);
+            const internetFacing = isExposureClaim(asset.data.exposure_tier);
             return (
               <div className="mb-4 flex items-start justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -116,8 +118,8 @@ export function AssetDetail() {
                     )}
                     <span className="text-text-3">{headerTypeLabel(asset.data.type)}</span>
                     {internetFacing && (
-                      <span className="inline-flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-1.5 py-0.5 font-medium uppercase text-teal">
-                        <GlobeIcon className="h-3 w-3" /> internet-facing
+                      <span title={exposure.title} className="inline-flex items-center gap-1 rounded border border-orange/30 bg-orange/10 px-1.5 py-0.5 font-medium text-orange">
+                        <GlobeIcon className="h-3 w-3" /> {exposure.label}
                       </span>
                     )}
                   </div>

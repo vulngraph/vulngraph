@@ -91,7 +91,7 @@ test("a row explains its risk, owner, account, environment and exposure", async 
   expect(cells.getByText("from tag")).toBeInTheDocument();
   expect(cells.getByText("payments-prod")).toBeInTheDocument();
   expect(cells.getByText("prod")).toBeInTheDocument();
-  expect(cells.getByText("Possibly internet-exposed")).toBeInTheDocument();
+  expect(cells.getAllByText("Possibly internet-exposed").length).toBe(2); // the why factor and the exposure column
   expect(cells.queryByText("internet?")).not.toBeInTheDocument();
 });
 

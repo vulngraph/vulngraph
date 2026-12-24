@@ -91,7 +91,7 @@ export function ExposureStatus({ tier, address }: { tier: Asset["exposure_tier"]
   const v = exposureView(tier);
   return (
     <div className="flex items-center gap-1.5">
-      <span className={`chip ${EXPOSURE_STATUS_CLASSES[v.tone]}`}>
+      <span className={`chip ${EXPOSURE_STATUS_CLASSES[v.tone]}`} title={v.title}>
         {v.label}
       </span>
       {address && (tier === "confirmed" || tier === "possible") && (

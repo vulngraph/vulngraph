@@ -6,6 +6,7 @@ import type { AssetFacets } from "../lib/api";
 import { activeFilterCount, clearedFilters, type AssetKind, type AssetSort, type AssetView } from "../lib/assetListParams";
 import { assetTypeLabel } from "../lib/labels";
 import { providerLabel } from "../lib/assetMeta";
+import { exposureView } from "../lib/exposure";
 
 // The Assets page's search, kind tabs and filter chips. Every control writes
 // the view through onChange, which the page keeps in the URL.
@@ -202,8 +203,8 @@ export function FilterBar({ view, facets, onChange }: Props) {
       {menu(
         single(view.exposure, [
           { id: "", label: "Any exposure" },
-          { id: "confirmed", label: "Internet-exposed", desc: "The exposure rules confirmed a path from the internet" },
-          { id: "possible", label: "Possibly internet-exposed", desc: "A path from the internet that may be open, not confirmed" },
+          { id: "confirmed", label: exposureView("confirmed").label, desc: "The exposure rules confirmed a path from the internet" },
+          { id: "possible", label: exposureView("possible").label, desc: "A path from the internet that may be open, not confirmed" },
           { id: "any", label: "Either" },
         ]),
         `Exposure: ${view.exposure === "confirmed" ? "internet" : view.exposure === "possible" ? "possible" : view.exposure === "any" ? "either" : "any"}`,

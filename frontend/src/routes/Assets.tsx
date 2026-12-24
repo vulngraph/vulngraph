@@ -13,6 +13,7 @@ import { openAssistant } from "../lib/assistant";
 import { downloadCSV, toCSV } from "../lib/csv";
 import { assetViewToSearch, parseAssetView, type AssetView } from "../lib/assetListParams";
 import { FilterBar, KIND_PANEL_ID, KindTabs, SearchBox } from "../components/AssetFilters";
+import { exposureView, isExposureClaim } from "../lib/exposure";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -285,7 +286,7 @@ function WhyCell({ a }: { a: AssetRow }) {
         {w.check_id && <span className="font-mono">{w.check_id}</span>}
         {(w.kev || w.any_kev) && <KevBadge />}
         {mustFix && <span className="rounded border border-red/30 bg-red/10 px-1 text-[10px] font-semibold uppercase text-red" title="Classed must-fix from reachability, exploitability and blast evidence">must fix</span>}
-        {a.exposure_tier && <span className="text-orange">{a.exposure_tier === "confirmed" ? "internet-exposed" : "possibly exposed"}</span>}
+        {isExposureClaim(a.exposure_tier) && <span className="text-orange">{exposureView(a.exposure_tier).label}</span>}
         {w.must_fix_reason && <span title="The evidence behind the urgency class">{w.must_fix_reason}</span>}
       </span>
     </div>
@@ -349,18 +350,13 @@ function ExposureBadge({ tier, known }: { tier?: string; known: boolean }) {
   if (!known) {
     return <span className="text-[11px] text-text-3" title="The exposure claims could not be read">unknown</span>;
   }
-  if (tier !== "confirmed" && tier !== "possible") {
+  if (!isExposureClaim(tier)) {
     return <span className="text-[11px] text-text-3" title="No exposure claim on this row; the asset page says whether it is measured as not exposed">—</span>;
   }
-  const confirmed = tier === "confirmed";
+  const v = exposureView(tier);
   return (
-    <span
-      className="inline-flex rounded border border-orange/30 bg-orange/10 px-1 text-[11px] font-medium text-orange"
-      title={confirmed
-        ? "Internet-exposed (confirmed): the exposure rules confirmed a path from the internet to it"
-        : "Possibly internet-exposed: the rules found a path from the internet that may be open, but could not confirm it"}
-    >
-      {confirmed ? "Internet-exposed" : "Possibly internet-exposed"}
+    <span className="inline-flex rounded border border-orange/30 bg-orange/10 px-1 text-[11px] font-medium text-orange" title={v.title}>
+      {v.label}
     </span>
   );
 }

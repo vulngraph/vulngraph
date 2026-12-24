@@ -371,7 +371,7 @@ func withOrphanedOwnerUnowned(channels []Channel, n Notification) Notification {
 		return n
 	}
 	for _, ch := range channels {
-		if ch.Enabled && containsFold(ch.OwnerTeams, n.Owner) {
+		if ch.Enabled && containsOwner(ch.OwnerTeams, n.Owner) {
 			return n
 		}
 	}

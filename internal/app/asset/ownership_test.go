@@ -157,6 +157,9 @@ func TestResolveOwnership(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ResolveOwnership(tt.a, tt.ev, tt.keys)
+			if tt.want.Contact == "" {
+				tt.want.Contact = tt.want.Team // no email: the contact is the key
+			}
 			assert.Equal(t, tt.want, got)
 			assert.True(t, got.Resolved())
 		})
@@ -195,6 +198,7 @@ func TestResolveOwnership_EmailAndHandleAreOneOwner(t *testing.T) {
 	b := ResolveOwnership(Asset{Tags: map[string]string{"owner": "Jane.Doe@example.com"}}, OwnershipEvidence{}, nil)
 	assert.Equal(t, "jane.doe", a.Team)
 	assert.Equal(t, a.Team, b.Team)
+	assert.Equal(t, "jane.doe@example.com", b.Contact, "the key is not an address: the contact keeps the email")
 	repo := Asset{ID: "org/infra", Type: "github_repo", Metadata: map[string]string{MetaCodeowners: "* jane.doe@example.com\n"}}
 	assert.Equal(t, "jane.doe", ResolveOwnership(repo, OwnershipEvidence{}, nil).Team, "a CODEOWNERS email is the same owner")
 }

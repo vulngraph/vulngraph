@@ -14125,6 +14125,20 @@ var mutations = []Mutation{
 		New:  "\tif false && res.Truncated {\n",
 		Why:  "a count the engine cut at its caps reads as known, so the users past the first row drop out of an answer that says it counted them",
 	},
+	{
+		Guard: "TestDispatch_PreexistingEmailScopedChannelStillRoutes", Pkg: "./internal/app/notify",
+		File: "internal/app/notify/domain.go",
+		Old:  "return asset.NormalizeOwner(s) == key })",
+		New:  "return s == key })",
+		Why:  "a channel saved with an email owner scope stops taking that person's findings once owners are stored by their canonical key, and they fall to the unowned default",
+	},
+	{
+		Guard: "TestResolveFixLocation_EmailOwnerStaysContactable", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/fix_location.go",
+		Old:  "return CodeownersMatched, clipFix(OwnerContact(owner)), clipFix(pat)",
+		New:  "return CodeownersMatched, clipFix(NormalizeOwner(owner)), clipFix(pat)",
+		Why:  "a CODEOWNERS email is shown as its bare local part, so the reviewers on a fix plan cannot be contacted",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -25,7 +25,7 @@ func (r *AnalysisResult) rescoreUnproven() {
 	unknown, proven := map[string]bool{}, map[string]bool{}
 	for _, f := range r.Findings {
 		key := f.PrincipalID + "\x00" + f.RuleID
-		if f.Escalation == EscalationUnknown {
+		if f.Escalation == EscalationUnknown && !f.TargetUnread {
 			unknown[key] = true
 		} else {
 			proven[key] = true

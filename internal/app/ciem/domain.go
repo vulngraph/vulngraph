@@ -38,7 +38,8 @@ import "time"
 // v7: every finding names the policy statements that grant it (granted_by),
 // so a check clusters by the shared policy, and a principal whose only path
 // on a rule is an unknown escalation scores at most unprovenScoreCap, below
-// any proven path.
+// any proven path; one whose targets in other accounts could not be read
+// says so (escalation_target_unread) and is not capped.
 const LogicVersion = "v7"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture

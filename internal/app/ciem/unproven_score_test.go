@@ -70,3 +70,25 @@ func TestAnalyze_FindingsNameTheirGrantingStatement(t *testing.T) {
 	require.Equal(t, ga, findingFor(t, res, b.ID, "aws-privesc-15").GrantedBy, "one shared policy is one grant")
 	require.NotEqual(t, ga, findingFor(t, res, c.ID, "aws-privesc-15").GrantedBy, "a different statement under the same name is another grant")
 }
+
+// A failed read of the targets in other accounts is a gap the finding names,
+// not an unproven escalation: it is not capped as one, and its detail says
+// the read failed.
+func TestAnalyze_UnreadExternalTargetsAreNotUnproven(t *testing.T) {
+	const acct = "111111111111"
+	vendor := "arn:aws:iam::999999999999:role/vendor"
+	holder := "arn:aws:iam::" + acct + ":role/hopper"
+	source := roleAsset(holder, map[string]string{"permission_boundary_complete": "true"},
+		identityPolicy(`{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"`+vendor+`\"}`))
+	source.AccountID = acct
+	org := orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true})
+
+	res := AnalyzeIAMAssets(context.Background(), []asset.Asset{source, org})
+	capped := scoreOf(t, res, holder)
+	res.ExternalTargetsUnread()
+	f := findingFor(t, res, holder, "aws-privesc-15")
+	require.Equal(t, EscalationUnknown, f.Escalation)
+	require.True(t, f.TargetUnread)
+	require.Equal(t, externalTargetsUnreadDetail, f.EscalationDetail)
+	require.Greater(t, scoreOf(t, res, holder), capped, "a failed read is not capped as an unproven escalation")
+}

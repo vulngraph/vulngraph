@@ -100,7 +100,7 @@ const blastUnmeasuredClause = "blast radius unmeasured"
 func ReasonLeavesEvidenceUnmeasured(reason string, blastWalkable bool) bool {
 	for _, part := range strings.Split(reason, " · ") {
 		switch part {
-		case kevDeployUnknownDetail, unknownEscalationDetail:
+		case kevDeployUnknownDetail, unknownEscalationDetail, unreadEscalationDetail, rootConsoleUnknownNoMFADetail:
 			return true
 		case blastStaleDetail, blastUnmeasuredClause:
 			if blastWalkable {

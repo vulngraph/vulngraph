@@ -89,3 +89,19 @@ func TestPrivescEscalation(t *testing.T) {
 		})
 	}
 }
+
+// An unknown escalation whose targets in other accounts could not be read is a
+// failed read, not an unproven escalation: it is held at elevated with a reason
+// that says so, never classed unproven and never promoted to must_fix.
+func TestAssessMustFix_UnreadTargetsAreHeldAtElevated(t *testing.T) {
+	now := time.Now()
+	seed := asset.Asset{ID: "arn:aws:iam::111111111111:role/hopper", Type: "iam_role", Provider: asset.ProviderAWS,
+		LastSeen: now, Metadata: map[string]string{"trust_entry": "service"}}
+	f := finding.Finding{ID: "f", Source: "cspm", Type: "ciem_privesc", CheckID: "aws-privesc-15",
+		ResourceID: seed.ID, ResourceType: "iam_role",
+		Metadata: map[string]string{finding.EscalationKey: finding.EscalationUnknown, finding.EscalationTargetUnreadKey: "true"}}
+	class, reason := assessMustFix(context.Background(), f, seed, fakeReach{hops: 2, ok: true}, fixedBlast(9), nil, nil, nil, now)
+	require.Equal(t, MustFixElevated, class)
+	require.Contains(t, reason, unreadEscalationDetail)
+	require.True(t, ReasonLeavesEvidenceUnmeasured(reason, true), "a belief on it is proposed, not confirmed")
+}

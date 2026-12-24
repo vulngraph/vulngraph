@@ -281,6 +281,30 @@ func (r *AnalysisResult) ExternalTargetIDs() []string {
 	return ids
 }
 
+// externalTargetsUnreadDetail is the escalation detail of an assume-chain
+// finding whose targets in other accounts could not be read this sweep.
+const externalTargetsUnreadDetail = "the roles it reaches in other accounts could not be read this sweep, so whether it escalates is unmeasured"
+
+// ExternalTargetsUnread records that the read of the external targets
+// (ExternalTargetIDs) failed: each finding that needed them says so
+// (TargetUnread, EscalationDetail), and is not weighed as an unproven
+// escalation, whose class and score cap rest on targets that were read.
+func (r *AnalysisResult) ExternalTargetsUnread() {
+	for _, pp := range r.pending {
+		f := &r.Findings[pp.finding]
+		if f.Escalation != EscalationUnknown {
+			continue
+		}
+		for _, t := range pp.targets {
+			if _, inSweep := r.proof.byID[t]; !inSweep {
+				f.TargetUnread, f.EscalationDetail = true, externalTargetsUnreadDetail
+				break
+			}
+		}
+	}
+	r.rescoreUnproven()
+}
+
 // ResolveExternalTargets re-decides the undecided assume-chain findings with
 // principals another connector already read and graded (Graded): an admin or
 // can_escalate_to_admin grade proves, when the target's trust admits the

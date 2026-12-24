@@ -177,6 +177,12 @@ const (
 	EscalationUnknown   = "unknown"
 )
 
+// EscalationTargetUnreadKey is "true" on a ciem_privesc finding whose
+// escalation is unknown because the read of its targets in other accounts
+// failed: the gap is a failed read, not targets read and found short, so it
+// is never classed unproven on it.
+const EscalationTargetUnreadKey = "escalation_target_unread"
+
 // GrantedByKey is the Metadata key on a ciem_privesc finding naming the
 // policy statements that grant the path ("<policy> statement <n> (<hash>)",
 // "; "-joined). One managed policy attached to thousands of roles is one

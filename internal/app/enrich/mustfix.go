@@ -54,6 +54,11 @@ const mustFixBlastThreshold = 5
 // it beside proven paths, and routine would claim there is none.
 const unknownEscalationDetail = "privilege-escalation path whose target privilege was not read (unproven, below elevated)"
 
+// unreadEscalationDetail is the fragment for a path whose targets in other
+// accounts could not be read this sweep: a failed read, not an unproven
+// escalation, so it is held at elevated.
+const unreadEscalationDetail = "privilege-escalation path whose targets in other accounts could not be read (held at elevated)"
+
 // maxMustFixHops: reachable-for-must-fix means within the attacker-movement depth
 // the graph computes (0 = direct .. maxReachDepth transitive).
 const maxMustFixHops = 3
@@ -123,6 +128,11 @@ type mustFixInputs struct {
 	// exploited, so no reachability or compensating-control demotion applies.
 	activeThreat bool
 	identity     bool // the resource is a principal (IAM user/role, GCP SA), not a network endpoint
+	// escalationUnread: a privesc path whose escalation is unknown because
+	// the read of its targets in other accounts failed. Weighed as
+	// exploitable and held at elevated as before, never classed unproven on
+	// a failed read, and never promoted past elevated without KEV or a threat.
+	escalationUnread bool
 	// escalationUnknown: a privesc path whose target privilege was not read
 	// (privescEscalation). Exploitable, but never promoted past elevated
 	// unless KEV or an active threat says it is already being exploited.
@@ -256,6 +266,7 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 		controlled:        isControlled(ctx, seed, f, sso),
 		identity:          IsIdentityResource(f.ResourceType),
 		escalationUnknown: escalation == finding.EscalationUnknown,
+		escalationUnread:  escalation == escalationTargetUnread,
 	}
 	// Only ask the network-reachability BFS about a resource type where that
 	// question is meaningful (IsNetworkReachableResource) or an identity (its
@@ -674,7 +685,8 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	if in.escalationUnknown && !exploited {
 		return MustFixUnproven, mustFixReason(in)
 	}
-	if in.reachKnown && in.reachable && in.exploitable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
+	promotable := in.exploitable && (!in.escalationUnread || exploited)
+	if in.reachKnown && in.reachable && promotable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
 		return MustFix, mustFixReason(in)
 	}
 	// High-signal but not the full must-fix picture.
@@ -755,6 +767,8 @@ func mustFixReason(in mustFixInputs) string {
 		parts = append(parts, "active compromise detected")
 	} else if in.escalationUnknown {
 		parts = append(parts, unknownEscalationDetail)
+	} else if in.escalationUnread {
+		parts = append(parts, unreadEscalationDetail)
 	} else if in.exploitable {
 		parts = append(parts, "active privilege-escalation path")
 	}
@@ -762,38 +776,4 @@ func mustFixReason(in mustFixInputs) string {
 		parts = append(parts, c)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// isControlled reports whether a privilege-escalation finding's principal is gated
-// by a real, POSITIVELY OBSERVED compensating control. Metadata from
-// collect/aws/iam.go. Only meaningful for privesc findings; this is the
-// "years-old privesc behind SSO isn't urgent" signal.
-//
-// Both branches obey one rule — absence of evidence never demotes. For an
-// iam_role that means "only an AWS service can assume this role" is not a
-// compensating control: it is the definition of a workload role rather than a
-// gate on it. classifyRoleTrust (sources_identity.go) owns that judgement and is shared with
-// the IdentityHygiene score source, so the class and the band cannot disagree.
-func isControlled(ctx context.Context, a asset.Asset, f finding.Finding, sso SSOResolver) bool {
-	if !isPrivesc(f) {
-		return false
-	}
-	if a.Type == "iam_role" {
-		ctrl, _ := classifyRoleTrust(ctx, a, sso)
-		return ctrl.demotes()
-	}
-	// iam_user: no trust policy exists, so demote only on a positively-present
-	// control — an inactive user, or an MFA-gated console-only user with no
-	// standalone access key to bypass it. Absence of evidence never demotes.
-	// active_key_count must be PRESENT and "0": the collector omits it when
-	// ListAccessKeys fails, and an unread key count is not a keyless user.
-	if a.Type == "iam_user" {
-		if a.Metadata["inactive"] == "true" {
-			return true
-		}
-		if a.Metadata["mfa_enabled"] == "true" && a.Metadata["active_key_count"] == "0" {
-			return true
-		}
-	}
-	return false
 }

@@ -70,13 +70,19 @@ func privescEscalation(f finding.Finding) string {
 	if !isPrivesc(f) {
 		return ""
 	}
-	if f.Type == "ciem_privesc" {
-		if f.Metadata[finding.EscalationKey] == finding.EscalationUnknown {
-			return finding.EscalationUnknown
+	if f.Type == "ciem_privesc" && f.Metadata[finding.EscalationKey] == finding.EscalationUnknown {
+		if f.Metadata[finding.EscalationTargetUnreadKey] == "true" {
+			return escalationTargetUnread
 		}
+		return finding.EscalationUnknown
 	}
 	return finding.EscalationProven
 }
+
+// escalationTargetUnread is privescEscalation's verdict for an unknown CIEM
+// escalation whose targets in other accounts could not be read
+// (finding.EscalationTargetUnreadKey).
+const escalationTargetUnread = "target_unread"
 
 type principalClass int
 

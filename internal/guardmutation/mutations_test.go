@@ -6202,7 +6202,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestIsControlled", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_controlled.go",
 		Old:  "a.Metadata[\"active_key_count\"] == \"0\"",
 		New:  "atoiOr(a.Metadata[\"active_key_count\"], 0) == 0",
 		Why:  "an iam_user whose access keys could not be listed reads as keyless and is demoted to controlled",
@@ -12401,8 +12401,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAssessMustFix_EscalationVerdictDecidesPromotion", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_principal.go",
-		Old:  "\t\tif f.Metadata[finding.EscalationKey] == finding.EscalationUnknown {\n",
-		New:  "\t\tif f.Metadata[finding.EscalationKey] != finding.EscalationProven {\n",
+		Old:  "&& f.Metadata[finding.EscalationKey] == finding.EscalationUnknown {",
+		New:  "&& f.Metadata[finding.EscalationKey] != finding.EscalationProven {",
 		Why:  "a privesc finding the old engine wrote without a verdict is demoted, before the CIEM backfill and forever on a connector that never sweeps again",
 	},
 	{
@@ -14759,6 +14759,20 @@ var mutations = []Mutation{
 		Old:  "\tcase lineageErr != nil:\n\t\treturn unknownLineageUnread\n",
 		New:  "",
 		Why:  "a package whose lineage read failed says no container image, VM or repository lineage reaches it",
+	},
+	{
+		Guard: "TestAnalyze_UnreadExternalTargetsAreNotUnproven", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/unproven_score.go",
+		Old:  "if f.Escalation == EscalationUnknown && !f.TargetUnread {",
+		New:  "if f.Escalation == EscalationUnknown {",
+		Why:  "a cross-account role whose targets failed to read is scored as an unproven escalation",
+	},
+	{
+		Guard: "TestAssessMustFix_UnreadTargetsAreHeldAtElevated", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_principal.go",
+		Old:  "\t\tif f.Metadata[finding.EscalationTargetUnreadKey] == \"true\" {\n",
+		New:  "\t\tif false {\n",
+		Why:  "a privesc path whose cross-account targets failed to read is classed unproven on a failed read",
 	},
 }
 

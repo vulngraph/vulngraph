@@ -72,6 +72,7 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 		if stored, err := store.ByIDs(ctx, ids); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Int("principals", len(ids)).
 				Msg("ciem: assume-chain targets outside this connector could not be read; their escalation verdicts stay unknown")
+			result.ExternalTargetsUnread()
 		} else {
 			result.ResolveExternalTargets(stored)
 		}
@@ -111,6 +112,9 @@ func ciemFindings(fs []ciem.PrivescFinding, targets map[string]bool, now time.Ti
 		}
 		if len(f.GrantedBy) > 0 {
 			meta[finding.GrantedByKey] = strings.Join(f.GrantedBy, "; ")
+		}
+		if f.TargetUnread {
+			meta[finding.EscalationTargetUnreadKey] = "true"
 		}
 		out = append(out, finding.Finding{
 			ID:           dbutil.DeterministicID(f.RuleID, f.PrincipalID),

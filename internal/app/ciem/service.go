@@ -64,6 +64,10 @@ type PrivescFinding struct {
 	// GrantedBy names the policy statements that grant the path
 	// (PrivescResult.GrantedBy), so one shared policy groups as one grant.
 	GrantedBy []string
+	// TargetUnread: the escalation is unknown because the read of its
+	// targets in other accounts failed (ExternalTargetsUnread), not because
+	// targets that were read fell short.
+	TargetUnread bool
 }
 
 // AnalyzeIAMAssets runs CIEM privilege escalation detection across all IAM

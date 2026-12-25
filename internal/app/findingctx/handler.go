@@ -243,8 +243,9 @@ type fixLocationResp struct {
 	Hint       string `json:"hint,omitempty"`
 }
 
-// Counts cover distinct observed endpoints. WorkloadRead applies only to the
-// repositories returned by RepoRead.
+// Counts cover distinct observed endpoints. WorkloadRead covers every
+// lineage (repository deployments, images and hosts), and is partial beside
+// an InventoryGap.
 type repositoryLineageResp struct {
 	RepoRead     respond.LineageRead `json:"repo_read"`
 	WorkloadRead respond.LineageRead `json:"workload_read"`

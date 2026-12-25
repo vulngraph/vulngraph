@@ -3103,6 +3103,13 @@ var mutations = []Mutation{
 		Why:  "a workload's blast radius on the asset page walks the workload's own row, which has no outgoing edges, instead of its pods",
 	},
 	{
+		Guard: "TestPackageContext_InventoryGapIsOnlyStatedForAReadInventory", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/repository_lineage.go",
+		Old:  "\tgapOf := func(asset.WorkloadInventory) string { return \"\" }\n",
+		New:  "\tgapOf := asset.WorkloadInventory.Gap\n",
+		Why:  "an inventory never read states \"no workload inventory source exists\" as if it had been measured",
+	},
+	{
 		Guard: "TestAssessImpact_UnmodelledTypeDependentsUnknown", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/impact.go",
 		Old:  "\t\tDependentsKnown: dependentsKnown && graphschema.DependentsModelled(seed.Type) && !asset.DependentsUnread(seed),\n",

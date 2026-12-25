@@ -123,7 +123,7 @@ type FingerprintInput struct {
 // v7: the decide prompt reads the dependents of a resource the graph does not
 // hold as unknown (the resource is not in the graph yet), never "nothing
 // routes to it (0 dependents)". A stored plan now records the version it was
-// decided under (migration 00057), so a read shows an older one stale and
+// decided under (migration 00058), so a read shows an older one stale and
 // queues it for a fresh decision rather than waiting for a Decide that a
 // finding whose inputs never change never gets.
 const LogicVersion = "v7"

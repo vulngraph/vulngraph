@@ -214,6 +214,7 @@ FROM (
                argMax(src_type, synced_at) AS src_type,
                max(synced_at)              AS last_sync
         FROM graph_edges
+        WHERE ` + graphschema.LegacyMentionCond + `
         GROUP BY src_id, edge_type, dst_id
     )
 )
@@ -229,6 +230,7 @@ FROM (
                argMax(dst_type, synced_at) AS dst_type,
                max(synced_at)              AS last_sync
         FROM graph_edges
+        WHERE ` + graphschema.LegacyMentionCond + `
         GROUP BY src_id, edge_type, dst_id
     )
 )

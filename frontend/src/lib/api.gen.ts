@@ -3030,6 +3030,10 @@ export interface components {
             rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
+            /** @description sort=risk only: the tail past the ranking stopped at its 10,000-asset bound with more assets possibly matching. There is no next_cursor, and the list is not complete; tail_truncated_reason says so. */
+            tail_truncated?: boolean;
+            /** @description Present when tail_truncated is true: why the list stops. */
+            tail_truncated_reason?: string;
         };
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
         AssetSummary: {
@@ -3122,7 +3126,7 @@ export interface components {
                 id: string;
                 type: string;
             }[];
-            /** @description Present only for a Kubernetes workload's outward or attack walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach. A workload with no pod in the inventory is a 422 that says so: its reach is unmeasured, never 0. */
+            /** @description Present only for a Kubernetes workload's outward or attack walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach. A workload with no pod in the inventory is, on an out or attack walk, a 422 that says so: its reach is unmeasured, never 0. */
             via_pods?: number;
             assets: components["schemas"]["Asset"][];
             edges: components["schemas"]["Edge"][];

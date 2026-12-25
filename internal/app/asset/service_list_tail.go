@@ -6,7 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // A ranked order (risk, findings) lists the resources the finding store
@@ -74,8 +77,15 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 			return Page{}, fmt.Errorf("Page: %w", err)
 		}
 		// The tail excludes the ranking window (IDNotIn), so a window that
-		// changed shifts every offset as much as a new risk generation does.
-		digest += "." + windowDigest(f.IDNotIn)
+		// changed shifts every offset as much as a new risk generation does;
+		// and it orders by the asset's own stored score too, which the
+		// correlation sweep (CIEM among it) rewrites, so the latest sweep is
+		// part of the order's identity.
+		sweep, err := l.svc.repo.LatestSweep(ctx, ExposureReachabilityRule)
+		if err != nil {
+			return Page{}, fmt.Errorf("Page: %w", err)
+		}
+		digest = storedRiskGeneration(digest, f.IDNotIn, sweep.CompletedAt)
 		if f.Cursor, err = resumeStoredRisk(inner, digest); err != nil {
 			return Page{}, fmt.Errorf("Page: %w", err)
 		}
@@ -90,6 +100,11 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 	if page.NextCursor != "" && f.Sort == SortStoredRisk {
 		page.NextCursor = encodeStoredRiskCursor(digest, page.NextCursor)
 	}
+	if f.Sort == SortStoredRisk && page.NextCursor == "" && len(page.Items) >= pageLimit(f.Limit) {
+		// A full page with no cursor stopped at the depth bound: more may
+		// match, and the list must not read as complete.
+		page.TailTruncated = true
+	}
 	if page.NextCursor != "" {
 		page.NextCursor = encodeTailCursor(req.Rank, page.NextCursor)
 	}
@@ -97,10 +112,20 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 	return page, nil
 }
 
-// windowDigest names a ranking window by the ids it holds, in order.
+// storedRiskGeneration names the order a stored-risk tail cursor was cut
+// under: the published risk generation, the ranking window and the latest
+// correlation sweep.
+func storedRiskGeneration(riskDigest string, window []string, sweep time.Time) string {
+	return riskDigest + "." + windowDigest(window) + "." + strconv.FormatInt(sweep.Unix(), 36) + "-" + strconv.Itoa(sweep.Nanosecond())
+}
+
+// windowDigest names a ranking window by the ids it holds, whatever their
+// order: the finding store's ranking breaks score ties in no fixed order.
 func windowDigest(ids []string) string {
+	sorted := slices.Clone(ids)
+	slices.Sort(sorted)
 	h := sha256.New()
-	for _, id := range ids {
+	for _, id := range sorted {
 		_, _ = fmt.Fprintf(h, "%d:%s\n", len(id), id)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]

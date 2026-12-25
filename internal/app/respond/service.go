@@ -283,7 +283,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	}
 	// Excludes the seed asset — see reachableAssets' doc: this count is what
 	// the approver reads as the action's reach (Decision, reasoncache.Entry).
-	blastCount := len(reachableAssets(br.Assets))
+	blastCount := len(reachableAssets(br))
 	if !blastKnown {
 		log.FromContext(ctx).Warn().
 			Str("finding_id", f.ID).Str("resource_id", f.ResourceID).

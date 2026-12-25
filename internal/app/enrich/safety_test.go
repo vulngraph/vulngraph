@@ -658,10 +658,11 @@ func TestFixTargetOf_ByConfidenceRank(t *testing.T) {
 	seed := asset.Asset{AccountID: "111122223333", Region: "eu-west-1"}
 	const console = "console:111122223333:eu-west-1"
 	tests := []struct {
-		name      string
-		definedIn []asset.Edge
-		deploysTo []asset.Edge
-		want      string
+		name        string
+		definedIn   []asset.Edge
+		mentionedIn []asset.Edge
+		deploysTo   []asset.Edge
+		want        string
 	}{
 		{name: "no link at all: console", want: console},
 		{name: "deploys_to medium", deploysTo: []asset.Edge{edge("org/app", "medium")}, want: "repo:org/app"},
@@ -678,7 +679,8 @@ func TestFixTargetOf_ByConfidenceRank(t *testing.T) {
 		},
 		{name: "deploys_to tie at medium: unknown", deploysTo: []asset.Edge{edge("org/b", "medium"), edge("org/a", "medium")}},
 		{name: "defined_in high", definedIn: []asset.Edge{edge("org/tf", "high")}, want: "repo:org/tf"},
-		{name: "a lone identifier mention is no repo link: the console", definedIn: []asset.Edge{edge("org/mentions", "low", "match", "identifier_mention", "referencing_repos", "1")}, want: console},
+		{name: "defined_in lone low mention: unknown", definedIn: []asset.Edge{edge("org/mentions", "low", "match", "identifier_mention", "referencing_repos", "1")}},
+		{name: "a mentioned_in edge: unknown, never the console", mentionedIn: []asset.Edge{edge("org/rules", "low", "match", "identifier_mention")}},
 		{
 			name:      "defined_in equal low mentions: unknown, not the alphabetically first",
 			definedIn: []asset.Edge{edge("org/b", "low"), edge("org/a", "low")},
@@ -694,7 +696,7 @@ func TestFixTargetOf_ByConfidenceRank(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := fakeSafetyProvider{
 				seed: seed,
-				out:  map[string][]asset.Edge{"defined_in": tt.definedIn},
+				out:  map[string][]asset.Edge{"defined_in": tt.definedIn, "mentioned_in": tt.mentionedIn},
 				into: map[string][]asset.Edge{"deploys_to": tt.deploysTo},
 			}
 			got := fixTargetOf(context.Background(), p, finding.Finding{ResourceID: "r"}, seed)

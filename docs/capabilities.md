@@ -337,7 +337,7 @@ most findings and the finding filters (KEV, must-fix, risk band) are cut from th
   and the finding filters cover the 2,000 riskiest resources with open findings; when more match,
   the page shows those 2,000 and says the ranking stopped there. The riskiest sort then lists the other
   matching assets by the risk score each shows, highest first, the assets with no score at all last,
-  for up to 10,000 more; a page cursor taken before a correlation sweep re-published the scores, or the
+  for up to 10,000 more and then says it stopped; a page cursor taken before a correlation sweep re-published the scores, or the
   ranking changed, asks to start again rather than skip or repeat assets.
 - **Each row explains itself**: the risk as the worst finding's score with the open finding count,
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as

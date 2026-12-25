@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -107,7 +108,7 @@ func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 	require.Equal(t, SortStoredRisk, lf.listCalls[len(lf.listCalls)-1].Sort)
 	inner, ok := decodeTailCursor(RankByRisk, first.NextCursor)
 	require.True(t, ok)
-	require.Equal(t, "gen-1."+windowDigest([]string{"db", "vm"})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
+	require.Equal(t, storedRiskGeneration("gen-1", []string{"db", "vm"}, time.Time{})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
 
 	_, second, _ := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
 	last := lf.listCalls[len(lf.listCalls)-1]
@@ -134,7 +135,7 @@ func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code, body)
 	require.Contains(t, body, "cursor_stale")
 
-	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor("gen-2."+windowDigest([]string{"db", "vm"}), "10001"))
+	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor(storedRiskGeneration("gen-2", []string{"db", "vm"}, time.Time{}), "10001"))
 	code, _, body = getList(t, h, "sort=risk&limit=3&cursor="+deep)
 	require.Equal(t, http.StatusBadRequest, code, body)
 	require.Contains(t, body, "cursor too deep")
@@ -149,6 +150,32 @@ func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
 	// At its depth bound the tail ends: no cursor a next request would refuse.
 	require.Empty(t, nextCursor(Filter{Sort: SortStoredRisk, Cursor: "9990"}, 20, Asset{}))
 	require.Equal(t, "10000", nextCursor(Filter{Sort: SortStoredRisk, Cursor: "9980"}, 20, Asset{}))
+
+	// A sweep that rewrote the assets' own scores re-orders the tail too.
+	fresh := newListFake()
+	fresh.assets, fresh.riskDigest = lf.assets, "gen-1"
+	resweep := listHandler(fresh, riskStub{}, ranker)
+	_, page, _ := getList(t, resweep, "sort=risk&limit=3")
+	require.NotEmpty(t, page.NextCursor)
+	fresh.sweep.CompletedAt = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	code, _, body = getList(t, resweep, "sort=risk&limit=3&cursor="+page.NextCursor)
+	require.Equal(t, http.StatusConflict, code, body)
+}
+
+// The ranking breaks score ties in no fixed order: the window digest is the
+// same set of ids however they come back.
+func TestWindowDigestIsOrderIndependent(t *testing.T) {
+	require.Equal(t, windowDigest([]string{"db", "vm"}), windowDigest([]string{"vm", "db"}))
+	require.NotEqual(t, windowDigest([]string{"db", "vm"}), windowDigest([]string{"db"}))
+}
+
+// Past its depth bound the risk tail says it stopped, so a client never reads
+// the list as complete.
+func TestNewListResponse_TailTruncatedSaysSo(t *testing.T) {
+	resp := NewListResponse(Page{TailTruncated: true}, ListRequest{Rank: RankByRisk})
+	require.True(t, resp.TailTruncated)
+	require.Equal(t, TailTruncatedDetail, resp.TailTruncatedReason)
+	require.Empty(t, resp.NextCursor)
 }
 
 // The stored-risk key select joins the published risk under its own column

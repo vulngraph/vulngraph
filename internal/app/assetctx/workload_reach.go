@@ -44,7 +44,7 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 	if len(list) == 0 {
 		// No pod to walk: what the workload reaches is not recorded, which
 		// is unmeasured, never a reach of 0.
-		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w", &asset.BlastUnwalkableError{Type: seed.Type, Why: noPodsWhy})
+		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w: %w", asset.ErrWorkloadNoPods, &asset.BlastUnwalkableError{Type: seed.Type, Why: noPodsWhy})
 	}
 	reach, truncated, edges, err := w.reader.reach(ctx, list, func(ctx context.Context, id string) (asset.BlastRadius, error) {
 		return w.reader.graph.BlastRadiusDir(ctx, id, depth, dir)

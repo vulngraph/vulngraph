@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -338,7 +339,12 @@ func fixTargetOf(ctx context.Context, p FixSafetyProvider, f finding.Finding, se
 		if namesOneRepo(e, repos) {
 			return "repo:" + e.DstID
 		}
-		weakLink = weakLink || repos > 0
+		weakLink = weakLink || repos > 0 || slices.ContainsFunc(edges, asset.IsIdentifierMention)
+	}
+	// A file that mentions the resource is a weak link too: some repository
+	// may own it, so the hint is unknown rather than the console.
+	if edges, err := p.EdgesOut(ctx, f.ResourceID, asset.EdgeTypeMentionedIn); err == nil && len(edges) > 0 {
+		weakLink = true
 	}
 	if edges, err := p.EdgesIntoTypes(ctx, f.ResourceID, []string{"deploys_to"}); err == nil {
 		e, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.SrcID })

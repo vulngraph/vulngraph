@@ -672,6 +672,9 @@ var (
 	// ErrCursorStale: a risk-tail cursor was cut under a risk generation a
 	// sweep has since replaced; resuming it would skip or repeat rows.
 	ErrCursorStale = errors.New("asset: cursor_stale")
+	// ErrWorkloadNoPods: a workload controller has no pod in the inventory
+	// yet, so its reach is unmeasured until they arrive (retryable).
+	ErrWorkloadNoPods = errors.New("asset: workload has no pod in the inventory")
 
 	// ErrWorkloadPods and ErrWorkloadWalk say which half of a workload's
 	// reach could not be measured: listing its pods, or walking them.

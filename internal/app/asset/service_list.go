@@ -93,6 +93,10 @@ type Page struct {
 	// the page filled: NextCursor resumes the scan, and a short page is not
 	// the end of the list.
 	ScanPartial bool
+	// TailTruncated: the risk order's tail stopped at MaxStoredRiskOffset
+	// with more assets possibly matching; there is no next page, and the
+	// list is not complete.
+	TailTruncated bool
 	// AccountNames names the accounts on the page; nil when unread.
 	AccountNames map[string]string
 }

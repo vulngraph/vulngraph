@@ -48,6 +48,10 @@ const MaxStoredRiskOffset = 10000
 // ErrCursorTooDeep: a stored-risk cursor past MaxStoredRiskOffset.
 var ErrCursorTooDeep = errors.New("asset: cursor too deep")
 
+// TailTruncatedDetail says why a risk-order page has no next page while more
+// assets may match.
+var TailTruncatedDetail = fmt.Sprintf("the risk order lists at most %d assets past its ranking; narrow the filters to see the rest", MaxStoredRiskOffset)
+
 // CursorTooDeepDetail is the problem detail of ErrCursorTooDeep.
 var CursorTooDeepDetail = fmt.Sprintf("cursor too deep: the risk order lists at most %d assets past its ranking; narrow the filters", MaxStoredRiskOffset)
 

@@ -430,11 +430,21 @@ func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCou
 	if b.Workloads != nil {
 		at, _ := asset.KnownAccountType(ctx, resourceID)
 		br, ok, err := b.Workloads.WorkloadBlastRadius(ctx, resourceID, at.Type)
+		if errors.Is(err, asset.ErrWorkloadNoPods) {
+			// Retryable, never structural: the workload is scored again once
+			// its pods are in the inventory.
+			return blastCount{}, fmt.Errorf("blast radius: %w: the workload has no pod in the inventory", ErrSourceNotReady)
+		}
 		if err != nil {
 			return blastCount{}, fmt.Errorf("blast radius: workload: %w", err)
 		}
 		if ok {
-			return blastCount{n: br.ReachableCount(), lowerBound: br.LowerBound}, nil
+			// The pods' reach, the pods not counted, under the same account
+			// cap the ClickHouse walk's breakdown applies; a walk cut at its
+			// budget is a floor as much as an identity gap is.
+			bd := breakdownFromAssets(br.SeedID, br.Reachable())
+			bd.lowerBound = graphschema.BlastFloorReason(br.Truncated, br.LowerBound)
+			return blastCount{n: bd.Total, bd: &bd, lowerBound: bd.lowerBound}, nil
 		}
 	}
 	askEngine := b.Counter != nil && b.Sweep != nil

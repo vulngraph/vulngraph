@@ -487,7 +487,7 @@ Several answers distinguish a measurement from a floor and from unknown. Read th
   (`blast_radius` over MCP). It is a 422 with the reason, never 0, for a type the graph does not walk
   out of and for a workload with no pod in the inventory.
 - **The risk tail**: with `sort=risk`, the assets past the ranking follow by the risk score each row
-  shows, then by id, the unscored last, for up to 10,000 rows. A cursor cut before a sweep re-published
+  shows, then by id, the unscored last, for up to 10,000 rows; past that the page carries `tail_truncated` and `tail_truncated_reason` and no `next_cursor`, so it is never the whole list. A cursor cut before a sweep re-published
   the scores, or before the ranking changed, is a 409 `cursor_stale`: start from the first page.
 - **Mentions**: a `mentioned_in` edge records that a repository file names an identity without
   declaring it. It is never an owner, a fix location, a dependent or a step in a blast radius.

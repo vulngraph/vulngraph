@@ -9,8 +9,13 @@ import (
 )
 
 // EdgeTypeDefinedIn is the IaC ownership edge: resource → the repo declaring it.
-// Emitted by the tf/k8s-manifest/image/declared-identity ownership correlators.
+// Emitted by the tf/k8s-manifest/image ownership correlators.
 const EdgeTypeDefinedIn = "defined_in"
+
+// EdgeTypeMentionedIn records that a repository file names the resource
+// without declaring it (correlate's declared-identity harvest): a weak link,
+// never an owner.
+const EdgeTypeMentionedIn = "mentioned_in"
 
 // OwnerSource names the tier an owner was resolved from. The zero value means
 // resolution has not run (or could not complete) — it is NOT "unowned", which

@@ -141,7 +141,13 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // image lineage reaches it. And a workload that runs a container image
 // (runs_image, runs_container) counts as its dependent, which moves the stored
 // safety class of the images and containers workloads run.
-const LogicVersion = "v26"
+// v27: a resource type no dependent edge models (a bucket, an IAM user), or
+// only partly models (a security group, an instance), is never graded safe on
+// its zero dependents, a security group's members count as its dependents,
+// and a file that merely mentions an identity names no owner, so findings
+// re-enrich once to drop a mention-borne owner and a safe grade built on an
+// unmeasured zero.
+const LogicVersion = "v27"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

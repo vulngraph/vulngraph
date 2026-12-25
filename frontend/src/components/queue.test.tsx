@@ -115,6 +115,25 @@ test("the Needs action tab counts the queue it opens", async () => {
   expect(screen.queryByRole("option", { name: /5,?8\d\d/ })).not.toBeInTheDocument();
 });
 
+// Decisions asks for the queue twice (the list with no class filter, and the
+// unfiltered banner): both are the same request, so it is fetched once.
+test("Decisions fetches the queue once on load", async () => {
+  let calls = 0;
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/queue", () => {
+      calls++;
+      return HttpResponse.json({ items: [item({})] });
+    }),
+  );
+
+  renderApp("/decisions");
+  expect(await screen.findByRole("option", { name: "Needs action (1)" })).toBeInTheDocument();
+  expect(calls).toBe(1);
+});
+
 // A cluster's "findings →" opens exactly the findings it counts. The check-id
 // text search it used also matched other sources' findings of the same CVE
 // (12 findings on the card, 27 in the list).

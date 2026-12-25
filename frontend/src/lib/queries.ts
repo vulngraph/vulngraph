@@ -1504,12 +1504,15 @@ export function useTestConnector() {
 // useDecisionsInfinite's filter: it is part of queryKey, so switching it
 // mounts a fresh query instead of re-filtering whatever page happened to
 // already be loaded under the old key.
+// The key is the request: no class and an empty class send the same URL, so
+// they share one cache entry (Decisions asks for both and fetched it twice).
 export function useQueue(actionClass?: string) {
+  const cls = actionClass ?? "";
   return useQuery({
-    queryKey: ["queue", actionClass],
+    queryKey: ["queue", "list", cls],
     queryFn: () => {
       const params = new URLSearchParams();
-      if (actionClass) params.set("action_class", actionClass);
+      if (cls) params.set("action_class", cls);
       const qs = params.toString();
       return api.get<Queue>(`/api/queue${qs ? `?${qs}` : ""}`);
     },

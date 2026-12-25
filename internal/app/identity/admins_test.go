@@ -16,11 +16,17 @@ func TestUnconfirmedReason(t *testing.T) {
 		want string
 	}{
 		{"no grant seen", AdminSignal{Stamped: true, Known: true}, ""},
-		{"SCPs unread without the collector's hint (AdministratorAccess beside a Deny)", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonSCPsUnread},
+		{"only SCPs unread (admin_unless_scp)", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}, AdminReasonSCPsUnread},
+		// The live shape: an SSO admin role whose AdministratorAccess sits beside
+		// a conditional Deny, in an account whose SCPs are unread. CIEM stamps
+		// no admin_unless_scp (reading the SCPs would not settle it), so it is
+		// an unresolved grant, as its asset and graph node say, not SCP-gated.
+		{"admin-wide grant CIEM leaves unknown beside unread SCPs", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, AdminGrant: true}, AdminReasonGrantUnresolved},
+		{"SCPs unread, no admin-wide grant", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
 		{"SCPs unread before CIEM stamped, no hint", AdminSignal{TierSource: tierSourceOrgPolicyUnread}, ""},
 		{"confirmed admin", AdminSignal{Grant: true, Stamped: true, Known: true, IsAdmin: true}, ""},
 		{"confirmed not admin (a boundary caps it)", AdminSignal{Grant: true, Stamped: true, Known: true}, ""},
-		{"SCPs unread", AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonSCPsUnread},
+		{"collector hint, CIEM stamped no admin_unless_scp", AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonGrantUnresolved},
 		{"approximate grant", AdminSignal{Grant: true, Stamped: true, TierSource: "ciem"}, AdminReasonGrantUnresolved},
 		{"no tier source either", AdminSignal{Grant: true, Stamped: true}, AdminReasonGrantUnresolved},
 		{"never stamped", AdminSignal{Grant: true}, AdminReasonNotEvaluated},
@@ -35,7 +41,7 @@ func TestUnconfirmedReason(t *testing.T) {
 // The production shape: no principal is a confirmed admin because the SCPs
 // were never read, and the census must say so instead of reporting zero admins.
 func TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed(t *testing.T) {
-	scpUnread := AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+	scpUnread := AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}
 	r1 := role("111122223333", "OrganizationAccountAccessRole", fresh())
 	r1.Admin = scpUnread
 	r2 := role("111122223333", "deploy-admin", fresh())
@@ -54,7 +60,7 @@ func TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed(t *testing.T) {
 	assert.Equal(t, map[string]int{AdminReasonSCPsUnread: 2, AdminReasonGrantUnresolved: 1}, c.Admins.UnconfirmedByReason)
 	assert.Equal(t, "2 principals: admin-wide grant, unconfirmed: SCPs unread; "+
 		"1 principal: approximate admin-wide grant, unconfirmed", c.Admins.Summary)
-	assert.Contains(t, c.Admins.UnknownReason, "SCPs that may cap them were not read")
+	assert.Contains(t, c.Admins.UnknownReason, "only the organization's SCPs, which were not read, may cap them")
 	assert.Contains(t, c.Admins.Remedy, "ListPoliciesForTarget")
 	require.Len(t, c.Admins.Principals, 3)
 	assert.Equal(t, []string{r1.ID, u.ID, r2.ID}, []string{c.Admins.Principals[0].ID, c.Admins.Principals[1].ID, c.Admins.Principals[2].ID},
@@ -67,7 +73,7 @@ func TestBuildCensus_AdminListIsBoundedAndSaysSo(t *testing.T) {
 	var roles []Role
 	for i := range maxAdminPrincipals + 5 {
 		r := role("111122223333", fmt.Sprintf("admin-%03d", i), fresh())
-		r.Admin = AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+		r.Admin = AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}
 		roles = append(roles, r)
 	}
 	c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: roles}, censusNow)
@@ -101,7 +107,9 @@ func TestUnknownReason(t *testing.T) {
 		{"a policy could not be evaluated", AdminSignal{Stamped: true, TierSource: tierSourcePolicyUnevaluable}, AdminUnknownUnevaluable},
 		{"unknown for an unnamed reason", AdminSignal{Stamped: true, TierSource: "ciem"}, AdminUnknownUnevaluable},
 		{"never evaluated", AdminSignal{}, AdminUnknownNotEvaluated},
-		{"SCPs unread is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+		{"an SCP-gated admin is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}, ""},
+		{"an admin-wide grant is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, AdminGrant: true}, ""},
+		{"SCPs unread, no admin-wide grant: its own policies were not read", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminUnknownPoliciesUnread},
 		{"SCPs unread before CIEM stamped", AdminSignal{TierSource: tierSourceOrgPolicyUnread}, AdminUnknownNotEvaluated},
 	}
 	for _, tc := range cases {

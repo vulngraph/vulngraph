@@ -21,6 +21,13 @@ type AdminSignal struct {
 	// TierSource is privilege_tier_source, which names why a tier (and so the
 	// admin verdict) could not be stated.
 	TierSource string
+	// UnlessSCP and AdminGrant are CIEM's admin_unless_scp and admin_grant
+	// stamps beside an unknown verdict: only unread SCPs keep the principal
+	// from admin, and its own policies hold an admin-wide grant. The census
+	// reads these, the same stamps asset and graph reads show, so the counts
+	// agree everywhere.
+	UnlessSCP  bool
+	AdminGrant bool
 }
 
 // Why an admin grant is left unconfirmed.
@@ -107,24 +114,26 @@ type AdminPrincipal struct {
 }
 
 // unconfirmedReason is why a's admin grant is unconfirmed, or "" when it is
-// confirmed either way or no grant was seen. CIEM stamping the verdict unknown
-// because the SCPs are unread is an unconfirmed admin whatever the collector's
-// grant hint says: the hint is off for AdministratorAccess beside any Deny, and
-// for a conditional or near-wildcard grant, and CIEM only withholds a verdict
-// over unread SCPs when the principal's own policies reach admin.
+// confirmed either way or no grant was seen. It reads CIEM's stamps, the one
+// definition asset and graph reads show: admin_unless_scp is SCPs unread, and
+// any other admin-wide grant CIEM left unknown (admin_grant, or the
+// collector's hint) is unresolved, whatever else is unread beside it. A
+// principal in an account whose SCPs are unread but whose own policies hold
+// no admin-wide grant is unknown, not an unconfirmed admin (unknownReason).
+// The collector's hint only stands in before CIEM stamped a verdict: it is
+// off for AdministratorAccess beside any Deny.
 func unconfirmedReason(a AdminSignal) string {
 	switch {
 	case a.Known:
 		return ""
-	case a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:
+	case a.Stamped && a.UnlessSCP:
 		return AdminReasonSCPsUnread
-	case !a.Grant:
-		return ""
-	case !a.Stamped:
-		return AdminReasonNotEvaluated
-	default:
+	case a.Stamped && (a.AdminGrant || a.Grant):
 		return AdminReasonGrantUnresolved
+	case !a.Stamped && a.Grant:
+		return AdminReasonNotEvaluated
 	}
+	return ""
 }
 
 // unknownReason is why a principal with no admin grant seen has an unknown
@@ -133,13 +142,16 @@ func unconfirmedReason(a AdminSignal) string {
 //   - privilege_tier_source no_permission_data → policies_unread
 //   - privilege_tier_source policy_unevaluable → unevaluable
 //   - no admin_known stamp and no tier source → not_evaluated
-//   - admin_known=false for any other reason → unevaluable, except
-//     organization_policy_unread, which unconfirmedReason counts as an
-//     unconfirmed admin (scps_unread)
+//   - organization_policy_unread, stamped with no admin-wide grant →
+//     policies_unread
+//   - admin_known=false for any other reason → unevaluable
 //   - organization_policy_unread with no admin_known stamp → not_evaluated
+//
+// A principal CIEM stamped with an admin-wide grant (admin_grant,
+// admin_unless_scp) is an unconfirmed admin, which unconfirmedReason covers.
 func unknownReason(a AdminSignal) string {
 	switch {
-	case a.Grant || a.Known:
+	case a.Grant || a.Known || a.Stamped && (a.AdminGrant || a.UnlessSCP):
 		return ""
 	case a.TierSource == tierSourceNoPermData:
 		return AdminUnknownPoliciesUnread
@@ -147,10 +159,13 @@ func unknownReason(a AdminSignal) string {
 		return AdminUnknownUnevaluable
 	case !a.Stamped && a.TierSource == "":
 		return AdminUnknownNotEvaluated
-	case a.TierSource == tierSourceOrgPolicyUnread && a.Stamped:
-		return ""
-	case a.TierSource == tierSourceOrgPolicyUnread:
+	case a.TierSource == tierSourceOrgPolicyUnread && !a.Stamped:
 		return AdminUnknownNotEvaluated
+	case a.TierSource == tierSourceOrgPolicyUnread:
+		// CIEM grades every principal of an account whose SCPs are unread under
+		// this source; with no admin-wide grant stamped, what kept its verdict
+		// unknown is its own permission set, not fully read.
+		return AdminUnknownPoliciesUnread
 	case a.Stamped:
 		return AdminUnknownUnevaluable
 	}
@@ -225,11 +240,11 @@ func adminWords(by map[string]int) (summary, reason string) {
 	var parts, reasons []string
 	if n := by[AdminReasonSCPsUnread]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s: admin-wide grant, unconfirmed: SCPs unread", n, principalsNoun(n)))
-		reasons = append(reasons, "their own policies reach admin-wide access (some beside a Deny or a condition), but the organization's SCPs that may cap them were not read")
+		reasons = append(reasons, "their own policies grant admin-wide access, and only the organization's SCPs, which were not read, may cap them")
 	}
 	if n := by[AdminReasonGrantUnresolved]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s: approximate admin-wide grant, unconfirmed", n, principalsNoun(n)))
-		reasons = append(reasons, "the grant survives only as an approximation (a Condition, NotAction or near-wildcard) or a conditional Deny may remove it")
+		reasons = append(reasons, "the grant survives only as an approximation (a Condition, NotAction or near-wildcard) or a conditional Deny may remove it, whether or not the SCPs were read")
 	}
 	if n := by[AdminReasonNotEvaluated]; n > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s: admin-wide grant, unconfirmed: not evaluated yet", n, principalsNoun(n)))

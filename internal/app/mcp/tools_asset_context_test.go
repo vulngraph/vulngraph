@@ -261,12 +261,16 @@ func TestGetAssetContext_AdminSignal(t *testing.T) {
 		"admin":     {map[string]string{asset.MetaAdminKnown: "true", asset.MetaIsAdmin: "true"}, true, true},
 		"not admin": {map[string]string{asset.MetaAdminKnown: "true", asset.MetaIsAdmin: "false"}, true, false},
 		"unknown":   {map[string]string{asset.MetaAdminKnown: "false", asset.MetaIsAdmin: "true"}, false, nil},
+		"grant":     {map[string]string{asset.MetaAdminKnown: "false", asset.MetaAdminGrant: "true"}, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := NewHandler(roleAssets{meta: tc.meta}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 				WithLimits(unlimited{}, unlimited{})
 			a := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "arn:aws:iam::111:role/r"}))["asset"].(map[string]any)
 			require.Equal(t, tc.known, a["admin_known"])
+			if tc.meta[asset.MetaAdminGrant] == "true" {
+				require.Equal(t, true, a["admin_grant"], "an unconfirmed admin reads as the identity summary counts it")
+			}
 			if tc.admin == nil {
 				require.NotContains(t, a, "is_admin", "an unknown admin signal is never stated as not admin")
 			} else {

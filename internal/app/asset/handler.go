@@ -144,6 +144,11 @@ type AssetResponse struct {
 	// SCPs keep the verdict unknown (AdminUnlessSCP): admin policies, admin
 	// unconfirmed. Absent otherwise.
 	AdminUnlessSCP bool `json:"admin_unless_scp,omitempty"`
+	// AdminGrant is true beside admin_known false when the principal's own
+	// policies hold an admin-wide grant (AdminGrant): an unconfirmed admin,
+	// SCP-gated when admin_unless_scp is also true. The identity census counts
+	// unconfirmed admins by these same two stamps. Absent otherwise.
+	AdminGrant bool `json:"admin_grant,omitempty"`
 }
 
 type ownerResponse struct {
@@ -429,6 +434,7 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 			resp.AdminDenies = a.Metadata[MetaAdminDenies]
 		}
 		resp.AdminUnlessSCP = AdminUnlessSCP(a)
+		resp.AdminGrant = AdminGrant(a)
 	}
 	return resp
 }

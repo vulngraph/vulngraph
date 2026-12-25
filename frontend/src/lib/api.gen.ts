@@ -2940,6 +2940,8 @@ export interface components {
             admin_denies?: string;
             /** @description Present (true) only beside admin_known false, when the principal's identity and boundary policies grant administrator authority and only its organization's service control policies, which were not read, keep the verdict unknown: admin policies, admin unconfirmed. Never admin. */
             admin_unless_scp?: boolean;
+            /** @description Present (true) only beside admin_known false, when the principal's own policies hold an admin-wide grant (every action on every resource, exact or approximate): an unconfirmed admin. admin_unless_scp beside it means only the unread SCPs keep it unknown; without it, a Condition, a boundary or a Deny may still narrow the grant. The identity summary counts unconfirmed admins by these same two fields. Never admin. */
+            admin_grant?: boolean;
         };
         /** @description The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score. */
         AssetWhy: {

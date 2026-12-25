@@ -44,8 +44,11 @@ import "time"
 // pin, aws:CalledVia, a request tag) is an unknown escalation at most medium,
 // never proven; a PassRole grant pinned by iam:PassedToService to other
 // services raises no path for a technique that passes the role elsewhere;
-// and a role only control-plane services can assume (an EKS cluster role)
-// raises none.
+// a role only control-plane services can assume (an EKS cluster role)
+// raises none; an unknown admin verdict whose own policies hold an admin-wide
+// grant is stamped admin_grant, the census counts unconfirmed admins by
+// admin_grant and admin_unless_scp alone, and a Deny that takes admin away
+// is not admin even while the SCPs are unread.
 const LogicVersion = "v8"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture

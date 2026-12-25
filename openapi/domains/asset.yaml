@@ -531,6 +531,14 @@ components:
             boundary policies grant administrator authority and only its organization's service
             control policies, which were not read, keep the verdict unknown: admin policies,
             admin unconfirmed. Never admin.
+        admin_grant:
+          type: boolean
+          description: >-
+            Present (true) only beside admin_known false, when the principal's own policies hold
+            an admin-wide grant (every action on every resource, exact or approximate): an
+            unconfirmed admin. admin_unless_scp beside it means only the unread SCPs keep it
+            unknown; without it, a Condition, a boundary or a Deny may still narrow the grant.
+            The identity summary counts unconfirmed admins by these same two fields. Never admin.
     OwnerSource:
       type: string
       description: >-

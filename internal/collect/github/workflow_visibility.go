@@ -22,6 +22,14 @@ type workflowSnapshot struct {
 	// parsed holds the paths read and parsed in full by this read. The other
 	// workflows of an incomplete snapshot are carried over from an earlier one.
 	parsed map[string]bool
+	// listed: the default branch's workflow directory was listed in full, so a
+	// path missing from it is gone from the repository.
+	listed bool
+	// retirable: every stored workflow of the repository this snapshot does
+	// not hold is gone (workflowsRetirable).
+	retirable bool
+	// reasons say why Coverage is not complete, for workflow_coverage_reason.
+	reasons []string
 }
 type workflowInventory struct {
 	Assets   []asset.Asset
@@ -32,6 +40,9 @@ type workflowInventory struct {
 	// Snapshots holds each repository's parsed workflows as read, before the
 	// JSON encoding in Metadata drops the difference between empty and absent.
 	Snapshots map[string]workflowSnapshot
+	// Retirable names the repositories whose stored workflows this sweep may
+	// retire for their absence (markWorkflowsComplete).
+	Retirable map[string]bool
 }
 
 func (c *Collector) collectWorkflowVisibility(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory) workflowInventory {
@@ -39,7 +50,7 @@ func (c *Collector) collectWorkflowVisibility(ctx context.Context, baseURL, toke
 }
 
 func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, index appScopeIndex) workflowInventory {
-	out := workflowInventory{Metadata: map[string]map[string]string{}, Complete: true, Snapshots: map[string]workflowSnapshot{}}
+	out := workflowInventory{Metadata: map[string]map[string]string{}, Complete: true, Snapshots: map[string]workflowSnapshot{}, Retirable: map[string]bool{}}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, workflowConcurrency)
@@ -64,24 +75,32 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 				}
 			}()
 			snapshot := workflowSnapshot{Coverage: "complete"}
+			listed := map[string]bool{}
+			unknown := func(reason string) {
+				snapshot.Coverage = "unknown"
+				snapshot.reasons = append(snapshot.reasons, reason)
+			}
 			if r.Archived {
-				snapshot.Coverage = "unknown"
+				unknown("archived: workflow files are not read for an archived repository")
 			} else if r.DefaultBranch == "" {
-				snapshot.Coverage = "unknown"
+				unknown("the repository has no default branch")
 			} else {
 				paths, ok := c.workflowTree(ctx, baseURL, token, r)
-				if !ok {
-					snapshot.Coverage = "unknown"
+				if ok {
+					snapshot.listed = true
+				} else {
+					unknown("the default branch's workflow directory could not be listed in full")
 				}
 				for _, path := range paths {
+					listed[path] = true
 					content, ok := c.workflowFile(ctx, baseURL, token, r, path)
 					if !ok {
-						snapshot.Coverage = "unknown"
+						unknown(path + ": the file could not be read")
 						continue
 					}
 					parsed, err := iac.ParseWorkflowSupplyChain(path, []byte(content), r.FullName)
 					if err != nil {
-						snapshot.Coverage = "unknown"
+						unknown(path + ": " + err.Error())
 						continue
 					}
 					snapshot.Workflows = append(snapshot.Workflows, parsed)
@@ -91,20 +110,24 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 					snapshot.parsed[path] = true
 				}
 			}
+			snapshot.retirable = snapshot.Coverage == "complete"
 			if snapshot.Coverage != "complete" {
 				// Merge successfully read files with old declarations; missing files in an
 				// incomplete scan are not evidence that credentials or workflows vanished.
+				// A path the full listing no longer holds is: its file is gone.
+				stored := prior[r.FullName]["workflow_snapshot"]
 				var old workflowSnapshot
-				_ = json.Unmarshal([]byte(prior[r.FullName]["workflow_snapshot"]), &old)
-				paths := map[string]bool{}
+				_ = json.Unmarshal([]byte(stored), &old)
+				read := map[string]bool{}
 				for _, w := range snapshot.Workflows {
-					paths[w.Path] = true
+					read[w.Path] = true
 				}
 				for _, w := range old.Workflows {
-					if !paths[w.Path] {
+					if !read[w.Path] && (!snapshot.listed || listed[w.Path]) {
 						snapshot.Workflows = append(snapshot.Workflows, w)
 					}
 				}
+				snapshot.retirable = workflowsRetirable(snapshot, stored)
 			}
 			one := repoWorkflowInventory(baseURL, r, snapshot, index)
 			mu.Lock()
@@ -114,6 +137,7 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 			out.Findings = append(out.Findings, one.Findings...)
 			out.Metadata[r.FullName] = one.Metadata[r.FullName]
 			out.Snapshots[r.FullName] = snapshot
+			out.Retirable[r.FullName] = one.Retirable[r.FullName]
 			if !one.Complete {
 				out.Complete = false
 			}
@@ -130,12 +154,17 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 func repoWorkflowInventory(baseURL string, r repo, snapshot workflowSnapshot, index appScopeIndex) workflowInventory {
 	sort.Slice(snapshot.Workflows, func(i, j int) bool { return snapshot.Workflows[i].Path < snapshot.Workflows[j].Path })
 	assets, edges, findings := projectWorkflowVisibility(baseURL, r, snapshot, index)
+	meta := map[string]string{"workflow_coverage": snapshot.Coverage, "workflow_snapshot": jsonString(snapshot)}
+	if reason := workflowCoverageReason(snapshot.reasons); reason != "" && snapshot.Coverage != "complete" {
+		meta[metaWorkflowCoverageReason] = reason
+	}
 	return workflowInventory{
-		Assets:   assets,
-		Edges:    edges,
-		Findings: findings,
-		Metadata: map[string]map[string]string{r.FullName: {"workflow_coverage": snapshot.Coverage, "workflow_snapshot": jsonString(snapshot)}},
-		Complete: snapshot.Coverage == "complete",
+		Assets:    assets,
+		Edges:     edges,
+		Findings:  findings,
+		Metadata:  map[string]map[string]string{r.FullName: meta},
+		Complete:  snapshot.Coverage == "complete",
+		Retirable: map[string]bool{r.FullName: snapshot.Coverage == "complete" || snapshot.retirable},
 	}
 }
 
@@ -205,11 +234,11 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 				meta["azure_identity_coverage"] = "unknown_client_id_to_principal_mapping"
 			}
 		}
-		assets = append(assets, visibilityAsset(wid, "github_workflow", r.FullName+"/"+w.Path, meta, now))
+		assets = append(assets, repositoryScoped(visibilityAsset(wid, "github_workflow", r.FullName+"/"+w.Path, meta, now), r))
 		edges = append(edges, visibilityEdge(r.FullName, "github_repo", wid, "github_workflow", "github_workflow", "declaration", snapshot.Coverage))
 		for _, call := range w.Calls {
 			refID := wid + ":call:" + call.Job
-			assets = append(assets, visibilityAsset(refID, "github_workflow_reference", call.Target, map[string]string{"repo": r.FullName, "target": call.Target, "secrets": call.Secrets, "condition": call.Condition, "coverage": snapshot.Coverage, "resolution": "declaration_only"}, now))
+			assets = append(assets, repositoryScoped(visibilityAsset(refID, "github_workflow_reference", call.Target, map[string]string{"repo": r.FullName, "target": call.Target, "secrets": call.Secrets, "condition": call.Condition, "coverage": snapshot.Coverage, "resolution": "declaration_only"}, now), r))
 			edges = append(edges, visibilityEdge(wid, "github_workflow", refID, "github_workflow_reference", "github_workflow_call", "declaration", snapshot.Coverage))
 		}
 		for _, t := range w.Tokens {
@@ -292,6 +321,7 @@ func projectWorkflowVisibility(baseURL string, r repo, snapshot workflowSnapshot
 					projected[i].Metadata["coverage"] = snapshot.Coverage
 					projected[i].ID += ":" + digest(wid+d.Job)
 					projected[i].Metadata["evidence"] = "declaration"
+					projected[i] = repositoryScoped(projected[i], r)
 				}
 				assets = append(assets, projected...)
 			}

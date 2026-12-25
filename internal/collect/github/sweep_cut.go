@@ -3,6 +3,7 @@ package github
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -94,7 +95,9 @@ type ghasOutput struct {
 // The narrowed result is built fresh from full's observations, never its
 // completeness claims: a claim made before the end may rest on a read the end
 // cut short, so the sweep is partial and claims no listing complete, and an
-// unread repository, or anything it declares, is never retired.
+// unread repository, or anything it declares, is never retired. The one claim
+// kept is a read repository's own workflows (repoWorkflowsFamily): it rests on
+// that repository's reads alone, which finished before the end.
 //
 // The cut is the collection's time budget, so the sweep stays BudgetOnly when
 // every other cause was a budget too.
@@ -119,6 +122,13 @@ func cutResult(full collect.Result, repos []repo, read map[string]bool, closures
 			res.ReadScopes = append(res.ReadScopes, r.FullName)
 		} else {
 			res.UnreadScopes = append(res.UnreadScopes, r.FullName)
+		}
+	}
+	// A repository read through every phase before the end proves its own
+	// workflows, whatever the end left unread elsewhere: its claim stands.
+	for _, se := range full.CompletedEnumerations {
+		if name, ok := strings.CutSuffix(se.Scope, "/"+repoWorkflowsFamily); ok && read[name] {
+			res.CompletedEnumerations = append(res.CompletedEnumerations, se)
 		}
 	}
 	res.PartialReasons = append(slices.Clone(res.PartialReasons), cutReason(phase, len(res.UnreadScopes), len(repos)))

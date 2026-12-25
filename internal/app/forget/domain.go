@@ -287,6 +287,11 @@ var enforceableFamilies = map[string]Family{
 	"github:declared-tf":         {Types: []string{"declared_tf_resource"}, RegionScoped: true, PerRepository: true},
 	"github:declared-images":     {Types: []string{"declared_image_build"}, RegionScoped: true, PerRepository: true},
 	"github:declared-identities": {Types: []string{"declared_cloud_identity"}, RegionScoped: true, PerRepository: true},
+	// A repository's workflow rows, which carry the repository as region.
+	// Claimed when its workflow directory was listed in full and every listed
+	// file was either parsed or carried from its stored snapshot, so a stored
+	// workflow it no longer holds was deleted or replaced by an edit.
+	"github:repo-workflows": {Types: []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}, RegionScoped: true, PerRepository: true},
 }
 
 // ScopeKey identifies one evaluated unit: a declared scope narrowed to one of

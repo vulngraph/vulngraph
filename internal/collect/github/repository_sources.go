@@ -33,7 +33,7 @@ type repositorySources struct {
 // cache. Eight admitted repositories bound retained data independently of the
 // total repository count. Existing readers keep their parsing/error semantics.
 func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token string, repos []repo, prior map[string]map[string]string, apps appInventory, stateAccountID string, cache derivationCache) repositorySources {
-	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true}, TreeSHAs: map[string]string{}, Read: map[string]bool{}, Coverage: map[string]map[string]string{}, IaCPosture: map[string]iacPosture{}}
+	out := repositorySources{Workflows: workflowInventory{Metadata: map[string]map[string]string{}, Complete: true, Retirable: map[string]bool{}}, TreeSHAs: map[string]string{}, Read: map[string]bool{}, Coverage: map[string]map[string]string{}, IaCPosture: map[string]iacPosture{}}
 	index := newAppScopeIndex(apps.Snapshot, repos)
 	sem := make(chan struct{}, max(c.sourceScanConcurrency, 1))
 	var mu sync.Mutex
@@ -77,6 +77,7 @@ func (c *Collector) collectRepositorySources(ctx context.Context, baseURL, token
 			out.Workflows.Edges = append(out.Workflows.Edges, workflows.Edges...)
 			out.Workflows.Findings = append(out.Workflows.Findings, workflows.Findings...)
 			out.Workflows.Metadata[r.FullName] = workflows.Metadata[r.FullName]
+			out.Workflows.Retirable[r.FullName] = workflows.Retirable[r.FullName]
 			out.Workflows.Complete = out.Workflows.Complete && workflows.Complete
 			if treeSHA != "" {
 				out.TreeSHAs[r.FullName] = treeSHA

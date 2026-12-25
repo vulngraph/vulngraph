@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -40,6 +41,12 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 		decision = ociTerminalDecision(currentHashes, res)
 		// An explicit terminal state remains evidence when a sibling scope fails.
 		canReconcile = !res.Partial || len(decision.Candidates) > 0
+	} else if res.Partial {
+		// A per-repository scope rests on that repository's own full read, so a
+		// sibling left unread does not weaken it: a partial sweep still retires
+		// what those scopes prove gone, and nothing else.
+		decision = findDeletedAssets(currentHashes, res.Assets, coveredScopes(perRepositoryScopes(res.CompletedEnumerations)))
+		canReconcile = len(decision.Candidates) > 0
 	}
 	out.work = out.work || len(decision.Candidates) > 0
 	deletedIDs, confirmationErr := confirmedDeletionBatch(ctx, conns, connectorID, decision, canReconcile && currentHashes != nil, start)
@@ -64,9 +71,9 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 		out.candidates = len(deletedIDs)
 		if res.Partial {
 			// Partial-sweep telemetry counts refused absences. OCI terminal proofs
-			// are positive observations and handled separately from those absences.
+			// and per-repository scopes are proven apart from those absences.
 			out.candidates = absentCount - len(deletedIDs)
-			logger.Info().Int("terminal_proofs", len(deletedIDs)).Msg("sync: OCI reported terminal resources during partial collection")
+			logger.Info().Int("proven_gone", len(deletedIDs)).Msg("sync: partial collection retired only what an OCI terminal state or a fully read repository proved gone")
 		}
 		for offset := 0; offset < len(deletedIDs); offset += deletionCap {
 			applyDeletions(ctx, conns, findings, connectorID, deletedIDs[offset:min(offset+deletionCap, len(deletedIDs))], start)
@@ -103,6 +110,18 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 			Int("deletion_candidates", decision.Considered).
 			Int("completed_scopes", len(res.CompletedEnumerations)).
 			Msg("sync: partial collection — skipping deletion reconciliation (absent≠deleted)")
+	}
+	return out
+}
+
+// perRepositoryScopes keeps the claims of per-repository families
+// (forget.Family.PerRepository): each rests on one repository's own full read.
+func perRepositoryScopes(completed []collect.ScopeEnumeration) []collect.ScopeEnumeration {
+	var out []collect.ScopeEnumeration
+	for _, se := range completed {
+		if sc, ok := forget.ParseScope(se.Scope); ok && sc.Family.PerRepository {
+			out = append(out, se)
+		}
 	}
 	return out
 }

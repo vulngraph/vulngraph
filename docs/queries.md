@@ -117,9 +117,14 @@ successful execution are not proven by static declarations. Missing permissions,
 unresolved App IDs and unknown selected-repository memberships can prevent a
 finding; their absence is not a clean security assessment. A workflow file that
 could not be read or parsed produces no finding of its own and leaves the
-repository's `workflow_coverage` at `unknown`, but it no longer hides the
-findings of the files that were parsed; findings are resolved only by a complete
-read. The following are not evaluated, so a path through them is neither
+repository's `workflow_coverage` at `unknown`, with `workflow_coverage_reason`
+naming the file and why (or an archived or empty repository, or a workflow
+directory that could not be listed), but it no longer hides the findings of the
+files that were parsed; findings are resolved only by a complete read. A
+workflow that was edited (its declarations, and so its id, changed) or deleted
+is retired per repository, its findings closed, once that repository's workflow
+directory was listed in full and every listed file was parsed or carried from
+its stored snapshot, even on a sweep that left other repositories unread. The following are not evaluated, so a path through them is neither
 reported nor ruled out: environment protection rules and required reviewers,
 organisation and repository settings for approving fork pull-request workflows,
 reusable workflows (the call site is recorded, the called file is not

@@ -2423,6 +2423,7 @@
         "collection:internal/collect/github:collectWorkflowVisibilityIndexed",
         "module:internal/collect/github/app_inventory.go",
         "module:internal/collect/github/github.go",
+        "module:internal/collect/github/repo_listing.go",
         "module:internal/collect/github/workflow_ingest.go",
         "module:internal/collect/github/workflow_lifecycle.go",
         "module:internal/collect/github/workflow_lint.go",
@@ -2521,6 +2522,7 @@
         "module:internal/collect/github/conditional.go",
         "module:internal/collect/github/ratelimit.go",
         "module:internal/collect/github/repo_heads.go",
+        "module:internal/collect/github/repo_listing.go",
         "module:internal/collect/github/repository_derivation.go",
         "module:internal/collect/github/repository_read_cache.go",
         "module:internal/collect/github/repository_sources.go",
@@ -4074,6 +4076,7 @@
       "entries": [
         "job:adjudicate",
         "job:decide",
+        "job:stale_reason_sweep",
         "module:internal/app/chat/domain.go",
         "module:internal/app/chat/handler.go",
         "module:internal/app/chat/limits.go",
@@ -4101,7 +4104,8 @@
         "module:internal/app/respond/service.go",
         "module:internal/app/respond/webhook.go",
         "module:internal/jobs/adjudicate.go",
-        "module:internal/jobs/respond.go"
+        "module:internal/jobs/respond.go",
+        "module:internal/jobs/stale_reason.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4220,6 +4224,7 @@
         "module:internal/app/correlate/edge_stream.go",
         "module:internal/app/correlate/executes_as.go",
         "module:internal/app/correlate/federation.go",
+        "module:internal/app/correlate/federation_subject.go",
         "module:internal/app/correlate/gcp_firewall.go",
         "module:internal/app/correlate/gcp_firewall_exposure.go",
         "module:internal/app/correlate/gcp_impersonation.go",
@@ -5258,6 +5263,7 @@
         "schedule:RefreshSCCArgs",
         "schedule:RunSavedQueriesArgs",
         "schedule:RuntimeAlertSweepArgs",
+        "schedule:StaleReasonSweepArgs",
         "schedule:SuppressionExpiryArgs",
         "worker:AccountIaCRollupWorker",
         "worker:AdjudicateWorker",
@@ -5291,6 +5297,7 @@
         "worker:RuntimeAlertWorker",
         "worker:SCCWorker",
         "worker:SavedQueryWorker",
+        "worker:StaleReasonSweepWorker",
         "worker:SuppressionExpiryWorker",
         "worker:SyncWorker",
         "worker:VMVulnWorker",
@@ -5835,8 +5842,10 @@
         "module:internal/app/ciem/privesc.go",
         "module:internal/app/ciem/privesc_aws.go",
         "module:internal/app/ciem/privesc_azure.go",
+        "module:internal/app/ciem/privesc_conditions.go",
         "module:internal/app/ciem/privesc_gcp.go",
         "module:internal/app/ciem/privesc_proof.go",
+        "module:internal/app/ciem/service_role.go",
         "module:internal/app/ciem/unproven_score.go",
         "module:internal/app/ciem/granted_by.go",
         "module:internal/app/ciem/privesc_refute.go",
@@ -5990,8 +5999,10 @@
         "module:internal/app/findingctx/handler.go",
         "module:internal/app/findingctx/narrative.go",
         "module:internal/app/findingctx/service.go",
+        "module:internal/app/findingctx/stale.go",
         "module:internal/app/findingctx/where.go",
         "module:internal/app/findingctx/where_environment.go",
+        "module:internal/app/findingctx/where_owner.go",
         "module:internal/app/findingctx/where_text.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6769,6 +6780,7 @@
         "migration:migrations/postgres/00051_owner_settings.sql",
         "migration:migrations/postgres/00052_connector_environment.sql",
         "migration:migrations/postgres/00053_enrich_cache_logic_version.sql",
+        "migration:migrations/postgres/00058_reasoning_cache_logic_version.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

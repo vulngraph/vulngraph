@@ -117,6 +117,16 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 	return nil
 }
 
+// ListStale returns the findings whose plan was decided under another logic
+// version than LogicVersion, oldest decision first, at most limit.
+func (r *PGRepo) ListStale(ctx context.Context, limit int) ([]string, error) {
+	ids, err := r.q.ListStaleReasoning(ctx, sqlcgen.ListStaleReasoningParams{LogicVersion: LogicVersion, Limit: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("ListStale: %w", err)
+	}
+	return ids, nil
+}
+
 // DeleteForFindings removes cache entries for the given finding IDs, forcing
 // a cache miss on the next Decide. Raw pool query (like enrichcache's
 // equivalent) rather than sqlc, for a variadic-length delete that doesn't

@@ -61,3 +61,12 @@ ON CONFLICT (finding_id) DO UPDATE SET
     safety_band        = EXCLUDED.safety_band,
     escalation_reason  = EXCLUDED.escalation_reason,
     logic_version      = EXCLUDED.logic_version;
+
+-- name: ListStaleReasoning :many
+-- Findings whose cached plan was decided under another reasoning logic
+-- version than the current one, oldest decision first: what the stale-reason
+-- sweep re-decides, a bounded window per run.
+SELECT finding_id FROM reasoning_cache
+WHERE logic_version <> $1
+ORDER BY decided_at
+LIMIT $2;

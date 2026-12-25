@@ -195,6 +195,41 @@ func (q *Queries) ListPendingReasoningFor(ctx context.Context, findingIds []stri
 	return items, nil
 }
 
+const listStaleReasoning = `-- name: ListStaleReasoning :many
+SELECT finding_id FROM reasoning_cache
+WHERE logic_version <> $1
+ORDER BY decided_at
+LIMIT $2
+`
+
+type ListStaleReasoningParams struct {
+	LogicVersion string
+	Limit        int32
+}
+
+// Findings whose cached plan was decided under another reasoning logic
+// version than the current one, oldest decision first: what the stale-reason
+// sweep re-decides, a bounded window per run.
+func (q *Queries) ListStaleReasoning(ctx context.Context, arg ListStaleReasoningParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStaleReasoning, arg.LogicVersion, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var finding_id string
+		if err := rows.Scan(&finding_id); err != nil {
+			return nil, err
+		}
+		items = append(items, finding_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertReasoningCache = `-- name: UpsertReasoningCache :exec
 INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,

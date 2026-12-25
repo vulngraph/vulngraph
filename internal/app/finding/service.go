@@ -32,6 +32,7 @@ type Repo interface {
 	OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error)
 	OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource, excl []ExcludedScope) (map[ControlCheck]GradeCounts, error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
+	OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
 	AgeIntegrity(ctx context.Context) (AgeIntegrity, error)
@@ -498,6 +499,16 @@ func (s *Service) OpenResourceSets(ctx context.Context, checkIDs []string) (map[
 		return nil, fmt.Errorf("OpenResourceSets: %w", err)
 	}
 	return out, nil
+}
+
+// OpenCountsByResource counts a resource's open findings (total, critical,
+// KEV) in one read, the set List returns for its ResourceID.
+func (s *Service) OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error) {
+	c, err := s.repo.OpenCountsByResource(ctx, resourceID)
+	if err != nil {
+		return ResourceCounts{}, fmt.Errorf("OpenCountsByResource: %w", err)
+	}
+	return c, nil
 }
 
 // CountByCheckID returns the number of distinct resources with a finding of the

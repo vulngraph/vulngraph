@@ -330,6 +330,22 @@ func (f *fakeRepo) AgeIntegrity(_ context.Context) (AgeIntegrity, error) {
 	return out, nil
 }
 
+func (f *fakeRepo) OpenCountsByResource(_ context.Context, resourceID string) (ResourceCounts, error) {
+	var c ResourceCounts
+	for _, fnd := range f.stored {
+		if fnd.ResourceID == resourceID && fnd.ResolvedAt.IsZero() {
+			c.Total++
+			if fnd.Severity == SeverityCritical {
+				c.Critical++
+			}
+			if fnd.KnownExploited {
+				c.KEV++
+			}
+		}
+	}
+	return c, nil
+}
+
 func (f *fakeRepo) CountByCheckID(_ context.Context, source, checkID string) (int, error) {
 	seen := map[string]bool{}
 	for _, fnd := range f.stored {

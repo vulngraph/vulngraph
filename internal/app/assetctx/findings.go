@@ -25,33 +25,42 @@ func (s *Service) assetFindings(ctx context.Context, a asset.Asset) (list []find
 	if err != nil {
 		return nil, findingTally{}, fmt.Errorf("by name: %w", err)
 	}
-	// A new slice: sorting in byID's backing array would move the row the
-	// tally's cursor resumes after.
+	// A new slice: sorting in byID's backing array would reorder the page.
 	all := slices.Concat(byID, byName)
 	// The name-keyed rows are appended after the ID-keyed ones; a high-score
 	// threat detection must not land behind lower-scoring findings.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Score > all[j].Score })
 	tally = findingTally{listed: len(all), complete: !nameAtLeast}
 	tally.add(all)
-	if len(byID) >= findingsReadLimit {
-		complete, err := s.tallyPastPage(ctx, a.ID, byID[len(byID)-1], &tally)
-		if err != nil {
-			return nil, findingTally{}, fmt.Errorf("tally: %w", err)
-		}
-		tally.complete = tally.complete && complete
+	if len(byID) < findingsReadLimit {
+		return all, tally, nil
 	}
+	// The page is full, so the ID-keyed findings may go on past it: count
+	// them in one read (the name-keyed ones are already all listed or flagged
+	// by nameAtLeast). Without a counter the page's tally is a floor.
+	if s.counts == nil {
+		tally.complete = false
+		return all, tally, nil
+	}
+	c, err := s.counts.OpenCountsByResource(ctx, a.ID)
+	if err != nil {
+		return nil, findingTally{}, fmt.Errorf("count: %w", err)
+	}
+	named := findingTally{}
+	named.add(byName)
+	// The count is read after the page; a finding resolved between them can
+	// leave it below the page, which is never a total.
+	tally.total = max(c.Total, len(byID)) + named.total
+	tally.critical = c.Critical + named.critical
+	tally.kev = c.KEV + named.kev
 	return all, tally, nil
 }
 
 // findingsReadLimit bounds each findings read.
 const findingsReadLimit = 100
 
-// findingTallyLimit bounds how many findings an asset's tally counts: past
-// it the total is a lower bound.
-const findingTallyLimit = 2000
-
 // findingTally counts an asset's findings, listed or not. complete is false
-// when the count stopped at a read limit, so total is a lower bound.
+// when the count could not cover them all, so total is a lower bound.
 type findingTally struct {
 	total, critical, kev, listed int
 	complete                     bool
@@ -67,25 +76,6 @@ func (t *findingTally) add(fs []finding.Finding) {
 			t.kev++
 		}
 	}
-}
-
-// tallyPastPage pages on through the asset's ID-keyed findings after last, in
-// the same score order, adding each page to t. complete is true once a short
-// page ends them, false when findingTallyLimit stopped the count first.
-func (s *Service) tallyPastPage(ctx context.Context, assetID string, last finding.Finding, t *findingTally) (complete bool, err error) {
-	cursor := finding.EncodeCursor(last, true)
-	for t.total < findingTallyLimit {
-		page, err := s.findings.List(ctx, finding.Filter{ResourceID: assetID, SortByScore: true, Limit: findingsReadLimit, Cursor: cursor})
-		if err != nil {
-			return false, fmt.Errorf("tallyPastPage: %w", err)
-		}
-		t.add(page)
-		if len(page) < findingsReadLimit {
-			return true, nil
-		}
-		cursor = finding.EncodeCursor(page[len(page)-1], true)
-	}
-	return false, nil
 }
 
 // nameKeyedSources lists the (finding source, resource type) pairs whose

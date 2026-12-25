@@ -32,9 +32,10 @@ func (f fakeBlast) BlastRadius(context.Context, string, int) (asset.BlastRadius,
 // fakeFindings answers List by exact ResourceID + Source, the way the CH repo
 // does, so a test can tell an ID-keyed query from a name-keyed one.
 type fakeFindings struct {
-	byKey  map[string][]finding.Finding // keyed "<resource_id>|<source>"
-	errFor string                       // a Source whose read fails
-	called []finding.Filter
+	byKey   map[string][]finding.Finding // keyed "<resource_id>|<source>"
+	errFor  string                       // a Source whose read fails
+	called  []finding.Filter
+	counted int
 }
 
 func (f *fakeFindings) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
@@ -55,6 +56,22 @@ func (f *fakeFindings) List(_ context.Context, flt finding.Filter) ([]finding.Fi
 		rows = rows[:flt.Limit]
 	}
 	return rows, nil
+}
+
+// OpenCountsByResource counts the ID-keyed rows as the one-read count does.
+func (f *fakeFindings) OpenCountsByResource(_ context.Context, resourceID string) (finding.ResourceCounts, error) {
+	f.counted++
+	var c finding.ResourceCounts
+	for _, r := range f.byKey[resourceID+"|"] {
+		c.Total++
+		if r.Severity == finding.SeverityCritical {
+			c.Critical++
+		}
+		if r.KnownExploited {
+			c.KEV++
+		}
+	}
+	return c, nil
 }
 
 // fakeSuppressions serves fixed rows; a row is expired once its expiry passed.
@@ -238,10 +255,10 @@ func TestInvestigate_MergesNameKeyedGuardDutyFinding(t *testing.T) {
 	require.Contains(t, out["investigation_summary"], "2 findings")
 }
 
-// The tally resumes after the last ID-keyed row read. Merging the name-keyed
-// rows and sorting must not do so in that page's backing array, or the
-// cursor names another row and the tally counts some findings twice.
-func TestInvestigate_TallyResumesAfterTheReadPageWhenNameKeyedRowsSortFirst(t *testing.T) {
+// Merging the name-keyed rows and sorting must not do so in the ID-keyed
+// page's backing array, and the count adds the name-keyed rows to the one
+// read of the ID-keyed ones, each once.
+func TestInvestigate_CountsIDAndNameKeyedFindingsOnce(t *testing.T) {
 	const roleName = "app-role"
 	roleARN := "arn:aws:iam::111111111111:role/" + roleName
 	byID := make([]finding.Finding, 150)
@@ -253,7 +270,7 @@ func TestInvestigate_TallyResumesAfterTheReadPageWhenNameKeyedRowsSortFirst(t *t
 		roleName + "|aws_guardduty": {{ID: "gd-1", Score: 255, Source: "aws_guardduty", ResourceType: "iam_user", ResourceID: roleName}},
 	}}
 	a := asset.Asset{ID: roleARN, Name: roleName, Type: "iam_role"}
-	out := NewService(fakeBlast{a: a}, findings).Investigate(context.Background(), a, match, 20)
+	out := NewService(fakeBlast{a: a}, findings).WithFindingCounts(findings).Investigate(context.Background(), a, match, 20)
 	require.Equal(t, 151, out["findings_count"], "every finding once: 150 by id and one by name")
 	require.Equal(t, "gd-1", out["findings"].([]FindingView)[0].ID)
 }
@@ -314,27 +331,30 @@ func TestInvestigate_FindingsCountIsALowerBoundWhenTheReadHitsItsLimit(t *testin
 		}
 		return fs
 	}
-	t.Run("a full first page is counted on to the exact total", func(t *testing.T) {
+	t.Run("a full first page is counted to the exact total in one read", func(t *testing.T) {
 		fs := rows(112)
 		for i := range fs {
 			if i >= 105 {
 				fs[i].Severity = finding.SeverityCritical
 			}
 		}
-		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(fs...)).
+		findings := assetFindingsByID(fs...)
+		out := NewService(fakeBlast{a: testAsset}, findings).WithFindingCounts(findings).
 			Investigate(context.Background(), testAsset, match, 20)
 		require.NotContains(t, out, "findings_count_at_least")
 		require.Equal(t, 112, out["findings_count"])
+		require.Len(t, findings.called, 1, "one page read, no paging on")
+		require.Equal(t, 1, findings.counted, "one count read")
 		require.Len(t, out["findings"], findingsReadLimit, "the list stays one page")
 		require.Contains(t, out["investigation_summary"], "112 findings (7 critical, 0 KEV",
 			"the counts cover every finding, not the listed ones")
 		require.NotContains(t, out["investigation_summary"], "at least")
 	})
-	t.Run("a count past the tally limit is a lower bound", func(t *testing.T) {
-		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingTallyLimit+5)...)).
+	t.Run("without a counter a full page is a lower bound", func(t *testing.T) {
+		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit+5)...)).
 			Investigate(context.Background(), testAsset, match, 20)
 		require.Equal(t, true, out["findings_count_at_least"])
-		require.Contains(t, out["investigation_summary"], fmt.Sprintf("at least %d findings", findingTallyLimit))
+		require.Contains(t, out["investigation_summary"], fmt.Sprintf("at least %d findings", findingsReadLimit))
 	})
 	t.Run("a short read is the whole list", func(t *testing.T) {
 		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit-1)...)).

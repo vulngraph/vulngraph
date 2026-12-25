@@ -75,10 +75,24 @@ type Service struct {
 	impact          ImpactAssets    // nil => runtime impact unknown (runtime_impact.go)
 	packageFindings PackageFindings // nil => findings on an image's or VM's packages unknown
 	risk            RiskReader      // nil => the reachable assets' risk is unknown
+	counts          FindingCounter  // nil => a full findings page is counted as a floor
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
 	return &Service{assets: assets, findings: findings}
+}
+
+// FindingCounter counts a resource's open findings in one read.
+// finding.Service implements it.
+type FindingCounter interface {
+	OpenCountsByResource(ctx context.Context, resourceID string) (finding.ResourceCounts, error)
+}
+
+// WithFindingCounts wires the one-read count investigate_resource states past
+// its listed page. Without it a full page reads as a lower bound.
+func (s *Service) WithFindingCounts(c FindingCounter) *Service {
+	s.counts = c
+	return s
 }
 
 // WithRisk wires the finding rollup the reachable assets are ranked by.

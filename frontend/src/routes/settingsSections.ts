@@ -35,11 +35,22 @@ export const SETTINGS_SECTION_IDS = Object.keys(SETTINGS_SECTIONS) as SettingsSe
 
 const DEFAULT_SECTION: SettingsSectionId = "connectors";
 
-// settingsSection reads ?sub=. Unknown values (old bookmarks, typos) fall back
-// to the first section instead of rendering an empty page.
-export function settingsSection(search: Record<string, unknown>): SettingsSectionId {
-  const requested = typeof search.sub === "string" ? search.sub : DEFAULT_SECTION;
-  return (SETTINGS_SECTION_IDS as string[]).includes(requested)
-    ? (requested as SettingsSectionId)
-    : DEFAULT_SECTION;
+// sectionKey folds an id or label to letters and digits, so ?sub=llm-usage,
+// llm_usage and LLMUsage all name the "LLM Usage" section (llmusage).
+const sectionKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// resolveSettingsSection reads ?sub=. No sub opens the default section; a sub
+// that names no section is returned as unknown, so the page can say so rather
+// than silently showing Connectors for a typo or an old bookmark.
+export function resolveSettingsSection(search: Record<string, unknown>): { id: SettingsSectionId } | { unknown: string } {
+  if (typeof search.sub !== "string" || search.sub === "") return { id: DEFAULT_SECTION };
+  const key = sectionKey(search.sub);
+  const id = SETTINGS_SECTION_IDS.find((s) => s === key || sectionKey(SETTINGS_SECTIONS[s].label) === key);
+  return id ? { id } : { unknown: search.sub };
+}
+
+// settingsSection is the open section's id, or undefined when ?sub= names none.
+export function settingsSection(search: Record<string, unknown>): SettingsSectionId | undefined {
+  const r = resolveSettingsSection(search);
+  return "id" in r ? r.id : undefined;
 }

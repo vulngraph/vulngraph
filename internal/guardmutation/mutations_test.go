@@ -363,7 +363,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestQueue_UnresolvedResourceTypeIsUnknownNotColdStart", Pkg: "./internal/app/govern",
-		File: "internal/app/govern/service.go",
+		File: "internal/app/govern/queue_reads.go",
 		Old:  "\t\tif k.resourceType == \"\" {\n", New: "\t\tif false && k.resourceType == \"\" {\n",
 		Why: "a cluster whose findings did not resolve to a resource type is labelled cold start instead of unknown",
 	},

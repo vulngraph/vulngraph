@@ -360,18 +360,12 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 		// confidence lookup, so it is a real measurement even when the lookup
 		// failed. Set it before the guards rather than discarding it.
 		items[i].Unlocks = counts[k] - 1
-		if k.resourceType == "" {
-			// No finding in the cluster resolved to a resource type, so the
-			// key describes nothing. The ledger holds no outcome under it and
-			// would answer cold start, which is a claim about a real key:
-			// skip the lookup and leave the confidence unknown.
-			continue
-		}
 		cached := cache[k]
 		if !cached.ok {
 			// Best-effort: leave the CONFIDENCE fields at zero and leave
 			// ConfidenceKnown false, so neither the sort below nor the UI reads
-			// this item's zeros as measurements.
+			// this item's zeros as measurements. A key with no resource type
+			// is never looked up (lookupConfidence), so it lands here too.
 			continue
 		}
 		items[i].ConfidenceKnown = true

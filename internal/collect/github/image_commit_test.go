@@ -268,6 +268,12 @@ func TestCommitPrefix(t *testing.T) {
 		"sha-c0ffee1": "c0ffee1", "sha-0123abcdef": "0123abcdef",
 		"abc123": "", "1234567": "", "sha-1234567": "", "20240611": "", strings.Repeat("a", 41): "",
 		"ABC1234": "", "v1.2.3": "", "latest": "", "": "", "abc1234-dirty": "", "sha-": "", "sha256-abc1234": "",
+		// A CI build that pushes to a registry stamps the commit after a
+		// version, git describe's count, or a branch name.
+		"0.21.0-e726b8a": "e726b8a", "v1.2.3-c0ffee1": "c0ffee1", "1.2.3-rc.1-c0ffee1": "c0ffee1",
+		"v1.2.3-4-gabc1234": "abc1234", "main-abc1234": "abc1234", "release_abc1234": "abc1234",
+		"feature-x-0123abcdef": "0123abcdef", "1.2.3-1234567": "", "build-20240611": "", "1.2.3": "",
+		"sha256-abc1234def": "", "1.2.3-abc1234-dirty": "",
 	} {
 		got, ok := asset.CommitPrefix(tag)
 		require.Equal(t, want, got, tag)

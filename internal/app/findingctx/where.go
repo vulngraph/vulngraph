@@ -648,6 +648,8 @@ func ownerProvenanceWords(provenance, repo string) string {
 		return "a workflow in " + repo + " references it"
 	case "tag_commit":
 		return "the image tag is a commit of " + repo
+	case "oci_revision":
+		return "the image's OCI revision annotation names a commit of " + repo
 	}
 	return "a link whose derivation is not recorded"
 }

@@ -502,8 +502,8 @@ For a package or a container image, `get_asset_context` returns a `locations` bl
 `GET /api/assets/{id}/locations`: the container images that ship the package (`repository`, `tag`, `digest`,
 `account_id`, `region`, `in_registry`, `in_registry_known`, `pushed_at`), the workloads running each image
 (`running_count`, and `running`, the first ten, each with the ECS or Kubernetes `cluster` it runs in, never a
-region) and the repositories linked to it (`owners`, each with the `provenance` of the link, `image_ref`
-or `tag_commit`, and its `confidence`; a `tag_commit` owner also carries the `tag`, `searched_repos` (how many
+region) and the repositories linked to it (`owners`, each with the `provenance` of the link, `image_ref`,
+`tag_commit` or `oci_revision` (the image's own revision annotation, verified in the annotated repository), and its `confidence`; a `tag_commit` or `oci_revision` owner also carries the `tag`, `searched_repos` (how many
 repositories the commit search covered), the `commit` it names and `oci_source` `agrees` when the image's own OCI source annotation names the same commit; an OCI source alone is unverified and appears only in `owner_reason`). One package is shared by every image that ships it, so the package itself has no single location.
 
 Read the flags before trusting a count. `known: false` means the locations were not read, never that the package

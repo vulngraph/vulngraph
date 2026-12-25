@@ -53,10 +53,15 @@ import (
 // sets none, so as a defined_in edge it would make the base image's repository
 // the derived image's owner (ResolveOwnership's declaring-repository tier) and
 // take the derived image's hop count (defined_in is Inherit). It is shown as
-// unverified lineage instead (asset.Service's owner reason). It counts only
-// as corroboration: a manifest annotation naming the same repository and a
+// unverified lineage instead (asset.Service's owner reason). It counts as
+// corroboration: a manifest annotation naming the same repository and a
 // revision that agrees with a lone tag commit match grades that commit link
-// medium, with oci_source=agrees.
+// medium, with oci_source=agrees. And a manifest annotation's revision (never
+// a label's) is checked against GitHub like a tag: the row it leaves (via
+// oci_revision) matches only when that commit is in exactly the repository
+// the annotation names, before the push, and links with provenance
+// oci_revision; that is how an image a workflow builds with a plain version
+// tag is linked, on evidence rather than on the annotation's word.
 type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
@@ -197,6 +202,12 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
 		}
 		if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
 			props["confidence"] = confidenceMedium
+		}
+		// The commit came from the image's own revision annotation, found in
+		// the repository its source annotation names: still the source, not
+		// the builder, so never high.
+		if match.Metadata[asset.MetaImageCommitVia] == asset.ImageCommitViaRevision {
+			props["provenance"] = asset.ImageCommitViaRevision
 		}
 		if ociSourceAgrees(sources[id], match.Metadata["repo"], sha) {
 			props["confidence"], props["oci_source"] = confidenceMedium, "agrees"

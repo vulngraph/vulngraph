@@ -27,9 +27,25 @@ const (
 	imageCommitRotation = time.Hour
 )
 
-// commitTagRE is the ClickHouse spelling of CommitPrefix's pattern; the Go
-// check still runs on every row read.
-const commitTagRE = `:(?:sha-)?([0-9a-f]{7,40})$`
+// commitTagRE is the ClickHouse spelling of CommitPrefix's pattern, on the
+// whole image name (the tag follows its last ':'); the Go check still runs on
+// every row read. [.] rather than an escaped dot: a ClickHouse string literal
+// reads its own escapes.
+const commitTagRE = `:(?:(?:v?[0-9]+(?:[.][0-9]+)+(?:[-+.][0-9A-Za-z]+)*|[A-Za-z][0-9A-Za-z._-]*)[-_+.])?(?:sha-|g)?([0-9a-f]{7,40})$`
+
+// currentImageCommitChecks selects the images one connector (the ? argument)
+// holds a current commit check of: a match within imageCommitMatchRecheck, a
+// miss within imageCommitMissRecheck (imageCommitUndatedRecheck when the push
+// time is unknown).
+var currentImageCommitChecks = `
+		SELECT JSONExtractString(argMax(metadata, synced_at), 'target_id') FROM assets
+		WHERE type = '` + TypeDeclaredImageCommit + `' AND JSONExtractString(metadata, '` + MetaImageCommitConnector + `') = ?
+		GROUP BY id
+		HAVING max(last_seen) > now() - toIntervalSecond(
+			multiIf(JSONExtractString(argMax(metadata, synced_at), '` + MetaImageCommitVerdict + `') = '` + ImageCommitMatch + `', ` +
+	strconv.Itoa(int(imageCommitMatchRecheck.Seconds())) + `,
+				JSONExtractString(argMax(metadata, synced_at), '` + MetaPushedAt + `') = '', ` +
+	strconv.Itoa(int(imageCommitUndatedRecheck.Seconds())) + `, ` + strconv.Itoa(int(imageCommitMissRecheck.Seconds())) + `))`
 
 // selectImageTagCandidates picks live container images whose tag is
 // commit-shaped and that hold no current commit check by one connector, in an
@@ -46,16 +62,7 @@ var selectImageTagCandidates = `SELECT id, latest_name, pushed FROM (
 		SELECT id FROM assets WHERE type = 'container_image' AND match(name, '` + commitTagRE + `'))
 	GROUP BY id
 ) WHERE match(extract(latest_name, '` + commitTagRE + `'), '[a-f]')
-	AND id NOT IN (
-		SELECT JSONExtractString(argMax(metadata, synced_at), 'target_id') FROM assets
-		WHERE type = '` + TypeDeclaredImageCommit + `' AND JSONExtractString(metadata, '` + MetaImageCommitConnector + `') = ?
-		GROUP BY id
-		HAVING max(last_seen) > now() - toIntervalSecond(
-			multiIf(JSONExtractString(argMax(metadata, synced_at), '` + MetaImageCommitVerdict + `') = '` + ImageCommitMatch + `', ` +
-	strconv.Itoa(int(imageCommitMatchRecheck.Seconds())) + `,
-				JSONExtractString(argMax(metadata, synced_at), '` + MetaPushedAt + `') = '', ` +
-	strconv.Itoa(int(imageCommitUndatedRecheck.Seconds())) + `, ` + strconv.Itoa(int(imageCommitMissRecheck.Seconds())) + `))
-	)
+	AND id NOT IN (` + currentImageCommitChecks + `)
 ORDER BY sipHash64(id, intDiv(toUnixTimestamp(now()), ` + strconv.Itoa(int(imageCommitRotation.Seconds())) + `))
 LIMIT ?`
 
@@ -80,8 +87,9 @@ var repoImageCoverageCounts = `SELECT connector, if(seen > now() - INTERVAL ` + 
 ) WHERE seen > owner_seen - INTERVAL ` + strconv.Itoa(int(repoListingWindow.Seconds())) + ` SECOND
 GROUP BY connector, bucket`
 
-// ImageTagCandidates returns up to limit images whose commit-shaped tag has no
-// current commit check by connectorID.
+// ImageTagCandidates returns up to limit images whose commit-shaped tag, or
+// failing that whose OCI revision annotation, has no current commit check by
+// connectorID.
 func (r *CHRepo) ImageTagCandidates(ctx context.Context, connectorID string, limit int) ([]ImageTagCandidate, error) {
 	if limit < 1 || limit > 1000 || connectorID == "" {
 		return nil, fmt.Errorf("ImageTagCandidates: invalid read bounds")
@@ -109,6 +117,19 @@ func (r *CHRepo) ImageTagCandidates(ctx context.Context, connectorID string, lim
 	}, selectImageTagCandidates, connectorID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ImageTagCandidates: %w", err)
+	}
+	// What is left of the budget goes to images whose own OCI annotations name
+	// their commit: a plain version tag ("0.21.0") names none.
+	if len(out) < limit {
+		seen := make(map[string]bool, len(out))
+		for _, c := range out {
+			seen[c.ImageID] = true
+		}
+		more, err := r.imageRevisionCandidates(ctx, connectorID, limit-len(out), seen)
+		if err != nil {
+			return nil, fmt.Errorf("ImageTagCandidates: %w", err)
+		}
+		out = append(out, more...)
 	}
 	return out, nil
 }

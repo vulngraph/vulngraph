@@ -27,6 +27,27 @@ func TestImageOwnership_OCISourceAloneLinksNothing(t *testing.T) {
 	}
 }
 
+// An image a workflow built with a plain version tag is linked by the commit
+// its own revision annotation names, once GitHub found that commit in the
+// annotated repository: provenance oci_revision, medium, never high.
+func TestImageOwnership_VerifiedRevisionLinks(t *testing.T) {
+	const img, repo = "image/sha256:aaa", "example-corp/payments-api"
+	check := imageCommitCheck("conn-a", img, asset.ImageCommitMatch, repo, "1.4.0")
+	check.Metadata[asset.MetaImageCommitVia] = asset.ImageCommitViaRevision
+	g := NewGraph([]asset.Asset{
+		liveImage(img, "ghcr.io/example-corp/payments-api:1.4.0"),
+		check,
+		collect.ImageSourceAsset(img, repo, testImageSHA, asset.ImageSourceAnnotation, time.Now()),
+		repoAsset(repo),
+	})
+	edges := ImageOwnership{}.Correlate(g)
+	require.Len(t, edges, 1)
+	require.Equal(t, repo, edges[0].DstID)
+	require.Equal(t, asset.ImageCommitViaRevision, edges[0].Properties["provenance"])
+	require.Equal(t, "medium", edges[0].Properties["confidence"])
+	require.Equal(t, "agrees", edges[0].Properties["oci_source"])
+}
+
 // A lone tag commit match is corroborated only by the image's own annotation
 // naming the same repository with an agreeing revision: then a short tag
 // prefix grades medium. A label, another repository or a disagreeing or short

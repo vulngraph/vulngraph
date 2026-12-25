@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -112,7 +113,7 @@ func (c *Collector) collectImageCommits(ctx context.Context, baseURL, token, con
 	var out []asset.Asset
 	searches := 0
 	for _, cand := range candidates {
-		prefix, ok := asset.CommitPrefix(cand.Tag)
+		prefix, ok := commitToCheck(cand)
 		if !ok {
 			continue
 		}
@@ -170,6 +171,9 @@ func imageCommitRow(cand asset.ImageTagCandidate, connectorID string, answer com
 	if !cand.PushedAt.IsZero() {
 		meta[asset.MetaPushedAt] = cand.PushedAt.UTC().Format(time.RFC3339)
 	}
+	if cand.Revision != "" {
+		meta[asset.MetaImageCommitVia] = asset.ImageCommitViaRevision
+	}
 	commits := map[string]commitHit{}
 	for _, h := range answer.hits {
 		commits[strings.ToLower(h.repo)+"@"+h.sha] = h
@@ -184,6 +188,12 @@ func imageCommitRow(cand asset.ImageTagCandidate, connectorID string, answer com
 			h = only
 		}
 		if !listed[strings.ToLower(h.repo)] {
+			meta[asset.MetaImageCommitVerdict] = asset.ImageCommitAmbiguous
+			break
+		}
+		// A revision links only to the repository the same annotations name:
+		// a commit found elsewhere says the two disagree.
+		if cand.Revision != "" && !strings.EqualFold(h.repo, cand.SourceRepo) {
 			meta[asset.MetaImageCommitVerdict] = asset.ImageCommitAmbiguous
 			break
 		}
@@ -285,4 +295,18 @@ func waitFor(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// revisionRE is a full or abbreviated git SHA-1, as an OCI revision
+// annotation carries it.
+var revisionRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// commitToCheck is the commit prefix an image's check searches for: its OCI
+// revision annotation when its own manifest names one (the commit the build
+// that pushed it recorded), else its tag when the tag is commit-shaped.
+func commitToCheck(cand asset.ImageTagCandidate) (string, bool) {
+	if rev := strings.ToLower(cand.Revision); revisionRE.MatchString(rev) && strings.ContainsAny(rev, "abcdef") {
+		return rev, true
+	}
+	return asset.CommitPrefix(cand.Tag)
 }

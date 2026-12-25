@@ -3154,7 +3154,7 @@ export interface components {
         ImageOwner: {
             id: string;
             name: string;
-            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). An OCI source label alone never links: it is unverified (owner_reason names it). */
+            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) tag_commit (the image tag is a commit of the repository) or oci_revision (the commit the image's own OCI revision annotation names, found by GitHub in the repository the annotation names). An OCI source label alone never links: it is unverified (owner_reason names it). */
             provenance: string;
             /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters, or when the image's own OCI source annotation names the same repository and commit (oci_source agrees). */
             confidence?: string;

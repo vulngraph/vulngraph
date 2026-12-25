@@ -31,7 +31,15 @@ const (
 	// installation's repositories, read or not — commit search does not depend
 	// on a repository's source having been read.
 	MetaImageCommitRepos = "searched_repos"
+	// MetaImageCommitVia is what named the commit: ImageCommitViaRevision for
+	// the image's OCI revision annotation, absent for its tag.
+	MetaImageCommitVia = "via"
 )
+
+// ImageCommitViaRevision marks a commit check of an image's OCI revision
+// annotation (org.opencontainers.image.revision on its own manifest), the
+// commit a CI build that pushes the image records.
+const ImageCommitViaRevision = "oci_revision"
 
 // Verdicts of a commit check. Only ImageCommitMatch links the image.
 const (
@@ -57,18 +65,22 @@ func ImageCommitID(connectorID, imageID string) string {
 	return TypeDeclaredImageCommit + ":" + connectorID + ":" + imageID
 }
 
-// commitShapedRE is an abbreviated or full git SHA-1, bare or in
-// docker/metadata-action's "sha-<short>" form.
-var commitShapedRE = regexp.MustCompile(`^(?:sha-)?([0-9a-f]{7,40})$`)
+// commitShapedRE is an abbreviated or full git SHA-1 ending a tag: bare, in
+// docker/metadata-action's "sha-<short>" form, after a version
+// ("0.21.0-e726b8a", git describe's "v1.2.3-4-gabc1234") or after a branch
+// or channel name ("main-abc1234"), the shapes a CI build that pushes to a
+// registry stamps. Its ClickHouse spelling is commitTagRE.
+var commitShapedRE = regexp.MustCompile(`^(?:(?:v?[0-9]+(?:[.][0-9]+)+(?:[-+.][0-9A-Za-z]+)*|[A-Za-z][0-9A-Za-z._-]*)[-_+.])?(?:sha-|g)?([0-9a-f]{7,40})$`)
 
 // CommitPrefix returns the commit prefix an image tag could be: the tag itself,
-// or the hex after "sha-". An all-digit tag is refused: build numbers and dates
-// (20240611) are hex too, and would prefix-match some commit somewhere by
-// chance. Looking like a SHA is a weak signal; only a commit found by
+// or the hex that ends it after "sha-", a version or a branch name. An all-digit
+// prefix is refused: build numbers and dates (20240611) are hex too, and would
+// prefix-match some commit somewhere by chance; so is a "sha256-" tag, which
+// names a digest. Looking like a SHA is a weak signal; only a commit found by
 // ImageCommitMatch links anything.
 func CommitPrefix(tag string) (string, bool) {
 	m := commitShapedRE.FindStringSubmatch(tag)
-	if m == nil || !strings.ContainsAny(m[1], "abcdef") {
+	if m == nil || !strings.ContainsAny(m[1], "abcdef") || strings.HasPrefix(strings.ToLower(tag), "sha256") {
 		return "", false
 	}
 	return m[1], true
@@ -96,6 +108,11 @@ type ImageTagCandidate struct {
 	Tag  string
 	// PushedAt is when the registry received the image; zero when unknown.
 	PushedAt time.Time
+	// Revision and SourceRepo are the commit and repository the image's own
+	// OCI manifest annotations name (declared_image_source of origin
+	// annotation), "" when it names none. A revision is checked like a tag:
+	// it links only when GitHub finds that commit in exactly that repository.
+	Revision, SourceRepo string
 }
 
 // MetaImageBuildCoverage is the github_repo metadata key saying whether the

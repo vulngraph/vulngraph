@@ -3892,13 +3892,13 @@ export interface components {
         IdentityAdmins: {
             /** @description Principals the privilege analysis decided are admin from fully read policies, boundary and SCPs. */
             confirmed: number;
-            /** @description Principals holding an admin grant whose verdict is unknown. The whole population, not the listed page. */
+            /** @description Principals with an admin-wide grant (possibly approximate, or beside a Deny) whose verdict is unknown. The whole population, not the listed page. */
             unconfirmed: number;
             /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it), `not_evaluated` (no verdict stamped yet). */
             unconfirmed_by_reason: {
                 [key: string]: number;
             };
-            /** @description One statement per reason, e.g. "12 principals hold an admin grant, unconfirmed: SCPs unread", then one per `unknown_by_reason`, e.g. "admin status unknown for 3 principals: policies unread". Absent when nothing is unconfirmed or unknown. */
+            /** @description One statement per reason, e.g. "12 principals: admin-wide grant, unconfirmed: SCPs unread" or "3 principals: approximate admin-wide grant, unconfirmed", then one per `unknown_by_reason`, e.g. "admin status unknown for 3 principals: policies unread". Absent when nothing is unconfirmed or unknown. */
             summary?: string;
             /** @description What evidence is missing for each reason. Absent when nothing is unconfirmed or unknown. */
             unknown_reason?: string;

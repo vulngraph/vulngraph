@@ -52,8 +52,8 @@ func TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed(t *testing.T) {
 	assert.Equal(t, 1, c.Admins.Confirmed, "a confirmed admin is counted apart")
 	assert.Equal(t, 3, c.Admins.Unconfirmed)
 	assert.Equal(t, map[string]int{AdminReasonSCPsUnread: 2, AdminReasonGrantUnresolved: 1}, c.Admins.UnconfirmedByReason)
-	assert.Equal(t, "2 principals hold an admin grant, unconfirmed: SCPs unread; "+
-		"1 principal holds an admin grant, unconfirmed: the grant is conditional or approximate", c.Admins.Summary)
+	assert.Equal(t, "2 principals: admin-wide grant, unconfirmed: SCPs unread; "+
+		"1 principal: approximate admin-wide grant, unconfirmed", c.Admins.Summary)
 	assert.Contains(t, c.Admins.UnknownReason, "SCPs that may cap them were not read")
 	assert.Contains(t, c.Admins.Remedy, "ListPoliciesForTarget")
 	require.Len(t, c.Admins.Principals, 3)
@@ -141,7 +141,7 @@ func TestBuildCensus_AdminStatusItCouldNotEvaluateIsCounted(t *testing.T) {
 	c = buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r1, r4}}, censusNow)
 	assert.Equal(t, 1, c.Admins.Unconfirmed)
 	assert.Equal(t, 1, c.Admins.Unknown)
-	assert.Equal(t, "1 principal holds an admin grant, unconfirmed: SCPs unread; admin status unknown for 1 principal: policies unread", c.Admins.Summary)
+	assert.Equal(t, "1 principal: admin-wide grant, unconfirmed: SCPs unread; admin status unknown for 1 principal: policies unread", c.Admins.Summary)
 }
 
 func TestIdentityQueriesReadTheAdminSignal(t *testing.T) {

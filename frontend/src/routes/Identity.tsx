@@ -522,7 +522,7 @@ function Tile({ title, value, cls, detail, excluded }: {
   );
 }
 
-// Zero confirmed admins is not "no admins" when principals hold an admin grant
+// Zero confirmed admins is not "no admins" when principals hold an admin-wide grant
 // the privilege analysis could not confirm (most often: SCPs unread), or when
 // some principals' policies were never read or could not be evaluated. The
 // note names them, says what is missing and how to read it.

@@ -224,15 +224,15 @@ func buildAdmins(principals []Principal, roles []Role) Admins {
 func adminWords(by map[string]int) (summary, reason string) {
 	var parts, reasons []string
 	if n := by[AdminReasonSCPsUnread]; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s an admin grant, unconfirmed: SCPs unread", n, principalsHold(n)))
-		reasons = append(reasons, "their own policies allow every action on every resource, but the organization's SCPs that may cap them were not read")
+		parts = append(parts, fmt.Sprintf("%d %s: admin-wide grant, unconfirmed: SCPs unread", n, principalsNoun(n)))
+		reasons = append(reasons, "their own policies reach admin-wide access (some beside a Deny or a condition), but the organization's SCPs that may cap them were not read")
 	}
 	if n := by[AdminReasonGrantUnresolved]; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s an admin grant, unconfirmed: the grant is conditional or approximate", n, principalsHold(n)))
+		parts = append(parts, fmt.Sprintf("%d %s: approximate admin-wide grant, unconfirmed", n, principalsNoun(n)))
 		reasons = append(reasons, "the grant survives only as an approximation (a Condition, NotAction or near-wildcard) or a conditional Deny may remove it")
 	}
 	if n := by[AdminReasonNotEvaluated]; n > 0 {
-		parts = append(parts, fmt.Sprintf("%d %s an admin grant, unconfirmed: not evaluated yet", n, principalsHold(n)))
+		parts = append(parts, fmt.Sprintf("%d %s: admin-wide grant, unconfirmed: not evaluated yet", n, principalsNoun(n)))
 		reasons = append(reasons, "the privilege analysis has not run over them since they were collected")
 	}
 	return strings.Join(parts, "; "), strings.Join(reasons, "; ")
@@ -264,9 +264,9 @@ func principalsWord(n int) string {
 	return "principals"
 }
 
-func principalsHold(n int) string {
+func principalsNoun(n int) string {
 	if n == 1 {
-		return "principal holds"
+		return "principal"
 	}
-	return "principals hold"
+	return "principals"
 }

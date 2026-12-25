@@ -133,7 +133,7 @@ test("Identity lists admin grants left unconfirmed by unread SCPs", async () => 
     confirmed: 0,
     unconfirmed: 51,
     unconfirmed_by_reason: { scps_unread: 51 },
-    summary: "51 principals hold an admin grant, unconfirmed: SCPs unread",
+    summary: "51 principals: admin-wide grant, unconfirmed: SCPs unread",
     unknown_reason: "the organization's SCPs that may cap them were not read",
     remedy: "connect the AWS Organizations management account",
     principals: [
@@ -145,7 +145,7 @@ test("Identity lists admin grants left unconfirmed by unread SCPs", async () => 
 
   renderApp("/investigate/identity");
 
-  expect(await screen.findByText(/51 principals hold an admin grant, unconfirmed: SCPs unread/)).toBeInTheDocument();
+  expect(await screen.findByText(/51 principals: admin-wide grant, unconfirmed: SCPs unread/)).toBeInTheDocument();
   expect(screen.getByText(/0 confirmed admins/)).toBeInTheDocument();
   expect(screen.getByText(/To confirm: connect the AWS Organizations management account/)).toBeInTheDocument();
   expect(screen.getByText("Show the first 1 of 51")).toBeInTheDocument();
@@ -175,7 +175,7 @@ test("Identity shows no admin note when every admin grant is confirmed", async (
   renderApp("/investigate/identity");
 
   expect(await screen.findByText("People with cloud access")).toBeInTheDocument();
-  expect(screen.queryByText(/hold an admin grant/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/admin-wide grant, unconfirmed/)).not.toBeInTheDocument();
 });
 
 // Roles an EKS cluster may assume with no connected cluster are named as such,

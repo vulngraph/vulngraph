@@ -233,7 +233,7 @@ components:
           description: Principals the privilege analysis decided are admin from fully read policies, boundary and SCPs.
         unconfirmed:
           type: integer
-          description: Principals holding an admin grant whose verdict is unknown. The whole population, not the listed page.
+          description: Principals with an admin-wide grant (possibly approximate, or beside a Deny) whose verdict is unknown. The whole population, not the listed page.
         unconfirmed_by_reason:
           type: object
           additionalProperties: { type: integer }
@@ -245,8 +245,9 @@ components:
         summary:
           type: string
           description: >
-            One statement per reason, e.g. "12 principals hold an admin grant,
-            unconfirmed: SCPs unread", then one per `unknown_by_reason`, e.g.
+            One statement per reason, e.g. "12 principals: admin-wide grant,
+            unconfirmed: SCPs unread" or "3 principals: approximate admin-wide
+            grant, unconfirmed", then one per `unknown_by_reason`, e.g.
             "admin status unknown for 3 principals: policies unread". Absent
             when nothing is unconfirmed or unknown.
         unknown_reason:

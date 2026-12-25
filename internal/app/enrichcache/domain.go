@@ -128,7 +128,12 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // is one owner; findings whose stored owner was an email re-enrich once.
 // v23: a blast floor of 0 bounds nothing, so the must-fix reason says "blast
 // radius unmeasured: <why>" instead of "unmeasured beyond a floor of 0".
-const LogicVersion = "v23"
+// v25: a package or container image finding's environment is where its
+// runners run (an image nothing runs is unknown unless it is prod), and a
+// connector's declared environment classifies its assets, so package and
+// image findings re-enrich once to be re-placed. (v24 is reserved for a
+// parallel branch.)
+const LogicVersion = "v25"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

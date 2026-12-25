@@ -25,7 +25,7 @@ type Cluster struct {
 	// Remediations is how many distinct remediation texts the instances carry.
 	// Above 1 the representative text is one instance's fix, not the cluster's.
 	Remediations   int
-	TopFindingID   string // the highest-scored instance, for a link to it
+	TopFindingID   string // the highest-scored instance (smallest id on a tie), for a link to it
 	MaxScore       uint8  // highest enriched score across the cluster's instances
 	WorstBand      string // score band of the highest-scoring instance
 	Instances      int    // total findings in the cluster
@@ -44,6 +44,11 @@ type Cluster struct {
 	EscalationProven  int
 	EscalationUnknown int
 }
+
+// topFindingIDExpr picks a cluster's highest-scored instance. Instances often
+// tie on score, and argMax alone returns whichever tied row the aggregation met
+// first, so the smallest id breaks the tie and the link is the same every read.
+const topFindingIDExpr = `argMin(id, (-toInt16(score), id))`
 
 // clustersByCheck groups deduplicated open findings by check into clusters.
 // The inner GROUP BY (source, id) collapses ReplacingMergeTree versions via
@@ -67,7 +72,7 @@ const clustersByCheck = `SELECT
 		source,
 		argMax(fix, score)         AS remediation,
 		uniqExact(fix)             AS remediations,
-		argMax(id, score)          AS top_finding_id,
+		` + topFindingIDExpr + `   AS top_finding_id,
 		max(score)                 AS max_score,
 		argMax(score_band, score)  AS worst_band,
 		count()                    AS instances,

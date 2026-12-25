@@ -282,33 +282,31 @@ func runConcurrentJoins(t *testing.T, ctx context.Context, admin, app *db.CH, p 
 					callCtx = app.WithQuerySettings(callCtx, settings)
 				}
 				var e error
+				read := largeJoinRead(variant, experiment, currentProduction)
+				readSummary, readClusters := largeJoinWant(wantSummary, wantClusters, "", read)
 				if op.Kind == "summary" {
 					var got finding.Summary
-					if variant == "candidate" && experiment == "latest_enrichment_keys" {
-						got, e = readJoinSummaryCandidate(callCtx, app, "", experiment)
-					} else if currentProduction || (variant == "candidate" && experiment == "latest_rows") {
+					if read == "" {
 						got, e = repo.Summary(callCtx, finding.Filter{})
 					} else {
-						got, e = readJoinSummaryCandidate(callCtx, app, "", "baseline_rows")
+						got, e = readJoinSummaryCandidate(callCtx, app, "", read)
 					}
-					if e == nil && !reflect.DeepEqual(got, wantSummary) {
+					if e == nil && !reflect.DeepEqual(got, readSummary) {
 						e = fmt.Errorf("summary output mismatch")
 					}
 				} else {
 					var got []finding.Cluster
 					var total int
-					if variant == "candidate" && experiment == "latest_enrichment_keys" {
-						got, total, e = readJoinClustersCandidate(callCtx, app, "", experiment)
-					} else if currentProduction || (variant == "candidate" && experiment == "latest_rows") {
+					if read == "" {
 						got, total, e = repo.Clusters(callCtx, finding.Filter{}, finding.ClusterPage{})
 					} else {
-						got, total, e = readJoinClustersCandidate(callCtx, app, "", "baseline_rows")
+						got, total, e = readJoinClustersCandidate(callCtx, app, "", read)
 					}
 					sort.Slice(got, func(i, j int) bool { return got[i].CheckID < got[j].CheckID })
 					for i := range got {
 						got[i].LastDetected = got[i].LastDetected.UTC()
 					}
-					if e == nil && (total != len(wantClusters) || !reflect.DeepEqual(got, wantClusters)) {
+					if e == nil && (total != len(readClusters) || !reflect.DeepEqual(got, readClusters)) {
 						e = fmt.Errorf("cluster output mismatch")
 					}
 				}

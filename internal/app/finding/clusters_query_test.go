@@ -26,6 +26,8 @@ func TestClustersQuery_GroupsBySourceAndCheck(t *testing.T) {
 			require.Contains(t, compact, "countIf(escalation='"+EscalationUnknown+"')", "proven and unknown escalations are counted apart")
 			require.NotContains(t, compact, "any(source)")
 			require.NotContains(t, compact, "uniq(resource_id)")
+			require.Contains(t, q, topFindingIDExpr, "a score tie picks the same top finding on every read")
+			require.NotContains(t, compact, "argMax(id,score)")
 		})
 	}
 }

@@ -230,7 +230,7 @@ export function Home() {
         />
         <ActionCard
           value={summary.data ? fmt(page) : "…"}
-          headline={page === 1 ? "high-score finding" : "high-score findings"}
+          headline={page === 1 ? "top-band finding" : "top-band findings"}
           state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load findings"
           zero={summary.isSuccess && page === 0}
@@ -240,7 +240,7 @@ export function Home() {
               ? `${fmt(unenriched)} finding${unenriched === 1 ? "" : "s"} not scored yet`
               : "Nothing needs a fix right now"
           }
-          sub={`High score (${SCORE_THRESHOLDS.page}+): highest risk scores, not yet proven.`}
+          sub={`Top band (${SCORE_THRESHOLDS.page}+), as Findings names it: highest risk scores, not yet proven.`}
           zeroSub={
             unenriched > 0
               ? "Scoring runs after sync — this is not an all-clear until it finishes."

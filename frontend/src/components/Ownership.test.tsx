@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -78,6 +78,25 @@ test("owner and environment filters list facet counts and report changes", async
   expect(onChange).toHaveBeenCalledWith("owner", "unowned");
   fireEvent.change(screen.getByLabelText("Environment filter"), { target: { value: "prod" } });
   expect(onChange).toHaveBeenCalledWith("environment", "prod");
+});
+
+// A failed (or still-loading) summary is not a count of zero: the pinned
+// choices stay selectable but carry no "(0)".
+test("owner and environment filters show no count when the summary failed", async () => {
+  let served = false;
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/summary", () => {
+      served = true;
+      return HttpResponse.json({ title: "boom" }, { status: 500 });
+    }),
+  );
+  renderWithClient(<OwnerEnvFilters owner="" environment="" onChange={vi.fn()} />);
+
+  await waitFor(() => expect(served).toBe(true));
+  expect(screen.getByRole("option", { name: "Unowned" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "staging" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /\(0\)/ })).not.toBeInTheDocument();
 });
 
 // A declaring repository is named as one, an email as the address, a team as

@@ -317,6 +317,27 @@ test("expanding a failing check lists each resource with account, evidence, fix,
   expect(screen.queryByRole("button", { name: "Load more resources" })).not.toBeInTheDocument();
 });
 
+// A control with many failing checks (privilege escalation has 23) fired one
+// resource read per check on expand, all at once; they queued behind each
+// other for 4s. Each check now loads its own list when asked.
+test("expanding a multi-check control reads no resources until a check asks", async () => {
+  mockCompliance();
+  const reads: string[] = [];
+  server.use(http.get("/api/compliance/controls/:id/resources", ({ request }) => {
+    reads.push(new URL(request.url).searchParams.get("check_id") ?? "");
+    return HttpResponse.json({ control_id: "SOC2-CC6.3-AWS", check: {}, items: [] });
+  }));
+  renderApp("/compliance");
+
+  fireEvent.click(await screen.findByText("IAM principals hold no privesc"));
+  const cards = await screen.findAllByTestId("failing-check");
+  expect(cards).toHaveLength(2);
+  expect(reads).toEqual([]);
+
+  fireEvent.click(within(cards[0]).getByRole("button", { name: "Show failing resources" }));
+  await waitFor(() => expect(reads).toEqual(["aws-privesc-18"]));
+});
+
 test("an admin marks a failing resource intended through a form with a reason and an expiry", async () => {
   mockCompliance();
   let posted: Record<string, string> | undefined;

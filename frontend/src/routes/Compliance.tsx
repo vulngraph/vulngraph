@@ -530,7 +530,7 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
       {open && (
         <div className="space-y-2 bg-bg/40 px-4 py-3">
           {c.failing_checks.map((f) => (
-            <FailingCheckCard key={f.check_id} controlId={c.control.id} check={f} cluster={clusters.get(f.check_id)} />
+            <FailingCheckCard key={f.check_id} controlId={c.control.id} check={f} cluster={clusters.get(f.check_id)} autoLoad={c.failing_checks.length === 1} />
           ))}
         </div>
       )}
@@ -538,7 +538,13 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
   );
 }
 
-function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: string; check: FailingCheck; cluster?: FindingCluster }) {
+// FailingCheckCard is one failing check of an expanded control. Its resource
+// list is one read per check (about 0.8s each), so a control with many checks
+// (privilege escalation has 23) fired them all at once and queued them behind
+// the ClickHouse slots for 4s. Only a single-check control loads its list on
+// expand; otherwise each check loads its own when asked.
+function FailingCheckCard({ controlId, check: f, cluster: cl, autoLoad }: { controlId: string; check: FailingCheck; cluster?: FindingCluster; autoLoad: boolean }) {
+  const [showResources, setShowResources] = useState(autoLoad);
   const title = f.title || cl?.title || f.check_id;
   const fix = f.remediation || (cl && !cl.remediation_differs ? cl.remediation : "") || "";
   return (
@@ -566,7 +572,13 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
               <span className="text-text-2">{fix}</span>
             </div>
           )}
-          <CheckResources controlId={controlId} checkId={f.check_id} />
+          {showResources ? (
+            <CheckResources controlId={controlId} checkId={f.check_id} />
+          ) : (
+            <button type="button" className="mt-1.5 text-[11px] text-teal hover:underline" onClick={() => setShowResources(true)}>
+              Show failing resources
+            </button>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Link

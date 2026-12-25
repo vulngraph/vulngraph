@@ -144,7 +144,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v30: a leaked secret that is the identifier half of a credential pair (an
 // OAuth client ID, an access key ID) is contained and floored into reasoning,
 // not must_fix: it authenticates nothing, and its paired secret is graded on
-// its own finding.
+// its own finding. In the same version an IaC or code-scanning finding scores
+// no blast radius: its github_repo's CI graph is not what the declared
+// resource or the vulnerable code reaches, so it is scored by severity and its
+// signal floor, as the score breakdown says.
 const LogicVersion = "v30"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.

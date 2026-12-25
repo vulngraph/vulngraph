@@ -143,6 +143,12 @@ func (SignalFloor) Evaluate(_ context.Context, f finding.Finding) (Factor, bool,
 	}, true, nil
 }
 
+// codeFindingBlastDetail is the blast-radius factor of a finding declared in
+// code, which adds nothing (BlastRadius.Evaluate).
+func codeFindingBlastDetail(family string) string {
+	return "not scored: " + family + " findings are declared in code; the repository's CI graph is not their blast radius"
+}
+
 // signalFloorDetail says what the floor does and nothing about the resource's
 // graph: the family is scored without graph signals, but its resource may
 // still have edges, and the page beside this factor shows the live walk.

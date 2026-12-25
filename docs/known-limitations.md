@@ -278,6 +278,10 @@ limits are in [capabilities](capabilities.md).
   when an application's destination covers every path; a path-limited destination, a port or other
   destination the collector does not parse, and a wildcard hostname leave it `unknown`. Neither
   Access coverage nor a tunnel says the origin is reachable from the internet.
+- **Only an ECR repository's newest images are scanned.** A repository's newest 20 pushes are
+  listed and scanned, at most 500 per region. The repository's `image_coverage` says so: `partial`
+  with `images_in_registry` and `images_listed` when older images are left out, `unknown` when its
+  images were not read. A finding-free partial repository is not a clean one.
 - **Some AWS resources are never retired by a sync.** KMS keys, SQS queues, API Gateway REST and
   HTTP APIs, load balancers, WAF ACLs and rule groups, SSM documents, EKS node groups, ECS clusters,
   services and task definitions, AMIs, S3 access points, ECR images and every global resource (IAM,

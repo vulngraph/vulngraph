@@ -707,7 +707,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	stampRegionScope(result.Assets) // what the global services scope did not return
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
-	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
+	result.Assets = joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
 	collect.AddExposedSecrets(&result)
 
 	// Inventory coverage: EKS clusters GuardDuty reports threats about that this

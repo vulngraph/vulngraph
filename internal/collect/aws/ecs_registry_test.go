@@ -34,7 +34,7 @@ func TestCollectECSResources_LatestTaskDefinitions(t *testing.T) {
 		"cron":   {TaskDefinitionArn: awssdk.String("arn:aws:ecs:eu-west-1:1:task-definition/cron:1"), Revision: 1},
 		"broken": nil,
 	}
-	assets, _, partial, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, partial, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.False(t, partial, "one failed describe is that family's unknown posture, not a failed listing")
 
@@ -75,7 +75,7 @@ func TestCollectECSResources_TaskDefinitionFamiliesFail(t *testing.T) {
 	var partial bool
 	var err error
 	reasons := notedReasons(t.Context(), func(ctx context.Context) {
-		assets, _, partial, err = collectECSResources(ctx, f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+		assets, _, partial, err = collectECSResources(ctx, f, "eu-west-1", "1", time.Now())
 	})
 	require.NoError(t, err)
 	require.True(t, partial, "an unread family listing must not read as no task definitions")
@@ -88,18 +88,18 @@ func TestCollectECSResources_TaskDefinitionFamiliesFail(t *testing.T) {
 // capacity providers are not, and a region with neither emits nothing.
 func TestCollectECSResources_NoClustersStillGradesTaskDefinitions(t *testing.T) {
 	f := &fakeECS{families: [][]string{{"web"}}, capProviders: [][]ecstypes.CapacityProvider{{{Name: awssdk.String("x")}}}}
-	assets, _, partial, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, partial, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.False(t, partial)
 	require.Len(t, byTypeOf(assets)["ecs_task_definition"], 1)
 	require.Empty(t, byTypeOf(assets)["ecs_capacity_provider"])
 
-	none, _, _, err := collectECSResources(context.Background(), &fakeECS{}, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	none, _, _, err := collectECSResources(context.Background(), &fakeECS{}, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.Empty(t, none, "ECS that is not used produces no assets")
 
 	failed := &fakeECS{familiesErr: errors.New("throttled")}
-	_, _, partial, err = collectECSResources(context.Background(), failed, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	_, _, partial, err = collectECSResources(context.Background(), failed, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.True(t, partial, "an unread family listing in a cluster-less region still flags the sweep")
 }
@@ -122,7 +122,7 @@ func TestCollectECSResources_CapacityProviders(t *testing.T) {
 				AutoScalingGroupProvider: asg("")},
 		},
 	}
-	assets, _, partial, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, partial, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.False(t, partial)
 	got := map[string]string{}
@@ -134,7 +134,7 @@ func TestCollectECSResources_CapacityProviders(t *testing.T) {
 
 	f.capErr = errors.New("denied")
 	reasons := notedReasons(t.Context(), func(ctx context.Context) {
-		assets, _, partial, err = collectECSResources(ctx, f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+		assets, _, partial, err = collectECSResources(ctx, f, "eu-west-1", "1", time.Now())
 	})
 	require.NoError(t, err)
 	require.True(t, partial)
@@ -154,14 +154,14 @@ func TestCollectECSResources_FargateStrategyAndTaskSets(t *testing.T) {
 		{Id: awssdk.String("ecs-svc/1"), NetworkConfiguration: private},
 		{Id: awssdk.String("ecs-svc/3")},
 	}
-	assets, _, _, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	svc := byTypeOf(assets)["ecs_service"][0].Metadata
 	require.Equal(t, "true", svc["capacity_provider_fargate"])
 	require.Equal(t, "ecs-svc/2", svc["task_sets_public_ip"])
 
 	f = ecsTestFake()
-	assets, _, _, err = collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err = collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	svc = byTypeOf(assets)["ecs_service"][0].Metadata
 	require.Equal(t, "false", svc["capacity_provider_fargate"])

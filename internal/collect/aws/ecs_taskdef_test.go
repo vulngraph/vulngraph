@@ -36,7 +36,7 @@ func TestCollectECSResources_TaskDefinitionPosture(t *testing.T) {
 	f.taskDef.ContainerDefinitions[1].ReadonlyRootFilesystem = awssdk.Bool(true)
 	f.taskDef.ContainerDefinitions[1].LogConfiguration = &ecstypes.LogConfiguration{LogDriver: ecstypes.LogDriverAwslogs}
 
-	assets, _, _, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	byType := byTypeOf(assets)
 
@@ -73,7 +73,7 @@ func TestCollectECSResources_TaskDefinitionPosture(t *testing.T) {
 func TestCollectECSResources_TaskDefinitionUnreadOmitsPosture(t *testing.T) {
 	f := ecsTestFake()
 	f.taskDef = nil
-	assets, _, _, err := collectECSResources(context.Background(), f, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	svc := byTypeOf(assets)["ecs_service"][0].Metadata
 	require.NotContains(t, svc, "pid_mode")

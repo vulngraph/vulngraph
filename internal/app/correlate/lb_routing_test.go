@@ -1,0 +1,109 @@
+package correlate
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+)
+
+const (
+	testLB  = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:loadbalancer/app/web/1"
+	testNLB = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:loadbalancer/net/edge/2"
+	testTG  = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:targetgroup/web/1"
+	testTG2 = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:targetgroup/admin/2"
+	testFn  = "arn:aws:lambda:eu-west-1:111111111111:function:api"
+)
+
+func lbAsset(id, lbType, sgs, forwarding string) asset.Asset {
+	meta := map[string]string{"type": lbType, "security_groups": sgs, "public": "true", "public_access": asset.PublicAccessPossible}
+	if forwarding != "" {
+		meta["listener_forwarding"] = forwarding
+	}
+	return asset.Asset{ID: id, Type: "load_balancer", Metadata: meta}
+}
+
+func tgAsset(id, targetType, targets, lbs string) asset.Asset {
+	return asset.Asset{ID: id, Type: "lb_target_group", Metadata: map[string]string{
+		"target_type": targetType, "targets": targets, "load_balancer_arns": lbs}}
+}
+
+func sgWithIngress(id, ingress string) asset.Asset {
+	return asset.Asset{ID: id, Type: "security_group", Metadata: map[string]string{"ingress": ingress}}
+}
+
+func routes(g Graph) map[string]string {
+	out := map[string]string{}
+	for e := range (LoadBalancerRouting{}).Edges(g) {
+		out[e.SrcID+"->"+e.DstID] = e.Properties["listener_ports"]
+	}
+	return out
+}
+
+// No collector read target registrations, so nothing linked a load balancer
+// to the instances, IPs and Lambdas behind it: they read measured unreachable.
+func TestLoadBalancerRouting_RegisteredTargets(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		lbAsset(testLB, "application", "sg-0lb",
+			`[{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["`+testTG+`","`+testTG2+`","arn:tg/fn"]}]`),
+		sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		tgAsset(testTG, "instance", "i-0web,i-0gone", testLB),
+		tgAsset(testTG2, "ip", "10.0.1.5,10.0.9.9", testLB),
+		tgAsset("arn:tg/fn", "lambda", testFn+":live", testLB),
+		tgAsset("arn:tg/idle", "instance", "i-0idle", testLB),
+		{ID: "i-0idle", Type: "ec2_instance"},
+		{ID: "i-0web", Type: "ec2_instance"},
+		{ID: "i-0ip", Type: "ec2_instance", PrivateIP: "10.0.1.5"},
+		{ID: testFn, Type: "lambda_function"},
+		{ID: "arn:aws:ecs:eu-west-1:111111111111:service/prod/api", Type: "ecs_service", Metadata: map[string]string{"target_groups": testTG}},
+	})
+	require.Equal(t, map[string]string{
+		testLB + "->i-0web":    "443",
+		testLB + "->i-0ip":     "443",
+		testLB + "->" + testFn: "443",
+		testLB + "->arn:aws:ecs:eu-west-1:111111111111:service/prod/api": "443",
+	}, routes(g), "an unknown instance, an IP no instance holds and a group no listener forwards to add nothing")
+}
+
+// The regression: a service reached only through a listener on a port the
+// balancer's groups never admit still had an Accesses edge, so it read as
+// one hop behind an internet-facing ALB.
+func TestLoadBalancerRouting_ListenerPortTheGroupsDoNotAdmit(t *testing.T) {
+	g := NewGraph([]asset.Asset{
+		lbAsset(testLB, "application", "sg-0lb", `[
+			{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["`+testTG+`"]},
+			{"port":8001,"protocol":"HTTP","forward":"open","target_groups":["`+testTG2+`"]}]`),
+		sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		tgAsset(testTG, "instance", "i-0web", testLB),
+		tgAsset(testTG2, "instance", "i-0admin", testLB),
+		{ID: "i-0web", Type: "ec2_instance"},
+		{ID: "i-0admin", Type: "ec2_instance"},
+	})
+	require.Equal(t, map[string]string{testLB + "->i-0web": "443"}, routes(g))
+}
+
+// Unread listeners or groups are unknown, never unreachable; an NLB with no
+// security groups filters nothing.
+func TestLoadBalancerRouting_UnknownKeepsTheEdge(t *testing.T) {
+	targets := []asset.Asset{tgAsset(testTG, "instance", "i-0web", testLB+","+testNLB), {ID: "i-0web", Type: "ec2_instance"}}
+	for _, tc := range []struct {
+		name string
+		lbs  []asset.Asset
+		want map[string]string
+	}{
+		{"listeners unread", []asset.Asset{lbAsset(testLB, "application", "sg-0lb", "")},
+			map[string]string{testLB + "->i-0web": "unknown"}},
+		{"security group unread", []asset.Asset{lbAsset(testLB, "application", "sg-0unread",
+			`[{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["`+testTG+`"]}]`)},
+			map[string]string{testLB + "->i-0web": "unknown"}},
+		{"NLB without security groups", []asset.Asset{lbAsset(testNLB, "network", "",
+			`[{"port":443,"protocol":"TCP","forward":"open","target_groups":["`+testTG+`"]}]`)},
+			map[string]string{testNLB + "->i-0web": "443"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, routes(NewGraph(slices.Concat(tc.lbs, targets))))
+		})
+	}
+}

@@ -12,7 +12,6 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
-	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -33,19 +32,19 @@ type ecsAPI interface {
 	DescribeCapacityProviders(context.Context, *ecs.DescribeCapacityProvidersInput, ...func(*ecs.Options)) (*ecs.DescribeCapacityProvidersOutput, error)
 }
 
-// collectECS builds the ECS (and ELBv2, for target groups) clients and pulls
-// clusters + services (+ their containers and running images) for a region.
-// Returns edges too, so it is called explicitly alongside Lambda/RDS/EKS in
-// aws.go rather than through the generic list-and-emit loop those asset-only
-// collectors share. partial reports a best-effort sub-listing (running tasks,
-// a task definition, target groups) that failed: the services are still
-// emitted, but what hangs off them is incomplete this sweep.
+// collectECS builds the ECS client and pulls clusters + services (+ their
+// containers and running images) for a region. Returns edges too, so it is
+// called explicitly alongside Lambda/RDS/EKS in aws.go rather than through the
+// generic list-and-emit loop those asset-only collectors share. partial
+// reports a best-effort sub-listing (running tasks, a task definition) that
+// failed: the services are still emitted, but what hangs off them is
+// incomplete this sweep.
 func collectECS(ctx context.Context, cfg map[string]string, region, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
 	awsCfg, err := baseConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("collectECS: %w", err)
 	}
-	return collectECSResources(ctx, ecs.NewFromConfig(awsCfg), elasticloadbalancingv2.NewFromConfig(awsCfg), region, accountID, now)
+	return collectECSResources(ctx, ecs.NewFromConfig(awsCfg), region, accountID, now)
 }
 
 // ecsSweep accumulates one region's ECS output. Images are deduplicated by
@@ -56,7 +55,6 @@ type ecsSweep struct {
 	assets            []asset.Asset
 	edges             []asset.Edge
 	seenImages        map[string]bool
-	tgByService       map[string][]string // service ARN → target group ARNs
 	// serviceTaskDefs are the task-definition revisions a service runs: they
 	// are graded through the service and its containers, so the latest-revision
 	// sweep (ecs_registry.go) does not emit them again.
@@ -79,9 +77,10 @@ func ecsFailuresClass(call string, failures []ecstypes.Failure) string {
 // collectECSResources lists clusters and their services. A service whose tasks
 // get a public IP (assignPublicIp ENABLED) is a real internet entry point, so
 // the flag is stamped for the exposure check; a service behind a load balancer
-// is linked to it (load_balancer -routes_to-> ecs_service) so the LB's
-// exposure reaches it.
-func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGroupAPI, region, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
+// records its target groups, which correlation joins to the balancer
+// (load_balancer -routes_to-> ecs_service, correlate lb_routing.go) once the
+// balancer's listeners and security groups say traffic gets through.
+func collectECSResources(ctx context.Context, client ecsAPI, region, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
 	var clusterARNs []string
 	var token *string
 	for {
@@ -101,7 +100,6 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 	sw := &ecsSweep{
 		region: region, accountID: accountID, now: now,
 		seenImages:      map[string]bool{},
-		tgByService:     map[string][]string{},
 		serviceTaskDefs: map[string]bool{},
 	}
 	if len(clusterARNs) == 0 {
@@ -168,49 +166,9 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 			return nil, nil, false, err
 		}
 	}
-	sw.linkLoadBalancers(ctx, tgClient)
 	sw.collectLatestTaskDefinitions(ctx, client)
 	sw.collectCapacityProviders(ctx, client)
 	return sw.assets, sw.edges, sw.partial, nil
-}
-
-// linkLoadBalancers emits load_balancer -routes_to-> ecs_service for every
-// target group a service registers with. A failed lookup flags the sweep
-// partial: a missing link would silently understate the service's exposure.
-func (sw *ecsSweep) linkLoadBalancers(ctx context.Context, tgClient targetGroupAPI) {
-	var tgARNs []string
-	for _, arns := range sw.tgByService {
-		tgARNs = append(tgARNs, arns...)
-	}
-	if len(tgARNs) == 0 {
-		return
-	}
-	slices.Sort(tgARNs)
-	tgARNs = slices.Compact(tgARNs)
-	lbsByTG, err := targetGroupLoadBalancers(ctx, tgClient, tgARNs)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).
-			Msg("ecs: target group lookup failed; load balancer → service links missing this sweep")
-		sw.unread(ctx, "ecs load balancer → service links (target groups)", errorClass(err))
-		return
-	}
-	for _, serviceARN := range slices.Sorted(maps.Keys(sw.tgByService)) {
-		linked := map[string]bool{}
-		for _, tg := range sw.tgByService[serviceARN] {
-			for _, lb := range lbsByTG[tg] {
-				if linked[lb] {
-					continue
-				}
-				linked[lb] = true
-				sw.edges = append(sw.edges, asset.Edge{
-					SrcID: lb, SrcType: "load_balancer",
-					DstID: serviceARN, DstType: "ecs_service",
-					EdgeType:   "routes_to",
-					Properties: map[string]string{"target_group": tg},
-				})
-			}
-		}
-	}
 }
 
 // collectECSServices appends one cluster's services, their task-definition
@@ -352,9 +310,8 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	if pv := awssdk.ToString(s.PlatformVersion); pv != "" {
 		meta["platform_version"] = pv
 	}
-	if tgs := serviceTargetGroups(s); len(tgs) > 0 {
-		sw.tgByService[serviceARN] = tgs
-	}
+	// DescribeServices returns loadBalancers whole: empty is "behind none".
+	meta["target_groups"] = strings.Join(serviceTargetGroups(s), ",")
 	sw.assets = append(sw.assets, asset.Asset{
 		ID:           serviceARN,
 		Name:         serviceName,

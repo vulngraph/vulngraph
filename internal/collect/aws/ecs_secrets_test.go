@@ -54,9 +54,8 @@ func secretTaskDef(arn, role string) *ecstypes.TaskDefinition {
 func TestCollectECS_ServiceInjectsTaskDefinitionSecrets(t *testing.T) {
 	f := ecsTestFake()
 	f.taskDef = secretTaskDef("arn:aws:ecs:eu-west-1:1:task-definition/web:3", "arn:aws:iam::1:role/web-task-role")
-	tgs := &fakeTargetGroups{lbsByTG: map[string][]string{ecsTestTG: {ecsTestLB}}}
 
-	_, edges, _, err := collectECSResources(context.Background(), f, tgs, "eu-west-1", "1", time.Now())
+	_, edges, _, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	got := edgesOfType(edges, edgeInjectsSecret)
 	require.Len(t, got, 2, "one edge per distinct secret, however many containers or JSON keys name it")
@@ -79,7 +78,7 @@ func TestCollectECS_StandaloneTaskDefinitionRoleAndSecrets(t *testing.T) {
 		families: [][]string{{"batch"}},
 		latest:   map[string]*ecstypes.TaskDefinition{"batch": secretTaskDef(tdARN, "arn:aws:iam::1:role/batch-task-role")},
 	}
-	assets, edges, _, err := collectECSResources(context.Background(), f, nil, "eu-west-1", "1", time.Now())
+	assets, edges, _, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	tds := byTypeOf(assets)["ecs_task_definition"]
 	require.Len(t, tds, 1)

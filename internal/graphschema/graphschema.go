@@ -486,7 +486,7 @@ var EdgeTypes = []EdgeType{
 	// BFS then misses the ingress→service→pod path, and an internet-facing
 	// workload's finding demotes to "contained".
 	{Type: "routes_to", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: 0.7, Dir: DirForward,
-		Doc: "k8s ingress routes to service, or an AWS load balancer forwards to an ECS service through a target group — Reach: first hop of the ingress→service→pod (and LB→ecs_service) exposure chain"},
+		Doc: "k8s ingress routes to service, or an AWS load balancer forwards to what its target groups hold (ECS service, EC2 instance, Lambda function, ALB) through a listener its security groups admit — Reach: first hop of the ingress→service→pod (and LB→target) exposure chain"},
 	{Type: "targets", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: 0.7, Dir: DirForward,
 		Reroutes: []string{"AccessesK8sWorkload"},
 		Doc:      "k8s service targets workload — Reach: last hop of the internet→ingress→service→pod exposure chain. K8sWorkload-labeled dst (k8s_deployment/k8s_pod/etc.) reroutes to AccessesK8sWorkload in buildEdgeRows — the default Accesses table is Asset→Asset and would silently drop these."},
@@ -732,7 +732,7 @@ var Rels = []Rel{
 		DropReason: "bfs_only: package→asset placement from scanner feeds — no named query traverses it; kept for BFS",
 		Doc:        "package runs in this asset", Props: relPropsVia},
 	{Name: "Accesses", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute.", Props: relPropsVia},
+		Doc: "generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (k8s ingress collection always targets a k8s_service, and LoadBalancerRouting an ECS service, EC2 instance, Lambda function or ALB, all generic Asset) so it never needs the reroute.", Props: relPropsVia},
 	// RunsImage is Loaded, with endpoints declared K8sWorkload→Asset rather than
 	// generic Asset→Asset. It is the only edge from a container_image back to a
 	// running workload, and RunsPackage is the only edge from an image to a
@@ -1066,7 +1066,7 @@ var IdentityAssetTypes = []string{
 //   - targets          a Service routes here — the Kubernetes analogue of
 //     dns_points_to
 //   - routes_to        a k8s ingress or an AWS load balancer forwards traffic
-//     here (the LB to ecs_service hop)
+//     here (the LB to target hop)
 //   - accesses_secret an iam_role or service account reads this secret; deleting
 //     or rotating it breaks that workload
 //   - depends_on / runs_package  the SBOM and image edges into a package

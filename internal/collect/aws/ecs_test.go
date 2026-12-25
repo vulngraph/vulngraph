@@ -10,8 +10,6 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
-	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
-	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -134,32 +132,6 @@ func (f *fakeECS) DescribeTasks(_ context.Context, in *ecs.DescribeTasksInput, _
 	return &ecs.DescribeTasksOutput{Tasks: out}, nil
 }
 
-type fakeTargetGroups struct {
-	lbsByTG map[string][]string
-	err     error
-	// missing target groups fail the WHOLE call they appear in with
-	// TargetGroupNotFound, exactly as ELBv2 does.
-	missing map[string]bool
-	calls   int
-}
-
-func (f *fakeTargetGroups) DescribeTargetGroups(_ context.Context, in *elasticloadbalancingv2.DescribeTargetGroupsInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetGroupsOutput, error) {
-	f.calls++
-	if f.err != nil {
-		return nil, f.err
-	}
-	for _, arn := range in.TargetGroupArns {
-		if f.missing[arn] {
-			return nil, &elbv2types.TargetGroupNotFoundException{Message: awssdk.String("One or more target groups not found")}
-		}
-	}
-	var tgs []elbv2types.TargetGroup
-	for _, arn := range in.TargetGroupArns {
-		tgs = append(tgs, elbv2types.TargetGroup{TargetGroupArn: awssdk.String(arn), LoadBalancerArns: f.lbsByTG[arn]})
-	}
-	return &elasticloadbalancingv2.DescribeTargetGroupsOutput{TargetGroups: tgs}, nil
-}
-
 const (
 	ecsTestCluster = "arn:aws:ecs:eu-west-1:1:cluster/prod"
 	ecsTestService = "arn:aws:ecs:eu-west-1:1:service/prod/web"
@@ -242,8 +214,7 @@ func edgesOfType(edges []asset.Edge, edgeType string) []asset.Edge {
 }
 
 func TestCollectECSResources(t *testing.T) {
-	tgs := &fakeTargetGroups{lbsByTG: map[string][]string{ecsTestTG: {ecsTestLB}}}
-	assets, edges, partial, err := collectECSResources(context.Background(), ecsTestFake(), tgs, "eu-west-1", "1", time.Now())
+	assets, edges, partial, err := collectECSResources(context.Background(), ecsTestFake(), "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.False(t, partial)
 
@@ -293,12 +264,8 @@ func TestCollectECSResources(t *testing.T) {
 		Properties: map[string]string{"image_ref": "1.dkr.ecr.eu-west-1.amazonaws.com/web:1.2.3"},
 	}, imageEdges[0])
 
-	routes := edgesOfType(edges, "routes_to")
-	require.Len(t, routes, 1)
-	require.Equal(t, ecsTestLB, routes[0].SrcID)
-	require.Equal(t, "load_balancer", routes[0].SrcType)
-	require.Equal(t, ecsTestService, routes[0].DstID)
-	require.Equal(t, "ecs_service", routes[0].DstType)
+	require.Empty(t, edgesOfType(edges, "routes_to"), "correlation links the balancer once its listeners and groups are read")
+	require.Equal(t, ecsTestTG, byType["ecs_service"][0].Metadata["target_groups"])
 }
 
 // A failed sub-listing keeps the services but marks the sweep partial — an
@@ -308,30 +275,24 @@ func TestCollectECSResources_DegradedSubListingsArePartial(t *testing.T) {
 	tests := []struct {
 		name       string
 		mutate     func(*fakeECS)
-		tgErr      error
 		wantImages int
-		wantRoutes int
 		wantRole   bool
 		wantReason string
 	}{
-		{name: "task listing fails", mutate: func(f *fakeECS) { f.listTaskErr = boom }, wantImages: 0, wantRoutes: 1, wantRole: true,
+		{name: "task listing fails", mutate: func(f *fakeECS) { f.listTaskErr = boom }, wantImages: 0, wantRole: true,
 			wantReason: "ecs running task images not fully read (eu-west-1): failed: "},
-		{name: "task definition fails", mutate: func(f *fakeECS) { f.taskDefErr = boom }, wantImages: 1, wantRoutes: 1, wantRole: false,
+		{name: "task definition fails", mutate: func(f *fakeECS) { f.taskDefErr = boom }, wantImages: 1, wantRole: false,
 			wantReason: "ecs service task definitions not fully read (eu-west-1): ecs:DescribeTaskDefinition failed: throttled"},
-		{name: "target groups fail", mutate: func(*fakeECS) {}, tgErr: boom, wantImages: 1, wantRoutes: 0, wantRole: true,
-			wantReason: "ecs load balancer → service links (target groups) not fully read (eu-west-1): failed: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := ecsTestFake()
 			tt.mutate(fake)
-			tgs := &fakeTargetGroups{lbsByTG: map[string][]string{ecsTestTG: {ecsTestLB}}, err: tt.tgErr}
 			var assets []asset.Asset
-			var edges []asset.Edge
 			var partial bool
 			var err error
 			reasons := notedReasons(t.Context(), func(ctx context.Context) {
-				assets, edges, partial, err = collectECSResources(ctx, fake, tgs, "eu-west-1", "1", time.Now())
+				assets, _, partial, err = collectECSResources(ctx, fake, "eu-west-1", "1", time.Now())
 			})
 			require.NoError(t, err)
 			require.True(t, partial)
@@ -340,7 +301,6 @@ func TestCollectECSResources_DegradedSubListingsArePartial(t *testing.T) {
 			byType := byTypeOf(assets)
 			require.Len(t, byType["ecs_service"], 1, "the service itself is always emitted")
 			require.Len(t, byType["container_image"], tt.wantImages)
-			require.Len(t, edgesOfType(edges, "routes_to"), tt.wantRoutes)
 			_, hasRole := byType["ecs_service"][0].Metadata["exec_role"]
 			require.Equal(t, tt.wantRole, hasRole)
 		})
@@ -348,49 +308,11 @@ func TestCollectECSResources_DegradedSubListingsArePartial(t *testing.T) {
 }
 
 func TestCollectECSResources_NoClusters(t *testing.T) {
-	assets, edges, partial, err := collectECSResources(context.Background(), &fakeECS{}, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, edges, partial, err := collectECSResources(context.Background(), &fakeECS{}, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	require.False(t, partial)
 	require.Empty(t, assets)
 	require.Empty(t, edges)
-}
-
-// One deleted target group must cost only its own link: ELBv2 fails the whole
-// DescribeTargetGroups call on any unknown ARN, which used to drop every
-// LB -> service edge in the region and mark the connector Partial forever.
-func TestCollectECSResources_StaleTargetGroupDropsOnlyItself(t *testing.T) {
-	const staleTG = "arn:aws:elasticloadbalancing:eu-west-1:1:targetgroup/old/zzz"
-	fake := ecsTestFake()
-	fake.services[0].LoadBalancers = append(fake.services[0].LoadBalancers, ecstypes.LoadBalancer{TargetGroupArn: awssdk.String(staleTG)})
-	tgs := &fakeTargetGroups{
-		lbsByTG: map[string][]string{ecsTestTG: {ecsTestLB}},
-		missing: map[string]bool{staleTG: true},
-	}
-	_, edges, partial, err := collectECSResources(context.Background(), fake, tgs, "eu-west-1", "1", time.Now())
-	require.NoError(t, err)
-	require.False(t, partial, "a target group that no longer exists is an observation, not a failed read")
-	routes := edgesOfType(edges, "routes_to")
-	require.Len(t, routes, 1)
-	require.Equal(t, ecsTestLB, routes[0].SrcID)
-	require.Equal(t, ecsTestTG, routes[0].Properties["target_group"])
-}
-
-func TestTargetGroupLoadBalancers_SplitsAroundMissing(t *testing.T) {
-	var arns []string
-	lbs := map[string][]string{}
-	for i := range 20 {
-		arn := fmt.Sprintf("arn:aws:elasticloadbalancing:eu-west-1:1:targetgroup/tg%02d/x", i)
-		arns = append(arns, arn)
-		lbs[arn] = []string{fmt.Sprintf("lb-%02d", i)}
-	}
-	tgs := &fakeTargetGroups{lbsByTG: lbs, missing: map[string]bool{arns[3]: true, arns[17]: true}}
-	got, err := targetGroupLoadBalancers(context.Background(), tgs, arns)
-	require.NoError(t, err)
-	require.Len(t, got, 18)
-	require.NotContains(t, got, arns[3])
-	require.NotContains(t, got, arns[17])
-	require.Equal(t, []string{"lb-00"}, got[arns[0]])
-	require.Less(t, tgs.calls, len(arns), "bisects rather than retrying every ARN alone")
 }
 
 // Bridge/host networking (EC2 launch type) puts the task on the HOST's
@@ -401,7 +323,7 @@ func TestCollectECSResources_HostNetworkedExposureUnknown(t *testing.T) {
 	fake.services[0].LaunchType = ecstypes.LaunchTypeEc2
 	fake.services[0].NetworkConfiguration = nil
 	fake.taskDef.NetworkMode = ecstypes.NetworkModeBridge
-	assets, _, _, err := collectECSResources(context.Background(), fake, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err := collectECSResources(context.Background(), fake, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	svc := byTypeOf(assets)["ecs_service"][0]
 	require.NotContains(t, svc.Metadata, "public")
@@ -413,7 +335,7 @@ func TestCollectECSResources_HostNetworkedExposureUnknown(t *testing.T) {
 // standalone tasks (Group "family:...") on the cluster, unresolved digests on
 // the service.
 func TestCollectECSResources_UnattributedImagesRecorded(t *testing.T) {
-	assets, _, _, err := collectECSResources(context.Background(), ecsTestFake(), &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err := collectECSResources(context.Background(), ecsTestFake(), "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	byType := byTypeOf(assets)
 	require.Equal(t, "1", byType["ecs_cluster"][0].Metadata["standalone_tasks"])
@@ -422,7 +344,7 @@ func TestCollectECSResources_UnattributedImagesRecorded(t *testing.T) {
 	// Task listing failed: nothing is known, so neither key is written.
 	fake := ecsTestFake()
 	fake.listTaskErr = errors.New("throttled")
-	assets, _, _, err = collectECSResources(context.Background(), fake, &fakeTargetGroups{}, "eu-west-1", "1", time.Now())
+	assets, _, _, err = collectECSResources(context.Background(), fake, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	byType = byTypeOf(assets)
 	require.NotContains(t, byType["ecs_cluster"][0].Metadata, "standalone_tasks")

@@ -24,9 +24,8 @@ func TestCollectECS_AwsvpcSecurityGroupsAndSubnets(t *testing.T) {
 		TaskDefinition: awssdk.String("arn:aws:ecs:eu-west-1:1:task-definition/web:3"),
 	}
 	f.services = append(f.services, bridge)
-	tgs := &fakeTargetGroups{lbsByTG: map[string][]string{ecsTestTG: {ecsTestLB}}}
 
-	assets, _, _, err := collectECSResources(context.Background(), f, tgs, "eu-west-1", "1", time.Now())
+	assets, _, _, err := collectECSResources(context.Background(), f, "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	services := byTypeOf(assets)["ecs_service"]
 	require.Len(t, services, 2)

@@ -460,6 +460,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		correlate.GCPFirewallReachability{}, // gce_instance -[sg_allows_from]-> gce_instance (tag-based intra-VPC ingress)
 		correlate.K8sServiceTargets{},
 		correlate.InternetReachability{},
+		correlate.LoadBalancerRouting{}, // AWS load_balancer -[routes_to]-> registered ECS services, instances, Lambdas, ALBs
 		correlate.FederationTrust{},     // GitHub OIDC → AWS IAM role (Repo -[FederatedAccess]-> IamRole)
 		correlate.GCPWorkloadIdentity{}, // GKE WIF: k8s_service_account -[federated_access]-> gcp_service_account
 		correlate.IRSATrust{},           // EKS IRSA: k8s_service_account -[federated_access]-> iam_role

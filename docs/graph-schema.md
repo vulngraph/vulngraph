@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `f9ee429373e2fcf6`.
+Schema fingerprint: `16f03db5df3e8b46`.
 
 ## Query rules
 
@@ -268,7 +268,7 @@ Only loaded relationships can be traversed; a query over any other returns nothi
 | `MemberOfGroup` | Group → Group | yes | `via` | Okta group maps to the AWS Identity Center group of the same name (SCIM display-name match) — the join that connects a person to a permission set |
 | `RunsPackage` | Asset → Package | no: on_demand: runtime package inventory is queried from ClickHouse | `via` | asset runs this package; available through bounded inventory exploration |
 | `RunsIn` | Package → Asset | no: bfs_only: package→asset placement from scanner feeds — no named query traverses it; kept for BFS | `via` | package runs in this asset |
-| `Accesses` | Asset → Asset | yes | `via` | generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute. |
+| `Accesses` | Asset → Asset | yes | `via` | generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (k8s ingress collection always targets a k8s_service, and LoadBalancerRouting an ECS service, EC2 instance, Lambda function or ALB, all generic Asset) so it never needs the reroute. |
 | `RunsImage` | K8sWorkload → Asset | yes | `image_ref` | k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package) |
 | `HoldsSecret` | Asset → Asset | yes | `via` | workload (Lambda function, VM instance) carries a plaintext credential in its configuration; dst is an exposed_secret asset (rule, fingerprint, location — never the value) |
 | `KeyExposedIn` | IamRole → Repo | yes | `confidence`, `provenance` | iam_user whose live access key is committed in this repository (IamRole→Repo; the default DefinedInAsset is Asset→Repo) |

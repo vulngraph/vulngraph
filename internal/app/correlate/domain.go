@@ -123,6 +123,7 @@ type Graph struct {
 	eksClusters            []asset.Asset            // eks_cluster assets (OIDC issuer → cluster, for IRSATrust)
 	k8sClusters            []asset.Asset            // k8s_cluster assets (a collected cluster's own OIDC issuer, for IRSATrust)
 	assetsBySG             map[string][]asset.Asset // assets grouped by SG ID from Metadata["security_groups"]
+	lbRouting              lbRoutingIndex           // load balancer targets (lb_routing.go)
 
 	// Compute services — ECS, Lambda, Cloud Run, Cloud Functions, Azure Web Apps.
 	// Indexed regardless of public status so DeploysTo can link repos to ALL
@@ -204,6 +205,7 @@ func NewGraph(assets []asset.Asset) Graph {
 	nsgMembers := map[string][]asset.Asset{}
 	for _, a := range assets {
 		g.assetsByID[a.ID] = a
+		indexLBRouting(&g, a)
 		// Any asset that declares the IAM identity it runs as is a candidate for an
 		// executes_as edge (lambda_function, gce_instance, ecs_service, …).
 		if a.Metadata["exec_role"] != "" {

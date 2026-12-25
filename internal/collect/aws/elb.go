@@ -74,8 +74,9 @@ func collectLoadBalancers(ctx context.Context, client elbv2API, region, accountI
 			}
 			setCreatedAt(meta, lb.CreatedTime)
 			if internetFacing {
-				// The scheme is configuration; security groups, listeners and
-				// routes have not been evaluated, so this is never confirmed.
+				// The scheme is configuration, so the collector's grade is
+				// possible. Correlation confirms it from the listeners and the
+				// security groups (InternetReachability, lb_exposure.go).
 				meta["public_access"] = asset.PublicAccessPossible
 			}
 			assets = append(assets, asset.Asset{

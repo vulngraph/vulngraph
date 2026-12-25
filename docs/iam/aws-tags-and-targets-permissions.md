@@ -8,13 +8,15 @@ what each load balancer forwards to. All are read-only.
 | `tag:GetResources` | one paginated listing per region (`internal/collect/aws/resource_tags.go`), filtered to S3 buckets, RDS instances and clusters, Lambda functions, load balancers and target groups, ECS clusters, services and task definitions, ECR repositories, KMS keys and EKS clusters | asset tags (owner and environment attribution) |
 | `iam:GetAccountAuthorizationDetails` | IAM role tags, from the listing the role collector already reads | `iam_role` tags |
 | `iam:GetUser` | IAM user tags, from the call the user collector already makes for the permissions boundary | `iam_user` tags |
+| `elasticloadbalancing:DescribeTargetHealth` | the targets registered in each target group ([aws-elb-permissions.md](aws-elb-permissions.md)) | `load_balancer -routes_to->` EC2 instance, Lambda function or ALB |
 
 The Tagging API does not cover IAM, so role and user tags come from the IAM
 calls. EC2-family resources and Secrets Manager secrets already carry their tags
 from their own listings.
 
 The AWS-managed `SecurityAudit` policy that the `GraphReadOnly` role attaches
-grants all of them (`tag:GetResources`, `iam:Get*`), so a deployed connector
+grants all of them (`tag:GetResources`, `iam:Get*`,
+`elasticloadbalancing:Describe*`), so a deployed connector
 needs no change. A hand-written least-privilege policy needs:
 
 ```json
@@ -27,7 +29,8 @@ needs no change. A hand-written least-privilege policy needs:
       "Action": [
         "tag:GetResources",
         "iam:GetAccountAuthorizationDetails",
-        "iam:GetUser"
+        "iam:GetUser",
+        "elasticloadbalancing:DescribeTargetHealth"
       ],
       "Resource": "*"
     }
@@ -39,4 +42,6 @@ needs no change. A hand-written least-privilege policy needs:
 
 A refused `tag:GetResources` logs a warning and leaves those resources without
 tags for the sweep. It is not an inventory gap, so the sweep is not flagged
-partial and no asset is retired.
+partial and no asset is retired. A refused `DescribeTargetHealth` leaves that
+group's `targets` unread: the balancer gets no edge to those targets this sweep,
+and the group is not read as empty.

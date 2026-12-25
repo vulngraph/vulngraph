@@ -138,12 +138,17 @@ func describeListeners(ctx context.Context, client elbv2API, arn string) ([]elbv
 //     "none". Both are omitted when any rule listing failed — one unread
 //     listener leaves the balancer unknown, not clean — so an absent key is
 //     the only "unread", and it can never be mistaken for a clean balancer.
+//   - listener_forwarding: each listener's port, protocol, forwarding class
+//     and target groups (elb_forwarding.go), omitted when any ALB rule
+//     listing failed, for the same reason.
 //
 // An empty value of the other keys is an observation ("none"), written only
 // after the listing succeeded.
 func listenerPosture(ctx context.Context, client elbv2API, lbType string, listeners []elbv2types.Listener) map[string]string {
 	var plaintext, policies, noRedirect, redirect []string
-	redirectKnown := true
+	var forwarding []lbListenerForward
+	redirectKnown, forwardingKnown := true, true
+	alb := lbType == string(elbv2types.LoadBalancerTypeEnumApplication)
 	sort.Slice(listeners, func(i, j int) bool { return awssdk.ToInt32(listeners[i].Port) < awssdk.ToInt32(listeners[j].Port) })
 	for _, l := range listeners {
 		port := strconv.Itoa(int(awssdk.ToInt32(l.Port)))
@@ -155,14 +160,25 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 		default:
 			plaintext = append(plaintext, proto+":"+port)
 		}
-		if lbType != string(elbv2types.LoadBalancerTypeEnumApplication) || l.Protocol != elbv2types.ProtocolEnumHttp {
+		if !alb {
+			// NLB and GWLB listeners have no rules: the default actions are all.
+			forwarding = append(forwarding, listenerForward(l, nil))
 			continue
 		}
+		// Every ALB listener's rules are read: a rule can forward to a target
+		// group the default action does not name.
 		rules, err := describeRules(ctx, client, awssdk.ToString(l.ListenerArn))
 		if err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("listener", awssdk.ToString(l.ListenerArn)).
-				Msg("elbv2 DescribeRules failed; the balancer's HTTPS-redirect verdict is omitted")
-			redirectKnown = false
+				Msg("elbv2 DescribeRules failed; the balancer's HTTPS-redirect verdict and listener forwarding are omitted")
+			forwardingKnown = false
+			if l.Protocol == elbv2types.ProtocolEnumHttp {
+				redirectKnown = false
+			}
+			continue
+		}
+		forwarding = append(forwarding, listenerForward(l, rules))
+		if l.Protocol != elbv2types.ProtocolEnumHttp {
 			continue
 		}
 		if redirectsToHTTPS(l.DefaultActions, rules) {
@@ -176,7 +192,10 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 		"plaintext_listeners":   strings.Join(plaintext, ","),
 		"tls_listener_policies": strings.Join(policies, ","),
 	}
-	if lbType == string(elbv2types.LoadBalancerTypeEnumApplication) && redirectKnown {
+	if forwardingKnown {
+		meta["listener_forwarding"] = encodeListenerForwarding(forwarding)
+	}
+	if alb && redirectKnown {
 		meta["http_listeners_without_https_redirect"] = portList(noRedirect)
 		meta["http_listeners_with_https_redirect"] = portList(redirect)
 	}

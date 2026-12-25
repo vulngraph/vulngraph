@@ -51,7 +51,7 @@ func TestResponseContractECSExplicitFailuresMustDegrade(t *testing.T) {
 			var partial bool
 			var err error
 			reasons := notedReasons(t.Context(), func(ctx context.Context) {
-				_, _, partial, err = collectECSResources(ctx, client, &fakeTargetGroups{}, "us-east-1", "123456789012", time.Now())
+				_, _, partial, err = collectECSResources(ctx, client, "us-east-1", "123456789012", time.Now())
 			})
 			if failed == "" {
 				require.NoError(t, err)

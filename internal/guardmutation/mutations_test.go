@@ -13067,7 +13067,7 @@ var mutations = []Mutation{
 		Guard: "TestCloudsProvidersErrorIsAnError", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/service_evidence.go",
 		Old:  "\tproviders, err := s.inventory.Providers(ctx)\n\tif err != nil {\n\t\treturn nil, fmt.Errorf(\"clouds: %w\", err)\n\t}\n",
-		New:  "\tproviders, _ := s.inventory.Providers(ctx)\n",
+		New:  "\tproviders, err := s.inventory.Providers(ctx)\n\tif err != nil && false {\n\t\treturn nil, fmt.Errorf(\"clouds: %w\", err)\n\t}\n",
 		Why:  "an unread provider list reads as no inventory: every cloud stale and every check unevaluated on a read that failed",
 	},
 	{

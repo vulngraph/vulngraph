@@ -70,10 +70,20 @@ func (f fakePending) PendingFor(_ context.Context, ids []string) ([]reasoncache.
 	var out []reasoncache.Entry
 	for _, e := range f.entries {
 		if want[e.FindingID] {
-			out = append(out, e)
+			out = append(out, versioned(e))
 		}
 	}
 	return out, nil
+}
+
+// versioned is e as the store returns it: an entry a test left unversioned
+// was decided under the current reasoning logic. A stale one names its
+// older version.
+func versioned(e reasoncache.Entry) reasoncache.Entry {
+	if e.LogicVersion == "" {
+		e.LogicVersion = reasoncache.LogicVersion
+	}
+	return e
 }
 
 // queueItemsOf is Queue's clusters, for tests that read only those.
@@ -96,13 +106,10 @@ func (f fakePending) ListPending(_ context.Context, _ int, actionClass string) (
 	if f.scan < 0 {
 		return nil, nil
 	}
-	if actionClass == "" {
-		return f.entries, nil
-	}
 	var out []reasoncache.Entry
 	for _, e := range f.entries {
-		if e.ActionClass == actionClass {
-			out = append(out, e)
+		if actionClass == "" || e.ActionClass == actionClass {
+			out = append(out, versioned(e))
 		}
 	}
 	return out, nil
@@ -282,7 +289,7 @@ func TestResolve_SnapshotsCurrentFingerprint(t *testing.T) {
 	pending := fakePending{entries: []reasoncache.Entry{{FindingID: "f1", Fingerprint: "fp-current"}}}
 	s := svc(verdicts, pending, fakeFindings{}, &fakeOutcomes{}, &fakeAudit{})
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, Verdict: VerdictRiskAccepted, Actor: "gov@x.example",
 	})
 	require.NoError(t, err)
@@ -300,7 +307,7 @@ func TestResolve_ApprovalWritesVerdictAndAuditButNoOutcome(t *testing.T) {
 	}}
 	s := svc(verdicts, pendingOf("modify", "f1", "f2"), finds, outcomes, audit)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs:  []string{"f1", "f2"},
 		ActionClass: "modify", Verdict: VerdictApproved, Actor: "gov@x.example", Note: "ok",
 	})
@@ -342,7 +349,7 @@ func TestResolve_ApprovalNotificationCarriesResourcesConcernsAndTargets(t *testi
 	notifier := &fakeApprovalNotifier{}
 	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).WithApprovalNotifier(notifier)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs:  []string{"f1", "f2"},
 		ActionClass: "modify", Verdict: VerdictApproved, Actor: "gov@x.example",
 	})
@@ -367,7 +374,7 @@ func TestResolve_ApprovalPayloadCarriesBlastRadiusKnown(t *testing.T) {
 	resolve := func(pending fakePending, finds fakeFindings) *fakeApprovalNotifier {
 		notifier := &fakeApprovalNotifier{}
 		s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).WithApprovalNotifier(notifier)
-		err := s.Resolve(context.Background(), ResolveInput{
+		err := resolveShown(s, ResolveInput{
 			FindingIDs:  []string{"f1", "f2"},
 			ActionClass: "modify", Verdict: VerdictApproved, Actor: "gov@x.example",
 		})
@@ -408,7 +415,7 @@ func TestResolve_DenialRecordsNegativeMemory(t *testing.T) {
 		"f2": {ID: "f2", ResourceType: "iam_user"},
 	}}
 	s := svc(&fakeVerdicts{}, pendingOf("modify", "f1", "f2"), finds, outcomes, &fakeAudit{})
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs:  []string{"f1", "f2"},
 		ActionClass: "modify", Verdict: VerdictDenied, Actor: "gov@x.example",
 	})
@@ -426,7 +433,7 @@ func TestResolve_DenialRecordsNegativeMemory(t *testing.T) {
 func TestResolve_RiskAcceptedDoesNotRecordMemory(t *testing.T) {
 	outcomes := &fakeOutcomes{}
 	s := svc(&fakeVerdicts{}, pendingOf("modify", "f1"), fakeFindings{}, outcomes, &fakeAudit{})
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, Verdict: VerdictRiskAccepted, Actor: "gov@x.example",
 	})
 	require.NoError(t, err)
@@ -466,7 +473,7 @@ func TestExecutionsAndDenialsComputeMediumBand(t *testing.T) {
 		}))
 	}
 	for _, id := range []string{"f4", "f5"} {
-		require.NoError(t, s.Resolve(context.Background(), ResolveInput{
+		require.NoError(t, resolveShown(s, ResolveInput{
 			FindingIDs: []string{id}, ActionClass: "isolate", Verdict: VerdictDenied, Actor: "gov@x.example",
 		}))
 	}
@@ -479,8 +486,8 @@ func TestExecutionsAndDenialsComputeMediumBand(t *testing.T) {
 
 func TestResolve_Validates(t *testing.T) {
 	s := svc(&fakeVerdicts{}, fakePending{}, fakeFindings{}, &fakeOutcomes{}, &fakeAudit{})
-	require.ErrorIs(t, s.Resolve(context.Background(), ResolveInput{FindingIDs: []string{"f1"}, Verdict: "bogus"}), ErrBadVerdict)
-	require.ErrorIs(t, s.Resolve(context.Background(), ResolveInput{Verdict: VerdictApproved}), ErrNoTargets)
+	require.ErrorIs(t, resolveShown(s, ResolveInput{FindingIDs: []string{"f1"}, Verdict: "bogus"}), ErrBadVerdict)
+	require.ErrorIs(t, resolveShown(s, ResolveInput{Verdict: VerdictApproved}), ErrNoTargets)
 }
 
 // ── applyPolicyRules tests ─────────────────────────────────────────────────────
@@ -853,7 +860,7 @@ func TestResolve_WritesPatternVerdict(t *testing.T) {
 
 	// No CheckID on the input: the pattern key is derived from the resolved
 	// finding, so a caller cannot name the pattern it is ruling on.
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, ActionClass: "modify",
 		Verdict: VerdictDenied, Actor: "gov@x.example",
 	})
@@ -883,7 +890,7 @@ func TestResolve_PatternKeyIgnoresClusterKeyAndUsesTheFindings(t *testing.T) {
 	s.WithPatterns(patterns)
 
 	// ClusterKey names a DIFFERENT check than the finding actually carries.
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, ActionClass: "modify",
 		Verdict: VerdictApproved, Actor: "gov@x.example",
 	})
@@ -909,7 +916,7 @@ func TestResolve_AmbiguousPatternIsNotRecorded(t *testing.T) {
 	s := svc(&fakeVerdicts{}, pendingOf("modify", "f1", "f2"), finds, &fakeOutcomes{}, &fakeAudit{})
 	s.WithPatterns(patterns)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1", "f2"}, ActionClass: "modify",
 		Verdict: VerdictApproved, Actor: "gov@x.example",
 	})
@@ -927,7 +934,7 @@ func TestResolve_RiskAcceptedWritesNoPatternVerdict(t *testing.T) {
 	s := svc(&fakeVerdicts{}, pendingOf("modify", "f1"), finds, &fakeOutcomes{}, &fakeAudit{})
 	s.WithPatterns(patterns)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, ActionClass: "modify",
 		Verdict: VerdictRiskAccepted, Actor: "gov@x.example",
 	})
@@ -947,7 +954,7 @@ func TestResolve_PatternUpsertFailureIsBestEffort(t *testing.T) {
 	s := svc(&fakeVerdicts{}, pendingOf("modify", "f1"), finds, outcomes, &fakeAudit{})
 	s.WithPatterns(patterns)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, ActionClass: "modify",
 		Verdict: VerdictDenied, Actor: "gov@x.example",
 	})
@@ -968,7 +975,7 @@ func TestResolve_ClusterVerdictRecordsOneOutcomePerAssetType(t *testing.T) {
 	outcomes := &fakeOutcomes{}
 	s := svc(&fakeVerdicts{}, pendingOf("remediate", "f1", "f2", "f3", "f4"), finds, outcomes, &fakeAudit{})
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1", "f2", "f3", "f4"}, ActionClass: "remediate",
 		Verdict: VerdictDenied, Actor: "gov@x.example",
 	})
@@ -987,7 +994,7 @@ func TestResolve_UnknownAssetTypeRecordsNoOutcome(t *testing.T) {
 	outcomes := &fakeOutcomes{}
 	s := svc(&fakeVerdicts{}, pendingOf("modify", "missing"), fakeFindings{}, outcomes, &fakeAudit{})
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"missing"}, ActionClass: "modify",
 		Verdict: VerdictApproved, Actor: "gov@x.example",
 	})
@@ -1009,7 +1016,7 @@ func TestResolve_WritesOnePatternVerdictPerDistinctResourceType(t *testing.T) {
 	s := svc(&fakeVerdicts{}, pendingOf("remediate", "f1", "f2", "f3"), finds, &fakeOutcomes{}, &fakeAudit{})
 	s.WithPatterns(patterns)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1", "f2", "f3"}, ActionClass: "remediate",
 		Verdict: VerdictDenied, Actor: "gov@x.example",
 	})
@@ -1039,7 +1046,7 @@ func TestResolve_UnknownResourceTypeWritesNoPatternRowForThatFinding(t *testing.
 	s.WithPatterns(patterns)
 
 	// "missing" never loads, so its resource type is unknown ("").
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1", "missing"}, ActionClass: "remediate",
 		Verdict: VerdictDenied, Actor: "gov@x.example",
 	})

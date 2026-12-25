@@ -25,6 +25,10 @@ func (l lambdaWithPolicy) ListFunctionUrlConfigs(context.Context, *lambda.ListFu
 	return &lambda.ListFunctionUrlConfigsOutput{}, nil
 }
 
+func (lambdaWithPolicy) ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error) {
+	return &lambda.ListAliasesOutput{}, nil
+}
+
 // GetPolicy returns the TYPED ResourceNotFoundException AWS actually sends when
 // a function has no resource policy. A plain fmt.Errorf here would have hidden
 // the distinction the collector now draws between "absent" and "refused".
@@ -47,7 +51,7 @@ var _ lambdaAPI = lambdaWithPolicy{}
 
 func publicAccessOf(t *testing.T, policy string) lambdaPolicyVerdict {
 	t.Helper()
-	return lambdaPublicAccess(context.Background(), lambdaWithPolicy{policy: policy}, "fn")
+	return lambdaPublicAccess(context.Background(), lambdaWithPolicy{policy: policy}, "fn", "")
 }
 
 // The core regression: an explicit Deny on the wildcard principal is the very
@@ -169,7 +173,7 @@ func TestLambdaPublicAccess_WildcardAllowSurvivesPartialDeny(t *testing.T) {
 // complaint. aws-lambda-public-access reads that key, so its silence was scored
 // as a pass on data nobody had.
 func TestLambdaPublicAccess_DeniedReadIsNotAnObservation(t *testing.T) {
-	got := lambdaPublicAccess(context.Background(), lambdaPolicyDenied{}, "fn")
+	got := lambdaPublicAccess(context.Background(), lambdaPolicyDenied{}, "fn", "")
 	require.Equal(t, lambdaPolicyUnreadable, got,
 		"an AccessDenied must be unreadable, never graded not-public")
 }

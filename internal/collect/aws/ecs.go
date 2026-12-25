@@ -12,7 +12,6 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
-	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -33,19 +32,19 @@ type ecsAPI interface {
 	DescribeCapacityProviders(context.Context, *ecs.DescribeCapacityProvidersInput, ...func(*ecs.Options)) (*ecs.DescribeCapacityProvidersOutput, error)
 }
 
-// collectECS builds the ECS (and ELBv2, for target groups) clients and pulls
-// clusters + services (+ their containers and running images) for a region.
-// Returns edges too, so it is called explicitly alongside Lambda/RDS/EKS in
-// aws.go rather than through the generic list-and-emit loop those asset-only
-// collectors share. partial reports a best-effort sub-listing (running tasks,
-// a task definition, target groups) that failed: the services are still
-// emitted, but what hangs off them is incomplete this sweep.
+// collectECS builds the ECS client and pulls clusters + services (+ their
+// containers and running images) for a region. Returns edges too, so it is
+// called explicitly alongside Lambda/RDS/EKS in aws.go rather than through the
+// generic list-and-emit loop those asset-only collectors share. partial
+// reports a best-effort sub-listing (running tasks, a task definition) that
+// failed: the services are still emitted, but what hangs off them is
+// incomplete this sweep.
 func collectECS(ctx context.Context, cfg map[string]string, region, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
 	awsCfg, err := baseConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("collectECS: %w", err)
 	}
-	return collectECSResources(ctx, ecs.NewFromConfig(awsCfg), elasticloadbalancingv2.NewFromConfig(awsCfg), region, accountID, now)
+	return collectECSResources(ctx, ecs.NewFromConfig(awsCfg), region, accountID, now)
 }
 
 // ecsSweep accumulates one region's ECS output. Images are deduplicated by
@@ -56,12 +55,26 @@ type ecsSweep struct {
 	assets            []asset.Asset
 	edges             []asset.Edge
 	seenImages        map[string]bool
-	tgByService       map[string][]string // service ARN → target group ARNs
 	// serviceTaskDefs are the task-definition revisions a service runs: they
 	// are graded through the service and its containers, so the latest-revision
 	// sweep (ecs_registry.go) does not emit them again.
 	serviceTaskDefs map[string]bool
 	partial         bool
+}
+
+// ecsRunningImagesComplete is the ecs_service metadata key saying its
+// runs_image edges this sweep are every image its running tasks run.
+const ecsRunningImagesComplete = "running_images_complete"
+
+// ecsImageSetsComplete claims the runs_image edge set complete for every
+// service whose running images were all resolved, so the sync worker retires
+// the images of earlier deployments instead of leaving them linked as running.
+func ecsImageSetsComplete(result *collect.Result, assets []asset.Asset) {
+	for _, a := range assets {
+		if a.Type == "ecs_service" && a.Metadata[ecsRunningImagesComplete] == "true" {
+			result.MarkEdgeSetComplete(a.ID, "runs_image")
+		}
+	}
 }
 
 // unread flags the sweep partial and notes what it did not read and why.
@@ -79,9 +92,10 @@ func ecsFailuresClass(call string, failures []ecstypes.Failure) string {
 // collectECSResources lists clusters and their services. A service whose tasks
 // get a public IP (assignPublicIp ENABLED) is a real internet entry point, so
 // the flag is stamped for the exposure check; a service behind a load balancer
-// is linked to it (load_balancer -routes_to-> ecs_service) so the LB's
-// exposure reaches it.
-func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGroupAPI, region, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
+// records its target groups, which correlation joins to the balancer
+// (load_balancer -routes_to-> ecs_service, correlate lb_routing.go) once the
+// balancer's listeners and security groups say traffic gets through.
+func collectECSResources(ctx context.Context, client ecsAPI, region, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
 	var clusterARNs []string
 	var token *string
 	for {
@@ -101,7 +115,6 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 	sw := &ecsSweep{
 		region: region, accountID: accountID, now: now,
 		seenImages:      map[string]bool{},
-		tgByService:     map[string][]string{},
 		serviceTaskDefs: map[string]bool{},
 	}
 	if len(clusterARNs) == 0 {
@@ -109,7 +122,7 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 		// (it can be run later, or by a scheduled task elsewhere), so it is
 		// graded in every region; an unused region lists no family.
 		sw.collectLatestTaskDefinitions(ctx, client)
-		return sw.assets, nil, sw.partial, nil
+		return sw.assets, sw.edges, sw.partial, nil
 	}
 
 	// DescribeClusters takes at most 100 clusters per call.
@@ -168,49 +181,9 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 			return nil, nil, false, err
 		}
 	}
-	sw.linkLoadBalancers(ctx, tgClient)
 	sw.collectLatestTaskDefinitions(ctx, client)
 	sw.collectCapacityProviders(ctx, client)
 	return sw.assets, sw.edges, sw.partial, nil
-}
-
-// linkLoadBalancers emits load_balancer -routes_to-> ecs_service for every
-// target group a service registers with. A failed lookup flags the sweep
-// partial: a missing link would silently understate the service's exposure.
-func (sw *ecsSweep) linkLoadBalancers(ctx context.Context, tgClient targetGroupAPI) {
-	var tgARNs []string
-	for _, arns := range sw.tgByService {
-		tgARNs = append(tgARNs, arns...)
-	}
-	if len(tgARNs) == 0 {
-		return
-	}
-	slices.Sort(tgARNs)
-	tgARNs = slices.Compact(tgARNs)
-	lbsByTG, err := targetGroupLoadBalancers(ctx, tgClient, tgARNs)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).
-			Msg("ecs: target group lookup failed; load balancer → service links missing this sweep")
-		sw.unread(ctx, "ecs load balancer → service links (target groups)", errorClass(err))
-		return
-	}
-	for _, serviceARN := range slices.Sorted(maps.Keys(sw.tgByService)) {
-		linked := map[string]bool{}
-		for _, tg := range sw.tgByService[serviceARN] {
-			for _, lb := range lbsByTG[tg] {
-				if linked[lb] {
-					continue
-				}
-				linked[lb] = true
-				sw.edges = append(sw.edges, asset.Edge{
-					SrcID: lb, SrcType: "load_balancer",
-					DstID: serviceARN, DstType: "ecs_service",
-					EdgeType:   "routes_to",
-					Properties: map[string]string{"target_group": tg},
-				})
-			}
-		}
-	}
 }
 
 // collectECSServices appends one cluster's services, their task-definition
@@ -307,6 +280,15 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 		// network configuration (FSBP ECS.16).
 		"task_sets_public_ip": strings.Join(publicTaskSets(s.TaskSets), ","),
 	}
+	// An awsvpc task owns its ENI, and these are its security groups and
+	// subnets: SharedSecurityGroup joins security_groups to the groups
+	// (connected_via_sg), so the datastores those groups admit are reachable
+	// from the service. Bridge/host tasks use the host's interfaces, so the
+	// keys stay absent there rather than reading as "no groups".
+	if nc := s.NetworkConfiguration; nc != nil && nc.AwsvpcConfiguration != nil {
+		meta["security_groups"] = strings.Join(nc.AwsvpcConfiguration.SecurityGroups, ",")
+		meta["subnet_ids"] = strings.Join(nc.AwsvpcConfiguration.Subnets, ",")
+	}
 	if td := awssdk.ToString(s.TaskDefinition); td != "" {
 		sw.serviceTaskDefs[td] = true
 	}
@@ -326,9 +308,16 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	var images []collect.RunningImage
 	if tasks != nil {
 		images = tasks.images[serviceName]
-		if n := tasks.unresolved[serviceName]; n > 0 {
+		n := tasks.unresolved[serviceName]
+		if n > 0 {
 			meta["running_images_unresolved"] = strconv.Itoa(n)
 		}
+		// The cluster's running tasks were all listed and described, and each
+		// of this service's containers resolved a digest, so its runs_image
+		// edges are every image it runs: a stored edge outside them is a
+		// previous deployment (ecsImageSetsComplete). Absent when the task
+		// listing failed.
+		meta[ecsRunningImagesComplete] = strconv.FormatBool(n == 0)
 	}
 	if taskDef != nil {
 		// The task role is the role the containers run as — the executes_as edge.
@@ -343,9 +332,8 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	if pv := awssdk.ToString(s.PlatformVersion); pv != "" {
 		meta["platform_version"] = pv
 	}
-	if tgs := serviceTargetGroups(s); len(tgs) > 0 {
-		sw.tgByService[serviceARN] = tgs
-	}
+	// DescribeServices returns loadBalancers whole: empty is "behind none".
+	meta["target_groups"] = strings.Join(serviceTargetGroups(s), ",")
 	sw.assets = append(sw.assets, asset.Asset{
 		ID:           serviceARN,
 		Name:         serviceName,
@@ -373,6 +361,7 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	if taskDef == nil {
 		return
 	}
+	sw.edges = append(sw.edges, taskSecretEdges(serviceARN, "ecs_service", taskDef, sw.region, sw.accountID)...)
 	for _, cd := range taskDef.ContainerDefinitions {
 		name := awssdk.ToString(cd.Name)
 		if name == "" {

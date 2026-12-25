@@ -256,12 +256,14 @@ func readRole(ctx context.Context, c roleAPI, cache *managedPolicyCache, r iamty
 	}
 	stampTrust(meta, trustDoc, accountID)
 	out.assets = append(out.assets, asset.Asset{
-		ID:           arn,
-		Name:         name,
-		Type:         "iam_role",
-		Provider:     asset.ProviderAWS,
-		Region:       "global",
-		AccountID:    accountID,
+		ID:        arn,
+		Name:      name,
+		Type:      "iam_role",
+		Provider:  asset.ProviderAWS,
+		Region:    "global",
+		AccountID: accountID,
+		// GetAccountAuthorizationDetails returns the role's tags whole.
+		Tags:         iamTagMap(r.Tags),
 		Metadata:     meta,
 		DiscoveredAt: now,
 		LastSeen:     now,

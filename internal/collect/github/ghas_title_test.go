@@ -35,6 +35,7 @@ func TestCodeScanTitle(t *testing.T) {
 		a    codeScanAlert
 		want string
 	}{
+		{"go stdlib", trivyAlert("LanguageSpecificPackageVulnerability", "CVE-2025-0000", "net/http: request smuggling", "Package: stdlib\nInstalled Version: v1.22.1\nVulnerability CVE-2025-0000\nSeverity: HIGH\nFixed Version: 1.22.12", "high"), "CVE-2025-0000 in stdlib"},
 		{"os package", trivyAlert("OsPackageVulnerability", "CVE-2026-0002", "", "Package: libssl3\nInstalled Version: 3.0.2", ""), "CVE-2026-0002 in libssl3"},
 		{"no package in the message", trivyAlert("LanguageSpecificPackageVulnerability", "CVE-2026-0003", "lodash: prototype pollution", "", ""), "lodash: prototype pollution"},
 		{"nothing but the id", trivyAlert("LanguageSpecificPackageVulnerability", "CVE-2026-0004", "", "", ""), "CVE-2026-0004"},

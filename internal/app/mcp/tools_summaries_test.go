@@ -184,9 +184,16 @@ func TestGetDSPMSummary_RefusedToAccountLimitedCallers(t *testing.T) {
 // ── get_cost_summary ─────────────────────────────────────────────────────────
 
 type fakeCostStatus struct {
-	statuses []costdata.CollectStatus
-	err      error
-	log      *reads
+	statuses  []costdata.CollectStatus
+	spend     costdata.SpendSummary
+	savings   costdata.OpportunityReport
+	snaps     []costdata.CostSnapshot
+	anomalies []costdata.CostAnomaly
+	err       error
+	spendErr  error
+	saveErr   error
+	log       *reads
+	gotDays   *int
 }
 
 func (f fakeCostStatus) Report(context.Context) (costdata.StatusReport, error) {
@@ -194,16 +201,31 @@ func (f fakeCostStatus) Report(context.Context) (costdata.StatusReport, error) {
 	return costdata.StatusReport{Connectors: f.statuses, Run: costdata.RunState{Known: true, Enabled: true}}, f.err
 }
 
-// costSvc adapts fakeCostStatus to the costdata handler's wider interface.
+func (f fakeCostStatus) Spend(context.Context) (costdata.SpendSummary, error) {
+	f.log.add("Spend")
+	return f.spend, f.spendErr
+}
+
+func (f fakeCostStatus) Opportunities(context.Context) (costdata.OpportunityReport, error) {
+	f.log.add("Opportunities")
+	return f.savings, f.saveErr
+}
+
+func (f fakeCostStatus) GetSnapshots(_ context.Context, connectorID string, days int) ([]costdata.CostSnapshot, error) {
+	f.log.add("GetSnapshots " + connectorID)
+	if f.gotDays != nil {
+		*f.gotDays = days
+	}
+	return f.snaps, nil
+}
+
+func (f fakeCostStatus) GetAnomalies(_ context.Context, connectorID string) ([]costdata.CostAnomaly, error) {
+	f.log.add("GetAnomalies " + connectorID)
+	return f.anomalies, nil
+}
+
+// costSvc is fakeCostStatus as the costdata handler's service.
 type costSvc struct{ fakeCostStatus }
-
-func (costSvc) GetSnapshots(context.Context, string, int) ([]costdata.CostSnapshot, error) {
-	return nil, nil
-}
-
-func (costSvc) GetAnomalies(context.Context, string) ([]costdata.CostAnomaly, error) {
-	return nil, nil
-}
 
 type fakeCostAtRisk struct {
 	res                 finding.CostAtRisk
@@ -218,43 +240,115 @@ func (f *fakeCostAtRisk) CostAtRisk(_ context.Context, minScore, limit int) (fin
 	return f.res, f.err
 }
 
+func costSummaryHandler(st fakeCostStatus, risk *fakeCostAtRisk) *Handler {
+	return newHandler().WithCostSummary(st, risk, st, st)
+}
+
 func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	statuses := []costdata.CollectStatus{
 		{ConnectorID: "c1", AccountID: "111", Outcome: costdata.OutcomePermissionDenied},
 		{ConnectorID: "c2", AccountID: "222", Outcome: "ok", SnapshotsStored: 12, AttemptAt: time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)},
 	}
+	day := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	spend := costdata.SpendSummary{
+		Collected: true, WindowDays: 30, WindowStart: day.AddDate(0, 0, -29), WindowEnd: day, TotalUSD: 412.5,
+		Daily:    []costdata.DailySpend{{Date: day, CostUSD: 12.5, Accounts: 1}},
+		Services: []costdata.ServiceSpend{{Service: "Amazon S3", CostUSD: 412.5}},
+		Accounts: []costdata.AccountSpend{
+			{AccountID: "222", AccountKnown: true, CostUSD: 412.5, DaysReported: 30, LatestDate: day, Connectors: []string{"c2"}},
+		},
+		Connectors: []costdata.ConnectorCoverage{
+			{ConnectorID: "c2", Name: "prod", AccountID: "222", AccountKnown: true, Outcome: "ok", Priced: true, Accounts: 1, LatestDate: day},
+			{ConnectorID: "c1", Name: "sandbox", AccountID: "111", AccountKnown: true, Outcome: costdata.OutcomePermissionDenied},
+		},
+	}
+	savings := costdata.OpportunityReport{
+		MonthlyUSD: 3.65, MonthlyKnown: true, MonthlyIsFloor: true, Priced: 1, NotPriced: 1, PricingBasis: costdata.PricingBasis,
+		Items: []costdata.Opportunity{
+			{AssetID: "eipalloc-1", Type: "elastic_ip", Reason: "unassociated_ip", Priced: true, MonthlyUSD: 3.65},
+			{AssetID: "vol-1", Type: "ebs_volume", Reason: "unattached_volume", NotPricedReason: "the volume type was not collected yet"},
+		},
+	}
 	risk := &fakeCostAtRisk{log: &reads{}, res: finding.CostAtRisk{
-		MinScore: 60, Total: 250, ByType: map[string]int{"rds_instance": 250}, ByProvider: map[string]int{"aws": 250},
+		MinScore: finding.CostAtRiskDefaultMinScore, Total: 250, ByType: map[string]int{"rds_instance": 250}, ByProvider: map[string]int{"aws": 250},
 		Resources: []finding.CostAtRiskResource{{ResourceID: "db-1", Name: "db", Type: "rds_instance", Provider: "aws", MaxScore: 90, Count: 2}},
 	}}
 	log := &reads{}
-	h := newHandler().WithCostSummary(fakeCostStatus{statuses: statuses, log: log}, risk)
+	h := costSummaryHandler(fakeCostStatus{statuses: statuses, spend: spend, savings: savings, log: log}, risk)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
-	rest := restBody(t, costdata.NewHandler(costSvc{fakeCostStatus{statuses: statuses, log: &reads{}}}).Status, "/api/cost/status")
-	require.Equal(t, rest, any(got["collection"]), "collection is GET /api/cost/status")
+	rest := costdata.NewHandler(costSvc{fakeCostStatus{statuses: statuses, spend: spend, savings: savings, log: &reads{}}})
+	require.Equal(t, restBody(t, rest.Status, "/api/cost/status"), any(got["collection"]), "collection is GET /api/cost/status")
+	require.Equal(t, restBody(t, rest.Summary, "/api/cost/summary"), any(got["spend"]), "spend is GET /api/cost/summary")
+	require.Equal(t, restBody(t, rest.OpportunitiesList, "/api/cost/opportunities"), any(got["savings"]), "savings is GET /api/cost/opportunities")
 	require.Equal(t, asMap(t, finding.NewCostAtRiskResponse(risk.res)), got["cost_at_risk"])
+
+	sp := got["spend"].(map[string]any)
+	require.Equal(t, "actual", sp["kind"])
+	require.Equal(t, costdata.CostBasis, sp["basis"], "the basis is stated to agents as on the page")
+	require.EqualValues(t, 1, sp["connectors_not_priced"], "a connector with no stored spend is counted as not priced")
+	require.EqualValues(t, 2, sp["connectors_total"])
+	sv := got["savings"].(map[string]any)
+	require.Equal(t, "estimated", sv["kind"])
+	require.EqualValues(t, 1, sv["not_priced"])
+	require.Equal(t, true, sv["monthly_is_floor"], "an unpriced item makes the total a floor")
+	item := sv["items"].([]any)[1].(map[string]any)
+	require.NotContains(t, item, "monthly_usd", "an unpriced item carries no dollar figure, never $0")
+	require.Equal(t, "/investigate/assets/vol-1", item["asset_path"])
 
 	require.Equal(t, finding.CostAtRiskDefaultMinScore, risk.gotMinScore)
 	require.Equal(t, finding.CostAtRiskDefaultLimit, risk.gotLim)
 	require.EqualValues(t, 250, got["cost_at_risk"].(map[string]any)["total"], "the total is the population, not the page")
-	require.Equal(t, []string{"Report"}, log.got())
+	require.Equal(t, []string{"Report", "Spend", "Opportunities"}, log.got())
 	require.Equal(t, []string{"CostAtRisk"}, risk.log.got())
 }
 
-func TestGetCostSummary_FailureOfEitherHalfIsAnError(t *testing.T) {
+// connector_id adds the Cost page's per-connector panels in their REST shape.
+func TestGetCostSummary_ConnectorPanels(t *testing.T) {
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	days := 0
+	cost := fakeCostStatus{log: &reads{}, gotDays: &days,
+		snaps:     []costdata.CostSnapshot{{ConnectorID: "c1", AccountID: "111", Service: "Amazon EC2", CostUSD: 12.5, PeriodDate: day}},
+		anomalies: []costdata.CostAnomaly{{ConnectorID: "c1", Service: "Amazon EC2", LatestCostUSD: 40, RollingAvgUSD: 10, DeltaUSD: 30, PeriodDate: day}}}
+	h := costSummaryHandler(cost, &fakeCostAtRisk{log: &reads{}})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"connector_id": "c1"}))
+	snaps := restBody(t, costdata.NewHandler(costSvc{cost}).Snapshots, "/api/cost/snapshots?connector_id=c1")
+	anoms := restBody(t, costdata.NewHandler(costSvc{cost}).Anomalies, "/api/cost/anomalies?connector_id=c1")
+	require.Equal(t, snaps.(map[string]any)["items"], got["snapshots"])
+	require.Equal(t, anoms.(map[string]any)["items"], got["anomalies"])
+	require.Equal(t, 30, days, "the REST default window")
+
+	fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"connector_id": "c1", "days": 7}))
+	require.Equal(t, 7, days)
+	plain := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+	require.NotContains(t, plain, "snapshots")
+
+	for _, args := range []map[string]any{{"days": 7}, {"connector_id": "c1", "days": 366}, {"connector_id": "c1", "days": -1}} {
+		requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", args), codeInvalidParams)
+	}
+}
+
+func TestGetCostSummary_FailureOfAnyPartIsAnError(t *testing.T) {
 	ok := func() *fakeCostAtRisk { return &fakeCostAtRisk{log: &reads{}} }
-	h := newHandler().WithCostSummary(fakeCostStatus{err: errors.New("pg down"), log: &reads{}}, ok())
-	requireToolError(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+	boom := errors.New("pg down")
+	for name, st := range map[string]fakeCostStatus{
+		"status":  {err: boom, log: &reads{}},
+		"spend":   {spendErr: boom, log: &reads{}},
+		"savings": {saveErr: costdata.ErrOpportunitiesUnavailable, log: &reads{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireToolError(t, callTool(t, viewerCtx(), costSummaryHandler(st, ok()), "get_cost_summary", nil))
+		})
+	}
 
 	bad := ok()
 	bad.err = finding.ErrCostAtRiskUnsupported
-	h = newHandler().WithCostSummary(fakeCostStatus{log: &reads{}}, bad)
-	requireToolError(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+	requireToolError(t, callTool(t, viewerCtx(), costSummaryHandler(fakeCostStatus{log: &reads{}}, bad), "get_cost_summary", nil))
 }
 
 func TestGetCostSummary_RefusedToAccountLimitedCallers(t *testing.T) {
-	h := newHandler().WithCostSummary(fakeCostStatus{log: &reads{}}, &fakeCostAtRisk{log: &reads{}})
+	h := costSummaryHandler(fakeCostStatus{log: &reads{}}, &fakeCostAtRisk{log: &reads{}})
 	requireRefusedWhenScoped(t, h, scopedViewer(), "get_cost_summary", nil)
 }
 

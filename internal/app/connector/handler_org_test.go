@@ -68,10 +68,10 @@ func TestOrgAccountsHandler(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotContains(t, rec.Body.String(), "AKIAHUB")
-	var got []orgAccountResponse
+	var got []OrgAccountResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	require.Len(t, got, 2)
-	byID := map[string]orgAccountResponse{}
+	byID := map[string]OrgAccountResponse{}
 	for _, a := range got {
 		byID[a.AccountID] = a
 	}

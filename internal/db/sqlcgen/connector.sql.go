@@ -47,7 +47,7 @@ func (q *Queries) CompleteAssetRetirements(ctx context.Context, arg CompleteAsse
 const createConnector = `-- name: CreateConnector :one
 INSERT INTO connectors (type, name, config_enc, enabled, event_source)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments
+RETURNING id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered
 `
 
 type CreateConnectorParams struct {
@@ -93,6 +93,7 @@ func (q *Queries) CreateConnector(ctx context.Context, arg CreateConnectorParams
 		&i.UnreachableRegions,
 		&i.Environment,
 		&i.AccountEnvironments,
+		&i.NotOffered,
 	)
 	return i, err
 }
@@ -190,7 +191,7 @@ func (q *Queries) GetAssetDeletions(ctx context.Context, assetIds []string) ([]G
 }
 
 const getConnector = `-- name: GetConnector :one
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments FROM connectors WHERE id = $1
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered FROM connectors WHERE id = $1
 `
 
 func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error) {
@@ -222,12 +223,13 @@ func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error
 		&i.UnreachableRegions,
 		&i.Environment,
 		&i.AccountEnvironments,
+		&i.NotOffered,
 	)
 	return i, err
 }
 
 const getConnectorAssetHashes = `-- name: GetConnectorAssetHashes :many
-SELECT asset_id, hash, asset_type, region FROM connector_asset_hashes WHERE connector_id = $1
+SELECT asset_id, hash, asset_type, region, account_id FROM connector_asset_hashes WHERE connector_id = $1
 `
 
 type GetConnectorAssetHashesRow struct {
@@ -235,6 +237,7 @@ type GetConnectorAssetHashesRow struct {
 	Hash      string
 	AssetType string
 	Region    string
+	AccountID string
 }
 
 func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID string) ([]GetConnectorAssetHashesRow, error) {
@@ -251,6 +254,7 @@ func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID strin
 			&i.Hash,
 			&i.AssetType,
 			&i.Region,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}
@@ -467,7 +471,7 @@ func (q *Queries) ListConnectorUnreachableScopes(ctx context.Context, connectorI
 }
 
 const listConnectors = `-- name: ListConnectors :many
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments FROM connectors ORDER BY type, name
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered FROM connectors ORDER BY type, name
 `
 
 func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
@@ -505,6 +509,7 @@ func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
 			&i.UnreachableRegions,
 			&i.Environment,
 			&i.AccountEnvironments,
+			&i.NotOffered,
 		); err != nil {
 			return nil, err
 		}
@@ -547,7 +552,7 @@ func (q *Queries) ListConnectorsCollectingAsset(ctx context.Context, assetID str
 }
 
 const listEnabledConnectors = `-- name: ListEnabledConnectors :many
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments FROM connectors WHERE enabled = true ORDER BY type, name
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered FROM connectors WHERE enabled = true ORDER BY type, name
 `
 
 func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error) {
@@ -585,6 +590,7 @@ func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error
 			&i.UnreachableRegions,
 			&i.Environment,
 			&i.AccountEnvironments,
+			&i.NotOffered,
 		); err != nil {
 			return nil, err
 		}
@@ -943,6 +949,24 @@ func (q *Queries) SetConnectorMode(ctx context.Context, arg SetConnectorModePara
 	var previous_mode string
 	err := row.Scan(&previous_mode)
 	return previous_mode, err
+}
+
+const setConnectorNotOffered = `-- name: SetConnectorNotOffered :exec
+UPDATE connectors
+SET not_offered = $1::text[]
+WHERE id = $2
+`
+
+type SetConnectorNotOfferedParams struct {
+	NotOffered []string
+	ID         string
+}
+
+// The reads the connector's collector found not offered where it looked,
+// each "<region>/<what>" (Connector.NotOffered).
+func (q *Queries) SetConnectorNotOffered(ctx context.Context, arg SetConnectorNotOfferedParams) error {
+	_, err := q.db.Exec(ctx, setConnectorNotOffered, arg.NotOffered, arg.ID)
+	return err
 }
 
 const setConnectorSyncFingerprint = `-- name: SetConnectorSyncFingerprint :exec

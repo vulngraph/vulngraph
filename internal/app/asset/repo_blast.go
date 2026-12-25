@@ -17,6 +17,16 @@ const attackIncomingEdges = `SELECT src_id, src_type, dst_id, dst_type, edge_typ
 	FROM graph_edges WHERE dst_id IN (%s) AND edge_type IN (%s) AND ` + graphschema.EdgeFreshnessCond + `
 	GROUP BY src_id, src_type, dst_id, dst_type, edge_type`
 
+// The reached-by walk's two branches: the attack walk's, with each edge read
+// from its other end. A forward edge reaches the frontier from its source; a
+// reverse one (exposed_to_internet, sg_allows_from) from its destination.
+const reachedByIncomingEdges = `SELECT src_id, src_type, dst_id, dst_type, edge_type, argMax(properties, synced_at)
+	FROM graph_edges WHERE dst_id IN (%s) AND edge_type NOT IN (%s) AND ` + graphschema.EdgeFreshnessCond + `
+	GROUP BY src_id, src_type, dst_id, dst_type, edge_type`
+const reachedByOutgoingEdges = `SELECT src_id, src_type, dst_id, dst_type, edge_type, argMax(properties, synced_at)
+	FROM graph_edges WHERE src_id IN (%s) AND edge_type IN (%s) AND ` + graphschema.EdgeFreshnessCond + `
+	GROUP BY src_id, src_type, dst_id, dst_type, edge_type`
+
 var attackOutgoingExcluded, attackIncomingIncluded = attackDirectionTypes()
 
 func attackDirectionTypes() (outgoingExcluded, incomingIncluded []string) {
@@ -39,6 +49,26 @@ func attackDirectionTypes() (outgoingExcluded, incomingIncluded []string) {
 // edges, none of which can advance this walk. Unknown types remain forward; a
 // claim the cloud refuses (graphschema.DirNone) is fetched from neither side.
 func (r *CHRepo) EdgesForAttack(ctx context.Context, ids []string) ([]Edge, error) {
+	edges, err := r.directedEdges(ctx, ids, attackOutgoingEdges, attackIncomingEdges)
+	if err != nil {
+		return nil, fmt.Errorf("EdgesForAttack: %w", err)
+	}
+	return edges, nil
+}
+
+// EdgesForReachedBy is EdgesForAttack for the walk backwards (DirReachedBy):
+// the edges an attacker moves along onto ids, under the same rules.
+func (r *CHRepo) EdgesForReachedBy(ctx context.Context, ids []string) ([]Edge, error) {
+	edges, err := r.directedEdges(ctx, ids, reachedByIncomingEdges, reachedByOutgoingEdges)
+	if err != nil {
+		return nil, fmt.Errorf("EdgesForReachedBy: %w", err)
+	}
+	return edges, nil
+}
+
+// directedEdges runs a walk's two branches over ids: first, bound to the
+// types attackOutgoingExcluded leaves out; second, to attackIncomingIncluded.
+func (r *CHRepo) directedEdges(ctx context.Context, ids []string, first, second string) ([]Edge, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -57,7 +87,7 @@ func (r *CHRepo) EdgesForAttack(ctx context.Context, ids []string) ([]Edge, erro
 	args := append(append(append(append([]any(nil), keyArgs...), outArgs...), keyArgs...), inArgs...)
 	// Separate branches retain each direction's index pruning. An OR over
 	// source/destination predicates reads the entire irrelevant image fan-out.
-	query := fmt.Sprintf(attackOutgoingEdges, keys, outTypes) + " UNION ALL " + fmt.Sprintf(attackIncomingEdges, keys, inTypes)
+	query := fmt.Sprintf(first, keys, outTypes) + " UNION ALL " + fmt.Sprintf(second, keys, inTypes)
 	var edges []Edge
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {
 		for rows.Next() {
@@ -72,7 +102,7 @@ func (r *CHRepo) EdgesForAttack(ctx context.Context, ids []string) ([]Edge, erro
 		return rows.Err()
 	}, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("EdgesForAttack: %w", err)
+		return nil, err
 	}
 	return edges, nil
 }

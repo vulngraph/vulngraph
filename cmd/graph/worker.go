@@ -388,6 +388,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	).WithFactors(signalRepo). // per-source score breakdown → reason prompt
 					WithEPSS(epssCache).                             // live EPSS probability for CVE findings
 					WithRepositoryLineage(assetSvc).                 // bounded repository deployment lineage
+					WithMemberFacts(assetSvc).                       // member kinds for the decision evidence
 					WithWorkloadInventory(assetSvc).                 // deploy state of a package: absent only when every runtime is inventoried
 					WithRisk(httpsrv.AssetRiskProvider(findingSvc)). // reachable assets ranked by their worst finding
 					WithOwnerTagKeys(ownerTagKeys(getenv)).          // same owner keys enrich routes by
@@ -463,6 +464,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		correlate.GCPFirewallReachability{}, // gce_instance -[sg_allows_from]-> gce_instance (tag-based intra-VPC ingress)
 		correlate.K8sServiceTargets{},
 		correlate.InternetReachability{},
+		correlate.LoadBalancerRouting{}, // AWS load_balancer -[routes_to]-> registered ECS services, instances, Lambdas, ALBs
 		correlate.FederationTrust{},     // GitHub OIDC → AWS IAM role (Repo -[FederatedAccess]-> IamRole)
 		correlate.GCPWorkloadIdentity{}, // GKE WIF: k8s_service_account -[federated_access]-> gcp_service_account
 		correlate.IRSATrust{},           // EKS IRSA: k8s_service_account -[federated_access]-> iam_role
@@ -533,7 +535,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 
 	if graphDB != nil {
-		graphDB.WithWorkCapacity(capacity)
+		graphDB.WithWorkCapacity(capacity).
+			WithRefreshInterval(jobs.CorrelateEvery(parseDuration(getenv("CORRELATE_INTERVAL"))))
 		capacity.SetReserve(worklimit.Graph, int64(workerGraphMemoryMB(getenv))<<20)
 		capacity.SetReserveFunc(worklimit.Graph, graphDB.ReplacementEstimate)
 	}
@@ -567,6 +570,11 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
 		}),
 		Respond: respondSvc,
+		// Plans decided under an older reasoning logic version are re-decided
+		// hourly, bounded, within the reasoning budget.
+		StaleReasoning: reasonCache,
+		LLMBudget:      llmUsage,
+		Reasoning:      llmClient != nil,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),
 		KEVAdditions: kevwatch.NewService(kevwatch.NewPGRepo(pool)),

@@ -106,6 +106,7 @@ type Graph struct {
 	byDomain             map[string][]asset.Asset
 	repos                []asset.Asset            // every github_repo, in view order
 	reposByFull          map[string]asset.Asset   // key: lowercased "org/repo" (the repo's ID)
+	reposByGitHubID      map[string]asset.Asset   // key: asset.MetaGitHubRepositoryID
 	reposByName          map[string][]asset.Asset // key: lowercased short repo name
 
 	// Topology / reachability indexes.
@@ -124,6 +125,7 @@ type Graph struct {
 	eksClusters            []asset.Asset            // eks_cluster assets (OIDC issuer → cluster, for IRSATrust)
 	k8sClusters            []asset.Asset            // k8s_cluster assets (a collected cluster's own OIDC issuer, for IRSATrust)
 	assetsBySG             map[string][]asset.Asset // assets grouped by SG ID from Metadata["security_groups"]
+	lbRouting              lbRoutingIndex           // load balancer targets (lb_routing.go)
 
 	// Compute services — ECS, Lambda, Cloud Run, Cloud Functions, Azure Web Apps.
 	// Indexed regardless of public status so DeploysTo can link repos to ALL
@@ -191,6 +193,7 @@ func NewGraph(assets []asset.Asset) Graph {
 		byPublicIP:            map[string][]asset.Asset{},
 		byDomain:              map[string][]asset.Asset{},
 		reposByFull:           map[string]asset.Asset{},
+		reposByGitHubID:       map[string]asset.Asset{},
 		reposByName:           map[string][]asset.Asset{},
 		securityGroups:        map[string]asset.Asset{},
 		assetsBySG:            map[string][]asset.Asset{},
@@ -205,6 +208,7 @@ func NewGraph(assets []asset.Asset) Graph {
 	nsgMembers := map[string][]asset.Asset{}
 	for _, a := range assets {
 		g.assetsByID[a.ID] = a
+		indexLBRouting(&g, a)
 		// Any asset that declares the IAM identity it runs as is a candidate for an
 		// executes_as edge (lambda_function, gce_instance, ecs_service, …).
 		if a.Metadata["exec_role"] != "" {
@@ -315,6 +319,9 @@ func NewGraph(assets []asset.Asset) Graph {
 		case "github_repo":
 			g.repos = append(g.repos, a)
 			g.reposByFull[strings.ToLower(a.ID)] = a
+			if id := a.Metadata[asset.MetaGitHubRepositoryID]; id != "" {
+				g.reposByGitHubID[id] = a
+			}
 			if name := repoShortName(a.ID); name != "" {
 				key := strings.ToLower(name)
 				g.reposByName[key] = append(g.reposByName[key], a)

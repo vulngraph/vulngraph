@@ -54,6 +54,9 @@ export type DropdownMenuProps = {
   /** Disable the trigger entirely — a wrapper's pointer-events-none alone
       still leaves it keyboard-focusable and openable. */
   disabled?: boolean;
+  /** With searchable: an item for the typed text itself, listed last when no
+      item's id is exactly that text — for a value the list cannot enumerate. */
+  freeEntry?: (query: string) => MenuItem;
 };
 
 const triggerCls: Record<Variant, string> = {
@@ -82,6 +85,7 @@ export function DropdownMenu({
   className = "",
   emptyMessage = "No matches",
   disabled = false,
+  freeEntry,
 }: DropdownMenuProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -96,12 +100,14 @@ export function DropdownMenu({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
-    return items.filter((it) =>
+    const matched = items.filter((it) =>
       `${it.label} ${it.desc ?? ""} ${it.meta ?? ""} ${it.keywords ?? ""} ${it.id}`
         .toLowerCase()
         .includes(q),
     );
-  }, [items, query]);
+    if (freeEntry && !items.some((it) => it.id.toLowerCase() === q)) matched.push(freeEntry(query.trim()));
+    return matched;
+  }, [items, query, freeEntry]);
 
   // Enabled items only — arrow-key navigation skips disabled entries.
   const navigable = useMemo(() => filtered.filter((it) => !it.disabled), [filtered]);

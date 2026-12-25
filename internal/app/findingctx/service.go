@@ -50,6 +50,12 @@ type Notes interface {
 	ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 }
 
+// Requeuer queues a fresh decision for a finding. jobs.Enqueuer implements
+// it.
+type Requeuer interface {
+	RequeueDecide(ctx context.Context, f finding.Finding) error
+}
+
 // Installs reads where a package or container image is installed.
 // asset.Service implements it.
 type Installs interface {
@@ -68,6 +74,8 @@ type Service struct {
 	ownership        OwnershipEdges
 	resourceFindings ResourceFindings
 	installs         Installs // nil => install locations unknown
+	requeue          Requeuer // nil => a stale plan is shown stale, not requeued
+	reasoning        bool     // an LLM is configured, so a decision can be made again
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -81,6 +89,13 @@ func (s *Service) WithSuppressions(sp Suppressions) *Service { s.suppressions = 
 // WithInstalls wires the install-locations read the Where summary of a
 // package or container image finding names. Without it they are unknown.
 func (s *Service) WithInstalls(i Installs) *Service { s.installs = i; return s }
+
+// WithRequeuer wires the decision requeue a stale plan triggers; reasoning
+// says whether an LLM is configured to make the decision again.
+func (s *Service) WithRequeuer(r Requeuer, reasoning bool) *Service {
+	s.requeue, s.reasoning = r, reasoning
+	return s
+}
 
 // WithNotes wires the notes read. Without it NotesKnown is false.
 func (s *Service) WithNotes(n Notes) *Service { s.notes = n; return s }
@@ -124,7 +139,8 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 
 	logger := log.FromContext(ctx)
 
-	wg.Add(7)
+	var ownerLink *OwnerLink
+	wg.Add(8)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -232,6 +248,20 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		installs, installsKnown = loc, loc != nil
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: owner repository read panicked; not named")
+			}
+		}()
+		link, err := s.ownerLink(ctx, f)
+		if err != nil {
+			// The owner line then names no repository, rather than guess one.
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: owner repository read failed; not named")
+		}
+		ownerLink = link
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -244,6 +274,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 		Installs: installs, InstallsKnown: installsKnown,
+		OwnerLink: ownerLink,
 	}
 	out.FactorsKnown = factorsKnown
 	out.ReasoningStatus = reasoningStatus(reasonRead, reasonEntry)
@@ -271,6 +302,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 			DecidedAt:  reasonEntry.DecidedAt,
 		}
 		reconcileBlast(out.Reasoning, pack.Blast)
+		s.markStale(ctx, f, out.Reasoning, reasonEntry, suppressionKnown && suppression.Suppressed, requeueAllowed(ctx))
 	}
 	_, scoped := estatescope.From(ctx)
 	out.Where = buildWhere(out, scoped)

@@ -76,6 +76,7 @@ var (
 	}
 	attackForwardDespiteReverse = map[string]bool{
 		"accesses_secret": true,
+		"injects_secret":  true,
 		"protected_by":    true,
 		"runs_package":    true,
 		"runs_image":      true,

@@ -10,6 +10,16 @@ import (
 // Absent means the file was not found or not readable — not "nobody owns it".
 const MetaCodeowners = "codeowners"
 
+// MetaGitHubRepositoryID and MetaGitHubOwnerID are the github_repo metadata
+// keys carrying the repository's and its owner's immutable GitHub ids, the
+// values a GitHub Actions OIDC subject names in its immutable form
+// (repo:owner@<owner id>/name@<repository id>, or the repository_id and
+// repository_owner_id claims). Absent means the listing did not carry them.
+const (
+	MetaGitHubRepositoryID = "github_repository_id"
+	MetaGitHubOwnerID      = "github_owner_id"
+)
+
 // MetaCodeownersFile is the github_repo metadata key set only when the sweep
 // read the repo: "absent" when no CODEOWNERS file exists at any location,
 // "present" when one was read, "carried" when the read failed and the rules in

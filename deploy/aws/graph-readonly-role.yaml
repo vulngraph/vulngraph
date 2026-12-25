@@ -19,7 +19,9 @@ Description: >-
 # these responses and store none of the secret-bearing values; three keep
 # something else, noted per line:
 #   ecs:DescribeTaskDefinition          container env (ecs_taskdef.go keeps the
-#                                       names of secret-looking plaintext vars)
+#                                       names of secret-looking plaintext vars;
+#                                       ecs_secrets.go the secret ARNs that
+#                                       secrets[].valueFrom references)
 #   codebuild:BatchGetProjects          project env (codebuild.go keeps the names
 #                                       of plaintext AWS-credential vars)
 #   elasticbeanstalk:DescribeConfigurationSettings  every option setting,

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -42,6 +43,12 @@ func TestInternalHealth_RoundTripsThroughRPCRepo(t *testing.T) {
 	require.True(t, hl.Ready)
 	require.Positive(t, hl.NodeCount)
 	require.True(t, hl.LastBuiltAt.Equal(svc.LastBuiltAt()), "the worker's own build time crosses the RPC")
+	require.Zero(t, hl.RefreshInterval, "a worker that never said its cadence reports none")
+
+	svc.WithRefreshInterval(30 * time.Minute)
+	hl, err = rpc.GraphHealth(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 30*time.Minute, hl.RefreshInterval, "the sweep cadence crosses the RPC, so the serve pod can say whether the build is behind")
 
 	nAssets, _, _, err := rpc.NodeCounts(ctx)
 	require.NoError(t, err)

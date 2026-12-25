@@ -121,15 +121,21 @@ func portLabel(r ingressRule) string {
 // from the owning SG to the referenced source SG (A permits ingress from B).
 // A self-referencing rule is a self-loop: it is the rule that lets members of
 // one SG reach each other, which sharing the SG alone does not. The edge's
-// ports are those of every rule naming that source group. World-open
-// (0.0.0.0/0) ingress is handled by InternetReachability, not here, and CIDR
-// rules covering another SG's members' private addresses are not modelled.
+// ports are those of every rule naming that source group. A rule whose CIDR is
+// a single host address (/32, /128) naming an EC2 instance's public IP is the
+// same grant for that one instance, so it yields an edge from the SG to the
+// instance itself: an edge to the instance's groups would hand the grant to
+// every other member of them. World-open (0.0.0.0/0) ingress is handled by
+// InternetReachability, not here, and CIDR rules covering another SG's
+// members' private addresses are not modelled.
 type SecurityGroupAllows struct{}
 
 func (SecurityGroupAllows) Name() string { return "sg_allows_from" }
 
+// InterestedIn includes ec2_instance: a host CIDR resolves against instances'
+// public IPs, so an instance whose address changes must recompute.
 func (SecurityGroupAllows) InterestedIn() []string {
-	return []string{"security_group"}
+	return []string{"security_group", "ec2_instance"}
 }
 
 func (r SecurityGroupAllows) Correlate(g Graph) []asset.Edge { return slices.Collect(r.Edges(g)) }
@@ -143,6 +149,8 @@ func (SecurityGroupAllows) Edges(g Graph) iter.Seq[asset.Edge] {
 			// rule would keep only the first rule's ports.
 			var refs []string
 			labels := map[string][]string{}
+			var hosts []asset.Asset
+			hostLabels := map[string][]string{}
 			for _, r := range parseIngress(sg.Metadata["ingress"]) {
 				for _, ref := range r.SGRefs {
 					if ref == "" {
@@ -152,6 +160,12 @@ func (SecurityGroupAllows) Edges(g Graph) iter.Seq[asset.Edge] {
 						refs = append(refs, ref)
 					}
 					labels[ref] = append(labels[ref], portLabel(r))
+				}
+				for _, h := range hostCIDRInstances(g, r.CIDRs) {
+					if _, seen := hostLabels[h.ID]; !seen {
+						hosts = append(hosts, h)
+					}
+					hostLabels[h.ID] = append(hostLabels[h.ID], portLabel(r))
 				}
 			}
 			for _, ref := range refs {
@@ -168,8 +182,42 @@ func (SecurityGroupAllows) Edges(g Graph) iter.Seq[asset.Edge] {
 					return
 				}
 			}
+			for _, h := range hosts {
+				if !yield(asset.Edge{
+					SrcID: sg.ID, SrcType: "security_group",
+					DstID: h.ID, DstType: h.Type,
+					EdgeType: EdgeSGAllowsFrom,
+					Properties: map[string]string{
+						"origin": edgeOrigin,
+						"rule":   "sg_allows_from",
+						"ports":  mergedPortLabel(hostLabels[h.ID]),
+						"source": "public_ip",
+					},
+				}) {
+					return
+				}
+			}
 		}
 	}
+}
+
+// hostCIDRInstances resolves a rule's single-host CIDRs (/32, /128) to the EC2
+// instances holding that public address. Elastic IP assets are skipped: the
+// instance an address is associated with carries it too, and is the host.
+func hostCIDRInstances(g Graph, cidrs []string) []asset.Asset {
+	var out []asset.Asset
+	for _, c := range cidrs {
+		p, err := netip.ParsePrefix(c)
+		if err != nil || p.Bits() != p.Addr().BitLen() {
+			continue
+		}
+		for _, a := range g.AssetsByPublicIP(p.Addr().String()) {
+			if a.Type == "ec2_instance" {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
 }
 
 // mergedPortLabel joins the port labels of several rules into one sorted,

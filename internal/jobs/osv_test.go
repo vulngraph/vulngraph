@@ -135,9 +135,9 @@ func TestOSVWorker_PackageLeftInventoryResolvesGoneNotFixed(t *testing.T) {
 	goneID := dbutil.DeterministicID("CVE-2024-5535", gonePurl)
 	store := &fakeFindingStore{list: []finding.Finding{
 		{ID: fixedID, Source: "supply_chain", ResourceType: "package", ResourceID: livePurl, CheckID: "CVE-2021-23337",
-			LastObservedAt: time.Now().Add(-24 * time.Hour)},
+			LastRecordedAt: time.Now().Add(-24 * time.Hour)},
 		{ID: goneID, Source: "supply_chain", ResourceType: "package", ResourceID: gonePurl, CheckID: "CVE-2024-5535",
-			LastObservedAt: time.Now().Add(-72 * time.Hour)},
+			LastRecordedAt: time.Now().Add(-72 * time.Hour)},
 	}}
 	w := &OSVWorker{
 		querier:    &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}},
@@ -185,7 +185,7 @@ func TestOSVWorker_PackageLapsedDuringProducerOutageStaysOpen(t *testing.T) {
 	purl := "pkg:rpm/amzn/openssl@1.0.1?arch=x86_64"
 	store := &fakeFindingStore{list: []finding.Finding{
 		{ID: "f", Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2024-0001",
-			LastObservedAt: lapsedAt},
+			LastRecordedAt: lapsedAt},
 	}}
 	w := &OSVWorker{
 		querier:  &fakeOSVQuerier{},
@@ -216,7 +216,7 @@ func TestOSVWorker_PackageUpgradedResolvesFixed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeFindingStore{list: []finding.Finding{
 				{ID: "f", Source: "supply_chain", ResourceType: "package", ResourceID: old, CheckID: "CVE-2024-0001",
-					LastObservedAt: lapsedAt},
+					LastRecordedAt: lapsedAt},
 			}}
 			q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
 			if tc.incomplete {
@@ -255,7 +255,7 @@ func TestOSVWorker_DegradedInventoryResolvesNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeFindingStore{list: []finding.Finding{{ID: "f", Source: "supply_chain", ResourceType: "package",
-				ResourceID: "pkg:npm/elsewhere@1.0.0", CheckID: "CVE-2024-0001", LastObservedAt: tc.observed}}}
+				ResourceID: "pkg:npm/elsewhere@1.0.0", CheckID: "CVE-2024-0001", LastRecordedAt: tc.observed}}}
 			w := &OSVWorker{querier: &fakeOSVQuerier{}, assets: tc.assets, findings: store}
 			err := w.Work(context.Background(), &river.Job[RefreshOSVArgs]{})
 			if tc.wantErr {

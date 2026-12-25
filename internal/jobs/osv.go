@@ -48,7 +48,12 @@ type PackageStore interface {
 
 // RefreshOSVArgs sweeps the package inventory through OSV and records one
 // supply-chain finding per affected package×advisory.
-type RefreshOSVArgs struct{}
+type RefreshOSVArgs struct {
+	// Prompt marks the follow-up a sync that wrote new packages asks for
+	// (osv_prompt.go): it is unique per advisoryMatchDelay period, not while
+	// another run is in progress, so a run already going does not swallow it.
+	Prompt bool `json:"prompt,omitempty"`
+}
 
 func (RefreshOSVArgs) Kind() string { return "refresh_osv" }
 
@@ -82,7 +87,7 @@ type OSVWorker struct {
 	departures departureReaders
 }
 
-func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) error {
+func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
 	// Nil querier: the feed is switched off (INTEL_OSV_DISABLED / OFFLINE_MODE)
 	// and the periodic is not scheduled; a stray job completes as a no-op.
 	if w.querier == nil {
@@ -92,6 +97,12 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	// Load packages already scanned within the rescan window, with when — skip
 	// those unless a purl mapping to one appeared after its scan. pool is nil
 	// only in unit tests; skip the optimisation in that case.
+	// One refresh at a time: a prompt follow-up waits for a run in progress.
+	release, err := w.serialize(ctx, job)
+	if err != nil || release == nil {
+		return err
+	}
+	defer release()
 	alreadyScanned := map[osv.Package]time.Time{}
 	var q *sqlcgen.Queries
 	if w.pool != nil {
@@ -152,16 +163,14 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	scan, err := w.assets.ScanLivePackages(ctx, func(coords []asset.PackageCoord) error {
 		for _, a := range coords {
 			eco := a.Metadata["ecosystem"]
-			name, version := distro.AdvisoryQuery(eco, a.Metadata["package"], a.Metadata["version"],
-				a.Metadata[pkginventory.MetaSourcePackage], a.Metadata[pkginventory.MetaSourceVersion])
-			p := osv.Package{Ecosystem: eco, Name: name, Version: version}
-			if p.Ecosystem == "" || p.Name == "" || p.Version == "" || p.Version == "0.0.0" {
+			p, state := osv.QueryFor(a.Metadata)
+			if state == asset.AdvisoryNotCheckable {
 				// 0.0.0 is GitHub's placeholder for indirect deps with no pinned version —
 				// OSV can't match without a real version, so skip rather than burn quota.
 				unverified[a.ID] = true
 				continue
 			}
-			if !osv.Supported(eco) {
+			if state == asset.AdvisoryOtherFeed {
 				// Amazon Linux / Oracle Linux are matched by the distro advisory
 				// feeds (distro_advisories.go); CentOS by nothing. Counted, never
 				// sent: one such query fails OSV's whole batch.
@@ -264,6 +273,9 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	if err != nil {
 		return fmt.Errorf("Work: query osv: %w", err)
 	}
+	// What the querier itself could not read (a failed or deferred advisory
+	// hydrate) is retried soon, not at the next daily run (osvRetryIncomplete).
+	hydrateIncomplete := len(incomplete)
 	// An unsourced kernel asked by the source its version names
 	// (distro.UbuntuKernelSource) that OSV answers with nothing has not been
 	// shown clean: the inferred name may be one OSV does not know. It is
@@ -279,32 +291,6 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	for p := range incomplete {
 		for _, purl := range purlFor[p] {
 			unverified[purl] = true
-		}
-	}
-
-	// Mark every fully-read package as scanned — even ones with no findings —
-	// but never an incomplete one: the stamp skips it for osvRescanAfter, so a
-	// transient hydrate/paging failure would hide its advisories for a week
-	// rather than being retried on the next run.
-	ecosystems := make([]string, 0, len(pkgs))
-	names := make([]string, 0, len(pkgs))
-	versions := make([]string, 0, len(pkgs))
-	for _, p := range pkgs {
-		if incomplete[p] {
-			continue
-		}
-		ecosystems = append(ecosystems, p.Ecosystem)
-		names = append(names, p.Name)
-		versions = append(versions, p.Version)
-	}
-	if q != nil {
-		if err := q.MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
-			Ecosystems: ecosystems,
-			Names:      names,
-			Versions:   versions,
-		}); err != nil {
-			// Non-fatal: worst case we re-scan these packages next run.
-			logger.Warn().Err(err).Msg("osv: failed to mark packages scanned")
 		}
 	}
 
@@ -344,6 +330,34 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 		}
 	}
 
+	// Mark every fully-read package as scanned — even ones with no findings —
+	// only after its findings were recorded (a failed write returned above, so
+	// a package is never stamped checked with its findings missing), and never
+	// an incomplete one: the stamp skips it for osvRescanAfter, so a
+	// transient hydrate/paging failure would hide its advisories for a week
+	// rather than being retried on the next run.
+	ecosystems := make([]string, 0, len(pkgs))
+	names := make([]string, 0, len(pkgs))
+	versions := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		if incomplete[p] {
+			continue
+		}
+		ecosystems = append(ecosystems, p.Ecosystem)
+		names = append(names, p.Name)
+		versions = append(versions, p.Version)
+	}
+	if q != nil {
+		if err := q.MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
+			Ecosystems: ecosystems,
+			Names:      names,
+			Versions:   versions,
+		}); err != nil {
+			// Non-fatal: worst case we re-scan these packages next run.
+			logger.Warn().Err(err).Msg("osv: failed to mark packages scanned")
+		}
+	}
+
 	// Reconcile: a package re-scanned this run whose advisory was
 	// withdrawn or patched no longer appears in `found`, so its previously-open
 	// supply_chain finding must resolve — otherwise a fixed CVE dangles until the
@@ -362,7 +376,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 		Msg("osv inventory refreshed")
 	enqueueVMVuln(ctx)
 	enqueueBaseImages(ctx)
-	return nil
+	return osvRetryIncomplete(ctx, job, hydrateIncomplete)
 }
 
 // reconcile runs reconcileSupplyChain and logs its outcome. Best-effort: a
@@ -491,7 +505,7 @@ func (inv packageInventory) gone(f finding.Finding) bool {
 	return len(inv.ids) > 0 &&
 		f.ResourceType == "package" &&
 		!inv.ids[f.ResourceID] &&
-		f.LastObservedAt.Before(inv.listedAt)
+		f.LastRecordedAt.Before(inv.listedAt)
 }
 
 // OSVScanStaleness reads the Postgres half of the OSV scan-staleness gauge

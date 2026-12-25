@@ -23,7 +23,7 @@ components:
             schema: { type: string }
           - name: sort
             in: query
-            description: '`detected` for newest-first; otherwise sorted by score.'
+            description: '`detected` for newest-first by first_detected_at (when the finding first appeared, not its last re-observation); otherwise sorted by score.'
             schema: { type: string, enum: [detected] }
           - name: limit
             in: query
@@ -68,8 +68,8 @@ components:
             schema: { type: string, enum: [privesc, k8s, exposure, dns, cert, vulnerability, network, audit] }
           - name: provider
             in: query
-            description: Only findings whose check id (or, for github, source) names this provider.
-            schema: { type: string, enum: [aws, gcp, github, kubernetes] }
+            description: "Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on, or for a package the provider of every image, host or repository that ships it; a resource that resolves to no provider falls back to its check id prefix. unknown selects the findings that resolve to none."
+            schema: { type: string, enum: [aws, azure, cloudflare, gcp, github, google, kubernetes, oci, okta, unknown] }
           - name: q
             in: query
             description: Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400).
@@ -78,6 +78,18 @@ components:
             in: query
             description: Only these exact check ids, comma-separated (at most 200).
             schema: { type: string }
+          - name: ids
+            in: query
+            description: Only these exact finding ids, comma-separated (at most 500); a queue cluster or escalation hotspot links its own findings.
+            schema: { type: string }
+          - name: cluster
+            in: query
+            description: Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), read again from a queue scan of its action class, whatever its size; it may differ from the card that linked here when decisions were resolved or added since, or when the card's unfiltered queue was cut. Not with `ids`; 404 when no pending cluster has the key.
+            schema: { type: string }
+          - name: live_only
+            in: query
+            description: '`true` keeps only live evidence, as a compliance control counts it: no IaC declaration and no verified-gone resource. Needs exactly one check (`check_id`, or `checks` naming one); otherwise a 400.'
+            schema: { type: string, enum: ['true'] }
           - name: cursor
             in: query
             description: Opaque cursor from a prior response's `next_cursor`; pages forward.
@@ -94,6 +106,7 @@ components:
                 schema: { $ref: '#/components/schemas/FindingPage' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
     getFindingsSummary:
       get:
@@ -127,8 +140,8 @@ components:
             schema: { type: string, enum: [privesc, k8s, exposure, dns, cert, vulnerability, network, audit] }
           - name: provider
             in: query
-            description: Only findings whose check id (or, for github, source) names this provider.
-            schema: { type: string, enum: [aws, gcp, github, kubernetes] }
+            description: "Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on, or for a package the provider of every image, host or repository that ships it; a resource that resolves to no provider falls back to its check id prefix. unknown selects the findings that resolve to none."
+            schema: { type: string, enum: [aws, azure, cloudflare, gcp, github, google, kubernetes, oci, okta, unknown] }
           - name: q
             in: query
             description: Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400).
@@ -176,8 +189,8 @@ components:
           - name: min_score
             in: query
             required: false
-            description: Minimum worst finding score per resource (default 60).
-            schema: { type: integer, minimum: 0, maximum: 100, default: 60 }
+            description: Minimum worst finding score per resource (default 61, the floor of the high band).
+            schema: { type: integer, minimum: 0, maximum: 100, default: 61 }
           - name: limit
             in: query
             required: false
@@ -383,6 +396,11 @@ components:
             Only with `source_groups=true`. False when the source groups could not be read:
             no row then carries `source_group`, and findings of one source package may
             stand as separate rows.
+        cluster_complete:
+          type: boolean
+          description: >-
+            Only with `cluster`. False when the review queue's scan did not read every
+            pending decision, so the cluster may hold more findings than these.
     FindingSummary:
       type: object
       description: >-
@@ -578,7 +596,7 @@ components:
             misconfiguration does not have. Distinguish a weighed `routine` from
             "never looked" via enrichment_state.
         must_fix_reason: { type: string, description: 'Compact "why you must fix this now" evidence, e.g. "internet-reachable (2 hops) · KEV · blast 42".' }
-        last_observed_at: { type: string, format: date-time, description: 'When the emitting check/collector last re-observed this finding. Absent until first stamped.' }
+        last_recorded_at: { type: string, format: date-time, description: "When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent until first written." }
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed (fixed, or resource deleted). Absent while open; resolved findings appear only with include_resolved=true.' }
         resolution_reason:
           type: string
@@ -714,7 +732,7 @@ components:
         known_exploited: { type: boolean }
         detected_at: { type: string, format: date-time, description: 'The latest evaluation of the check that emitted this finding, re-stamped each time it runs again on a changed resource; it can be later than enriched_at without the score being stale. first_detected_at is the first detection.' }
         first_detected_at: { type: string, format: date-time, description: 'The first observation of this finding (detected_at is the latest). Absent when never established.' }
-        last_observed_at: { type: string, format: date-time, description: 'When the emitting check last re-observed this finding. Absent when never set.' }
+        last_recorded_at: { type: string, format: date-time, description: "When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent when never set." }
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed. Absent while it is open.' }
         resolution_reason: { type: string, enum: [fixed, resource_gone, manual, provider_closed, withdrawn], description: 'Why the finding was resolved, as on the findings list. Absent while it is open.' }
         fix_target: { type: string, description: 'Compact "where to fix" hint from enrichment, e.g. "repo:org/name".' }
@@ -849,6 +867,23 @@ components:
             cove_concerns: { type: array, items: { type: string } }
             safety_band: { type: string, description: "How risky applying the plan is — safe | caution | risky." }
             decided_at: { type: string, format: date-time }
+            stale:
+              type: boolean
+              description: >-
+                True when the plan was decided under an older reasoning logic
+                version than the current one, which may read the evidence
+                differently. summary and rationale are then empty: the plan is
+                not the current rationale, and its text is under stale_summary
+                and stale_rationale. A fresh decision is queued (requeued).
+            logic_version:
+              type: string
+              description: The reasoning logic version a stale plan was decided under; absent when none was recorded.
+            current_logic_version: { type: string, description: "The current reasoning logic version, beside a stale plan." }
+            stale_reason: { type: string, description: "Why the plan is stale, naming both versions." }
+            stale_summary: { type: string, description: "A stale plan's summary, kept for reference, never the current rationale." }
+            stale_rationale: { type: string, description: "A stale plan's rationale, kept for reference, never the current rationale." }
+            requeued: { type: boolean, description: "True when this read queued a fresh decision for a stale plan. Only an admin's or a signed-in session's read queues one; an API key or agent read never spends an LLM call." }
+            not_requeued_reason: { type: string, description: "Beside a stale plan that was not queued, why: the finding is resolved, suppressed, alert-only or below the reasoning threshold, no LLM is configured, the read may not spend an LLM call, or the queue refused it." }
         exposure:
           type: object
           properties:
@@ -996,8 +1031,9 @@ components:
           required: [dependents, dependents_known, dependents_lower_bound, unused]
           properties:
             dependents: { type: integer, description: "Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false." }
-            dependents_known: { type: boolean, description: "False when the dependents lookup failed, the collector could not read who relies on the resource, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count." }
+            dependents_known: { type: boolean, description: "False when the dependents lookup failed, the collector could not read who relies on the resource, the resource is not in the inventory or graph, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count." }
             dependents_lower_bound: { type: boolean, description: "True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001)." }
+            dependents_unknown_reason: { type: string, description: "Beside dependents_known false, why, when it is the blast walk's own reason (for example \"the resource is not in the graph yet\")." }
             unused: { type: boolean, description: "Heuristic: the resource looks unused (stale / orphaned / inactive)." }
             signals: { type: array, items: { type: string }, description: "Evidence lines — what to look for before actioning." }
             fix_location:

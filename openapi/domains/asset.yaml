@@ -8,7 +8,7 @@ components:
         summary: The Assets page list, searched, filtered, sorted and paginated
         description: >-
           The inventory filters apply in every order. The risk and findings orders and the finding filters
-          (kev, must_fix, risk_band, min_risk) are cut from the finding store's estate-wide ranking, its top
+          (kev, must_fix, risk_band, min_risk) are cut from the finding store's ranking within the type, else the kind, filtered (estate-wide with neither), its top
           2000 resources with open findings, and the filters narrow within those (rank_window,
           rank_truncated). Live inventory only (dead ephemeral resources and IaC
           declarations are excluded). Each row explains itself: its worst finding (why), owner, environment,
@@ -61,14 +61,18 @@ components:
         tags: [assets]
         summary: Counts beside the Assets page filter chips
         description: >-
-          Estate-wide counts of the live inventory by distinct id, not narrowed by the page's other filters.
+          Counts of the live inventory by distinct id, within the kind asked for (estate-wide without one),
+          not narrowed by the page's other filters. The kinds list, the tabs' counts, is always estate-wide.
           A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
+        parameters:
+          - { name: kind, in: query, required: false, schema: { type: string, enum: [resource, code, software, identity] } }
         responses:
           '200':
             description: The filter counts.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/AssetFacets' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
@@ -79,6 +83,7 @@ components:
         summary: The most used values of one tag key, for the tag filter
         parameters:
           - { name: key, in: query, required: true, schema: { type: string } }
+          - { name: kind, in: query, required: false, description: 'Count only assets of this kind (the tab the filter is in); absent counts every kind.', schema: { type: string, enum: [resource, code, software, identity] } }
         responses:
           '200':
             description: The key's values, most used first (at most 200).
@@ -169,15 +174,19 @@ components:
           - name: direction
             in: query
             description: >
-              Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or
-              attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk
+              Traversal direction: out (what this asset can reach, default), in (the stored incoming edges), both,
+              attack (each edge the way an attacker moves along it, as the blast radius tools walk), or reached_by
+              (the attack walk backwards: what can reach this asset, the internet sentinel included for an exposed
+              asset and the security groups an ingress rule admits; lower_bound is always set, with why: no provider's
+              inbound access is modelled in full, such as identities granted access by policy, Kubernetes RBAC
+              subjects or repository collaborators). An attack walk
               from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a
               422 that says why: its blast radius is unmeasured, not empty.
               For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out and attack are the reach of
               its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the
               response carries via_pods. truncated is then also set when the workload has more pods than are walked.
               No direction follows an edge that records only that a file names the asset (an identifier mention).
-            schema: { type: string, enum: [out, in, both, attack] }
+            schema: { type: string, enum: [out, in, both, attack, reached_by] }
         responses:
           '200':
             description: The blast radius.
@@ -292,8 +301,8 @@ components:
           items: { $ref: '#/components/schemas/AssetRow' }
         next_cursor: { type: string }
         sort: { type: string, enum: [last_seen, name, risk, findings] }
-        rank_window: { type: integer, description: 'For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it.' }
-        rank_truncated: { type: boolean, description: 'The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts.' }
+        rank_window: { type: integer, description: 'For sort=risk or findings, or a finding filter: how many ranked resources the ranking covered (read within the type filter, else the kind, else estate-wide). 0 for an account-limited MCP caller, who is not told it.' }
+        rank_truncated: { type: boolean, description: 'The ranking stopped at its window, the top 2000 of the type, else the kind, filtered (estate-wide with neither): lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts.' }
         rank_unranked_types:
           type: array
           items: { type: string }
@@ -379,12 +388,16 @@ components:
         issues_at_least: { type: boolean }
     AssetFacets:
       type: object
-      required: [total, kinds, by_provider, by_type, by_region, accounts, tag_keys, owners, unknown_counts]
+      required: [kind, total, kinds, by_provider, by_type, by_region, accounts, tag_keys, owners, unknown_counts]
       properties:
+        kind:
+          type: string
+          enum: ['', resource, code, software, identity]
+          description: The kind every count but kinds is within; empty is estate-wide.
         total: { type: integer }
         kinds:
           type: array
-          description: Every kind, in page order, with its one-line definition.
+          description: Every kind, in page order, with its one-line definition and its estate-wide count (the tabs).
           items:
             type: object
             required: [id, label, definition, count]
@@ -486,6 +499,30 @@ components:
           description: Type-specific context (e.g. k8s namespace/cluster_ip/selector, dns target).
           additionalProperties: { type: string }
         last_seen: { type: string, format: date-time }
+        advisory_check:
+          type: object
+          description: >-
+            Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many
+            of the repository's packages, have been checked against advisories (refresh_osv) yet. Only a checked
+            package has a measured risk: any other state sets risk_known false (its finding_count of 0 is not a
+            clean result), and a repository with any package that is not checked has risk_known false too.
+            Absent for other types.
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum: [checked, not_checked, not_checkable, other_feed, unknown]
+              description: >-
+                checked: advisories were read in full after the package appeared (checked_at). not_checked: the
+                advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency).
+                other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does).
+                On a repository: not_checked when any package is not checked (in any of those states), checked when
+                every package is.
+            checked_at: { type: string, format: date-time }
+            reason: { type: string }
+            packages: { type: integer, description: 'On a repository, the packages its SBOM lists that were judged (at most 2000).' }
+            not_checked: { type: integer, description: 'On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed.' }
+            not_checked_lower_bound: { type: boolean, description: 'The repository lists more packages than were judged, so not_checked is a floor.' }
         environment:
           type: string
           enum: [prod, staging, dev, unknown]
@@ -542,6 +579,14 @@ components:
             boundary policies grant administrator authority and only its organization's service
             control policies, which were not read, keep the verdict unknown: admin policies,
             admin unconfirmed. Never admin.
+        admin_grant:
+          type: boolean
+          description: >-
+            Present (true) only beside admin_known false, when the principal's own policies hold
+            an admin-wide grant (every action on every resource, exact or approximate): an
+            unconfirmed admin. admin_unless_scp beside it means only the unread SCPs keep it
+            unknown; without it, a Condition, a boundary or a Deny may still narrow the grant.
+            The identity summary counts unconfirmed admins by these same two fields. Never admin.
     OwnerSource:
       type: string
       description: >-
@@ -679,7 +724,7 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). An OCI source label alone never links: it is unverified (owner_reason names it).' }
+        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance): build_push (a repository workflow pushes the image), compose_build (a repository compose file builds it), tag_commit (the image tag is a commit of the repository) or oci_revision (the commit the image''s own OCI revision annotation names, found by GitHub in the repository the annotation names). A file that only names the image (image_ref, on links drawn before this) is no lineage, and neither is an OCI source label alone: it is unverified (owner_reason names it).' }
         confidence: { type: string, description: 'The link''s grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters, or when the image''s own OCI source annotation names the same repository and commit (oci_source agrees).' }
         tag: { type: string, description: 'For a tag_commit link: the image tag that is the commit.' }
         searched_repos: { type: string, description: 'For a tag_commit link: how many repositories of the GitHub installation the commit search covered; the commit was the only one the tag names among them.' }

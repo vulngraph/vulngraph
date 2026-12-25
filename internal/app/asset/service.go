@@ -35,6 +35,7 @@ type Repo interface {
 	EdgesFrom(ctx context.Context, srcIDs []string) ([]Edge, error)
 	EdgesTo(ctx context.Context, dstIDs []string) ([]Edge, error)
 	EdgesForAttack(ctx context.Context, ids []string) ([]Edge, error)
+	EdgesForReachedBy(ctx context.Context, ids []string) ([]Edge, error)
 	EdgesInto(ctx context.Context, dstID, edgeType string) ([]Edge, error)
 	EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []string) ([]Edge, error)
 	EdgesOut(ctx context.Context, srcID, edgeType string) ([]Edge, error)
@@ -47,6 +48,7 @@ type Repo interface {
 	LivePackageIDs(ctx context.Context) (map[string]bool, error)
 	PackageCoordsAfter(ctx context.Context, after string) ([]PackageCoord, string, error)
 	PackageRunners(ctx context.Context, packageIDs []string) ([]PackageRunner, error)
+	DependencyPackageIDs(ctx context.Context, repoID string, limit int) ([]string, error)
 	CountPackages(ctx context.Context) (int64, error)
 	ByIDs(ctx context.Context, ids []string) ([]Asset, error)
 	AccountTypesByIDs(ctx context.Context, ids []string) (map[string]AccountType, error)
@@ -73,6 +75,7 @@ type Repo interface {
 	AssetIDsByAccount(ctx context.Context, provider, accountID string) ([]string, error)
 	PurgeEdgesForAssets(ctx context.Context, ids []string) (int, error)
 	RetireAssets(ctx context.Context, deletions map[string]time.Time) ([]string, error)
+	RetireSupersededEdges(ctx context.Context, edges []Edge, before time.Time) error
 	PackageRiskByRunner(ctx context.Context) (map[string]uint8, error)
 	UpsertImageBases(ctx context.Context, bases []ImageBase) error
 	ImageBases(ctx context.Context) ([]ImageBase, error)
@@ -115,15 +118,15 @@ func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, change
 }
 
 // ChangeLog returns an asset's field-change history, newest first. Rows an
-// earlier version wrote for a re-stamped observation (ObservationOnlyChange)
-// are left out.
+// earlier version wrote for no change to the resource (NotAChange: a
+// re-stamped observation, a clock counter's tick) are left out.
 func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]FieldChange, error) {
 	changes, err := s.repo.ChangeLog(ctx, assetID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ChangeLog: %w", err)
 	}
 	return slices.DeleteFunc(changes, func(c FieldChange) bool {
-		return ObservationOnlyChange(c.Field, c.OldValue, c.NewValue)
+		return NotAChange(c.Field, c.OldValue, c.NewValue)
 	}), nil
 }
 
@@ -610,13 +613,19 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 //   - DirAttack follows each edge type the way an attacker moves along it
 //     (graphschema.AttackDirection) — the blast-radius default, matching the
 //     The graph engine walk so the ClickHouse fallback reports the same reach.
+//   - DirReachedBy walks DirAttack backwards ("what can reach this asset?"):
+//     from the frontier to every node an attacker moves from onto it. An
+//     exposed asset is reached by the internet (exposed_to_internet points at
+//     it), and a resource behind a security group by what an ingress rule
+//     admits (sg_allows_from), though both edges are stored pointing away.
 type Direction string
 
 const (
-	DirOut    Direction = "out"
-	DirIn     Direction = "in"
-	DirBoth   Direction = "both"
-	DirAttack Direction = "attack"
+	DirOut       Direction = "out"
+	DirIn        Direction = "in"
+	DirBoth      Direction = "both"
+	DirAttack    Direction = "attack"
+	DirReachedBy Direction = "reached_by"
 )
 
 // ParseDirection maps a query-string value to a Direction (default: out).
@@ -628,6 +637,8 @@ func ParseDirection(s string) Direction {
 		return DirBoth
 	case "attack":
 		return DirAttack
+	case "reached_by":
+		return DirReachedBy
 	default:
 		return DirOut
 	}
@@ -640,91 +651,6 @@ func ParseDirection(s string) Direction {
 // structural direction use BlastRadiusDir.
 func (s *Service) BlastRadius(ctx context.Context, seedID string, maxDepth int) (BlastRadius, error) {
 	return s.BlastRadiusDir(ctx, seedID, maxDepth, DirAttack)
-}
-
-// hopEdges fetches one frontier hop's edges in the requested direction(s).
-func (s *Service) hopEdges(ctx context.Context, frontier []string, dir Direction) ([]Edge, error) {
-	if dir == DirAttack {
-		return s.repo.EdgesForAttack(ctx, frontier)
-	}
-	var edges []Edge
-	if dir == DirOut || dir == DirBoth {
-		out, err := s.repo.EdgesFrom(ctx, frontier)
-		if err != nil {
-			return nil, err
-		}
-		edges = append(edges, out...)
-	}
-	if dir == DirIn || dir == DirBoth {
-		in, err := s.repo.EdgesTo(ctx, frontier)
-		if err != nil {
-			return nil, err
-		}
-		edges = append(edges, in...)
-	}
-	// A claim the cloud refuses is stored, not a relationship anything reaches
-	// along, and a file that merely names the resource is not one either: no
-	// direction of the walk follows them.
-	return slices.DeleteFunc(edges, func(e Edge) bool { return graphschema.IsClaimEdge(e.EdgeType) || IsIdentifierMention(e) }), nil
-}
-
-// attackFollowsOut / attackFollowsIn report whether an attacker-direction walk
-// follows an edge type src→dst / dst→src. Only graphschema.BlastWalked types
-// are followed, the set the graph engine walks, so both walks count alike.
-func attackFollowsOut(edgeType string) bool {
-	d := graphschema.AttackDirection(edgeType)
-	return graphschema.BlastWalked(edgeType) && d != graphschema.DirReverse && d != graphschema.DirNone
-}
-
-func attackFollowsIn(edgeType string) bool {
-	d := graphschema.AttackDirection(edgeType)
-	return graphschema.BlastWalked(edgeType) && (d == graphschema.DirReverse || d == graphschema.DirBoth)
-}
-
-type endpoint struct{ id, typ string }
-
-// farEndpoints returns the not-yet-seen endpoints of e that lie on the far side
-// of the current frontier, given the traversal direction. For DirOut the far
-// side is the destination; for DirIn it's the source; for DirBoth it's whichever
-// endpoint isn't in the frontier.
-func farEndpoints(e Edge, frontier []string, dir Direction, seen map[string]bool) []endpoint {
-	inFrontier := func(id string) bool {
-		for _, f := range frontier {
-			if f == id {
-				return true
-			}
-		}
-		return false
-	}
-	var out []endpoint
-	consider := func(id, typ string) {
-		if id != "" && !seen[id] {
-			out = append(out, endpoint{id, typ})
-		}
-	}
-	switch dir {
-	case DirAttack:
-		// An edge may have been fetched from either side; advance along every
-		// side the attacker direction allows.
-		if inFrontier(e.SrcID) && attackFollowsOut(e.EdgeType) {
-			consider(e.DstID, e.DstType)
-		}
-		if inFrontier(e.DstID) && attackFollowsIn(e.EdgeType) {
-			consider(e.SrcID, e.SrcType)
-		}
-	case DirIn:
-		consider(e.SrcID, e.SrcType)
-	case DirBoth:
-		// Walk to whichever endpoint advances away from the frontier.
-		if inFrontier(e.SrcID) {
-			consider(e.DstID, e.DstType)
-		} else {
-			consider(e.SrcID, e.SrcType)
-		}
-	default: // DirOut
-		consider(e.DstID, e.DstType)
-	}
-	return out
 }
 
 // PurgeAccount hard-deletes every asset for one provider+account — see

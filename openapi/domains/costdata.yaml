@@ -79,7 +79,183 @@ components:
                 schema: { $ref: '#/components/schemas/CostStatus' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
+    costSummary:
+      get:
+        operationId: getCostSummary
+        tags: [costdata]
+        summary: AWS spend (actual) over the last 30 stored days
+        description: >
+          Actual spend from AWS Cost Explorer on the basis `basis` states:
+          daily AmortizedCost (usage at on-demand rates, Savings Plan and
+          Reserved Instance covered usage at its effective rate with commitment
+          fees spread over the term, Support and other fees; credits, refunds
+          and tax excluded), USD, grouped by service and linked AWS account.
+          Spend is keyed by the AWS account it belongs to, so an account read by
+          two connectors (an organization's management account and the
+          member's own) counts once. The window is the 30 days ending at the
+          newest stored day; a `daily` row with `provisional` true is some
+          connector's newest day, which Cost Explorer may still revise.
+          `total_usd` is absent when `collected` is false (unknown, never $0).
+          `connectors` lists every enabled AWS connector: one with no stored
+          row in the window has `priced` false and is counted in
+          `connectors_not_priced`. A `daily` row with `accounts_reporting` 0
+          holds no data, not $0 spend. MCP get_cost_summary returns this same
+          body as `spend`.
+        responses:
+          '200':
+            description: Spend summary.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CostSpendSummary' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+
+    costOpportunities:
+      get:
+        operationId: listCostOpportunities
+        tags: [costdata]
+        summary: Idle resources priced as estimated monthly savings
+        description: >
+          Inventory seen in the last 48 hours that bills while idle
+          (unattached EBS volumes, unassociated Elastic IPs), largest volumes
+          first, priced at the list prices named in `pricing_basis`. Every
+          dollar here is an estimate (`kind` estimated), never billed spend.
+          An item whose price needs a fact that was not collected has `priced`
+          false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle
+          resources last seen earlier, which may already be gone; they are not
+          listed. `unread_types` names the idle types with no inventory seen in
+          the last 48 hours. The top-level `monthly_usd` sums the priced items;
+          it is absent when no figure can be given (nothing collected, or idle
+          resources exist and none could be priced), and `monthly_is_floor` is
+          true when the real figure can only be higher. Vulngraph never acts on
+          these (ADR 087): `action` is guidance for a person. MCP
+          get_cost_summary returns this same body as `savings`.
+        responses:
+          '200':
+            description: Savings opportunities.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CostOpportunities' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
   schemas:
+    CostSpendSummary:
+      type: object
+      required: [kind, source, basis, currency, collected, window_days, accounts_billed, connectors_total, connectors_reporting, connectors_not_priced, daily, services, accounts, connectors, week]
+      properties:
+        kind: { type: string, enum: [actual] }
+        source: { type: string }
+        basis: { type: string, description: 'What the figure is: the Cost Explorer metric and which charges it includes.' }
+        currency: { type: string }
+        collected: { type: boolean, description: 'False: no spend is stored for any account, so every figure is unknown.' }
+        window_days: { type: integer }
+        window_start: { type: string, format: date }
+        window_end: { type: string, format: date }
+        last_collected_at: { type: string, format: date-time }
+        total_usd: { type: number, format: double, description: 'Absent when collected is false.' }
+        accounts_billed: { type: integer, description: 'Distinct AWS accounts with spend in the window.' }
+        connectors_total: { type: integer, description: 'Enabled AWS connectors.' }
+        connectors_reporting: { type: integer }
+        connectors_not_priced: { type: integer, description: 'Enabled AWS connectors with no stored spend in the window.' }
+        daily:
+          type: array
+          items:
+            type: object
+            required: [date, cost_usd, accounts_reporting, provisional]
+            properties:
+              date: { type: string, format: date }
+              cost_usd: { type: number, format: double }
+              accounts_reporting: { type: integer, description: '0 means no data for that day, not $0.' }
+              provisional: { type: boolean, description: 'Some connector''s newest stored day; Cost Explorer may still revise it.' }
+        services:
+          type: array
+          items:
+            type: object
+            required: [service, cost_usd, last_7d_usd, prior_7d_usd]
+            properties:
+              service: { type: string }
+              cost_usd: { type: number, format: double }
+              last_7d_usd: { type: number, format: double }
+              prior_7d_usd: { type: number, format: double }
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [account_id, account_known, cost_usd, days_reported, latest_date, connector_ids]
+            properties:
+              account_id: { type: string, description: 'The AWS account; the connector id when account_known is false.' }
+              account_known: { type: boolean }
+              cost_usd: { type: number, format: double }
+              days_reported: { type: integer }
+              latest_date: { type: string, format: date }
+              connector_ids: { type: array, items: { type: string }, description: 'The connectors that read this account.' }
+        connectors:
+          type: array
+          items:
+            type: object
+            required: [connector_id, name, account_known, outcome, priced, accounts]
+            properties:
+              connector_id: { type: string }
+              name: { type: string }
+              account_id: { type: string }
+              account_known: { type: boolean }
+              outcome: { type: string, description: 'The last collection outcome, as in GET /api/cost/status; empty when never attempted.' }
+              priced: { type: boolean, description: 'False: no stored spend in the window.' }
+              accounts: { type: integer, description: 'AWS accounts this connector stored spend for.' }
+              latest_date: { type: string, format: date }
+        week:
+          type: object
+          required: [known, last_7d_usd, prior_7d_usd]
+          description: 'The last 7 complete days against the 7 before. Compare only when known is true.'
+          properties:
+            known: { type: boolean }
+            reason: { type: string }
+            last_7d_start: { type: string, format: date }
+            last_7d_end: { type: string, format: date }
+            prior_7d_start: { type: string, format: date }
+            prior_7d_end: { type: string, format: date }
+            last_7d_usd: { type: number, format: double }
+            prior_7d_usd: { type: number, format: double }
+    CostOpportunities:
+      type: object
+      required: [kind, source, pricing_basis, currency, period, monthly_is_floor, priced, not_priced, stale, truncated, unread_types, items]
+      properties:
+        kind: { type: string, enum: [estimated] }
+        source: { type: string }
+        pricing_basis: { type: string }
+        currency: { type: string }
+        period: { type: string, enum: [month] }
+        monthly_usd: { type: number, format: double, description: 'Sum over priced items; absent when no figure can be given.' }
+        monthly_is_floor: { type: boolean, description: 'True when unpriced, stale, truncated or unread idle resources mean the real figure can only be higher.' }
+        priced: { type: integer }
+        not_priced: { type: integer }
+        stale: { type: integer, description: 'Idle resources last seen over 48 hours ago; not listed or priced.' }
+        truncated: { type: boolean, description: 'More idle resources exist than were read.' }
+        unread_types: { type: array, items: { type: string }, description: 'Idle asset types with no inventory seen in the last 48 hours.' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CostOpportunity' }
+    CostOpportunity:
+      type: object
+      required: [asset_id, asset_path, name, type, region, account_id, reason, evidence, action, priced, owner_known, environment]
+      properties:
+        asset_id: { type: string }
+        asset_path: { type: string, description: 'The asset page in the UI, relative to the Vulngraph origin.' }
+        name: { type: string }
+        type: { type: string }
+        region: { type: string }
+        account_id: { type: string }
+        reason: { type: string, enum: [unattached_volume, unassociated_ip] }
+        evidence: { type: string }
+        action: { type: string }
+        priced: { type: boolean }
+        monthly_usd: { type: number, format: double, description: 'Estimated; absent when priced is false.' }
+        price_basis: { type: string }
+        not_priced_reason: { type: string }
+        owner: { type: string }
+        owner_known: { type: boolean }
+        environment: { type: string, enum: [prod, staging, dev, unknown] }
+        last_seen: { type: string, format: date-time }
     CostStatus:
       type: object
       required: [connectors, snapshots_total, collected, required_iam_permission, collection_state]

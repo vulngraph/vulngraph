@@ -656,7 +656,7 @@ func TestCheckDelivered_MismatchAndPassthrough(t *testing.T) {
 		delivered), "non-RegionScoped family must be checked against the global total, not a per-region count")
 
 	require.True(t, checkDelivered(
-		collect.ScopeEnumeration{Scope: "eu-west-1/ec2:snapshots", Types: []string{"snapshot"}, Count: 999},
+		collect.ScopeEnumeration{Scope: "eu-west-1/cloudtrail:trails", Types: []string{"cloudtrail_trail"}, Count: 999},
 		delivered), "a family forget does not audit must pass through unchecked")
 }
 

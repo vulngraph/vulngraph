@@ -70,6 +70,44 @@ func TestChangeLog_DropsStoredObservationRestamps(t *testing.T) {
 	require.Equal(t, "name", got[0].Field)
 }
 
+// An IAM user's history showed "Created (days ago) 454 -> 455": a clock
+// counter that only rose is the day passing, never a change, whether diffed
+// now or stored by an earlier version. A counter that fell, or left the -1
+// never sentinel, is an event.
+func TestClockCounterTickIsNoChange(t *testing.T) {
+	for _, tc := range []struct {
+		field, ov, nv string
+		tick          bool
+	}{
+		{"meta:created_days", "454", "455", true},
+		{"meta:last_used_days", "3", "10", true},
+		{"meta:last_used_days", "30", "0", false},            // used again
+		{"meta:access_key_last_used_days", "-1", "0", false}, // first use
+		{"meta:access_key_age_days", "", "12", false},        // a key appeared
+		{"meta:created_days", "455", "2", false},             // recreated
+		{"meta:backup_retention_days", "7", "14", false},     // configured, not a counter
+		{"tag:created_days", "1", "2", false},                // the operator's own tag
+		{"meta:created_days", "unknown", "4", false},
+	} {
+		require.Equal(t, tc.tick, ClockTickChange(tc.field, tc.ov, tc.nv), "%s %q -> %q", tc.field, tc.ov, tc.nv)
+	}
+
+	old := Asset{ID: "u", Metadata: map[string]string{"created_days": "454", "mfa_enabled": "false"}}
+	next := Asset{ID: "u", Metadata: map[string]string{"created_days": "455", "mfa_enabled": "true"}}
+	changes := DiffFields(old, next)
+	require.Len(t, changes, 1)
+	require.Equal(t, "meta:mfa_enabled", changes[0].Field)
+
+	repo := changeLogRepo{fakeRepo: newFakeRepo(), changes: []FieldChange{
+		{Field: "meta:created_days", OldValue: "454", NewValue: "455"},
+		{Field: "name", OldValue: "a", NewValue: "b"},
+	}}
+	got, err := NewService(repo).ChangeLog(t.Context(), "u", 100)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "name", got[0].Field)
+}
+
 // Rows an earlier version wrote for a credential key are left out by the
 // change-log query itself, so a page of 100 is 100 served rows; a tag of the
 // same name is the operator's own and stays.

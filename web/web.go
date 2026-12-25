@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,12 @@ const (
 	revalidate     = "no-cache"
 )
 
+// hashedAsset is the shape of a file Vite writes under assets/: a name, a
+// content hash and a static-file extension. Only a missing path of that shape
+// is a stale chunk; any other path under /assets is a client route (the asset
+// inventory, an asset's page) and gets the SPA.
+var hashedAsset = regexp.MustCompile(`^assets/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|mjs|css|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|wasm|json)(?:\.map)?$`)
+
 // compressible are the text asset types worth gzipping; fonts (woff2) and
 // images are compressed already.
 var compressible = map[string]bool{".js": true, ".css": true, ".json": true, ".svg": true, ".map": true}
@@ -55,7 +62,7 @@ func spaHandler(sub fs.FS) http.Handler {
 		// router (but never swallow API paths — those are routed before this).
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p != "" && p != "index.html" {
-			if _, err := fs.Stat(sub, p); err == nil {
+			if info, err := fs.Stat(sub, p); err == nil && !info.IsDir() {
 				if strings.HasPrefix(p, "assets/") {
 					w.Header().Set("Cache-Control", immutableCache)
 					if body, ok := gz[p]; ok {
@@ -72,7 +79,7 @@ func spaHandler(sub fs.FS) http.Handler {
 			// A missing hashed asset (a chunk from a previous build) is a 404,
 			// so it fails as missing, which the app answers with one reload,
 			// rather than as index.html served in a script's place.
-			if strings.HasPrefix(p, "assets/") {
+			if hashedAsset.MatchString(p) {
 				w.Header().Set("Cache-Control", revalidate)
 				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				w.WriteHeader(http.StatusNotFound)

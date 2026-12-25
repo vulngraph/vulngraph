@@ -78,7 +78,24 @@ func collectWithinBudget(ctx context.Context, deadline time.Time, phases *syncPh
 		res.BudgetOnly = true
 	}
 	res.Partial = true
-	return res, streamed, budgetNote(budget, cutScopes(res)), nil
+	return res, streamed, budgetNote(budget, cutScopes(res)) + overrunNote(ctx, time.Since(deadline)), nil
+}
+
+// collectStopGrace is how long after its deadline a collector may take to
+// return before the overrun is named: the requests in flight at the deadline
+// end then, and the result is assembled from what was read.
+const collectStopGrace = time.Minute
+
+// overrunNote names a collector that kept running well past its deadline, so
+// the note says that the budget did not hold rather than only that it ran
+// out. The write window is not shortened by it (openWriteWindow).
+func overrunNote(ctx context.Context, late time.Duration) string {
+	if late <= collectStopGrace {
+		return ""
+	}
+	log.FromContext(ctx).Warn().Dur("late", late).
+		Msg("sync: the collector returned long after its collection deadline; its write window still starts now")
+	return fmt.Sprintf("; the collector stopped %s after that budget ran out", late.Round(time.Second))
 }
 
 // syncPartialCause is the connector's PartialCause for a successful sync:

@@ -1,6 +1,7 @@
 package reasoncache
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -108,11 +109,23 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 		SafetyBand:            e.SafetyBand,
 		EscalationReason:      e.EscalationReason,
 		ContextFingerprint:    e.ContextFingerprint,
+		LogicVersion:          cmp.Or(e.LogicVersion, LogicVersion),
+		EvidenceFingerprint:   e.EvidenceFingerprint,
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
 	}
 	return nil
+}
+
+// ListStale returns the findings whose plan was decided under another logic
+// version than LogicVersion, oldest decision first, at most limit.
+func (r *PGRepo) ListStale(ctx context.Context, limit int) ([]string, error) {
+	ids, err := r.q.ListStaleReasoning(ctx, sqlcgen.ListStaleReasoningParams{LogicVersion: LogicVersion, Limit: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("ListStale: %w", err)
+	}
+	return ids, nil
 }
 
 // DeleteForFindings removes cache entries for the given finding IDs, forcing
@@ -149,6 +162,7 @@ func entryFromRow(row sqlcgen.ReasoningCache) Entry {
 		FindingID:             row.FindingID,
 		Fingerprint:           row.Fingerprint,
 		ContextFingerprint:    row.ContextFingerprint,
+		EvidenceFingerprint:   row.EvidenceFingerprint,
 		ActionClass:           row.PlanActionClass,
 		Summary:               row.PlanSummary,
 		Rationale:             row.PlanRationale,
@@ -164,5 +178,6 @@ func entryFromRow(row sqlcgen.ReasoningCache) Entry {
 		SafetyBand:            row.SafetyBand,
 		DecidedAt:             row.DecidedAt,
 		EscalationReason:      row.EscalationReason,
+		LogicVersion:          row.LogicVersion,
 	}
 }

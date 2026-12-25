@@ -26,6 +26,13 @@ type ReviewQueueReader interface {
 	Queue(ctx context.Context, actionClass string) (govern.Queue, error)
 }
 
+// reviewQueueResult is a GET /api/queue page with the verdict count of GET
+// /api/queue/summary, over the whole queue the page is cut from.
+type reviewQueueResult struct {
+	Verdicts int `json:"verdicts"`
+	govern.QueueResponse
+}
+
 // coldStartNote explains confidence_reason in the decision tool descriptions,
 // so an agent does not read a cold start as a warning about the plan.
 const coldStartNote = "confidence_reason cold_start means cold start (no outcome history yet) for the action class and resource type: " +
@@ -122,6 +129,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") after cursor (next_cursor of the previous page, present while more remain; a cluster that moved meanwhile is read again rather than skipped; cursor_stale true means the cursor could not be placed and the page started over); total counts every cluster. " +
 			"The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe, so the cap cuts observe first: " +
 			"truncated true (decisions_read below decisions_total) means clusters of the lowest-ranked classes may be missing or short, and action_class narrows the scan ahead of its cap, so call once per class to read them. " +
+			"verdicts counts the decisions a person makes over the whole queue (all pages; of action_class alone when given), grouped as the Decisions page groups them: Home's verdict card count. " +
 			"READ ONLY: this tool cannot approve, deny or resolve anything; only a signed-in person does that.",
 		InputSchema: objSchema(map[string]any{
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),
@@ -161,7 +169,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("get_review_queue: %w", err)
 			}
-			return page, nil
+			return reviewQueueResult{Verdicts: govern.SummarizeQueue(queue.Items).Verdicts, QueueResponse: page}, nil
 		},
 	})
 	return h

@@ -39,12 +39,14 @@ func everyToolHandler() *Handler {
 		WithSkills(nil).
 		WithIdentitySummary(nil).
 		WithDSPMSummary(cypher).
-		WithCostSummary(nil, nil).
+		WithCostSummary(nil, nil, nil, nil).
 		WithLLMUsage(nil).
 		WithFindingClusters(nil).
 		WithBeliefs(nil).
 		WithSavedQueries(nil).
-		WithPolicy(nil)
+		WithPolicy(nil).
+		WithOwnershipSettings(nil).
+		WithKEVAdditions(nil)
 }
 
 // TestEveryToolRefusesUnknownArguments walks every tool in the source: an
@@ -116,4 +118,38 @@ func TestListFindings_AssetIDIsRefusedNotIgnored(t *testing.T) {
 
 	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"cursor": ""}))
 	require.Nil(t, resp.Error, "an empty cursor is the first page")
+}
+
+// list_findings carries the Findings page's provider filter, so an agent's
+// "AWS findings" is the same set the UI shows under AWS.
+func TestListFindings_ProviderReachesTheFilter(t *testing.T) {
+	got := recordingFindings{got: new(finding.Filter)}
+	h := NewHandler(fakeAssets{}, got, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	resp := rpc(t, h, toolCall(t, "list_findings", map[string]any{"provider": "github"}))
+	require.Nil(t, resp.Error)
+	assert.Equal(t, "github", got.got.Provider)
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"provider": "mars"}))
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, codeInvalidParams, resp.Error.Code)
+}
+
+// list_findings opens the same exact sets the UI links do: a queue cluster's
+// finding ids, and one check's live evidence as get_compliance counts it.
+func TestListFindings_ExactIDsAndLiveCheck(t *testing.T) {
+	got := recordingFindings{got: new(finding.Filter)}
+	h := NewHandler(fakeAssets{}, got, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	resp := rpc(t, h, toolCall(t, "list_findings", map[string]any{"ids": "f1,f2"}))
+	require.Nil(t, resp.Error)
+	assert.Equal(t, []string{"f1", "f2"}, got.got.IDIn)
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"check_id": "aws-sg-open", "live_only": true}))
+	require.Nil(t, resp.Error)
+	assert.True(t, got.got.LiveOnly)
+	assert.Equal(t, "aws-sg-open", got.got.CheckID)
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"live_only": true}))
+	require.NotNil(t, resp.Error, "live evidence is defined per check")
 }

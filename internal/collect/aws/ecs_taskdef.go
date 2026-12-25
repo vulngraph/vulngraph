@@ -111,6 +111,11 @@ func taskPostureMeta(td *ecstypes.TaskDefinition) map[string]string {
 	meta := map[string]string{
 		"pid_mode":              string(td.PidMode),
 		"efs_volumes_plaintext": strings.Join(noTLS, ","),
+		// The ports the containers declare ("tcp:8080"), which correlation
+		// grades the service's security groups against. Empty is observed: no
+		// mapping declared, which in awsvpc mode does not stop a process
+		// listening, so correlation never reads it as "nothing open".
+		"container_ports": containerPorts(td.ContainerDefinitions),
 	}
 	// RuntimePlatform is optional; without it the family is unknown (EC2
 	// Windows tasks need not declare it), so the key is omitted.
@@ -167,4 +172,25 @@ func ecsAdminUser(user string) bool {
 	u := strings.ToLower(strings.TrimSpace(user))
 	name, _, _ := strings.Cut(u, ":")
 	return name == "root" || name == "0" || u == "containeradministrator"
+}
+
+// containerPorts lists every container port mapping as "proto:port", sorted
+// and deduplicated (protocol defaults to tcp, as ECS does).
+func containerPorts(defs []ecstypes.ContainerDefinition) string {
+	var out []string
+	for _, cd := range defs {
+		for _, pm := range cd.PortMappings {
+			port := awssdk.ToInt32(pm.ContainerPort)
+			if port == 0 {
+				continue
+			}
+			proto := string(pm.Protocol)
+			if proto == "" {
+				proto = string(ecstypes.TransportProtocolTcp)
+			}
+			out = append(out, proto+":"+strconv.Itoa(int(port)))
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(slices.Compact(out), ",")
 }

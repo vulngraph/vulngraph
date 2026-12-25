@@ -36,6 +36,10 @@ stamp liveness, filter at read, never delete:
   (enrich, KEV): a score update is NOT an observation and must not touch
   lifecycle fields. Not `synced_at` — that is the ReplacingMergeTree version
   column and is bumped by every write.
+  *Amended:* an unchanged re-observation is written at most once every 24
+  hours (`observationRestampAfter`), and checks on an unchanged resource
+  re-run daily, so the column is when the observation was last written, not
+  the last sync that saw it. Responses serve it as `last_recorded_at`.
 - **`resolved_at`** — set by the sync-time reconcile; zero while open.
 
 Resolution edges (both in `internal/jobs/sync.go`, best-effort, never fail a
@@ -60,7 +64,7 @@ successful sync):
 
 Readers exclude resolved findings by default: `Filter.IncludeResolved` (API
 `?include_resolved=true`) adds/omits `resolved_at < toDateTime('2000-01-01')`,
-the same sentinel idiom as `Unenriched`. Responses expose `last_observed_at` /
+the same sentinel idiom as `Unenriched`. Responses expose `last_recorded_at` /
 `resolved_at` (omitted while unset). This applies to every read surface, not
 just `List()`: the dashboard summary, triage clusters, the graph signal
 projection (`SignalsByResource` — `has_kev`/`max_score` on asset nodes), and

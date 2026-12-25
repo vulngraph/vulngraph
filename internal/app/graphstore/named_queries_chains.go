@@ -10,7 +10,8 @@ var attackChainQueries = []NamedQuery{
 	// All use explicit MATCH chains, one MATCH per hop.
 
 	{
-		Name: "full_blast_radius_3hop",
+		Name:   "full_blast_radius_3hop",
+		GoWalk: true,
 		Description: "3-hop blast radius from a seed of any label: every node within three hops of attacker movement. " +
 			"The Query shows the outbound rels; the walk also follows " + strings.Join(blastWalkInboundRels, ", ") +
 			" against their stored direction, which one path pattern cannot express.",

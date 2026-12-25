@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"testing"
@@ -26,11 +27,15 @@ type listFake struct {
 	runnersErr error
 	listErr    error
 	listCalls  []Filter
-	// ownerFacets and ownerLikeKeys back OwnerFacets and OwnerLikeTagKeys.
-	ownerFacets   []FacetCount
+	// ownerFacets, tagKeyFacets and ownerLikeKeys back OwnerFacets,
+	// TagKeyFacets (nil: unreadable) and OwnerLikeTagKeys.
+	ownerFacets   FacetLists
+	tagKeyFacets  FacetLists
 	ownerLikeKeys []FacetCount
 	// riskDigest is the active risk generation the stored-risk tail reads.
 	riskDigest string
+	// tagValueKinds records the kind each TagValueFacets read asked for.
+	tagValueKinds []Kind
 }
 
 func (f *listFake) ActiveFindingRiskDigest(context.Context) (string, error) { return f.riskDigest, nil }
@@ -81,8 +86,9 @@ func (f *listFake) ImageWorkloads(context.Context, []string) (map[string]RunnerC
 func (f *listFake) AccountNames(context.Context) (map[string]string, error) { return f.names, nil }
 
 func (f *listFake) FacetDims(context.Context) (FacetDims, error) {
-	d := FacetDims{ByProvider: map[string]int{}, ByType: map[string]int{}, ByKind: map[string]int{},
-		ByAccount: map[string]int{}, ByRegion: map[string]int{}}
+	d := newFacetDims()
+	d.ByKind = map[string]int{}
+	perKind := map[Kind]FacetDims{}
 	for _, a := range f.assets {
 		d.Total++
 		d.ByProvider[string(a.Provider)]++
@@ -90,23 +96,36 @@ func (f *listFake) FacetDims(context.Context) (FacetDims, error) {
 		d.ByKind[string(KindOf(a.Type))]++
 		d.ByAccount[a.AccountID]++
 		d.ByRegion[a.Region]++
+		k, ok := perKind[KindOf(a.Type)]
+		if !ok {
+			k = newFacetDims()
+			perKind[KindOf(a.Type)] = k
+		}
+		k.ByProvider[string(a.Provider)]++
+		k.ByAccount[a.AccountID]++
+		k.ByRegion[a.Region]++
 	}
+	d.Kinds = splitByKind(d, perKind)
 	return d, nil
 }
 
-func (f *listFake) TagKeyFacets(context.Context) ([]FacetCount, bool, error) {
-	return nil, false, errors.New("tag keys unreadable")
-}
-
-func (f *listFake) TagValueFacets(context.Context, string) ([]FacetCount, bool, error) {
-	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
-}
-
-func (f *listFake) OwnerFacets(context.Context, []string) ([]FacetCount, bool, error) {
-	if f.ownerFacets != nil {
-		return f.ownerFacets, false, nil
+func (f *listFake) TagKeyFacets(context.Context) (FacetLists, error) {
+	if f.tagKeyFacets != nil {
+		return f.tagKeyFacets, nil
 	}
+	return nil, errors.New("tag keys unreadable")
+}
+
+func (f *listFake) TagValueFacets(_ context.Context, _ string, kind Kind) ([]FacetCount, bool, error) {
+	f.tagValueKinds = append(f.tagValueKinds, kind)
 	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
+}
+
+func (f *listFake) OwnerFacets(context.Context, []string) (FacetLists, error) {
+	if f.ownerFacets != nil {
+		return f.ownerFacets, nil
+	}
+	return FacetLists{"": {Items: []FacetCount{{Value: "payments", Count: 2}}}}, nil
 }
 
 func (f *listFake) OwnerLikeTagKeys(context.Context) ([]FacetCount, bool, error) {
@@ -120,18 +139,25 @@ type fakeRanker struct {
 	err    error
 	limit  int
 	sel    RiskSelect
+	scope  RankScope
 	by     RankedSort
+	// types is each ranked resource's asset type, which a scope selects on.
+	types map[string]string
 }
 
-func (r *fakeRanker) RankResources(_ context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error) {
-	r.limit, r.sel, r.by = limit, sel, by
+func (r *fakeRanker) RankResources(_ context.Context, sel RiskSelect, scope RankScope, by RankedSort, limit int) ([]RankedRisk, error) {
+	r.limit, r.sel, r.scope, r.by = limit, sel, scope, by
 	if r.err != nil {
 		return nil, r.err
 	}
+	in, notIn := scope.Types()
 	var out []RankedRisk
 	for _, rr := range r.ranked {
 		if (sel.KEV && !rr.HasKEV) || (sel.MustFix && !rr.MustFix) || rr.MaxScore < sel.MinScore ||
 			(sel.Band != "" && rr.Band != sel.Band) {
+			continue
+		}
+		if typ, ok := r.types[rr.ResourceID]; ok && ((len(in) > 0 && !slices.Contains(in, typ)) || slices.Contains(notIn, typ)) {
 			continue
 		}
 		out = append(out, rr)
@@ -277,9 +303,46 @@ type countingRanker struct {
 	calls *int
 }
 
-func (r *countingRanker) RankResources(ctx context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error) {
+func (r *countingRanker) RankResources(ctx context.Context, sel RiskSelect, scope RankScope, by RankedSort, limit int) ([]RankedRisk, error) {
 	*r.calls++
-	return r.fakeRanker.RankResources(ctx, sel, by, limit)
+	return r.fakeRanker.RankResources(ctx, sel, scope, by, limit)
+}
+
+// A DynamoDB view's Riskiest order listed an unscored table above three scored
+// ones, because the ranking was the estate-wide window of every kind and held
+// none of them. The ranking is read within the view's type, else its kind, so
+// every scored asset of the scope comes before the unscored ones.
+func TestList_RiskOrderRanksWithinTheKindOrType(t *testing.T) {
+	lf := newListFake()
+	ranker := &fakeRanker{types: map[string]string{}}
+	// The estate-wide window is full of packages before any table.
+	for i := range rankWindow + 5 {
+		id := "pkg" + strconv.Itoa(i)
+		lf.assets[id] = Asset{ID: id, Name: id, Type: "package"}
+		ranker.types[id] = "package"
+		ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{Count: 1, MaxScore: 90}})
+	}
+	for _, id := range []string{"t1", "t2", "t3"} {
+		lf.assets[id] = Asset{ID: id, Name: id, Type: "dynamodb_table"}
+		ranker.types[id] = "dynamodb_table"
+		ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{Count: 1, MaxScore: 10}})
+	}
+	lf.assets["unscored"] = Asset{ID: "unscored", Name: "unscored", Type: "dynamodb_table", LastSeen: time.Now()}
+	h := listHandler(lf, nil, ranker)
+
+	code, page, body := getList(t, h, "sort=risk&kind=resource&type=dynamodb_table")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"t1", "t2", "t3", "unscored"}, rowIDs(page), "every scored table before the unscored one")
+	require.Equal(t, RankScope{Type: "dynamodb_table"}, ranker.scope)
+
+	getList(t, h, "sort=risk&kind=identity")
+	require.Equal(t, RankScope{Kind: KindIdentity}, ranker.scope)
+	in, notIn := RankScope{Kind: KindResource}.Types()
+	require.Empty(t, in)
+	require.Contains(t, notIn, "package", "the resource kind is every type the other kinds do not list, as kindCond selects it")
+	in, notIn = RankScope{}.Types()
+	require.Empty(t, in)
+	require.Empty(t, notIn, "no kind or type ranks the whole estate")
 }
 
 // An account-limited caller is never told the size of the estate-wide
@@ -549,6 +612,76 @@ func TestFacets(t *testing.T) {
 	require.False(t, got.TagKeys.Known, "an unread tag-key list is unknown, not empty")
 	require.True(t, got.Owners.Known)
 	require.Contains(t, got.Unknown, "environment")
+}
+
+// Inside the Cloud & infrastructure tab an account read more assets than the
+// whole tab held, and GitHub's code assets were offered as a provider: the
+// counts were estate-wide. ?kind= scopes every count and list to the kind;
+// the tabs' own counts stay estate-wide, and a bad kind is refused.
+// The tag filter's value counts sit beside the kind tab's other counts, so
+// they are the tab's own: ?kind= reaches the read, and a bad kind is a 400.
+func TestTagValues_ScopedToKind(t *testing.T) {
+	lf := newListFake()
+	get := func(query string) int {
+		rec := httptest.NewRecorder()
+		listHandler(lf, nil, nil).TagValues(rec, httptest.NewRequest(http.MethodGet, "/api/assets/tag-values?key=team"+query, nil))
+		return rec.Code
+	}
+	require.Equal(t, http.StatusOK, get("&kind=resource"))
+	require.Equal(t, http.StatusOK, get(""))
+	require.Equal(t, http.StatusBadRequest, get("&kind=planet"))
+	require.Equal(t, []Kind{KindResource, ""}, lf.tagValueKinds)
+	require.Contains(t, assetTagValueFacets, "(? = '' OR "+kindExpr+" = ?)")
+}
+
+func TestFacets_ScopedToKind(t *testing.T) {
+	lf := newListFake()
+	lf.assets["img"] = Asset{ID: "img", Type: "container_image", AccountID: "111"}
+	lf.assets["repo"] = Asset{ID: "repo", Type: "github_repo", Provider: ProviderGitHub}
+	lf.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance", Provider: ProviderAWS, AccountID: "111", Region: "eu-west-1"}
+	lf.tagKeyFacets = FacetLists{
+		"":           {Items: []FacetCount{{Value: "team", Count: 3}}},
+		KindResource: {Items: []FacetCount{{Value: "team", Count: 1}}},
+	}
+	lf.ownerFacets = FacetLists{
+		"":           {Items: []FacetCount{{Value: "payments", Count: 3}}, Truncated: true},
+		KindResource: {Items: []FacetCount{{Value: "payments", Count: 1}}},
+	}
+	get := func(query string) (int, FacetsResponse) {
+		rec := httptest.NewRecorder()
+		listHandler(lf, nil, nil).Facets(rec, httptest.NewRequest(http.MethodGet, "/api/assets/facets"+query, nil))
+		var got FacetsResponse
+		if rec.Code == http.StatusOK {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		}
+		return rec.Code, got
+	}
+
+	code, got := get("?kind=resource")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, KindResource, got.Kind)
+	require.Equal(t, 1, got.Total)
+	require.Equal(t, map[string]int{"aws": 1}, got.ByProvider, "the code tab's GitHub assets are not offered on the cloud tab")
+	require.Equal(t, map[string]int{"ec2_instance": 1}, got.ByType)
+	require.Equal(t, map[string]int{"eu-west-1": 1}, got.ByRegion)
+	require.Equal(t, []accountFacet{{ID: "111", Count: 1}}, got.Accounts, "the image in the same account is the software tab's")
+	require.Equal(t, []facetValue{{Value: "team", Count: 1}}, got.TagKeys.Items)
+	require.Equal(t, []facetValue{{Value: "payments", Count: 1}}, got.Owners.Items)
+	require.False(t, got.Owners.Truncated)
+	counts := map[Kind]int{}
+	for _, k := range got.Kinds {
+		counts[k.ID] = k.Count
+	}
+	require.Equal(t, map[Kind]int{KindResource: 1, KindCode: 1, KindSoftware: 1, KindIdentity: 0}, counts, "the tabs stay estate-wide")
+
+	_, all := get("")
+	require.Equal(t, Kind(""), all.Kind)
+	require.Equal(t, 3, all.Total)
+	require.Equal(t, []accountFacet{{ID: "111", Count: 2}}, all.Accounts)
+	require.True(t, all.Owners.Truncated)
+
+	code, _ = get("?kind=planet")
+	require.Equal(t, http.StatusBadRequest, code)
 }
 
 // A list without its reader wired is 503, after the query is validated.

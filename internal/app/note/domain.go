@@ -226,6 +226,21 @@ var (
 	ErrNeedsPerson = errors.New("note: a note can only be confirmed or deleted from a signed-in session")
 )
 
+// SubjectKindError rejects a subject_kind and names the kinds the call
+// accepts, which differ between plain notes and claim reads. It matches
+// ErrInvalidSubjectKind under errors.Is.
+type SubjectKindError struct{ Valid string }
+
+func (e SubjectKindError) Error() string { return "note: subject_kind must be " + e.Valid }
+
+func (e SubjectKindError) Is(target error) bool { return target == ErrInvalidSubjectKind }
+
+// Accepted subject kinds, as SubjectKindError names them.
+const (
+	claimReadSubjectKinds   = "asset, finding, account, repo or estate"
+	claimSearchSubjectKinds = "asset, account, repo or estate"
+)
+
 // ValidNoteSubjectKind reports whether kind is a subject a plain note can attach to.
 func ValidNoteSubjectKind(kind string) bool { return kind == SubjectAsset || kind == SubjectFinding }
 

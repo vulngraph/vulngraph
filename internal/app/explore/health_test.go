@@ -169,6 +169,35 @@ func TestStats_UnreadableBuildStateIs503(t *testing.T) {
 	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 }
 
+// The Graph page said "check its last build time" while nothing reported how
+// far a 2h-old projection lagged. The worker now reports its sweep cadence
+// over the RPC, and the status says whether the build is behind it; an old
+// worker that reports no cadence leaves behind absent, never false.
+func TestStatus_BehindIsMeasuredAgainstTheRefreshCadence(t *testing.T) {
+	ago := func(d time.Duration) string { return time.Now().Add(-d).UTC().Format(time.RFC3339) }
+	for name, tc := range map[string]struct {
+		health     string
+		wantBehind any
+	}{
+		"current":         {`{"ready":true,"node_count":5,"refresh_interval_seconds":1800,"last_built":"` + ago(20*time.Minute) + `"}`, false},
+		"missed sweeps":   {`{"ready":true,"node_count":5,"refresh_interval_seconds":1800,"last_built":"` + ago(2*time.Hour) + `"}`, true},
+		"cadence unknown": {`{"ready":true,"node_count":5,"last_built":"` + ago(2*time.Hour) + `"}`, nil},
+		"never built":     {`{"ready":false,"node_count":0,"refresh_interval_seconds":1800}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rpc := NewEngineRPCRepo(fakeWorker(t, tc.health).URL, "")
+			out := getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))
+			if tc.wantBehind == nil {
+				require.NotContains(t, out, "behind")
+				require.NotContains(t, out, "refresh_interval_seconds")
+				return
+			}
+			require.Equal(t, tc.wantBehind, out["behind"])
+			require.Equal(t, 1800., out["refresh_interval_seconds"])
+		})
+	}
+}
+
 func TestStatusCarriesWorkerPressureWithoutCallingGraphUnready(t *testing.T) {
 	rpc := NewEngineRPCRepo(fakeWorker(t, `{"ready":true,"node_count":5,"last_built":"2026-10-01T12:00:00Z","worker_capacity":{"state":"capacity_blocked","reason":"graph replacement needs more memory","memory_limit_bytes":4096,"memory_used_bytes":3000,"required_free_bytes":2048}}`).URL, "")
 	out := getStatus(t, NewHandler(NewService(graph()), rpc).WithNodeStats(rpc))

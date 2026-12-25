@@ -141,7 +141,7 @@ func assetGone(a asset.Asset, deletedAt, now time.Time) bool {
 // observed before the absence fallback. An unknown observation time (zero, or
 // ClickHouse's epoch) is not old — it is unknown, and stays open.
 func agedOut(f finding.Finding, now time.Time) bool {
-	return f.LastObservedAt.Year() > 2000 && now.Sub(f.LastObservedAt) > absenceFallback
+	return f.LastRecordedAt.Year() > 2000 && now.Sub(f.LastRecordedAt) > absenceFallback
 }
 
 // assetDeletions reads the recorded deletions of ids in batches. A failed

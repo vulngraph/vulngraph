@@ -71,6 +71,8 @@ func (ExecutesAs) Name() string { return "executes_as" }
 func (ExecutesAs) InterestedIn() []string {
 	return []string{
 		"lambda_function", "gce_instance", "ecs_service", "cloud_function",
+		// A task definition no service runs, run as a standalone or scheduled task.
+		"ecs_task_definition",
 		"cloudrun_service", // Cloud Run — exec_role populated by the collector
 		// k8s_service_account carries its IRSA role annotation as exec_role
 		// (collect/kubernetes/rbac.go), so an annotation change must recompute.

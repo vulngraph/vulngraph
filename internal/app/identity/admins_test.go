@@ -16,14 +16,20 @@ func TestUnconfirmedReason(t *testing.T) {
 		want string
 	}{
 		{"no grant seen", AdminSignal{Stamped: true, Known: true}, ""},
-		{"SCPs unread without the collector's hint (AdministratorAccess beside a Deny)", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonSCPsUnread},
+		{"only SCPs unread (admin_unless_scp)", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}, AdminReasonSCPsUnread},
+		// The live shape: an SSO admin role whose AdministratorAccess sits beside
+		// a conditional Deny, in an account whose SCPs are unread. CIEM stamps
+		// no admin_unless_scp (reading the SCPs would not settle it), so it is
+		// an unresolved grant, as its asset and graph node say, not SCP-gated.
+		{"admin-wide grant CIEM leaves unknown beside unread SCPs", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, AdminGrant: true}, AdminReasonGrantUnresolved},
+		{"SCPs unread, no admin-wide grant", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
 		{"SCPs unread before CIEM stamped, no hint", AdminSignal{TierSource: tierSourceOrgPolicyUnread}, ""},
-		{"confirmed admin", AdminSignal{Grant: true, Stamped: true, Known: true, IsAdmin: true}, ""},
-		{"confirmed not admin (a boundary caps it)", AdminSignal{Grant: true, Stamped: true, Known: true}, ""},
-		{"SCPs unread", AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminReasonSCPsUnread},
-		{"approximate grant", AdminSignal{Grant: true, Stamped: true, TierSource: "ciem"}, AdminReasonGrantUnresolved},
-		{"no tier source either", AdminSignal{Grant: true, Stamped: true}, AdminReasonGrantUnresolved},
-		{"never stamped", AdminSignal{Grant: true}, AdminReasonNotEvaluated},
+		{"confirmed admin", AdminSignal{Stamped: true, Known: true, IsAdmin: true}, ""},
+		{"confirmed not admin (a boundary caps it)", AdminSignal{Stamped: true, Known: true}, ""},
+		{"stamped unknown with no admin-wide grant", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+		{"approximate grant", AdminSignal{Stamped: true, TierSource: "ciem", AdminGrant: true}, AdminReasonGrantUnresolved},
+		{"no tier source either", AdminSignal{Stamped: true, AdminGrant: true}, AdminReasonGrantUnresolved},
+		{"never stamped: unknown, not an unconfirmed admin", AdminSignal{}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,13 +41,13 @@ func TestUnconfirmedReason(t *testing.T) {
 // The production shape: no principal is a confirmed admin because the SCPs
 // were never read, and the census must say so instead of reporting zero admins.
 func TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed(t *testing.T) {
-	scpUnread := AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+	scpUnread := AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}
 	r1 := role("111122223333", "OrganizationAccountAccessRole", fresh())
 	r1.Admin = scpUnread
 	r2 := role("111122223333", "deploy-admin", fresh())
-	r2.Admin = AdminSignal{Grant: true, Stamped: true, TierSource: "ciem"}
+	r2.Admin = AdminSignal{Stamped: true, TierSource: "ciem", AdminGrant: true}
 	r3 := role("444455556666", "confirmed-admin", fresh())
-	r3.Admin = AdminSignal{Grant: true, Stamped: true, Known: true, IsAdmin: true}
+	r3.Admin = AdminSignal{Stamped: true, Known: true, IsAdmin: true}
 	r4 := role("444455556666", "reader", fresh())
 	r4.Admin = AdminSignal{Stamped: true, Known: true}
 	u := principal("444455556666", "break-glass", true)
@@ -54,7 +60,7 @@ func TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed(t *testing.T) {
 	assert.Equal(t, map[string]int{AdminReasonSCPsUnread: 2, AdminReasonGrantUnresolved: 1}, c.Admins.UnconfirmedByReason)
 	assert.Equal(t, "2 principals: admin-wide grant, unconfirmed: SCPs unread; "+
 		"1 principal: approximate admin-wide grant, unconfirmed", c.Admins.Summary)
-	assert.Contains(t, c.Admins.UnknownReason, "SCPs that may cap them were not read")
+	assert.Contains(t, c.Admins.UnknownReason, "only the organization's SCPs, which were not read, may cap them")
 	assert.Contains(t, c.Admins.Remedy, "ListPoliciesForTarget")
 	require.Len(t, c.Admins.Principals, 3)
 	assert.Equal(t, []string{r1.ID, u.ID, r2.ID}, []string{c.Admins.Principals[0].ID, c.Admins.Principals[1].ID, c.Admins.Principals[2].ID},
@@ -67,7 +73,7 @@ func TestBuildCensus_AdminListIsBoundedAndSaysSo(t *testing.T) {
 	var roles []Role
 	for i := range maxAdminPrincipals + 5 {
 		r := role("111122223333", fmt.Sprintf("admin-%03d", i), fresh())
-		r.Admin = AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+		r.Admin = AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}
 		roles = append(roles, r)
 	}
 	c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: roles}, censusNow)
@@ -94,14 +100,16 @@ func TestUnknownReason(t *testing.T) {
 		in   AdminSignal
 		want string
 	}{
-		{"a grant is unconfirmed, not unknown", AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceNoPermData}, ""},
+		{"a grant is unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceNoPermData, AdminGrant: true}, ""},
 		{"known not admin", AdminSignal{Stamped: true, Known: true}, ""},
 		{"permission set unread", AdminSignal{Stamped: true, TierSource: tierSourceNoPermData}, AdminUnknownPoliciesUnread},
 		{"unread before CIEM stamped", AdminSignal{TierSource: tierSourceNoPermData}, AdminUnknownPoliciesUnread},
 		{"a policy could not be evaluated", AdminSignal{Stamped: true, TierSource: tierSourcePolicyUnevaluable}, AdminUnknownUnevaluable},
 		{"unknown for an unnamed reason", AdminSignal{Stamped: true, TierSource: "ciem"}, AdminUnknownUnevaluable},
 		{"never evaluated", AdminSignal{}, AdminUnknownNotEvaluated},
-		{"SCPs unread is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, ""},
+		{"an SCP-gated admin is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}, ""},
+		{"an admin-wide grant is counted as unconfirmed, not unknown", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, AdminGrant: true}, ""},
+		{"SCPs unread, no admin-wide grant: its own policies were not read", AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}, AdminUnknownPoliciesUnread},
 		{"SCPs unread before CIEM stamped", AdminSignal{TierSource: tierSourceOrgPolicyUnread}, AdminUnknownNotEvaluated},
 	}
 	for _, tc := range cases {
@@ -137,7 +145,7 @@ func TestBuildCensus_AdminStatusItCouldNotEvaluateIsCounted(t *testing.T) {
 
 	// Alongside unconfirmed grants, the summary names both.
 	r4 := role("111122223333", "admin", fresh())
-	r4.Admin = AdminSignal{Grant: true, Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+	r4.Admin = AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}
 	c = buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r1, r4}}, censusNow)
 	assert.Equal(t, 1, c.Admins.Unconfirmed)
 	assert.Equal(t, 1, c.Admins.Unknown)
@@ -151,11 +159,12 @@ func TestIdentityQueriesReadTheAdminSignal(t *testing.T) {
 }
 
 // The collector's admin hint is off for AdministratorAccess beside any Deny,
-// and for a conditional or near-wildcard grant. CIEM still withheld the verdict
-// over unread SCPs, so the role is an unconfirmed admin, never counted nowhere.
+// and the census never reads it: CIEM stamps the role admin_unless_scp (only
+// its unread SCPs keep it unknown), so it is an unconfirmed admin, never
+// counted nowhere.
 func TestBuildCensus_AdminWithADenyAndSCPsUnreadIsUnconfirmed(t *testing.T) {
 	r := role("111122223333", "AdministratorAccess-with-deny", fresh())
-	r.Admin = AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread}
+	r.Admin = AdminSignal{Stamped: true, TierSource: tierSourceOrgPolicyUnread, UnlessSCP: true, AdminGrant: true}
 
 	c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: []Role{r}}, censusNow)
 

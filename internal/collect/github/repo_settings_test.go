@@ -403,3 +403,24 @@ func TestCollectSecurityAnalysis_CountsUnsettledRepos(t *testing.T) {
 	require.Equal(t, map[string]map[string]string{"org/ok": {"secret_scanning": "enabled", "secret_scanning_push_protection": "enabled"}}, out)
 	require.Equal(t, securityReadStats{Unread: 4, NoBlock: 1}, stats)
 }
+
+// GitHub Code Security is read from security_and_analysis: code_security, or
+// the older advanced_security umbrella where that is all GitHub reports.
+func TestCollectSecurityAnalysis_ReadsCodeSecurity(t *testing.T) {
+	f := &settingsFake{
+		permissions: `{"metadata":"read","administration":"read"}`,
+		repos:       []string{"org/split", "org/umbrella", "org/neither"},
+		rest: map[string]string{
+			"org/split":    `{"security_and_analysis":{"code_security":{"status":"disabled"},"advanced_security":{"status":"enabled"}}}`,
+			"org/umbrella": `{"security_and_analysis":{"advanced_security":{"status":"disabled"}}}`,
+			"org/neither":  `{"security_and_analysis":{"secret_scanning":{"status":"enabled"}}}`,
+		},
+	}
+	srv := f.server(t)
+	c := newTestCollector(srv)
+	targets := []repo{{FullName: "org/split"}, {FullName: "org/umbrella"}, {FullName: "org/neither"}}
+	out, _ := c.collectSecurityAnalysis(context.Background(), srv.URL, "ghs_installation_token", targets)
+	require.Equal(t, settingDisabled, out["org/split"][metaCodeSecurity], "code_security wins over the umbrella")
+	require.Equal(t, settingDisabled, out["org/umbrella"][metaCodeSecurity])
+	require.NotContains(t, out["org/neither"], metaCodeSecurity, "unreported is unknown, never disabled")
+}

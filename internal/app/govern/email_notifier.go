@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
@@ -140,8 +141,8 @@ func (n *EmailApprovalNotifier) Notify(ctx context.Context, f finding.Finding, d
 	if d.Outcome != respond.OutcomeParked {
 		return nil
 	}
-	if d.Fingerprint == "" {
-		return fmt.Errorf("Notify: decision for %s has no fingerprint to bind the approval link to", f.ID)
+	if d.Binding == "" {
+		return fmt.Errorf("Notify: decision for %s has no binding (evidence and conclusion) to bind the approval link to", f.ID)
 	}
 	nonce, err := newLinkNonce()
 	if err != nil {
@@ -149,8 +150,12 @@ func (n *EmailApprovalNotifier) Notify(ctx context.Context, f finding.Finding, d
 	}
 	ids := []string{f.ID}
 	claims := LinkClaims{
-		FindingIDs:  ids,
-		SetHash:     decisionSetHash(ids, map[string]string{f.ID: d.Fingerprint}),
+		FindingIDs: ids,
+		SetHash:    decisionSetHash(ids, map[string]string{f.ID: d.Binding}),
+		PlanDigest: reasoncache.PlanDigest([]reasoncache.PlanShown{{
+			FindingID: f.ID, Summary: d.Plan.Summary, BlastRadius: d.BlastRadius, BlastRadiusKnown: d.BlastRadiusKnown,
+			BlastRadiusLowerBound: d.BlastRadiusLowerBound, Binding: d.Binding,
+		}}),
 		ActionClass: string(d.Plan.ActionClass),
 		Nonce:       nonce,
 		Recipient:   n.to,

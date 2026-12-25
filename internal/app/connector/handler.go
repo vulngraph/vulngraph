@@ -65,6 +65,9 @@ type ConnectorResponse struct {
 	// sync left both out as a known coverage gap (Connector.ExcludedRegions).
 	ExcludedRegions    []string `json:"excluded_regions,omitempty"`
 	UnreachableRegions []string `json:"unreachable_regions,omitempty"`
+	// NotOffered are the reads the collector found not offered where it
+	// looked: not applicable, shown as N/A (Connector.NotOffered).
+	NotOffered []NotOfferedResponse `json:"not_offered,omitempty"`
 	// ScopeReads is when the collection scopes (an AWS region, "global
 	// services", a GitHub repository) read longest ago were last read in
 	// full, oldest first, at most MaxListedScopeReads; ScopeReadsTotal is how
@@ -304,6 +307,7 @@ func ToResponse(c Connector) ConnectorResponse {
 		PartialCause:       string(c.PartialCause),
 		ExcludedRegions:    c.ExcludedRegions,
 		UnreachableRegions: c.UnreachableRegions,
+		NotOffered:         notOfferedWire(c.NotOffered),
 		Mode:               string(c.Mode),
 		DiskScanMode:       diskScanModeName(c.DiskScanMode),
 
@@ -318,4 +322,18 @@ func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.FromContext(ctx).Error().Err(err).Msg("write response failed")
 	}
+}
+
+// NotOfferedResponse is one read not offered in one region.
+type NotOfferedResponse struct {
+	Region string `json:"region"`
+	What   string `json:"what"`
+}
+
+func notOfferedWire(notOffered []NotOffered) []NotOfferedResponse {
+	out := make([]NotOfferedResponse, 0, len(notOffered))
+	for _, n := range notOffered {
+		out = append(out, NotOfferedResponse(n))
+	}
+	return out
 }

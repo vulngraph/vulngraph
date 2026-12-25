@@ -96,7 +96,7 @@ func (s *Service) SearchKnowledge(ctx context.Context, q Search) (*Knowledge, er
 	case q.Relation != "" && (q.Relation == RelationNote || !ValidRelation(q.Relation)):
 		return nil, fmt.Errorf("SearchKnowledge: %w", ErrInvalidRelation)
 	case q.SubjectKind != "" && (q.SubjectKind == SubjectFinding || !ValidSubjectKind(q.SubjectKind)):
-		return nil, fmt.Errorf("SearchKnowledge: %w", ErrInvalidSubjectKind)
+		return nil, fmt.Errorf("SearchKnowledge: %w", SubjectKindError{Valid: claimSearchSubjectKinds})
 	case len(q.SubjectID) > MaxSubjectIDBytes || !validText(q.SubjectID):
 		return nil, fmt.Errorf("SearchKnowledge: %w: subject_id", ErrInvalidText)
 	case utf8.RuneCountInString(q.Text) > MaxSearchTextRunes || !validText(q.Text):

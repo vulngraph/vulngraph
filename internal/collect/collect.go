@@ -130,11 +130,20 @@ type Result struct {
 	// (internal/jobs findDeletedAssets → applyDeletions, which prunes hashes,
 	// records asset_deletions and resolves findings as resource-gone) and by
 	// GuardDuty finding closure (reconcileGuardDutyFindings). For asset
-	// deletion it only narrows what a non-partial sweep may delete and never
-	// grants deletion on its own. GuardDuty closure runs on any sweep without
+	// deletion it narrows what a sweep may delete to the scopes read in full;
+	// on a partial sweep only a forget.Family.PartialSweepSafe scope (an AWS
+	// region's listing) retires anything. GuardDuty closure runs on any sweep without
 	// an error, partial or not, and there a completed region scope alone
 	// authorizes closing that region's unreturned findings.
 	CompletedEnumerations []ScopeEnumeration
+
+	// CompleteEdgeSets names sources whose outgoing edges of one type in Edges
+	// are everything that source has this sweep (MarkEdgeSetComplete). The
+	// sync worker retires any stored edge of that source and type the set
+	// leaves out, so a superseded edge (an ECS service's image from a previous
+	// deployment) stops reading as current instead of lingering for the edge
+	// freshness window.
+	CompleteEdgeSets []EdgeSet
 
 	// ProvenCapabilities lists capabilities THIS sweep proved by a successful
 	// privileged call — e.g. AWS Identity Center's "sso_admin", proven the
@@ -159,6 +168,19 @@ type Result struct {
 	// declaration. The lifecycle treats them as observed, so a stored finding
 	// among them is not closed on the strength of a check that went unknown.
 	UndecidedFindings []string
+
+	// NotOffered are the reads a sweep did not make because the provider does
+	// not offer them where it looked (AWS: a service, or one listing of one,
+	// that does not exist in a region). Not applicable, neither a gap nor a
+	// clean read: they leave the sweep whole, and nothing in them is marked
+	// complete. Sync stores them on the connector, which shows them as N/A.
+	NotOffered []NotOffered
+}
+
+// NotOffered is one read a provider does not offer in one scope.
+type NotOffered struct {
+	Scope string // AWS: the region
+	What  string // the service or listing, e.g. "sagemaker notebooks"
 }
 
 // FindingClosure is a provider's report that one of its findings is closed.
@@ -253,6 +275,29 @@ type ScopeEnumeration struct {
 	Scope string
 	Types []string
 	Count int
+	// Account is the cloud account the listing read (MarkCompleteFor), empty
+	// for a claim with no account. An account-scoped claim covers only stored
+	// rows of that account: a connector repointed at another account, or one
+	// account of an organization connector, proves nothing about the others.
+	Account string
+}
+
+// EdgeSet is one source's complete set of outgoing edges of one type.
+type EdgeSet struct {
+	SrcID    string
+	EdgeType string
+}
+
+// MarkEdgeSetComplete records that this sweep's Edges hold every edgeType edge
+// srcID has, so any stored one not among them is superseded. Like
+// MarkComplete, call it only next to the error handling that makes it true:
+// the listing behind the edges read every page, and nothing it returned was
+// left out. A claim with no source or type is dropped.
+func (r *Result) MarkEdgeSetComplete(srcID, edgeType string) {
+	if srcID == "" || edgeType == "" {
+		return
+	}
+	r.CompleteEdgeSets = append(r.CompleteEdgeSets, EdgeSet{SrcID: srcID, EdgeType: edgeType})
 }
 
 // GuardDutyFindingsFamily is the scope family ("<region>/guardduty:findings")
@@ -299,8 +344,8 @@ var IaCSources = []string{"terraform", "kubernetes", "dockerfile"}
 // IaCSourceKey is the finding metadata key naming the IaC source.
 const IaCSourceKey = "iac_source"
 
-// MarkComplete records a proven-complete enumeration. It is the ONLY writer of
-// Result.CompletedEnumerations — a hand-rolled append bypasses the validation
+// MarkComplete records a proven-complete enumeration. It and MarkCompleteFor
+// are the ONLY writers of Result.CompletedEnumerations — a hand-rolled append bypasses the validation
 // below, and an invalid completeness claim is the single input the deletion
 // reconciliation acts on to delete real inventory. Enforced by
 // TestCompletedEnumerationsHaveASingleWriter.
@@ -317,6 +362,13 @@ const IaCSourceKey = "iac_source"
 // deletionCap). The relative cap, consecutive-sweep confirmation and
 // enumeration-shrink refusals live in forget.Decide but do not gate it.
 func (r *Result) MarkComplete(scope string, types []string, n int) {
+	r.MarkCompleteFor("", scope, types, n)
+}
+
+// MarkCompleteFor is MarkComplete for a listing of one cloud account. With
+// MarkComplete it is the ONLY writer of Result.CompletedEnumerations, and the
+// same validation applies.
+func (r *Result) MarkCompleteFor(account, scope string, types []string, n int) {
 	if scope == "" || len(types) == 0 || n < 0 {
 		return
 	}
@@ -326,7 +378,7 @@ func (r *Result) MarkComplete(scope string, types []string, n int) {
 		}
 	}
 	r.CompletedEnumerations = append(r.CompletedEnumerations, ScopeEnumeration{
-		Scope: scope, Types: types, Count: n,
+		Scope: scope, Types: types, Count: n, Account: account,
 	})
 }
 

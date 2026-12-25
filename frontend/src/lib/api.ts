@@ -316,6 +316,9 @@ export interface CostAnomalyPage {
 export type CostAtRiskItem = Schemas["CostAtRiskResource"];
 export type CostAtRiskResponse = Schemas["CostAtRisk"];
 export type CostStatusResponse = Schemas["CostStatus"];
+export type CostSpendSummary = Schemas["CostSpendSummary"];
+export type CostOpportunities = Schemas["CostOpportunities"];
+export type CostOpportunity = Schemas["CostOpportunity"];
 
 export type ActionMode = Schemas["ActionMode"];
 export type RemediationPolicy = Schemas["Policy"];

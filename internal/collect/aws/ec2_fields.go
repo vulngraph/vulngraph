@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"strings"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -63,4 +64,29 @@ func iamProfileARN(p *ec2types.IamInstanceProfile) string {
 		return ""
 	}
 	return awssdk.ToString(p.Arn)
+}
+
+// ec2HttpTokens returns the IMDSv2 enforcement status from instance metadata
+// options: "required" = IMDSv2 enforced (safe), "optional" = IMDSv1 still
+// allowed (SSRF risk).
+//
+// The bool is false when DescribeInstances returned no MetadataOptions at
+// all — nothing was observed, and the caller omits the key rather than
+// defaulting to "optional", which would manufacture the exact violation
+// aws-ec2-imdsv2-not-required fires on out of a collection gap.
+func ec2HttpTokens(opts *ec2types.InstanceMetadataOptionsResponse) (string, bool) {
+	if opts == nil {
+		return "", false
+	}
+	return string(opts.HttpTokens), true
+}
+
+func sgCSV(groups []ec2types.GroupIdentifier) string {
+	ids := make([]string, 0, len(groups))
+	for _, g := range groups {
+		if id := awssdk.ToString(g.GroupId); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return strings.Join(ids, ",")
 }

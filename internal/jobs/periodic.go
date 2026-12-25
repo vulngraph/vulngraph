@@ -165,16 +165,23 @@ func periodicSingletonOpts(queue string, maxAttempts int) river.InsertOpts {
 	}
 }
 
+// CorrelateEvery is the correlate sweep cadence a configured interval yields
+// (zero or negative: defaultCorrelateInterval). The graph rebuilds once per
+// sweep, so this is also how often a current graph's build time advances.
+func CorrelateEvery(configured time.Duration) time.Duration {
+	if configured <= 0 {
+		return defaultCorrelateInterval
+	}
+	return configured
+}
+
 // buildPeriodicJobs assembles the periodic schedule. It is the single source of
 // the schedule, registered identically on the worker and scanner clients.
 func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 	// cfg.SyncInterval itself is consumed elsewhere (EnqueueWorker.baseSyncInterval,
 	// wired in registerRealWorkers) — this function's own sync-related periodic
 	// job ticks at enqueueCheckInterval, deliberately decoupled from it.
-	correlateEvery := cfg.CorrelateInterval
-	if correlateEvery <= 0 {
-		correlateEvery = defaultCorrelateInterval
-	}
+	correlateEvery := CorrelateEvery(cfg.CorrelateInterval)
 
 	periodic := []*river.PeriodicJob{
 		// RunOnStart: true — connector sync must kick off immediately at startup
@@ -296,6 +303,17 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 				return NoteContextSyncArgs{}, scheduledOn(NoteContextSyncArgs{}, 18*time.Minute)
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
+		),
+		// RunOnStart: false — a stale plan is withheld from every reader until it
+		// is decided again, so an hour's wait shows nothing wrong, and a restart
+		// storm must not queue LLM work on every boot. Bounded per run and by the
+		// respond queue and the reasoning budget (StaleReasonSweepWorker).
+		river.NewPeriodicJob(
+			river.PeriodicInterval(staleReasonInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return StaleReasonSweepArgs{}, nil
+			},
+			&river.PeriodicJobOpts{RunOnStart: false},
 		),
 		// RunOnStart: true — a restart should not leave claims unchecked for up to
 		// an hour, and an unchecked claim reads "verify first". The recheck is

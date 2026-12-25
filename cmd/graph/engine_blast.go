@@ -179,6 +179,9 @@ type blastAssets interface {
 	// loaded from the same graph_edges, so with no current correlation sweep
 	// behind the seed its answer is unmeasured, as the ClickHouse walk's is.
 	BlastCorrelated(ctx context.Context, id string) error
+	// ByIDs reads the current rows of ids (argMax per id), as the ClickHouse
+	// walk hydrates its members.
+	ByIDs(ctx context.Context, ids []string) ([]asset.Asset, error)
 }
 
 // ResolveID canonicalizes a finding's ResourceID to an asset ID. Delegated to
@@ -298,7 +301,42 @@ func (k *engineBlastProvider) correlated(ctx context.Context, br asset.BlastRadi
 	}
 	// The ClickHouse walk decides it from the same assets (asset.BlastRadiusDir).
 	br.LowerBound = asset.BlastLowerBoundOf(br.Assets)
+	k.hydrateMembers(ctx, &br)
 	return br, nil
+}
+
+// hydrateMembers reads the walk's members' rows (bounded by
+// engineBlastMaxNodes) for what the adjacency does not carry: their tags,
+// metadata and public IP, from which a decision's evidence tells a production
+// database or a public load balancer from a pod (respond.blastKinds), as it
+// does over the ClickHouse walk. A member with no row keeps its adjacency
+// facts, as the ClickHouse walk keeps a stub. A failed read leaves the radius
+// measured but its members' kinds unknown (MemberFactsUnread), never
+// "unknown environment, not public".
+func (k *engineBlastProvider) hydrateMembers(ctx context.Context, br *asset.BlastRadius) {
+	if len(br.Assets) <= 1 {
+		return
+	}
+	ids := make([]string, 0, len(br.Assets)-1)
+	for _, a := range br.Assets[1:] {
+		ids = append(ids, a.ID)
+	}
+	rows, err := k.assets.ByIDs(ctx, ids)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("seed_id", br.SeedID).Int("members", len(ids)).
+			Msg("engine_blast: member rows unreadable — their environment and public access are unknown")
+		br.MemberFactsUnread = true
+		return
+	}
+	byID := make(map[string]asset.Asset, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	for i := 1; i < len(br.Assets); i++ {
+		if r, ok := byID[br.Assets[i].ID]; ok {
+			br.Assets[i].Tags, br.Assets[i].Metadata, br.Assets[i].PublicIP = r.Tags, r.Metadata, r.PublicIP
+		}
+	}
 }
 
 // ─── Supply-chain exposure via the graph engine ──────────────────────────────────────────

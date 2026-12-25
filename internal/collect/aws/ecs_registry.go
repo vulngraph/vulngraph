@@ -31,7 +31,9 @@ const taskDefDescribeConcurrency = 4
 // a service runs is already graded through the service and its containers,
 // and grading it twice would be two findings for one root cause. A failed
 // family listing emits none and flags the sweep partial; a failed describe
-// emits the family with its posture keys absent.
+// emits the family with its posture keys absent. A revision no service runs
+// is still run, as a standalone or scheduled task, so its task role is its
+// exec_role (the executes_as edge) and the secrets it injects are edges.
 func (sw *ecsSweep) collectLatestTaskDefinitions(ctx context.Context, client ecsAPI) {
 	var families []string
 	var token *string
@@ -58,7 +60,7 @@ func (sw *ecsSweep) collectLatestTaskDefinitions(ctx context.Context, client ecs
 		token = out.NextToken
 	}
 
-	results := make([]*asset.Asset, len(families))
+	results := make([]taskDefinitionRead, len(families))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, taskDefDescribeConcurrency)
 	for i, family := range families {
@@ -73,20 +75,27 @@ func (sw *ecsSweep) collectLatestTaskDefinitions(ctx context.Context, client ecs
 						Msg("ecs: task definition describe panicked")
 				}
 			}()
-			results[i] = sw.latestTaskDefinition(ctx, client, family)
+			results[i].asset, results[i].edges = sw.latestTaskDefinition(ctx, client, family)
 		}()
 	}
 	wg.Wait()
-	for _, a := range results {
-		if a != nil {
-			sw.assets = append(sw.assets, *a)
+	for _, r := range results {
+		if r.asset != nil {
+			sw.assets = append(sw.assets, *r.asset)
+			sw.edges = append(sw.edges, r.edges...)
 		}
 	}
 }
 
+// taskDefinitionRead is one family's latest revision and the edges it carries.
+type taskDefinitionRead struct {
+	asset *asset.Asset
+	edges []asset.Edge
+}
+
 // latestTaskDefinition describes a family by name, which returns its latest
 // ACTIVE revision. nil when a service already runs that revision.
-func (sw *ecsSweep) latestTaskDefinition(ctx context.Context, client ecsAPI, family string) *asset.Asset {
+func (sw *ecsSweep) latestTaskDefinition(ctx context.Context, client ecsAPI, family string) (*asset.Asset, []asset.Edge) {
 	a := asset.Asset{
 		ID:           fmt.Sprintf("arn:%s:ecs:%s:%s:task-definition/%s", partitionFor(sw.region), sw.region, sw.accountID, family),
 		Name:         family,
@@ -102,12 +111,12 @@ func (sw *ecsSweep) latestTaskDefinition(ctx context.Context, client ecsAPI, fam
 	if err != nil || out == nil || out.TaskDefinition == nil {
 		log.FromContext(ctx).Warn().Err(err).Str("family", family).
 			Msg("ecs: task definition unavailable (check ecs:DescribeTaskDefinition); family emitted without posture")
-		return &a
+		return &a, nil
 	}
 	td := out.TaskDefinition
 	arn := awssdk.ToString(td.TaskDefinitionArn)
 	if sw.serviceTaskDefs[arn] {
-		return nil
+		return nil, nil
 	}
 	a.Metadata["task_definition_arn"] = arn
 	a.Metadata["revision"] = strconv.Itoa(int(td.Revision))
@@ -116,7 +125,10 @@ func (sw *ecsSweep) latestTaskDefinition(ctx context.Context, client ecsAPI, fam
 	}
 	maps.Copy(a.Metadata, taskPostureMeta(td))
 	maps.Copy(a.Metadata, taskDefinitionContainersMeta(td.ContainerDefinitions))
-	return &a
+	if role := awssdk.ToString(td.TaskRoleArn); role != "" {
+		a.Metadata["exec_role"] = role
+	}
+	return &a, taskSecretEdges(a.ID, a.Type, td, sw.region, sw.accountID)
 }
 
 // collectCapacityProviders emits the region's Auto Scaling group capacity

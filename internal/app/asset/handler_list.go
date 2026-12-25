@@ -21,7 +21,8 @@ type AssetListResponse struct {
 	// RankWindow and RankTruncated describe the finding store's ranking behind
 	// a risk or findings order or a finding filter (kev, must_fix, risk_band,
 	// min_risk): how many ranked resources it covered, and whether it stopped
-	// at its window, the estate-wide top 2000.
+	// at its window, the top 2000 of the type, else the kind, filtered
+	// (RankScope; estate-wide with neither).
 	RankWindow    *int `json:"rank_window,omitempty"`
 	RankTruncated bool `json:"rank_truncated,omitempty"`
 	// RankUnrankedTypes, beside a ranking, are the asset types it cannot rank
@@ -236,9 +237,11 @@ func footprintFor(it ListedAsset) *FootprintResponse {
 }
 
 // FacetsResponse is GET /api/assets/facets: the counts beside the filter
-// chips, estate-wide. A dimension the counts cannot be read for cheaply is
-// listed in unknown_counts, never shown as zero.
+// chips, within ?kind= when given (Kind says which; "" is estate-wide). The
+// kinds list, the tabs' counts, is always estate-wide. A dimension the counts
+// cannot be read for cheaply is listed in unknown_counts, never shown as zero.
 type FacetsResponse struct {
+	Kind       Kind              `json:"kind"`
 	Total      int               `json:"total"`
 	Kinds      []kindFacet       `json:"kinds"`
 	ByProvider map[string]int    `json:"by_provider"`
@@ -285,7 +288,16 @@ func (h *Handler) Facets(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Unavailable("the asset list is not available"))
 		return
 	}
-	f, err := h.list.Facets(r.Context())
+	var kind Kind
+	if raw := r.URL.Query().Get("kind"); raw != "" {
+		k, ok := ParseKind(raw)
+		if !ok {
+			errs.WriteHTTPError(w, errs.InvalidInput("kind must be one of resource, code, software, identity"))
+			return
+		}
+		kind = k
+	}
+	f, err := h.list.Facets(r.Context(), kind)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("asset facets failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to count assets"))
@@ -298,7 +310,7 @@ func (h *Handler) Facets(w http.ResponseWriter, r *http.Request) {
 // ProviderUnattributed, the value ?provider= filters it by.
 func NewFacetsResponse(f Facets) FacetsResponse {
 	resp := FacetsResponse{
-		Total: f.Total, ByType: f.ByType, ByRegion: f.ByRegion,
+		Kind: f.Kind, Total: f.Total, ByType: f.ByType, ByRegion: f.ByRegion,
 		ByProvider: NewSummaryResponse(Summary{ByProvider: f.ByProvider}).ByProvider,
 		TagKeys:    facetList(f.TagKeys, f.TagKeysKnown, f.TagKeysTruncated),
 		Owners:     facetList(f.Owners, f.OwnersKnown, f.OwnersTruncated),
@@ -342,28 +354,42 @@ type TagValuesResponse struct {
 }
 
 // TagValues returns one tag key's most used values, for the tag filter's
-// autocomplete. Route: GET /api/assets/tag-values?key=K.
+// autocomplete, within ?kind= when set. Route: GET /api/assets/tag-values?key=K.
 func (h *Handler) TagValues(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")
 	if strings.TrimSpace(key) == "" {
 		errs.WriteHTTPError(w, errs.InvalidInput("key is required"))
 		return
 	}
+	var kind Kind
+	if raw := r.URL.Query().Get("kind"); raw != "" {
+		k, ok := ParseKind(raw)
+		if !ok {
+			errs.WriteHTTPError(w, errs.InvalidInput("kind must be one of resource, code, software, identity"))
+			return
+		}
+		kind = k
+	}
 	if h.list == nil {
 		errs.WriteHTTPError(w, errs.Unavailable("the asset list is not available"))
 		return
 	}
-	vals, truncated, err := h.list.TagValues(r.Context(), key)
+	vals, truncated, err := h.list.TagValues(r.Context(), key, kind)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("asset tag values failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to read tag values"))
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusOK, NewTagValuesResponse(key, vals, truncated))
+}
+
+// NewTagValuesResponse shapes one tag key's values for the wire.
+func NewTagValuesResponse(key string, vals []FacetCount, truncated bool) TagValuesResponse {
 	resp := TagValuesResponse{Key: key, Truncated: truncated, Values: make([]facetValue, 0, len(vals))}
 	for _, v := range vals {
 		resp.Values = append(resp.Values, facetValue(v))
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 // NewFootprintResponse shapes one asset's footprint as its list row does.

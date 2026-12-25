@@ -232,7 +232,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	// longer applies and the finding re-surfaces.
 	pending := entries[:0]
 	for _, e := range entries {
-		if fp, ok := resolved[e.FindingID]; ok && fp == e.Fingerprint {
+		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
 			continue
 		}
 		pending = append(pending, e)
@@ -394,6 +394,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		resources     map[string]bool
 		concerns      map[string]bool
 		resourceTypes map[string]int
+		shown         []reasoncache.PlanShown
 	}
 	groups := map[string]*agg{}
 	var order []string
@@ -402,15 +403,21 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		f := byID[e.FindingID]
 		key := f.CheckID + "|" + e.ActionClass
 		g := groups[key]
+		// A stale decision's plan is never the card's text: it may say what
+		// the current reasoning logic forbids.
+		summary := e.Summary
+		if e.Stale() {
+			summary = ""
+		}
 		if g == nil {
 			title := f.Title
 			if title == "" {
-				title = e.Summary
+				title = summary
 			}
 			g = &agg{
 				item: &QueueItem{
 					ClusterKey: key, Title: title, CheckID: f.CheckID, ActionClass: e.ActionClass,
-					Summary: e.Summary, Outcome: e.Outcome, ConfidenceBand: e.ConfidenceBand,
+					Summary: summary, Outcome: e.Outcome, ConfidenceBand: e.ConfidenceBand,
 					ConfidenceScore: e.ConfidenceScore,
 					SafetyBand:      e.SafetyBand,
 					DecidedAt:       e.DecidedAt,
@@ -427,11 +434,17 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 			order = append(order, key)
 		}
 		it := g.item
+		if e.Stale() {
+			it.StaleCount++
+		} else if it.Summary == "" {
+			it.Summary = summary
+		}
 		if f.ResourceType != "" {
 			g.resourceTypes[f.ResourceType]++
 		}
 		it.Count++
 		it.FindingIDs = append(it.FindingIDs, e.FindingID)
+		g.shown = append(g.shown, e.Shown())
 		if f.Score > it.WorstScore {
 			it.WorstScore = f.Score
 			it.WorstBand = f.ScoreBand
@@ -482,6 +495,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 	for _, key := range order {
 		g := groups[key]
 		g.item.Resources = len(g.resources)
+		g.item.PlanDigest = reasoncache.PlanDigest(g.shown)
 		for c := range g.concerns {
 			g.item.CoVeConcerns = append(g.item.CoVeConcerns, c)
 		}
@@ -526,6 +540,21 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) error {
 	if in.ActionClass != "" && in.ActionClass != targets.actionClass {
 		return fmt.Errorf("Resolve: %w: request says %q, the pending decisions say %q",
 			ErrTargetMismatch, in.ActionClass, targets.actionClass)
+	}
+	// A stale decision is refused before the digest: no card shows its plan,
+	// so the actionable answer is "decide it again", not "the plan changed".
+	if in.Verdict == VerdictApproved {
+		for _, e := range targets.entries {
+			if e.Stale() {
+				return fmt.Errorf("Resolve: %w: %s", ErrStalePlan, e.FindingID)
+			}
+		}
+	}
+	// An approval approves the plan its approver read: the summary and blast
+	// radius the card (or the email) showed, never one written since (ADR
+	// 087). A denial approves nothing and needs no digest.
+	if in.Verdict != VerdictDenied && in.PlanDigest != targets.planDigest() {
+		return fmt.Errorf("Resolve: %w", ErrPlanChanged)
 	}
 	ids, actionClass, fps := targets.ids, targets.actionClass, targets.fingerprints
 

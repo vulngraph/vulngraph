@@ -66,6 +66,7 @@ type Repo interface {
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
 	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
 	SetExcludedRegions(ctx context.Context, id string, excluded, unreachable []string) error
+	SetNotOffered(ctx context.Context, id string, notOffered []NotOffered) error
 	UnreachableScopes(ctx context.Context, connectorID string) (map[string]time.Time, error)
 	RecordUnreachableScopes(ctx context.Context, connectorID string, unreachable, reached []string, at time.Time) error
 	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)

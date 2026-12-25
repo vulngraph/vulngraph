@@ -141,7 +141,7 @@ func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, regis
 // resource this sweep, so its silence can be read as "the problem is gone".
 //
 // CIEM findings require a graded principal with observed permission data, or a
-// principal the engine never raises a path for (ciem.PrivescNotApplicable). An
+// rule the engine never raises on the principal (ciem.PrivescRuleNotApplicable). An
 // unknown check ID from other producers (removed from the registry or IaC), a
 // finding whose resource is outside this sweep's targets, and a check that does not apply to the target asset
 // type all answer true. Two cases answer false: the check applies to the
@@ -151,7 +151,7 @@ func reconcileResolvedFindings(ctx context.Context, svc findingLifecycler, regis
 func checkCouldConclude(registry *checks.Registry, targetByID map[string]asset.Asset, checkedPods map[string][]asset.Asset, f finding.Finding) bool {
 	if f.Type == "ciem_privesc" {
 		a, observed := targetByID[f.ResourceID]
-		return observed && (ciem.Graded(a) || ciem.PrivescNotApplicable(a))
+		return observed && (ciem.Graded(a) || ciem.PrivescRuleNotApplicable(a, f.CheckID))
 	}
 	if registry == nil || f.CheckID == "" {
 		return true
@@ -183,7 +183,8 @@ func checkCouldConclude(registry *checks.Registry, targetByID map[string]asset.A
 }
 
 // ciemNotApplicable reports a CIEM finding whose principal was read this sweep
-// and is one the engine never raises a path for (ciem.PrivescNotApplicable).
+// and whose rule the engine never raises on it (ciem.PrivescRuleNotApplicable:
+// an unassumable principal, or an in-account technique on an identity admin).
 // That verdict reads nothing a partial sweep can have missed, so the finding
 // may resolve on one. Large accounts are partial on most sweeps (unread
 // regions rotate), so without this a finding the engine stopped raising stays
@@ -193,7 +194,7 @@ func ciemNotApplicable(targetByID map[string]asset.Asset, f finding.Finding) boo
 		return false
 	}
 	a, observed := targetByID[f.ResourceID]
-	return observed && ciem.PrivescNotApplicable(a)
+	return observed && ciem.PrivescRuleNotApplicable(a, f.CheckID)
 }
 
 // isRegistryCheck reports whether checkID is a check-registry check. A nil

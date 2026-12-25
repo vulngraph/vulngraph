@@ -27,6 +27,24 @@ func identityAdmin(a asset.Asset, p Principal) bool {
 	return awsPolicyTier(own) == tierAdmin
 }
 
+// PrivescRuleNotApplicable reports a rule AnalyzeIAMAssets never raises on
+// principal a, whatever else the sweep read: every rule on a principal no one
+// in scope can assume (PrivescNotApplicable), and every technique inside its
+// account on an identity admin (identityAdmin reads a's own policies alone,
+// never its SCPs). An assume chain out of the account still applies. The
+// lifecycle may resolve such a finding on any sweep that read a, including a
+// partial one, and whether or not unread SCPs leave a's tier unknown.
+func PrivescRuleNotApplicable(a asset.Asset, ruleID string) bool {
+	if PrivescNotApplicable(a) {
+		return true
+	}
+	if assumeChainRules[ruleID] != "" || !isIAMAsset(a.Type) {
+		return false
+	}
+	p, err := principalFromAsset(a)
+	return err == nil && identityAdmin(a, p)
+}
+
 // pending builds the proof of one assume-chain path of principal a.
 func (idx *proofIndex) pending(finding int, rule string, a asset.Asset, tier privilegeTier, perms []EffectivePermission) pendingProof {
 	if idx.identityAdmin[a.ID] {

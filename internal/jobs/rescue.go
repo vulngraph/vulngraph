@@ -94,6 +94,7 @@ func rescueRegistrations() map[string]rescueRegistration {
 		rescueEntry[VerifyCIRoleArgs](&VerifyCIRoleWorker{}),
 		rescueEntry[OptimizeAssetsArgs](&OptimizeAssetsWorker{}),
 		rescueEntry[SuppressionExpiryArgs](&SuppressionExpiryWorker{}),
+		rescueEntry[StaleReasonSweepArgs](&StaleReasonSweepWorker{}),
 		rescueEntry[CostCollectArgs](&CostCollectWorker{}),
 		rescueEntry[NotePurgeArgs](&NotePurgeWorker{}),
 		rescueEntry[NoteContextSyncArgs](&NoteContextSyncWorker{}),

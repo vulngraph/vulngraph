@@ -13,7 +13,8 @@ import (
 
 // collectVolumes lists the region's EBS volumes (an EC2 API, so it reuses the
 // region's ec2 client). Carries the encryption flag — unencrypted volumes are a
-// common compliance finding.
+// common compliance finding — and the state, size and volume type the Cost page
+// prices an unattached volume from.
 func collectVolumes(ctx context.Context, client ec2API, region, accountID string, now time.Time) ([]asset.Asset, error) {
 	var (
 		assets []asset.Asset
@@ -27,10 +28,11 @@ func collectVolumes(ctx context.Context, client ec2API, region, accountID string
 		for _, v := range out.Volumes {
 			id := awssdk.ToString(v.VolumeId)
 			meta := map[string]string{
-				"encrypted":  fmt.Sprintf("%t", awssdk.ToBool(v.Encrypted)),
-				"kms_key_id": awssdk.ToString(v.KmsKeyId),
-				"state":      string(v.State),
-				"size_gb":    fmt.Sprintf("%d", awssdk.ToInt32(v.Size)),
+				"encrypted":   fmt.Sprintf("%t", awssdk.ToBool(v.Encrypted)),
+				"kms_key_id":  awssdk.ToString(v.KmsKeyId),
+				"state":       string(v.State),
+				"size_gb":     fmt.Sprintf("%d", awssdk.ToInt32(v.Size)),
+				"volume_type": string(v.VolumeType),
 			}
 			setCreatedAt(meta, v.CreateTime)
 			assets = append(assets, asset.Asset{

@@ -30,7 +30,8 @@ const (
 // (aws-privesc-16). Such a path is proven when a principal it reaches is known
 // to be of a higher tier and, for sts:AssumeRole, its trust admits the holder;
 // every other technique writes or mints authority of its own and is proven by
-// construction.
+// construction. A path whose grant holds only under a Condition
+// (PrivescResult.ConditionGated) is never proven, of either kind.
 //
 // GCP/Azure impersonation rules are not listed: their collectors carry no
 // per-binding resource scope, so a target could never be named.
@@ -42,6 +43,16 @@ var assumeChainRules = map[string]string{
 // needsTrust marks the assume-chain rules whose target must itself admit the
 // holder. A trust-policy rewrite needs no consent from the target.
 var needsTrust = map[string]bool{"aws-privesc-15": true}
+
+// roleReuseRules are the techniques that act as a role some existing resource
+// already holds (a CloudFormation stack's service role), with no PassRole and
+// no named target. Which stacks exist, and what their roles grant, is not
+// collected, so such a path is always an unknown escalation, never proven and
+// never dropped.
+var roleReuseRules = map[string]string{
+	"aws-privesc-29": "it acts as the service role of whatever stack it updates; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
+	"aws-privesc-30": "it acts as the service role of whatever stack its change set targets; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
+}
 
 // Escalation proof details, per rule shape.
 type proofWording struct{ proven, unknown string }
@@ -70,6 +81,9 @@ type pendingProof struct {
 	// open are the grant scopes that reach principals nobody can enumerate:
 	// a policy variable, or a pattern over accounts this sweep does not hold.
 	open []string
+	// gated is the path's PrivescResult.ConditionGated: non-empty, it is
+	// never proven, whatever its targets hold.
+	gated []string
 }
 
 // proofIndex answers target tiers from one sweep's analysis.
@@ -251,6 +265,9 @@ func allowedOnResource(perms []EffectivePermission, action, arn string) bool {
 // verdict decides a pending proof. external answers targets outside the sweep
 // from what another connector already read (nil: none available).
 func (pp pendingProof) verdict(idx *proofIndex, external func(pendingProof, string) bool) (string, string) {
+	if len(pp.gated) > 0 {
+		return EscalationUnknown, conditionGatedEscalation(pp.gated)
+	}
 	words := proofDetails[pp.rule]
 	for _, t := range pp.targets {
 		a, inSweep := idx.byID[t]

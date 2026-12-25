@@ -89,7 +89,7 @@ func githubOIDCStream(role asset.Asset, g Graph) iter.Seq[asset.Edge] {
 						continue
 					}
 					seen[m.repo.ID] = true
-					if !yield(githubEdge(m.repo, role, m.subject, approximate)) {
+					if !yield(githubEdge(m.repo, role, m.subject, approximate || m.unverified)) {
 						return
 					}
 				}
@@ -194,11 +194,14 @@ type githubGrant struct {
 
 // githubMatch is a repo a grant admits and the sub value that admitted it.
 // exact marks a concrete sub; otherwise subject is the admitting pattern and
-// the repo's workflows may present any sub beginning "repo:<org/name>:".
+// the repo's workflows may present any sub beginning with one of
+// githubSubjectPrefixes. unverified marks a sub that pins an immutable id the
+// inventory does not carry for the repo (githubRepoMatch.verified).
 type githubMatch struct {
-	repo    asset.Asset
-	subject string
-	exact   bool
+	repo       asset.Asset
+	subject    string
+	exact      bool
+	unverified bool
 }
 
 // denied reports whether a Deny removes the match: for a concrete sub, a Deny
@@ -207,7 +210,7 @@ type githubMatch struct {
 // others able to assume.
 func (gr githubGrant) denied(m githubMatch) bool {
 	for _, d := range gr.denials {
-		if m.exact && d.denies(gr.provider, m.subject) || !m.exact && d.reaches(gr.provider) && deniesEveryRepoToken(d, m.repo.ID) {
+		if m.exact && d.denies(gr.provider, m.subject) || !m.exact && d.reaches(gr.provider) && deniesEveryRepoToken(d, m.repo, m.subject) {
 			return true
 		}
 	}
@@ -215,14 +218,18 @@ func (gr githubGrant) denied(m githubMatch) bool {
 }
 
 // deniesEveryRepoToken reports whether d's sub conditions hold for every token
-// GitHub issues to repoFull: each required condition has a pattern ending in
-// "*" that matches "repo:<org/name>:", and no excluded condition can match any
-// of the repo's tokens.
-func deniesEveryRepoToken(d webIdentityDenial, repoFull string) bool {
-	prefix := "repo:" + repoFull + ":"
+// GitHub issues to repo that the Allow's pattern admits: each required
+// condition has a pattern ending in "*" that matches every sub prefix the repo
+// may be issued and the Allow admits (githubSubjectPrefixes), and no excluded
+// condition can match any of the repo's tokens.
+func deniesEveryRepoToken(d webIdentityDenial, repo asset.Asset, allow string) bool {
+	prefixes := slices.DeleteFunc(githubSubjectPrefixes(repo), func(p string) bool { return !subjectPatternAdmitsPrefix(allow, p) })
+	if len(prefixes) == 0 {
+		return false // which tokens the Allow admits is not known, so no Deny is proven to cover them
+	}
 	for _, c := range d.required {
 		if !slices.ContainsFunc(c.values, func(v string) bool {
-			return c.like && strings.HasSuffix(v, "*") && ciem.WildcardMatch(v, prefix)
+			return c.like && strings.HasSuffix(v, "*") && !slices.ContainsFunc(prefixes, func(p string) bool { return !ciem.WildcardMatch(v, p) })
 		}) {
 			return false
 		}
@@ -230,9 +237,9 @@ func deniesEveryRepoToken(d webIdentityDenial, repoFull string) bool {
 	for _, c := range d.excluded {
 		if slices.ContainsFunc(c.values, func(v string) bool {
 			if c.like {
-				return githubSubjectMatchesRepo(v, repoFull)
+				return githubPatternMatchesRepo(v, repo)
 			}
-			return strings.EqualFold(githubRepoFromSub(v), repoFull)
+			return parseGitHubSubject(v).names(repo)
 		}) {
 			return false
 		}
@@ -274,10 +281,11 @@ func (gr githubGrant) repos(g Graph) iter.Seq[githubMatch] {
 			if strings.ContainsAny(sub, "*?") || !gr.admits(sub) {
 				continue
 			}
-			// The full "org/name" is required: a short-name match would link
-			// repo:otherorg/infra to every repo called "infra" in the estate.
-			if repo, ok := g.RepoByFullName(githubRepoFromSub(sub)); ok {
-				if !yield(githubMatch{repo: repo, subject: sub, exact: true}) {
+			// The full "org/name" (or an immutable id) is required: a
+			// short-name match would link repo:otherorg/infra to every repo
+			// called "infra" in the estate.
+			for _, m := range parseGitHubSubject(sub).resolve(g) {
+				if !yield(githubMatch{repo: m.repo, subject: sub, exact: true, unverified: !m.verified}) {
 					return
 				}
 			}
@@ -306,8 +314,8 @@ func (gr githubGrant) patternRepos(g Graph) iter.Seq[githubMatch] {
 	}
 	return func(yield func(githubMatch) bool) {
 		for _, pattern := range first.values {
-			for repo := range githubReposForPattern(g, pattern) {
-				if githubRepoSatisfiesAll(rest, repo.ID) && !yield(githubMatch{repo: repo, subject: pattern}) {
+			for m := range githubReposForPattern(g, pattern) {
+				if githubRepoSatisfiesAll(rest, m.repo) && !yield(githubMatch{repo: m.repo, subject: pattern, unverified: !m.verified}) {
 					return
 				}
 			}
@@ -316,22 +324,22 @@ func (gr githubGrant) patternRepos(g Graph) iter.Seq[githubMatch] {
 }
 
 // githubReposForPattern streams the repos a StringLike sub pattern trusts: the
-// one it names, or, when the "org/name" part holds a wildcard
-// ("repo:org/*:ref:refs/heads/main"), every repo whose full name it can match.
-func githubReposForPattern(g Graph, pattern string) iter.Seq[asset.Asset] {
-	return func(yield func(asset.Asset) bool) {
-		name := githubRepoFromSub(pattern)
-		if name == "" {
-			return
-		}
-		if !strings.ContainsAny(name, "*?") {
-			if repo, ok := g.RepoByFullName(name); ok {
-				yield(repo)
+// one it names (by "org/name" or immutable id, parseGitHubSubject), or, when
+// what names the repo holds a wildcard ("repo:org/*:ref:refs/heads/main"),
+// every repo one of whose sub prefixes it can match.
+func githubReposForPattern(g Graph, pattern string) iter.Seq[githubRepoMatch] {
+	return func(yield func(githubRepoMatch) bool) {
+		ref := parseGitHubSubject(pattern)
+		if ref.full+ref.id+ref.ownerID != "" && ref.literal() {
+			for _, m := range ref.resolve(g) {
+				if !yield(m) {
+					return
+				}
 			}
 			return
 		}
 		for _, repo := range g.GitHubRepos() {
-			if githubSubjectMatchesRepo(pattern, repo.ID) && !yield(repo) {
+			if githubPatternMatchesRepo(pattern, repo) && !yield(githubRepoMatch{repo: repo, verified: true}) {
 				return
 			}
 		}
@@ -339,14 +347,21 @@ func githubReposForPattern(g Graph, pattern string) iter.Seq[asset.Asset] {
 }
 
 // githubRepoSatisfiesAll reports whether each pattern condition has a pattern
-// that some token GitHub issues to repoFull can satisfy.
-func githubRepoSatisfiesAll(conds []subCondition, repoFull string) bool {
+// that some token GitHub issues to repo can satisfy.
+func githubRepoSatisfiesAll(conds []subCondition, repo asset.Asset) bool {
 	for _, c := range conds {
-		if !slices.ContainsFunc(c.values, func(p string) bool { return githubSubjectMatchesRepo(p, repoFull) }) {
+		if !slices.ContainsFunc(c.values, func(p string) bool { return githubPatternMatchesRepo(p, repo) }) {
 			return false
 		}
 	}
 	return true
+}
+
+// githubPatternMatchesRepo reports whether a StringLike sub pattern can be
+// satisfied by some token GitHub issues to repo, in any sub shape it may be
+// issued (githubSubjectPrefixes).
+func githubPatternMatchesRepo(pattern string, repo asset.Asset) bool {
+	return slices.ContainsFunc(githubSubjectPrefixes(repo), func(prefix string) bool { return subjectPatternAdmitsPrefix(pattern, prefix) })
 }
 
 // githubSubjectMatchesRepo reports whether a StringLike sub pattern can be
@@ -358,6 +373,12 @@ func githubRepoSatisfiesAll(conds []subCondition, repoFull string) bool {
 // still live after consuming it, the rest of the pattern can always be
 // completed. Case-insensitive, as GitHub owner/repo names are.
 func githubSubjectMatchesRepo(pattern, repoFull string) bool {
+	return subjectPatternAdmitsPrefix(pattern, "repo:"+repoFull+":")
+}
+
+// subjectPatternAdmitsPrefix reports whether a StringLike pattern can match
+// some string beginning with prefix (case-insensitive).
+func subjectPatternAdmitsPrefix(pattern, prefix string) bool {
 	p := strings.ToLower(pattern)
 	closure := func(states map[int]bool) map[int]bool {
 		for i := 0; i < len(p); i++ {
@@ -368,7 +389,7 @@ func githubSubjectMatchesRepo(pattern, repoFull string) bool {
 		return states
 	}
 	states := closure(map[int]bool{0: true})
-	for _, c := range []byte("repo:" + strings.ToLower(repoFull) + ":") {
+	for _, c := range []byte(strings.ToLower(prefix)) {
 		next := map[int]bool{}
 		for i := range states {
 			switch {
@@ -585,17 +606,6 @@ func conditionStrings(v any) []string {
 		return out
 	}
 	return nil
-}
-
-// githubRepoFromSub extracts the "org/name" portion from a GitHub OIDC sub.
-// Input: "repo:org/name:ref:refs/heads/main" → "org/name"
-// Input: "repo:org/name:*" → "org/name"
-func githubRepoFromSub(sub string) string {
-	sub = strings.TrimPrefix(sub, "repo:")
-	if i := strings.Index(sub, ":"); i > 0 {
-		return sub[:i]
-	}
-	return sub
 }
 
 // decodePolicies reads the asset metadata policies JSON (same format as

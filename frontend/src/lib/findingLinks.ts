@@ -8,6 +8,15 @@ export function findingsListSearch(filters: Record<string, string | boolean>): R
   return { ...filters, view: "all" } as Record<string, string>;
 }
 
+// clusterFindingsSearch opens a queue cluster's findings by its key: the
+// server reads the cluster again (it may differ from the card when decisions
+// changed since) whatever its size, so the URL stays short and never widens
+// to a check search (a check-id text search also matched other sources'
+// findings of the CVE).
+export function clusterFindingsSearch(c: { cluster_key: string }): Record<string, string> {
+  return findingsListSearch({ cluster: c.cluster_key });
+}
+
 // clusterFixText is what a grouped row says about its fix. The cluster carries
 // a remediation only when every instance shares it; when they differ no one
 // instance's fix stands for the group.

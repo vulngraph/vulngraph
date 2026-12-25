@@ -41,29 +41,46 @@ func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]Sample,
 
 // samplesOf is inventorySamples over assets: rows a swept connector's latest
 // successful sync did not see are left out, or kept as unread in a region it
-// leaves out (sweepState), then each (provider, type, reduced evidence,
-// unread) is one sample (sampleByEvidence) counting its members and naming up
-// to maxSampleIDs of them in input order.
+// leaves out (sweepState); rows in a region an admin excluded from their
+// connector are unread too (excludedRow). Then each (provider, type, reduced
+// evidence, unread region) is one sample (sampleByEvidence) counting its
+// members and naming up to maxSampleIDs of them in input order.
 func samplesOf(spec EvidenceSpec, assets []asset.Asset) []Sample {
-	var read, unread []asset.Asset
+	var read []asset.Asset
+	unread := map[string][]asset.Asset{}
 	for _, a := range assets {
 		switch dropped, isUnread := sweepState(spec.Sweeps, a); {
 		case dropped:
-		case isUnread:
-			unread = append(unread, a)
+		case isUnread || excludedRow(spec.Excluded, a):
+			unread[a.Region] = append(unread[a.Region], a)
 		default:
 			read = append(read, a)
 		}
 	}
-	return append(groupSamples(spec, read, false), groupSamples(spec, unread, true)...)
+	out := groupSamples(spec, read, false, "")
+	for _, region := range slices.Sorted(maps.Keys(unread)) {
+		out = append(out, groupSamples(spec, unread[region], true, region)...)
+	}
+	return out
 }
 
-func groupSamples(spec EvidenceSpec, kept []asset.Asset, unread bool) []Sample {
+// excludedRow is the SQL's excluded-region condition for one asset.
+func excludedRow(excl []ConnectorRegions, a asset.Asset) bool {
+	for _, e := range excl {
+		if e.ConnectorID == a.Metadata["prov_connector_id"] && slices.Contains(e.Regions, a.Region) {
+			return true
+		}
+	}
+	return false
+}
+
+func groupSamples(spec EvidenceSpec, kept []asset.Asset, unread bool, region string) []Sample {
 	reps := sampleByEvidence(spec, kept)
 	out := make([]Sample, len(reps))
 	at := map[string]int{}
 	for i, r := range reps {
 		out[i].Asset, out[i].Unread = r, unread
+		out[i].Region = region
 		at[evidenceGroupKey(r)] = i
 	}
 	for _, a := range kept {
@@ -173,29 +190,33 @@ func newTestService(f CheckIDs) *Service {
 	return NewService(f, inv, checks.Default(), freshFor(inv.samples))
 }
 
+// fakeFindings serves findings as the finding service's compliance reads
+// would. excludedScope holds the resources in an admin-excluded region, whose
+// findings those reads leave out (finding.ExcludedScope).
 type fakeFindings struct {
-	findings []finding.Finding
-	err      error
+	findings      []finding.Finding
+	err           error
+	excludedScope map[string]bool
 }
 
 func (f fakeFindings) OpenCheckIDs(_ context.Context, _ string) (finding.OpenChecks, error) {
 	if f.err != nil {
 		return finding.OpenChecks{}, f.err
 	}
-	return splitOpen(f.findings, nil), nil
+	return splitOpen(f.findings, f.excludedScope), nil
 }
 
 func (f fakeFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {
-	return openResources(f.findings, nil, ids), nil
+	return openResources(f.findings, f.excludedScope, ids), nil
 }
 
 func (f fakeFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
-	byControl, byCheck := openCounts(f.findings, nil, pairs)
+	byControl, byCheck := openCounts(f.findings, f.excludedScope, pairs)
 	return byControl, byCheck, nil
 }
 
 func (f fakeFindings) OpenGradeCounts(_ context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error) {
-	return openGrades(f.findings, nil, pairs, excluded), nil
+	return openGrades(f.findings, f.excludedScope, pairs, excluded), nil
 }
 
 // openGrades is finding.CHRepo.OpenGradeCounts over fs: per pair, the open

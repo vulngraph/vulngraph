@@ -94,6 +94,15 @@ func AWSPrivescRules() []PrivescRule {
 		{ID: "aws-privesc-28", Technique: "ssm:StartSession", Severity: SeverityHigh,
 			Description:     "Start an SSM session on a managed instance to execute commands with its role",
 			RequiredActions: []string{"ssm:StartSession"}},
+		// The updater side of a CloudFormation service role: an existing stack
+		// keeps its role, so updating it, directly or through a change set, runs
+		// the new template as that role with no iam:PassRole at all.
+		{ID: "aws-privesc-29", Technique: "cloudformation:UpdateStack", Severity: SeverityHigh,
+			Description:     "Update an existing CloudFormation stack so its template runs as the stack's service role",
+			RequiredActions: []string{"cloudformation:UpdateStack"}},
+		{ID: "aws-privesc-30", Technique: "cloudformation:CreateChangeSet+cloudformation:ExecuteChangeSet", Severity: SeverityHigh,
+			Description:     "Create and execute a change set on an existing CloudFormation stack so it runs as the stack's service role",
+			RequiredActions: []string{"cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"}},
 	}
 }
 

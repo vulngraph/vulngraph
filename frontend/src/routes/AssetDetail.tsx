@@ -7,7 +7,7 @@ import { GraphView } from "../components/GraphView";
 import { assetNodeRisk } from "../components/graph/nodeRisk";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase } from "../lib/format";
-import { presentMetadata } from "../lib/assetMetadata";
+import { changeCountLabel, presentMetadata } from "../lib/assetMetadata";
 import { exposureView, isExposureClaim } from "../lib/exposure";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
@@ -19,9 +19,10 @@ import { AssetChangeRows } from "../components/AssetChangeRows";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 import { InstalledIn } from "../components/InstalledIn";
 import { PackageFindings } from "../components/PackageFindings";
+import { AdvisoryCheckNote } from "../components/AdvisoryCheckNote";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
 import { identityRiskNote } from "../lib/findingSignals";
-import { blastHeading, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
+import { blastHeading, blastWalkDirection, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
 import { GraphRetrying } from "../components/GraphRetrying";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
@@ -50,12 +51,26 @@ export function AssetDetail() {
       return () => clearTimeout(timer);
     }
   }, [id]);
-  const blast = useBlastRadius(id, blastDir);
+  const blast = useBlastRadius(id, blastWalkDirection(blastDir, isPackage));
   const locations = useAssetLocations(id, isPackage);
   // An empty outgoing walk says nothing about what reaches the asset, so
   // "Isolated" waits for the incoming walk.
   const outboundEmpty = blastDir === "attack" && blast.data !== undefined && blast.data.reachable === 0;
-  const incomingWalk = useBlastRadius(id, "in", outboundEmpty);
+  const incomingWalk = useBlastRadius(id, blastWalkDirection("in", isPackage), outboundEmpty);
+  // What reaches the asset: the assets besides it, and the internet, which a
+  // reached-by walk returns as a sentinel. Only a reached-by walk counts it.
+  const reach = blast.data ? reachers(blast.data) : { assets: 0, internet: false };
+  const reachedByInternet = blastDir === "in" && !isPackage && reach.internet;
+  // Nodes the walk shows an exposure edge leaving: the attack-path list's
+  // entries and the Exposed filter's matches.
+  const exposedIDs = new Set((blast.data?.edges ?? []).filter((e) => e.edge_type === "exposed_to_internet").map((e) => e.src_id));
+  const reachedProbe = (q: typeof blast): Probe => {
+    const p = probeOf(q, (d) => {
+      const r = reachers(d);
+      return r.assets + (r.internet && !isPackage ? 1 : 0);
+    });
+    return q.data?.lower_bound ? { ...p, floor: q.data.lower_bound_reason } : p;
+  };
   const findings = useFindings({ resource_id: id });
   const findingItems = findings.data?.pages.flatMap((p) => p.items) ?? [];
   // findingItems is a single ~200-row page of an infinite query never advanced
@@ -138,6 +153,7 @@ export function AssetDetail() {
             );
           })()}
           {asset.data.type === "github_repo" && <AlertCoverageNote metadata={asset.data.metadata} />}
+          <AdvisoryCheckNote check={asset.data.advisory_check} />
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <Card>
               <span className="mb-2 block text-[11px] uppercase text-text-3">Details</span>
@@ -158,8 +174,9 @@ export function AssetDetail() {
                   </>
                 )}
                 <Row label="Environment" value={environmentLabel(asset.data.environment, asset.data.environment_source)} />
+                <Row label="Owner" value={ownerLabel(asset.data.owner)} title={asset.data.owner?.evidence} />
                 {asset.data.admin_known !== undefined && (
-                  <Row label="Administrator" value={adminLabel(asset.data.admin_known, asset.data.is_admin, asset.data.admin_denies, asset.data.admin_unless_scp)} />
+                  <Row label="Administrator" value={adminLabel(asset.data.admin_known, asset.data.is_admin, asset.data.admin_denies, asset.data.admin_unless_scp, asset.data.admin_grant)} />
                 )}
                 <Row label="Last seen" value={`${timeAgo(asset.data.last_seen)} (${new Date(asset.data.last_seen).toLocaleString()})`} />
               </dl>
@@ -262,7 +279,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               {blastHeading(blastDir, isPackage, 0).title}
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound || blast.data.truncated ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.reachable).count}` : "—"}</span>
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound || blast.data.truncated ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.reachable, reachedByInternet).count}` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -287,7 +304,7 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
-          {blast.data && blast.data.reachable === 0 && (
+          {blast.data && blast.data.reachable === 0 && !reachedByInternet && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
@@ -298,21 +315,28 @@ export function AssetDetail() {
             ) : (
               <Empty message={emptyBlastNotice(
                 blastDir,
-                blastDir === "attack" ? probeOf(incomingWalk, (d) => d.reachable) : probeOf(blast, (d) => d.reachable),
+                blastDir === "attack" ? reachedProbe(incomingWalk) : reachedProbe(blast),
                 isPackage ? installProbe(locations) : undefined,
               ).message} />
             )
           )}
-          {blast.data && blast.data.reachable > 0 && (
+          {blast.data && (blast.data.reachable > 0 || reachedByInternet) && (
             <GraphView
               viewKey="asset-reach"
               centerId={id}
               nodes={[
-                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: assetNodeRisk(a) })),
+                ...blast.data.assets.map((a) => ({
+                  id: a.id, label: a.name || a.id, sub: a.type, risk: assetNodeRisk(a),
+                  exposed: exposedIDs.has(a.id) || (a.id === id && isExposureClaim(asset.data?.exposure_tier)),
+                })),
                 // Sentinels are drawn so the edges ending at them have an end; they are not counted.
                 ...blast.data.sentinels.map((s) => ({ id: s.id, label: s.id, sub: s.type, risk: 0, synthetic: true })),
               ]}
               edges={blast.data.edges.map((e) => ({ source: e.src_id, target: e.dst_id, label: e.edge_type }))}
+              // The walk says which nodes the internet reaches (its exposure
+              // edges, the asset's own claim); it carries no KEV, exploitable
+              // or toxic-combo signal, so those filters are not offered.
+              knownSignals={["exposed"]}
               onNodeClick={(nid) => nid !== id && navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
               onExpand={(nid) => navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
             />
@@ -418,8 +442,9 @@ function isIdentityAsset(type?: string): boolean {
 // adminLabel states an AWS role's or user's admin signal. An unread policy,
 // boundary or SCP leaves it unknown, which is never shown as "no". A narrow
 // Deny an admin holds (a region lock, a CloudTrail guardrail) is named.
-function adminLabel(known: boolean, isAdmin?: boolean, denies?: string, unlessSCP?: boolean): string {
+function adminLabel(known: boolean, isAdmin?: boolean, denies?: string, unlessSCP?: boolean, grant?: boolean): string {
   if (!known && unlessSCP) return "unconfirmed — its policies grant admin, but the organization's SCPs were not read";
+  if (!known && grant) return "unconfirmed — its policies hold an admin-wide grant a Condition, boundary or Deny may narrow";
   if (!known) return "unknown — policies, boundary or SCPs not fully read";
   if (!isAdmin) return "no";
   return denies ? `yes — every action, every resource, except ${denies}` : "yes — unrestricted (every action, every resource)";
@@ -465,11 +490,24 @@ function ListRow({ label, items }: { label: string; items: string[] }) {
   );
 }
 
-function Row({ label, value, mono, accent }: { label: string; value: string; mono?: boolean; accent?: boolean }) {
+// ownerLabel states the resolved owner GET /api/assets/{id} serves, with its
+// source and confidence, the same verdict the Assets list and MCP
+// get_asset_context give. An absent owner is a failed resolution, never
+// "unowned".
+const OWNER_SOURCE: Record<string, string> = { tag: "tag", codeowners: "CODEOWNERS", iac: "IaC repo" };
+
+function ownerLabel(owner?: { team: string; source: string; confidence?: string }): string {
+  if (!owner) return "unknown — could not be resolved";
+  if (owner.source === "none") return "unowned — no owner tag, CODEOWNERS rule or declaring repo";
+  const via = [OWNER_SOURCE[owner.source] ?? owner.source, owner.confidence && `${owner.confidence} confidence`].filter(Boolean).join(", ");
+  return `${owner.team} (from ${via})`;
+}
+
+function Row({ label, value, mono, accent, title }: { label: string; value: string; mono?: boolean; accent?: boolean; title?: string }) {
   return (
     <div className="flex justify-between gap-4">
       <dt className="shrink-0 text-text-3">{label}</dt>
-      <dd className={`min-w-0 truncate text-right ${accent ? "text-teal" : "text-text-2"} ${mono ? "font-mono text-[11px]" : ""}`} title={value}>
+      <dd className={`min-w-0 truncate text-right ${accent ? "text-teal" : "text-text-2"} ${mono ? "font-mono text-[11px]" : ""}`} title={title || value}>
         {value}
       </dd>
     </div>
@@ -487,7 +525,7 @@ function AssetChangeTimeline({ assetId }: { assetId: string }) {
     <>
       <h2 className="mb-2 mt-6 font-display text-sm text-text">
         Change history
-        <span className="ml-2 text-[11px] text-text-3">{changes.length} recent changes</span>
+        <span className="ml-2 text-[11px] text-text-3">{changeCountLabel(changes)}</span>
       </h2>
       <AssetChangeRows changes={changes} />
     </>

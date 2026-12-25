@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -79,7 +79,7 @@ test("action cards lead with the page-band count and a quiet decide state", asyn
 
   // The hero headline is the page band (4), not the page+high aggregate (24),
   // and it says so: it is the score band, not the Must-fix class.
-  expect(await screen.findByText("high-score findings")).toBeInTheDocument();
+  expect(await screen.findByText("top-band findings")).toBeInTheDocument();
   expect(screen.queryByText(/need a fix now/)).not.toBeInTheDocument();
   expect(await screen.findByText("4")).toBeInTheDocument();
   expect(screen.queryByText("24")).not.toBeInTheDocument();
@@ -89,12 +89,14 @@ test("action cards lead with the page-band count and a quiet decide state", asyn
 
 // Each of the two finding cards says in one plain line what it counts, with no
 // internal terms ("score band", "the Urgent set", "pipeline threshold").
-test("the urgent and high-score cards explain themselves in one line each", async () => {
+test("the urgent and top-band cards explain themselves in one line each", async () => {
   server.use(...baseHandlers());
   renderApp("/");
 
   expect(await screen.findByText("Urgent: proven exploitable or actively attacked.")).toBeInTheDocument();
-  expect(screen.getByText("High score (81+): highest risk scores, not yet proven.")).toBeInTheDocument();
+  expect(screen.getByText("Top band (81+), as Findings names it: highest risk scores, not yet proven.")).toBeInTheDocument();
+  // Findings calls 61+ the High band; 81+ is its Top band, so Home names it so.
+  expect(screen.queryByText(/high-score/)).not.toBeInTheDocument();
   expect(screen.queryByText(/score band, not the Urgent set/)).not.toBeInTheDocument();
   expect(screen.queryByText(/separate, evidence-based set/)).not.toBeInTheDocument();
   expect(screen.queryByText(/pipeline threshold/)).not.toBeInTheDocument();
@@ -114,7 +116,7 @@ test("the top-band card links to the page band filter", async () => {
   server.use(...baseHandlers());
   renderApp("/");
 
-  const link = (await screen.findByText("high-score findings")).closest("a");
+  const link = (await screen.findByText("top-band findings")).closest("a");
   expect(link).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
 });
 
@@ -435,7 +437,7 @@ test("the Urgent card counts the must_fix class and opens the Urgent tab", async
   const card = (await screen.findByText("urgent finding")).closest("a");
   expect(card).toHaveAttribute("href", "/investigate/findings?view=urgent");
   expect(card).toHaveTextContent("1");
-  const band = screen.getByText("high-score findings").closest("a");
+  const band = screen.getByText("top-band findings").closest("a");
   expect(band).toHaveAttribute("href", "/investigate/findings?view=all&band=page&grouped=false");
 });
 
@@ -472,4 +474,46 @@ test("Home requests only what it displays", async () => {
   expect(urls).not.toContain("/api/decisions");
   expect(urls).toContain("/api/findings/clusters?limit=20");
   expect(urls).not.toContain("/api/findings/clusters");
+});
+
+// Before the decisions and connectors arrive, Home says it is loading: an
+// unanswered request must not read as "nothing decided yet" or an empty "—".
+test("the freshness line and Decide footer show loading, not empty, before data arrives", async () => {
+  server.use(
+    http.get("/api/connectors", async () => { await delay("infinite"); return HttpResponse.json([]); }),
+    http.get("/api/decisions/summary", async () => { await delay("infinite"); return HttpResponse.json({}); }),
+    http.get("/api/decisions", async () => { await delay("infinite"); return HttpResponse.json(decisionData); }),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  // The rest of the page has answered; only the held reads are still out.
+  expect(await screen.findByText("HTTP/2 Stream Cancellation Attack")).toBeInTheDocument();
+  expect(screen.getByText("synced loading… · last decision loading…")).toBeInTheDocument();
+  expect(screen.queryByText("nothing decided yet")).not.toBeInTheDocument();
+  expect(screen.queryByText(/last decision —/)).not.toBeInTheDocument();
+  expect(screen.getByText("Decide").closest("a")).toHaveTextContent("Decideloading…");
+  expect(screen.getByText("Learn").closest("a")).toHaveTextContent("Learnloading…");
+});
+
+// A failed decisions read is unknown, never the empty trail.
+test("a failed decisions read is unavailable, not nothing decided", async () => {
+  server.use(
+    http.get("/api/decisions", () => HttpResponse.json({ title: "boom" }, { status: 500 })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText(/last decision unknown/)).toBeInTheDocument();
+  expect(screen.getByText("Decide").closest("a")).toHaveTextContent("Decideunavailable");
+  expect(screen.queryByText("nothing decided yet")).not.toBeInTheDocument();
+});
+
+// Loaded and empty is its own statement.
+test("an empty decision trail reads as nothing decided yet once loaded", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+
+  expect(await screen.findByText("nothing decided yet")).toBeInTheDocument();
+  expect(screen.getByText(/last decision never/)).toBeInTheDocument();
 });

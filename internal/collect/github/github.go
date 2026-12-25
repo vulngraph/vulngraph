@@ -314,6 +314,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		if r.AllowForking != nil {
 			meta[metaAllowForking] = strconv.FormatBool(*r.AllowForking)
 		}
+		maps.Copy(meta, r.idMetadata())
 		maps.Copy(meta, repoSettings[r.FullName])
 		maps.Copy(meta, alertCov.metadata(r, repoSettings[r.FullName], prior[r.FullName], now))
 		if co, ok := codeowners[r.FullName]; ok {
@@ -370,9 +371,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		markDeclaredComplete(&result, repos, sources.Coverage, sources.Assets)
 		markDepartedComplete(&result, cache.departed(ctx, repos))
 	}
-	if !reposPartial && workflows.Complete {
-		result.MarkComplete(installationID+"/github:workflows", []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}, len(workflows.Assets))
-	}
+	markWorkflowsComplete(&result, installationID, repos, reposPartial, workflows)
 	if !reposPartial && workflows.Complete && appInventory.Snapshot.Coverage == "complete" {
 		result.MarkComplete(installationID+"/github:tokens", []string{"github_app_token_scope"}, len(workflows.Assets))
 	}
@@ -509,22 +508,6 @@ func (c *Collector) installationTokenScoped(ctx context.Context, baseURL, instal
 		return installationCredential{}, fmt.Errorf("installationToken: empty token in response")
 	}
 	return cred, nil
-}
-
-type repo struct {
-	Owner         appAccount `json:"owner"`
-	Name          string     `json:"name"`
-	FullName      string     `json:"full_name"`
-	HTMLURL       string     `json:"html_url"`
-	Visibility    string     `json:"visibility"`
-	Archived      bool       `json:"archived"`
-	Language      string     `json:"language"`
-	DefaultBranch string     `json:"default_branch"`
-	// AllowForking is nil when the listing did not carry the field.
-	AllowForking *bool `json:"allow_forking"`
-	// PushedAt stays a string so a value GitHub formats unexpectedly cannot
-	// fail the repository listing; sbomSettled parses it.
-	PushedAt string `json:"pushed_at"`
 }
 
 // listRepos returns the installation's repos. The bool is true when the listing

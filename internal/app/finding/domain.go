@@ -135,12 +135,16 @@ type Finding struct {
 	OwnerConfidence string // high | medium | low | ""
 	Environment     string // prod | staging | dev | unknown | ""
 
-	// Lifecycle. LastObservedAt is stamped each time the emitting
-	// check/collector re-observes the finding at sync. ResolvedAt is set by the
+	// Lifecycle. LastRecordedAt is when the observation was last written
+	// (column last_observed_at): on first detection, on any change, and
+	// otherwise at most once every observationRestampAfter while
+	// re-observations change nothing. It is not a per-sync heartbeat: a finding
+	// re-confirmed by the latest sync can read up to about a day older, and
+	// checks on an unchanged resource re-run daily, not every sync. ResolvedAt is set by the
 	// sync-time reconcile when the checks ran on this finding's resource and did
 	// NOT re-emit it (fixed), or the resource was deleted; cleared on reappearance
 	// (regression). Zero ResolvedAt = open. Readers exclude resolved by default.
-	LastObservedAt time.Time
+	LastRecordedAt time.Time
 	ResolvedAt     time.Time
 	// ResolutionReason records WHY it resolved (see resolution.go). Empty on an
 	// open finding, and on rows resolved before the column existed.
@@ -162,6 +166,10 @@ const ProvenanceConnectorKey = "prov_connector_id"
 // checks are off, or the provider is not one GitHub can check). Absent means
 // unknown, never "not live".
 const SecretValidityKey = "secret_validity"
+
+// CodeScanPathKey is the Metadata key on a ghas_code_scanning finding naming
+// the repository file its latest alert instance is in.
+const CodeScanPathKey = "path"
 
 // EscalationKey is the Metadata key on a ciem_privesc finding giving the
 // engine's escalation verdict: EscalationProven, or EscalationUnknown for an
@@ -461,6 +469,9 @@ type Filter struct {
 	CheckID    string // only findings from this check (drill-down from a cluster)
 	// CheckIDIn narrows to an exact set of checks (a Posture control's checks).
 	CheckIDIn []string
+	// IDIn narrows to an exact set of findings: a link from a set that counts
+	// findings (a queue cluster, an escalation hotspot) opens exactly them.
+	IDIn []string
 	// Category and Provider narrow by what the check id says it is (the
 	// Findings "type" and provider filters; repo_check_filters.go holds the
 	// rules). Search is a case-insensitive substring of the latest title,
@@ -505,7 +516,11 @@ type Filter struct {
 	// OLDER than that window, it re-examines the same live rows forever and
 	// resolves nothing. Ordering oldest-first puts the backlog directly under the
 	// ceiling. Pairs naturally with DetectedBefore to bound the candidate set.
-	OldestFirst     bool
+	OldestFirst bool
+	// NewestFirstSeen is the Findings page's "Newest" (sort=detected): first
+	// observation descending. detected_at is re-stamped by every sweep, so
+	// ordering by it lists whatever the last sync re-observed, not what is new.
+	NewestFirstSeen bool
 	IncludeResolved bool // include auto-resolved findings (resolved_at set); default false hides them
 	// LiveOnly keeps only live evidence, as compliance counts it (OpenCheckIDs):
 	// no IaC declaration, and no finding whose resource is verified gone (a

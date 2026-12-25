@@ -21,6 +21,70 @@ const retireEdgeVersions = `DELETE FROM graph_edges WHERE
  < parseDateTime64BestEffort(mapFromArrays(?, ?)[dst_id], 9))
  SETTINGS lightweight_deletes_sync = 1`
 
+// retireSupersededEdgeVersions deletes the versions, older than the sweep that
+// proved them superseded, of edges a complete edge set no longer holds. The
+// src_id IN list prunes on the table's sort key; the pair list names the exact
+// edges, so a live edge of another source in the batch is never touched.
+const retireSupersededEdgeVersions = `DELETE FROM graph_edges WHERE src_id IN (%s) AND edge_type = ?
+ AND has(arrayZip(?, ?), (src_id, dst_id)) AND synced_at < ?
+ SETTINGS lightweight_deletes_sync = 1`
+
+// maxSupersededEdges bounds one superseded-edge delete.
+const maxSupersededEdges = 200
+
+// RetireSupersededEdges deletes stored versions older than before of the given
+// edges, one edge type at a time. A version written at or after before (the
+// sweep that proved the edge gone) is a newer sighting and stays.
+func (r *CHRepo) RetireSupersededEdges(ctx context.Context, edges []Edge, before time.Time) error {
+	if len(edges) == 0 {
+		return nil
+	}
+	if len(edges) > maxSupersededEdges {
+		return fmt.Errorf("RetireSupersededEdges: batch exceeds %d edges", maxSupersededEdges)
+	}
+	if before.IsZero() {
+		return fmt.Errorf("RetireSupersededEdges: zero cutoff")
+	}
+	byType := map[string][]Edge{}
+	for _, e := range edges {
+		if e.SrcID == "" || e.DstID == "" || e.EdgeType == "" {
+			return fmt.Errorf("RetireSupersededEdges: edge without identity")
+		}
+		byType[e.EdgeType] = append(byType[e.EdgeType], e)
+	}
+	execCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for edgeType, group := range byType {
+		query, args := supersededEdgeDelete(edgeType, group, before)
+		if err := r.ch.Exec(execCtx, query, args...); err != nil {
+			return fmt.Errorf("RetireSupersededEdges: %s: %w", edgeType, err)
+		}
+	}
+	return nil
+}
+
+// supersededEdgeDelete builds the delete for one edge type's superseded edges:
+// the distinct sources (sort-key pruning), the edge type, the exact
+// (src_id, dst_id) pairs as two parallel arrays zipped into tuples, and the
+// cutoff, in that order.
+func supersededEdgeDelete(edgeType string, edges []Edge, before time.Time) (string, []any) {
+	srcSeen := map[string]bool{}
+	var srcs []string
+	pairSrc := make([]string, 0, len(edges))
+	pairDst := make([]string, 0, len(edges))
+	for _, e := range edges {
+		if !srcSeen[e.SrcID] {
+			srcSeen[e.SrcID] = true
+			srcs = append(srcs, e.SrcID)
+		}
+		pairSrc = append(pairSrc, e.SrcID)
+		pairDst = append(pairDst, e.DstID)
+	}
+	srcIn, args := dbutil.CHIn(srcs)
+	args = append(args, edgeType, pairSrc, pairDst, before.UTC())
+	return fmt.Sprintf(retireSupersededEdgeVersions, srcIn), args
+}
+
 // RetireAssets applies complete-enumeration proofs to every stored version,
 // preserving observations at or after the proof's cutoff. A whole-second row
 // may predate the precision migration: treat it as the end of that second so

@@ -24,7 +24,7 @@ func TestCHRepo_CheckFiltersNarrowListAndClusters(t *testing.T) {
 	repo := NewCHRepo(ch)
 
 	sfx := time.Now().Format("150405.000000")
-	src := "supply-chk-" + sfx // carries "supply": the github provider rule reads the source
+	src := "supply-chk-" + sfx // a multi-provider source: the asset or the check id names the provider
 	other := "chk-other-" + sfx
 	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE findings DELETE WHERE source IN (?, ?)", src, other) })
 
@@ -82,7 +82,10 @@ func TestCHRepo_CheckFiltersNarrowListAndClusters(t *testing.T) {
 		{"privesc excludes the k8s check", Filter{Category: "privesc"}, []Finding{iamAdmin}},
 		{"k8s category", Filter{Category: "k8s"}, []Finding{k8sAdmin}},
 		{"gcp provider", Filter{Provider: "gcp"}, []Finding{dns}},
-		{"github provider reads the source", Filter{Provider: "github"}, []Finding{public, trail, dns, k8sAdmin, iamAdmin, renamed}},
+		// A supply source spans providers: with no inventory row behind the
+		// resource only a check-id prefix names one, and none here is GitHub's.
+		{"a check prefix names the provider of an uninventoried resource", Filter{Provider: "kubernetes"}, []Finding{k8sAdmin}},
+		{"unknown holds what nothing resolves", Filter{Provider: ProviderUnknown}, []Finding{iamAdmin}},
 		{"search reads the latest title", Filter{Search: "FLOW LOG"}, []Finding{trail}},
 		{"search matches a resource id", Filter{Search: "res-dns-"}, []Finding{dns}},
 		{"exact check set", Filter{CheckIDIn: []string{public.CheckID, dns.CheckID}}, []Finding{public, dns}},

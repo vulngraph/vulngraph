@@ -1,7 +1,9 @@
 package cypherlint
 
 import (
+	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
@@ -50,6 +52,74 @@ func loadedRelNames() []string {
 		out = append(out, r.Name)
 	}
 	return out
+}
+
+// labelHint is the hint for an unknown node label. A resource type written as
+// a label (Ec2Instance, S3Bucket, Role, Pod) is the type filter on the label
+// that holds it; otherwise the closest queryable label, or all of them.
+func labelHint(s string) string {
+	queryable := "queryable labels: " + strings.Join(graphschema.QueryableNodeLabels(), ", ")
+	snake := snakeCase(s)
+	for _, name := range graphschema.QueryableNodeLabels() {
+		n, _ := graphschema.NodeLabelByName(name)
+		for _, t := range n.AssetTypes {
+			if t == snake || strings.HasSuffix(t, "_"+snake) {
+				return fmt.Sprintf("an asset type is not a label: write (n:%s {type: '%s'}); %s", graphschema.CypherLabel(name), t, queryable)
+			}
+		}
+	}
+	if hint := didYouMean(s, graphschema.QueryableNodeLabels(), ""); hint != "" {
+		return hint
+	}
+	if strings.Contains(snake, "_") {
+		// Every resource type without a label of its own is an Asset.
+		return fmt.Sprintf("an asset type is not a label: write (n:Asset {type: '%s'}) if that type exists "+
+			"(MATCH (n:Asset) RETURN DISTINCT n.type lists them); %s", snake, queryable)
+	}
+	return queryable
+}
+
+// snakeCase turns a label-style name into an asset type: Ec2Instance is
+// ec2_instance, IAMRole iam_role, S3Bucket s3_bucket.
+func snakeCase(s string) string {
+	r := []rune(s)
+	var b strings.Builder
+	for i, c := range r {
+		if i > 0 && unicode.IsUpper(c) {
+			prev := r[i-1]
+			nextLower := i+1 < len(r) && unicode.IsLower(r[i+1])
+			if unicode.IsLower(prev) || unicode.IsDigit(prev) || (unicode.IsUpper(prev) && nextLower) {
+				b.WriteByte('_')
+			}
+		}
+		b.WriteRune(unicode.ToLower(c))
+	}
+	return b.String()
+}
+
+// relsBetweenHint names the loaded relationships that run src→dst, either
+// end "" for any label, so a wrong guess is corrected by the next call.
+func relsBetweenHint(src, dst string) string {
+	var fits []string
+	for _, r := range graphschema.LoadedRels() {
+		if (src == "" || r.From == src) && (dst == "" || r.To == dst) {
+			fits = append(fits, fmt.Sprintf("%s (%s→%s)", r.Name, r.From, r.To))
+		}
+	}
+	switch {
+	case len(fits) == 0:
+		return fmt.Sprintf("no loaded relationship runs %s→%s; see get_graph_schema", labelOrAny(src), labelOrAny(dst))
+	case src == "" && dst == "":
+		return "loaded relationships: " + strings.Join(fits, ", ")
+	}
+	return fmt.Sprintf("relationships %s→%s: %s", labelOrAny(src), labelOrAny(dst), strings.Join(fits, ", "))
+}
+
+func labelOrAny(l string) string {
+	if l == "" {
+		return "any"
+	}
+	return l
 }
 
 // didYouMean suggests the closest candidate within a small edit distance, or

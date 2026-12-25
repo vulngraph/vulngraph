@@ -5,7 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 import type { QueueItem } from "../lib/api";
-import { queueVerdicts } from "./queue";
+import { TIER_META, queueVerdicts } from "./queue";
 import sharedVerdictCasesJSON from "./queueVerdicts.cases.json";
 
 const sharedVerdictCases = sharedVerdictCasesJSON as Array<{
@@ -83,6 +83,96 @@ test("confidence_known=false renders no numeric gap — a failed lookup is not a
   // Never render "gap 0" (or any gap text) when the lookup is not known-good.
   expect(screen.queryByText(/more evidence to high confidence/)).not.toBeInTheDocument();
   expect(screen.queryByText(/advances \d+ similar decision/)).not.toBeInTheDocument();
+});
+
+// Caution is "some safety evidence is missing" (enrich.SafetyCaution): live
+// packages, ALBs and roles land there, so the tier must not call them stale or
+// possibly gone.
+test("the Verify first tier says why in the classifier's terms", () => {
+  expect(TIER_META.caution.sub).not.toMatch(/stale|possibly-gone/);
+  expect(TIER_META.caution.sub).toMatch(/not proven safe/);
+});
+
+// The Needs action tab opens the live queue, so it counts the queue's
+// proposals, not the all-time escalations logged on the trail.
+test("the Needs action tab counts the queue it opens", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 9300, observed: 0, escalated: 9100, parked_for_approval: 12, quick_wins: 0, unique_resources: 0,
+        action_classes: {}, confidence_bands: {}, escalation_reasons: {}, hotspots: [],
+      }),
+    ),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/queue", () =>
+      HttpResponse.json({ items: [item({ cluster_key: "a", finding_ids: ["f1"] }), item({ cluster_key: "b", title: "u", finding_ids: ["f2"] })] }),
+    ),
+  );
+
+  renderApp("/decisions");
+  expect(await screen.findByRole("option", { name: "Needs action (2)" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /9,?1\d\d/ })).not.toBeInTheDocument();
+});
+
+// A queue whose scan was cut is a floor: the tab reads "N+", never a count
+// that looks complete.
+test("the Needs action count is a floor when the queue scan was cut", async () => {
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [item({ cluster_key: "a", finding_ids: ["f1"] })], truncated: true })),
+  );
+
+  renderApp("/decisions");
+  expect(await screen.findByRole("option", { name: "Needs action (1+)" })).toBeInTheDocument();
+});
+
+// Decisions asks for the queue twice (the list with no class filter, and the
+// unfiltered banner): both are the same request, so it is fetched once.
+test("Decisions fetches the queue once on load", async () => {
+  let calls = 0;
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/queue", () => {
+      calls++;
+      return HttpResponse.json({ items: [item({})] });
+    }),
+  );
+
+  renderApp("/decisions");
+  expect(await screen.findByRole("option", { name: "Needs action (1)" })).toBeInTheDocument();
+  expect(calls).toBe(1);
+});
+
+// A cluster's "findings →" opens exactly the findings it counts. The check-id
+// text search it used also matched other sources' findings of the same CVE
+// (12 findings on the card, 27 in the list). The link names the cluster by
+// its key, so a cluster past any URL-sized id list is never widened.
+test("a cluster's findings link opens exactly its findings by cluster key", async () => {
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/queue", () =>
+      HttpResponse.json({
+        items: [item({ cluster_key: "CVE-2026-0001|remediate", title: "CVE cluster", check_id: "CVE-2026-0001", finding_ids: ["f1", "f2"], count: 2 })],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+  await openQueueTab();
+
+  const link = await screen.findByRole("link", { name: "findings →" });
+  const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
+  expect(search.get("cluster")).toBe("CVE-2026-0001|remediate");
+  expect(search.get("ids")).toBeNull();
+  expect(search.get("checks")).toBeNull();
+  expect(search.get("q")).toBeNull();
+  expect(search.get("view")).toBe("all");
 });
 
 test("a cold-start cluster says no outcome history yet instead of a bare insufficient band", async () => {

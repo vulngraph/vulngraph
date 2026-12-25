@@ -38,12 +38,16 @@ var SyncMetadataKeys = []string{
 	"ingress",             // security-group ingress rules (securityGroupPublicTier)
 	"ingress_rules",       // security-group ingress rule count: "0" is read and empty
 	"is_admin",            // IamRole admin signal, read only beside admin_known
+	"load_balancer_arns",  // target group's balancers (reach_targets.go)
 	"public",              // config-level public exposure (assetPublic)
 	"public_access",       // public tier: confirmed vs possible (assetPublicTier)
 	"publicly_accessible", // RDS/CloudSQL network reachability
 	"storage_encrypted",   // RDS encryption (assetEncrypted)
+	"target_type",         // target group's target kind (reach_targets.go)
+	"targets",             // target group registrations; absent = unread (reach_targets.go)
 	"trust_entry",         // identity trust node
 	"version",             // package node
+	"vpc_id",              // VPC a target group's candidates share (reach_targets.go)
 }
 
 // SyncProjection is what the bulk sync asks asset readers to materialise: the

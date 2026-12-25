@@ -2,29 +2,19 @@ package aws
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
-	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
-	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
-	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // ecsServiceGroupPrefix is how ECS stamps a task launched by a service:
 // Task.Group = "service:<service name>". Standalone tasks carry "family:…".
 const ecsServiceGroupPrefix = "service:"
-
-// targetGroupAPI is the slice of ELBv2 the ECS collector needs to resolve a
-// service's target groups to the load balancers fronting it.
-type targetGroupAPI interface {
-	DescribeTargetGroups(context.Context, *elasticloadbalancingv2.DescribeTargetGroupsInput, ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetGroupsOutput, error)
-}
 
 // clusterTasks is what one cluster's RUNNING tasks say about the images in it.
 // The two counters are the images no edge can carry, so their absence from the
@@ -106,72 +96,6 @@ func runningServiceImages(ctx context.Context, client ecsAPI, clusterARN string)
 		}
 	}
 	return ct, nil
-}
-
-// targetGroupLoadBalancers resolves target group ARNs to the load balancer
-// ARNs that forward to them. An ECS service registered behind an ALB/NLB is
-// reached THROUGH that load balancer, so the collector emits load_balancer
-// -routes_to-> ecs_service and the internet-hops BFS carries the LB's exposure
-// on to the service and, by containment, to the images it runs.
-//
-// A target group a service still references but that no longer exists is
-// dropped on its own (describeTargetGroups) — it routes nothing, so its missing
-// link is the truth, not a failed read. Any other error fails the lookup.
-func targetGroupLoadBalancers(ctx context.Context, client targetGroupAPI, tgARNs []string) (map[string][]string, error) {
-	out := map[string][]string{}
-	for _, batch := range chunk(tgARNs, 20) {
-		if err := describeTargetGroups(ctx, client, batch, out); err != nil {
-			return nil, fmt.Errorf("targetGroupLoadBalancers: %w", err)
-		}
-	}
-	return out, nil
-}
-
-// describeTargetGroups resolves one batch into out. ELBv2 fails the WHOLE call
-// with TargetGroupNotFound when any one ARN is unknown, so on that error the
-// batch is bisected until the missing ARN is isolated and skipped: one stale
-// target group costs O(log n) extra calls and only its own link.
-func describeTargetGroups(ctx context.Context, client targetGroupAPI, batch []string, out map[string][]string) error {
-	got := map[string][]string{}
-	var marker *string
-	for {
-		resp, err := client.DescribeTargetGroups(ctx, &elasticloadbalancingv2.DescribeTargetGroupsInput{
-			TargetGroupArns: batch,
-			Marker:          marker,
-		})
-		var notFound *elbv2types.TargetGroupNotFoundException
-		switch {
-		case errors.As(err, &notFound) && len(batch) == 1:
-			log.FromContext(ctx).Debug().Str("target_group", batch[0]).
-				Msg("ecs: service references a target group that no longer exists; no load balancer link")
-			return nil
-		case errors.As(err, &notFound):
-			mid := len(batch) / 2
-			if err := describeTargetGroups(ctx, client, batch[:mid], out); err != nil {
-				return err
-			}
-			return describeTargetGroups(ctx, client, batch[mid:], out)
-		case err != nil:
-			return fmt.Errorf("describeTargetGroups: %w", err)
-		}
-		for _, tg := range resp.TargetGroups {
-			arn := awssdk.ToString(tg.TargetGroupArn)
-			got[arn] = append(got[arn], tg.LoadBalancerArns...)
-		}
-		if lastPage(resp.NextMarker) {
-			break
-		}
-		if err := checkTokenAdvanced(marker, resp.NextMarker); err != nil {
-			return fmt.Errorf("describeTargetGroups: %w", err)
-		}
-		marker = resp.NextMarker
-	}
-	// Merged only once every page succeeded, so a bisect after a later page's
-	// NotFound never double-counts the earlier pages.
-	for arn, lbs := range got {
-		out[arn] = append(out[arn], lbs...)
-	}
-	return nil
 }
 
 // serviceTargetGroups lists the target group ARNs a service registers its

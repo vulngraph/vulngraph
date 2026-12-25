@@ -31,19 +31,28 @@ type partialCause struct{ what, class string }
 // It also decides collect.Result.BudgetOnly: budget holds the reasons a budget
 // alone explains (budgetReason), and other is set by a read that failed for
 // anything but a budget (budgetCut).
+//
+// notOffered holds the reads the sweep left out as not offered where it looked
+// (noteNotOffered), for collect.Result.NotOffered.
 type partialNotes struct {
 	mu     sync.Mutex
 	sweep  context.Context
 	scopes map[partialCause][]string
 	budget map[string]bool
 	other  bool
+
+	notOffered map[collect.NotOffered]bool
+	// standardEndpoints: every client dials the endpoint the SDK resolves
+	// (no custom, FIPS or dual-stack endpoint), so a service's answer that it
+	// does not implement an operation is AWS's (withSweepNotes).
+	standardEndpoints bool
 }
 
 type partialNotesKey struct{}
 
 // withPartialNotes returns ctx carrying a fresh partialNotes for one sweep.
 func withPartialNotes(ctx context.Context) (context.Context, *partialNotes) {
-	n := &partialNotes{sweep: ctx, scopes: map[partialCause][]string{}, budget: map[string]bool{}}
+	n := &partialNotes{sweep: ctx, scopes: map[partialCause][]string{}, budget: map[string]bool{}, notOffered: map[collect.NotOffered]bool{}}
 	return context.WithValue(ctx, partialNotesKey{}, n), n
 }
 
@@ -95,11 +104,12 @@ func budgetReason(ctx context.Context, result *collect.Result, reason string) {
 // failed while the sweep was live, and every reason already in result came
 // from budgetReason. Only a partial result carries reasons.
 func (n *partialNotes) apply(result *collect.Result) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.applyNotOffered(result)
 	if !result.Partial {
 		return
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	result.BudgetOnly = !n.other && !slices.ContainsFunc(result.PartialReasons, func(r string) bool { return !n.budget[r] })
 	causes := slices.SortedFunc(maps.Keys(n.scopes), func(a, b partialCause) int {
 		if c := strings.Compare(a.what, b.what); c != 0 {

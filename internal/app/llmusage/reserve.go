@@ -66,6 +66,21 @@ func (s *Service) Reserve(ctx context.Context, p Purpose, req llm.Request) (*Res
 	return r, nil
 }
 
+// Admits reports whether a call for p would be admitted now against the
+// monthly cap that governs it, without reserving anything: nil when there is
+// headroom, ErrBudgetExceeded when the cap is reached, ErrBudgetUnknown when
+// the ledger cannot be read for a background purpose. A scheduler checks it
+// before queueing LLM work, so a spent budget queues none; each call still
+// reserves for itself.
+func (s *Service) Admits(ctx context.Context, p Purpose) error {
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if err := s.checkGlobal(ctx, &Reservation{purpose: p}); err != nil {
+		return fmt.Errorf("Admits: %w", err)
+	}
+	return nil
+}
+
 // Settle records the call and only then releases its reservation, so at no
 // point is its cost in neither the ledger nor the in-flight total.
 func (s *Service) Settle(ctx context.Context, r *Reservation, provider llm.Provider, req llm.Request, resp *llm.Response, callErr error) {

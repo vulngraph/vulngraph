@@ -262,6 +262,13 @@ type Deps struct {
 	// CodeFix tracks the pull requests linked to findings (ADR 107); nil leaves it a no-op.
 	CodeFix CodeFixTracker
 	Respond *respond.Service
+	// StaleReasoning lists stale cached plans for the stale-reason sweep,
+	// LLMBudget its reasoning budget check, and Reasoning says an LLM is
+	// configured. Nil StaleReasoning, or Reasoning false, leaves the sweep a
+	// no-op; nil LLMBudget means no budget to check.
+	StaleReasoning StaleReasoning
+	LLMBudget      LLMBudget
+	Reasoning      bool
 	// KEVFetcher, OSV and MalFeed are outbound feeds that are on by default.
 	// Nil means switched off (feeds.go): the periodic is not scheduled, but
 	// the worker stays registered and no-ops, because the OSV and image-vuln
@@ -464,6 +471,12 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	river.AddWorker(workers, &OptimizeAssetsWorker{assets: deps.Assets})
 	river.AddWorker(workers, &RespondWorker{
 		respond: deps.Respond, findings: decideFindings(deps.Findings), suppress: decideSuppressions(deps.Suppress),
+	})
+	// Always registered: the periodic is unconditional, and the sweep no-ops
+	// without an LLM or a stale-plan reader.
+	river.AddWorker(workers, &StaleReasonSweepWorker{
+		stale: deps.StaleReasoning, budget: deps.LLMBudget, reasoning: deps.Reasoning, queue: riverDecideQueue,
+		decide: &RespondWorker{findings: decideFindings(deps.Findings), suppress: decideSuppressions(deps.Suppress)},
 	})
 	river.AddWorker(workers, &KEVWorker{fetcher: deps.KEVFetcher, findings: deps.Findings, additions: deps.KEVAdditions})
 	depReaders := newDepartureReaders(deps)

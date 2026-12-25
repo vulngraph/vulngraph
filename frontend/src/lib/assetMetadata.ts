@@ -12,6 +12,8 @@ export type MetaRow = { key: string; label: string; value: string; mono: boolean
 
 const LABELS: Record<string, string> = {
   access_key_age_days: "Access key age",
+  access_key_last_used_days: "Access key last used",
+  access_key_max_idle_days: "Access key longest idle",
   active_key_count: "Active access keys",
   created_days: "Created (days ago)",
   deploy_keys_write: "Deploy keys with write access",
@@ -42,7 +44,7 @@ const INTERNAL_KEYS = new Set(["context_repo_id", "organization_membership", "tr
 // row from the asset's own fields. They are bookkeeping only beside
 // admin_known: a Google Workspace identity carries an is_admin of its own,
 // a fact about the person that stays a row.
-const ADMIN_SIGNAL_KEYS = new Set(["admin_denies", "admin_known", "admin_unless_scp", "is_admin"]);
+const ADMIN_SIGNAL_KEYS = new Set(["admin_denies", "admin_grant", "admin_known", "admin_unless_scp", "is_admin"]);
 
 function isInternal(key: string, adminSignal: boolean): boolean {
   return key.startsWith("prov_") || key.endsWith("_snapshot") || INTERNAL_KEYS.has(key) || (adminSignal && ADMIN_SIGNAL_KEYS.has(key));
@@ -123,7 +125,26 @@ export function changeFieldLabel(field: string): string {
   return metaLabel(field.startsWith("meta:") ? field.slice(5) : field);
 }
 
-export type LeafChange = { path: string; old: string; new: string };
+// isFirstRecorded reports a metadata change from no value: the first time a
+// sync recorded the key. That is as often a collector that newly gathers the
+// field ("Created at ∅ → 2026-10-07" on an instance created in October) as a
+// change to the resource, so it is shown as first recorded, never as a change.
+export function isFirstRecorded(c: { field: string; old_value: string }): boolean {
+  return c.field.startsWith("meta:") && c.old_value === "";
+}
+
+// changeCountLabel counts a change history's rows: changes, and the fields
+// first recorded beside them.
+export function changeCountLabel(changes: { field: string; old_value: string }[]): string {
+  const first = changes.filter(isFirstRecorded).length;
+  const real = changes.length - first;
+  const parts = [];
+  if (real > 0 || first === 0) parts.push(`${real} recent change${real !== 1 ? "s" : ""}`);
+  if (first > 0) parts.push(`${first} field${first !== 1 ? "s" : ""} first recorded`);
+  return parts.join(" · ");
+}
+
+export type LeafChange ={ path: string; old: string; new: string };
 
 // jsonFieldDiff turns a change whose old and new values are both JSON objects
 // into the leaves that differ ("levels[0].target_id: a → b"), so a change log
@@ -170,10 +191,25 @@ function flatten(v: unknown, prefix = "", out = new Map<string, string>()): Map<
   return out;
 }
 
+// Values from these keys are our own enum vocabulary ("no_permission_data"),
+// read with spaces. Every other value is shown verbatim: a snake_case value is
+// as likely an identifier (a username, a role or database name) that someone
+// copies, and rewriting it changes it.
+const ENUM_KEYS = new Set([
+  "account_check", "azure_identity_coverage", "collector_token_scope", "credential",
+  "drift", "evidence", "privilege_tier_source", "scan_outcome",
+]);
+
+// An IAM user's access-key fields. With no active key the collector still
+// writes age 0 and -1 sentinels for last use and idle time; none of them
+// describes a key, so each reads as "no active key".
+const ACCESS_KEY_FIELDS = new Set(["access_key_age_days", "access_key_last_used_days", "access_key_max_idle_days"]);
+
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 
 // metaValue makes a metadata value readable: known counters in words,
-// timestamps in the app's date format, enum values without underscores.
+// timestamps in the app's date format, our own enum values without
+// underscores, identifiers verbatim.
 export function metaValue(key: string, value: string): string {
   if (key === "version" || key === "Version") return stripVersionSuffix(value);
   if (key === "password_last_used_days") {
@@ -186,6 +222,17 @@ export function metaValue(key: string, value: string): string {
   if (key === "access_key_age_days") {
     const n = parseInt(value, 10);
     return n === 0 ? "< 1 day" : `${n} days old`;
+  }
+  if (key === "access_key_last_used_days") {
+    const n = parseInt(value, 10);
+    if (n < 0) return "never used";
+    if (n === 0) return "today";
+    if (n === 1) return "yesterday";
+    return `${n} days ago`;
+  }
+  if (key === "access_key_max_idle_days") {
+    const n = parseInt(value, 10);
+    return n === 1 ? "1 day" : `${n} days`;
   }
   if (key === "active_key_count") {
     const n = parseInt(value, 10);
@@ -200,7 +247,7 @@ export function metaValue(key: string, value: string): string {
     }
   }
   if (ISO_TIME.test(value)) return formatDateTime(value);
-  if (/^[a-z]+(_[a-z]+)+$/.test(value)) return value.replace(/_/g, " ");
+  if (ENUM_KEYS.has(key) && /^[a-z]+(_[a-z]+)+$/.test(value)) return value.replace(/_/g, " ");
   return value;
 }
 
@@ -213,6 +260,7 @@ export function presentMetadata(
   const rows: MetaRow[] = [];
   const raw: [string, string][] = [];
   const adminSignal = meta?.admin_known !== undefined;
+  const noActiveKey = meta?.active_key_count === "0";
   for (const [key, value] of Object.entries(meta ?? {})) {
     if (!value || hidden.has(key)) continue;
     if (isInternal(key, adminSignal)) {
@@ -225,7 +273,8 @@ export function presentMetadata(
       rows.push({ key, label: metaLabel(key), value: items.length === 0 ? "none" : "", mono, items });
       continue;
     }
-    rows.push({ key, label: metaLabel(key), value: metaValue(key, value), mono });
+    const shown = noActiveKey && ACCESS_KEY_FIELDS.has(key) ? "no active key" : metaValue(key, value);
+    rows.push({ key, label: metaLabel(key), value: shown, mono });
   }
   return { rows, raw };
 }

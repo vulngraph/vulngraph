@@ -48,8 +48,15 @@ const INTERRUPTED_ERROR = /context canceled|context deadline exceeded|timed? ?ou
 // advice is given only for a credential or permission error: telling a person
 // to check credentials after a cancelled storage read sends them to the wrong
 // place.
+// A sync that ran out of its own time: the collection budget, the write
+// window or the job's timeout, as the server names them (internal/jobs).
+const TIME_LIMIT_ERROR = /time budget|reserved window|hard stop|job's timeout/i;
+
 export function syncFailureAdvice(error: string): string {
   if (CREDENTIAL_ERROR.test(error)) return "Check the connector's credentials and permissions, then sync again.";
+  if (TIME_LIMIT_ERROR.test(error)) {
+    return "The sync ran out of time (named above), not refused: the next sweep reads first what this one did not. If it keeps failing the same way, the worker is too slow for this connector's size; give it more CPU or memory.";
+  }
   if (INTERRUPTED_ERROR.test(error)) {
     return "The sync was interrupted (a read was cancelled or timed out), not refused: the next scheduled sweep retries it, or sync again now.";
   }

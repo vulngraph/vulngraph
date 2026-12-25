@@ -29,10 +29,14 @@ type Entry struct {
 	// ContextFingerprint is Fingerprint without the blast-radius membership
 	// (see ContextFingerprint). Empty for an entry written before it existed.
 	ContextFingerprint string
-	ActionClass        string
-	Summary            string
-	Rationale          string
-	Outcome            string
+	// EvidenceFingerprint identifies the evidence the decision rests on (see
+	// EvidenceFingerprint). Empty for an entry written before it existed,
+	// which matches no evidence.
+	EvidenceFingerprint string
+	ActionClass         string
+	Summary             string
+	Rationale           string
+	Outcome             string
 	// Confidence trace (step 4 — decaying memory).
 	ConfidenceBand  string
 	ConfidenceScore float64 // decayed weighted success rate, 0..1
@@ -58,6 +62,16 @@ type Entry struct {
 	// stored so the entry alone (as read by findingctx / govern) explains why
 	// an escalated decision escalated without recomputing it.
 	EscalationReason string
+	// LogicVersion is the reasoning LogicVersion the plan was decided under:
+	// "" for an entry written before it was recorded. Upsert records the
+	// current one when it is left empty.
+	LogicVersion string
 }
+
+// Stale reports an entry decided under an older reasoning LogicVersion, or
+// under one nobody recorded. Its plan may say what the current logic forbids
+// (a role "not privileged" whose tier is unknown), so it is never served as
+// the current rationale, and it is re-decided.
+func (e Entry) Stale() bool { return e.LogicVersion != LogicVersion }
 
 var ErrNotFound = errors.New("reasoncache: not found")

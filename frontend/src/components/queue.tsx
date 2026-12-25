@@ -6,7 +6,7 @@ import { errorMessage, isUnauthorized, notifyUnauthorized, type QueueItem } from
 import { invalidateQueue, resolveDecision, useResolveDecision } from "../lib/queries";
 import { SafetyBadge } from "./SafetyBadge";
 import { timeAgo as timeAgoBase } from "../lib/format";
-import { findingsListSearch } from "../lib/findingLinks";
+import { clusterFindingsSearch } from "../lib/findingLinks";
 import {
   ACTION_CLASSES,
   ACTION_LABELS,
@@ -182,7 +182,7 @@ export const TIER_META: Record<SafetyTier, { label: string; sub: string; dot: st
   },
   caution: {
     label: "Verify first",
-    sub: "stale or possibly-gone resources — worth a glance before approving",
+    sub: "not proven safe — its environment, internet reach or liveness is unknown, or it is an identity; verify before approving",
     dot: "bg-amber",
     text: "text-amber",
   },
@@ -251,6 +251,7 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
             cluster_key: q.cluster_key,
             action_class: q.action_class,
             verdict: v,
+            plan_digest: q.plan_digest,
             note: `bulk verdict across ${group.length} clusters of ${sameCheck ? head.check_id || head.title : family(head.title)}`,
           });
           resolvedKeys.current.add(q.cluster_key);
@@ -386,6 +387,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
       cluster_key: q.cluster_key,
       action_class: q.action_class,
       verdict: v,
+      plan_digest: q.plan_digest,
     });
   }
 
@@ -420,6 +422,12 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-3">
             {q.confidence_band && (
               <span>confidence: <span className="text-text-2" title={CONFIDENCE_REASON_META[q.confidence_reason]?.title ?? CONFIDENCE_BAND_TITLE[q.confidence_band]}>{confidenceText(q.confidence_band, q.confidence_reason)}</span></span>
+            )}
+            {(q.stale_count ?? 0) > 0 && (
+              <span className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 font-medium text-amber"
+                title="Decided under older reasoning logic: its plan is not shown, and the card cannot be approved until it is decided again. Deny or accept the risk still work.">
+                {q.stale_count} of {q.count} decided under older logic — re-decide before approving
+              </span>
             )}
             {(q.unused_count ?? 0) > 0 && (
               <span className="rounded border border-emerald/30 bg-emerald/10 px-1.5 py-0.5 font-medium text-emerald">
@@ -479,8 +487,8 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
             <span title="Most recent reasoning refresh across this cluster's findings">
               reasoning refreshed {timeAgo(q.decided_at)}
             </span>
-            {q.check_id && (
-              <Link to="/investigate/findings" search={findingsListSearch({ q: q.check_id })} className="text-teal hover:underline">
+            {(q.finding_ids.length > 0 || q.check_id) && (
+              <Link to="/investigate/findings" search={clusterFindingsSearch(q)} className="text-teal hover:underline">
                 findings →
               </Link>
             )}

@@ -13,11 +13,16 @@ import (
 // UnlessSCP is set only beside Known false: the identity and boundary
 // policies (and every SCP that was read) make the principal admin, and only
 // the SCPs that were not read keep the verdict unknown. It is never admin.
+// Grant is set only beside Known false: the principal's own policies hold an
+// Allow as wide as every action on every resource, exact or approximate, so it
+// is an unconfirmed admin (UnlessSCP, or a grant a Condition, a boundary, an
+// SCP or a Deny may still narrow), not merely a principal nobody could read.
 type AdminVerdict struct {
 	IsAdmin   bool
 	Known     bool
 	Denies    []string
 	UnlessSCP bool
+	Grant     bool
 }
 
 // awsAdminVerdict decides the admin signal of an AWS role or user from its
@@ -56,6 +61,25 @@ func awsAdminVerdict(a asset.Asset, p Principal, organizationComplete bool) Admi
 		}
 	}
 	return v
+}
+
+// selfWriteActions are the policy writes a role or user can turn on itself to
+// grant itself anything.
+var selfWriteActions = map[string][]string{
+	"iam_role": {"iam:AttachRolePolicy", "iam:PutRolePolicy"},
+	"iam_user": {"iam:AttachUserPolicy", "iam:PutUserPolicy"},
+}
+
+// grantsItself reports whether perms let principal a write a policy onto
+// itself (an Allow that covers its own ARN, which no Deny takes back there):
+// it can grant itself AdministratorAccess, so it is never known not admin.
+func grantsItself(a asset.Asset, perms []EffectivePermission) bool {
+	for _, action := range selfWriteActions[a.Type] {
+		if allowedOnResource(perms, action, a.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 // withoutUnreadSCPs is p without the marker an unread SCP set leaves
@@ -106,21 +130,34 @@ func awsAdminVerdictOf(a asset.Asset, p Principal, organizationComplete bool) Ad
 	}
 	switch {
 	case !exact && doubtful:
-		return AdminVerdict{}
+		return AdminVerdict{Grant: true}
+	case !exact && grantsItself(a, perms):
+		// iam:* (or a policy write on itself) is admin-equivalent: the
+		// principal can attach AdministratorAccess to itself, a proven
+		// self-attach escalation. Unknown with an admin-wide grant, as the
+		// same cap written as a "Deny every action but iam:*" reads.
+		return AdminVerdict{Grant: true}
 	case !exact:
 		return AdminVerdict{Known: true}
-	case !organizationComplete:
-		return AdminVerdict{}
 	}
-	return judgeDenies(perms, conditional)
+	v := judgeDenies(perms, conditional)
+	switch {
+	case v.Known && !v.IsAdmin:
+		return v // a Deny takes admin away; unread SCPs only narrow further
+	case !organizationComplete:
+		return AdminVerdict{Grant: true}
+	}
+	v.Grant = !v.Known
+	return v
 }
 
 // StampAdmin writes each verdict onto the matching asset's metadata:
 // admin_known always, is_admin only when known, so an unknown principal
 // carries no is_admin a reader could take for "not admin", admin_denies
-// only on an admin that holds narrow Denies, and admin_unless_scp "true" only
-// on an unknown principal that only its unread SCPs keep from admin. Assets
-// without a verdict are left untouched.
+// only on an admin that holds narrow Denies, admin_unless_scp "true" only
+// on an unknown principal that only its unread SCPs keep from admin, and
+// admin_grant "true" only on an unknown principal whose own policies hold an
+// admin-wide grant. Assets without a verdict are left untouched.
 func StampAdmin(assets []asset.Asset, verdicts map[string]AdminVerdict) {
 	for i := range assets {
 		v, ok := verdicts[assets[i].ID]
@@ -135,9 +172,13 @@ func StampAdmin(assets []asset.Asset, verdicts map[string]AdminVerdict) {
 		delete(meta, asset.MetaIsAdmin)
 		delete(meta, asset.MetaAdminDenies)
 		delete(meta, asset.MetaAdminUnlessSCP)
+		delete(meta, asset.MetaAdminGrant)
 		meta[asset.MetaAdminKnown] = "false"
 		if !v.Known && v.UnlessSCP {
 			meta[asset.MetaAdminUnlessSCP] = "true"
+		}
+		if !v.Known && (v.Grant || v.UnlessSCP) {
+			meta[asset.MetaAdminGrant] = "true"
 		}
 		if v.Known {
 			meta[asset.MetaAdminKnown] = "true"

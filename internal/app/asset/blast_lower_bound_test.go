@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // A role's walk reaches only what has an edge: a role with s3:* on a bucket
@@ -79,6 +81,32 @@ func TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor(t *testing.T) {
 	vm, err := svc.BlastRadius(t.Context(), "vm", 0)
 	require.NoError(t, err)
 	assert.Empty(t, vm.LowerBound, "a VM that reaches nothing is a measured zero")
+}
+
+// Nothing modelled reaching a cloud bucket is not "nobody reaches it": an
+// identity policy can grant it without an edge. A repository's ways in are
+// all modelled.
+func TestBlastRadius_InwardWalkOfACloudResourceIsALowerBound(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["bucket"] = Asset{ID: "bucket", Type: "s3_bucket", Provider: "aws"}
+	repo.assets["org/app"] = Asset{ID: "org/app", Type: "github_repo", Provider: "github"}
+	svc := NewService(repo)
+
+	for _, dir := range []Direction{DirIn, DirBoth} {
+		br, err := svc.BlastRadiusDir(t.Context(), "bucket", 0, dir)
+		require.NoError(t, err)
+		assert.Equal(t, graphschema.BlastInwardNote, br.LowerBound, dir)
+	}
+	br, err := svc.BlastRadiusDir(t.Context(), "bucket", 0, DirOut)
+	require.NoError(t, err)
+	assert.Empty(t, br.LowerBound, "outward, a bucket holds no identity")
+	br, err = svc.BlastRadiusDir(t.Context(), "org/app", 0, DirIn)
+	require.NoError(t, err)
+	assert.Empty(t, br.LowerBound)
+
+	rec := blastRequest(NewHandler(svc, nil), "bucket", "?direction=in")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"lower_bound":true`)
 }
 
 // The count the asset page shows is the server's: the internet sentinel and the

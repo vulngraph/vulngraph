@@ -1,4 +1,4 @@
-import { pathSummary, type AttackPath } from "./attackPaths";
+import { hopCount, pathSummary, type AttackPath } from "./attackPaths";
 import { edgeLabel, shortenLabel, typeLabel } from "./labels";
 
 // AttackPathPanel lists candidate internet→admin chains and walks one hop-by-hop.
@@ -57,7 +57,7 @@ export function AttackPathPanel({
                   {pathSummary(p).map(shortenLabel).join(" → ")}
                 </span>
               </div>
-              <div className="mt-0.5 pl-3 text-[11px] uppercase tracking-wide text-text-3">{p.severity} · {p.hops.length} hops</div>
+              <div className="mt-0.5 pl-3 text-[11px] uppercase tracking-wide text-text-3">{p.severity} · {hopCount(p)} {hopCount(p) === 1 ? "hop" : "hops"}</div>
             </button>
           ))}
         </div>

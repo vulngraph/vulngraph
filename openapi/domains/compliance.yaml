@@ -162,18 +162,21 @@ components:
   schemas:
     UnassessedCheck:
       type: object
-      required: [check_id, reason, cloud, resource_type, evidence_keys, assets, asset_ids]
+      required: [check_id, reason, cloud, resource_type, evidence_keys, assets, asset_ids, regions]
       properties:
         check_id: { type: string }
         reason:
           type: string
-          enum: [no_assets, missing_evidence, stale_cloud, unknown_check]
+          enum: [no_assets, missing_evidence, stale_cloud, unknown_check, unread_regions]
           description: >-
             no_assets: no live asset of the type the check grades.
             missing_evidence: some live asset lacks the evidence_keys the check
             reads (the collector did not read them). stale_cloud: the check read
             the estate but its cloud is stale (see the cloud's stale_connectors).
             unknown_check: nothing is known to evaluate the check ID.
+            unread_regions: every asset the check grades sits in a region its
+            connector leaves out (excluded by an admin, or unreachable), so
+            nothing current was read there (see regions).
         cloud: { type: string }
         resource_type: { type: string }
         evidence_keys:
@@ -183,12 +186,17 @@ components:
           type: integer
           description: >-
             For missing_evidence, how many live assets lack the evidence_keys;
-            0 for any other reason. An asset row its connector's latest
-            successful sync did not see is not a live asset.
+            for unread_regions, how many unread assets the check grades; 0 for
+            any other reason. An asset row its connector's latest successful
+            sync did not see is not a live asset.
         asset_ids:
           type: array
           items: { type: string }
-          description: For missing_evidence, up to 10 of those assets, sorted; empty for any other reason.
+          description: For missing_evidence or unread_regions, up to 10 of those assets, sorted; empty for any other reason.
+        regions:
+          type: array
+          items: { type: string }
+          description: For unread_regions, the unread regions those assets sit in, sorted; empty for any other reason.
     ComplianceResourcePage:
       type: object
       required: [control_id, check, items]
@@ -397,7 +405,7 @@ components:
                 enum: [partial_streak, no_recent_success, never_synced]
                 description: '`partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.'
               partial_streak: { type: integer, description: Consecutive partial syncs. }
-              last_success_at: { type: [string, 'null'], format: date-time }
+              last_success_at: { type: [string, 'null'], format: date-time, description: 'When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one.' }
               note:
                 type: string
                 description: The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none.
@@ -421,7 +429,7 @@ components:
               reason:
                 type: string
                 enum: [unreachable, excluded]
-                description: '`unreachable`: never read in full, and unreachable from the collector''s network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector''s excluded_regions setting).'
+                description: '`unreachable`: unreachable from the collector''s network on every sync for more than 24 hours, whether or not it was read in full before; `excluded`: an admin excluded it (the connector''s excluded_regions setting).'
     ComplianceFramework:
       allOf:
         - $ref: '#/components/schemas/ComplianceFrameworkSummary'

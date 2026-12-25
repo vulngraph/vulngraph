@@ -44,7 +44,7 @@ type findingWire struct {
 	OwnerConfidence string                  `json:"owner_confidence,omitempty"`
 	Environment     string                  `json:"environment"`
 
-	LastObservedAt   *time.Time               `json:"last_observed_at"`
+	LastRecordedAt   *time.Time               `json:"last_recorded_at"`
 	ResolvedAt       *time.Time               `json:"resolved_at"`
 	ResolutionReason finding.ResolutionReason `json:"resolution_reason,omitempty"`
 
@@ -68,7 +68,7 @@ func (v FindingView) MarshalJSON() ([]byte, error) {
 		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason,
 		OwnerTeam: f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,
 		Environment:    f.Environment,
-		LastObservedAt: setTime(f.LastObservedAt), ResolvedAt: setTime(f.ResolvedAt),
+		LastRecordedAt: setTime(f.LastRecordedAt), ResolvedAt: setTime(f.ResolvedAt),
 		ResolutionReason: f.ResolutionReason,
 		SuppressionKnown: v.SuppressionKnown, IsSuppressed: v.IsSuppressed,
 		ExceptionExpired: v.ExceptionExpired, Suppression: v.Suppression,

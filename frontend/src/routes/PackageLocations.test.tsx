@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { blastHeading, emptyBlastNotice, imageLabel, installProbe, installedSummary, runningLabel } from "../lib/locations";
+import { blastHeading, blastWalkDirection, emptyBlastNotice, imageLabel, installProbe, installedSummary, reachers, runningLabel } from "../lib/locations";
 import { provenanceLabel } from "../components/InstalledIn";
 
 const PKG = "pkg:pypi/example-lib@1.2.0";
@@ -190,7 +190,7 @@ test("a non-package asset with an empty outgoing walk is not Isolated when other
     http.get("/api/assets/i-9", () => HttpResponse.json(asset)),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/assets/i-9/blast-radius", ({ request }) =>
-      new URL(request.url).searchParams.get("direction") === "in"
+      new URL(request.url).searchParams.get("direction") === "reached_by"
         ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, reachable: 1, truncated: false, sentinels: [], assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
         : HttpResponse.json({ seed_id: "i-9", max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
@@ -366,10 +366,30 @@ test("an asset page's walk is named for what it counts, never a package's blast 
   expect(blastHeading("both", false, 2)).toEqual({ title: "Connections", count: "2 connected" });
 });
 
+// An exposed Lambda read "Isolated — nothing can reach this asset": the
+// internet reaching it is a sentinel, and a floor is never isolation.
+test("Reached by names the internet, walks the attack backwards and never calls a floor isolated", () => {
+  expect(blastHeading("in", false, 0, true)).toEqual({ title: "Reached by", count: "the internet reaches it" });
+  expect(blastHeading("in", false, 2, true)).toEqual({ title: "Reached by", count: "the internet and 2 assets reach it" });
+  expect(blastWalkDirection("in", false)).toBe("reached_by");
+  expect(blastWalkDirection("in", true)).toBe("in");
+  expect(blastWalkDirection("attack", false)).toBe("attack");
+  expect(reachers({ assets: [{}, {}], sentinels: [{ type: "internet" }] })).toEqual({ assets: 1, internet: true });
+  const floor = "identities whose policies grant access to it are not modelled";
+  for (const dir of ["in", "attack"] as const) {
+    const n = emptyBlastNotice(dir, { status: "ready", count: 0, floor });
+    expect(n.kind).toBe("unknown");
+    expect(n.message).toContain(floor);
+    expect(n.message).not.toMatch(/Isolated/);
+  }
+});
+
 test("a tag_commit link names the tag and how many repositories the search covered", () => {
   expect(provenanceLabel({ id: "r", name: "example/app", provenance: "tag_commit", confidence: "low", tag: "abc1234", searched_repos: "51" }))
     .toBe("the image tag abc1234 is a commit of the repository, the only commit it names among the 51 repositories searched");
   expect(provenanceLabel({ id: "r", name: "example/app", provenance: "image_ref" })).toBe("a file in the repository names this image");
+  expect(provenanceLabel({ id: "r", name: "example/app", provenance: "build_push" })).toBe("a workflow in the repository pushes this image");
+  expect(provenanceLabel({ id: "r", name: "example/app", provenance: "compose_build" })).toBe("a compose file in the repository builds this image");
   expect(provenanceLabel({ id: "r", name: "example/app", provenance: "tag_commit", tag: "abc1234", oci_source: "agrees" }))
     .toBe("the image tag abc1234 is a commit of the repository; the image's OCI source annotation names the same commit");
 });

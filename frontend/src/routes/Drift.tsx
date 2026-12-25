@@ -209,21 +209,17 @@ export function Drift() {
                     {ev.region && (
                       <span className="text-[11px] text-text-3">{ev.region}</span>
                     )}
-                    {/* new_asset: public IP shown as "now exposed" */}
-                    {ev.kind === "new_asset" && ev.public_ip && (
-                      <span className="rounded bg-teal/10 px-1.5 py-0.5 font-mono text-[11px] text-teal">
-                        now exposed: {ev.public_ip}
-                      </span>
-                    )}
-                    {/* new_exposure: internet-reachable callout */}
+                    {/* new_exposure: internet-reachable callout. Only this kind
+                        is an exposure change (the Exposed filter's set); a
+                        first-seen asset with a public IP just has one. */}
                     {ev.kind === "new_exposure" && ev.public_ip && (
                       <span className="rounded bg-red/10 px-1.5 py-0.5 text-[11px] font-medium text-red">
                         ⚠ Now internet-reachable: <span className="font-mono text-teal">{ev.public_ip}</span>
                       </span>
                     )}
                     {/* other kinds: plain IP */}
-                    {ev.kind !== "new_asset" && ev.kind !== "new_exposure" && ev.public_ip && (
-                      <span className="font-mono text-[11px] text-teal">{ev.public_ip}</span>
+                    {ev.kind !== "new_exposure" && ev.public_ip && (
+                      <span className="text-[11px] text-text-3">public IP <span className="font-mono text-teal">{ev.public_ip}</span></span>
                     )}
                   </div>
 

@@ -46,9 +46,9 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 		return result, err
 	}
 	if len(walk.nodes) == 0 {
-		// An AWS identity that reaches nothing modelled is a floor of 0, as
-		// BlastRadiusAccounts reports it, never "touches nothing".
-		result.LowerBound = blastLowerBoundFor(dir, result.Assets)
+		// A seed with no modelled edge is still a floor when its own grants
+		// or what reaches it are not modelled: zero is not "reaches nothing".
+		result.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)
 		return result, nil
 	}
 	ids := blastNodeIDs(walk.nodes)
@@ -75,18 +75,60 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if dir == DirAttack && len(result.Assets) == 1 && len(result.Sentinels) > 0 {
 		return result, fmt.Errorf("BlastRadius: %w", BlastOnlySentinels(seed.Type))
 	}
-	result.LowerBound = blastLowerBoundFor(dir, result.Assets)
+	result.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)
 	return result, nil
 }
 
-// blastLowerBoundFor is why a walk in dir over assets is a floor. Outward, an
-// AWS identity's unmodelled grants are reach the walk misses; inward they are
-// not what is asked.
-func blastLowerBoundFor(dir Direction, assets []Asset) string {
-	if dir == DirAttack || dir == DirOut {
+// blastLowerBoundFor is why a walk in dir from seed counts only a floor, or "".
+// Outward, an AWS identity the walk holds has grants no edge models. Inward,
+// a cloud resource can be reached through an identity policy grant the graph
+// does not model either, so "nothing reaches it" is never measured; a
+// reached-by walk says which access of the seed's provider is not modelled.
+func blastLowerBoundFor(dir Direction, seed Asset, assets []Asset) string {
+	switch dir {
+	case DirAttack, DirOut:
 		return BlastLowerBoundOf(assets)
+	case DirReachedBy:
+		return ReachedByLowerBound(seed)
 	}
-	return ""
+	if out := BlastLowerBoundOf(assets); dir == DirBoth && out != "" {
+		return out
+	}
+	return graphschema.BlastInwardLowerBoundReason(string(seed.Provider))
+}
+
+// ReachedByCloudIAMNote is why what reaches a cloud resource is a floor: the
+// graph records who reads a secret and who assumes a role, not the other
+// grants identity policies hold on it.
+const ReachedByCloudIAMNote = "identities whose policies grant access to it (S3, DynamoDB, KMS, invoke and the like) " +
+	"are not modelled, only secret reads and role assumption, so more may reach it"
+
+// ReachedByKubernetesNote, ReachedByGitHubNote and ReachedByUnmodelledNote are
+// why what reaches a cluster object, a GitHub asset or any other asset is a
+// floor: the access that reaches it there is not modelled as edges.
+const (
+	ReachedByKubernetesNote = "subjects whose RBAC roles grant access to it (get, exec, patch and the like) are not modelled, " +
+		"only workload identities and service exposure, so more may reach it"
+	ReachedByGitHubNote = "people, teams and tokens with access to the repository or organization are not modelled, " +
+		"only app installations, workflow tokens and declared grants, so more may reach it"
+	ReachedByUnmodelledNote = "the access that reaches this kind of asset is not modelled as graph edges, so more may reach it"
+)
+
+// ReachedByLowerBound is why a reached-by walk from seed counts only a floor
+// of what reaches it. No provider's inbound access is modelled in full, so a
+// walk that found no one is never "nothing can reach this asset": a bucket
+// read "Isolated" while any role granted s3:* on it reaches it without an
+// edge, and a repository while every collaborator could push to it.
+func ReachedByLowerBound(seed Asset) string {
+	switch seed.Provider {
+	case ProviderAWS, ProviderGCP, ProviderAzure, ProviderOCI:
+		return ReachedByCloudIAMNote
+	case ProviderKubernetes:
+		return ReachedByKubernetesNote
+	case ProviderGitHub:
+		return ReachedByGitHubNote
+	}
+	return ReachedByUnmodelledNote
 }
 
 // BlastRadiusAccounts uses the identical traversal and node budget as the full
@@ -453,5 +495,19 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 			break
 		}
 	}
+	result.edges = edgesWithin(result.edges, seen)
 	return result, nil
+}
+
+// edgesWithin keeps the edges both of whose endpoints the walk reports. A hop
+// cut by the budget fetched edges to nodes it then dropped; served, they drew
+// a node per dropped endpoint, so a walk reporting 500 assets drew about twice that.
+func edgesWithin(edges []Edge, kept map[string]bool) []Edge {
+	out := edges[:0]
+	for _, e := range edges {
+		if kept[e.SrcID] && kept[e.DstID] {
+			out = append(out, e)
+		}
+	}
+	return out
 }

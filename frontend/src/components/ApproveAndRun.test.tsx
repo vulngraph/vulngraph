@@ -196,6 +196,9 @@ const pendingDecision = {
   target_id: "f1",
   target_title: "Public bucket",
   details: JSON.stringify({ action_class: "remediate", outcome: "parked_for_approval", summary: "block public access" }),
+  // Only the finding's current pending decision carries a plan digest, and
+  // only that row offers a verdict or a run.
+  plan_digest: "digest-of-the-shown-plan",
 };
 
 async function openPanel(role: "admin" | "viewer") {

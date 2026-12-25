@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/belief"
@@ -146,7 +147,11 @@ func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
 // SavedQueryReader lists the saved Cypher queries. *savedquery.Service implements it.
 type SavedQueryReader interface {
 	List(ctx context.Context) ([]savedquery.SavedQuery, error)
+	ListRuns(ctx context.Context, id string, limit int) ([]savedquery.Run, error)
 }
+
+// maxSavedQueryRuns is the run history GET /api/saved-queries/{id}/runs serves.
+const maxSavedQueryRuns = 50
 
 // WithSavedQueries registers the read-only list_saved_queries tool. It lists;
 // running one is run_cypher with its text, under that tool's own guard.
@@ -156,14 +161,31 @@ func (h *Handler) WithSavedQueries(r SavedQueryReader) *Handler {
 		Annotations: annRead,
 		Description: "The saved Cypher queries, as GET /api/saved-queries: name, description, the Cypher text, its schedule and alerting, and the outcome of its newest run " +
 			"(schedule_error set means the stored schedule can never fire, so the detection is not running). " +
-			"This only lists them: to run one, pass its cypher to run_cypher.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			"This only lists them: to run one, pass its cypher to run_cypher. " +
+			"id adds runs, that query's run history newest first (GET /api/saved-queries/{id}/runs, at most 50): when it ran, node and edge counts, trigger, status and error.",
+		InputSchema: objSchema(map[string]any{
+			"id": strProp("optional: a saved query's id, to also return its run history"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			id, err := optionalString(args, "id")
+			if err != nil {
+				return nil, fmt.Errorf("list_saved_queries: %w", err)
+			}
 			qs, err := r.List(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("list_saved_queries: %w", err)
 			}
-			return savedquery.NewListResponse(qs), nil
+			if id == "" {
+				return savedquery.NewListResponse(qs), nil
+			}
+			if !slices.ContainsFunc(qs, func(q savedquery.SavedQuery) bool { return q.ID == id }) {
+				return nil, errNotFound("saved query", id)
+			}
+			runs, err := r.ListRuns(ctx, id, maxSavedQueryRuns)
+			if err != nil {
+				return nil, fmt.Errorf("list_saved_queries: runs: %w", err)
+			}
+			return map[string]any{"queries": savedquery.NewListResponse(qs), "id": id, "runs": savedquery.NewRunsResponse(runs)}, nil
 		},
 	})
 	return h

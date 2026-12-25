@@ -97,3 +97,21 @@ func TestMissingAssetIs404(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), `id="root"`)
 	require.Equal(t, revalidate, rec.Header().Get("Cache-Control"))
 }
+
+// /assets and /assets/{id} are client routes (the asset inventory and an
+// asset's page): only a real file under assets/ is served from there, and a
+// missing name that is not a hashed bundle file is the SPA, not the 404.
+func TestAssetsClientRoutesFallBackToSPA(t *testing.T) {
+	h := spaHandler(testSite())
+	for _, p := range []string{"/assets", "/assets/", "/assets/i-0123456789abcdef0", "/assets/example.internal", "/assets/arn:aws:s3:::example-bucket"} {
+		rec := get(h, p, "gzip")
+		require.Equal(t, http.StatusOK, rec.Code, p)
+		require.Contains(t, rec.Body.String(), `id="root"`, p)
+		require.Equal(t, revalidate, rec.Header().Get("Cache-Control"), p)
+	}
+	for _, p := range []string{"/assets/index-gone999.js", "/assets/style-Ab_9xYz1.css", "/assets/index-Ab_9xYz1.js.map", "/assets/font-Ab_9xYz1.woff2"} {
+		rec := get(h, p, "gzip")
+		require.Equal(t, http.StatusNotFound, rec.Code, p)
+		require.NotContains(t, rec.Body.String(), `id="root"`, p)
+	}
+}

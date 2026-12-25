@@ -235,7 +235,7 @@ components:
     QueueItem:
       type: object
       description: One pending decision cluster (check + action class) awaiting a verdict.
-      required: [cluster_key, title, action_class, outcome, worst_score, blast_radius, count, resources, finding_ids, decided_at, confidence_reason]
+      required: [cluster_key, title, action_class, outcome, worst_score, blast_radius, count, resources, finding_ids, plan_digest, decided_at, confidence_reason]
       properties:
         cluster_key: { type: string }
         title: { type: string }
@@ -270,8 +270,10 @@ components:
         safety_band: { type: string, description: "Most cautious safe-to-fix band across the cluster — safe | caution | risky." }
         unused_count: { type: integer, description: "Findings in the cluster whose resource looks decommissioned (stale / inactive / orphaned) — the evidence for confident bulk approval." }
         count: { type: integer }
+        stale_count: { type: integer, description: "Decisions in the cluster made under an older reasoning logic version. Their plan is never the summary, and approving the cluster is refused (409) until they are decided again; deny and risk_accepted still resolve them." }
         resources: { type: integer }
         finding_ids: { type: array, items: { type: string } }
+        plan_digest: { type: string, description: "Identifies what this card shows: the plan summary (case and whitespace aside), the blast radius and whether it is a floor, and the conclusion (outcome, action class, confidence and safety bands, guardrails). An approval or risk acceptance of the card sends it back as plan_digest, and is refused with 409 when any of it changed since." }
         sample_targets: { type: array, items: { type: string } }
         decided_at: { type: string, format: date-time }
         confidence_effective_n: { type: number, description: "Decay-weighted evidence accrued so far for this cluster's (action class, dominant resource type) confidence key. 0 when unknown." }
@@ -293,3 +295,4 @@ components:
         action_class: { type: string, description: "Optional. When set it must equal the pending decisions' action class (409 otherwise); the recorded class always comes from the decisions." }
         verdict: { type: string, enum: [approved, risk_accepted, denied] }
         note: { type: string }
+        plan_digest: { type: string, description: "Required to approve or accept risk: the plan_digest of the queue card or decision row the governor read. 409 when the decisions now show another plan summary, blast radius or conclusion (a person approves the plan they saw). Not needed to deny." }

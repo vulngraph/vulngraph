@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
@@ -24,6 +25,22 @@ func isSecretFinding(f finding.Finding) bool {
 	return f.Source == "ghas_secrets"
 }
 
+// isCredentialIdentifier reports whether a leaked secret is the identifier
+// half of a credential pair rather than a secret: an OAuth client ID, an
+// access key ID (AWS, Google Cloud Storage HMAC and the like). The secret_type
+// slug names it ("google_oauth_client_id", "aws_access_key_id",
+// "google_cloud_storage_user_access_key_id"). An identifier alone
+// authenticates nothing; its paired secret, when leaked too, is a finding of
+// its own (aws_secret_access_key, google_oauth_client_secret), and that one is
+// graded as the working credential it may be.
+func isCredentialIdentifier(f finding.Finding) bool {
+	if !isSecretFinding(f) {
+		return false
+	}
+	slug := strings.ToLower(f.CheckID)
+	return strings.HasSuffix(slug, "_client_id") || strings.HasSuffix(slug, "_key_id")
+}
+
 // isWebVulnFinding reports whether a finding is an active web-scan vulnerability
 // (nuclei), confirmed by probing a live target — so it is real and often
 // directly exploitable, unlike a static misconfiguration.
@@ -36,6 +53,27 @@ func isWebVulnFinding(f finding.Finding) bool {
 // floored into the reasoning pipeline rather than the actionable band.
 func isCodeFinding(f finding.Finding) bool {
 	return f.Source == "iac" || f.Source == "ghas_code_scanning"
+}
+
+// isCIDefinitionFinding reports whether a code finding is about the
+// repository's CI itself: a GitHub Actions rule (CodeQL's actions/* queries:
+// code injection, untrusted checkout, artifact or cache poisoning) or any
+// finding in a workflow or action definition. Its blast radius IS the
+// repository's CI graph (the workflows, their App token scopes and OIDC
+// roles), so it is scored on it like any graph resource.
+func isCIDefinitionFinding(f finding.Finding) bool {
+	if !isCodeFinding(f) {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(f.CheckID), "actions/") {
+		return true
+	}
+	for _, p := range []string{f.Metadata[finding.CodeScanPathKey], f.Metadata["iac_file"]} {
+		if strings.HasPrefix(p, ".github/workflows/") || strings.HasPrefix(p, ".github/actions/") {
+			return true
+		}
+	}
+	return false
 }
 
 // k8sRBACResourceTypes are the Kubernetes RBAC objects whose findings describe a
@@ -75,8 +113,9 @@ func signalFloor(f finding.Finding) int {
 	switch {
 	case isSecretFinding(f):
 		// A leaked credential that may still work is act-now. High/critical →
-		// actionable. One known not to work — a provider's test-mode key, or one
-		// GitHub's validity check reports inactive — is floored into reasoning
+		// actionable. One known not to work — the identifier half of a pair, a
+		// provider's test-mode key, or one GitHub's validity check reports
+		// inactive — is floored into reasoning
 		// only, matching the contained class the must-fix classifier gives it
 		// (credentialNotLive): an actionable floor here would leave it
 		// "contained" and High at once. Unknown validity keeps the actionable
@@ -140,6 +179,12 @@ func (SignalFloor) Evaluate(_ context.Context, f finding.Finding) (Factor, bool,
 		Floor:  floor,
 		Detail: signalFloorDetail(f.Source, band),
 	}, true, nil
+}
+
+// codeFindingBlastDetail is the blast-radius factor of a finding declared in
+// code, which adds nothing (BlastRadius.Evaluate).
+func codeFindingBlastDetail(family string) string {
+	return "not scored: " + family + " findings are declared in code; the repository's CI graph is not their blast radius"
 }
 
 // signalFloorDetail says what the floor does and nothing about the resource's

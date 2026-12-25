@@ -129,11 +129,7 @@ func kindCond(k Kind) string { return kindCondOn("type", k) }
 // (ClickHouse error 184 for an aggregate in WHERE).
 func kindCondOn(col string, k Kind) string {
 	if k == KindResource {
-		var other []string
-		for _, kk := range []Kind{KindCode, KindSoftware, KindIdentity} {
-			other = append(other, KindTypes[kk]...)
-		}
-		return col + " NOT IN (" + quotedCSV(other) + ")"
+		return col + " NOT IN (" + quotedCSV(nonResourceTypes()) + ")"
 	}
 	return col + " IN (" + quotedCSV(KindTypes[k]) + ")"
 }

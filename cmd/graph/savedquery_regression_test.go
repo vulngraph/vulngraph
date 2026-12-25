@@ -152,6 +152,9 @@ type seedOnlyConfirmer struct{ svc *graphstore.Service }
 // BlastCorrelated stands in for a correlation sweep that covers every seed.
 func (seedOnlyConfirmer) BlastCorrelated(context.Context, string) error { return nil }
 
+// ByIDs has no rows: the members keep the adjacency's facts.
+func (seedOnlyConfirmer) ByIDs(context.Context, []string) ([]asset.Asset, error) { return nil, nil }
+
 func (c seedOnlyConfirmer) BlastRadius(_ context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
 	seed, _ := c.svc.BlastSeed(seedID)
 	_, nodes, lowerBound, _ := c.svc.TryBlastExpand([]string{seedID})

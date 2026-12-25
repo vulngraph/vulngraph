@@ -7,6 +7,11 @@ import { assetViewQuery, type AssetSort, type AssetView } from "./assetListParam
 import {
   api,
   APIError,
+  type CostAnomalyPage,
+  type CostAtRiskResponse,
+  type CostOpportunities,
+  type CostSpendSummary,
+  type CostStatusResponse,
   type InstallSkillResponse,
   type OwnerKeySuggestions,
   type OwnerSettings,
@@ -157,6 +162,9 @@ export type FindingFilter = {
   environment?: string; // prod | staging | dev | unknown (server-side)
   limit?: number; // page size; the API caps it. Used for cheap probes, not just paging.
   source_groups?: boolean; // each package finding's source_group, to fold binary siblings
+  ids?: string[]; // exact finding ids (a hotspot)
+  cluster?: string; // a review-queue cluster key, read again on the server
+  live_only?: boolean; // one check's live evidence, as a compliance control counts it
 } & FindingCheckFilter;
 
 // FindingCheckFilter narrows findings by what their check names; the list and
@@ -242,6 +250,9 @@ export function useFindings(filter: FindingFilter = {}, { keepPrevious = false }
       if (filter.environment) params.set("environment", filter.environment);
       if (filter.limit) params.set("limit", String(filter.limit));
       if (filter.source_groups) params.set("source_groups", "true");
+      if (filter.ids && filter.ids.length > 0) params.set("ids", filter.ids.join(","));
+      if (filter.cluster) params.set("cluster", filter.cluster);
+      if (filter.live_only) params.set("live_only", "true");
       setCheckParams(params, filter);
       if (pageParam) params.set("cursor", pageParam);
       const qs = params.toString();
@@ -922,20 +933,26 @@ export async function fetchAssetsForExport(view: AssetView): Promise<AssetExport
   }
 }
 
-// useAssetFacets fetches the counts beside the Assets page's filter chips.
-export function useAssetFacets() {
+// useAssetFacets fetches the counts beside the Assets page's filter chips,
+// within the kind tab ("" is every kind), so a count is what selecting it
+// returns in that tab. Switching tabs keeps the last counts until the new
+// ones arrive, rather than dropping the tabs.
+export function useAssetFacets(kind: string) {
   return useQuery({
-    queryKey: ["asset-facets"],
-    queryFn: () => api.get<AssetFacets>("/api/assets/facets"),
+    queryKey: ["asset-facets", kind],
+    queryFn: () => api.get<AssetFacets>(kind ? `/api/assets/facets?kind=${encodeURIComponent(kind)}` : "/api/assets/facets"),
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 
-// useAssetTagValues fetches one tag key's values for the tag filter.
-export function useAssetTagValues(key: string) {
+// useAssetTagValues fetches one tag key's values for the tag filter, counted
+// within the kind tab in view ("" for every kind), as the other filter counts are.
+export function useAssetTagValues(key: string, kind = "") {
   return useQuery({
-    queryKey: ["asset-tag-values", key],
-    queryFn: () => api.get<AssetTagValues>(`/api/assets/tag-values?key=${encodeURIComponent(key)}`),
+    queryKey: ["asset-tag-values", key, kind],
+    queryFn: () => api.get<AssetTagValues>(
+      `/api/assets/tag-values?key=${encodeURIComponent(key)}${kind ? `&kind=${encodeURIComponent(kind)}` : ""}`),
     enabled: key !== "",
     staleTime: 60_000,
   });
@@ -998,7 +1015,7 @@ export function prefetchAsset(qc: QueryClient, id: string) {
 // "attack" (the blast radius: what this asset can reach, walked as every other
 // surface walks it — default), "in" (what can reach it), or "both". Count a
 // blast radius with the response's reachable, never the asset list's length.
-export function useBlastRadius(id: string, direction: "attack" | "in" | "both" = "attack", enabled = true) {
+export function useBlastRadius(id: string, direction: "attack" | "in" | "both" | "reached_by" = "attack", enabled = true) {
   return useQuery({
     queryKey: ["blast-radius", id, direction],
     queryFn: () => api.get<BlastRadius>(`/api/assets/${encodeURIComponent(id)}/blast-radius?direction=${direction}`),
@@ -1332,6 +1349,57 @@ export function useConnectors() {
   return useQuery({ queryKey: ["connectors"], queryFn: () => api.get<Connector[]>("/api/connectors") });
 }
 
+// ── Cost ─────────────────────────────────────────────────────────────────────
+// The Cost page's reads. MCP get_cost_summary returns the same four bodies.
+
+/** Billed AWS spend (actual, Cost Explorer) over the last 30 stored days. */
+export function useCostSummary() {
+  return useQuery({
+    queryKey: ["cost-summary"],
+    queryFn: () => api.get<CostSpendSummary>("/api/cost/summary"),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/** Idle resources priced as estimated monthly savings (list prices). */
+export function useCostOpportunities() {
+  return useQuery({
+    queryKey: ["cost-opportunities"],
+    queryFn: () => api.get<CostOpportunities>("/api/cost/opportunities"),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/** Why the billing panels are (or are not) empty. */
+export function useCostStatus() {
+  return useQuery({
+    queryKey: ["cost-status"],
+    queryFn: () => api.get<CostStatusResponse>("/api/cost/status"),
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+/** Billed resource types carrying serious findings, at the server's default floor (the high band). */
+export function useCostAtRisk() {
+  return useQuery({
+    queryKey: ["cost-at-risk"],
+    queryFn: () => api.get<CostAtRiskResponse>("/api/findings/cost-at-risk"),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** One collected connector's spend anomalies. */
+export function costAnomaliesQuery(connectorID: string) {
+  return queryOptions({
+    queryKey: ["cost-anomalies", connectorID],
+    queryFn: () => api.get<CostAnomalyPage>(`/api/cost/anomalies?connector_id=${encodeURIComponent(connectorID)}`),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
 export function useCreateConnector() {
   const qc = useQueryClient();
   return useMutation({
@@ -1502,12 +1570,15 @@ export function useTestConnector() {
 // useDecisionsInfinite's filter: it is part of queryKey, so switching it
 // mounts a fresh query instead of re-filtering whatever page happened to
 // already be loaded under the old key.
+// The key is the request: no class and an empty class send the same URL, so
+// they share one cache entry (Decisions asks for both and fetched it twice).
 export function useQueue(actionClass?: string) {
+  const cls = actionClass ?? "";
   return useQuery({
-    queryKey: ["queue", actionClass],
+    queryKey: ["queue", "list", cls],
     queryFn: () => {
       const params = new URLSearchParams();
-      if (actionClass) params.set("action_class", actionClass);
+      if (cls) params.set("action_class", cls);
       const qs = params.toString();
       return api.get<Queue>(`/api/queue${qs ? `?${qs}` : ""}`);
     },
@@ -1538,6 +1609,9 @@ export interface ResolveInput {
   action_class?: string;
   verdict: "approved" | "risk_accepted" | "denied";
   note?: string;
+  // The digest of the plan the governor read (the card's or the decision
+  // row's plan_digest): an approval of any other plan is refused.
+  plan_digest?: string;
 }
 
 // useResolveDecision records the governor's verdict on a queued cluster, then

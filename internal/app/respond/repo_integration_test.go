@@ -4,6 +4,7 @@ package respond
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func TestCHRepo_DecisionsSummary_HotspotsRespectLimitParameter(t *testing.T) {
 		for i := 0; i < 3; i++ { // HAVING n >= 3
 			require.NoError(t, repo.Record(ctx, AuditEvent{
 				TS: ts, Actor: "agent", Action: "decision",
-				TargetType: "finding", TargetID: target, Details: `{"outcome":"escalated"}`,
+				TargetType: "finding", TargetID: target, Details: fmt.Sprintf(`{"outcome":"escalated","evidence":"e%d"}`, i),
 			}))
 		}
 	}
@@ -102,7 +103,7 @@ func TestCHRepo_DecisionsSummary_HotspotsRespectLimitParameter(t *testing.T) {
 			got++
 		}
 		return nil
-	}, selectEscalationHotspots, hotspotWindowDays, 2))
+	}, selectEscalationHotspots, hotspotWindowDays, hotspotWindowDays, 2))
 	require.Equal(t, 2, got, "the LIMIT parameter must actually constrain the result count, not just accept an arg and ignore it")
 }
 
@@ -122,7 +123,7 @@ func TestCHRepo_EscalationHotspots_HonourWindow(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		require.NoError(t, repo.Record(ctx, AuditEvent{
 			TS: old, Actor: "agent", Action: "decision",
-			TargetType: "finding", TargetID: target, Details: `{"outcome":"escalated"}`,
+			TargetType: "finding", TargetID: target, Details: fmt.Sprintf(`{"outcome":"escalated","evidence":"e%d"}`, i),
 		}))
 	}
 

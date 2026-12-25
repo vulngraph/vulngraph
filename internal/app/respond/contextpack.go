@@ -3,6 +3,7 @@ package respond
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -512,7 +513,7 @@ func ageBucket(now time.Time, a asset.Asset) string {
 // privilege-path signature. Folded into the change fingerprint.
 func (p ContextPack) fingerprintExtra() []string {
 	extra, sweep := p.fingerprintParts()
-	extra = append(extra, sweep...)
+	extra = slices.Concat(extra, sweep, p.fingerprintMembers())
 	sort.Strings(extra)
 	return extra
 }
@@ -607,6 +608,15 @@ func (p ContextPack) fingerprintParts() (extra, sweep []string) {
 		extra = append(extra, sc.fingerprintParts()...)
 	}
 	return extra, sweep
+}
+
+// fingerprintMembers are the context parts that name ephemeral members by id
+// (reasoncache FingerprintInput.Members).
+func (p ContextPack) fingerprintMembers() []string {
+	if p.SupplyChain == nil {
+		return nil
+	}
+	return p.SupplyChain.fingerprintMembers()
 }
 
 // epssBand maps a raw EPSS probability to a human-readable band.

@@ -278,6 +278,29 @@ limits are in [capabilities](capabilities.md).
   when an application's destination covers every path; a path-limited destination, a port or other
   destination the collector does not parse, and a wildcard hostname leave it `unknown`. Neither
   Access coverage nor a tunnel says the origin is reachable from the internet.
+- **Only an ECR repository's newest images are scanned.** A repository's newest 20 pushes are
+  listed and scanned, at most 500 per region. The repository's `image_coverage` says so: `partial`
+  with `images_in_registry` and `images_listed` when older images are left out, `unknown` when its
+  images were not read. A finding-free partial repository is not a clean one.
+- **Some AWS resources retire while AWS still lists them as going.** A listing that leaves out a
+  resource in a terminal-but-not-yet-gone state retires it: an OpenSearch domain marked deleted, a
+  Private CA in `DELETED` (still restorable within its restore window), an EMR cluster that is
+  `TERMINATING`, and an SSM parameter whose type changed from SecureString (`ssm_parameter` holds
+  SecureString parameters only). Each is accepted: none can serve traffic again without a deliberate
+  restore, which brings it back on the next sync. A spot fleet in `cancelled_running` is kept, since
+  its instances still run.
+- **AWS-managed IAM policies are never retired.** An AWS-managed policy is global and owned by no
+  account, so no account's listing retires it; it stays until the asset freshness expiry after the
+  last account stops attaching it. An organization CloudTrail trail is attributed to the management
+  account its ARN names, so filtering a member account's assets no longer lists it.
+- **Some AWS resources are never retired by a sync.** KMS keys, SQS queues, EventBridge buses (the
+  default bus is not inventoried unless it has a policy), API Gateway REST and
+  HTTP APIs, load balancers, WAF ACLs and rule groups, SSM documents, EKS node groups, ECS clusters,
+  services and task definitions, AMIs, S3 access points, ECR images and every global resource (IAM,
+  S3 buckets, CloudFront, Route 53) have no deletion scope yet: their listing either drops a resource
+  when a per-resource read fails, shares an asset type with another collector, or (IAM's AWS-managed
+  policies, ECR image digests) has an id other accounts share. A deleted one stays in inventory, with
+  its open findings, until the asset freshness expiry.
 - **Cloudflare assets are never retired by a sync.** The collector declares no deletion scope, so a zone,
   DNS record, Access application or tunnel removed from Cloudflare stays in inventory until the asset
   freshness expiry. A proxied record's stored `access_coverage` is not refreshed in a sync where its
@@ -379,7 +402,8 @@ limits are in [capabilities](capabilities.md).
   page is a row of its own. The environment filter is decided per asset by the classifier, so it
   reads up to 1,000 rows per page in the page's order, and a page it could not fill says so and
   continues on Load more. The risk and finding-count sorts and the KEV, must-fix and risk-band
-  filters are cut from the estate-wide top 2,000 resources with open findings, and the page says
+  filters are cut from the top 2,000 resources with open findings of the type filtered, else the kind
+  tab (estate-wide under All kinds), and the page says
   when the ranking stopped there; an asset ranked below them is not in those views even when it
   matches every other filter. Network interfaces are not collected as
   assets, so an interface's secondary addresses are not searchable; an Elastic IP is found by its

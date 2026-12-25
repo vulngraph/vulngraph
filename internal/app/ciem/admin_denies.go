@@ -28,20 +28,21 @@ type PrivilegeRelevantAction struct {
 // organizations:LeaveOrganization or iam:CreateServiceLinkedRole does not,
 // since the rest of the pattern stays granted.
 //
-//   - A Deny of "*", iam:*, or the IAM write and PassRole set (iam:Create*,
-//     iam:Put*Policy, iam:Attach*Policy, iam:PassRole,
-//     iam:UpdateAssumeRolePolicy), unconditional and on every resource, makes
-//     the principal known not admin: it can no longer grant itself anything.
-//   - A Deny of sts:AssumeRole or organizations:* alone, or of any pattern
-//     here but Condition-gated or limited to some resources, leaves it
-//     unknown.
+//   - Only a Deny of "*", unconditional and on every resource, removes every
+//     admin path and makes the principal known not admin.
+//   - A Deny of iam:*, of one IAM write or iam:PassRole, of sts:AssumeRole or
+//     organizations:*, or of any pattern here but Condition-gated or limited
+//     to some resources, leaves it unknown: the rest of "*" keeps other
+//     routes (a PassRole denied leaves policy writes; iam:* denied leaves
+//     sts:AssumeRole into an admin role), so no such Deny proves it short of
+//     admin.
 //   - A Deny that covers none of them (a region lock that exempts IAM, STS and
 //     Organizations, a guardrail on CloudTrail or on one service) leaves the
 //     principal admin, and the Deny is noted on it as admin_denies.
 var PrivilegeRelevantActions = []PrivilegeRelevantAction{
-	{"*", true}, {"iam:*", true},
-	{"iam:Create*", true}, {"iam:Put*Policy", true}, {"iam:Attach*Policy", true},
-	{"iam:PassRole", true}, {"iam:UpdateAssumeRolePolicy", true},
+	{"*", true}, {"iam:*", false},
+	{"iam:Create*", false}, {"iam:Put*Policy", false}, {"iam:Attach*Policy", false},
+	{"iam:PassRole", false}, {"iam:UpdateAssumeRolePolicy", false},
 	{"sts:AssumeRole", false}, {"organizations:*", false},
 }
 
@@ -67,9 +68,14 @@ func judgeDenies(perms []EffectivePermission, conditional []actionResource) Admi
 		d := actionResource{action: perm.Action, resource: perm.Resource, notActions: perm.NotActions, notResources: perm.NotResources}
 		if denyCoversEveryResource(d) {
 			// "Deny every action but these" on every resource is an allow-list:
-			// it caps the principal to its exceptions, like the Allow-list SCP
-			// it is equivalent to.
+			// it caps the principal to its exceptions. Exceptions that keep a
+			// privilege-relevant action (Deny NotAction iam:* leaves every IAM
+			// write) leave a route to admin, so the verdict is unknown; any
+			// other allow-list makes the principal known not admin.
 			if len(d.notActions) > 0 && !slices.ContainsFunc(d.notActions, func(ex string) bool { return onlyStars(strings.TrimSpace(ex)) }) {
+				if exceptionsKeepAdminRoute(d.notActions) {
+					return AdminVerdict{}
+				}
 				return AdminVerdict{Known: true}
 			}
 			definite = append(definite, d)
@@ -95,6 +101,16 @@ func judgeDenies(perms []EffectivePermission, conditional []actionResource) Admi
 	}
 	slices.Sort(notes)
 	return AdminVerdict{IsAdmin: true, Known: true, Denies: slices.Compact(notes)}
+}
+
+// exceptionsKeepAdminRoute reports whether the exceptions of an allow-list
+// Deny keep an action some privilege-relevant pattern names.
+func exceptionsKeepAdminRoute(exceptions []string) bool {
+	return slices.ContainsFunc(exceptions, func(ex string) bool {
+		return slices.ContainsFunc(PrivilegeRelevantActions[1:], func(p PrivilegeRelevantAction) bool {
+			return patternsIntersect(strings.TrimSpace(ex), p.Pattern, false)
+		})
+	})
 }
 
 // denyBearsOnAdmin reports whether denies, together, cover any

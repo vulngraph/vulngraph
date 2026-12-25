@@ -653,6 +653,7 @@
         "module:internal/collect/aws/auth_session.go",
         "module:internal/collect/aws/identity.go",
         "module:internal/collect/aws/notoffered.go",
+        "module:internal/collect/aws/notoffered_notes.go",
         "module:internal/collect/aws/pagination.go",
         "module:internal/collect/aws/partition.go",
         "module:internal/collect/aws/region_detection.go",
@@ -949,6 +950,7 @@
         "module:internal/collect/aws/ecs.go",
         "module:internal/collect/aws/ecs_images.go",
         "module:internal/collect/aws/ecs_registry.go",
+        "module:internal/collect/aws/ecs_secrets.go",
         "module:internal/collect/aws/ecs_taskdef.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -1046,6 +1048,7 @@
         "module:internal/collect/aws/elb.go",
         "module:internal/collect/aws/elb_classic.go",
         "module:internal/collect/aws/elb_detail.go",
+        "module:internal/collect/aws/elb_forwarding.go",
         "module:internal/collect/aws/elb_target_groups.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -1472,6 +1475,23 @@
         "collection:internal/collect/aws:collectRedshiftServerlessResources",
         "module:internal/collect/aws/redshift.go",
         "module:internal/collect/aws/redshift_serverless.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "collect.aws.resource_tags",
+      "title": "collect / aws / resource tags",
+      "owner": "performance-assurance (#19)",
+      "weight": 3,
+      "rationale": "Frequent user work or substantial estate-wide query, API or processing cost.",
+      "budget": "connector",
+      "scenarios": [
+        "connector"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "collection:internal/collect/aws:collectResourceTags",
+        "module:internal/collect/aws/resource_tags.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -2423,6 +2443,7 @@
         "collection:internal/collect/github:collectWorkflowVisibilityIndexed",
         "module:internal/collect/github/app_inventory.go",
         "module:internal/collect/github/github.go",
+        "module:internal/collect/github/repo_listing.go",
         "module:internal/collect/github/workflow_ingest.go",
         "module:internal/collect/github/workflow_lifecycle.go",
         "module:internal/collect/github/workflow_lint.go",
@@ -2521,6 +2542,7 @@
         "module:internal/collect/github/conditional.go",
         "module:internal/collect/github/ratelimit.go",
         "module:internal/collect/github/repo_heads.go",
+        "module:internal/collect/github/repo_listing.go",
         "module:internal/collect/github/repository_derivation.go",
         "module:internal/collect/github/repository_read_cache.go",
         "module:internal/collect/github/repository_sources.go",
@@ -2591,7 +2613,8 @@
         "module:internal/collect/github/image_commit.go",
         "module:internal/collect/github/image_harvest.go",
         "module:internal/collect/github/key_exposure.go",
-        "module:internal/collect/github/workflow_ingest.go"
+        "module:internal/collect/github/workflow_ingest.go",
+        "module:internal/collect/github/workflow_retirement.go"
       ],
       "next_action": "Retain populated deterministic API/native fixtures; complete latency, quota, denied/partial and recovery scenarios across profiles before coverage credit. Async SBOM ready and pending report costs are distinct."
     },
@@ -3273,6 +3296,22 @@
       "status": "unmeasured",
       "entries": [
         "correlation:k8s_service_targets"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "correlation.lb_routing",
+      "title": "correlation / lb routing",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "pipeline",
+      "scenarios": [
+        "pipeline"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "correlation:lb_routing"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4074,6 +4113,7 @@
       "entries": [
         "job:adjudicate",
         "job:decide",
+        "job:stale_reason_sweep",
         "module:internal/app/chat/domain.go",
         "module:internal/app/chat/handler.go",
         "module:internal/app/chat/limits.go",
@@ -4086,6 +4126,7 @@
         "module:internal/app/respond/blast_graph.go",
         "module:internal/app/respond/blast_stale.go",
         "module:internal/app/respond/contextpack.go",
+        "module:internal/app/respond/evidence.go",
         "module:internal/app/respond/contextpack_build.go",
         "module:internal/app/respond/exposure_flags.go",
         "module:internal/app/respond/cove.go",
@@ -4101,7 +4142,8 @@
         "module:internal/app/respond/service.go",
         "module:internal/app/respond/webhook.go",
         "module:internal/jobs/adjudicate.go",
-        "module:internal/jobs/respond.go"
+        "module:internal/jobs/respond.go",
+        "module:internal/jobs/stale_reason.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4130,7 +4172,9 @@
         "module:internal/intel/osv/osv.go",
         "module:internal/intel/osv/shipped.go",
         "module:internal/jobs/osv.go",
-        "module:internal/jobs/osv_malfeed.go"
+        "module:internal/jobs/osv_malfeed.go",
+        "module:internal/intel/osv/check.go",
+        "module:internal/jobs/osv_prompt.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4217,9 +4261,11 @@
         "module:internal/app/correlate/deploys.go",
         "module:internal/app/correlate/domain.go",
         "module:internal/app/correlate/ec2_iam.go",
+        "module:internal/app/correlate/ecs_exposure.go",
         "module:internal/app/correlate/edge_stream.go",
         "module:internal/app/correlate/executes_as.go",
         "module:internal/app/correlate/federation.go",
+        "module:internal/app/correlate/federation_subject.go",
         "module:internal/app/correlate/gcp_firewall.go",
         "module:internal/app/correlate/gcp_firewall_exposure.go",
         "module:internal/app/correlate/gcp_impersonation.go",
@@ -4235,6 +4281,8 @@
         "module:internal/app/correlate/k8s_manifest_ownership.go",
         "module:internal/app/correlate/k8s_selector_index.go",
         "module:internal/app/correlate/k8s_service_account.go",
+        "module:internal/app/correlate/lb_exposure.go",
+        "module:internal/app/correlate/lb_routing.go",
         "module:internal/app/correlate/network_match.go",
         "module:internal/app/correlate/network_ports.go",
         "module:internal/app/correlate/partial_source.go",
@@ -4255,6 +4303,9 @@
         "module:internal/app/correlate/service_staged.go",
         "module:internal/app/correlate/service_staged_dns.go",
         "module:internal/app/correlate/service_staged_iam.go",
+        "module:internal/app/correlate/service_staged_lb.go",
+        "module:internal/app/correlate/service_staged_sg.go",
+        "module:internal/app/correlate/sg_admission.go",
         "module:internal/app/correlate/shared_sg.go",
         "module:internal/app/correlate/staged_config.go",
         "module:internal/app/correlate/staged_context.go",
@@ -4323,6 +4374,7 @@
         "module:internal/app/graphstore/node_rows.go",
         "module:internal/app/graphstore/node_table_stats.go",
         "module:internal/app/graphstore/reach.go",
+        "module:internal/app/graphstore/reach_targets.go",
         "module:internal/app/graphstore/repo.go",
         "module:internal/app/graphstore/repo_cypher.go",
         "module:internal/app/graphstore/schema.go",
@@ -4664,11 +4716,15 @@
       "status": "unmeasured",
       "entries": [
         "http:GET /api/cost/anomalies",
+        "http:GET /api/cost/opportunities",
         "http:GET /api/cost/snapshots",
         "http:GET /api/cost/status",
+        "http:GET /api/cost/summary",
         "openapi:/api/cost/anomalies",
+        "openapi:/api/cost/opportunities",
         "openapi:/api/cost/snapshots",
-        "openapi:/api/cost/status"
+        "openapi:/api/cost/status",
+        "openapi:/api/cost/summary"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5258,6 +5314,7 @@
         "schedule:RefreshSCCArgs",
         "schedule:RunSavedQueriesArgs",
         "schedule:RuntimeAlertSweepArgs",
+        "schedule:StaleReasonSweepArgs",
         "schedule:SuppressionExpiryArgs",
         "worker:AccountIaCRollupWorker",
         "worker:AdjudicateWorker",
@@ -5291,6 +5348,7 @@
         "worker:RuntimeAlertWorker",
         "worker:SCCWorker",
         "worker:SavedQueryWorker",
+        "worker:StaleReasonSweepWorker",
         "worker:SuppressionExpiryWorker",
         "worker:SyncWorker",
         "worker:VMVulnWorker",
@@ -5355,7 +5413,10 @@
         "module:internal/jobs/sync_reconcile.go",
         "module:internal/jobs/sync_resolution_candidates.go",
         "module:internal/jobs/sync_stream.go",
-        "module:internal/jobs/sync_supersede.go"
+        "module:internal/jobs/sync_supersede.go",
+        "module:internal/jobs/sync_edge_sets.go",
+        "module:internal/jobs/sync_hash_entries.go",
+        "module:internal/jobs/sync_window.go"
       ],
       "next_action": "Timestamp-history batching has exact100k SyncWorker component evidence in sync-history.md. Measure remaining observation/edge write amplification, provider transport, concurrent connectors and downstream freshness/resource/recovery scenarios before full-profile credit."
     },
@@ -5412,7 +5473,9 @@
         "module:cmd/graph/worker_deps.go",
         "module:cmd/graph/worker_feeds.go",
         "module:cmd/graph/worker_metrics.go",
-        "module:cmd/graph/worker_pprof.go"
+        "module:cmd/graph/worker_pprof.go",
+        "module:cmd/graph/score_marker.go",
+        "module:cmd/graph/workload_blast.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5577,6 +5640,7 @@
         "mcp:get_identity_summary",
         "mcp:get_llm_usage",
         "mcp:get_note_gaps",
+        "mcp:get_ownership_settings",
         "mcp:get_policy",
         "mcp:get_review_queue",
         "mcp:get_skill",
@@ -5589,6 +5653,7 @@
         "mcp:list_finding_clusters",
         "mcp:list_findings",
         "mcp:list_intel_domains",
+        "mcp:list_kev_additions",
         "mcp:list_note_suggestions",
         "mcp:list_notes",
         "mcp:list_phishing_candidates",
@@ -5763,7 +5828,8 @@
         "module:internal/app/assetctx/workload.go",
         "module:internal/app/assetctx/workload_exposure.go",
         "module:internal/app/assetctx/workload_pods.go",
-        "module:internal/app/assetctx/workload_reach.go"
+        "module:internal/app/assetctx/workload_reach.go",
+        "module:internal/app/assetctx/workload_blast.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5835,8 +5901,10 @@
         "module:internal/app/ciem/privesc.go",
         "module:internal/app/ciem/privesc_aws.go",
         "module:internal/app/ciem/privesc_azure.go",
+        "module:internal/app/ciem/privesc_conditions.go",
         "module:internal/app/ciem/privesc_gcp.go",
         "module:internal/app/ciem/privesc_proof.go",
+        "module:internal/app/ciem/service_role.go",
         "module:internal/app/ciem/unproven_score.go",
         "module:internal/app/ciem/granted_by.go",
         "module:internal/app/ciem/privesc_refute.go",
@@ -5891,8 +5959,11 @@
       "entries": [
         "module:internal/app/costdata/domain.go",
         "module:internal/app/costdata/handler.go",
+        "module:internal/app/costdata/handler_spend.go",
+        "module:internal/app/costdata/opportunities.go",
         "module:internal/app/costdata/repo.go",
         "module:internal/app/costdata/service.go",
+        "module:internal/app/costdata/spend.go",
         "module:internal/app/costdata/status.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -5990,8 +6061,10 @@
         "module:internal/app/findingctx/handler.go",
         "module:internal/app/findingctx/narrative.go",
         "module:internal/app/findingctx/service.go",
+        "module:internal/app/findingctx/stale.go",
         "module:internal/app/findingctx/where.go",
         "module:internal/app/findingctx/where_environment.go",
+        "module:internal/app/findingctx/where_owner.go",
         "module:internal/app/findingctx/where_text.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6058,7 +6131,10 @@
         "module:internal/app/finding/source_activity.go",
         "module:internal/app/finding/summary.go",
         "module:internal/app/finding/summary_handler.go",
-        "module:internal/app/finding/unenriched.go"
+        "module:internal/app/finding/unenriched.go",
+        "module:internal/app/finding/repo_id_batches.go",
+        "module:internal/app/finding/repo_open_checks.go",
+        "module:internal/app/finding/repo_resource_counts.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6120,7 +6196,8 @@
         "module:internal/app/govern/service.go",
         "module:internal/app/govern/service_execution.go",
         "module:internal/app/govern/summary_handler.go",
-        "module:internal/app/govern/verdicts.go"
+        "module:internal/app/govern/verdicts.go",
+        "module:internal/app/govern/cluster_findings.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6209,6 +6286,7 @@
         "module:internal/app/asset/handler_list.go",
         "module:internal/app/asset/handler_locations.go",
         "module:internal/app/asset/hash.go",
+        "module:internal/app/asset/idle.go",
         "module:internal/app/asset/image_commit.go",
         "module:internal/app/asset/image_source.go",
         "module:internal/app/asset/list_parse.go",
@@ -6223,11 +6301,13 @@
         "module:internal/app/asset/packages_of.go",
         "module:internal/app/asset/purge.go",
         "module:internal/app/asset/repo.go",
+        "module:internal/app/asset/repo_idle.go",
         "module:internal/app/asset/repo_account_iac.go",
         "module:internal/app/asset/repo_blast.go",
         "module:internal/app/asset/repo_blast_accounts.go",
         "module:internal/app/asset/repo_carried.go",
         "module:internal/app/asset/repo_derivations.go",
+        "module:internal/app/asset/repo_derived_ids.go",
         "module:internal/app/asset/repo_exposure.go",
         "module:internal/app/asset/repo_facets.go",
         "module:internal/app/asset/repo_footprint.go",
@@ -6277,7 +6357,14 @@
         "module:internal/app/asset/service_packages_of.go",
         "module:internal/app/asset/service_retirement.go",
         "module:internal/app/asset/source_group.go",
-        "module:internal/app/asset/staleness.go"
+        "module:internal/app/asset/staleness.go",
+        "module:internal/app/asset/advisory_check.go",
+        "module:internal/app/asset/repo_dependency_packages.go",
+        "module:internal/app/asset/repo_edges_query.go",
+        "module:internal/app/asset/repo_image_revision.go",
+        "module:internal/app/asset/service_advisory.go",
+        "module:internal/app/asset/service_list_score_marker.go",
+        "module:internal/app/asset/service_walk.go"
       ],
       "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },
@@ -6425,7 +6512,9 @@
         "module:internal/app/mcp/tools_notes_read.go",
         "module:internal/app/mcp/tools_ops.go",
         "module:internal/app/mcp/tools_overview.go",
+        "module:internal/app/mcp/tools_ownership.go",
         "module:internal/app/mcp/tools_package_findings.go",
+        "module:internal/app/mcp/tools_panels.go",
         "module:internal/app/mcp/tools_propose.go",
         "module:internal/app/mcp/tools_resource_refresh.go",
         "module:internal/app/mcp/tools_runtime_expected.go",
@@ -6433,7 +6522,8 @@
         "module:internal/app/mcp/tools_skill.go",
         "module:internal/app/mcp/tools_summaries.go",
         "module:internal/app/mcp/tools_suppress.go",
-        "module:internal/app/mcp/tools_views.go"
+        "module:internal/app/mcp/tools_views.go",
+        "module:internal/app/mcp/graph_coverage.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6571,8 +6661,10 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/reasoncache/binding.go",
         "module:internal/app/reasoncache/domain.go",
         "module:internal/app/reasoncache/fingerprint.go",
+        "module:internal/app/reasoncache/plan_digest.go",
         "module:internal/app/reasoncache/repo.go",
         "module:internal/app/reasoncache/service.go"
       ],
@@ -6770,6 +6862,12 @@
         "migration:migrations/postgres/00051_owner_settings.sql",
         "migration:migrations/postgres/00052_connector_environment.sql",
         "migration:migrations/postgres/00053_enrich_cache_logic_version.sql",
+        "migration:migrations/postgres/00054_connector_not_offered.sql",
+        "migration:migrations/postgres/00055_asset_hash_account.sql",
+        "migration:migrations/postgres/00056_workflow_row_repository_scope.sql",
+        "migration:migrations/postgres/00057_cost_snapshots_linked_account.sql",
+        "migration:migrations/postgres/00058_reasoning_cache_logic_version.sql",
+        "migration:migrations/postgres/00059_reasoning_cache_evidence_fingerprint.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

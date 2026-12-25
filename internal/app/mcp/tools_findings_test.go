@@ -63,7 +63,10 @@ func (m *memFindingRepo) List(_ context.Context, f finding.Filter) ([]finding.Fi
 		if f.SortByScore && rows[i].Score != rows[j].Score {
 			return rows[i].Score > rows[j].Score
 		}
-		if !f.SortByScore && !rows[i].DetectedAt.Equal(rows[j].DetectedAt) {
+		if f.NewestFirstSeen && !f.SortByScore && !rows[i].FirstDetectedAt.Equal(rows[j].FirstDetectedAt) {
+			return rows[i].FirstDetectedAt.After(rows[j].FirstDetectedAt)
+		}
+		if !f.NewestFirstSeen && !f.SortByScore && !rows[i].DetectedAt.Equal(rows[j].DetectedAt) {
 			return rows[i].DetectedAt.After(rows[j].DetectedAt)
 		}
 		return rows[i].ID < rows[j].ID
@@ -72,8 +75,11 @@ func (m *memFindingRepo) List(_ context.Context, f finding.Filter) ([]finding.Fi
 		raw, err := base64.RawURLEncoding.DecodeString(f.Cursor)
 		parts := strings.SplitN(string(raw), "|", 3)
 		wantMode := "d"
-		if f.SortByScore {
+		switch {
+		case f.SortByScore:
 			wantMode = "s"
+		case f.NewestFirstSeen:
+			wantMode = "f"
 		}
 		if err != nil || len(parts) != 3 || parts[0] != wantMode {
 			return nil, finding.ErrBadCursor
@@ -109,6 +115,7 @@ func testFindings() *memFindingRepo {
 		return finding.Finding{
 			ID: id, Source: source, Severity: sev, Score: score, ResourceID: res, CheckID: check,
 			OwnerTeam: owner, Environment: env, DetectedAt: findingsT0.Add(time.Duration(age) * time.Hour),
+			FirstDetectedAt: findingsT0.Add(time.Duration(age) * time.Hour),
 		}
 	}
 	f1 := row("f1", "cspm", finding.SeverityHigh, 90, "r1", "c1", "payments", "prod", 1)
@@ -208,7 +215,7 @@ func TestListFindings_PassesTheFilterTheRESTHandlerBuilds(t *testing.T) {
 		"owner": "@acme/Payments", "min_score": 40, "must_fix": true, "safe": true, "limit": 5, "cursor": "c", "sort": "detected",
 	}))
 	assert.Equal(t, finding.Filter{
-		Owner: "payments", MinScore: 40, MustFixOnly: true, SafeOnly: true, Limit: 5, Cursor: "c",
+		Owner: "payments", MinScore: 40, MustFixOnly: true, SafeOnly: true, Limit: 5, Cursor: "c", NewestFirstSeen: true,
 	}, got)
 }
 
@@ -362,6 +369,9 @@ func TestListFindings_MatchesRESTList(t *testing.T) {
 		"must_fix_class":   {"must_fix_class=elevated", map[string]any{"must_fix_class": "elevated"}},
 		"safe":             {"safe=true", map[string]any{"safe": true}},
 		"include_resolved": {"include_resolved=true", map[string]any{"include_resolved": true}},
+		"category":         {"category=privesc", map[string]any{"category": "privesc"}},
+		"provider":         {"provider=aws", map[string]any{"provider": "aws"}},
+		"search":           {"q=c1", map[string]any{"q": "c1"}},
 		"combined":         {"include_resolved=true&check_id=c1&owner=payments&sort=detected", map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments", "sort": "detected"}},
 		"first page":       {"limit=2", map[string]any{"limit": 2}},
 		"second page": {
@@ -391,6 +401,9 @@ func TestListFindings_RefusesWhatRESTRefuses(t *testing.T) {
 		"min_score":   {"min_score=101", map[string]any{"min_score": 101}},
 		"limit":       {"limit=-1", map[string]any{"limit": -1}},
 		"cursor":      {"cursor=junk", map[string]any{"cursor": "junk"}},
+		"category":    {"category=bogus", map[string]any{"category": "bogus"}},
+		"provider":    {"provider=nosuch", map[string]any{"provider": "nosuch"}},
+		"search":      {"q=x", map[string]any{"q": "x"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, status := restFindings(t, svc, tc.query)
@@ -430,7 +443,7 @@ func realisticFindings(n int) *memFindingRepo {
 			Score: uint8(90 - i%50), ScoreBand: "high", SafetyClass: "caution", FixTarget: "repo:acme/platform-images",
 			MustFixClass: "elevated", MustFixReason: "internet-reachable (2 hops) · blast 42",
 			OwnerTeam: "platform", OwnerSource: "codeowners", OwnerConfidence: "high", Environment: "prod",
-			LastObservedAt: findingsT0,
+			LastRecordedAt: findingsT0,
 		})
 	}
 	return repo
@@ -494,4 +507,45 @@ func TestListFindings_EnumeratesTheMustFixSet(t *testing.T) {
 		args["cursor"] = got.next
 	}
 	require.Equal(t, []string{"m0", "m1", "m2", "m3", "m4", "m5", "m6"}, seen)
+}
+
+// fixedClusters resolves one queue cluster key to ids.
+type fixedClusters struct {
+	key      string
+	ids      []string
+	complete bool
+}
+
+func (c fixedClusters) ClusterFindingIDs(_ context.Context, key string) ([]string, bool, error) {
+	if key != c.key {
+		return nil, false, nil
+	}
+	return c.ids, c.complete, nil
+}
+
+// list_findings takes a queue cluster by key, as GET /api/findings?cluster=
+// does: exactly the cluster's findings, with cluster_complete, and an unknown
+// key is invalid params rather than every finding.
+func TestListFindings_ClusterIsTheQueueCardsSet(t *testing.T) {
+	var got finding.Filter
+	h := NewHandler(fakeAssets{}, recordingFindings{got: &got}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{}).WithQueueClusters(fixedClusters{key: "CVE-1|remediate", ids: []string{"f1", "f2"}})
+	out := fencedBody(t, callTool(t, viewerCtx(), h, "list_findings", map[string]any{"cluster": "CVE-1|remediate"}))
+	assert.Equal(t, []string{"f1", "f2"}, got.IDIn)
+	assert.Equal(t, false, out["cluster_complete"])
+
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_findings", map[string]any{"cluster": "gone|remediate"}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_findings", map[string]any{"cluster": "CVE-1|remediate", "ids": "f1"}), codeInvalidParams)
+	bare := NewHandler(fakeAssets{}, recordingFindings{got: &got}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	requireRPCError(t, callTool(t, viewerCtx(), bare, "list_findings", map[string]any{"cluster": "CVE-1|remediate"}), codeInvalidParams)
+
+	// The queue spans every account: a credential limited to some is refused
+	// before the queue is read.
+	got = finding.Filter{}
+	scoped := limitedCtx(auth.CredentialLimits{Accounts: []string{"111"}})
+	resp := callTool(t, scoped, h, "list_findings", map[string]any{"cluster": "CVE-1|remediate"})
+	requireRPCError(t, resp, codeInvalidParams)
+	assert.Contains(t, resp.Error.Message, "limited to some accounts")
+	assert.Empty(t, got.IDIn, "no finding was read")
 }

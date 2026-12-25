@@ -53,14 +53,14 @@ type PrivescFinding struct {
 	Severity      string // rule severity, capped by inbound assumability
 	Steps         []string
 	Resources     []string
-	// Escalation is EscalationProven or EscalationUnknown. Every technique but
-	// an assume-chain one (assumeChainRules) is proven by construction. An
-	// assume-chain path is proven when a principal it reaches is known to be
-	// more privileged than the holder (and, for sts:AssumeRole, its trust
-	// admits the holder), and unknown otherwise. The finding keeps its
-	// detection and severity in every case.
+	// Escalation is EscalationProven or EscalationUnknown. A path whose grant
+	// holds only under a Condition is unknown and at most medium. Otherwise
+	// every technique but an assume-chain one (assumeChainRules) is proven by
+	// construction. An assume-chain path is proven when a principal it reaches
+	// is known to be more privileged than the holder (and, for sts:AssumeRole,
+	// its trust admits the holder), and unknown otherwise.
 	Escalation       string
-	EscalationDetail string // why an assume-chain verdict was reached; "" otherwise
+	EscalationDetail string // why the verdict is unknown or assume-chain proven; "" otherwise
 	// GrantedBy names the policy statements that grant the path
 	// (PrivescResult.GrantedBy), so one shared policy groups as one grant.
 	GrantedBy []string
@@ -202,21 +202,36 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				pathTier, pathMax = tierNormal, tierNormal
 			}
 			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
+			escalation, detail := EscalationProven, ""
+			if why, reuse := roleReuseRules[p.Rule.ID]; reuse {
+				escalation, detail = EscalationUnknown, why
+			}
+			if len(p.ConditionGated) > 0 {
+				// A grant that holds only under an unevaluated Condition proves
+				// nothing: graded unknown, and no higher than medium.
+				escalation, detail = EscalationUnknown, conditionGatedEscalation(p.ConditionGated)
+				if severityRank(sev) > severityRank(SeverityMedium) {
+					sev = SeverityMedium
+				}
+			}
 			if assumeChainRules[p.Rule.ID] != "" {
-				result.pending = append(result.pending, result.proof.pending(len(result.Findings), p.Rule.ID, a, tier, perms))
+				pp := result.proof.pending(len(result.Findings), p.Rule.ID, a, tier, perms)
+				pp.gated = p.ConditionGated
+				result.pending = append(result.pending, pp)
 			}
 			result.Findings = append(result.Findings, PrivescFinding{
-				PrincipalID:   a.ID,
-				PrincipalType: a.Type,
-				PrincipalName: a.Name,
-				RuleID:        p.Rule.ID,
-				Technique:     p.Rule.Technique,
-				Description:   p.Rule.Description,
-				Severity:      sev,
-				Steps:         p.Steps,
-				Resources:     p.Resources,
-				Escalation:    EscalationProven,
-				GrantedBy:     p.GrantedBy,
+				PrincipalID:      a.ID,
+				PrincipalType:    a.Type,
+				PrincipalName:    a.Name,
+				RuleID:           p.Rule.ID,
+				Technique:        p.Rule.Technique,
+				Description:      p.Rule.Description,
+				Severity:         sev,
+				Steps:            p.Steps,
+				Resources:        p.Resources,
+				Escalation:       escalation,
+				EscalationDetail: detail,
+				GrantedBy:        p.GrantedBy,
 			})
 		}
 
@@ -295,9 +310,9 @@ func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies m
 			continue
 		}
 
-		if isServiceOnlyLinkedRole(a) {
+		if unassumableInScope(a) {
 			logger.Debug().Str("asset_id", a.ID).
-				Msg("ciem: AWS service-linked role assumable only by its service; no attacker can hold its credentials, skipping privesc paths")
+				Msg("ciem: role assumable only by an AWS service's control plane; no attacker can hold its credentials, skipping privesc paths")
 			continue
 		}
 
@@ -438,11 +453,12 @@ func isServiceOnlyLinkedRole(a asset.Asset) bool {
 
 // PrivescNotApplicable reports a principal AnalyzeIAMAssets never raises a
 // path for, whatever its permissions and whatever else the sweep read: the
-// verdict rests on the principal's own ARN and trust entry alone. Its absence
-// of findings is a definite "not applicable", so the lifecycle may resolve its
-// old findings even on a partial sweep.
+// verdict rests on the principal's own ARN and trust policy alone
+// (unassumableInScope). Its absence of findings is a definite "not
+// applicable", so the lifecycle may resolve its old findings even on a
+// partial sweep.
 func PrivescNotApplicable(a asset.Asset) bool {
-	return isServiceOnlyLinkedRole(a)
+	return unassumableInScope(a)
 }
 
 // severityRank orders the bands so a cap can be applied by comparison.
@@ -512,6 +528,7 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 		Provider:  string(a.Provider),
 		AccountID: a.AccountID,
 		Type:      principalTypeFor(a.Type),
+		Tags:      a.Tags,
 	}
 
 	switch a.Provider {

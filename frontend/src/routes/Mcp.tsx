@@ -10,7 +10,7 @@ import { useDeleteOAuthClient, useIsAdmin, useOAuthClients, useOAuthGrants, useO
 // a registered tool is missing here or from docs/agent-access.md.
 const MCP_TOOLS = [
   { name: "graph_query",          description: "Answer a natural-language question about the asset graph: translates it to a query and runs it, returning matching assets + relationships." },
-  { name: "get_asset_context",    description: "Asset details plus its blast radius (reachable assets), for triaging an asset's vulnerabilities." },
+  { name: "get_asset_context",    description: "Asset details plus its blast radius (reachable assets, or what reaches it), and optionally its change history, for triaging an asset's vulnerabilities." },
   { name: "list_findings",        description: "List security findings with the Findings page filters (source, severity, resource, check, owner, environment, minimum score, must-fix, safe, resolved), sorted by score or detection time and paged with a cursor. Each row says whether it is suppressed or its exception expired." },
   { name: "get_findings_summary", description: "The counts the Findings and Home pages show: open findings in total, by severity, score band, owner and environment, plus how many have no score yet. Not available to a credential limited to some accounts." },
   { name: "get_asset_summary",    description: "The inventory counts the Assets page shows: total assets, by provider and by type. Not available to a credential limited to some accounts." },
@@ -45,8 +45,8 @@ const MCP_TOOLS = [
   { name: "propose_code_fix",     description: "File a code-fix plan for a person to approve when the gate is vulngraph_approval. The repo and path are the plan's, not yours. Approving it runs nothing: it lets you open the pull request with your own GitHub access. Admin credentials only." },
   { name: "link_pull_request",    description: "Record the pull request you opened. Vulngraph reads it through its own read-only GitHub App and refuses unless it is in the plan's repo, targets the default branch and changes the planned path. Vulngraph then tracks it to merged and to whether the resource changed. Admin credentials only." },
   { name: "get_graph_schema",     description: "The graph schema to read before writing Cypher: query rules, labels and properties, traversable relationships with their direction, and worked examples. Optional label filter; format json for the full schema." },
-  { name: "list_graph_examples",  description: "Worked Cypher examples to adapt (console catalogue and named queries), filtered by category or text." },
-  { name: "run_cypher",           description: "Execute a read-only Cypher query against the security asset graph — precise graph pattern queries (privilege escalation paths, supply-chain exposure, blast radius, DNS chains)." },
+  { name: "list_graph_examples",  description: "Worked Cypher examples to adapt or run (console catalogue and named queries, with their params), filtered by category or by words that must all appear." },
+  { name: "run_cypher",           description: "Execute a read-only Cypher query against the security asset graph — precise graph pattern queries (privilege escalation paths, supply-chain exposure, blast radius, DNS chains) — or a worked example by id with its params." },
   { name: "validate_cypher",      description: "Check a Cypher query against the read-only guard and the graph schema without running it — unknown labels, relationships and properties, unloaded or reversed relationships, an unescaped `Group`, and flags compared to true/false, each with a hint." },
   { name: "investigate_resource", description: "Full investigation context for a resource (asset ID, IP, EC2 instance ID, ARN, or hostname): asset details, findings with signal scores and suppression standing, blast radius, graph neighborhood, and a summary. Use this first for a GuardDuty alert or any security alert." },
   { name: "get_alert_context",   description: "Graph context for a SIEM alert: pass any mix of IPs, ARNs (incl. assumed-role sessions), instance IDs, hostnames, emails, or namespace/name; each resolves to assets with a match type and confidence, plus exposure, blast radius, open findings (must-fix called out) and privilege-escalation evidence. Unresolved identifiers are reported, and known=false means not measured." },
@@ -64,11 +64,11 @@ const MCP_TOOLS = [
   { name: "submit_package_inventory", description: "Submit the installed-package inventory of one existing VM, replacing the key's previous inventory for it. Needs an inventory-scoped API key, which can call only this tool. The inventory is facts, not findings: the server matches vulnerabilities itself, and complete=true counts only when observed_at is under 7 days old and the OS resolves to an advisory source." },
   { name: "get_identity_summary", description: "The identity census: distinct people (deduplicated across accounts), workload identities, roles by purpose and staleness, with what each figure excludes." },
   { name: "get_dspm_summary", description: "The data-security tiles: classified and sensitive stores, how sensitivity was reached, exposure, per-class counts and encryption at rest with its coverage, so a percentage can be read against how much was measured." },
-  { name: "get_cost_summary", description: "Cost collection status per connector (why a cost view is empty) and the cost-bearing resources at risk, with the true total apart from the returned page." },
+  { name: "get_cost_summary", description: "Cost collection status per connector (why a cost view is empty) and the cost-bearing resources at risk, with the true total apart from the returned page; for one connector, its anomalies and daily spend." },
   { name: "get_llm_usage", description: "This month's LLM spend by purpose and model, and the budgets; says plainly when no budget is configured (0 means unlimited). Admin only." },
   { name: "get_decisions_summary", description: "Whole-trail aggregates of the agent decision trail: outcomes, quick wins, action classes, confidence bands and repeatedly escalated findings." },
   { name: "list_decisions", description: "One page of the agent decision trail, newest first, with each decision's target finding resolved, narrowed by target, outcome or action class; pass next_cursor back as cursor for the next page. Read only." },
-  { name: "get_review_queue", description: "The decisions awaiting a person's verdict, with blast radius and confidence, one page at a time, saying when its scan of pending decisions was cut. Read only: it cannot approve, deny or resolve anything." },
+  { name: "get_review_queue", description: "The decisions awaiting a person's verdict, with Home's verdict count, blast radius and confidence, one page at a time, saying when its scan of pending decisions was cut. Read only: it cannot approve, deny or resolve anything." },
   { name: "list_drift_events", description: "Inventory changes within a lookback window, newest first, by kind and up to an until time, with returned (the events listed), truncated/count_at_least flags and a cursor for the next page, so a cut list is never read as the whole window." },
   { name: "list_suppressions", description: "Suppressions with who, why and expiry, optionally only active, expiring (within 14 days) or expired ones. Read only." },
   { name: "list_finding_clusters", description: "Findings grouped by check, worst score first (the grouped Findings view), with the true number of checks, a truncated flag and a cursor for the next page. Optional source. Read only." },
@@ -80,6 +80,8 @@ const MCP_TOOLS = [
   { name: "get_note_gaps", description: "Where agents asked for an asset's fix location and nothing answered, with the suggestion if one fits. Admin signed-in session only." },
   { name: "list_saved_queries", description: "The saved Cypher queries with schedule and newest run outcome. Lists only: run one by passing its cypher to run_cypher." },
   { name: "get_policy", description: "The autonomy policy: the suggestion threshold and the mode of each action class. Read only." },
+  { name: "list_kev_additions", description: "The CISA KEV catalogue's newest additions, with how many open findings each had when it appeared. Read only." },
+  { name: "get_ownership_settings", description: "Settings → Ownership: the owner tag keys resolution reads and the alias groups that fold labels into one team. Read only." },
 ];
 
 export function MCPSection() {

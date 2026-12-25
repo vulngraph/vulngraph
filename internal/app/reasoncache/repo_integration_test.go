@@ -31,7 +31,7 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	e := Entry{
-		FindingID: id, Fingerprint: "fp-1", ContextFingerprint: "ctx-1", ActionClass: "remediate", Summary: "s", Rationale: "r",
+		FindingID: id, Fingerprint: "fp-1", ContextFingerprint: "ctx-1", EvidenceFingerprint: "ev-1", ActionClass: "remediate", Summary: "s", Rationale: "r",
 		Outcome: "parked_for_approval", ConfidenceBand: "high", ConfidenceScore: 0.92,
 		EffectiveN: 4.5, SampleCount: 6, BlastRadius: 3, CoVeConcerns: []string{"destructive on prod"},
 		SafetyBand: "safe", DecidedAt: now,
@@ -42,6 +42,7 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "fp-1", got.Fingerprint)
 	require.Equal(t, "ctx-1", got.ContextFingerprint)
+	require.Equal(t, "ev-1", got.EvidenceFingerprint)
 	require.Equal(t, "remediate", got.ActionClass)
 	require.WithinDuration(t, now, got.DecidedAt, time.Second)
 	// The full 7-step trace round-trips, not just the plan.
@@ -54,6 +55,18 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 	// safety_band must survive the round-trip — the Decisions "Safe to Fix" list
 	// reads it from here, and its absence is what made that list always empty.
 	require.Equal(t, "safe", got.SafetyBand)
+	require.Equal(t, LogicVersion, got.LogicVersion, "a fresh decision is recorded under the current logic version")
+	require.False(t, got.Stale())
+
+	// A decision carried forward keeps the version it was decided under.
+	require.NoError(t, svc.Put(ctx, Entry{FindingID: id, Fingerprint: "fp-old", ActionClass: "observe", DecidedAt: now, LogicVersion: "v1"}))
+	got, err = svc.Get(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "v1", got.LogicVersion)
+	require.True(t, got.Stale())
+	stale, err := svc.ListStale(ctx, 10000)
+	require.NoError(t, err)
+	require.Contains(t, stale, id, "the stale-reason sweep finds it")
 
 	// Upsert overwrites by finding_id.
 	require.NoError(t, svc.Put(ctx, Entry{FindingID: id, Fingerprint: "fp-2", ActionClass: "observe", DecidedAt: now}))

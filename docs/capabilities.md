@@ -66,6 +66,33 @@ AWS cost data (the Cost page) is collected by the worker, as the identity the co
 trust, about 30 minutes after the worker starts and then every 6 hours; each attempt's outcome is
 stored and shown on the Cost page ([Cost Explorer permission](iam/cost-explorer-permission.md)).
 
+### The Cost page
+
+Every dollar on the Cost page says what kind of number it is. MCP `get_cost_summary` returns the
+same figures from the same service calls.
+
+| Section | Kind | Source | What it means |
+|---|---|---|---|
+| AWS spend, 30 days; per day; by service; by AWS account | **actual** | AWS Cost Explorer `GetCostAndUsage`, daily `AmortizedCost` grouped by service and linked account, USD (`GET /api/cost/summary`) | What AWS charged over the 30 days ending at the newest stored day: on-demand usage, usage a Savings Plan or Reserved Instance covers at its effective rate (the commitment's fees spread over its term), Support and other fees. Credits, refunds and tax are excluded. Each AWS account counts once: an organization's management account answers for every member, and a member read by its own connector too is not counted twice. A connector's newest day is provisional: AWS revises it for up to a day. |
+| Last 7 days vs prior 7 | **actual** | the same rows | The last 7 complete days (ending the day before the earliest connector's newest day) against the 7 before. Shown only when the same set of AWS accounts reported on every one of the 14 days; otherwise "not comparable", with the reason, since a change in coverage is not a change in spend. |
+| Idle spend you could save; the opportunity list | **estimated** | the inventory, resources seen in the last 48 hours, priced at AWS us-east-1 on-demand list prices (`GET /api/cost/opportunities`) | Unattached EBS volumes (GB × the volume type's GB-month price; provisioned IOPS and throughput are extra) and unassociated Elastic IPs ($0.005 an hour × 730), per month, largest volumes first. Discounts, credits and other regions' rates are not applied. Each row has the evidence, the action, owner, environment and a link to the asset. Vulngraph never deletes or releases anything itself. |
+| Billed resources at risk | count | findings joined to billed resource types (`GET /api/findings/cost-at-risk`) | Resources of a billed type carrying a finding at or above the high band (61). No dollar figure: Cost Explorer reports spend per service, not per resource. |
+
+Missing data is never $0. Every enabled AWS connector is counted; one with no stored spend is listed
+as **not priced** with its collection outcome, and the headline counts it apart ("4 AWS accounts · 2
+of 3 connectors reporting · 1 not priced"). A day no account reported is drawn as no data. An idle
+volume whose size or type was not collected is **not priced**, with the reason. The savings total is
+"unknown" when no figure can be given (no EBS volume or Elastic IP inventory seen in 48 hours, or
+idle resources exist and none could be priced), and "≥ $X" when it can only be higher: some items are
+not priced, idle resources last seen over 48 hours ago (counted, not listed), a type not collected
+recently, or more than 500 idle resources.
+
+Cost snapshots are kept for 90 days.
+
+Not shown: spend by owner or environment (Cost Explorer is read per account and service, not per
+cost-allocation tag), and waste shapes beyond the two above (stopped or oversized instances, old
+snapshots, idle load balancers).
+
 ## Network exposure evidence
 
 GCE exposure matches each interface's network, destination address and IP family; omitted
@@ -297,13 +324,21 @@ One package asset is shared by every image that ships it, so the package has no 
 page shows **Installed in**: each container image that carries it (repository and tag, short digest,
 account and region), whether any workload runs that image or it only sits in a registry, and the
 repository an ownership edge links to the image (`provenance` says how: a repository that names the
-image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix, or
-`sha-<prefix>`) names exactly one commit, in exactly one of the installation's repositories, committed before
+image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix,
+`sha-<prefix>`, or a commit after a version or branch name, such as `2.0.0-c0ffee1`, `v1.2.3-4-gabc1234` or
+`main-abc1234`, the tags a CI build that pushes to a registry stamps) names exactly one commit, in exactly one of the installation's repositories, committed before
 the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10, or when
 the image's own `org.opencontainers.image.source` annotation names the same repository and its
-`org.opencontainers.image.revision` the same commit (`oci_source` `agrees`)). An OCI source alone links
-nothing: whoever built the image sets it, and a config label is inherited from the base image, so it is shown
-as unverified in the owner reason, never used as the owner. A tag
+`org.opencontainers.image.revision` the same commit (`oci_source` `agrees`)). An image with a plain
+version tag whose own manifest annotations name its source repository and revision, and whose push time is
+known, is checked by that revision: when GitHub's commit search finds that commit in exactly the annotated
+repository, committed before the push, the link is `oci_revision` (a commit found in another repository links
+nothing). The annotation is one signal and cannot corroborate itself, so the link is low confidence, medium
+only when the image's tag is the same commit or a file of the same repository names the image
+(`corroborated_by` `tag` or `image_ref`). An OCI
+source is never taken on its word: whoever built the image sets it, and a config label is inherited from the
+base image, so a label, or an annotation whose commit was not found, is shown as unverified in the owner
+reason, never used as the owner. A tag
 that only looks like a commit SHA links nothing until GitHub's commit search finds that commit; a prefix that
 names two commits, a commit outside the installation, or commits from two GitHub connectors links nothing.
 Each GitHub connector checks at most 20 such tags a sweep, none while its repository listing is partial, and

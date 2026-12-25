@@ -133,7 +133,7 @@ func (s *Service) WithPatternVerdicts(p PatternVerdicts) *Service {
 // re-asking/re-evidencing channels a pattern denial exists to close, and the
 // human's ruling already lives once in pattern_verdicts, not per finding.
 func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Finding, plan Plan, planNotes []string,
-	blastCount int, pack ContextPack, fp string, reused bool, cachedEntry reasoncache.Entry) (Decision, error) {
+	blastCount int, pack ContextPack, fps fingerprints, reused bool, cachedEntry reasoncache.Entry) (Decision, error) {
 	d := Decision{
 		FindingID:        f.ID,
 		Plan:             plan,
@@ -144,13 +144,14 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 		Outcome:          OutcomeSuppressedByVerdict,
 		EscalationReason: "pattern_denied",
 		DecidedAt:        s.now(),
-		Fingerprint:      fp,
+		Fingerprint:      fps.full,
+		Evidence:         fps.evidence,
 	}
 
 	// The same repeat-dedup applies here, narrowed to what this branch's
 	// Decision actually depends on: there is no gate/CoVe/confidence in this
 	// path to compare. The safety band still reflects current evidence.
-	skipRecord := sameEvidence(reused, fp, cachedEntry) && cachedEntry.Outcome == string(d.Outcome) &&
+	skipRecord := sameEvidence(fps.full, fps.evidence, cachedEntry) && cachedEntry.Outcome == string(d.Outcome) &&
 		cachedEntry.ActionClass == string(plan.ActionClass) && cachedEntry.SafetyBand == d.SafetyBand
 	if !skipRecord {
 		if err := s.audit.Record(ctx, auditFor(d)); err != nil {
@@ -168,8 +169,11 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 		// suppressed finding's real measurements survive only until the next
 		// cache miss, then get zeroed.
 		hadPrior := cachedEntry.FindingID != ""
+		// DecidedAt is the reasoning time, as in Decide: a reuse keeps it, a
+		// fresh reason moves it. Carried forward on a fresh reason, an entry
+		// past maxCacheAge would stay past it and reason again every sweep.
 		decidedAt := d.DecidedAt
-		if hadPrior {
+		if reused {
 			decidedAt = cachedEntry.DecidedAt
 		}
 		// A suppressed decision does not MEASURE confidence, blast
@@ -196,21 +200,22 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 			coveConcerns = cachedEntry.CoVeConcerns
 		}
 		_ = s.cache.Put(ctx, reasoncache.Entry{
-			FindingID:        f.ID,
-			Fingerprint:      fp,
-			ActionClass:      string(plan.ActionClass),
-			Summary:          plan.Summary,
-			Rationale:        plan.Rationale,
-			Outcome:          string(d.Outcome),
-			ConfidenceBand:   confidenceBand,
-			ConfidenceScore:  confidenceScore,
-			EffectiveN:       effN,
-			SampleCount:      sampleCount,
-			BlastRadius:      blastCount,
-			CoVeConcerns:     coveConcerns,
-			EscalationReason: d.EscalationReason,
-			SafetyBand:       d.SafetyBand,
-			DecidedAt:        decidedAt,
+			FindingID:           f.ID,
+			Fingerprint:         fps.full,
+			EvidenceFingerprint: fps.evidence,
+			ActionClass:         string(plan.ActionClass),
+			Summary:             plan.Summary,
+			Rationale:           plan.Rationale,
+			Outcome:             string(d.Outcome),
+			ConfidenceBand:      confidenceBand,
+			ConfidenceScore:     confidenceScore,
+			EffectiveN:          effN,
+			SampleCount:         sampleCount,
+			BlastRadius:         blastCount,
+			CoVeConcerns:        coveConcerns,
+			EscalationReason:    d.EscalationReason,
+			SafetyBand:          d.SafetyBand,
+			DecidedAt:           decidedAt,
 		})
 	}
 

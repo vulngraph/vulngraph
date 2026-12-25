@@ -180,7 +180,7 @@ func TestCollect_DeniedRegionIsExcludedNotPartial(t *testing.T) {
 		return ok, "eu-west-1", nil
 	}}
 
-	res, err := c.Collect(context.Background(), map[string]string{"regions": "eu-west-1,ap-east-1"})
+	res, err := c.Collect(context.Background(), map[string]string{"regions": "eu-west-1,ap-east-1", "aws_account_id": testAccount})
 	require.NoError(t, err)
 	require.False(t, res.Partial, "a fully denied region is excluded from coverage, not a partial sweep")
 

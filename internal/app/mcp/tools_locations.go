@@ -14,7 +14,7 @@ const locationsDescription = "For a package or container image, locations says w
 	"(running_count; running lists the first few) and the repositories linked to it (owners, with provenance and confidence). " +
 	"known false means NOT READ, never 'not installed'. owner_known false means no evidence links a repository, NOT that the " +
 	"image has no owner; owner_reason says which lineage evidence was looked for and what of it was not read. " +
-	"Provenance image_ref is a repository file naming the image, tag_commit an image tag that is a commit of the repository. " +
+	"Provenance build_push is a repository workflow that pushes the image, compose_build a compose file that builds it, tag_commit an image tag that is a commit of the repository, oci_revision the commit the image's own OCI revision annotation names, found in the annotated repository; image_ref (a file that only names the image) is no longer drawn, as a mention is not lineage. " +
 	"running_known false means the workload read was cut short for that image. The image list holds at most " +
 	"10 images, each listing at most 3 running workloads (running_count counts them all); truncated true means the image list is a prefix, so counts are lower bounds. other_runner_count counts every runner that is not a container image (VMs and any other kind), a lower bound when other_runners_at_least. " +
 	"For an account-limited credential, truncated and running_truncated can reflect images or workloads in other accounts (one bit, no ids). An account-limited credential gets only its accounts' images, no owners (owners_reason says so) and no other_runner_count (other_runners_known false). " +

@@ -343,34 +343,70 @@ func (r *resolveRecorder) Resolve(_ context.Context, fs []finding.Finding, _ fin
 	return nil
 }
 
-// A partial result must not delete or resolve anything, even for an asset in a
-// region whose scope completed; the same sweep complete deletes it.
-func TestReconcileDeletions_PartialResultRetiresNothing(t *testing.T) {
+// A partial sweep retires only what a scope read in full shows gone, and only
+// for a family whose claim stands on its own region's error handling (AWS): a
+// karpenter node gone from a region whose instance listing completed is
+// retired even while another region or service made the sweep partial, and a
+// node in a region that was not read keeps its row. A family that may lean on
+// the whole sweep (GitHub) retires nothing on a partial sweep.
+func TestReconcileDeletions_PartialSweepRetiresOnlyScopesReadInFull(t *testing.T) {
 	stored := map[string]connector.StoredAssetHash{
-		"sg-gone": {AssetType: "security_group", Region: "r1"},
+		"i-gone":      {AssetType: "ec2_instance", Region: "r1"},
+		"vol-gone":    {AssetType: "ebs_volume", Region: "r1"},
+		"i-unread":    {AssetType: "ec2_instance", Region: "r2"},
+		"repo-absent": {AssetType: "github_repo", Region: ""},
 	}
+	res := collect.Result{Partial: true}
+	res.MarkComplete("r1/ec2:instances", []string{"ec2_instance"}, 0)
+	res.MarkComplete("r1/ec2:volumes", []string{"ebs_volume"}, 0)
+	res.MarkComplete("org/github:repos", []string{"github_repo"}, 0)
+	store, findings := &delStore{}, &resolveRecorder{}
+
+	reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
+
+	assert.ElementsMatch(t, []string{"i-gone", "vol-gone"}, store.recorded)
+	assert.ElementsMatch(t, []string{"i-gone", "vol-gone"}, store.deleted)
+	assert.Positive(t, findings.resolved)
+
+	res.Partial = false
+	store, findings = &delStore{}, &resolveRecorder{}
+	reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
+	assert.ElementsMatch(t, []string{"i-gone", "vol-gone", "repo-absent"}, store.recorded, "a complete sweep retires every covered family")
+}
+
+// A partial sweep whose completed scopes are none of the partial-safe families
+// retires nothing and offers no candidate for confirmation.
+func TestReconcileDeletions_PartialResultWithoutSafeScopeRetiresNothing(t *testing.T) {
+	stored := map[string]connector.StoredAssetHash{"repo-absent": {AssetType: "github_repo"}}
+	res := collect.Result{Partial: true}
+	res.MarkComplete("org/github:repos", []string{"github_repo"}, 0)
+	store, findings := &delStore{}, &resolveRecorder{}
+	out := reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeGitHub, res, stored, time.Now(), false)
+	assert.Empty(t, store.recorded)
+	assert.Zero(t, findings.resolved)
+	assert.True(t, out.known)
+	for _, ids := range store.observed {
+		assert.Empty(t, ids)
+	}
+}
+
+// A scope that declared more assets than reached the result lost its payload:
+// its absences are not deletions.
+func TestReconcileDeletions_UndeliveredScopeRetiresNothing(t *testing.T) {
+	stored := map[string]connector.StoredAssetHash{"secret-a": {AssetType: "secretsmanager_secret", Region: "r1"}}
 	res := collect.Result{}
-	res.MarkComplete("r1/ec2:security-groups", []string{"security_group"}, 0)
+	res.MarkComplete("r1/secretsmanager:secrets", []string{"secretsmanager_secret"}, 3)
+	store, findings := &delStore{}, &resolveRecorder{}
+	reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
+	assert.Empty(t, store.recorded)
 
-	for _, tc := range []struct {
-		name    string
-		partial bool
-		retired bool
-	}{{"partial", true, false}, {"complete", false, true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			res.Partial = tc.partial
-			store, findings := &delStore{}, &resolveRecorder{}
-
-			out := reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
-
-			assert.Equal(t, tc.retired, len(store.recorded) > 0 && len(store.deleted) > 0)
-			assert.Equal(t, tc.retired, findings.resolved > 0)
-			assert.True(t, out.known)
-			for _, ids := range store.observed {
-				assert.Equal(t, tc.retired, len(ids) > 0, "a partial sweep offers no deletion candidate for confirmation")
-			}
-		})
-	}
+	// The ghost secret: deleted (or pending deletion) and no longer listed by a
+	// region whose listing completed, so it retires with its findings.
+	res = collect.Result{}
+	res.MarkComplete("r1/secretsmanager:secrets", []string{"secretsmanager_secret"}, 0)
+	reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
+	assert.Equal(t, []string{"secret-a"}, store.recorded)
+	assert.Positive(t, findings.resolved)
 }
 
 // A budget cut holds the backfill; a sweep that is merely partial (a permission

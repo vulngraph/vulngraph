@@ -1,4 +1,5 @@
 import type { GraphStatus } from "../lib/api";
+import { graphFreshnessText } from "./GraphFreshness";
 
 export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefined }) {
   if (status?.state === "waiting_for_migrations") return <MigrationWaitNotice pending={status.pending_migrations} />;
@@ -18,7 +19,8 @@ export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefin
       <p className="font-medium text-text">{heading}</p>
       <p>{capacity.reason}.</p>
       <p className="mt-1 text-xs text-text-3">
-        Queued work remains pending. A serving graph can lag the latest observations; check its last build time.
+        Queued work remains pending. A serving graph can lag the latest observations.{" "}
+        {graphFreshnessText(status)?.text ?? "No build time is reported, so how far it lags is unknown"}.
       </p>
     </aside>
   );

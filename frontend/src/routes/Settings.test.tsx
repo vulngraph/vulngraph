@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -78,4 +78,27 @@ test("an admin can create a user", async () => {
 
   await waitFor(() => expect(body).toEqual({ email: "new@example.com", password: "hunter2hunter2", role: "analyst" }));
   expect(await screen.findByText(/User created/)).toBeInTheDocument();
+});
+
+// A ?sub= that named no section silently opened Connectors, as if that had been
+// asked for; it now says so and lists the real sections.
+test("an unknown section is named, not replaced by Connectors", async () => {
+  server.use(meHandler("viewer"), http.get("/api/connectors", () => HttpResponse.json([])));
+  renderApp("/settings?sub=nonsense");
+  expect(await screen.findByText(/There is no settings section “nonsense”/)).toBeInTheDocument();
+  expect(screen.queryByText("No connectors configured.")).not.toBeInTheDocument();
+  expect(within(screen.getByRole("alert")).getByRole("link", { name: "Alerts" })).toBeInTheDocument();
+});
+
+// The section is "LLM Usage", but only ?sub=llmusage opened it: llm-usage and
+// llm_usage, the spellings its label suggests, fell back to Connectors.
+test.each(["llmusage", "llm-usage", "llm_usage", "LLM-Usage"])("?sub=%s opens LLM Usage", async (sub) => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([])),
+    http.get("/api/llm/usage", () => HttpResponse.json({ type: "/errors/internal", title: "Internal", status: 500 }, { status: 500 })),
+  );
+  renderApp(`/settings?sub=${sub}`);
+  expect(await screen.findByRole("heading", { name: /LLM usage/ })).toBeInTheDocument();
+  expect(screen.queryByText("No connectors configured.")).not.toBeInTheDocument();
 });

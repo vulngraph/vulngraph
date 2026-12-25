@@ -58,8 +58,8 @@ func TestCostAtRisk_TotalIsNotThePageSize(t *testing.T) {
 	require.Equal(t, 6056, got.ByType["cloud_function"])
 	require.Equal(t, 7927, got.ByProvider["gcp"])
 	require.Contains(t, got.CostBearingTypes, "ec2_instance")
-	// Defaults: score >= 60, bounded page.
-	require.Equal(t, 60, repo.gotMin)
+	// Defaults: score >= 61 (the high band floor), bounded page.
+	require.Equal(t, 61, repo.gotMin)
 	require.Equal(t, CostAtRiskDefaultLimit, repo.gotLimit)
 }
 

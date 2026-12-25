@@ -89,6 +89,9 @@ type SignalSource interface {
 // engine allows (GraphEngine.Close), so no reader observes a half-built graph.
 type Service struct {
 	capacity WorkCapacity
+	// refreshInterval is the correlate cadence the build time advances at;
+	// zero when the owner never said, and GraphHealth then reports none.
+	refreshInterval atomic.Int64 // a time.Duration
 	// Serializes graph mutations while allowing readers during source loads and
 	// delta calculation. Baselines belong to the graph published by this writer.
 	writerMu         sync.Mutex
@@ -281,7 +284,7 @@ func (s *Service) LastBuiltAt() time.Time {
 // swap time, so reading it never queries the graph engine. ctx is unused: the method
 // matches the worker RPC, which needs one.
 func (s *Service) GraphHealth(_ context.Context) (explore.GraphHealth, error) {
-	h := explore.GraphHealth{Ready: s.Ready(), NodeCount: s.NodeCount(), LastBuiltAt: s.LastBuiltAt()}
+	h := explore.GraphHealth{Ready: s.Ready(), NodeCount: s.NodeCount(), LastBuiltAt: s.LastBuiltAt(), RefreshInterval: time.Duration(s.refreshInterval.Load())}
 	if s.capacity != nil {
 		status := s.capacity.Status()
 		h.WorkerCapacity = &status

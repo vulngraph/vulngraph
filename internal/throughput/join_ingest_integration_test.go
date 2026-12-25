@@ -83,7 +83,7 @@ func joinObservationWindow(wave int, stamp int64, start time.Time) ([]finding.Fi
 		marker := fmt.Sprintf("join-observation-%d", i)
 		f := finding.Finding{ID: fmt.Sprintf("large-f-%d", i), Source: "noise", Type: "vulnerability", Severity: finding.SeverityHigh,
 			Title: "Large finding", Description: marker + strings.Repeat("x", 256), ResourceID: fmt.Sprintf("resource-%d", i%10000),
-			CheckID: fmt.Sprintf("large-check-%d", i%100), Remediation: "fix", DetectedAt: time.Unix(stamp-int64(i%1000), 0).UTC(), LastObservedAt: observed.Truncate(time.Second)}
+			CheckID: fmt.Sprintf("large-check-%d", i%100), Remediation: "fix", DetectedAt: time.Unix(stamp-int64(i%1000), 0).UTC(), LastRecordedAt: observed.Truncate(time.Second)}
 		if i%100 == 0 {
 			f.Description = marker + strings.Repeat("x", 16384)
 		}

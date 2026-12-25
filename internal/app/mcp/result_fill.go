@@ -57,12 +57,13 @@ func newFill(fields []field, base truncation, s resultShape) *fill {
 			continue
 		}
 		f.lists = append(f.lists, i)
-		p := make([]int, len(fl.full)+1)
+		p := make([]int, 1, len(fl.full))
 		for k, e := range fl.full {
-			p[k+1] = p[k] + len(e)
+			next := p[k] + len(e)
 			if k > 0 {
-				p[k+1]++ // the separator
+				next++ // the separator
 			}
+			p = append(p, next)
 		}
 		f.prefix[i] = p
 		if s.unit != "" && fl.key == s.pages {
@@ -75,14 +76,14 @@ func newFill(fields []field, base truncation, s resultShape) *fill {
 // unitPrefix counts, for each prefix of entries, the distinct values of key
 // it holds. Each entry is read once.
 func unitPrefix(entries []json.RawMessage, key string) []int {
-	out := make([]int, len(entries)+1)
+	out := make([]int, 1, len(entries))
 	seen := map[string]bool{}
-	for k, e := range entries {
+	for _, e := range entries {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(e, &m) == nil {
 			seen[string(m[key])] = true
 		}
-		out[k+1] = len(seen)
+		out = append(out, len(seen))
 	}
 	return out
 }

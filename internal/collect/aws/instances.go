@@ -68,6 +68,12 @@ func collectInstances(ctx context.Context, client ec2API, region, accountID stri
 					if ep := string(inst.MetadataOptions.HttpEndpoint); ep != "" {
 						meta["http_endpoint"] = ep
 					}
+					// The PUT hop limit decides whether a container on the host
+					// (one hop further) can fetch an IMDSv2 token, and with it the
+					// instance role's credentials: above 1, it can.
+					if hops := inst.MetadataOptions.HttpPutResponseHopLimit; hops != nil {
+						meta["http_put_response_hop_limit"] = strconv.Itoa(int(*hops))
+					}
 				}
 				// The boot volume the agentless disk scan reads; omitted when the
 				// root device is not an EBS volume.

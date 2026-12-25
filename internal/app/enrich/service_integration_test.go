@@ -84,5 +84,5 @@ func TestService_Enrich_ReopenDuringEnrichIsNotReResolved(t *testing.T) {
 	got, err := findingSvc.Get(ctx, id)
 	require.NoError(t, err)
 	require.False(t, got.Resolved(), "an enrich of the pre-reopen read must not re-resolve the finding")
-	require.False(t, got.LastObservedAt.IsZero())
+	require.False(t, got.LastRecordedAt.IsZero())
 }

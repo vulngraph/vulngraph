@@ -579,6 +579,8 @@ type BlastRadius struct {
 	// Via are the pods a workload's reach was taken through: in Assets, so
 	// the walk draws them, but no part of the count (ReachableCount).
 	Via []string `json:",omitempty"`
+	// MemberFactsUnread: members' rows were not read, so their kinds are unknown.
+	MemberFactsUnread bool `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of

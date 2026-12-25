@@ -39,15 +39,13 @@ func collectACMCerts(ctx context.Context, client acmAPI, region, accountID strin
 	for {
 		out, err := client.ListCertificates(ctx, &acm.ListCertificatesInput{
 			NextToken: nextToken,
-			// Include all statuses — expired certs are still important to track.
-			// KeyTypes must be listed: without it ListCertificates returns only
-			// RSA_2048 certificates, hiding exactly the RSA_1024 ones the
-			// key-length check exists for (and every EC certificate).
+			// Every status and every key type. KeyTypes must be listed: without
+			// it ListCertificates returns only RSA_2048 certificates, hiding
+			// exactly the RSA_1024 ones the key-length check exists for (and
+			// every EC certificate). No KeyUsage filter: a FAILED or
+			// PENDING_VALIDATION certificate has no key usage yet, so any
+			// KeyUsage value drops it from the listing.
 			Includes: &acmtypes.Filters{
-				KeyUsage: []acmtypes.KeyUsageName{
-					acmtypes.KeyUsageNameDigitalSignature,
-					acmtypes.KeyUsageNameKeyEncipherment,
-				},
 				KeyTypes: acmtypes.KeyAlgorithm("").Values(),
 			},
 		})
@@ -143,6 +141,10 @@ func acmDetailAsset(arn string, cert *acmtypes.CertificateDetail, region, accoun
 	if cert.RenewalEligibility != "" {
 		meta["renewal_eligibility"] = string(cert.RenewalEligibility)
 	}
+	// in_use is written on both outcomes: a described certificate with no
+	// InUseBy is attached to nothing, which acm-cert-expiring-soon grades on.
+	// A summary-only asset (describe failed) carries neither key.
+	meta["in_use"] = fmt.Sprintf("%t", len(cert.InUseBy) > 0)
 	if len(cert.InUseBy) > 0 {
 		meta["in_use_by"] = strings.Join(cert.InUseBy, ",")
 	}

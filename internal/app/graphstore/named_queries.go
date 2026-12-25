@@ -6,7 +6,11 @@ package graphstore
 // These showcase patterns a native graph engine makes possible: enriched risk
 // scores, multi-hop IAM escalation chains, and cross-domain exposure correlation.
 type NamedQuery struct {
-	Inventory   bool `json:"-"`
+	Inventory bool `json:"-"`
+	// GoWalk marks an entry RunNamedQuery answers with a Go walk
+	// (runBlastRadiusNamedQuery): its Query documents the shape and is not
+	// what runs, so as raw Cypher it would answer differently.
+	GoWalk      bool `json:"-"`
 	Name        string
 	Description string
 	Query       string
@@ -95,6 +99,7 @@ LIMIT 25`,
 		Name:        "blast_radius",
 		Description: "Direct neighbours of a seed asset (one hop outbound)",
 		Params:      []string{"id"},
+		GoWalk:      true,
 		// This is Go-orchestrated (RunNamedQuery dispatches to blastRadiusGraph in
 		// repo_cypher.go), not executed as raw Cypher — a raw MATCH here only ever
 		// seeds the generic Asset label, so a seed of any other the graph engine node type

@@ -150,7 +150,7 @@ func TestGraphQuery_RelationshipQuestionLeavesTheSpecPath(t *testing.T) {
 	require.Equal(t, relationshipSkipped, out["spec_skipped"])
 
 	noCypher := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, g, nil, nil, &fakeSuppress{}, nil, nil, nil).
-		WithLimits(unlimited{}, unlimited{})
+		WithLimits(unlimited{}, unlimited{}).WithAssetSummary(typeSummary{})
 	out = fencedBody(t, callTool(t, viewerCtx(), noCypher, "graph_query", map[string]any{"question": q}))
 	require.Equal(t, pathSpec, out["translation_path"])
 	require.Len(t, out["warnings"], 1)
@@ -161,7 +161,7 @@ func TestGraphQuery_RelationshipQuestionLeavesTheSpecPath(t *testing.T) {
 // spec, and says the spec is not the blast walk.
 func TestGraphQuery_BlastRadiusWithoutOneSeedWarns(t *testing.T) {
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, pathGraph{}, noopCypher{}, nil, &fakeSuppress{}, nil, nil, nil).
-		WithLimits(unlimited{}, unlimited{})
+		WithLimits(unlimited{}, unlimited{}).WithAssetSummary(typeSummary{})
 	out := fencedBody(t, callTool(t, viewerCtx(), h, "graph_query", map[string]any{"question": "blast radius of my ec2 instances"}))
 	require.Equal(t, pathSpec, out["translation_path"])
 	require.Len(t, out["warnings"], 1)

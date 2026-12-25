@@ -6,11 +6,16 @@ import "github.com/vulngraph/vulngraph/internal/app/asset"
 // related asset, for CSPM checks that can only see one asset at a time. It
 // runs after every collector has returned, regional and global, because each
 // join reads both sides from the same sweep.
-func joinCrossAssetFacts(assets []asset.Asset) {
+//
+// It returns the assets with the ECR image coverage folded into each
+// repository (mergeECRCoverage), which drops the coverage-only rows.
+func joinCrossAssetFacts(assets []asset.Asset) []asset.Asset {
+	assets = mergeECRCoverage(assets)
 	stampTrailBucketLogging(assets)
 	stampTrailBucketMFADelete(assets)
 	stampInstanceNodeFacts(assets)
 	stampLambdaAZCount(assets)
 	stampSageMakerNotebookVPC(assets)
 	stampRedshiftPortWorldOpen(assets)
+	return assets
 }

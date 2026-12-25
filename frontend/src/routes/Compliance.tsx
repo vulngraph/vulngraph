@@ -530,7 +530,7 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
       {open && (
         <div className="space-y-2 bg-bg/40 px-4 py-3">
           {c.failing_checks.map((f) => (
-            <FailingCheckCard key={f.check_id} controlId={c.control.id} check={f} cluster={clusters.get(f.check_id)} />
+            <FailingCheckCard key={f.check_id} controlId={c.control.id} check={f} cluster={clusters.get(f.check_id)} autoLoad={c.failing_checks.length === 1} />
           ))}
         </div>
       )}
@@ -538,7 +538,23 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
   );
 }
 
-function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: string; check: FailingCheck; cluster?: FindingCluster }) {
+// findingsLinkNote says how View findings differs from the resource count
+// beside it: the list holds the check's live findings, one or more per
+// resource, and an exception sets a resource aside from the control, not its
+// findings from the list.
+export function findingsLinkNote(f: Pick<FailingCheck, "intended">): string {
+  return f.intended > 0
+    ? `View findings lists every live finding of the check, one or more per resource, the ${f.intended} marked intended included`
+    : "View findings lists every live finding of the check, one or more per resource";
+}
+
+// FailingCheckCard is one failing check of an expanded control. Its resource
+// list is one read per check (about 0.8s each), so a control with many checks
+// (privilege escalation has 23) fired them all at once and queued them behind
+// the ClickHouse slots for 4s. Only a single-check control loads its list on
+// expand; otherwise each check loads its own when asked.
+function FailingCheckCard({ controlId, check: f, cluster: cl, autoLoad }: { controlId: string; check: FailingCheck; cluster?: FindingCluster; autoLoad: boolean }) {
+  const [showResources, setShowResources] = useState(autoLoad);
   const title = f.title || cl?.title || f.check_id;
   const fix = f.remediation || (cl && !cl.remediation_differs ? cl.remediation : "") || "";
   return (
@@ -556,6 +572,7 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
             fails on {resourcesLabel(f.resources)}
             {f.intended > 0 && <>, {f.intended} more marked intended</>}
           </div>
+          <div className="mt-0.5 text-[11px] text-text-3" data-testid="findings-link-note">{findingsLinkNote(f)}</div>
           <div className="mt-0.5 text-[11px] text-text-3" data-testid="graded-findings">
             {gradedLabel(f)}
             {f.catalog_severity && <span> · catalog severity {f.catalog_severity}</span>}
@@ -566,12 +583,19 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
               <span className="text-text-2">{fix}</span>
             </div>
           )}
-          <CheckResources controlId={controlId} checkId={f.check_id} />
+          {showResources ? (
+            <CheckResources controlId={controlId} checkId={f.check_id} />
+          ) : (
+            <button type="button" className="mt-1.5 text-[11px] text-teal hover:underline" onClick={() => setShowResources(true)}>
+              Show failing resources
+            </button>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Link
             to="/investigate/findings"
-            search={findingsListSearch({ q: f.check_id })}
+            search={findingsListSearch({ checks: f.check_id, live: true })}
+            title={findingsLinkNote(f)}
             className="rounded border border-teal/30 bg-teal/10 px-2 py-1 text-[11px] text-teal hover:bg-teal/20"
           >
             View findings →
@@ -616,6 +640,7 @@ function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; sta
     parts.push("some resources lack the evidence a check reads (named below): the collector did not read it, or the resource no longer exists");
   }
   if (reasons.has("no_assets")) parts.push("a check found no live resource it grades");
+  if (reasons.has("unread_regions")) parts.push("a check grades only resources in regions the connector does not read (named below)");
   if (reasons.has("unknown_check")) parts.push("nothing evaluates a check");
   if (parts.length === 0) {
     return { stale: false, why: c.state === "partial"
@@ -638,6 +663,12 @@ function gapLine(u: ControlStatus["unassessed_checks"][number]): string {
       return `${u.check_id}: read ${cloud}, but its evidence is stale (above).`;
     case "no_assets":
       return `${u.check_id}: no ${what} in the ${cloud} inventory. If you run them, the connector is not reading them: check its permissions for that service.`;
+    case "unread_regions": {
+      const ids = u.asset_ids ?? [];
+      const more = u.assets > ids.length ? ` and ${u.assets - ids.length} more` : "";
+      const named = ids.length > 0 ? `: ${ids.join(", ")}${more}` : "";
+      return `${u.check_id}: every ${what} it grades is in ${(u.regions ?? []).join(", ") || "a region"}, which the connector does not read${named}. Read the region to assess it.`;
+    }
     case "missing_evidence": {
       const ids = u.asset_ids ?? [];
       const more = u.assets > ids.length ? ` and ${u.assets - ids.length} more` : "";

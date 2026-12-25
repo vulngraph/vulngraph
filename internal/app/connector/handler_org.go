@@ -23,7 +23,8 @@ type childHealthResponse struct {
 	PartialCause string `json:"partial_cause,omitempty"`
 }
 
-type orgAccountResponse struct {
+// OrgAccountResponse is one account of GET /api/connectors/{id}/org-accounts.
+type OrgAccountResponse struct {
 	AccountID        string               `json:"account_id"`
 	Name             string               `json:"name"`
 	Email            string               `json:"email"`
@@ -54,10 +55,15 @@ func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list organization accounts"))
 		return
 	}
-	now := time.Now()
-	out := make([]orgAccountResponse, len(accts))
+	writeJSON(r.Context(), w, http.StatusOK, NewOrgAccountsResponse(accts, time.Now()))
+}
+
+// NewOrgAccountsResponse is GET /api/connectors/{id}/org-accounts, each
+// child connector's health judged at now.
+func NewOrgAccountsResponse(accts []OrgAccount, now time.Time) []OrgAccountResponse {
+	out := make([]OrgAccountResponse, len(accts))
 	for i, a := range accts {
-		out[i] = orgAccountResponse{
+		out[i] = OrgAccountResponse{
 			AccountID: a.AccountID, Name: a.Name, Email: a.Email, AWSState: a.AWSState, OUPath: a.OUPath,
 			Status: string(a.Status), StatusDetail: a.StatusDetail, ChildConnectorID: a.ChildConnectorID,
 			FirstSeenAt: a.FirstSeenAt, LastSeenAt: a.LastSeenAt, StatusChangedAt: a.StatusChangedAt,
@@ -71,7 +77,7 @@ func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, out)
+	return out
 }
 
 type memberCheckResponse struct {

@@ -310,6 +310,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 func writeInputError(w http.ResponseWriter, err error) bool {
 	var out error
 	var invalid InvalidClaimError
+	var kind SubjectKindError
 	switch {
 	case err == nil:
 		return false
@@ -341,6 +342,8 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 		out = errs.Conflict("this subject already has the maximum of 20 notes; delete one or wait for one to expire")
 	case errors.Is(err, ErrTooManyAgentNotes):
 		out = errs.Conflict("agents already have the maximum of 5000 unexpired notes; delete some or wait for them to expire")
+	case errors.As(err, &kind):
+		out = errs.InvalidInput("subject_kind must be " + kind.Valid)
 	case errors.Is(err, ErrInvalidSubjectKind):
 		out = errs.InvalidInput("subject_kind must be asset or finding")
 	case errors.Is(err, ErrMissingSubjectID):

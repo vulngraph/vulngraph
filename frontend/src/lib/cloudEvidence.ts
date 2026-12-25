@@ -11,14 +11,18 @@ function noteOf(note: string | undefined): string {
 
 // staleCloudReason says why one stale cloud's evidence cannot vouch for a
 // pass: each connector behind it and why (a partial streak, no recent
-// success, never synced), or the cloud-level reason.
+// success, never synced), or the cloud-level reason. last_success_at is the
+// newest sync that finished without error, partial ones included, so under a
+// partial streak it is the newest partial sync: it is never called a success.
 export function staleCloudReason(c: ComplianceCloud): string {
   const parts = (c.stale_connectors ?? []).map((sc) => {
     const last = sc.last_success_at ? `last success ${timeAgo(sc.last_success_at)}` : "no successful sync yet";
     const name = sc.name || sc.id;
     switch (sc.reason) {
-      case "partial_streak":
-        return `${name} finished partial ${sc.partial_streak} syncs in a row (${last})${noteOf(sc.note)}`;
+      case "partial_streak": {
+        const latest = sc.last_success_at ? ` (the latest ${timeAgo(sc.last_success_at)})` : "";
+        return `${name} finished partial ${sc.partial_streak} syncs in a row${latest}${noteOf(sc.note)}`;
+      }
       case "no_recent_success":
         return `${name} has not synced successfully in 24 hours (${last})`;
       default:

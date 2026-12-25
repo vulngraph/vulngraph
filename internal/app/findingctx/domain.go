@@ -56,6 +56,9 @@ type FindingContext struct {
 	// "no link".
 	CodeLinks      []CodeLink
 	CodeLinksKnown bool
+	// OwnerLink is the repository a codeowners or iac owner was routed
+	// through (ownerLink); nil when none, or when it could not be read.
+	OwnerLink *OwnerLink
 	// Installs is where a package or container image finding's resource is
 	// installed, nil for any other finding and when the read failed
 	// (InstallsKnown false: unread, never "installed nowhere"). Not served:
@@ -164,6 +167,21 @@ type Reasoning struct {
 	// safe|caution|risky (respond/impact.go). Empty when not yet reasoned.
 	SafetyBand string
 	DecidedAt  time.Time
+	// Stale says the plan was decided under an older reasoning logic version
+	// (LogicVersion; "" when none was recorded) than the current one
+	// (CurrentLogicVersion). Its Summary and Rationale are then withheld, never
+	// served as the live rationale beside evidence that may contradict them:
+	// they are kept in StaleSummary and StaleRationale, under StaleReason.
+	// Requeued says a fresh decision was queued by this read;
+	// NotRequeuedReason, beside a stale plan that was not, says why.
+	NotRequeuedReason   string
+	Stale               bool
+	LogicVersion        string
+	CurrentLogicVersion string
+	StaleReason         string
+	StaleSummary        string
+	StaleRationale      string
+	Requeued            bool
 }
 
 // ReasoningStatus values: why a finding context does or does not carry a

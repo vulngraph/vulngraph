@@ -28,6 +28,11 @@ type EffectivePermission struct {
 	// unrestricted authority for a severity reduction.
 	Approximate bool
 
+	// Conditions is the Condition block of the identity statement an Allow came
+	// from (operator → key → values), nil when it has none. A technique whose
+	// grant holds only under one is not proven (conditionGate).
+	Conditions map[string]map[string][]string
+
 	// Grant names the independently-evaluated grant this entry came from. A Deny
 	// only neutralises Allows carrying the SAME Grant; an empty Grant (AWS, GCP)
 	// applies account-wide, against every Allow.
@@ -338,6 +343,7 @@ func evaluatePermissions(principal Principal, conditional *[]actionResource) ([]
 			Effect:       EffectAllow,
 			SourcePolicy: ep.source,
 			Approximate:  approximate || ep.approximate,
+			Conditions:   ep.conditions,
 		})
 	}
 	for _, d := range allDenies {
@@ -435,6 +441,7 @@ func scopeDenied(permissions []EffectivePermission, action, scope, grant string)
 type actionResourceSource struct {
 	action, resource, source string
 	approximate              bool
+	conditions               map[string]map[string][]string
 }
 
 // actionResource is one expanded Deny target. notActions/notResources carry AWS's
@@ -463,6 +470,7 @@ func expandActionsResources(stmt PermissionStatement, source string) []actionRes
 		for _, r := range resources {
 			pairs = append(pairs, actionResourceSource{
 				action: a, resource: r, source: source, approximate: approximate,
+				conditions: stmt.Conditions,
 			})
 		}
 	}
@@ -579,6 +587,7 @@ func intersectPermissions(src, allowed []actionResourceSource) []actionResourceS
 			candidate := actionResourceSource{
 				action: action, resource: resource, source: perm.source,
 				approximate: perm.approximate || a.approximate || !exact,
+				conditions:  perm.conditions,
 			}
 			key := [3]string{strings.ToLower(action), resource, perm.source}
 			if index, exists := seen[key]; exists {

@@ -15,19 +15,25 @@ import (
 
 func TestCollectVolumes_EncryptionFlag(t *testing.T) {
 	f := &fakeEC2{volumes: []ec2types.Volume{
-		{VolumeId: awssdk.String("vol-enc"), Encrypted: awssdk.Bool(true), Size: awssdk.Int32(100), State: ec2types.VolumeStateInUse},
+		{VolumeId: awssdk.String("vol-enc"), Encrypted: awssdk.Bool(true), Size: awssdk.Int32(100), State: ec2types.VolumeStateInUse, VolumeType: ec2types.VolumeTypeGp3},
 		{VolumeId: awssdk.String("vol-plain"), Encrypted: awssdk.Bool(false), Size: awssdk.Int32(8)},
 	}}
 	got, err := collectVolumes(context.Background(), f, "eu-west-1", "111", time.Now())
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	enc := map[string]string{}
+	volType := map[string]string{}
 	for _, a := range got {
 		require.Equal(t, "ebs_volume", a.Type)
 		enc[a.ID] = a.Metadata["encrypted"]
+		volType[a.ID] = a.Metadata["volume_type"]
 	}
 	require.Equal(t, "true", enc["vol-enc"])
 	require.Equal(t, "false", enc["vol-plain"])
+	// The Cost page prices an unattached volume by its type; an unreported
+	// type stays empty, which it reads as "not priced", never as a cheap type.
+	require.Equal(t, "gp3", volType["vol-enc"])
+	require.Equal(t, "", volType["vol-plain"])
 }
 
 type fakeEKS struct {

@@ -492,3 +492,27 @@ test("an asset the admin signal does not apply to shows no administrator row", a
   expect(await screen.findByRole("heading", { name: "web-server" })).toBeInTheDocument();
   expect(screen.queryByText("Administrator")).not.toBeInTheDocument();
 });
+
+// The asset page never showed the owner GET /api/assets/{id} resolves, so a
+// tagged EC2 instance's team, or a repo's CODEOWNERS team, could not be seen.
+test("the details card shows the resolved owner, its source, and unknown when unresolved", async () => {
+  for (const [owner, want] of [
+    [{ team: "example-team", source: "codeowners", confidence: "high" }, "example-team (from CODEOWNERS, high confidence)"],
+    [{ team: "payments", source: "tag" }, "payments (from tag)"],
+    [{ team: "", source: "none" }, "unowned — no owner tag, CODEOWNERS rule or declaring repo"],
+    [undefined, "unknown — could not be resolved"],
+  ] as const) {
+    const a = { ...asset, id: "own-a", ...(owner ? { owner } : {}) };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/assets/own-a", () => HttpResponse.json(a)),
+      http.get("/api/assets/own-a/blast-radius", () =>
+        HttpResponse.json({ seed_id: "own-a", max_depth: 2, truncated: false, sentinels: [], assets: [a], edges: [] }),
+      ),
+    );
+    const { unmount } = renderApp("/investigate/assets/own-a");
+    const row = (await screen.findByText("Owner")).closest("div")!;
+    expect(within(row).getByText(want)).toBeInTheDocument();
+    unmount();
+  }
+});

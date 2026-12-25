@@ -157,6 +157,7 @@ export function AssetDetail() {
                   </>
                 )}
                 <Row label="Environment" value={environmentLabel(asset.data.environment, asset.data.environment_source)} />
+                <Row label="Owner" value={ownerLabel(asset.data.owner)} title={asset.data.owner?.evidence} />
                 {asset.data.admin_known !== undefined && (
                   <Row label="Administrator" value={adminLabel(asset.data.admin_known, asset.data.is_admin, asset.data.admin_denies, asset.data.admin_unless_scp)} />
                 )}
@@ -464,11 +465,24 @@ function ListRow({ label, items }: { label: string; items: string[] }) {
   );
 }
 
-function Row({ label, value, mono, accent }: { label: string; value: string; mono?: boolean; accent?: boolean }) {
+// ownerLabel states the resolved owner GET /api/assets/{id} serves, with its
+// source and confidence, the same verdict the Assets list and MCP
+// get_asset_context give. An absent owner is a failed resolution, never
+// "unowned".
+const OWNER_SOURCE: Record<string, string> = { tag: "tag", codeowners: "CODEOWNERS", iac: "IaC repo" };
+
+function ownerLabel(owner?: { team: string; source: string; confidence?: string }): string {
+  if (!owner) return "unknown — could not be resolved";
+  if (owner.source === "none") return "unowned — no owner tag, CODEOWNERS rule or declaring repo";
+  const via = [OWNER_SOURCE[owner.source] ?? owner.source, owner.confidence && `${owner.confidence} confidence`].filter(Boolean).join(", ");
+  return `${owner.team} (from ${via})`;
+}
+
+function Row({ label, value, mono, accent, title }: { label: string; value: string; mono?: boolean; accent?: boolean; title?: string }) {
   return (
     <div className="flex justify-between gap-4">
       <dt className="shrink-0 text-text-3">{label}</dt>
-      <dd className={`min-w-0 truncate text-right ${accent ? "text-teal" : "text-text-2"} ${mono ? "font-mono text-[11px]" : ""}`} title={value}>
+      <dd className={`min-w-0 truncate text-right ${accent ? "text-teal" : "text-text-2"} ${mono ? "font-mono text-[11px]" : ""}`} title={title || value}>
         {value}
       </dd>
     </div>

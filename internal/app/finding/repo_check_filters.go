@@ -78,7 +78,7 @@ func allCheckPrefixes() []string {
 const packageLineageEdges = `edge_type IN ('runs_package', 'depends_on') AND ` + graphschema.EdgeFreshnessCond
 
 // providerAssetIDs selects the ids whose provider matches cmp ("= ?" for one
-// provider, "!= ''" for any): the assets with it, and the packages those
+// provider, a non-empty test for any): the assets with it, and the packages those
 // assets ship.
 func providerAssetIDs(cmp string) string {
 	return "SELECT id FROM assets WHERE provider " + cmp +

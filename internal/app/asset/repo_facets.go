@@ -47,7 +47,7 @@ var assetTagKeyFacets = `SELECT kind, k, uniqExact(id) AS n
 // filtered read, so never FINAL), gated by inventoryReadCond, and counted only
 // when that version still carries the key, within one kind when the kind
 // argument is set. Args: the key three times (the value read, the index probe,
-// the current-version check), the kind twice ('' for every kind) and the limit.
+// the current-version check), the kind twice (empty for every kind) and the limit.
 var assetTagValueFacets = `SELECT v, uniqExact(id) AS n FROM (
 		SELECT id, argMax(type, synced_at) AS type, argMax(last_seen, synced_at) AS last_seen,
 			argMax(tags, synced_at) AS cur_tags, cur_tags[?] AS v

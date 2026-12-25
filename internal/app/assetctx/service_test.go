@@ -249,7 +249,7 @@ func TestInvestigate_TallyResumesAfterTheReadPageWhenNameKeyedRowsSortFirst(t *t
 		byID[i] = finding.Finding{ID: fmt.Sprintf("f%03d", i), Score: uint8(150 - i/2), ResourceID: roleARN}
 	}
 	findings := &fakeFindings{byKey: map[string][]finding.Finding{
-		roleARN + "|": byID,
+		roleARN + "|":               byID,
 		roleName + "|aws_guardduty": {{ID: "gd-1", Score: 255, Source: "aws_guardduty", ResourceType: "iam_user", ResourceID: roleName}},
 	}}
 	a := asset.Asset{ID: roleARN, Name: roleName, Type: "iam_role"}

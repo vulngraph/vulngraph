@@ -22,14 +22,21 @@ type groupPolicies struct {
 }
 
 // groupPolicyCache reads each group's policies once per sweep, however many
-// users are in it. Users are read concurrently, so it is guarded.
+// users are in it. Users are read concurrently, so each group's read runs
+// once under its own sync.Once: two users of one group that both miss the
+// cache wait for the one read instead of each making it.
 type groupPolicyCache struct {
 	mu     sync.Mutex
-	groups map[string]groupPolicies
+	groups map[string]*groupRead
+}
+
+type groupRead struct {
+	once sync.Once
+	gp   groupPolicies
 }
 
 func newGroupPolicyCache() *groupPolicyCache {
-	return &groupPolicyCache{groups: map[string]groupPolicies{}}
+	return &groupPolicyCache{groups: map[string]*groupRead{}}
 }
 
 // userGroupPolicies reads the groups user is in and every policy of each.
@@ -65,16 +72,14 @@ func userGroupPolicies(ctx context.Context, c iamAPI, cache *managedPolicyCache,
 
 func (g *groupPolicyCache) read(ctx context.Context, c iamAPI, cache *managedPolicyCache, name string) groupPolicies {
 	g.mu.Lock()
-	gp, seen := g.groups[name]
-	g.mu.Unlock()
-	if seen {
-		return gp
+	r, seen := g.groups[name]
+	if !seen {
+		r = &groupRead{}
+		g.groups[name] = r
 	}
-	gp = readGroupPolicies(ctx, c, cache, name)
-	g.mu.Lock()
-	g.groups[name] = gp
 	g.mu.Unlock()
-	return gp
+	r.once.Do(func() { r.gp = readGroupPolicies(ctx, c, cache, name) })
+	return r.gp
 }
 
 // readGroupPolicies lists one group's attached managed and inline policies,

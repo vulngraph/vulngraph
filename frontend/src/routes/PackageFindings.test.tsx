@@ -63,7 +63,7 @@ function imagePage(packageFindings: () => Response | Promise<Response>) {
     meHandler("viewer"),
     http.get(imagePath, () => HttpResponse.json(imageAsset)),
     http.get(`${imagePath}/package-findings`, packageFindings),
-    http.get(`${imagePath}/blast-radius`, () => HttpResponse.json({ seed_id: IMAGE, max_depth: 3, truncated: false, sentinels: [], assets: [imageAsset], edges: [] })),
+    http.get(`${imagePath}/blast-radius`, () => HttpResponse.json({ seed_id: IMAGE, max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [imageAsset], edges: [] })),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get(`${imagePath}/changes`, () => HttpResponse.json({ changes: [] })),
   );

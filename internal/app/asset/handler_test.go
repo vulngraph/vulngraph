@@ -100,9 +100,11 @@ type fakeWorkloadReach struct {
 	br   BlastRadius
 
 	gotDepth int
+	gotDir   Direction
 }
 
-func (f *fakeWorkloadReach) WorkloadReach(_ context.Context, _ Asset, depth int) (BlastRadius, int, bool, error) {
+func (f *fakeWorkloadReach) WorkloadReach(_ context.Context, _ Asset, depth int, dir Direction) (BlastRadius, int, bool, error) {
+	f.gotDir = dir
 	f.gotDepth = depth
 	return f.br, f.pods, f.ok, f.err
 }
@@ -147,6 +149,14 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Len(t, body.Assets, 3)
 		require.Len(t, body.Edges, 2)
 		require.Equal(t, 2, pods.gotDepth)
+	})
+
+	t.Run("the blast radius walk of a workload is its pods' attack walk", func(t *testing.T) {
+		rec := blastRequest(h, "deploy", "?direction=attack")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, DirAttack, pods.gotDir)
+		require.Contains(t, rec.Body.String(), `"via_pods":2`)
+		require.Contains(t, rec.Body.String(), `"reachable":2`, "the pod and its role, never the seed")
 	})
 
 	t.Run("the default direction and depth are the page's", func(t *testing.T) {

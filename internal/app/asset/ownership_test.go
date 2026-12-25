@@ -133,7 +133,23 @@ func TestResolveOwnership(t *testing.T) {
 			ev: OwnershipEvidence{DefinedIn: []Edge{{DstID: "acme/one", EdgeType: EdgeTypeDefinedIn, Properties: map[string]string{
 				"confidence": "low", "match": "identifier_mention", "referencing_repos": "4",
 			}}}},
-			want: Ownership{Source: OwnerSourceNone, Evidence: "defined_in:ambiguous: 4 repos at low confidence"},
+			want: Ownership{Source: OwnerSourceNone},
+		},
+		{
+			// A detection rule that quotes a role's ARN: the repo's CODEOWNERS
+			// covers the file, but the file declares nothing, so no one is named.
+			name: "a lone identifier mention names no owner, even where CODEOWNERS covers its file",
+			a:    Asset{ID: "arn:aws:iam::111111111111:role/example"},
+			ev:   OwnershipEvidence{DefinedIn: []Edge{mention("acme/infra", "k8s/payments/rule.yaml")}, Repos: repos},
+			want: Ownership{Source: OwnerSourceNone},
+		},
+		{
+			name: "a declaration beside a mention is the owner",
+			a:    Asset{ID: "r"},
+			ev: OwnershipEvidence{DefinedIn: []Edge{
+				mention("acme/aaa-rules", "rule.yaml"), definedIn("acme/zzz-declares", "low", ""),
+			}},
+			want: Ownership{Team: "repo:acme/zzz-declares", Source: OwnerSourceIaC, Confidence: "low", Evidence: "defined_in:acme/zzz-declares"},
 		},
 		{
 			name: "one high declaration beats several equal mentions",
@@ -304,6 +320,8 @@ func TestBestDefiningEdge(t *testing.T) {
 		{name: "low over absent", edges: []Edge{definedIn("a", "", ""), definedIn("z", "low", "")}, want: "z", ok: true},
 		{name: "equal low mentions", edges: []Edge{definedIn("b", "low", ""), definedIn("a", "low", "")}},
 		{name: "equal high claims", edges: []Edge{definedIn("b", "high", ""), definedIn("a", "high", "")}},
+		{name: "a lone identifier mention", edges: []Edge{mention("a", "rule.yaml")}},
+		{name: "a declaration over a mention", edges: []Edge{mention("a", "rule.yaml"), definedIn("z", "low", "")}, want: "z", ok: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -314,4 +332,12 @@ func TestBestDefiningEdge(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mention is the defined_in edge correlate's identifier harvest writes for a
+// file that names the resource without declaring it.
+func mention(repo, path string) Edge {
+	return Edge{DstID: repo, EdgeType: EdgeTypeDefinedIn, Properties: map[string]string{
+		"confidence": "low", "match": "identifier_mention", "path": path, "referencing_repos": "1",
+	}}
 }

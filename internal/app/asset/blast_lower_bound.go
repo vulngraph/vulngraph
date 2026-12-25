@@ -35,3 +35,15 @@ func BlastLowerBoundOf(assets []Asset) string {
 func BlastAtLeast(n int, why string) string {
 	return fmt.Sprintf("at least %d (%s)", n, why)
 }
+
+// ReachableCount is the blast radius as every surface states it: the assets
+// the walk holds other than its seed. Sentinels are never among them.
+func (br BlastRadius) ReachableCount() int {
+	n := 0
+	for _, a := range br.Assets {
+		if a.ID != br.SeedID {
+			n++
+		}
+	}
+	return n
+}

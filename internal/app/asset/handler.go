@@ -63,7 +63,7 @@ func (h *Handler) WithPackageRisk(p PackageRiskReader) *Handler { h.packageRisk 
 // ok is false for an asset that is not a workload. A failed read is an error,
 // never an empty reach.
 type WorkloadReacher interface {
-	WorkloadReach(ctx context.Context, seed Asset, depth int) (br BlastRadius, pods int, ok bool, err error)
+	WorkloadReach(ctx context.Context, seed Asset, depth int, dir Direction) (br BlastRadius, pods int, ok bool, err error)
 }
 
 // WithWorkloadReach makes the page's "can reach" walk of a workload go through
@@ -297,6 +297,9 @@ type blastRadiusResponse struct {
 	// by LowerBoundReason. A short list then is not "reaches little".
 	LowerBound       bool   `json:"lower_bound"`
 	LowerBoundReason string `json:"lower_bound_reason,omitempty"`
+	// Reachable is the count every surface states as the blast radius: the
+	// assets walked, the seed and the sentinels not among them.
+	Reachable int `json:"reachable"`
 }
 
 type sentinelResponse struct {
@@ -358,6 +361,7 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
 		Assets: []AssetResponse{}, Sentinels: []sentinelResponse{}, Edges: []edgeResponse{},
 		LowerBound: br.LowerBound != "", LowerBoundReason: br.LowerBound,
+		Reachable: br.ReachableCount(),
 	}
 	risk, riskKnown := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
@@ -384,15 +388,16 @@ func workloadReachDetail(err error) string {
 }
 
 // throughPods replaces a workload's own (empty) outgoing walk with the reach of
-// its pods. Every other asset and direction is returned as walked.
+// its pods, on an outward or attack walk. Every other asset and direction is
+// returned as walked.
 func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, dir Direction) (BlastRadius, *int, error) {
-	if h.workloads == nil || dir != DirOut || len(br.Assets) == 0 {
+	if h.workloads == nil || (dir != DirOut && dir != DirAttack) || len(br.Assets) == 0 {
 		return br, nil, nil
 	}
 	if depth <= 0 {
 		depth = graphschema.BlastDepthFor("k8s_pod") // each pod is walked as a pod seed
 	}
-	out, pods, ok, err := h.workloads.WorkloadReach(ctx, br.Assets[0], depth)
+	out, pods, ok, err := h.workloads.WorkloadReach(ctx, br.Assets[0], depth, dir)
 	if err != nil {
 		return BlastRadius{}, nil, fmt.Errorf("throughPods: %w", err)
 	}

@@ -23,13 +23,13 @@ func NewWorkloadReach(g WorkloadGraph) *WorkloadReach {
 	return &WorkloadReach{reader: &workloadReader{graph: g}}
 }
 
-// WorkloadReach returns the workload's reach, walking each pod outward to depth
-// hops, and how many pods were walked. ok is false for an asset that is not a
+// WorkloadReach returns the workload's reach, walking each pod in direction dir
+// (outward or the attack walk) to depth hops, and how many pods were walked. ok is false for an asset that is not a
 // workload. The result holds the workload, its pods and everything they reach;
 // Truncated is set when a pod walk was cut short or the workload has more pods
 // than are walked. An unreadable pod list or a failed pod walk (asset.ErrWorkloadPods,
 // asset.ErrWorkloadWalk) is an error, never an empty reach.
-func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, depth int) (br asset.BlastRadius, pods int, ok bool, err error) {
+func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, depth int, dir asset.Direction) (br asset.BlastRadius, pods int, ok bool, err error) {
 	if !isWorkload(seed) {
 		return asset.BlastRadius{}, 0, false, nil
 	}
@@ -38,7 +38,7 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w: %w", asset.ErrWorkloadPods, err)
 	}
 	reach, truncated, edges, err := w.reader.reach(ctx, list, func(ctx context.Context, id string) (asset.BlastRadius, error) {
-		return w.reader.graph.BlastRadiusDir(ctx, id, depth, asset.DirOut)
+		return w.reader.graph.BlastRadiusDir(ctx, id, depth, dir)
 	})
 	if err != nil {
 		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w: %w", asset.ErrWorkloadWalk, err)

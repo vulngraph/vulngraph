@@ -49,7 +49,7 @@ func (h *Handler) blastSection(ctx context.Context, id string, out map[string]an
 		return asset.BlastRadius{}, false
 	}
 	out["blast_radius_known"] = true
-	out["blast_radius"] = len(assetctx.ReachableFrom(br, id))
+	out["blast_radius"] = br.ReachableCount()
 	out["blast_radius_truncated"] = br.Truncated
 	out["blast_radius_depth"] = br.MaxDepth
 	assetctx.SetBlastLowerBound(out, br)

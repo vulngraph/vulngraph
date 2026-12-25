@@ -19,6 +19,12 @@ func EdgeConfidenceRank(e Edge) int {
 	return 0
 }
 
+// IsIdentifierMention reports whether e records only that a file names the
+// resource (correlate's declared_identity_ownership harvest), not that the file
+// declares it. A detection rule or a runbook quoting a role's ARN is such a
+// mention: it names no owner and is no path anything reaches along.
+func IsIdentifierMention(e Edge) bool { return e.Properties["match"] == "identifier_mention" }
+
 // sharedClaimKeys are the properties a correlation rule stamps on an edge when
 // several repos hold the same claim, each carrying how many.
 var sharedClaimKeys = []string{"ambiguous_repos", "referencing_repos", "declaring_repos"}
@@ -82,7 +88,7 @@ func WeakLinkReason(e Edge) string {
 		return "name shared by " + count("ambiguous_repos") + " repos"
 	case p["evidence"] == "name_only":
 		return "name-only match"
-	case p["match"] == "identifier_mention":
+	case IsIdentifierMention(e):
 		return "identifier mentioned in a repo, not defined there"
 	case p["declaring_repos"] != "":
 		return "image declared by " + count("declaring_repos") + " repos"

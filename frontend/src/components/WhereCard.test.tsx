@@ -171,7 +171,7 @@ function mount(finding: Record<string, unknown>) {
     meHandler("viewer"),
     http.get("/api/findings/f1", () => HttpResponse.json({ ...base, id: "f1", ...finding })),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
-    http.get("/api/assets/:id/blast-radius", () => HttpResponse.json({ seed_id: "x", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] })),
+    http.get("/api/assets/:id/blast-radius", () => HttpResponse.json({ seed_id: "x", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] })),
     http.get("/api/assets/:id/locations", () => HttpResponse.json({ asset_id: "x", image_count: 0, running_image_count: 0, accounts: [], truncated: false, running_truncated: false, other_runner_count: 0, other_runners_known: true, other_runners_at_least: false, images: [] })),
     http.get("/api/assets/:id/escalation-paths", () => HttpResponse.json({ chains: 0, truncated: false, paths: [] })),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),

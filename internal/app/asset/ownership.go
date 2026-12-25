@@ -221,7 +221,14 @@ func BestDefiningEdge(edges []Edge) (Edge, bool) {
 	return e, repos == 1
 }
 
-func definingRepo(e Edge) string { return e.DstID }
+// definingRepo is the repo a defined_in edge names as declaring the resource,
+// or "" for an identifier mention, which declares nothing (IsIdentifierMention).
+func definingRepo(e Edge) string {
+	if IsIdentifierMention(e) {
+		return ""
+	}
+	return e.DstID
+}
 
 // edgeConfidence reads the claim's confidence; an edge that does not say is
 // treated as low — it carries no evidence of being the declaring repo.

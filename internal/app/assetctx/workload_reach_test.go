@@ -16,7 +16,7 @@ func TestWorkloadReach(t *testing.T) {
 	secret := asset.Asset{ID: "prod/secret/shop/db", Type: "k8s_secret"}
 	g := fakeGraph{pods: []asset.Asset{ownedPod, otherPod}, outReach: []asset.Asset{role, secret}}
 	reach := func(g fakeGraph, seed asset.Asset) (asset.BlastRadius, int, bool, error) {
-		return NewWorkloadReach(g).WorkloadReach(context.Background(), seed, 3)
+		return NewWorkloadReach(g).WorkloadReach(context.Background(), seed, 3, asset.DirOut)
 	}
 
 	t.Run("a workload reaches what its own pods reach", func(t *testing.T) {

@@ -38,6 +38,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/mcpauth"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
+	"github.com/vulngraph/vulngraph/internal/app/ownerconfig"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -108,7 +109,10 @@ type Handlers struct {
 	Alert      *notify.Handler
 	SavedQuery *savedquery.Handler
 	LLMUsage   *llmusage.Handler // GET /api/llm/usage (admin); nil skips registration
-	KEV        *kevwatch.Handler // GET /api/kev/additions; nil skips registration
+	// OwnerConfig serves Settings → Ownership (owner tag keys, alias groups,
+	// key suggestions); nil skips registration.
+	OwnerConfig *ownerconfig.Handler
+	KEV         *kevwatch.Handler // GET /api/kev/additions; nil skips registration
 	// Ready, when set, backs GET /readyz: it returns an error when the process is
 	// not ready to serve (e.g. DB unreachable, graph not yet built), which maps to
 	// 503. Nil means /readyz always reports ready (204), matching /healthz.
@@ -290,6 +294,14 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("GET /api/saved-queries/{id}/runs", authH.RequireAuth(h.SavedQuery.Runs))
 	}
 
+	// Owner configuration: reads auth-only; a save renames owners estate-wide,
+	// so it is admin-gated and needs a signed-in session.
+	if h.OwnerConfig != nil {
+		mux.HandleFunc("GET /api/settings/ownership", authH.RequireAuth(h.OwnerConfig.Get))
+		mux.HandleFunc("PUT /api/settings/ownership", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.OwnerConfig.Put))))
+		mux.HandleFunc("GET /api/settings/ownership/suggestions", authH.RequireAuth(h.OwnerConfig.Suggestions))
+	}
+
 	mux.HandleFunc("GET /api/findings", authH.RequireAuth(h.Finding.List))
 	mux.HandleFunc("GET /api/findings/summary", authH.RequireAuth(h.Finding.Summary))
 	mux.HandleFunc("GET /api/findings/clusters", authH.RequireAuth(h.Finding.Clusters))
@@ -464,6 +476,7 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/connectors/{id}/purge", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.Purge))))
 	mux.HandleFunc("POST /api/connectors/{id}/sync", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Connector.TriggerSync)))
 	mux.HandleFunc("PUT /api/connectors/{id}/mode", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetMode))))
+	mux.HandleFunc("PUT /api/connectors/{id}/environment", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetEnvironment))))
 	mux.HandleFunc("GET /api/connectors/{id}/org-accounts", authH.RequireAuth(h.Connector.OrgAccounts))
 	// Admin-only although it writes nothing: it makes live AWS calls with the
 	// org connector's credential.

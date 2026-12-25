@@ -30,12 +30,25 @@ type TagFilter struct {
 	HasValue bool
 }
 
-// OwnerFilter selects assets whose owner tag (the first of Keys present, as
-// TagOwner reads it) normalises to Team. Only the tag tier is selectable in
-// the list: CODEOWNERS and IaC owners are resolved per asset from the graph.
+// OwnerFilter selects assets whose RESOLVED owner (ResolveOwnership: owner
+// tag, CODEOWNERS, declaring repo) is Team or one of its aliases. The SQL
+// predicate narrows to the candidates — an owner tag folding to one of
+// MatchKeys, or no owner tag on a repository or on an asset some repository
+// declares — and Lister resolves each candidate in Go (ownerKeep).
 type OwnerFilter struct {
 	Team string
 	Keys []string
+	// MatchKeys are the NormalizeOwner keys the owner must have: the alias
+	// group of Team (OwnerAliases.MatchKeys). Empty means Team's own.
+	MatchKeys []string
+}
+
+// matchKeys is MatchKeys, defaulted to Team's own NormalizeOwner key.
+func (o OwnerFilter) matchKeys() []string {
+	if len(o.MatchKeys) > 0 {
+		return o.MatchKeys
+	}
+	return OwnerAliases{}.MatchKeys(o.Team)
 }
 
 // RunningFilter selects packages and container images by whether a live
@@ -62,14 +75,14 @@ const (
 // inventory has a gap: nothing can be shown as not running.
 var ErrRunningUnmeasured = errors.New("asset: running=no is unmeasured")
 
-// ErrFilterSetTooLarge is a list read whose running or exposure filter
-// matched more graph edges than one read may hold in a set (listSetBytes):
-// the read failed rather than answer from a cut set.
-var ErrFilterSetTooLarge = errors.New("asset: the running or exposure filter matched too many graph edges")
+// ErrFilterSetTooLarge is a list read whose running, exposure or owner filter
+// matched more graph edges than one read may hold in a set (listSetRows,
+// listSetBytes): the read failed rather than answer from a cut set.
+var ErrFilterSetTooLarge = errors.New("asset: the running, exposure or owner filter matched too many graph edges")
 
 // FilterSetTooLargeDetail is what to tell a caller whose read hit
 // ErrFilterSetTooLarge.
-const FilterSetTooLargeDetail = "the running or exposure filter matched too many graph edges to evaluate; narrow by kind, type or account"
+const FilterSetTooLargeDetail = "the running, exposure or owner filter matched too many graph edges to evaluate; narrow by kind, type or account"
 
 // RunningGapError is ErrRunningUnmeasured with the inventory's gap.
 type RunningGapError struct{ Gap string }

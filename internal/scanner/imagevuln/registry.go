@@ -178,7 +178,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 		}
 	}
 
-	annotations := imageAnnotations(ctx, img)
+	annotations, manifestKeys := imageAnnotations(ctx, img)
 	walk, err := s.readManifests(img)
 	if err != nil {
 		return nil, nil, err
@@ -202,7 +202,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 	}
 	// No cleanup: nothing was written to disk.
 	return manifestFS{
-		files: walk.files, packages: walk.packages, annotations: annotations,
+		files: walk.files, packages: walk.packages, annotations: annotations, manifestKeys: manifestKeys,
 		incomplete: walk.incomplete, languageGap: walk.languageGap,
 		executables: walk.execs.result(walk.incomplete),
 		content:     walk.contentResult(),
@@ -268,9 +268,11 @@ func selectPlatform(manifests []v1.Descriptor) (v1.Descriptor, error) {
 // manifest annotations, and a label of the same name is the older Dockerfile
 // LABEL spelling. Neither failing stops the scan — the base then falls back to
 // os-release, which records itself as the weaker source rather than claiming
-// an annotation that was never read.
-func imageAnnotations(ctx context.Context, img v1.Image) map[string]string {
-	out := map[string]string{}
+// an annotation that was never read. manifestKeys names the keys the manifest
+// set: a config label may be inherited from the base image, an annotation is
+// this image's own.
+func imageAnnotations(ctx context.Context, img v1.Image) (out map[string]string, manifestKeys map[string]bool) {
+	out, manifestKeys = map[string]string{}, map[string]bool{}
 	if cf, err := img.ConfigFile(); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("imagevuln: image config unreadable; base identity falls back to os-release")
 	} else if cf != nil {
@@ -283,9 +285,10 @@ func imageAnnotations(ctx context.Context, img v1.Image) map[string]string {
 	} else if m != nil {
 		for k, v := range m.Annotations {
 			out[k] = v
+			manifestKeys[k] = true
 		}
 	}
-	return out
+	return out, manifestKeys
 }
 
 // pullReference prefers the content digest so a scan is pinned to the exact
@@ -346,10 +349,12 @@ type manifestFS struct {
 	files       map[string][]byte
 	packages    []pkginventory.InstalledPackage
 	annotations map[string]string
-	incomplete  string
-	languageGap string
-	executables Executables
-	content     *contentscan.Result
+	// manifestKeys are the annotations the manifest set, not a config label.
+	manifestKeys map[string]bool
+	incomplete   string
+	languageGap  string
+	executables  Executables
+	content      *contentscan.Result
 }
 
 func (m manifestFS) Open(name string) (fs.File, error) {
@@ -385,6 +390,9 @@ func (m manifestFS) InventoriedPackages() []pkginventory.InstalledPackage {
 
 // ImageAnnotations satisfies ImageAnnotated.
 func (m manifestFS) ImageAnnotations() map[string]string { return m.annotations }
+
+// ManifestAnnotation satisfies ImageSourced.
+func (m manifestFS) ManifestAnnotation(key string) bool { return m.manifestKeys[key] }
 
 // IncompleteReason satisfies PartialInventory.
 func (m manifestFS) IncompleteReason() string { return m.incomplete }

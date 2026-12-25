@@ -86,13 +86,33 @@ LIMIT 40`,
     id: "workloads",
     icon: Bot,
     label: "Workload identities",
-    description: "Lambdas, ECS tasks, K8s pods, GCE instances running as IAM roles — the non-human agent surface",
+    description: "Lambdas, ECS tasks, EC2 instance profiles, K8s service accounts and CI repos running as IAM roles — the roles the census counts as workload identities",
     color: "sky" as ColorKey,
     badge: "machine" as Badge,
+    // The census's own definition (identity.WorkloadRoleEdgeTypes, less a
+    // person's federation), one statement per source label; an Asset-labelled
+    // federation (a GitHub workflow) counts, a human_identity's does not.
+    // TestWorkloadPresetMatchesTheCensus pins the rel list and that filter.
     cypher: `MATCH (w:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN w, r, role
 ORDER BY role.score DESC
-LIMIT 100`,
+LIMIT 60
+;;
+MATCH (w:K8sWorkload)-[r:ExecutesAsK8sWorkload|FederatedAccessK8sWorkload]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
+;;
+MATCH (w:Repo)-[r:FederatedAccess]->(role:IamRole)
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40
+;;
+MATCH (w:Asset)-[r:FederatedAccessAsset]->(role:IamRole)
+WHERE w.type <> 'human_identity'
+RETURN w, r, role
+ORDER BY role.score DESC
+LIMIT 40`,
   },
   {
     id: "human",
@@ -253,7 +273,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
   // when its source is a collected human identity: FederatedAccess from a repo,
   // a K8s service account or a GitHub workflow is CI/OIDC federation, not a person.
   const { humanEdges, oidcEdges } = countFederatedEdges(result);
-  const machineEdges = result?.edges.filter(e => e.edge_type === "ExecutesAs" || e.edge_type === "HasRole").length ?? 0;
+  const machineEdges = result?.edges.filter(e => e.edge_type === "ExecutesAs" || e.edge_type === "ExecutesAsK8sWorkload" || e.edge_type === "HasRole").length ?? 0;
 
   return (
     <div>
@@ -399,6 +419,7 @@ const providerLabel = (p: string) => PROVIDER_LABEL[p] ?? p;
 
 const ROLE_CLASS_LABEL: Record<string, string> = {
   workload: "workload",
+  workload_trust_only: "workload (trust only, cluster not connected)",
   human_federation: "SSO (human)",
   platform: "AWS/IaC plumbing",
   unattributed: "unattributed",
@@ -446,6 +467,8 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
               ? [`${workloads.gcp_default_service_accounts} GCP auto-created defaults (included)`] : []),
             ...(workloads.roles_referenced_not_collected > 0
               ? [`${workloads.roles_referenced_not_collected} roles used by a workload but not collected`] : []),
+            ...(workloads.trust_only_roles > 0
+              ? [`${workloads.trust_only_roles} roles trusted by an EKS cluster, workload unknown`] : []),
           ]}
         />
 
@@ -459,6 +482,14 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
         />
       </div>
 
+      {workloads.trust_only_unknown_reason && (
+        <div className="rounded-lg border border-border-subtle bg-surface px-3 py-2 text-[11px] text-text-3">
+          <span className="font-medium text-text-2">Workload (trust only, cluster not connected):</span>{" "}
+          {workloads.trust_only_unknown_reason}.
+        </div>
+      )}
+
+      <AdminsNote admins={census.admins} />
       <StalenessBanner staleness={staleness} />
       <FederationNote federation={humans.federation} distinct={humans.distinct_known ? humans.distinct : null} />
     </div>
@@ -490,6 +521,51 @@ function Tile({ title, value, cls, detail, excluded }: {
     </div>
   );
 }
+
+// Zero confirmed admins is not "no admins" when principals hold an admin-wide grant
+// the privilege analysis could not confirm (most often: SCPs unread), or when
+// some principals' policies were never read or could not be evaluated. The
+// note names them, says what is missing and how to read it.
+function AdminsNote({ admins }: { admins?: IdentityCensus["admins"] }) {
+  if (!admins || (admins.unconfirmed === 0 && (admins.unknown ?? 0) === 0)) return null;
+  const listed = admins.principals ?? [];
+  return (
+    <div className="rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
+      <div className="flex items-start gap-2">
+        <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <span>
+          <span className="font-medium">{admins.summary}.</span>{" "}
+          {admins.confirmed} confirmed admin{admins.confirmed === 1 ? "" : "s"}; the principals above count as
+          neither admin nor not-admin until confirmed.
+          {admins.unknown_reason && <> Missing: {admins.unknown_reason}.</>}
+          {admins.remedy && <> To confirm: {admins.remedy}.</>}
+        </span>
+      </div>
+      {listed.length > 0 && (
+        <details className="mt-1 text-text-3">
+          <summary className="cursor-pointer text-amber">
+            {admins.principals_truncated
+              ? `Show the first ${listed.length} of ${admins.unconfirmed.toLocaleString()}`
+              : `Show ${listed.length === 1 ? "it" : `all ${listed.length}`}`}
+          </summary>
+          <ul className="mt-1 space-y-0.5">
+            {listed.map((p) => (
+              <li key={p.id} className="font-mono">
+                {p.name} <span className="text-text-3">({p.type === "iam_user" ? "user" : "role"}, {p.account_id}, {ADMIN_REASON_LABEL[p.reason] ?? p.reason})</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const ADMIN_REASON_LABEL: Record<string, string> = {
+  scps_unread: "SCPs unread",
+  grant_unresolved: "grant conditional or approximate",
+  not_evaluated: "not evaluated yet",
+};
 
 // A single account that stopped being collected keeps contributing its whole
 // identity population to every tile above. Saying so is the difference between a

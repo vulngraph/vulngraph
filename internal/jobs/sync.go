@@ -735,6 +735,13 @@ func (w *SyncWorker) writeAssetChangeLog(ctx context.Context, connectorID string
 // prov_ metadata keys, so the reasoner can weigh an asset's origin.
 // Done here at the single sync chokepoint — no collector needs to know its own
 // connector, and the prov_ prefix keeps it clear of collector-set metadata.
+//
+// It also stamps the environment the operator declared on the connector for
+// the asset's account (connector.DeclaredEnvironment), which
+// asset.ClassifyEnvironment reads below the resource's own tags. Collectors
+// build a fresh metadata map every sweep, so a cleared declaration leaves no
+// stale stamp, and a changed one changes the content hash, so the next sync
+// re-enriches the connector's findings with it.
 func stampProvenance(assets []asset.Asset, c connector.Connector) {
 	for i := range assets {
 		if assets[i].Metadata == nil {
@@ -742,6 +749,12 @@ func stampProvenance(assets []asset.Asset, c connector.Connector) {
 		}
 		assets[i].Metadata["prov_connector_id"] = c.ID
 		assets[i].Metadata["prov_connector_type"] = string(c.Type)
+		delete(assets[i].Metadata, asset.MetaDeclaredEnvironment)
+		delete(assets[i].Metadata, asset.MetaDeclaredEnvironmentSource)
+		if env, source, ok := c.DeclaredEnvironment(assets[i].AccountID); ok {
+			assets[i].Metadata[asset.MetaDeclaredEnvironment] = string(env)
+			assets[i].Metadata[asset.MetaDeclaredEnvironmentSource] = source
+		}
 	}
 }
 

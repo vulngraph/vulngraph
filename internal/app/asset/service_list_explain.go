@@ -186,11 +186,16 @@ func (l *Lister) footprints(ctx context.Context, assets []Asset) (map[string]Foo
 // defining repos. An asset absent from the result was not resolved, which is
 // unknown, never unowned. A failed read is an error.
 func (s *Service) ResolveOwners(ctx context.Context, assets []Asset, tagKeys []string) (map[string]Ownership, error) {
+	cfg, err := s.OwnerConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ResolveOwners: %w", err)
+	}
+	tagKeys = cfg.Keys(tagKeys)
 	out := make(map[string]Ownership, len(assets))
 	var need []string
 	for _, a := range assets {
 		if v, _ := TagOwner(a, tagKeys); v != "" {
-			out[a.ID] = ResolveOwnership(a, OwnershipEvidence{}, tagKeys)
+			out[a.ID] = canonicalOwner(ResolveOwnership(a, OwnershipEvidence{}, tagKeys), cfg)
 			continue
 		}
 		need = append(need, a.ID)
@@ -226,7 +231,7 @@ func (s *Service) ResolveOwners(ctx context.Context, assets []Asset, tagKeys []s
 		if _, done := out[a.ID]; done {
 			continue
 		}
-		out[a.ID] = ResolveOwnership(a, OwnershipEvidence{DefinedIn: bySrc[a.ID], Repos: repos}, tagKeys)
+		out[a.ID] = canonicalOwner(ResolveOwnership(a, OwnershipEvidence{DefinedIn: bySrc[a.ID], Repos: repos}, tagKeys), cfg)
 	}
 	return out, nil
 }

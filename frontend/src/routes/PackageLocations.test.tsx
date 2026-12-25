@@ -56,7 +56,7 @@ const registryImage = {
   running: [],
   owner_known: false,
   owners: [],
-  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories it read (9 not read); the image has no tag to match to a commit; OCI source labels are not collected",
+  owner_reason: "no workflow, compose file or other file naming this image path was found in the 40 repositories it read (9 not read); the image has no tag to match to a commit; its OCI source label (org.opencontainers.image.source) names no GitHub repository",
 };
 
 const locations = {
@@ -370,4 +370,6 @@ test("a tag_commit link names the tag and how many repositories the search cover
   expect(provenanceLabel({ id: "r", name: "example/app", provenance: "tag_commit", confidence: "low", tag: "abc1234", searched_repos: "51" }))
     .toBe("the image tag abc1234 is a commit of the repository, the only commit it names among the 51 repositories searched");
   expect(provenanceLabel({ id: "r", name: "example/app", provenance: "image_ref" })).toBe("a file in the repository names this image");
+  expect(provenanceLabel({ id: "r", name: "example/app", provenance: "tag_commit", tag: "abc1234", oci_source: "agrees" }))
+    .toBe("the image tag abc1234 is a commit of the repository; the image's OCI source annotation names the same commit");
 });

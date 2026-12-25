@@ -8,9 +8,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 func TestRoutingHaving(t *testing.T) {
+	owner, ownerArgs := asset.OwnerKeySQL("argMax(owner_team, enriched_at)")
 	tests := []struct {
 		name  string
 		f     Filter
@@ -18,12 +21,12 @@ func TestRoutingHaving(t *testing.T) {
 		wargs []any
 	}{
 		{"no routing filter", Filter{}, "", nil},
-		{"team", Filter{Owner: "payments"}, " HAVING argMax(owner_team, enriched_at) = ?", []any{"payments"}},
+		{"team", Filter{Owner: "payments"}, " HAVING " + owner + " IN (?)", append(append([]any{}, ownerArgs...), "payments")},
 		{"unowned reads the source, not an empty team", Filter{Owner: OwnerUnowned},
 			" HAVING argMax(owner_source, enriched_at) = 'none'", nil},
 		{"environment", Filter{Environment: "prod"}, " HAVING argMax(environment, enriched_at) = ?", []any{"prod"}},
 		{"both", Filter{Owner: "x", Environment: "dev"},
-			" HAVING argMax(owner_team, enriched_at) = ? AND argMax(environment, enriched_at) = ?", []any{"x", "dev"}},
+			" HAVING " + owner + " IN (?) AND argMax(environment, enriched_at) = ?", append(append([]any{}, ownerArgs...), "x", "dev")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,12 +48,13 @@ func TestListKeysQuery_RoutingFiltersPruneInsideEnrichment(t *testing.T) {
 	require.NotContains(t, q, "LEFT JOIN (")
 	feStart := strings.Index(q, "FROM finding_enrichment")
 	feEnd := strings.Index(q, ") fe ON")
-	require.Contains(t, q[feStart:feEnd], "HAVING argMax(owner_team, enriched_at) = ?")
+	owner, _ := asset.OwnerKeySQL("argMax(owner_team, enriched_at)")
+	require.Contains(t, q[feStart:feEnd], "HAVING "+owner+" IN (?)")
 	require.NotContains(t, q[feEnd:], "owner_team", "owner must not reach the outer aggregation")
 	require.NotContains(t, q[feEnd:], "environment", "environment must not reach the outer aggregation")
 
 	// Bind order follows text order: base WHERE, fe scope, fe HAVING, LIMIT.
-	require.Equal(t, []any{"cspm", "cspm", "c1", "c1", "c1", "payments", "prod", DefaultLimit}, args)
+	require.Equal(t, []any{"cspm", "cspm", "c1", "c1", "c1", asset.OwnerEmailPattern, "payments", "prod", DefaultLimit}, args)
 
 	plain, _, err := listKeysQuery(Filter{})
 	require.NoError(t, err)

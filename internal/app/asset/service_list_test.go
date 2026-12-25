@@ -26,6 +26,9 @@ type listFake struct {
 	runnersErr error
 	listErr    error
 	listCalls  []Filter
+	// ownerFacets and ownerLikeKeys back OwnerFacets and OwnerLikeTagKeys.
+	ownerFacets   []FacetCount
+	ownerLikeKeys []FacetCount
 }
 
 func newListFake() *listFake {
@@ -43,6 +46,9 @@ func (f *listFake) List(ctx context.Context, filter Filter) ([]Asset, error) {
 
 func (f *listFake) ListScan(ctx context.Context, filter Filter, n int) ([]Asset, error) {
 	filter.Limit = n
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return f.fakeRepo.List(ctx, filter)
 }
 
@@ -93,7 +99,14 @@ func (f *listFake) TagValueFacets(context.Context, string) ([]FacetCount, bool, 
 }
 
 func (f *listFake) OwnerFacets(context.Context, []string) ([]FacetCount, bool, error) {
+	if f.ownerFacets != nil {
+		return f.ownerFacets, false, nil
+	}
 	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
+}
+
+func (f *listFake) OwnerLikeTagKeys(context.Context) ([]FacetCount, bool, error) {
+	return f.ownerLikeKeys, false, nil
 }
 
 // fakeRanker ranks by the given order; selections filter on its signals.

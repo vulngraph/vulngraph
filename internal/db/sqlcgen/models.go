@@ -258,29 +258,31 @@ type ComplianceException struct {
 }
 
 type Connector struct {
-	ID                 string
-	Type               string
-	Name               string
-	ConfigEnc          []byte
-	Enabled            bool
-	EventSource        string
-	SyncStatus         string
-	SyncError          string
-	LastSyncedAt       pgtype.Timestamptz
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	SyncFingerprint    string
-	Mode               string
-	LastSuccessAt      pgtype.Timestamptz
-	SyncStreak         int32
-	PartialStreak      int32
-	DiskScanMode       string
-	DiskScanEnabledBy  string
-	DiskScanEnabledAt  pgtype.Timestamptz
-	DeletionObservedAt pgtype.Timestamptz
-	PartialCause       string
-	ExcludedRegions    []string
-	UnreachableRegions []string
+	ID                  string
+	Type                string
+	Name                string
+	ConfigEnc           []byte
+	Enabled             bool
+	EventSource         string
+	SyncStatus          string
+	SyncError           string
+	LastSyncedAt        pgtype.Timestamptz
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	SyncFingerprint     string
+	Mode                string
+	LastSuccessAt       pgtype.Timestamptz
+	SyncStreak          int32
+	PartialStreak       int32
+	DiskScanMode        string
+	DiskScanEnabledBy   string
+	DiskScanEnabledAt   pgtype.Timestamptz
+	DeletionObservedAt  pgtype.Timestamptz
+	PartialCause        string
+	ExcludedRegions     []string
+	UnreachableRegions  []string
+	Environment         string
+	AccountEnvironments []byte
 }
 
 type ConnectorAssetHash struct {
@@ -772,6 +774,14 @@ type OsvScannedPackage struct {
 	Name      string
 	Version   string
 	ScannedAt time.Time
+}
+
+type OwnerSetting struct {
+	ID        int16
+	TagKeys   []string
+	Aliases   []byte
+	UpdatedBy string
+	UpdatedAt time.Time
 }
 
 type PackageInventory struct {

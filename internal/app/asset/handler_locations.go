@@ -77,6 +77,8 @@ type imageOwnerResponse struct {
 	Confidence    string `json:"confidence,omitempty"`
 	Tag           string `json:"tag,omitempty"`
 	SearchedRepos string `json:"searched_repos,omitempty"`
+	Commit        string `json:"commit,omitempty"`
+	OCISource     string `json:"oci_source,omitempty"`
 }
 
 // ToLocationsResponse shapes Locations for the wire.

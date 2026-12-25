@@ -84,6 +84,22 @@ func TestClassifyEnvironment(t *testing.T) {
 		{"product is not prod", Asset{AccountID: "product-catalog"}, EnvUnknown, ""},
 		{"explicit tag beats account id", Asset{Tags: tags("env", "staging"), AccountID: "acme-prod"}, EnvStaging, "tag:env"},
 		{"conflicting tags do not fall through to the account", Asset{Tags: tags("env", "prod", "stage", "dev"), AccountID: "acme-dev"}, EnvUnknown, "conflict:tag"},
+
+		// ── the operator's declaration on the connector ──────────────────
+		{"connector default", Asset{Metadata: tags(MetaDeclaredEnvironment, "staging", MetaDeclaredEnvironmentSource, EnvSourceConnector)}, EnvStaging, EnvSourceConnector},
+		{"account entry", Asset{Metadata: tags(MetaDeclaredEnvironment, "prod", MetaDeclaredEnvironmentSource, EnvSourceConnectorAccount)}, EnvProd, EnvSourceConnectorAccount},
+		{"an unrecorded source reads as the connector's", Asset{Metadata: tags(MetaDeclaredEnvironment, "dev")}, EnvDev, EnvSourceConnector},
+		{"a declared value outside prod/staging/dev is no declaration", Asset{Metadata: tags(MetaDeclaredEnvironment, "production")}, EnvUnknown, ""},
+		{"the declaration is not read as a metadata key", Asset{Metadata: tags(MetaDeclaredEnvironment, "dev", "env", "prod")}, EnvProd, "metadata:env"},
+		{"a resource tag beats a non-prod declaration", Asset{Tags: tags("env", "dev"), Metadata: tags(MetaDeclaredEnvironment, "staging")}, EnvDev, "tag:env"},
+		{"a resource's prod tag beats a non-prod declaration", Asset{Tags: tags("env", "prod"), Metadata: tags(MetaDeclaredEnvironment, "dev")}, EnvProd, "tag:env"},
+		{"namespace beats a non-prod declaration", Asset{Tags: tags("namespace", "dev"), Metadata: tags(MetaDeclaredEnvironment, "staging")}, EnvDev, "namespace"},
+		{"a declared prod is not talked down by a dev namespace", Asset{Tags: tags("namespace", "dev-tools"), Metadata: tags(MetaDeclaredEnvironment, "prod")}, EnvUnknown, EnvSourceConflictDeclaredProd},
+		{"a declared prod is not talked down by tier=dev", Asset{Tags: tags("tier", "dev"), Metadata: tags(MetaDeclaredEnvironment, "prod")}, EnvUnknown, EnvSourceConflictDeclaredProd},
+		{"a declared prod agrees with a prod tag", Asset{Tags: tags("env", "production"), Metadata: tags(MetaDeclaredEnvironment, "prod")}, EnvProd, "tag:env"},
+		{"a tag conflict stays a tag conflict under a declaration", Asset{Tags: tags("env", "prod", "stage", "dev"), Metadata: tags(MetaDeclaredEnvironment, "prod")}, EnvUnknown, "conflict:tag"},
+		{"declaration beats a named account id", Asset{Metadata: tags(MetaDeclaredEnvironment, "prod"), AccountID: "acme-dev"}, EnvProd, EnvSourceConnector},
+		{"a name is never read", Asset{Name: "payments-staging-lb"}, EnvUnknown, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ClassifyEnvironment(tc.a)

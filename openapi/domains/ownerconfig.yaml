@@ -1,0 +1,115 @@
+# Owner configuration domain (internal/app/ownerconfig). Settings → Ownership:
+# the owner tag keys consulted after OWNER_TAG_KEYS and the built-in defaults,
+# and the alias groups that name one team by several labels. Owner resolution
+# (finding owner_team, the asset owner column), the owner filters and the owner
+# facets all fold an owner into its group's canonical name.
+components:
+  pathItems:
+    ownerSettings:
+      get:
+        operationId: getOwnerSettings
+        tags: [settings]
+        summary: The owner tag keys and owner alias groups
+        responses:
+          '200':
+            description: The saved configuration (empty lists when nothing was saved).
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OwnerSettings' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+      put:
+        operationId: putOwnerSettings
+        tags: [settings]
+        summary: Replace the owner tag keys and owner alias groups (admin, signed-in session)
+        description: >
+          Replaces the whole configuration. Tag keys are exact (case-sensitive,
+          no surrounding spaces) and are consulted after env_tag_keys. A label is
+          compared without case, a leading "@" or "@org/", and an email address's
+          domain, and may appear in only one group. Findings already enriched keep
+          their stored owner until re-enriched; the owner filters and facets fold
+          every stored label at read time, so they agree at once.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PutOwnerSettingsRequest' }
+        responses:
+          '200':
+            description: The configuration as saved.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OwnerSettings' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+    ownerKeySuggestions:
+      get:
+        operationId: getOwnerKeySuggestions
+        tags: [settings]
+        summary: Owner-like tag keys on live assets that owner resolution does not consult
+        description: >
+          Tag keys whose name holds an owner word as a whole token (owner, owned,
+          team, squad, maintainer, steward, …: "owned_by", "cost-reporter-team"),
+          that are neither in env_tag_keys nor saved, with the live assets
+          carrying each, most used first.
+        responses:
+          '200':
+            description: The suggestions.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/OwnerKeySuggestions' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
+  schemas:
+    OwnerAliasGroup:
+      type: object
+      required: [canonical, aliases]
+      properties:
+        canonical: { type: string, description: 'The name every label of the group is shown, stored and filtered as.' }
+        aliases:
+          type: array
+          items: { type: string }
+          description: The other labels of the team ("prodsec", "security", "jane.doe@example.com").
+    OwnerSettings:
+      type: object
+      required: [tag_keys, env_tag_keys, aliases]
+      properties:
+        tag_keys:
+          type: array
+          items: { type: string }
+          description: The saved owner tag keys, consulted after env_tag_keys.
+        env_tag_keys:
+          type: array
+          items: { type: string }
+          description: 'OWNER_TAG_KEYS and the built-in defaults, strongest first. Read-only here.'
+        aliases:
+          type: array
+          items: { $ref: '#/components/schemas/OwnerAliasGroup' }
+        updated_by: { type: string, description: 'Who saved the configuration last. Absent when nothing was saved.' }
+        updated_at: { type: string, format: date-time, description: 'When it was saved last. Absent when nothing was saved.' }
+    PutOwnerSettingsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tag_keys:
+          type: array
+          maxItems: 50
+          items: { type: string, minLength: 1, maxLength: 200 }
+        aliases:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/OwnerAliasGroup' }
+    OwnerKeySuggestions:
+      type: object
+      required: [items, truncated]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [key, assets]
+            properties:
+              key: { type: string }
+              assets: { type: integer, description: Live assets carrying the key. }
+        truncated: { type: boolean, description: More owner-like keys exist than were read. }

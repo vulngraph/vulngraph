@@ -12,6 +12,7 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -96,8 +97,8 @@ func listPreds(f Filter) []pred {
 		preds = append(preds, tagPred(t))
 	}
 	if f.Owner.Team != "" && len(f.Owner.Keys) > 0 {
-		cond, args := ownerTagCond(f.Owner.Keys)
-		add(cond, append(args, NormalizeOwner(f.Owner.Team))...)
+		cond, args := ownerCandidateCond(f.Owner.Keys, f.Owner.matchKeys())
+		add(cond, args...)
 	}
 	switch {
 	case f.Exposure == PublicAccessConfirmed:
@@ -258,18 +259,28 @@ func tagPred(t TagFilter) pred {
 	}
 }
 
-// ownerTagCond is TagOwner then NormalizeOwner in SQL: the first owner key
-// with a non-blank value, lower-cased, with "@org/team" reduced to "team", a
-// user handle's "@" dropped and an email reduced to its local part. The keys
-// are bound, never interpolated; the caller appends the normalised team as the
-// last arg.
-func ownerTagCond(keys []string) (string, []any) {
+// ownerDeclaredIDs are the assets some repository declares (fresh defined_in
+// edges): the only untagged assets other than repositories that a tier below
+// the owner tag can give an owner.
+var ownerDeclaredIDs = `id IN (SELECT src_id FROM graph_edges WHERE edge_type = '` + EdgeTypeDefinedIn +
+	`' AND ` + graphschema.EdgeFreshnessCond + `)`
+
+// ownerCandidateCond selects the candidates of an owner filter: an owner tag
+// whose NormalizeOwner key is one of matchKeys (a tag owner IS the resolved
+// owner), or no owner tag on a repository (its own CODEOWNERS) or on a
+// declared asset (its declaring repository). Lister resolves the candidates
+// and keeps those whose resolved owner matches. The tag owner is computed once
+// and named (ownerNormAlias); the keys are bound, never interpolated.
+func ownerCandidateCond(keys, matchKeys []string) (string, []any) {
 	expr, args := ownerTagExpr(keys)
-	return expr + " = ?", args
+	in, inArgs := dbutil.CHIn(matchKeys)
+	cond := "(((" + expr + ") AS " + ownerNormAlias + ") IN (" + in + ") OR (" + ownerNormAlias +
+		" = '' AND (type = 'github_repo' OR " + ownerDeclaredIDs + ")))"
+	return cond, append(append([]any{}, args...), inArgs...)
 }
 
 // ownerTagExpr is the normalised tag owner of a row ("" when no owner key
-// has a value), and its args.
+// has a value), and its args: NormalizeOwner in ClickHouse.
 func ownerTagExpr(keys []string) (string, []any) {
 	var parts []string
 	var args []any
@@ -277,18 +288,27 @@ func ownerTagExpr(keys []string) (string, []any) {
 		parts = append(parts, "trimBoth(tags[?]) != ''", "trimBoth(tags[?])")
 		args = append(args, k, k)
 	}
-	// The raw owner is computed once and named by an inline alias
-	// (ownerRawAlias), which the rest of the expression reads: its keys are
-	// bound once, then the email pattern.
+	// NormalizeOwner in two steps, as in Go: OwnerContact (lower-case, a
+	// handle's "@" and team path dropped), then the email cut applied to that
+	// contact form, so "@acme/jane@example.com" is "jane" in both. Each step is
+	// computed once and named by an inline alias (ownerRawAlias,
+	// ownerContactAlias); the keys are bound once, then the email pattern.
 	raw := "(lower(multiIf(" + strings.Join(parts, ", ") + ", '')) AS " + ownerRawAlias + ")"
-	expr := "if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + ownerRawAlias + ", 2)), -1), " +
-		"if(match(" + ownerRawAlias + ", ?), arrayElement(splitByChar('@', " + ownerRawAlias + "), 1), " + ownerRawAlias + "))"
+	contact := "(if(startsWith(" + raw + ", '@'), arrayElement(splitByChar('/', substring(" + ownerRawAlias + ", 2)), -1), " +
+		ownerRawAlias + ") AS " + ownerContactAlias + ")"
+	expr := "if(match(" + contact + ", ?), arrayElement(splitByChar('@', " + ownerContactAlias + "), 1), " + ownerContactAlias + ")"
 	return expr, append(args, ownerEmailRE)
 }
 
 // ownerRawAlias names the raw tag owner inside ownerTagExpr. An owner
 // expression appears at most once per query, so the alias never collides.
 const ownerRawAlias = "vg_owner_raw"
+
+// ownerContactAlias names ownerTagExpr's OwnerContact step.
+const ownerContactAlias = "vg_owner_contact"
+
+// ownerNormAlias names the normalised tag owner inside ownerCandidateCond.
+const ownerNormAlias = "vg_owner_norm"
 
 // listKeys builds the page-key SELECT (type, id, synced_at of the current
 // versions) and its args: the predicates over the key source, the keyset
@@ -489,20 +509,31 @@ func (r *CHRepo) MatchingIDs(ctx context.Context, f Filter, limit int) ([]string
 // listContext bounds one inventory read: the Go wait, and a server-side
 // limit that kills the ClickHouse query rather than leaving it running.
 //
-// The running and exposure filters are IN subqueries over graph_edges, whose
-// sets grow with the estate: a set past listSetBytes fails the read
-// (set_overflow_mode throw) rather than holding memory without a bound, and
-// never answers from a cut set.
+// The running, exposure and owner filters are IN subqueries over graph_edges
+// (the owner filter's is ownerDeclaredIDs), whose sets grow with the estate:
+// a set past listSetRows ids or listSetBytes fails the read
+// (set_overflow_mode throw, ErrFilterSetTooLarge) rather than holding memory
+// without a bound, and never answers from a cut set.
 func (r *CHRepo) listContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	return r.ch.WithQuerySettings(qCtx, map[string]any{
-		"max_execution_time": 12, "max_bytes_in_set": listSetBytes, "set_overflow_mode": "throw",
-	}), cancel
+	return r.ch.WithQuerySettings(qCtx, listQuerySettings()), cancel
 }
 
-// listSetBytes bounds one IN set of an inventory read: room for a few million
-// ids of the length assets have.
-const listSetBytes = 256 << 20
+// listQuerySettings are listContext's server-side bounds.
+func listQuerySettings() map[string]any {
+	return map[string]any{
+		"max_execution_time": 12, "max_rows_in_set": listSetRows, "max_bytes_in_set": listSetBytes,
+		"set_overflow_mode": "throw",
+	}
+}
+
+// Bounds of one IN set of an inventory read: listSetRows ids (the owner
+// filter's declared assets, the running filter's workloads), and room in
+// bytes for that many ids of the length assets have.
+const (
+	listSetRows  = 2_000_000
+	listSetBytes = 256 << 20
+)
 
 func (r *CHRepo) listRows(ctx context.Context, query string, args []any) ([]Asset, error) {
 	qCtx, cancel := r.listContext(ctx)

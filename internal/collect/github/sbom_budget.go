@@ -31,6 +31,20 @@ const (
 	sbomBudgetFloorMin   = 500
 	sbomBudgetFloorShare = 5 // a fifth of the window
 
+	// sbomGuaranteedReads is the SBOM reads every pass may start whatever the
+	// source scan beside it has spent, down to sbomGuaranteedFloor: the floor
+	// protects the source scan, and a scan that spends the window down to it
+	// every sweep must not leave every sweep with no SBOM read at all.
+	sbomGuaranteedReads = 25
+	sbomGuaranteedFloor = 100
+
+	// The time held back at the end of a sweep for the SBOMs that can only be
+	// read after the source scan (sbomReserve): a share of what is left when
+	// the scan starts, at least two report timeouts and at most
+	// sbomReserveMax. Without it a scan that ran to the deadline left none.
+	sbomReserveShare = 5
+	sbomReserveMax   = 6 * time.Minute
+
 	// A repository whose dependency graph is off (404) is asked again after
 	// sbomBackoffNotEnabled, long enough not to spend reads on a setting that
 	// rarely changes, short enough to notice when someone turns it on. Any other
@@ -194,11 +208,13 @@ func (d derivationCache) putSBOMState(ctx context.Context, r repo, st sbomState)
 	}
 }
 
-// sbomReadAllowed reports whether one more SBOM read may start: the sweep has
-// time to finish it (a report may take sbomReportTimeout), and the token's
-// REST budget, as last seen, stays above its floor once the read is paid for.
-// A budget no response has reported yet does not stop a read.
-func sbomReadAllowed(ctx context.Context, token string) bool {
+// sbomReadAllowed reports whether one more SBOM read may start, started reads
+// into this pass: the sweep has time to finish it (a report may take
+// sbomReportTimeout), and the token's REST budget, as last seen, stays above
+// its floor once the read is paid for. The first sbomGuaranteedReads of a pass
+// keep only sbomGuaranteedFloor. A budget no response has reported yet does
+// not stop a read.
+func sbomReadAllowed(ctx context.Context, token string, started int) bool {
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < sbomReportTimeout {
 		return false
 	}
@@ -206,7 +222,27 @@ func sbomReadAllowed(ctx context.Context, token string) bool {
 	if !known {
 		return true
 	}
-	return remaining-sbomCallsPerRead > max(sbomBudgetFloorMin, limit/sbomBudgetFloorShare)
+	floor := max(sbomBudgetFloorMin, limit/sbomBudgetFloorShare)
+	if started < sbomGuaranteedReads {
+		floor = sbomGuaranteedFloor
+	}
+	return remaining-sbomCallsPerRead > floor
+}
+
+// sbomReserve is when the source scan must stop so the SBOM reads that wait
+// for it keep their own share of the sweep, and false when the sweep has no
+// deadline or too little time left to split.
+func sbomReserve(ctx context.Context, now time.Time) (time.Time, bool) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return time.Time{}, false
+	}
+	left := deadline.Sub(now)
+	reserve := min(max(left/sbomReserveShare, 2*sbomReportTimeout), sbomReserveMax)
+	if left < 2*reserve {
+		return time.Time{}, false
+	}
+	return deadline.Add(-reserve), true
 }
 
 // sbomCandidate is a repository whose SBOM has to be read from GitHub.

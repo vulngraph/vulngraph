@@ -128,6 +128,39 @@ components:
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
+    setConnectorEnvironment:
+      put:
+        operationId: setConnectorEnvironment
+        tags: [connectors]
+        summary: Declare the environment of a connector's assets, for the whole connector and per account (admin only)
+        description: >
+          Replaces the whole declaration: what the body does not name is cleared ("" and {} clear it).
+          The next sync stamps the declared value on every asset it collects; an entry for the asset's
+          account wins over the connector-wide value, and for an aws_org child its own declaration wins
+          over its organization's. A resource's own environment tag or Kubernetes namespace still wins
+          over any declaration. Only prod, staging and dev are accepted. Session-only: a request
+          authenticated with an API key is refused (403) before the body is read.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  environment: { $ref: '#/components/schemas/DeclaredEnvironment' }
+                  account_environments:
+                    type: object
+                    description: 'Account id (AWS account id, GCP project id, Azure subscription id) to environment, at most 1000 entries.'
+                    additionalProperties: { type: string, enum: [prod, staging, dev] }
+        responses:
+          '204': { description: Declaration stored. }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
     orgAccounts:
       get:
         operationId: listOrgAccounts
@@ -288,7 +321,7 @@ components:
       enum: [read_only, read_write]
     Connector:
       type: object
-      required: [id, type, name, enabled, sync_status, stale, partially_stale, health, mode, disk_scan_mode]
+      required: [id, type, name, enabled, sync_status, stale, partially_stale, health, mode, disk_scan_mode, environment, account_environments]
       properties:
         id: { type: string }
         type: { $ref: '#/components/schemas/ConnectorType' }
@@ -328,6 +361,15 @@ components:
           items: { type: string }
         mode: { $ref: '#/components/schemas/ConnectorMode' }
         disk_scan_mode: { type: string, enum: [off, existing_snapshots, create_snapshots], description: 'Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).' }
+        environment: { $ref: '#/components/schemas/DeclaredEnvironment' }
+        account_environments:
+          type: object
+          description: 'The operator''s per-account environment declarations (PUT /api/connectors/{id}/environment); an entry wins over environment for that account. Empty when none.'
+          additionalProperties: { type: string, enum: [prod, staging, dev] }
+    DeclaredEnvironment:
+      type: string
+      enum: ['', prod, staging, dev]
+      description: 'The environment the operator declared for every asset of the connector; "" declares none.'
     CreateConnectorRequest:
       type: object
       required: [type, name, config]

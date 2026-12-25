@@ -19,6 +19,7 @@ type Repo interface {
 	RepoImageCoverage(context.Context) (map[string]RepoImageCoverage, error)
 	ImageTagCandidates(ctx context.Context, connectorID string, limit int) ([]ImageTagCandidate, error)
 	ImageCommitChecks(ctx context.Context, imageIDs []string) ([]Asset, error)
+	ImageSourceReads(ctx context.Context, imageIDs []string) (sources map[string]Asset, scanned map[string]bool, err error)
 	ImagesOfPackage(ctx context.Context, packageID string, limit int) ([]string, bool, error)
 	OtherRunnersOfPackage(ctx context.Context, packageID string, limit int) (int, bool, error)
 	RunnersOfImages(ctx context.Context, imageIDs []string, limit int) ([]Edge, bool, error)
@@ -94,6 +95,7 @@ type Service struct {
 	inventory      inventoryCache
 	sweepMarker    sweepMarkerCache
 	sbomCoverage   sbomCoverageCache
+	ownerCfg       OwnerConfigSource // nil = no stored owner keys or aliases
 }
 
 type DeletionProofs interface {

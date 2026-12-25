@@ -15,6 +15,7 @@ type Census struct {
 	Humans    Humans    `json:"humans"`
 	Workloads Workloads `json:"workloads"`
 	Roles     Roles     `json:"roles"`
+	Admins    Admins    `json:"admins"`
 	Staleness Staleness `json:"staleness"`
 	// GeneratedAt is when the census was computed, and the clock every staleness
 	// comparison in it used.
@@ -125,11 +126,18 @@ type Workloads struct {
 	// but genuinely workload identities, so they are visible on this side rather
 	// than lost between the two tiles.
 	ProgrammaticIAMUsers int `json:"programmatic_iam_users"`
-	// RolesReferencedNotCollected is roles a fresh executes_as/federated_access
-	// edge points at that have no inventory row. Nonzero means a workload runs
-	// as an identity in an account we are not collecting — a coverage hole, not
-	// a rounding error.
+	// RolesReferencedNotCollected is roles a fresh workload edge
+	// (WorkloadRoleEdgeTypes) points at that have no inventory row. Nonzero
+	// means a workload runs as an identity in an account we are not
+	// collecting — a coverage hole, not a rounding error.
 	RolesReferencedNotCollected int `json:"roles_referenced_not_collected"`
+	// TrustOnlyRoles is the IAM roles classed RoleWorkloadTrustOnly: an EKS
+	// cluster's OIDC provider may assume them, but no edge names the service
+	// account that does. Excluded from Total (no workload is proven to run as
+	// them) and reported here so they are not lost; TrustOnlyUnknownReason
+	// says why they are unattributed.
+	TrustOnlyRoles         int    `json:"trust_only_roles"`
+	TrustOnlyUnknownReason string `json:"trust_only_unknown_reason,omitempty"`
 }
 
 // Roles is the AWS IAM role population split by what each role is FOR, so the
@@ -242,6 +250,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 		}
 	}
 	c.Roles = Roles{Total: len(in.Roles), ByClass: byClass, StaleByClass: staleByClass}
+	c.Admins = buildAdmins(in.Principals, in.Roles)
 
 	// ── Federation ────────────────────────────────────────────────────────────
 	dirByProvider := map[string]int{}
@@ -280,6 +289,10 @@ func buildCensus(in censusInput, now time.Time) Census {
 		GCPDefaultServiceAccounts:   in.GCPDefaultServiceAccounts,
 		ProgrammaticIAMUsers:        c.Humans.Excluded.ProgrammaticDistinct,
 		RolesReferencedNotCollected: in.RolesReferencedNotCollected,
+		TrustOnlyRoles:              byClass[string(RoleWorkloadTrustOnly)],
+	}
+	if n := c.Workloads.TrustOnlyRoles; n > 0 {
+		c.Workloads.TrustOnlyUnknownReason = trustOnlyReason(n, wlByType["k8s_service_account"])
 	}
 
 	// ── Staleness ─────────────────────────────────────────────────────────────
@@ -322,6 +335,21 @@ func buildCensus(in censusInput, now time.Time) Census {
 		StaleAccounts: accounts,
 	}
 	return c
+}
+
+// trustOnlyReason says why n EKS-trusting roles have no proven workload.
+// With no Kubernetes service account collected at all, no cluster is
+// connected; otherwise their clusters may be unconnected, or no collected
+// service account references them.
+func trustOnlyReason(n, k8sServiceAccounts int) string {
+	roles := fmt.Sprintf("%d roles trust", n)
+	if n == 1 {
+		roles = "1 role trusts"
+	}
+	if k8sServiceAccounts == 0 {
+		return roles + " an EKS cluster's OIDC provider, but no Kubernetes cluster is connected, so which service account assumes each is unknown; connect the clusters with a Kubernetes connector to attribute them"
+	}
+	return roles + " an EKS cluster's OIDC provider, but no collected Kubernetes service account is annotated with them: their cluster is not connected, or nothing in it uses them; connect the remaining clusters with a Kubernetes connector to attribute them"
 }
 
 // humansMeasured reports whether the people count rests on a read source, and

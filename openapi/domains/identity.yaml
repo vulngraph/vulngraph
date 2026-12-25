@@ -30,11 +30,12 @@ components:
         accompanied by the population it excludes and by its staleness, so no
         narrowing is silent and a stale account cannot inflate a figure the UI
         calls current.
-      required: [humans, workloads, roles, staleness, generated_at]
+      required: [humans, workloads, roles, admins, staleness, generated_at]
       properties:
         humans: { $ref: '#/components/schemas/IdentityHumans' }
         workloads: { $ref: '#/components/schemas/IdentityWorkloads' }
         roles: { $ref: '#/components/schemas/IdentityRoles' }
+        admins: { $ref: '#/components/schemas/IdentityAdmins' }
         staleness: { $ref: '#/components/schemas/IdentityStaleness' }
         generated_at:
           type: string
@@ -153,7 +154,7 @@ components:
       description: The cross-cloud non-human identity census.
       required:
         [total, by_provider, by_type, gcp_default_service_accounts,
-         programmatic_iam_users, roles_referenced_not_collected]
+         programmatic_iam_users, roles_referenced_not_collected, trust_only_roles]
       properties:
         total:
           type: integer
@@ -178,9 +179,22 @@ components:
         roles_referenced_not_collected:
           type: integer
           description: >
-            Roles a live executes_as/federated_access edge points at that have
-            no inventory row — a workload running as an identity in an account
-            we are not collecting. A coverage hole, not a rounding error.
+            Roles a live executes_as/has_role/federated_access edge points at
+            that have no inventory row — a workload running as an identity in an
+            account we are not collecting. A coverage hole, not a rounding error.
+        trust_only_roles:
+          type: integer
+          description: >
+            IAM roles in `roles.by_class.workload_trust_only`: an EKS cluster's
+            OIDC provider may assume them, but no edge names the service account
+            that does. Not in `total` (no workload is proven to run as them),
+            reported here so they are not lost.
+        trust_only_unknown_reason:
+          type: string
+          description: >
+            Why the trust-only roles have no proven workload (no Kubernetes
+            cluster connected, or no collected service account references
+            them). Present only when `trust_only_roles` is nonzero.
 
     IdentityRoles:
       type: object
@@ -188,7 +202,10 @@ components:
         The AWS IAM role population split by what each role is FOR. Classes are
         mutually exclusive and exhaustive, so by_class sums to total.
         `human_federation` is AWSReservedSSO_*; `workload` is proven by an
-        executes_as/federated_access edge; `platform` is AWS/IaC plumbing
+        executes_as, has_role (EC2 instance profile) or federated_access edge
+        (a person's federation excluded); `workload_trust_only` trusts an EKS
+        cluster's OIDC provider with no edge naming the service account (the
+        cluster is not connected); `platform` is AWS/IaC plumbing
         (service-linked, service-role/, CDK, CloudFormation, Control Tower);
         `unattributed` is the honest "we do not know who assumes this".
       required: [total, by_class, stale_by_class]
@@ -200,6 +217,77 @@ components:
         stale_by_class:
           type: object
           additionalProperties: { type: integer }
+
+    IdentityAdmins:
+      type: object
+      description: >
+        Administrator authority over AWS IAM roles and users. A principal whose
+        own fully read policies allow every action on every resource, but whose
+        admin verdict could not be confirmed (most often because the
+        organization's SCPs were not read), is counted in `unconfirmed` — never
+        as an admin and never as not-admin.
+      required: [confirmed, unconfirmed, unconfirmed_by_reason, principals, principals_truncated, unknown, unknown_by_reason]
+      properties:
+        confirmed:
+          type: integer
+          description: Principals the privilege analysis decided are admin from fully read policies, boundary and SCPs.
+        unconfirmed:
+          type: integer
+          description: Principals with an admin-wide grant (possibly approximate, or beside a Deny) whose verdict is unknown. The whole population, not the listed page.
+        unconfirmed_by_reason:
+          type: object
+          additionalProperties: { type: integer }
+          description: >
+            `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may
+            cap the grant were not read), `grant_unresolved` (the grant is
+            conditional or approximate, or a conditional Deny may remove it),
+            `not_evaluated` (no verdict stamped yet).
+        summary:
+          type: string
+          description: >
+            One statement per reason, e.g. "12 principals: admin-wide grant,
+            unconfirmed: SCPs unread" or "3 principals: approximate admin-wide
+            grant, unconfirmed", then one per `unknown_by_reason`, e.g.
+            "admin status unknown for 3 principals: policies unread". Absent
+            when nothing is unconfirmed or unknown.
+        unknown_reason:
+          type: string
+          description: What evidence is missing for each reason. Absent when nothing is unconfirmed or unknown.
+        remedy:
+          type: string
+          description: How to read the missing SCPs. Present only when `unconfirmed_by_reason.scps_unread` is nonzero.
+        principals:
+          type: array
+          description: The unconfirmed principals, SCP-gated first, then by account and id, at most 50.
+          items: { $ref: '#/components/schemas/IdentityAdminPrincipal' }
+        principals_truncated:
+          type: boolean
+          description: True when `principals` holds fewer than `unconfirmed`.
+        unknown:
+          type: integer
+          description: >
+            Principals with no admin grant seen whose admin status is still
+            unknown, so zero confirmed and zero unconfirmed with a nonzero
+            `unknown` means admin is not established, never "no admins".
+            Account roots are not counted here.
+        unknown_by_reason:
+          type: object
+          additionalProperties: { type: integer }
+          description: >
+            `unknown` partitioned by why: `policies_unread` (the permission set
+            was not fully read), `unevaluable` (a policy could not be parsed or
+            evaluated, or the verdict is unknown for an unnamed reason),
+            `not_evaluated` (no verdict stamped and no grant hint yet).
+
+    IdentityAdminPrincipal:
+      type: object
+      required: [id, name, type, account_id, reason]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [iam_role, iam_user] }
+        account_id: { type: string }
+        reason: { type: string, enum: [scps_unread, grant_unresolved, not_evaluated] }
 
     IdentityStaleness:
       type: object

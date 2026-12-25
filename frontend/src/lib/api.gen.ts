@@ -1589,6 +1589,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The owner tag keys and owner alias groups */
+        get: operations["getOwnerSettings"];
+        /**
+         * Replace the owner tag keys and owner alias groups (admin, signed-in session)
+         * @description Replaces the whole configuration. Tag keys are exact (case-sensitive, no surrounding spaces) and are consulted after env_tag_keys. A label is compared without case, a leading "@" or "@org/", and an email address's domain, and may appear in only one group. Findings already enriched keep their stored owner until re-enriched; the owner filters and facets fold every stored label at read time, so they agree at once.
+         */
+        put: operations["putOwnerSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ownership/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Owner-like tag keys on live assets that owner resolution does not consult
+         * @description Tag keys whose name holds an owner word as a whole token (owner, owned, team, squad, maintainer, steward, …: "owned_by", "cost-reporter-team"), that are neither in env_tag_keys nor saved, with the live assets carrying each, most used first.
+         */
+        get: operations["getOwnerKeySuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kev/additions": {
         parameters: {
             query?: never;
@@ -2180,6 +2221,26 @@ export interface paths {
          * @description Session-only: a request authenticated with an API key is refused (403) before the body is read, and audited as auth.api_key_refused.
          */
         put: operations["setConnectorMode"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/connectors/{id}/environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Declare the environment of a connector's assets, for the whole connector and per account (admin only)
+         * @description Replaces the whole declaration: what the body does not name is cleared ("" and {} clear it). The next sync stamps the declared value on every asset it collects; an entry for the asset's account wins over the connector-wide value, and for an aws_org child its own declaration wins over its organization's. A resource's own environment tag or Kubernetes namespace still wins over any declaration. Only prod, staging and dev are accepted. Session-only: a request authenticated with an API key is refused (403) before the body is read.
+         */
+        put: operations["setConnectorEnvironment"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2961,7 +3022,7 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
-            /** @description An environment filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
+            /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
         };
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
@@ -3024,6 +3085,7 @@ export interface components {
                 count: number;
             }[];
             tag_keys: components["schemas"]["AssetFacetList"];
+            /** @description Assets per owner tag (the configured and saved owner tag keys), each alias group counted under its canonical name. Owners named only by CODEOWNERS or a declaring repository are not counted here; the owner filter still matches them. */
             owners: components["schemas"]["AssetFacetList"];
             /** @description The filters with no count here. */
             unknown_counts: string[];
@@ -3069,14 +3131,21 @@ export interface components {
         ImageOwner: {
             id: string;
             name: string;
-            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). */
+            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). An OCI source label alone never links: it is unverified (owner_reason names it). */
             provenance: string;
-            /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters. */
+            /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters, or when the image's own OCI source annotation names the same repository and commit (oci_source agrees). */
             confidence?: string;
             /** @description For a tag_commit link: the image tag that is the commit. */
             tag?: string;
             /** @description For a tag_commit link: how many repositories of the GitHub installation the commit search covered; the commit was the only one the tag names among them. */
             searched_repos?: string;
+            /** @description The commit the link names: the matched commit of a tag_commit link. Absent when the link names none. */
+            commit?: string;
+            /**
+             * @description agrees when the image's own OCI source annotation (never a label, which a base image may have set) names the same repository and a revision that agrees with the commit; absent otherwise.
+             * @enum {string}
+             */
+            oci_source?: "agrees";
         };
         /** @description One row per image digest; several tags of the same digest are one image and show one tag. */
         InstalledImage: {
@@ -3793,16 +3862,56 @@ export interface components {
             gcp_default_service_accounts: number;
             /** @description Distinct access-key-only IAM users excluded from the human headcount and surfaced here instead, so they are not lost between the tiles. */
             programmatic_iam_users: number;
-            /** @description Roles a live executes_as/federated_access edge points at that have no inventory row — a workload running as an identity in an account we are not collecting. A coverage hole, not a rounding error. */
+            /** @description Roles a live executes_as/has_role/federated_access edge points at that have no inventory row — a workload running as an identity in an account we are not collecting. A coverage hole, not a rounding error. */
             roles_referenced_not_collected: number;
+            /** @description IAM roles in `roles.by_class.workload_trust_only`: an EKS cluster's OIDC provider may assume them, but no edge names the service account that does. Not in `total` (no workload is proven to run as them), reported here so they are not lost. */
+            trust_only_roles: number;
+            /** @description Why the trust-only roles have no proven workload (no Kubernetes cluster connected, or no collected service account references them). Present only when `trust_only_roles` is nonzero. */
+            trust_only_unknown_reason?: string;
         };
-        /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as/federated_access edge; `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
+        /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as, has_role (EC2 instance profile) or federated_access edge (a person's federation excluded); `workload_trust_only` trusts an EKS cluster's OIDC provider with no edge naming the service account (the cluster is not connected); `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
         IdentityRoles: {
             total: number;
             by_class: {
                 [key: string]: number;
             };
             stale_by_class: {
+                [key: string]: number;
+            };
+        };
+        IdentityAdminPrincipal: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            type: "iam_role" | "iam_user";
+            account_id: string;
+            /** @enum {string} */
+            reason: "scps_unread" | "grant_unresolved" | "not_evaluated";
+        };
+        /** @description Administrator authority over AWS IAM roles and users. A principal whose own fully read policies allow every action on every resource, but whose admin verdict could not be confirmed (most often because the organization's SCPs were not read), is counted in `unconfirmed` — never as an admin and never as not-admin. */
+        IdentityAdmins: {
+            /** @description Principals the privilege analysis decided are admin from fully read policies, boundary and SCPs. */
+            confirmed: number;
+            /** @description Principals with an admin-wide grant (possibly approximate, or beside a Deny) whose verdict is unknown. The whole population, not the listed page. */
+            unconfirmed: number;
+            /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it), `not_evaluated` (no verdict stamped yet). */
+            unconfirmed_by_reason: {
+                [key: string]: number;
+            };
+            /** @description One statement per reason, e.g. "12 principals: admin-wide grant, unconfirmed: SCPs unread" or "3 principals: approximate admin-wide grant, unconfirmed", then one per `unknown_by_reason`, e.g. "admin status unknown for 3 principals: policies unread". Absent when nothing is unconfirmed or unknown. */
+            summary?: string;
+            /** @description What evidence is missing for each reason. Absent when nothing is unconfirmed or unknown. */
+            unknown_reason?: string;
+            /** @description How to read the missing SCPs. Present only when `unconfirmed_by_reason.scps_unread` is nonzero. */
+            remedy?: string;
+            /** @description The unconfirmed principals, SCP-gated first, then by account and id, at most 50. */
+            principals: components["schemas"]["IdentityAdminPrincipal"][];
+            /** @description True when `principals` holds fewer than `unconfirmed`. */
+            principals_truncated: boolean;
+            /** @description Principals with no admin grant seen whose admin status is still unknown, so zero confirmed and zero unconfirmed with a nonzero `unknown` means admin is not established, never "no admins". Account roots are not counted here. */
+            unknown: number;
+            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped and no grant hint yet). */
+            unknown_by_reason: {
                 [key: string]: number;
             };
         };
@@ -3833,6 +3942,7 @@ export interface components {
             humans: components["schemas"]["IdentityHumans"];
             workloads: components["schemas"]["IdentityWorkloads"];
             roles: components["schemas"]["IdentityRoles"];
+            admins: components["schemas"]["IdentityAdmins"];
             staleness: components["schemas"]["IdentityStaleness"];
             /**
              * Format: date-time
@@ -3952,7 +4062,7 @@ export interface components {
             };
             /** @description Open findings with no score band yet (awaiting enrichment): total minus the sum of by_band. */
             unenriched: number;
-            /** @description Open findings per owner team — the owner facet. `unowned` counts findings whose owner resolved to nobody; the empty-string key counts findings whose owner has not been resolved yet (kept apart from unowned on purpose). */
+            /** @description Open findings per resolved owner team, each alias group (Settings → Ownership) counted under its canonical name — the owner facet. `unowned` counts findings whose owner resolved to nobody; the empty-string key counts findings whose owner has not been resolved yet (kept apart from unowned on purpose). */
             by_owner: {
                 [key: string]: number;
             };
@@ -5260,6 +5370,39 @@ export interface components {
             unpriced_models: string[];
             lines: components["schemas"]["LLMUsageLine"][];
         };
+        OwnerAliasGroup: {
+            /** @description The name every label of the group is shown, stored and filtered as. */
+            canonical: string;
+            /** @description The other labels of the team ("prodsec", "security", "jane.doe@example.com"). */
+            aliases: string[];
+        };
+        OwnerSettings: {
+            /** @description The saved owner tag keys, consulted after env_tag_keys. */
+            tag_keys: string[];
+            /** @description OWNER_TAG_KEYS and the built-in defaults, strongest first. Read-only here. */
+            env_tag_keys: string[];
+            aliases: components["schemas"]["OwnerAliasGroup"][];
+            /** @description Who saved the configuration last. Absent when nothing was saved. */
+            updated_by?: string;
+            /**
+             * Format: date-time
+             * @description When it was saved last. Absent when nothing was saved.
+             */
+            updated_at?: string;
+        };
+        PutOwnerSettingsRequest: {
+            tag_keys?: string[];
+            aliases?: components["schemas"]["OwnerAliasGroup"][];
+        };
+        OwnerKeySuggestions: {
+            items: {
+                key: string;
+                /** @description Live assets carrying the key. */
+                assets: number;
+            }[];
+            /** @description More owner-like keys exist than were read. */
+            truncated: boolean;
+        };
         KEVAddition: {
             cve_id: string;
             /** @description CISA's vulnerabilityName (may be empty). */
@@ -5969,6 +6112,11 @@ export interface components {
         };
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
+        /**
+         * @description The environment the operator declared for every asset of the connector; "" declares none.
+         * @enum {string}
+         */
+        DeclaredEnvironment: "" | "prod" | "staging" | "dev";
         Connector: {
             id: string;
             type: components["schemas"]["ConnectorType"];
@@ -6011,6 +6159,11 @@ export interface components {
              * @enum {string}
              */
             disk_scan_mode: "off" | "existing_snapshots" | "create_snapshots";
+            environment: components["schemas"]["DeclaredEnvironment"];
+            /** @description The operator's per-account environment declarations (PUT /api/connectors/{id}/environment); an entry wins over environment for that account. Empty when none. */
+            account_environments: {
+                [key: string]: "prod" | "staging" | "dev";
+            };
         };
         CreateConnectorRequest: {
             type: components["schemas"]["ConnectorType"];
@@ -6936,7 +7089,7 @@ export interface operations {
                 account_id?: string[];
                 /** @description All of these tags, each key=value or key alone for any value; repeat the parameter for several. Matched through a tag index. */
                 tag?: string[];
-                /** @description The owner team as tagged (the first owner tag present, normalised as owners are: lower-case, "@org/team" reduced to "team"). CODEOWNERS and IaC owners are shown on rows but are not selectable here. */
+                /** @description The resolved owner team, as the row's owner shows it: the first owner tag present, else the repository's own CODEOWNERS, else the declaring repository's CODEOWNERS rule or the repository itself. Matched across the team's alias group (Settings → Ownership), case-insensitively, with "@org/team" reduced to "team" and an email address without its domain. Owners not named by a tag are resolved on a bounded scan, so a page may end early with scan_partial and a cursor. */
                 owner?: string;
                 /** @description The classified environment. Decided per asset by the classifier, so it is applied to a bounded scan of rows in the page order (scan_partial says the scan stopped before the page filled). */
                 environment?: "prod" | "staging" | "dev" | "unknown";
@@ -7768,7 +7921,7 @@ export interface operations {
                 must_fix_class?: "must_fix" | "elevated" | "contained" | "routine";
                 /** @description `true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them. */
                 include_resolved?: "true";
-                /** @description Only findings owned by this team (normalised server-side, so "@acme/Payments" and "payments" select the same team), or `unowned` for findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */
+                /** @description Only findings whose resolved owner (owner tag, CODEOWNERS or the declaring repository, stamped by enrichment) is this team: normalised server-side, so "@acme/Payments" and "payments" select the same team, matched across the team's alias group (Settings → Ownership) and without an email address's domain. `unowned` selects findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */
                 owner?: string;
                 /** @description Only findings whose asset classifies into this environment. */
                 environment?: "prod" | "staging" | "dev" | "unknown";
@@ -9308,6 +9461,76 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getOwnerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The saved configuration (empty lists when nothing was saved). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    putOwnerSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutOwnerSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The configuration as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getOwnerKeySuggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerKeySuggestions"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     listKEVAdditions: {
         parameters: {
             query?: {
@@ -10169,6 +10392,40 @@ export interface operations {
         };
         responses: {
             /** @description Mode updated. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setConnectorEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    environment?: components["schemas"]["DeclaredEnvironment"];
+                    /** @description Account id (AWS account id, GCP project id, Azure subscription id) to environment, at most 1000 entries. */
+                    account_environments?: {
+                        [key: string]: "prod" | "staging" | "dev";
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Declaration stored. */
             204: {
                 headers: {
                     [name: string]: unknown;

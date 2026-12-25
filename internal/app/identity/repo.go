@@ -27,7 +27,32 @@ import (
 // against realistic principal shapes (see classify_test.go) instead of buried in a
 // multiIf. The two row-level queries are bounded by the identity population
 // (hundreds of IAM users, thousands of IAM roles), not by the far larger asset table.
+// WorkloadRoleEdgeTypes are the edges that prove a workload runs as an IAM
+// role: executes_as (Lambda, ECS task, Azure webapp, an annotated pod),
+// has_role (an EC2 instance profile) and federated_access (IRSA service
+// accounts, CI repositories via OIDC). A federated_access edge from a
+// human_identity is a person signing in, not a workload, so
+// workloadRoleEdgeCond leaves it out. The Identity page's "Workload
+// identities" preset walks the same edges (TestWorkloadPresetMatchesTheCensus).
+var WorkloadRoleEdgeTypes = []string{"executes_as", "has_role", "federated_access"}
+
+// workloadHumanSourceType is the federated_access source that is a person.
+const workloadHumanSourceType = "human_identity"
+
 var (
+	// workloadRoleEdgeCond selects the WorkloadRoleEdgeTypes edges into an IAM
+	// role, less a person's federation.
+	workloadRoleEdgeCond = `edge_type IN ('` + strings.Join(WorkloadRoleEdgeTypes, "', '") + `')
+		  AND dst_type = 'iam_role'
+		  AND src_type != '` + workloadHumanSourceType + `'`
+
+	// adminSignalColumns reads a role or user row's admin evidence into
+	// AdminSignal: the collector's grant hint, whether CIEM stamped a verdict,
+	// the verdict, and the tier source naming what kept it unknown.
+	adminSignalColumns = `JSONExtractString(metadata, 'admin') = 'true', JSONHas(metadata, '` + asset.MetaAdminKnown + `'),
+		JSONExtractString(metadata, '` + asset.MetaAdminKnown + `') = 'true', JSONExtractString(metadata, '` + asset.MetaIsAdmin + `') = 'true',
+		JSONExtractString(metadata, 'privilege_tier_source'),`
+
 	// identityPrincipals reads every AWS IAM user row — one per (account, user),
 	// which is exactly the duplication the census collapses. console_access and
 	// inactive come from the collector's metadata JSON (metadata is a JSON
@@ -38,6 +63,7 @@ var (
 		JSONExtractString(metadata, 'console_access') = 'true',
 		JSONHas(metadata, 'console_access'),
 		JSONExtractString(metadata, 'inactive') = 'true',
+		` + adminSignalColumns + `
 		last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_user' AND ` + asset.InventoryReadCond
@@ -48,7 +74,9 @@ var (
 	// signing in through an IdP) is visible to the people count.
 	identityRoles = `SELECT id, name, account_id, JSONExtractString(metadata, 'federated_trust'),
 		JSONExtractString(metadata, 'federated_provider'),
-		JSONExtractString(metadata, 'federated_saml_providers'), last_seen
+		JSONExtractString(metadata, 'federated_saml_providers'),
+		` + adminSignalColumns + `
+		last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_role' AND ` + asset.InventoryReadCond
 
@@ -97,16 +125,14 @@ var (
 		WHERE type IN ('sso_permission_set', 'sso_group') AND ` + asset.InventoryReadCond
 
 	// identityWorkloadRoles is the graph's own evidence of which IAM roles a
-	// workload runs as: executes_as (Lambda / ECS task / Azure webapp) and
-	// federated_access (IRSA service accounts, CI repos via OIDC).
+	// workload runs as (workloadRoleEdgeCond).
 	//
 	// EdgeFreshnessCond is not optional here. Edges are never deleted, only left
 	// un-restamped until TTL, so without it a deleted Lambda's role stays
 	// "assumed by a workload" indefinitely, overstating how many roles still have a live workload.
 	identityWorkloadRoles = `SELECT DISTINCT dst_id
 		FROM graph_edges
-		WHERE edge_type IN ('executes_as', 'federated_access')
-		  AND dst_type = 'iam_role'
+		WHERE ` + workloadRoleEdgeCond + `
 		  AND ` + graphschema.EdgeFreshnessCond
 
 	// identityStaleAccounts finds accounts whose NEWEST identity sighting is
@@ -129,8 +155,7 @@ var (
 	// rounded away.
 	identityRolesReferencedNotCollected = `SELECT uniqExact(dst_id)
 		FROM graph_edges
-		WHERE edge_type IN ('executes_as', 'federated_access')
-		  AND dst_type = 'iam_role'
+		WHERE ` + workloadRoleEdgeCond + `
 		  AND ` + graphschema.EdgeFreshnessCond + `
 		  AND dst_id NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role' AND ` + asset.InventoryReadCond + `)`
 )
@@ -211,7 +236,8 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var p Principal
-			if err := rows.Scan(&p.ID, &p.Name, &p.AccountID, &p.ConsoleAccess, &p.ConsoleAccessKnown, &p.Inactive, &p.LastSeen); err != nil {
+			if err := rows.Scan(&p.ID, &p.Name, &p.AccountID, &p.ConsoleAccess, &p.ConsoleAccessKnown, &p.Inactive,
+				&p.Admin.Grant, &p.Admin.Stamped, &p.Admin.Known, &p.Admin.IsAdmin, &p.Admin.TierSource, &p.LastSeen); err != nil {
 				return fmt.Errorf("scan principal: %w", err)
 			}
 			in.Principals = append(in.Principals, p)
@@ -227,7 +253,8 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 				role      Role
 				providers string
 			)
-			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers, &role.LastSeen); err != nil {
+			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers,
+				&role.Admin.Grant, &role.Admin.Stamped, &role.Admin.Known, &role.Admin.IsAdmin, &role.Admin.TierSource, &role.LastSeen); err != nil {
 				return fmt.Errorf("scan role: %w", err)
 			}
 			if providers != "" {

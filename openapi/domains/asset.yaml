@@ -22,7 +22,7 @@ components:
           - { name: region, in: query, description: Any of these regions; repeat the parameter for several., schema: { type: array, items: { type: string } }, style: form, explode: true }
           - { name: account_id, in: query, description: Any of these accounts; repeat the parameter for several., schema: { type: array, items: { type: string } }, style: form, explode: true }
           - { name: tag, in: query, description: 'All of these tags, each key=value or key alone for any value; repeat the parameter for several. Matched through a tag index.', schema: { type: array, items: { type: string } }, style: form, explode: true }
-          - { name: owner, in: query, description: 'The owner team as tagged (the first owner tag present, normalised as owners are: lower-case, "@org/team" reduced to "team"). CODEOWNERS and IaC owners are shown on rows but are not selectable here.', schema: { type: string } }
+          - { name: owner, in: query, description: 'The resolved owner team, as the row''s owner shows it: the first owner tag present, else the repository''s own CODEOWNERS, else the declaring repository''s CODEOWNERS rule or the repository itself. Matched across the team''s alias group (Settings → Ownership), case-insensitively, with "@org/team" reduced to "team" and an email address without its domain. Owners not named by a tag are resolved on a bounded scan, so a page may end early with scan_partial and a cursor.', schema: { type: string } }
           - { name: environment, in: query, description: 'The classified environment. Decided per asset by the classifier, so it is applied to a bounded scan of rows in the page order (scan_partial says the scan stopped before the page filled).', schema: { type: string, enum: [prod, staging, dev, unknown] } }
           - { name: exposure, in: query, description: '`confirmed` or `possible` internet exposure claim from fresh exposed_to_internet edges, or `any` (either; the same as exposed=true).', schema: { type: string, enum: [confirmed, possible, any] } }
           - { name: exposed, in: query, description: '`true` restricts to assets with an internet exposure claim (exposure=any).', schema: { type: boolean } }
@@ -285,7 +285,7 @@ components:
         sort: { type: string, enum: [last_seen, name, risk, findings] }
         rank_window: { type: integer, description: 'For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it.' }
         rank_truncated: { type: boolean, description: 'The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts.' }
-        scan_partial: { type: boolean, description: 'An environment filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
+        scan_partial: { type: boolean, description: 'An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
     AssetRow:
       description: An asset as a list row, with what explains it.
       allOf:
@@ -394,7 +394,13 @@ components:
               name: { type: string }
               count: { type: integer }
         tag_keys: { $ref: '#/components/schemas/AssetFacetList' }
-        owners: { $ref: '#/components/schemas/AssetFacetList' }
+        owners:
+          allOf: [{ $ref: '#/components/schemas/AssetFacetList' }]
+          description: >
+            Assets per owner tag (the configured and saved owner tag keys), each
+            alias group counted under its canonical name. Owners named only by
+            CODEOWNERS or a declaring repository are not counted here; the owner
+            filter still matches them.
         unknown_counts:
           type: array
           description: The filters with no count here.
@@ -650,10 +656,12 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository).' }
-        confidence: { type: string, description: 'The link''s grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters.' }
+        provenance: { type: string, description: 'How the link was derived (the defined_in edge''s provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). An OCI source label alone never links: it is unverified (owner_reason names it).' }
+        confidence: { type: string, description: 'The link''s grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters, or when the image''s own OCI source annotation names the same repository and commit (oci_source agrees).' }
         tag: { type: string, description: 'For a tag_commit link: the image tag that is the commit.' }
         searched_repos: { type: string, description: 'For a tag_commit link: how many repositories of the GitHub installation the commit search covered; the commit was the only one the tag names among them.' }
+        commit: { type: string, description: 'The commit the link names: the matched commit of a tag_commit link. Absent when the link names none.' }
+        oci_source: { type: string, enum: [agrees], description: 'agrees when the image''s own OCI source annotation (never a label, which a base image may have set) names the same repository and a revision that agrees with the commit; absent otherwise.' }
     AssetChangeList:
       type: object
       required: [changes]

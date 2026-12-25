@@ -278,7 +278,8 @@ func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
 		}
 		owners[e.SrcID] = append(owners[e.SrcID], ImageOwner{
 			ID: repo.ID, Name: repo.Name, Provenance: provenance, Confidence: e.Properties["confidence"],
-			Tag: e.Properties["tag"], SearchedRepos: e.Properties["searched_repos"],
+			Tag: e.Properties["tag"], SearchedRepos: e.Properties["searched_repos"], Commit: e.Properties["commit"],
+			OCISource: e.Properties["oci_source"],
 		})
 	}
 	for i := range out.Images {

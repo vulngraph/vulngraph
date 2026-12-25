@@ -307,11 +307,14 @@ func TestRoutingOf_PackageFindingRoutesToRunners(t *testing.T) {
 	assert.True(t, o.Unowned())
 	assert.Equal(t, "unknown", env)
 
-	// Below the high band the finding cannot alert: no runner reads at all.
-	lineage.err = context.DeadlineExceeded // would surface as unresolved if read
+	// Below the high band the finding cannot alert: no runner owner reads. Its
+	// environment is still read from its runners, and a failed read leaves it
+	// unresolved.
+	lineage.err = context.DeadlineExceeded
 	s = NewService(&fakeFindingWriter{}, &fakeSignalRepo{}, nil, WithOwnerResolver(tagOwnerResolver{}, nil), WithPackageRunners(lineage))
-	o, _ = s.routingOf(ctx, f, seedRead{fetched: true, err: asset.ErrNotFound}, ThresholdHigh-1)
-	assert.True(t, o.Resolved(), "a sub-high package finding keeps the purl's own routing")
+	o, env = s.routingOf(ctx, f, seedRead{fetched: true, err: asset.ErrNotFound}, ThresholdHigh-1)
+	assert.True(t, o.Resolved(), "a sub-high package finding keeps the purl's own owner")
+	assert.Empty(t, env)
 }
 
 func TestUrgentRegardlessOfReach(t *testing.T) {

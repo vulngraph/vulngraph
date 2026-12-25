@@ -23,6 +23,28 @@ func ImageAssetID(digest string) string {
 	return "image/" + digest
 }
 
+// ImageSourceAsset is the declared_image_source row of an image that names
+// the GitHub repository ("owner/name") it was built from, with the commit when
+// it names one and origin (asset.ImageSourceAnnotation or ImageSourceLabel)
+// saying where the scan read it. The repository is a declaration, not proof:
+// the image_ownership rule grades the link from the origin.
+func ImageSourceAsset(imageID, repo, commit, origin string, now time.Time) asset.Asset {
+	return asset.Asset{
+		ID:           asset.ImageSourceID(imageID),
+		Name:         repo,
+		Type:         "declared_image_source", // asset.TypeDeclaredImageSource, spelled out for TestNonInventoryTypesCoversEveryDeclaredProducer
+		Region:       "global",
+		DiscoveredAt: now,
+		LastSeen:     now,
+		Metadata: map[string]string{
+			"target_id":                 imageID,
+			"repo":                      repo,
+			asset.MetaImageSourceCommit: commit,
+			asset.MetaImageSourceOrigin: origin,
+		},
+	}
+}
+
 // ParseImageDigest splits an image reference that may carry a digest
 // ("registry/repo[:tag]@sha256:<hex>") into the pull reference and digest.
 // fallbackRef supplies the reference when s is a bare digest ("sha256:<hex>"),

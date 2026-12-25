@@ -21,7 +21,7 @@ func TestWorkloadRoleQueriesIgnoreRefusedClaims(t *testing.T) {
 	}
 	require.Contains(t, claims, "claims_identity")
 	for _, q := range []string{identityWorkloadRoles, identityRolesReferencedNotCollected} {
-		require.Contains(t, q, "edge_type IN ('executes_as', 'federated_access')")
+		require.Contains(t, q, "edge_type IN ('executes_as', 'has_role', 'federated_access')")
 		for _, claim := range claims {
 			require.NotContains(t, q, claim)
 		}

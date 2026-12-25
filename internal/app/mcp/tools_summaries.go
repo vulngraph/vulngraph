@@ -33,6 +33,11 @@ func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 			"humans.distinct_known false means the people count was NOT MEASURED: either no IAM user's console access was read and no directory identity is collected, " +
 			"or people sign in through SSO/SAML federation and the directory behind that door (Identity Center users for SSO; for a SAML provider, the directory IDENTITY_SAML_DIRECTORIES maps it to) is not collected (humans.unknown_reason says which). " +
 			"distinct is then only the people the read sources named, a lower bound, never the headcount and never 'no people'. " +
+			"admins.confirmed counts principals decided admin from fully read evidence; admins.unconfirmed counts principals whose own policies grant admin but whose verdict is unknown " +
+			"(admins.unconfirmed_by_reason: scps_unread, grant_unresolved, not_evaluated), with admins.summary, unknown_reason, remedy and the first 50 in admins.principals (principals_truncated when more). " +
+			"admins.unknown counts principals with no admin grant seen whose status is still unknown (admins.unknown_by_reason: policies_unread, unevaluable, not_evaluated). " +
+			"Zero confirmed admins with nonzero unconfirmed or unknown means admin is NOT KNOWN, never 'no admins'. " +
+			"roles.by_class: workload (an executes_as, has_role or federated_access edge proves it), workload_trust_only (trusts an EKS cluster's OIDC provider, no edge names the service account: the cluster is not connected; counted in workloads.trust_only_roles with workloads.trust_only_unknown_reason, not in workloads.total), human_federation, platform, unattributed. " +
 			"Use it for headline identity numbers instead of counting asset rows.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {

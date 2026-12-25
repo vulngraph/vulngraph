@@ -429,7 +429,11 @@ key and the route:
   or destroy a connector's assets, findings and edges.
 - `PUT /api/connectors/{id}/disk-scan`: a key cannot opt a connector into reading, or creating
   snapshots of, VM disks.
+- `PUT /api/connectors/{id}/environment`: a key cannot declare a production account
+  non-production, which would lift production caution from its assets.
 - `PUT /api/policy`: a key cannot loosen the approval policy.
+- `PUT /api/settings/ownership`: a key cannot change the owner tag keys or the owner alias groups,
+  which rename the owner every finding is routed and alerted to.
 - `POST /api/alerts/channels`, `PUT`/`DELETE /api/alerts/channels/{id}`: a key
   cannot mute alerting (disable, narrow or delete a channel) or register an
   endpoint, such as a webhook URL, that keeps receiving alerts after the key is
@@ -999,6 +1003,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `connector.create` | `connector` | `POST /api/connectors` (the children an `aws_org` connector's discovery creates are not rows) | `type`, `name`, `event_source`, `mode`, `config_keys` (key names only) |
 | `connector.mode_change` | `connector` | every `PUT /api/connectors/{id}/mode` that finds the connector, including a set to the mode it already had | `before`, `after` (`read_only` / `read_write`), read under the row lock of the update |
 | `connector.disk_scan_change` | `connector` | every `PUT /api/connectors/{id}/disk-scan` that changes the mode | `before`, `after` (`off` / `existing_snapshots` / `create_snapshots`), `role` (the disk-scan principal's identifier), `actor`, `at` |
+| `connector.environment_change` | `connector` | every `PUT /api/connectors/{id}/environment` that finds the connector | `before`, `after` (each `environment` and `accounts`), read under the row lock of the update |
 | `connector.delete` | `connector` | `DELETE /api/connectors/{id}` | `type`, `name`, `mode`, `children_disabled` (an `aws_org` connector's children) |
 | `connector.purge` | `connector` | `POST /api/connectors/{id}/purge` finished | `type`, `name`, `accounts`, `assets_deleted`, `findings_resolved`, `edges_deleted` |
 | `connector.purge_failed` | `connector` | a purge stopped part way | the same, counting what it had already removed, plus `error` |
@@ -1027,6 +1032,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `notify.channel_update` | `alert_channel` | `PUT /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack), `webhook_host` only when the request replaces the webhook URL, and `secret_replaced` (a new bot token or webhook URL was stored) |
 | `notify.channel_delete` | `alert_channel` | `DELETE /api/alerts/channels/{id}` | `type`, `name`, `enabled`, `slack_channel` (Slack); no `webhook_host`, since the stored webhook URL stays sealed (the channel's `notify.channel_create` row names it) |
 | `policy.update` | `approval_policy` | `PUT /api/policy` | `before`, `after` (`suggest_threshold`, `action_rules`), read under the row lock of the update |
+| `owner_settings.update` | `owner_settings` | `PUT /api/settings/ownership` | `before`, `after` (each `tag_keys` and every `alias_groups` entry, `canonical` and `aliases`), the before value read under the row lock of the write |
 | `finding.resolve` | `finding` | `POST /api/findings/{id}/resolve` | `reason` (the person's text), `severity`, `score_band`, `must_fix_class` |
 | `finding.resolve_refused` | `finding` | the same route refused an API key for that finding (see API keys) | `refusal` |
 | `savedquery.create` / `savedquery.delete` | `saved_query` | `POST /api/saved-queries` / `DELETE /api/saved-queries/{id}` | `name`, `cypher`, `schedule`, `enabled`, `alert_on_change`, `alert_severity`, `alert_channel_ids` (for a delete, the definition it removed) |

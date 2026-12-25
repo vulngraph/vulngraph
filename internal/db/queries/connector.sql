@@ -31,6 +31,15 @@ FROM (SELECT p.id, p.mode FROM connectors p WHERE p.id = sqlc.arg(id) FOR UPDATE
 WHERE c.id = prev.id
 RETURNING prev.mode AS previous_mode;
 
+-- name: SetConnectorEnvironment :one
+-- Returns the declaration the row held before this write, read under the row
+-- lock the update takes, so the audit row's before value is exact.
+UPDATE connectors c SET environment = sqlc.arg(environment),
+    account_environments = sqlc.arg(account_environments), updated_at = now()
+FROM (SELECT p.id, p.environment, p.account_environments FROM connectors p WHERE p.id = sqlc.arg(id) FOR UPDATE) AS prev
+WHERE c.id = prev.id
+RETURNING prev.environment AS previous_environment, prev.account_environments AS previous_account_environments;
+
 -- name: SetConnectorSyncResult :exec
 -- last_success_at is advanced only on a successful sync: callers pass the sync
 -- time as @last_success_at on success and NULL on failure, so COALESCE keeps the

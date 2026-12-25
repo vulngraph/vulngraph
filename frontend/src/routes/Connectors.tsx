@@ -18,6 +18,7 @@ import { ConfirmButton, FormField, FormActions } from "../components/form";
 import { timeAgo } from "../lib/format";
 import { HEALTH_LABEL, HEALTH_TONE, countConnectorHealth, lastFullReads, syncFailureAdvice, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
+import { ConnectorEnvironment } from "../components/ConnectorEnvironment";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 
 // Rendered as the Connectors section inside Settings.
@@ -318,6 +319,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
       )}
       {c.type === "aws_org" && <AwsOrgPanel connector={c} isAdmin={isAdmin} />}
       <ConnectorDiskScan connector={c} isAdmin={isAdmin} />
+      <ConnectorEnvironment connector={c} isAdmin={isAdmin} />
       {isAdmin && (
         <div className="mt-3 space-y-1.5">
           <div className="flex flex-wrap gap-1.5">

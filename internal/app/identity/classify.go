@@ -14,6 +14,7 @@
 package identity
 
 import (
+	"net/url"
 	"strings"
 	"time"
 )
@@ -57,6 +58,8 @@ type Principal struct {
 	ConsoleAccessKnown bool
 	Inactive           bool
 	LastSeen           time.Time
+	// Admin is the user's admin evidence (Admins).
+	Admin AdminSignal
 }
 
 // ClassifyPrincipal sorts one IAM user row into its class. Root is checked
@@ -114,9 +117,17 @@ const (
 	RoleHumanFederation RoleClass = "human_federation"
 
 	// RoleWorkload is a role the graph proves a workload runs as — an
-	// executes_as or federated_access edge from a Lambda, ECS service, IRSA
-	// service account, or CI repo.
+	// executes_as, has_role or federated_access edge (WorkloadRoleEdgeTypes)
+	// from a Lambda, ECS service, EC2 instance profile, IRSA service account,
+	// or CI repo.
 	RoleWorkload RoleClass = "workload"
+
+	// RoleWorkloadTrustOnly is a role whose trust policy federates to an EKS
+	// cluster's OIDC provider, with no edge naming the service account that
+	// assumes it: a workload identity by its trust, but its cluster is not
+	// connected (or no collected service account references it), so which pod
+	// runs as it is unknown. Not counted as a proven workload.
+	RoleWorkloadTrustOnly RoleClass = "workload_trust_only"
 
 	// RolePlatform is AWS/IaC plumbing: service-linked roles, service-role/
 	// roles, CDK bootstrap roles, CloudFormation/StackSet/Control Tower roles.
@@ -144,25 +155,56 @@ type Role struct {
 	// collected before it was recorded, where FederatedProvider stands in.
 	SAMLProviders []string
 	LastSeen      time.Time
+	// Admin is the role's admin evidence (Admins).
+	Admin AdminSignal
 }
 
 // ClassifyRole sorts one role. assumedByWorkload comes from the graph
-// (executes_as / federated_access edges), so the caller supplies it.
+// (WorkloadRoleEdgeTypes edges), so the caller supplies it.
 //
 // Order is load-bearing: SSO first (an AWSReservedSSO_* role can also carry a
 // service-role-looking path), then workload evidence (positive proof beats a
-// naming heuristic), then plumbing patterns, then the honest unknown.
+// naming heuristic), then an EKS OIDC trust (the trust policy is evidence, a
+// name is not), then plumbing patterns, then the honest unknown.
 func ClassifyRole(r Role, assumedByWorkload bool) RoleClass {
 	switch {
 	case IsSSORole(r.Name):
 		return RoleHumanFederation
 	case assumedByWorkload:
 		return RoleWorkload
+	case TrustsEKSOIDC(r):
+		return RoleWorkloadTrustOnly
 	case IsPlatformRole(r.ID, r.Name):
 		return RolePlatform
 	default:
 		return RoleUnattributed
 	}
+}
+
+// TrustsEKSOIDC reports whether the role's trust federates to an EKS
+// cluster's OIDC provider (IRSA): the provider is
+// arn:aws:iam::<acct>:oidc-provider/oidc.eks.<region>.amazonaws.com[.cn]/id/<id>,
+// or that issuer URL. federated_provider names one IdP, so a role trusting a
+// SAML provider beside its EKS issuer is not seen here; it is counted under
+// its SAML federation instead.
+func TrustsEKSOIDC(r Role) bool {
+	if r.FederatedTrust != "oidc" {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(r.FederatedProvider))
+	if i := strings.Index(p, ":oidc-provider/"); i >= 0 {
+		p = p[i+len(":oidc-provider/"):]
+	}
+	if !strings.Contains(p, "://") {
+		p = "https://" + p
+	}
+	u, err := url.Parse(p)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return strings.HasPrefix(host, "oidc.eks.") &&
+		(strings.HasSuffix(host, ".amazonaws.com") || strings.HasSuffix(host, ".amazonaws.com.cn"))
 }
 
 // IsSSORole reports whether a role name is an IAM Identity Center landing role.

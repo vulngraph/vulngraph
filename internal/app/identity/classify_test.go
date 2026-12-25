@@ -201,6 +201,41 @@ func TestClassifyRole(t *testing.T) {
 			want: RolePlatform,
 		},
 		{
+			// IRSA trust with no edge from a collected service account: its
+			// cluster is not connected, so which pod assumes it is unknown.
+			name: "EKS OIDC trust with no workload edge is a trust-only workload",
+			role: Role{ID: "arn:aws:iam::111122223333:role/app-irsa", Name: "app-irsa", FederatedTrust: "oidc",
+				FederatedProvider: "arn:aws:iam::111122223333:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE0123"},
+			want: RoleWorkloadTrustOnly,
+		},
+		{
+			name: "an IRSA edge proves the workload",
+			role: Role{ID: "arn:aws:iam::111122223333:role/app-irsa", Name: "app-irsa", FederatedTrust: "oidc",
+				FederatedProvider: "arn:aws:iam::111122223333:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE0123"},
+			assumedByWorkload: true,
+			want:              RoleWorkload,
+		},
+		{
+			// The trust policy is evidence; a CDK-looking name is a heuristic.
+			name: "EKS OIDC trust beats the plumbing name pattern",
+			role: Role{ID: "arn:aws:iam::1:role/cdk-app-irsa", Name: "cdk-app-irsa", FederatedTrust: "oidc",
+				FederatedProvider: "arn:aws:iam::1:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/EXAMPLE"},
+			want: RoleWorkloadTrustOnly,
+		},
+		{
+			name: "GitHub Actions OIDC trust is not an EKS workload",
+			role: Role{ID: "arn:aws:iam::1:role/gha-deploy", Name: "gha-deploy", FederatedTrust: "oidc",
+				FederatedProvider: "arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com"},
+			want: RoleUnattributed,
+		},
+		{
+			// The host must end in an AWS domain, not merely start with oidc.eks.
+			name: "an issuer that only starts with oidc.eks. is not EKS",
+			role: Role{ID: "arn:aws:iam::1:role/lookalike", Name: "lookalike", FederatedTrust: "oidc",
+				FederatedProvider: "arn:aws:iam::1:oidc-provider/oidc.eks.example.com/id/X"},
+			want: RoleUnattributed,
+		},
+		{
 			// The honest unknown. NOT a safe bucket — it is the population worth
 			// investigating, and naming it that way is the point.
 			name: "a role with no workload edge and no plumbing marker is unattributed",
@@ -236,6 +271,27 @@ func TestIsStale(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, IsStale(tt.lastSeen, now))
+		})
+	}
+}
+
+func TestTrustsEKSOIDC(t *testing.T) {
+	cases := []struct {
+		trust, provider string
+		want            bool
+	}{
+		{"oidc", "arn:aws:iam::1:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/ABC", true},
+		{"oidc", "arn:aws-cn:iam::1:oidc-provider/oidc.eks.cn-north-1.amazonaws.com.cn/id/ABC", true},
+		{"oidc", "https://oidc.eks.eu-west-1.amazonaws.com/id/ABC", true},
+		{"oidc", "oidc.eks.eu-west-1.amazonaws.com/id/ABC", true},
+		{"oidc", "arn:aws:iam::1:oidc-provider/token.actions.githubusercontent.com", false},
+		{"oidc", "arn:aws:iam::1:oidc-provider/oidc.eks.attacker.example/id/ABC", false},
+		{"saml", "arn:aws:iam::1:oidc-provider/oidc.eks.eu-west-1.amazonaws.com/id/ABC", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.provider, func(t *testing.T) {
+			assert.Equal(t, tc.want, TrustsEKSOIDC(Role{FederatedTrust: tc.trust, FederatedProvider: tc.provider}))
 		})
 	}
 }

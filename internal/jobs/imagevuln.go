@@ -482,6 +482,11 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 	if err != nil {
 		return 0, false, fmt.Errorf("scanImage: %w", err)
 	}
+	// The repository the image names as its source, for the image_ownership
+	// rule to join: an image naming none gets no row (unknown, not "none").
+	if src := res.Source; src.Repo != "" {
+		res.Assets = append(res.Assets, collect.ImageSourceAsset(collect.ImageAssetID(target.digest), src.Repo, src.Revision, imageSourceOrigin(src.Origin), time.Now()))
+	}
 	// Ingest the package nodes + runs_package edges first so the graph linkage
 	// exists before the findings that depend on it for must-fix.
 	if len(res.Assets) > 0 || len(res.Edges) > 0 {
@@ -517,6 +522,14 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		return 0, false, fmt.Errorf("scanImage: %w", err)
 	}
 	return len(res.Findings), res.OSCVEGap == asset.CVEGapScanIncomplete, nil
+}
+
+// imageSourceOrigin is the stored spelling of where a scan read the source.
+func imageSourceOrigin(origin string) string {
+	if origin == imagevuln.SourceOriginAnnotation {
+		return asset.ImageSourceAnnotation
+	}
+	return asset.ImageSourceLabel
 }
 
 // imageBaseOf is the stored form of a scan's base identity.

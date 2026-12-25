@@ -58,6 +58,7 @@ function censusHandler(overrides: Record<string, unknown> = {}) {
         by_class: { unattributed: 6000, workload: 3000, platform: 700, human_federation: 300 },
         stale_by_class: { unattributed: 1500, workload: 1000, platform: 100, human_federation: 20 },
       },
+      admins: { confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false, unknown: 0, unknown_by_reason: {} },
       staleness: {
         threshold_days: 30,
         stale_by_type: { iam_role: 2500, iam_user: 5 },
@@ -123,6 +124,82 @@ test("Identity people tile shows unknown when the count was not measured", async
   expect(screen.queryByText(/with a corporate email/)).not.toBeInTheDocument();
   expect(screen.getByText(/the people count above is not measured/)).toBeInTheDocument();
   expect(screen.queryByText(/above are IAM console users only/)).not.toBeInTheDocument();
+});
+
+// Zero confirmed admins with unread SCPs is "admin unknown", never "no admins":
+// the page names the principals, what is missing and how to read it.
+test("Identity lists admin grants left unconfirmed by unread SCPs", async () => {
+  const admins = {
+    confirmed: 0,
+    unconfirmed: 51,
+    unconfirmed_by_reason: { scps_unread: 51 },
+    summary: "51 principals: admin-wide grant, unconfirmed: SCPs unread",
+    unknown_reason: "the organization's SCPs that may cap them were not read",
+    remedy: "connect the AWS Organizations management account",
+    principals: [
+      { id: "arn:aws:iam::111122223333:role/OrganizationAccountAccessRole", name: "OrganizationAccountAccessRole", type: "iam_role", account_id: "111122223333", reason: "scps_unread" },
+    ],
+    principals_truncated: true,
+  };
+  server.use(meHandler("viewer"), censusHandler({ admins }), emptyAssetsHandler());
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/51 principals: admin-wide grant, unconfirmed: SCPs unread/)).toBeInTheDocument();
+  expect(screen.getByText(/0 confirmed admins/)).toBeInTheDocument();
+  expect(screen.getByText(/To confirm: connect the AWS Organizations management account/)).toBeInTheDocument();
+  expect(screen.getByText("Show the first 1 of 51")).toBeInTheDocument();
+  expect(screen.getByText(/OrganizationAccountAccessRole/)).toBeInTheDocument();
+});
+
+// No grant seen is still not "no admins" when some policies were never read.
+test("Identity says admin status is unknown where policies were not read", async () => {
+  const admins = {
+    confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false,
+    unknown: 7, unknown_by_reason: { policies_unread: 7 },
+    summary: "admin status unknown for 7 principals: policies unread",
+    unknown_reason: "their permission sets were not fully read, so an admin grant may be in the unread part",
+  };
+  server.use(meHandler("viewer"), censusHandler({ admins }), emptyAssetsHandler());
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/admin status unknown for 7 principals: policies unread/)).toBeInTheDocument();
+  expect(screen.getByText(/0 confirmed admins/)).toBeInTheDocument();
+  expect(screen.getByText(/Missing: their permission sets were not fully read/)).toBeInTheDocument();
+});
+
+test("Identity shows no admin note when every admin grant is confirmed", async () => {
+  server.use(meHandler("viewer"), censusHandler(), emptyAssetsHandler());
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText("People with cloud access")).toBeInTheDocument();
+  expect(screen.queryByText(/admin-wide grant, unconfirmed/)).not.toBeInTheDocument();
+});
+
+// Roles an EKS cluster may assume with no connected cluster are named as such,
+// not lost in "unattributed".
+test("Identity names EKS trust-only roles and why their workload is unknown", async () => {
+  const reason = "3 roles trust an EKS cluster's OIDC provider, but no Kubernetes cluster is connected";
+  server.use(
+    meHandler("viewer"),
+    censusHandler({
+      roles: { total: 10, by_class: { workload_trust_only: 3, unattributed: 7 }, stale_by_class: {} },
+      workloads: {
+        total: 0, by_provider: {}, by_type: { iam_role: 0 }, gcp_default_service_accounts: 0,
+        programmatic_iam_users: 0, roles_referenced_not_collected: 0,
+        trust_only_roles: 3, trust_only_unknown_reason: reason,
+      },
+    }),
+    emptyAssetsHandler(),
+  );
+
+  renderApp("/investigate/identity");
+
+  expect(await screen.findByText(/3 workload \(trust only, cluster not connected\)/)).toBeInTheDocument();
+  expect(screen.getByText(/3 roles trusted by an EKS cluster, workload unknown/)).toBeInTheDocument();
+  expect(screen.getByText(new RegExp(reason))).toBeInTheDocument();
 });
 
 // A 60-day-stale account cannot silently inflate a figure the page calls current.

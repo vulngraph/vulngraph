@@ -305,6 +305,9 @@ var NeverSyncTypes = []string{
 	// declared_image_commit: the GitHub commit check of an image tag, joined to
 	// its container_image by id by the image_ownership rule.
 	"declared_image_commit",
+	// declared_image_source: the OCI source label an image scan read, joined
+	// to its container_image by id by the image_ownership rule.
+	"declared_image_source",
 	// aws_scp_set carries an account's Service Control Policies: read by
 	// CIEM at analysis time to cap effective permissions, never traversed in a
 	// Cypher query — it must not become a graph engine Asset node.
@@ -341,6 +344,7 @@ var NonInventoryTypes = []string{
 	"declared_cloud_identity",
 	"declared_image_build",
 	"declared_image_commit",
+	"declared_image_source",
 	"declared_k8s_workload",
 	"declared_tf_resource",
 }

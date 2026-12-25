@@ -12,7 +12,8 @@ export function provenanceLabel(o: ImageOwner): string {
     case "image_ref": return "a file in the repository names this image";
     case "tag_commit": {
       const among = o.searched_repos ? `, the only commit it names among the ${o.searched_repos} repositories searched` : "";
-      return `the image tag ${o.tag ?? ""} is a commit of the repository${among}`;
+      const oci = o.oci_source === "agrees" ? "; the image's OCI source annotation names the same commit" : "";
+      return `the image tag ${o.tag ?? ""} is a commit of the repository${among}${oci}`;
     }
     default: return o.provenance;
   }

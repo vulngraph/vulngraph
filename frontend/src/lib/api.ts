@@ -240,6 +240,9 @@ export type Suppression = Schemas["Suppression"];
 export type Note = Schemas["Note"];
 export type NoteContextRepo = Schemas["NoteContextRepo"];
 export type NoteImportResult = Schemas["NoteImportResult"];
+export type OwnerSettings = Schemas["OwnerSettings"];
+export type OwnerAliasGroup = Schemas["OwnerAliasGroup"];
+export type OwnerKeySuggestions = Schemas["OwnerKeySuggestions"];
 export type Skill = Schemas["Skill"];
 export type SkillDetail = Schemas["SkillDetail"];
 export type PreviewSkillResponse = Schemas["PreviewSkillResponse"];
@@ -269,6 +272,7 @@ export type ConnectorType = Schemas["ConnectorType"];
 export type AssetDiskScan = Schemas["AssetDiskScan"];
 export type ConnectorDiskScan = Schemas["ConnectorDiskScan"];
 export type DiskScanMode = Schemas["DiskScanMode"];
+export type DeclaredEnvironment = Schemas["DeclaredEnvironment"];
 // aws_org connectors (ADR 091): discovered accounts and the connection test.
 export type OrgAccount = Schemas["OrgAccount"];
 export type OrgTestReport = Schemas["OrgTestReport"];

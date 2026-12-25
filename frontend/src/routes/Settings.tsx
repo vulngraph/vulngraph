@@ -16,6 +16,7 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType> = {
   alerts: lazyRouteComponent(() => import("./AlertChannels"), "AlertsSection"),
   apikeys: lazyRouteComponent(() => import("./ApiKeys"), "APIKeysSection"),
   suppressions: lazyRouteComponent(() => import("./Suppressions"), "SuppressionsSection"),
+  ownership: lazyRouteComponent(() => import("./OwnershipSettings"), "OwnershipSection"),
   users: lazyRouteComponent(() => import("./Users"), "UsersSection"),
   appearance: lazyRouteComponent(() => import("./Appearance"), "AppearanceSection"),
 };

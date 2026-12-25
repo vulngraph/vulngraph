@@ -293,7 +293,11 @@ account and region), whether any workload runs that image or it only sits in a r
 repository an ownership edge links to the image (`provenance` says how: a repository that names the
 image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix, or
 `sha-<prefix>`) names exactly one commit, in exactly one of the installation's repositories, committed before
-the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10). A tag
+the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10, or when
+the image's own `org.opencontainers.image.source` annotation names the same repository and its
+`org.opencontainers.image.revision` the same commit (`oci_source` `agrees`)). An OCI source alone links
+nothing: whoever built the image sets it, and a config label is inherited from the base image, so it is shown
+as unverified in the owner reason, never used as the owner. A tag
 that only looks like a commit SHA links nothing until GitHub's commit search finds that commit; a prefix that
 names two commits, a commit outside the installation, or commits from two GitHub connectors links nothing.
 Each GitHub connector checks at most 20 such tags a sweep, none while its repository listing is partial, and
@@ -301,7 +305,7 @@ records no miss for an image pushed in the last six hours. Rebuild the image fro
 and redeploy the workloads listed. A finding on a package shows the same summary. An image with no linked
 repository reads "unknown", which is not proof that nobody owns it, with the reason beside it, per GitHub
 connector: how many repositories were read for files naming the image path and how many were not, what its
-tag's commit check found, and that OCI source labels are not collected. A list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
+tag's commit check found, and what the image's OCI source label named, or that the image has not been scanned yet. A list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
 same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
 
 ### The Assets page
@@ -330,7 +334,8 @@ most findings and the finding filters (KEV, must-fix, risk band) are cut from th
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
   "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the
   declaring repository; owners are lower-cased, a team handle `@org/team` is the team and an email is
-  its local part, so a person tagged `owner=jane.doe` and `owner=Jane.Doe@example.com` is one owner), the environment, the account by name where one is known, the region and the
+  its local part, so a person tagged `owner=jane.doe` and `owner=Jane.Doe@example.com` is one owner), the environment and its source (a tag, the namespace, or the
+  [connector's declaration](connecting.md#declare-an-environment)), the account by name where one is known, the region and the
   exposure. A part that could not be read says unknown, never zero or none.
 - **A package says where it lives**: "In 3 images · 1 host · 0 repos", running yes, no or unknown with
   the reason (installed on a host, whose processes are not collected; only a repository dependency; a

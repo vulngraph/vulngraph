@@ -178,7 +178,15 @@ func (s *Service) FixLocation(ctx context.Context, a Asset, tagKeys []string) (F
 			return unknownFixLocation("a defining repo could not be read"), fmt.Errorf("FixLocation: defining repo: %w", err)
 		}
 	}
-	return ResolveFixLocation(a, ev, tagKeys), nil
+	cfg, err := s.OwnerConfig(ctx)
+	if err != nil {
+		return unknownFixLocation("the owner configuration could not be read"), fmt.Errorf("FixLocation: %w", err)
+	}
+	fl := ResolveFixLocation(a, ev, cfg.Keys(tagKeys))
+	if fl.Winner != nil {
+		fl.Winner.Team = cfg.Aliases.Canonical(fl.Winner.Team)
+	}
+	return fl, nil
 }
 
 // fixCandidateEdges are the defined_in claims ResolveFixLocation lists:

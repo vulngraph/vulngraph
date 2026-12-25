@@ -590,6 +590,12 @@ func packageOriginLine(fc FindingContext, scoped bool) WhereLine {
 				seen = append(seen, name)
 				links = append(links, assetLink(name, o.ID))
 				how := ownerProvenanceWords(o.Provenance, name)
+				if o.Commit != "" {
+					how += ", commit " + o.Commit[:min(len(o.Commit), 12)]
+				}
+				if o.OCISource == "agrees" {
+					how += ", which the image's OCI source annotation also names"
+				}
 				if o.Confidence != "" {
 					how += "; " + o.Confidence + " confidence"
 				}
@@ -638,6 +644,8 @@ func ownerProvenanceWords(provenance, repo string) string {
 		return "Terraform in " + repo + " declares it"
 	case "gh_workflow":
 		return "a workflow in " + repo + " references it"
+	case "tag_commit":
+		return "the image tag is a commit of " + repo
 	}
 	return "a link whose derivation is not recorded"
 }
@@ -681,20 +689,6 @@ func ownerSourceWords(source string) string {
 		return "an unrecorded source"
 	}
 	return source
-}
-
-func environmentLine(fc FindingContext) WhereLine {
-	if env := fc.Finding.Environment; env != "" && env != string(asset.EnvUnknown) {
-		return line(WhereKnown, env)
-	}
-	if c := fc.Provenance.Env; c.Env != "" && c.Env != asset.EnvUnknown {
-		text := string(c.Env)
-		if c.Source != "" {
-			text += " (classified from " + c.Source + ")"
-		}
-		return line(WhereKnown, text)
-	}
-	return unknown("no environment tag or naming evidence")
 }
 
 func fixLine(fc FindingContext) WhereLine {

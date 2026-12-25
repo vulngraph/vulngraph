@@ -50,10 +50,13 @@ components:
           - name: owner
             in: query
             description: >-
-              Only findings owned by this team (normalised server-side, so
-              "@acme/Payments" and "payments" select the same team), or `unowned`
-              for findings whose owner resolved to nobody. A finding enrichment has
-              not reached yet matches no owner.
+              Only findings whose resolved owner (owner tag, CODEOWNERS or the
+              declaring repository, stamped by enrichment) is this team: normalised
+              server-side, so "@acme/Payments" and "payments" select the same team,
+              matched across the team's alias group (Settings → Ownership) and
+              without an email address's domain. `unowned` selects findings whose
+              owner resolved to nobody. A finding enrichment has not reached yet
+              matches no owner.
             schema: { type: string }
           - name: environment
             in: query
@@ -392,7 +395,7 @@ components:
           type: object
           additionalProperties: { type: integer }
           description: >-
-            Open findings per owner team — the owner facet. `unowned` counts findings
+            Open findings per resolved owner team, each alias group (Settings → Ownership) counted under its canonical name — the owner facet. `unowned` counts findings
             whose owner resolved to nobody; the empty-string key counts findings
             whose owner has not been resolved yet (kept apart from unowned on purpose).
         by_environment:

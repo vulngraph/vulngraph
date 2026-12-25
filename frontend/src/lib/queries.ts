@@ -8,6 +8,8 @@ import {
   api,
   APIError,
   type InstallSkillResponse,
+  type OwnerKeySuggestions,
+  type OwnerSettings,
   type PreviewSkillResponse,
   type Skill,
   type SkillDetail,
@@ -40,6 +42,7 @@ import {
   type ComplianceFrameworkList,
   type Connector,
   type ConnectorDiskScan,
+  type DeclaredEnvironment,
   type DiskScanMode,
   type OrgAccount,
   type OrgTestReport,
@@ -585,6 +588,36 @@ export function useKnowledgeGaps() {
   return useQuery({
     queryKey: ["notes", "gaps"],
     queryFn: () => api.get<NoteGaps>("/api/notes/gaps"),
+  });
+}
+
+// ── Ownership ───────────────────────────────────────────────────────────────
+// Owner tag keys and alias groups. Any signed-in user reads; a save is
+// admin-only on a signed-in session. A save renames owners in the owner
+// facets and filters, so those are refetched.
+
+export function useOwnerSettings() {
+  return useQuery({ queryKey: ["owner-settings"], queryFn: () => api.get<OwnerSettings>("/api/settings/ownership") });
+}
+
+export function useOwnerKeySuggestions() {
+  return useQuery({
+    queryKey: ["owner-settings", "suggestions"],
+    queryFn: () => api.get<OwnerKeySuggestions>("/api/settings/ownership/suggestions"),
+  });
+}
+
+export function useSaveOwnerSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (d: Pick<OwnerSettings, "tag_keys" | "aliases">) =>
+      api.put<OwnerSettings>("/api/settings/ownership", { tag_keys: d.tag_keys, aliases: d.aliases }),
+    onSuccess: () =>
+      Promise.all(
+        ["owner-settings", "asset-facets", "finding-summary", "assets", "findings"].map((k) =>
+          qc.invalidateQueries({ queryKey: [k] }),
+        ),
+      ),
   });
 }
 
@@ -1325,6 +1358,17 @@ export function useSetConnectorMode() {
   return useMutation({
     mutationFn: ({ id, mode }: { id: string; mode: "read_only" | "read_write" }) =>
       api.put<void>(`/api/connectors/${encodeURIComponent(id)}/mode`, { mode }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["connectors"] }),
+  });
+}
+
+// useSetConnectorEnvironment replaces a connector's environment declaration:
+// the whole-connector value and the per-account entries ("" and {} clear).
+export function useSetConnectorEnvironment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, environment, account_environments }: { id: string; environment: DeclaredEnvironment; account_environments: Record<string, Exclude<DeclaredEnvironment, "">> }) =>
+      api.put<void>(`/api/connectors/${encodeURIComponent(id)}/environment`, { environment, account_environments }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["connectors"] }),
   });
 }

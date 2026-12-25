@@ -138,6 +138,20 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 	// Managed services with public=true are intrinsically internet-reachable —
 	// no SG/firewall hop to evaluate.
 	for _, a := range g.PublicManaged() {
+		// An AWS load balancer's listeners and groups are read: grade them
+		// (lb_exposure.go). Unread, it keeps the scheme-only tier below.
+		if a.Type == "load_balancer" {
+			if edge, demoted, handled := lbExposure(g, a); handled {
+				if demoted {
+					if !emitDemotion(Demotion{AssetID: a.ID, AssetType: a.Type, Reason: demotedLBGroupsClosed}) {
+						return
+					}
+				} else if !emitEdge(edge) {
+					return
+				}
+				continue
+			}
+		}
 		tier := asset.ExposureEdgeTier(a.Metadata)
 		if tier == asset.PublicAccessNone {
 			continue

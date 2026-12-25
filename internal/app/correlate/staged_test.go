@@ -345,7 +345,7 @@ func TestPartialScope(t *testing.T) {
 			full: []string{"k8s_deployment", "k8s_pod", "k8s_service", "k8s_service_account"}},
 		{name: "a reference covers only the page types that read the context", rules: []Rule{InternetReachability{}}, changed: changed("security_group"),
 			full: []string{"azure_public_ip", "azure_vm", "gcp_effective_firewalls", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept("azure_vm"),
-			referenced: []partialReference{{context: "security_group", types: []string{"ec2_instance"}, kind: refList, keys: []string{"security_groups"}}}},
+			referenced: []partialReference{{context: "security_group", types: []string{"ec2_instance", "load_balancer"}, kind: refList, keys: []string{"security_groups"}}}},
 		{name: "a context type no page row reads loads nothing more", rules: []Rule{InternetReachability{}}, changed: changed("azure_public_ip"),
 			full: []string{"azure_public_ip", "gcp_effective_firewalls", "gcp_firewall", "security_group"}, changedOnly: reachabilityPagesExcept()},
 		{name: "a declaration names the rows to load", rules: []Rule{TFOwnership{}}, changed: changed("declared_tf_resource"),

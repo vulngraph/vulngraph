@@ -32,12 +32,16 @@ import (
 // already fetched by the repo harvest, so this edge costs no additional GitHub
 // API call.
 //
-// The harvest records that a repo's file MENTIONS the image path (repo, path,
-// image) and nothing about whether that file builds it: a gitops repo's values
-// file and the service repo's CI config harvest alike. So the edge is never
-// high: "medium" when exactly one repo in the whole graph names that image
-// path, "low" with declaring_repos=<n> when several do (a shared deploy-config
-// repo alongside the service repo).
+// A mention is not lineage. A README, a gitops values file or a release
+// script names an upstream image (ghcr.io/<vendor>/<tool>) or another team's
+// as readily as its own, so a row whose build_evidence is a reference links
+// nothing. Only a build site links: a workflow step that pushes the image
+// (build_evidence build_push, provenance build_push) or a compose service that
+// builds it (compose_build). The grade counts only the repos that build the
+// image path: "high" for the one repository whose workflow pushes it,
+// "medium" for one compose build, "low" with declaring_repos=<n> when several
+// build it. A row with no build_evidence (collected before it existed) is no
+// evidence either.
 //
 // The second join is by commit: a declared_image_commit row whose verdict is a
 // match says the image's tag is a commit of exactly one repository the GitHub
@@ -83,13 +87,13 @@ func (r ImageOwnership) Correlate(g Graph) []asset.Edge {
 }
 func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
-		// declarers[image] = repo asset IDs declaring it, deduped and sorted so the
-		// confidence verdict and the edge order are the same on every rebuild.
+		// declarers[image] = repo asset IDs building it, deduped so the
+		// confidence verdict is the same on every rebuild.
 		declarers := map[string]map[string]bool{}
 		for _, d := range g.DeclaredImageBuilds() {
 			img := asset.NormalizeImageRef(d.Metadata["image"])
 			repoID := d.Metadata["repo"]
-			if img == "" || repoID == "" {
+			if img == "" || repoID == "" || !imageBuildSites[d.Metadata["build_evidence"]] {
 				continue
 			}
 			if declarers[img] == nil {
@@ -100,7 +104,8 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 
 		for _, d := range g.DeclaredImageBuilds() {
 			img := asset.NormalizeImageRef(d.Metadata["image"])
-			if img == "" {
+			evidence := d.Metadata["build_evidence"]
+			if img == "" || !imageBuildSites[evidence] {
 				continue
 			}
 			images := g.ContainerImagesByPath(img)
@@ -116,9 +121,15 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				"origin":     edgeOrigin,
 				"rule":       "image_ownership",
 				"confidence": confidenceMedium,
-				"provenance": "image_ref",
+				"provenance": evidence,
 				"path":       d.Metadata["path"],
 				"image":      img,
+			}
+			if evidence == imageBuildPush {
+				props["confidence"] = confidenceHigh
+			}
+			if df := d.Metadata["dockerfile"]; df != "" {
+				props["dockerfile"] = df
 			}
 			if n := len(declarers[img]); n > 1 {
 				props["confidence"] = confidenceLow
@@ -138,6 +149,16 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 		imageCommitEdges(g, yield)
 	}
 }
+
+// The build_evidence values of a declared_image_build row that are build
+// sites (internal/collect/github image_evidence.go); "reference", a mention,
+// is not.
+const (
+	imageBuildPush    = "build_push"
+	imageComposeBuild = "compose_build"
+)
+
+var imageBuildSites = map[string]bool{imageBuildPush: true, imageComposeBuild: true}
 
 // imageCommitEdges links each image whose tag was found to be a commit to that
 // commit's repository, when exactly one GitHub connector matched it and no

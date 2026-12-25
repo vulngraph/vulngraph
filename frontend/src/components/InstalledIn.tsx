@@ -9,6 +9,8 @@ type ImageOwner = InstalledImage["owners"][number];
 // provenanceLabel says in words how a repository was linked to an image.
 export function provenanceLabel(o: ImageOwner): string {
   switch (o.provenance) {
+    case "build_push": return "a workflow in the repository pushes this image";
+    case "compose_build": return "a compose file in the repository builds this image";
     case "image_ref": return "a file in the repository names this image";
     case "tag_commit": {
       const among = o.searched_repos ? `, the only commit it names among the ${o.searched_repos} repositories searched` : "";

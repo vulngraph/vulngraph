@@ -641,6 +641,10 @@ func packageOriginLine(fc FindingContext, scoped bool) WhereLine {
 // from the edge's own provenance; it never claims a build it did not see.
 func ownerProvenanceWords(provenance, repo string) string {
 	switch provenance {
+	case "build_push":
+		return "a workflow in " + repo + " pushes this image"
+	case "compose_build":
+		return "a compose file in " + repo + " builds this image"
 	case "image_ref":
 		return "a file in " + repo + " names this image"
 	case "iac_manifest":

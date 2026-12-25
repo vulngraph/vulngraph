@@ -171,3 +171,51 @@ func TestPrivescNotApplicableMatchesTheEngineSkip(t *testing.T) {
 	require.False(t, ciem.PrivescNotApplicable(role))
 	require.NotEmpty(t, ciem.AnalyzeIAMAssets(context.Background(), []asset.Asset{role}).Findings)
 }
+
+// The live shape: an SSO administrator role holds AdministratorAccess (Allow
+// * on *), but its account's SCPs were not read, so its tier is unknown and it
+// is never Graded. The engine stopped raising its in-account techniques once
+// it learned identity admins have nothing to escalate to, yet the findings
+// written before stayed open on every sweep, partial or complete: 28 rules on
+// each such principal. An in-account technique on an identity admin is not
+// applicable whatever its SCPs say; an assume chain out of its account still
+// is, and a principal that is not admin keeps both withheld.
+func TestReconcileResolvedFindings_IdentityAdminInAccountFindingsResolve(t *testing.T) {
+	const acct = "111122223333"
+	principal := func(statement string) asset.Asset {
+		return asset.Asset{
+			ID:   "arn:aws:iam::" + acct + ":role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_AccountAdministrators_0example",
+			Type: "iam_role", Provider: asset.ProviderAWS, AccountID: acct,
+			Metadata: map[string]string{
+				"policies":                     `[{"name":"AdministratorAccess","type":"identity","document":"{\"Statement\":[` + statement + `]}"}]`,
+				"permission_boundary_complete": "true",
+				"trust_entry":                  ciem.TrustEntryFederated,
+				ciem.MetaPrivilegeTier:         ciem.TierUnknown,
+			},
+		}
+	}
+	admin := principal(`{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}`)
+	narrow := principal(`{\"Effect\":\"Allow\",\"Action\":[\"iam:AttachRolePolicy\",\"sts:AssumeRole\"],\"Resource\":\"*\"}`)
+	stale := func(id string) []finding.Finding {
+		return []finding.Finding{
+			{ID: "p04", Source: "cspm", Type: "ciem_privesc", CheckID: "aws-privesc-04", ResourceID: id},
+			{ID: "p15", Source: "cspm", Type: "ciem_privesc", CheckID: "aws-privesc-15", ResourceID: id},
+		}
+	}
+	for _, partial := range []bool{true, false} {
+		svc := &fakeLifecycler{stored: stale(admin.ID)}
+		reconcileResolvedFindings(context.Background(), svc, checks.Default(), []asset.Asset{admin}, nil, partial)
+		require.Len(t, svc.resolved, 1, "partial=%v", partial)
+		require.Equal(t, "p04", svc.resolved[0].ID, "an assume chain out of the account is still a path")
+
+		svc = &fakeLifecycler{stored: stale(narrow.ID)}
+		reconcileResolvedFindings(context.Background(), svc, checks.Default(), []asset.Asset{narrow}, nil, partial)
+		require.Empty(t, svc.resolved, "a principal that is not admin keeps its findings withheld")
+	}
+
+	require.True(t, ciem.PrivescRuleNotApplicable(admin, "aws-privesc-04"))
+	require.False(t, ciem.PrivescRuleNotApplicable(admin, "aws-privesc-15"))
+	for _, f := range ciem.AnalyzeIAMAssets(context.Background(), []asset.Asset{admin}).Findings {
+		require.False(t, ciem.PrivescRuleNotApplicable(admin, f.RuleID), "the lifecycle resolves only what the engine stopped raising: %s", f.RuleID)
+	}
+}

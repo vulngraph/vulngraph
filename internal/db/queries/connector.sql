@@ -94,6 +94,13 @@ SET excluded_regions = sqlc.arg('excluded_regions')::text[],
     unreachable_regions = sqlc.arg('unreachable_regions')::text[]
 WHERE id = sqlc.arg('id');
 
+-- name: SetConnectorNotOffered :exec
+-- The reads the connector's collector found not offered where it looked,
+-- each "<region>/<what>" (Connector.NotOffered).
+UPDATE connectors
+SET not_offered = sqlc.arg('not_offered')::text[]
+WHERE id = sqlc.arg('id');
+
 -- name: SetConnectorSyncFingerprint :exec
 -- Update the connector-level content fingerprint after a successful sync.
 UPDATE connectors SET sync_fingerprint = $2, updated_at = now() WHERE id = $1;

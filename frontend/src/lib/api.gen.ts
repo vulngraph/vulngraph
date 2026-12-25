@@ -5675,7 +5675,7 @@ export interface components {
                 connector_name: string;
                 region: string;
                 /**
-                 * @description `unreachable`: never read in full, and unreachable from the collector's network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector's excluded_regions setting).
+                 * @description `unreachable`: unreachable from the collector's network on every sync for more than 24 hours, whether or not it was read in full before; `excluded`: an admin excluded it (the connector's excluded_regions setting).
                  * @enum {string}
                  */
                 reason: "unreachable" | "excluded";
@@ -6184,6 +6184,11 @@ export interface components {
              */
             read_at: string;
         };
+        NotOffered: {
+            region: string;
+            /** @description The service or listing, e.g. "sagemaker models". */
+            what: string;
+        };
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
         /**
@@ -6225,8 +6230,10 @@ export interface components {
             scope_reads_unknown?: boolean;
             /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
             excluded_regions?: string[];
-            /** @description AWS regions excluded as unreachable: never read in full, and unreachable from the collector's network on every sync for more than 24 hours. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. */
+            /** @description AWS regions excluded as unreachable: unreachable from the collector's network on every sync for more than 24 hours, and nothing collected from them, whether or not they were read in full before. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. Inventory read there before stays as last known and is not retired. An admin fixes the egress, or adds the region to excluded_regions to leave it out for good. */
             unreachable_regions?: string[];
+            /** @description Reads the collector found not offered where it looked: an AWS service, or one listing of one, that a region does not run (its endpoint does not exist, or the service answers that it does not implement the operation there). Not applicable: neither a coverage gap nor a clean read, so they do not make a sync partial and nothing in them counts as read. A denied read is never here; it stays a named gap in the sync note. */
+            not_offered?: components["schemas"]["NotOffered"][];
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).

@@ -414,6 +414,16 @@ func (r *PGRepo) SetExcludedRegions(ctx context.Context, id string, excluded, un
 	return nil
 }
 
+// SetNotOffered stores the reads the collector found not offered where it
+// looked (Connector.NotOffered).
+func (r *PGRepo) SetNotOffered(ctx context.Context, id string, notOffered []NotOffered) error {
+	err := r.q.SetConnectorNotOffered(ctx, sqlcgen.SetConnectorNotOfferedParams{ID: id, NotOffered: encodeNotOffered(notOffered)})
+	if err != nil {
+		return fmt.Errorf("SetNotOffered: %w", err)
+	}
+	return nil
+}
+
 // nonNil is s, or an empty slice: the columns are NOT NULL.
 func nonNil(s []string) []string {
 	if s == nil {
@@ -575,6 +585,7 @@ func toStored(row sqlcgen.Connector) storedConnector {
 		PartialCause:       PartialCause(row.PartialCause),
 		ExcludedRegions:    row.ExcludedRegions,
 		UnreachableRegions: row.UnreachableRegions,
+		NotOffered:         decodeNotOffered(row.NotOffered),
 		Mode:               mode,
 		CreatedAt:          row.CreatedAt,
 		UpdatedAt:          row.UpdatedAt,

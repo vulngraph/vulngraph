@@ -421,7 +421,7 @@ components:
               reason:
                 type: string
                 enum: [unreachable, excluded]
-                description: '`unreachable`: never read in full, and unreachable from the collector''s network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector''s excluded_regions setting).'
+                description: '`unreachable`: unreachable from the collector''s network on every sync for more than 24 hours, whether or not it was read in full before; `excluded`: an admin excluded it (the connector''s excluded_regions setting).'
     ComplianceFramework:
       allOf:
         - $ref: '#/components/schemas/ComplianceFrameworkSummary'

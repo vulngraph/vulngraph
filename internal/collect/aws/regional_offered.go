@@ -227,5 +227,6 @@ func (l *regionLedger) warnWithdrawn(ctx context.Context, region string) {
 		}
 		log.FromContext(ctx).Warn().Err(c.err).Str("region", region).Str("service", c.what).Str("host", host).
 			Msg("regional service endpoint does not resolve or the service is not set up; withdrawn as not offered in this region")
+		noteNotOffered(ctx, region, c.what)
 	}
 }

@@ -283,6 +283,7 @@ type Connector struct {
 	UnreachableRegions  []string
 	Environment         string
 	AccountEnvironments []byte
+	NotOffered          []string
 }
 
 type ConnectorAssetHash struct {

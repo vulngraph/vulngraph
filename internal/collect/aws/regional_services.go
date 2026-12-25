@@ -74,9 +74,10 @@ type regionalHooks struct {
 
 // regionalServiceTasks builds one task per regionalServices entry for one
 // region. A task whose listing failed only because the service's endpoint
-// does not resolve reports notOffered, and the region decides once all tasks
-// have run whether that means "none here" (regionLedger.settle); any other
-// failure is a skip.
+// does not resolve, or because the service answered that it is not set up or
+// does not implement the listing there (unsupportedOperation), reports
+// notOffered, and the region decides once all tasks have run whether that
+// means "none here" (regionLedger.settle); any other failure is a skip.
 func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, accountID string, now time.Time, h regionalHooks) []func() {
 	awsCfg, err := baseConfig(ctx, cfg)
 	overridden := err != nil || endpointsOverridden(awsCfg)
@@ -97,7 +98,7 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 			case errors.Is(err, errCapabilityUnproven):
 				h.unproven()
 			case err != nil && svc.regionLimited && !overridden &&
-				(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):
+				(errors.Is(err, errServiceNotSetUp) || unsupportedOperation(err) || endpointNotFound(err, svc.host(region))):
 				h.notOffered(err, svc.name+" service")
 			case err != nil:
 				h.skip(err, region, svc.name+" service")

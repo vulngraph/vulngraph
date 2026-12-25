@@ -49,16 +49,18 @@ type listedResource struct {
 }
 
 func readSageMaker(ctx context.Context, client sageMakerAPI, region, accountID string, now time.Time) ([]asset.Asset, error) {
+	// Regions differ in what SageMaker runs: a listing the region does not
+	// offer is N/A there, and the others are still read.
 	notebooks, err := listNotebooks(ctx, client)
-	if err != nil {
+	if notebooks, err = offeredOrNone(ctx, region, "sagemaker notebook instances", notebooks, err); err != nil {
 		return nil, fmt.Errorf("readSageMaker: %w", err)
 	}
 	models, err := listModels(ctx, client)
-	if err != nil {
+	if models, err = offeredOrNone(ctx, region, "sagemaker models", models, err); err != nil {
 		return nil, fmt.Errorf("readSageMaker: %w", err)
 	}
 	configs, err := listEndpointConfigs(ctx, client)
-	if err != nil {
+	if configs, err = offeredOrNone(ctx, region, "sagemaker endpoint configs", configs, err); err != nil {
 		return nil, fmt.Errorf("readSageMaker: %w", err)
 	}
 	out := describeAll(ctx, region, "sagemaker:DescribeNotebookInstance", notebooks, func(r listedResource) (map[string]string, error) {

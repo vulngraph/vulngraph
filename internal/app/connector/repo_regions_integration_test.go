@@ -54,6 +54,24 @@ func TestPGRepo_ExcludedRegions_AcrossRealPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got.UnreachableRegions, "a region read again is no longer a gap")
 
+	require.Empty(t, got.NotOffered)
+	notOffered := []NotOffered{{Region: "ap-south-2", What: "sagemaker models"}, {Region: "ap-southeast-7", What: "rds proxies"}}
+	require.NoError(t, svc.SetNotOffered(ctx, created.ID, notOffered))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, notOffered, got.NotOffered)
+	list, err = svc.List(ctx, true)
+	require.NoError(t, err)
+	for _, c := range list {
+		if c.ID == created.ID {
+			require.Equal(t, notOffered, c.NotOffered, "the list reads it too")
+		}
+	}
+	require.NoError(t, svc.SetNotOffered(ctx, created.ID, nil))
+	got, err = svc.Get(ctx, created.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.NotOffered)
+
 	first := time.Now().Add(-48 * time.Hour).UTC().Truncate(time.Microsecond)
 	require.NoError(t, svc.RecordUnreachableScopes(ctx, created.ID, []string{"me-south-1", "me-south-1"}, nil, first))
 	require.NoError(t, svc.RecordUnreachableScopes(ctx, created.ID, []string{"me-south-1", "ap-east-1"}, []string{"eu-west-1"}, time.Now()))

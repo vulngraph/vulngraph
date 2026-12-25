@@ -321,7 +321,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	if runErr == nil {
 		// A sweep whose only shortfall is regions excluded as unreachable read
 		// everything it can, so it reconciles like a complete one (gapOnly).
-		if gap = observeCoverageGap(ctx, w.connectors, c.ID, res, reads, partialNote, ciemUnread, start); gap.only {
+		if gap = observeCoverageGap(ctx, w.connectors, c.ID, res, partialNote, ciemUnread, start); gap.only {
 			res.Partial, partial = false, false
 		}
 	}
@@ -657,6 +657,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 	if runErr == nil {
 		recordCoverageGaps(ctx, w.connectors, c.ID, cfg, rec.gap)
+		recordNotOffered(ctx, w.connectors, c, res)
 	}
 	if runErr != nil {
 		// A permanent failure (e.g. the hub can't assume this account's role)

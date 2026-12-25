@@ -172,6 +172,14 @@ function FullReads({ connector }: { connector: Connector }) {
   );
 }
 
+// notOfferedByWhat groups a connector's not-offered reads by what was not
+// offered, each with the regions, in the server's (sorted) order.
+function notOfferedByWhat(items: NonNullable<Connector["not_offered"]>): [string, string[]][] {
+  const byWhat = new Map<string, string[]>();
+  for (const n of items) byWhat.set(n.what, [...(byWhat.get(n.what) ?? []), n.region]);
+  return [...byWhat.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
 function StatusBtn({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} className={`rounded px-2 py-1 text-[11px] ${active ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
@@ -279,8 +287,9 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           <span className="font-medium text-[var(--st-med-fg)]">Coverage gap: </span>
           {(c.unreachable_regions?.length ?? 0) > 0 && (
             <span>
-              excluded as unreachable: {c.unreachable_regions?.join(", ")} (never read in full, and unreachable
-              from the collector&apos;s network on every sync for over 24 hours; check its egress).{" "}
+              excluded as unreachable: {c.unreachable_regions?.join(", ")} (unreachable from the collector&apos;s
+              network on every sync for over 24 hours; fix its egress, or add it to excluded_regions in the
+              connector&apos;s settings to leave it out for good).{" "}
             </span>
           )}
           {(c.excluded_regions?.length ?? 0) > 0 && (
@@ -290,6 +299,16 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
             Syncs do not read these regions, so nothing in them is collected now and no control passes over them;
             inventory read there before stays as last known and is not retired. Posture names them beside every result
             for this cloud. The rest of the account is read and reconciled as usual.
+          </p>
+        </div>
+      )}
+      {(c.not_offered?.length ?? 0) > 0 && (
+        <div className="mt-2 rounded border border-border-subtle px-2.5 py-1.5 text-[11px] text-text-3" data-testid="not-offered">
+          <span className="font-medium text-text-2">N/A, not offered in the region: </span>
+          {notOfferedByWhat(c.not_offered ?? []).map(([what, regions]) => `${what} (${regions.join(", ")})`).join("; ")}.
+          <p className="mt-1">
+            AWS does not run these there, so there is nothing to read: neither a coverage gap nor a clean read, and no
+            control counts them as checked. A denied read is never listed here; it stays in the sync note.
           </p>
         </div>
       )}

@@ -159,6 +159,19 @@ type Result struct {
 	// declaration. The lifecycle treats them as observed, so a stored finding
 	// among them is not closed on the strength of a check that went unknown.
 	UndecidedFindings []string
+
+	// NotOffered are the reads a sweep did not make because the provider does
+	// not offer them where it looked (AWS: a service, or one listing of one,
+	// that does not exist in a region). Not applicable, neither a gap nor a
+	// clean read: they leave the sweep whole, and nothing in them is marked
+	// complete. Sync stores them on the connector, which shows them as N/A.
+	NotOffered []NotOffered
+}
+
+// NotOffered is one read a provider does not offer in one scope.
+type NotOffered struct {
+	Scope string // AWS: the region
+	What  string // the service or listing, e.g. "sagemaker notebooks"
 }
 
 // FindingClosure is a provider's report that one of its findings is closed.

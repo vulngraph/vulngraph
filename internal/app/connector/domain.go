@@ -185,12 +185,16 @@ type Connector struct {
 	// ExcludedRegions and UnreachableRegions are the AWS regions the last
 	// successful sync left out as a known coverage gap, not a partial sync:
 	// the regions an admin excluded (ConfigKeyExcludedRegions) and the regions
-	// excluded as unreachable (never read in full, and unreachable from the
+	// excluded as unreachable (unreachable from the
 	// collector's network on every sync for more than DefaultStaleAfter, see
 	// connector_unreachable_scopes). Whatever reads the connector as covering its
 	// cloud must name them, never present the cloud as wholly read.
 	ExcludedRegions    []string
 	UnreachableRegions []string
+	// NotOffered are the reads the collector found not offered where it
+	// looked (AWS: a service, or one listing of one, that a region does not
+	// run): not applicable, neither a coverage gap nor a clean read. Sorted.
+	NotOffered []NotOffered
 	// Environment is the operator's environment declaration for this
 	// connector's assets (EnvironmentDeclaration).
 	Environment EnvironmentDeclaration
@@ -244,6 +248,13 @@ const (
 // is not: coverage is behind the staleness window, so it stays partial.
 func (p PartialCause) Budget() bool {
 	return p == PartialCauseBudget || p == PartialCauseUnreachable
+}
+
+// NotOffered is one read a connector's collector found not offered in one
+// region (Connector.NotOffered).
+type NotOffered struct {
+	Region string
+	What   string // the service or listing, e.g. "sagemaker models"
 }
 
 // DefaultStaleAfter is how long an enabled connector may go without any sync

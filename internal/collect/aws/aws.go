@@ -95,7 +95,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (collect.Result, error) {
 	now := time.Now()
-	ctx, notes := withPartialNotes(ctx)
+	ctx, notes := withSweepNotes(ctx, cfg)
 	hasCreds := cfg["role_arn"] != "" || cfg["aws_access_key_id"] != ""
 
 	// Credentials first, so nothing waits on an STS that does not answer

@@ -112,8 +112,14 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) response(st Settings) OwnerSettingsResponse {
+	return NewSettingsResponse(st, h.svc.EnvTagKeys())
+}
+
+// NewSettingsResponse is GET /api/settings/ownership for the saved settings
+// and the owner tag keys set outside them.
+func NewSettingsResponse(st Settings, envKeys []string) OwnerSettingsResponse {
 	out := OwnerSettingsResponse{
-		TagKeys: nonNil(st.TagKeys), EnvTagKeys: nonNil(h.svc.EnvTagKeys()),
+		TagKeys: nonNil(st.TagKeys), EnvTagKeys: nonNil(envKeys),
 		Aliases: make([]aliasGroupJSON, len(st.Aliases)), UpdatedBy: st.UpdatedBy,
 	}
 	for i, g := range st.Aliases {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
@@ -87,7 +88,7 @@ func (s *Service) runBlastRadiusNamedQuery(ctx context.Context, name string, par
 		return false, nil, nil, false, nil
 	}
 	id, ok := params["id"]
-	if !ok || id == "" || !safeQueryParam(id) {
+	if !ok || id == "" || !graphquery.SafeParamValue(id) {
 		return true, nil, nil, false, fmt.Errorf("graphstore: query %q requires param %q", name, "id")
 	}
 	hops := 1

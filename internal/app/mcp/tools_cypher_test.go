@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
@@ -181,4 +182,70 @@ func TestRunCypher_MissingParametersAreNamed(t *testing.T) {
 	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) WHERE a.name = '$id' RETURN a // $x"}))
 	require.Nil(t, resp.Error)
 	require.Equal(t, 1, runner.calls)
+}
+
+// queryCypher keeps the last query it ran.
+type queryCypher struct{ last string }
+
+func (c *queryCypher) RunCypher(_ context.Context, q string, _, _ int) (explore.Result, error) {
+	c.last = q
+	return explore.Result{}, nil
+}
+
+// A worked example runs by id with its params bound as literals, through the
+// same guard; every caller mistake is invalid params saying what to pass.
+func TestRunCypher_ExampleIDBindsParams(t *testing.T) {
+	path := graphschema.Example{ID: "attack_path_check", Title: "attack_path_check", Category: "Named queries",
+		Cypher: "MATCH p = (s {id: $src_id})-[:CanAssume*1..3]->(d {id: $dst_id}) RETURN p", Params: []string{"src_id", "dst_id"},
+		Source: graphschema.ExampleSourceNamedQuery}
+	write := graphschema.Example{ID: "bad", Cypher: "MATCH (n) DETACH DELETE n"}
+	runner := &queryCypher{}
+	h := cypherHandler(runner).WithGraphExamples([]graphschema.Example{path, write})
+
+	out := toolResult(t, h, "run_cypher", map[string]any{"example_id": "attack_path_check",
+		"params": map[string]any{"src_id": "arn:aws:iam::111111111111:role/a", "dst_id": "arn:aws:iam::111111111111:role/b"}})
+	want := "MATCH p = (s {id: 'arn:aws:iam::111111111111:role/a'})-[:CanAssume*1..3]->(d {id: 'arn:aws:iam::111111111111:role/b'}) RETURN p"
+	require.Equal(t, want, runner.last)
+	require.Equal(t, want, out["cypher"], "the result says what ran")
+	require.Equal(t, "attack_path_check", out["example_id"])
+
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"missing param":    {map[string]any{"example_id": "attack_path_check", "params": map[string]any{"src_id": "a"}}, `missing parameter "dst_id"`},
+		"unsafe param":     {map[string]any{"example_id": "attack_path_check", "params": map[string]any{"src_id": "a'}) DETACH DELETE s //", "dst_id": "b"}}, "has a character"},
+		"unknown example":  {map[string]any{"example_id": "nope"}, `unknown example_id "nope"`},
+		"both":             {map[string]any{"example_id": "attack_path_check", "query": "MATCH (a) RETURN a"}, "not both"},
+		"params alone":     {map[string]any{"query": "MATCH (a) RETURN a", "params": map[string]any{"id": "x"}}, "params go with example_id"},
+		"non-string param": {map[string]any{"example_id": "attack_path_check", "params": map[string]any{"src_id": 5}}, "params.src_id must be a string"},
+	} {
+		runner.last = ""
+		resp := rpc(t, h, toolCall(t, "run_cypher", tc.args))
+		require.NotNil(t, resp.Error, name)
+		require.Equal(t, codeInvalidParams, resp.Error.Code, name)
+		require.Contains(t, resp.Error.Message, tc.want, name)
+		require.Empty(t, runner.last, "%s reached the engine", name)
+	}
+
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"example_id": "bad"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Empty(t, runner.last, "an example is held to the read-only guard too")
+}
+
+// Every word of text must appear, wherever it is, so a natural phrase finds
+// an example that uses the words apart.
+func TestListGraphExamples_TextMatchesEveryWord(t *testing.T) {
+	ex := graphschema.Example{ID: "db_path", Title: "Attack chain to a database", Description: "internet entry to rds", Cypher: "MATCH (a:Asset) RETURN a LIMIT 1"}
+	other := graphschema.Example{ID: "roles", Title: "Roles", Cypher: "MATCH (r:IamRole) RETURN r LIMIT 1"}
+	h := newHandler().WithGraphExamples([]graphschema.Example{ex, other})
+
+	out := toolResult(t, h, toolListGraphExample, map[string]any{"text": "RDS attack internet"})
+	require.EqualValues(t, 1, out["count"])
+	require.Equal(t, "db_path", out["examples"].([]any)[0].(map[string]any)["id"])
+	out = toolResult(t, h, toolListGraphExample, map[string]any{"text": "rds roles"})
+	require.EqualValues(t, 0, out["count"], "a word no example holds matches nothing")
+	out = toolResult(t, h, toolListGraphExample, map[string]any{"text": "db_path"})
+	require.EqualValues(t, 1, out["count"], "the id is searched too")
 }

@@ -575,10 +575,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetPage(assetSvc).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
-		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
+		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)

@@ -46,9 +46,9 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 		return result, err
 	}
 	if len(walk.nodes) == 0 {
-		// An AWS identity that reaches nothing modelled is a floor of 0, as
-		// BlastRadiusAccounts reports it, never "touches nothing".
-		result.LowerBound = blastLowerBoundFor(dir, result.Assets)
+		// A seed with no modelled edge is still a floor when its own grants
+		// or what reaches it are not modelled: zero is not "reaches nothing".
+		result.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)
 		return result, nil
 	}
 	ids := blastNodeIDs(walk.nodes)
@@ -75,18 +75,22 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if dir == DirAttack && len(result.Assets) == 1 && len(result.Sentinels) > 0 {
 		return result, fmt.Errorf("BlastRadius: %w", BlastOnlySentinels(seed.Type))
 	}
-	result.LowerBound = blastLowerBoundFor(dir, result.Assets)
+	result.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)
 	return result, nil
 }
 
-// blastLowerBoundFor is why a walk in dir over assets is a floor. Outward, an
-// AWS identity's unmodelled grants are reach the walk misses; inward they are
-// not what is asked.
-func blastLowerBoundFor(dir Direction, assets []Asset) string {
+// blastLowerBoundFor is why a walk in dir from seed counts only a floor, or "".
+// Outward, an AWS identity the walk holds has grants no edge models. Inward,
+// a cloud resource can be reached through an identity policy grant the graph
+// does not model either, so "nothing reaches it" is never measured.
+func blastLowerBoundFor(dir Direction, seed Asset, assets []Asset) string {
 	if dir == DirAttack || dir == DirOut {
 		return BlastLowerBoundOf(assets)
 	}
-	return ""
+	if out := BlastLowerBoundOf(assets); dir == DirBoth && out != "" {
+		return out
+	}
+	return graphschema.BlastInwardLowerBoundReason(string(seed.Provider))
 }
 
 // BlastRadiusAccounts uses the identical traversal and node budget as the full

@@ -244,6 +244,25 @@ func BlastLowerBoundNoteFor(count int) string {
 const awsIdentityUnmodelled = "data-plane access an AWS identity policy grants (S3, DynamoDB, KMS and the like) " +
 	"and sts:AssumeRole grants on roles outside the inventory are not modelled"
 
+// BlastInwardNote is why an inward walk (what reaches this asset) from a cloud
+// resource is a lower bound: identity policies grant access the graph holds no
+// edge for, so whoever reaches the resource that way is not walked.
+const BlastInwardNote = "who reaches it through an identity policy grant (S3, DynamoDB, KMS and other data-plane access, " +
+	"or an assume grant from outside the inventory) is not modelled; only the modelled edges into it are walked"
+
+// blastInwardProviders are the clouds whose identity policies grant access
+// that no edge models.
+var blastInwardProviders = map[string]bool{"aws": true, "gcp": true, "azure": true}
+
+// BlastInwardLowerBoundReason returns why an inward walk from an asset of this
+// provider is a lower bound, or "" when every way in is modelled.
+func BlastInwardLowerBoundReason(provider string) string {
+	if blastInwardProviders[provider] {
+		return BlastInwardNote
+	}
+	return ""
+}
+
 // BlastLowerBoundReason returns why a blast-radius walk that holds an asset of
 // this type counts only a lower bound of its reach, or "" when the walk models
 // its grants in full.

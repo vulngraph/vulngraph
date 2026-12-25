@@ -306,6 +306,8 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 	n := len(queueItems())
 	want, err := govern.NewQueueResponse(govern.Queue{Items: queueItems(), DecisionsTotal: n, DecisionsRead: n}, "", defaultQueueLimit)
 	require.NoError(t, err)
+	require.EqualValues(t, govern.SummarizeQueue(queueItems()).Verdicts, got["verdicts"], "Home's verdict count")
+	delete(got, "verdicts")
 	require.Equal(t, asMap(t, want), got)
 	first := got["items"].([]any)[0].(map[string]any)
 	require.Equal(t, false, first["blast_radius_known"], "an unmeasured blast radius is not small")

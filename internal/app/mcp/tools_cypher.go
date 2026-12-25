@@ -9,6 +9,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 )
 
 const toolValidateCypher = "validate_cypher"
@@ -56,6 +57,126 @@ func (h *Handler) registerValidateCypher() {
 			return map[string]any{"ok": res.OK, "errors": issues}, nil
 		},
 	})
+}
+
+// registerRunCypher adds run_cypher over the graph engine. A query is the
+// caller's text or a worked example's, chosen by example_id with its params
+// bound as literals; either way it passes the same read-only guard.
+func (h *Handler) registerRunCypher(runner GraphCypher) {
+	h.register(tool{
+		Name:        "run_cypher",
+		Annotations: annRead,
+		Description: runCypherDescription(),
+		InputSchema: objSchema(map[string]any{
+			"query":      strProp("Cypher query (read-only; CREATE/MERGE/SET/DELETE rejected); omit it when passing example_id"),
+			"example_id": strProp("run this worked example from list_graph_examples instead of a query"),
+			"params": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
+				"description": "with example_id: a value for each of the example's params, e.g. {\"id\": \"arn:aws:iam::123456789012:role/app\"}"},
+			"max_nodes": intProp("max nodes to return (default 500, max 2000)"),
+			"max_edges": intProp("max edges to return (default 2000, max 5000)"),
+		}),
+		limit: limitCypher,
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			q, err := h.cypherText(args)
+			if err != nil {
+				return nil, fmt.Errorf("run_cypher: %w", err)
+			}
+			// The error mapping reads the query for its schema hints.
+			args["query"] = q
+			// The parser's length cap, before the guard lexes the text.
+			if msg := cypher.LengthRefusal(q); msg != "" {
+				return nil, fmt.Errorf("run_cypher: %w: %s", errInvalidParams, msg)
+			}
+			if !graphquery.IsReadOnly(q) {
+				return nil, errCypherReadOnly
+			}
+			if msg := unsuppliedParams(q); msg != "" {
+				return nil, fmt.Errorf("run_cypher: %w: %s", errInvalidParams, msg)
+			}
+			reqNodes, err := optionalInt(args, "max_nodes")
+			if err != nil {
+				return nil, fmt.Errorf("run_cypher: %w", err)
+			}
+			reqEdges, err := optionalInt(args, "max_edges")
+			if err != nil {
+				return nil, fmt.Errorf("run_cypher: %w", err)
+			}
+			maxNodes, maxEdges := explore.CypherCaps(reqNodes, reqEdges)
+			res, err := runner.RunCypher(ctx, q, maxNodes, maxEdges)
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]any{
+				"nodes":     res.Nodes,
+				"edges":     res.Edges,
+				"truncated": res.Truncated,
+				"count":     map[string]int{"nodes": len(res.Nodes), "edges": len(res.Edges)},
+			}
+			// Scalar/aggregate results (count/sum/…) — surface so the model can
+			// answer "how many …?" instead of seeing an empty node set.
+			if len(res.Rows) > 0 {
+				out["columns"] = res.Columns
+				out["rows"] = res.Rows
+			}
+			if id, _ := args["example_id"].(string); id != "" {
+				out["example_id"], out["cypher"] = id, q
+			}
+			return out, nil
+		},
+	})
+}
+
+// cypherText is the query a run_cypher call runs: its query, or the Cypher of
+// its example_id with params bound. Exactly one of the two is given.
+func (h *Handler) cypherText(args map[string]any) (string, error) {
+	q, _ := args["query"].(string)
+	id, _ := args["example_id"].(string)
+	params, err := stringMap(args, "params")
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case q != "" && id != "":
+		return "", fmt.Errorf("%w: pass query or example_id, not both", errInvalidParams)
+	case q != "":
+		if params != nil {
+			return "", fmt.Errorf("%w: params go with example_id; write values into your own query as literals", errInvalidParams)
+		}
+		return q, nil
+	case id == "":
+		return "", fmt.Errorf("%w: query is required (or example_id, an id from list_graph_examples)", errInvalidParams)
+	}
+	ex, ok := h.exampleByID(id)
+	if !ok {
+		return "", fmt.Errorf("%w: unknown example_id %q; list_graph_examples lists them (text matches every word of its argument)", errInvalidParams, id)
+	}
+	bound, err := graphquery.BindParams(ex.Cypher, ex.Params, params)
+	if err != nil {
+		return "", fmt.Errorf("%w: example %s: %s", errInvalidParams, id, err.Error())
+	}
+	return bound, nil
+}
+
+// stringMap reads an optional object argument whose values are strings: nil
+// when absent, invalid params when it is not such an object.
+func stringMap(args map[string]any, key string) (map[string]string, error) {
+	raw, present := args[key]
+	if !present || raw == nil {
+		return nil, nil
+	}
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s must be an object of string values", errInvalidParams, key)
+	}
+	out := make(map[string]string, len(obj))
+	for k, v := range obj {
+		s, ok := v.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s.%s must be a string", errInvalidParams, key, k)
+		}
+		out[k] = s
+	}
+	return out, nil
 }
 
 // unsuppliedParams names the parameters a run_cypher query references. The

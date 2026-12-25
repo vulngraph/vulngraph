@@ -181,8 +181,7 @@ func (l *linter) label(lb name) {
 	}
 	canon, ok := canonLabel(lb.text)
 	if !ok {
-		l.add(lb.pos, CodeUnknownLabel, fmt.Sprintf("node label %q does not exist", lb.text),
-			didYouMean(lb.text, graphschema.QueryableNodeLabels(), "queryable labels: "+strings.Join(graphschema.QueryableNodeLabels(), ", ")))
+		l.add(lb.pos, CodeUnknownLabel, fmt.Sprintf("node label %q does not exist", lb.text), labelHint(lb.text))
 		return
 	}
 	if n, _ := graphschema.NodeLabelByName(canon); n.Reserved && !lb.quoted {

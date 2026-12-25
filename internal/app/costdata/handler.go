@@ -25,8 +25,8 @@ type Handler struct {
 
 func NewHandler(svc Svc) *Handler { return &Handler{svc: svc} }
 
-// snapshotResponse is the wire shape of a single cost snapshot.
-type snapshotResponse struct {
+// SnapshotResponse is the wire shape of a single cost snapshot.
+type SnapshotResponse struct {
 	ConnectorID string  `json:"connector_id"`
 	AccountID   string  `json:"account_id"`
 	Service     string  `json:"service"`
@@ -34,8 +34,8 @@ type snapshotResponse struct {
 	PeriodDate  string  `json:"period_date"`
 }
 
-// anomalyResponse is the wire shape of a detected cost anomaly.
-type anomalyResponse struct {
+// AnomalyResponse is the wire shape of a detected cost anomaly.
+type AnomalyResponse struct {
 	ConnectorID   string  `json:"connector_id"`
 	Service       string  `json:"service"`
 	LatestCostUSD float64 `json:"latest_cost_usd"`
@@ -69,9 +69,14 @@ func (h *Handler) Snapshots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := make([]snapshotResponse, len(snaps))
+	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"items": NewSnapshotsResponse(snaps)})
+}
+
+// NewSnapshotsResponse is the items of GET /api/cost/snapshots.
+func NewSnapshotsResponse(snaps []CostSnapshot) []SnapshotResponse {
+	out := make([]SnapshotResponse, len(snaps))
 	for i, s := range snaps {
-		out[i] = snapshotResponse{
+		out[i] = SnapshotResponse{
 			ConnectorID: s.ConnectorID,
 			AccountID:   s.AccountID,
 			Service:     s.Service,
@@ -79,7 +84,7 @@ func (h *Handler) Snapshots(w http.ResponseWriter, r *http.Request) {
 			PeriodDate:  s.PeriodDate.Format(time.DateOnly),
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"items": out})
+	return out
 }
 
 // Anomalies handles GET /api/cost/anomalies?connector_id=X.
@@ -97,9 +102,14 @@ func (h *Handler) Anomalies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := make([]anomalyResponse, len(anomalies))
+	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"items": NewAnomaliesResponse(anomalies)})
+}
+
+// NewAnomaliesResponse is the items of GET /api/cost/anomalies.
+func NewAnomaliesResponse(anomalies []CostAnomaly) []AnomalyResponse {
+	out := make([]AnomalyResponse, len(anomalies))
 	for i, a := range anomalies {
-		out[i] = anomalyResponse{
+		out[i] = AnomalyResponse{
 			ConnectorID:   a.ConnectorID,
 			Service:       a.Service,
 			LatestCostUSD: a.LatestCostUSD,
@@ -108,7 +118,7 @@ func (h *Handler) Anomalies(w http.ResponseWriter, r *http.Request) {
 			PeriodDate:    a.PeriodDate.Format(time.DateOnly),
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"items": out})
+	return out
 }
 
 // collectStatusResponse is the wire shape of one connector's collection state.

@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -32,13 +34,32 @@ const reachableRestHint = "the rest are read with run_cypher (a variable-length 
 // blast-radius question with it too, so the two tools cannot disagree on an
 // asset's reach. measured is false when out says why the radius is unknown.
 func (h *Handler) blastSection(ctx context.Context, id string, out map[string]any) (br asset.BlastRadius, measured bool) {
+	return h.blastSectionDir(ctx, id, out, asset.DirAttack)
+}
+
+// blastSectionDir is blastSection over the walk in dir: the attacker walk
+// every tool counts, or the asset page's structural walks (in is its Reached
+// by). Any walk but the attacker's says which it is in blast_direction.
+func (h *Handler) blastSectionDir(ctx context.Context, id string, out map[string]any, dir asset.Direction) (br asset.BlastRadius, measured bool) {
+	if dir != asset.DirAttack {
+		out["blast_direction"] = string(dir)
+	}
 	if scopeAccounts(ctx) != nil {
 		// The walk crosses accounts and lists what it reaches.
 		out["blast_radius_known"], out["blast_radius_reason"] = false,
 			"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
 		return asset.BlastRadius{}, false
 	}
-	br, err := h.assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
+	var err error
+	switch {
+	case dir == asset.DirAttack:
+		br, err = h.assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
+	case h.assetPage == nil:
+		out["blast_radius_known"], out["blast_radius_reason"] = false, "not measured: this server does not serve the "+string(dir)+" walk"
+		return asset.BlastRadius{}, false
+	default:
+		br, err = h.assetPage.BlastRadiusDir(ctx, id, graphschema.BlastDepthBySeed, dir)
+	}
 	if reason := asset.BlastUnmeasuredReason(err); reason != "" {
 		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
 		return asset.BlastRadius{}, false
@@ -54,6 +75,79 @@ func (h *Handler) blastSection(ctx context.Context, id string, out map[string]an
 	out["blast_radius_depth"] = br.MaxDepth
 	assetctx.SetBlastLowerBound(out, br)
 	return br, true
+}
+
+// maxContextChanges bounds the change history, as GET /api/assets/{id}/changes does.
+const maxContextChanges = 100
+
+// blastDirections are the walks get_asset_context's direction picks.
+var blastDirections = []string{string(asset.DirAttack), string(asset.DirIn), string(asset.DirOut), string(asset.DirBoth)}
+
+// assetPageDescription is what get_asset_context's direction and
+// include_changes add.
+const assetPageDescription = "direction picks the walk blast_radius and reachable read (blast_direction names it when it is not attack): " +
+	"attack (default) is attacker movement, the walk every tool counts; in is what reaches this asset, as the asset page's Reached by shows " +
+	"(on a cloud resource blast_radius_lower_bound is then true, since access through an identity policy grant is not modelled: 0 is never 'nobody reaches it'); " +
+	"out and both are the page's structural walks (a Kubernetes workload is not walked through its pods). " +
+	"include_changes true adds changes, the asset's field changes newest first (field, old_value, new_value, changed_at; at most " +
+	"100, as the asset page's Change history), and changes_known false means they were NOT READ, never 'no changes'."
+
+// AssetPageReader reads what the asset page shows beside the attacker walk:
+// a walk in another direction and the change history. *asset.Service
+// implements it.
+type AssetPageReader interface {
+	BlastRadiusDir(ctx context.Context, seedID string, maxDepth int, dir asset.Direction) (asset.BlastRadius, error)
+	ChangeLog(ctx context.Context, assetID string, limit int) ([]asset.FieldChange, error)
+}
+
+// WithAssetPage sets the reader of get_asset_context's direction and
+// include_changes. Without it only the attacker walk is served and changes
+// are not read.
+func (h *Handler) WithAssetPage(r AssetPageReader) *Handler {
+	h.assetPage = r
+	return h
+}
+
+// blastDirectionArg reads get_asset_context's direction; attack when absent.
+func blastDirectionArg(args map[string]any) (asset.Direction, error) {
+	raw, err := optionalString(args, "direction")
+	if err != nil || raw == "" {
+		return asset.DirAttack, err
+	}
+	for _, d := range blastDirections {
+		if raw == d {
+			return asset.Direction(raw), nil
+		}
+	}
+	return "", fmt.Errorf("%w: direction must be one of %s", errInvalidParams, strings.Join(blastDirections, ", "))
+}
+
+// assetChange is one change history row, as GET /api/assets/{id}/changes.
+type assetChange struct {
+	Field     string `json:"field"`
+	OldValue  string `json:"old_value"`
+	NewValue  string `json:"new_value"`
+	ChangedAt string `json:"changed_at"`
+}
+
+// addChanges sets changes and changes_known on out. A failed read is not
+// "no changes".
+func (h *Handler) addChanges(ctx context.Context, out map[string]any, id string) {
+	if h.assetPage == nil {
+		out["changes_known"] = false
+		return
+	}
+	rows, err := h.assetPage.ChangeLog(ctx, id, maxContextChanges)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: asset change history unavailable")
+		out["changes_known"] = false
+		return
+	}
+	changes := make([]assetChange, len(rows))
+	for i, c := range rows {
+		changes[i] = assetChange{Field: c.Field, OldValue: c.OldValue, NewValue: c.NewValue, ChangedAt: c.ChangedAt.UTC().Format(time.RFC3339)}
+	}
+	out["changes_known"], out["changes"] = true, changes
 }
 
 // AssetDetailSource reads what the single-asset read adds to an asset: its

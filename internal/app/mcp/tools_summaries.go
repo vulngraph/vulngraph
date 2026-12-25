@@ -80,10 +80,19 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 	return h
 }
 
-// CostStatusReader reads the cost collection outcomes. *costdata.Service implements it.
+// CostStatusReader reads the cost collection outcomes and one connector's
+// daily spend and anomalies. *costdata.Service implements it.
 type CostStatusReader interface {
 	Report(ctx context.Context) (costdata.StatusReport, error)
+	GetSnapshots(ctx context.Context, connectorID string, days int) ([]costdata.CostSnapshot, error)
+	GetAnomalies(ctx context.Context, connectorID string) ([]costdata.CostAnomaly, error)
 }
+
+// Cost snapshot window bounds, the same as GET /api/cost/snapshots.
+const (
+	defaultCostDays = 30
+	maxCostDays     = 365
+)
 
 // CostAtRiskReader reads the cost-bearing resources carrying findings.
 // *finding.Service implements it.
@@ -99,9 +108,30 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 		Description: "Cost context, in two parts. collection is GET /api/cost/status: per-connector cost collection outcome and the IAM permission collection needs, " +
 			"so an empty cost view is explained (collected false means no cost data was stored, not that spend is zero). " +
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (findings scoring 60 or more on cost-bearing resources): the true total, " +
-			"its composition by type and provider, and a ranked page of returned resources. total is the population; returned is only the page size.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			"its composition by type and provider, and a ranked page of returned resources. total is the population; returned is only the page size. " +
+			"With connector_id (a connector from collection) it adds that connector's Cost page panels: anomalies (GET /api/cost/anomalies: a service whose latest daily cost departs from its rolling average, with delta_usd) " +
+			"and snapshots (GET /api/cost/snapshots: daily cost per account and service over days, default 30). Empty lists for a connector whose collection is not collected mean no data was stored, not zero spend.",
+		InputSchema: objSchema(map[string]any{
+			"connector_id": strProp("optional: also return this connector's anomalies and daily snapshots"),
+			"days":         intProp(fmt.Sprintf("with connector_id: snapshot window in days (1-%d, default %d)", maxCostDays, defaultCostDays)),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			connectorID, err := optionalString(args, "connector_id")
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			days, err := optionalInt(args, "days")
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			switch {
+			case days != 0 && connectorID == "":
+				return nil, fmt.Errorf("get_cost_summary: %w: days goes with connector_id", errInvalidParams)
+			case days < 0 || days > maxCostDays:
+				return nil, fmt.Errorf("get_cost_summary: %w: days must be between 1 and %d", errInvalidParams, maxCostDays)
+			case days == 0:
+				days = defaultCostDays
+			}
 			report, err := status.Report(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
@@ -110,10 +140,23 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
-			return map[string]any{
+			out := map[string]any{
 				"collection":   costdata.NewStatusResponse(report),
 				"cost_at_risk": finding.NewCostAtRiskResponse(risk),
-			}, nil
+			}
+			if connectorID == "" {
+				return out, nil
+			}
+			anomalies, err := status.GetAnomalies(ctx, connectorID)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: anomalies: %w", err)
+			}
+			snaps, err := status.GetSnapshots(ctx, connectorID, days)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: snapshots: %w", err)
+			}
+			out["anomalies"], out["snapshots"] = costdata.NewAnomaliesResponse(anomalies), costdata.NewSnapshotsResponse(snaps)
+			return out, nil
 		},
 	})
 	return h

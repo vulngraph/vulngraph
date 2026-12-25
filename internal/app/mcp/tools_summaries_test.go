@@ -184,9 +184,12 @@ func TestGetDSPMSummary_RefusedToAccountLimitedCallers(t *testing.T) {
 // ── get_cost_summary ─────────────────────────────────────────────────────────
 
 type fakeCostStatus struct {
-	statuses []costdata.CollectStatus
-	err      error
-	log      *reads
+	statuses  []costdata.CollectStatus
+	snaps     []costdata.CostSnapshot
+	anomalies []costdata.CostAnomaly
+	err       error
+	log       *reads
+	gotDays   *int
 }
 
 func (f fakeCostStatus) Report(context.Context) (costdata.StatusReport, error) {
@@ -194,16 +197,21 @@ func (f fakeCostStatus) Report(context.Context) (costdata.StatusReport, error) {
 	return costdata.StatusReport{Connectors: f.statuses, Run: costdata.RunState{Known: true, Enabled: true}}, f.err
 }
 
-// costSvc adapts fakeCostStatus to the costdata handler's wider interface.
+func (f fakeCostStatus) GetSnapshots(_ context.Context, connectorID string, days int) ([]costdata.CostSnapshot, error) {
+	f.log.add("GetSnapshots " + connectorID)
+	if f.gotDays != nil {
+		*f.gotDays = days
+	}
+	return f.snaps, nil
+}
+
+func (f fakeCostStatus) GetAnomalies(_ context.Context, connectorID string) ([]costdata.CostAnomaly, error) {
+	f.log.add("GetAnomalies " + connectorID)
+	return f.anomalies, nil
+}
+
+// costSvc is fakeCostStatus as the costdata handler's service.
 type costSvc struct{ fakeCostStatus }
-
-func (costSvc) GetSnapshots(context.Context, string, int) ([]costdata.CostSnapshot, error) {
-	return nil, nil
-}
-
-func (costSvc) GetAnomalies(context.Context, string) ([]costdata.CostAnomaly, error) {
-	return nil, nil
-}
 
 type fakeCostAtRisk struct {
 	res                 finding.CostAtRisk
@@ -240,6 +248,32 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	require.EqualValues(t, 250, got["cost_at_risk"].(map[string]any)["total"], "the total is the population, not the page")
 	require.Equal(t, []string{"Report"}, log.got())
 	require.Equal(t, []string{"CostAtRisk"}, risk.log.got())
+}
+
+// connector_id adds the Cost page's per-connector panels in their REST shape.
+func TestGetCostSummary_ConnectorPanels(t *testing.T) {
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	days := 0
+	cost := fakeCostStatus{log: &reads{}, gotDays: &days,
+		snaps:     []costdata.CostSnapshot{{ConnectorID: "c1", AccountID: "111", Service: "Amazon EC2", CostUSD: 12.5, PeriodDate: day}},
+		anomalies: []costdata.CostAnomaly{{ConnectorID: "c1", Service: "Amazon EC2", LatestCostUSD: 40, RollingAvgUSD: 10, DeltaUSD: 30, PeriodDate: day}}}
+	h := newHandler().WithCostSummary(cost, &fakeCostAtRisk{log: &reads{}})
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"connector_id": "c1"}))
+	snaps := restBody(t, costdata.NewHandler(costSvc{cost}).Snapshots, "/api/cost/snapshots?connector_id=c1")
+	anoms := restBody(t, costdata.NewHandler(costSvc{cost}).Anomalies, "/api/cost/anomalies?connector_id=c1")
+	require.Equal(t, snaps.(map[string]any)["items"], got["snapshots"])
+	require.Equal(t, anoms.(map[string]any)["items"], got["anomalies"])
+	require.Equal(t, 30, days, "the REST default window")
+
+	fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"connector_id": "c1", "days": 7}))
+	require.Equal(t, 7, days)
+	plain := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+	require.NotContains(t, plain, "snapshots")
+
+	for _, args := range []map[string]any{{"days": 7}, {"connector_id": "c1", "days": 366}, {"connector_id": "c1", "days": -1}} {
+		requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", args), codeInvalidParams)
+	}
 }
 
 func TestGetCostSummary_FailureOfEitherHalfIsAnError(t *testing.T) {

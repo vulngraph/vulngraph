@@ -51,6 +51,10 @@ func TestLint(t *testing.T) {
 		// Labels.
 		{"unknown label with suggestion", "MATCH (a:Assett) RETURN a LIMIT 1", []string{CodeUnknownLabel}, "did you mean Asset?"},
 		{"unknown label no suggestion", "MATCH (a:EC2Instance) RETURN a LIMIT 1", []string{CodeUnknownLabel}, "queryable labels: Asset"},
+		{"asset type as a label", "MATCH (a:EC2Instance) RETURN a LIMIT 1", []string{CodeUnknownLabel}, "write (n:Asset {type: 'ec2_instance'})"},
+		{"identity type as a label", "MATCH (r:Role) RETURN r LIMIT 1", []string{CodeUnknownLabel}, "write (n:IamRole {type: 'iam_role'})"},
+		{"acronym type as a label", "MATCH (r:IAMUser) RETURN r LIMIT 1", []string{CodeUnknownLabel}, "write (n:IamRole {type: 'iam_user'})"},
+		{"k8s type as a label", "MATCH (p:Pod) RETURN p LIMIT 1", []string{CodeUnknownLabel}, "write (n:K8sWorkload {type: 'k8s_pod'})"},
 		{"bare Group", "MATCH (g:Group) RETURN g LIMIT 1", []string{CodeReservedLabel}, "`Group`"},
 		{"Package label", "MATCH (p:Package) RETURN p LIMIT 1", []string{CodeOnDemandOnly}, "package named query"},
 		{"Package in WHERE", "MATCH (p) WHERE p:Package RETURN p LIMIT 1", []string{CodeOnDemandOnly}, ""},
@@ -156,6 +160,15 @@ func TestEditDistance(t *testing.T) {
 		d    int
 	}{{"", "", 0}, {"a", "", 1}, {"", "abc", 3}, {"kitten", "sitting", 3}, {"asset", "asset", 0}, {"assett", "asset", 1}, {"flaw", "lawn", 2}} {
 		assert.Equal(t, tt.d, editDistance(tt.a, tt.b), tt.a+"/"+tt.b)
+	}
+}
+
+func TestSnakeCase(t *testing.T) {
+	for in, want := range map[string]string{
+		"Ec2Instance": "ec2_instance", "S3Bucket": "s3_bucket", "IAMRole": "iam_role",
+		"LoadBalancer": "load_balancer", "K8sPod": "k8s_pod", "Role": "role", "asset": "asset",
+	} {
+		assert.Equal(t, want, snakeCase(in), in)
 	}
 }
 

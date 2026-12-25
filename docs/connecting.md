@@ -84,9 +84,11 @@ gap closes. To drop a region on purpose, set the optional `excluded_regions` fie
 comma-separated list of region names, for example `me-south-1,ap-east-1` (on an `aws_org` connector it
 applies to every account). Those regions are not collected, and Posture names them the same way. Inventory
 read there before you excluded the region stays as last known: it is not retired, the Assets page marks it
-as in an excluded region, and its findings do not fail a control. Nor does anything in an excluded region
-pass one, including S3 buckets, which are listed globally and stay fresh: a check whose resources all sit in
-unread regions is not assessed, with the reason `unread_regions` naming the regions and the resources.
+as in an excluded region, and its findings do not fail a control. Its resources do not count as evidence
+that a check passes either, and that includes S3 buckets, which are listed globally and stay fresh. A
+control can still pass on the regions that were read, and Posture names the excluded regions beside it.
+Only a check whose every resource sits in an excluded or unread region reads not assessed, with the reason
+`unread_regions` naming those regions and resources.
 
 ### AWS changes from CloudTrail
 

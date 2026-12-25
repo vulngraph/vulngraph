@@ -23,6 +23,25 @@ func TestRankQuery(t *testing.T) {
 	require.Contains(t, q, NotAlertOnlyCond)
 }
 
+// A DynamoDB view's Riskiest order listed an unscored table above three scored
+// ones: the ranking was the estate-wide top 2000 of every kind, which held
+// none of them. A type scope ranks within the asset types the view selects,
+// bound before the HAVING args.
+func TestRankQuery_TypeScope(t *testing.T) {
+	q, args := rankQuery(RankSelect{Limit: 10})
+	require.NotContains(t, q, "FROM assets", "unscoped, the ranking reads no inventory")
+
+	q, args = rankQuery(RankSelect{TypesIn: []string{"dynamodb_table"}, MinScore: 10, Limit: 10})
+	require.Contains(t, q, "AND resource_id IN (SELECT id FROM assets WHERE type IN (?))")
+	require.Equal(t, []any{"dynamodb_table", uint8(10), 10}, args)
+	require.Equal(t, strings.Count(q, "?"), len(args))
+
+	q, args = rankQuery(RankSelect{TypesNotIn: []string{"package", "iam_role"}, Limit: 3})
+	require.Contains(t, q, "AND resource_id IN (SELECT id FROM assets WHERE type NOT IN (?, ?))")
+	require.Equal(t, []any{"package", "iam_role", 3}, args)
+	require.NotContains(t, q, "FINAL")
+}
+
 func TestDecodeTopFinding(t *testing.T) {
 	tf, err := decodeTopFinding([]any{"f1", "title", "CVE-1", uint8(90), uint8(1), "must_fix", "KEV · blast 3"})
 	require.NoError(t, err)

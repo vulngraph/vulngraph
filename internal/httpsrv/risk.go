@@ -103,10 +103,11 @@ type assetRankAdapter struct{ f findingRanker }
 // consumes.
 func AssetRiskRanker(f findingRanker) asset.RiskRanker { return assetRankAdapter{f: f} }
 
-func (a assetRankAdapter) RankResources(ctx context.Context, sel asset.RiskSelect, by asset.RankedSort, limit int) ([]asset.RankedRisk, error) {
+func (a assetRankAdapter) RankResources(ctx context.Context, sel asset.RiskSelect, scope asset.RankScope, by asset.RankedSort, limit int) ([]asset.RankedRisk, error) {
+	typesIn, typesNotIn := scope.Types()
 	in, err := a.f.RankResources(ctx, finding.RankSelect{
 		KEV: sel.KEV, MustFix: sel.MustFix, Band: sel.Band, MinScore: sel.MinScore,
-		ByCount: by == asset.RankByFindings, Limit: limit,
+		ByCount: by == asset.RankByFindings, TypesIn: typesIn, TypesNotIn: typesNotIn, Limit: limit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("RankResources: %w", err)

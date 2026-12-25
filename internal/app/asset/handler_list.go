@@ -21,7 +21,8 @@ type AssetListResponse struct {
 	// RankWindow and RankTruncated describe the finding store's ranking behind
 	// a risk or findings order or a finding filter (kev, must_fix, risk_band,
 	// min_risk): how many ranked resources it covered, and whether it stopped
-	// at its window, the estate-wide top 2000.
+	// at its window, the top 2000 of the type, else the kind, filtered
+	// (RankScope; estate-wide with neither).
 	RankWindow    *int `json:"rank_window,omitempty"`
 	RankTruncated bool `json:"rank_truncated,omitempty"`
 	// RankUnrankedTypes, beside a ranking, are the asset types it cannot rank

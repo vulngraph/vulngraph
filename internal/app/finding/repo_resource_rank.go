@@ -21,7 +21,13 @@ type RankSelect struct {
 	Band     string // only resources whose worst finding is in this score band
 	MinScore uint8  // only resources whose worst finding scores at least this
 	ByCount  bool   // order by open finding count, then worst score
-	Limit    int
+	// TypesIn and TypesNotIn narrow the ranking to resources whose asset row
+	// has (or has not) one of these types: the Assets page's kind tab or type
+	// filter. Unscoped, the estate-wide window holds a tab's share of it only,
+	// and its other scored resources fall behind unscored ones.
+	TypesIn    []string
+	TypesNotIn []string
+	Limit      int
 }
 
 // RankedResource is one resource of the ranking, with the signals the filters
@@ -34,15 +40,16 @@ type RankedResource struct {
 
 // rankResources is riskiestResources with the KEV and must-fix signals beside
 // the rollup, so the filters are HAVING clauses on the same aggregation. %s is
-// the HAVING clause (always at least "1") and %s the ORDER BY. The inner alias
-// is inner_score, as in riskiestResources, to avoid ClickHouse error 184.
+// the type scope (rankScopeCond, "" for the whole estate), %s the HAVING
+// clause (always at least "1") and %s the ORDER BY. The inner alias is
+// inner_score, as in riskiestResources, to avoid ClickHouse error 184.
 const rankResources = `SELECT resource_id,
 		count() AS cnt, max(inner_score) AS max_score, argMax(worst_band, inner_score) AS worst_band,
 		max(inner_kev) AS has_kev, max(inner_must_fix) AS has_must_fix
 	FROM (
 		SELECT id, resource_id
 		FROM findings
-		WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
+		WHERE resource_id != '' AND ` + NotAlertOnlyCond + `%s
 		GROUP BY source, id, resource_id
 		HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 	) legacy
@@ -62,8 +69,8 @@ const rankResources = `SELECT resource_id,
 // rankQuery builds the ranking's SQL and args from sel. Pure, so the clause
 // for each selection is testable without a database.
 func rankQuery(sel RankSelect) (string, []any) {
+	scope, args := rankScopeCond(sel)
 	having := []string{"1"}
-	var args []any
 	if sel.KEV {
 		having = append(having, "has_kev = 1")
 	}
@@ -82,7 +89,31 @@ func rankQuery(sel RankSelect) (string, []any) {
 	if sel.ByCount {
 		order = "cnt DESC, max_score DESC, resource_id DESC"
 	}
-	return fmt.Sprintf(rankResources, strings.Join(having, " AND "), order), append(args, sel.Limit)
+	return fmt.Sprintf(rankResources, scope, strings.Join(having, " AND "), order), append(args, sel.Limit)
+}
+
+// rankScopeCond restricts the ranked findings to resources whose asset row
+// carries a scoped type. Any stored version's type is read (no FINAL, and the
+// type is the table's leading key column): the list intersects the ranking
+// with the live inventory afterwards, so a type an asset has left only keeps
+// a candidate that intersection drops.
+func rankScopeCond(sel RankSelect) (string, []any) {
+	var conds []string
+	var args []any
+	if len(sel.TypesIn) > 0 {
+		ph, a := dbutil.CHIn(sel.TypesIn)
+		conds = append(conds, "type IN ("+ph+")")
+		args = append(args, a...)
+	}
+	if len(sel.TypesNotIn) > 0 {
+		ph, a := dbutil.CHIn(sel.TypesNotIn)
+		conds = append(conds, "type NOT IN ("+ph+")")
+		args = append(args, a...)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return "\n\t\t\tAND resource_id IN (SELECT id FROM assets WHERE " + strings.Join(conds, " AND ") + ")", args
 }
 
 // RankResources returns the resources with open findings that match sel, in

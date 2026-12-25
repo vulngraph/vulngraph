@@ -8,7 +8,7 @@ components:
         summary: The Assets page list, searched, filtered, sorted and paginated
         description: >-
           The inventory filters apply in every order. The risk and findings orders and the finding filters
-          (kev, must_fix, risk_band, min_risk) are cut from the finding store's estate-wide ranking, its top
+          (kev, must_fix, risk_band, min_risk) are cut from the finding store's ranking within the type, else the kind, filtered (estate-wide with neither), its top
           2000 resources with open findings, and the filters narrow within those (rank_window,
           rank_truncated). Live inventory only (dead ephemeral resources and IaC
           declarations are excluded). Each row explains itself: its worst finding (why), owner, environment,
@@ -283,8 +283,8 @@ components:
           items: { $ref: '#/components/schemas/AssetRow' }
         next_cursor: { type: string }
         sort: { type: string, enum: [last_seen, name, risk, findings] }
-        rank_window: { type: integer, description: 'For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it.' }
-        rank_truncated: { type: boolean, description: 'The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts.' }
+        rank_window: { type: integer, description: 'For sort=risk or findings, or a finding filter: how many ranked resources the ranking covered (read within the type filter, else the kind, else estate-wide). 0 for an account-limited MCP caller, who is not told it.' }
+        rank_truncated: { type: boolean, description: 'The ranking stopped at its window, the top 2000 of the type, else the kind, filtered (estate-wide with neither): lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts.' }
         rank_unranked_types:
           type: array
           items: { type: string }

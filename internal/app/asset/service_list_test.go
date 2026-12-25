@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"testing"
@@ -116,18 +117,25 @@ type fakeRanker struct {
 	err    error
 	limit  int
 	sel    RiskSelect
+	scope  RankScope
 	by     RankedSort
+	// types is each ranked resource's asset type, which a scope selects on.
+	types map[string]string
 }
 
-func (r *fakeRanker) RankResources(_ context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error) {
-	r.limit, r.sel, r.by = limit, sel, by
+func (r *fakeRanker) RankResources(_ context.Context, sel RiskSelect, scope RankScope, by RankedSort, limit int) ([]RankedRisk, error) {
+	r.limit, r.sel, r.scope, r.by = limit, sel, scope, by
 	if r.err != nil {
 		return nil, r.err
 	}
+	in, notIn := scope.Types()
 	var out []RankedRisk
 	for _, rr := range r.ranked {
 		if (sel.KEV && !rr.HasKEV) || (sel.MustFix && !rr.MustFix) || rr.MaxScore < sel.MinScore ||
 			(sel.Band != "" && rr.Band != sel.Band) {
+			continue
+		}
+		if typ, ok := r.types[rr.ResourceID]; ok && ((len(in) > 0 && !slices.Contains(in, typ)) || slices.Contains(notIn, typ)) {
 			continue
 		}
 		out = append(out, rr)
@@ -273,9 +281,46 @@ type countingRanker struct {
 	calls *int
 }
 
-func (r *countingRanker) RankResources(ctx context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error) {
+func (r *countingRanker) RankResources(ctx context.Context, sel RiskSelect, scope RankScope, by RankedSort, limit int) ([]RankedRisk, error) {
 	*r.calls++
-	return r.fakeRanker.RankResources(ctx, sel, by, limit)
+	return r.fakeRanker.RankResources(ctx, sel, scope, by, limit)
+}
+
+// A DynamoDB view's Riskiest order listed an unscored table above three scored
+// ones, because the ranking was the estate-wide window of every kind and held
+// none of them. The ranking is read within the view's type, else its kind, so
+// every scored asset of the scope comes before the unscored ones.
+func TestList_RiskOrderRanksWithinTheKindOrType(t *testing.T) {
+	lf := newListFake()
+	ranker := &fakeRanker{types: map[string]string{}}
+	// The estate-wide window is full of packages before any table.
+	for i := range rankWindow + 5 {
+		id := "pkg" + strconv.Itoa(i)
+		lf.assets[id] = Asset{ID: id, Name: id, Type: "package"}
+		ranker.types[id] = "package"
+		ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{Count: 1, MaxScore: 90}})
+	}
+	for _, id := range []string{"t1", "t2", "t3"} {
+		lf.assets[id] = Asset{ID: id, Name: id, Type: "dynamodb_table"}
+		ranker.types[id] = "dynamodb_table"
+		ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{Count: 1, MaxScore: 10}})
+	}
+	lf.assets["unscored"] = Asset{ID: "unscored", Name: "unscored", Type: "dynamodb_table", LastSeen: time.Now()}
+	h := listHandler(lf, nil, ranker)
+
+	code, page, body := getList(t, h, "sort=risk&kind=resource&type=dynamodb_table")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"t1", "t2", "t3", "unscored"}, rowIDs(page), "every scored table before the unscored one")
+	require.Equal(t, RankScope{Type: "dynamodb_table"}, ranker.scope)
+
+	getList(t, h, "sort=risk&kind=identity")
+	require.Equal(t, RankScope{Kind: KindIdentity}, ranker.scope)
+	in, notIn := RankScope{Kind: KindResource}.Types()
+	require.Empty(t, in)
+	require.Contains(t, notIn, "package", "the resource kind is every type the other kinds do not list, as kindCond selects it")
+	in, notIn = RankScope{}.Types()
+	require.Empty(t, in)
+	require.Empty(t, notIn, "no kind or type ranks the whole estate")
 }
 
 // An account-limited caller is never told the size of the estate-wide

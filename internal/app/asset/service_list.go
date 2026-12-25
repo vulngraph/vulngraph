@@ -12,8 +12,50 @@ import (
 // worst finding: the finding store's half of the Assets page. finding.Service
 // implements it (adapted at wiring, as RiskProvider is).
 type RiskRanker interface {
-	RankResources(ctx context.Context, sel RiskSelect, by RankedSort, limit int) ([]RankedRisk, error)
+	RankResources(ctx context.Context, sel RiskSelect, scope RankScope, by RankedSort, limit int) ([]RankedRisk, error)
 	TopFindings(ctx context.Context, ids []string) (map[string]TopFinding, error)
+}
+
+// RankScope is the asset types a ranking is read within: the list filter's
+// type, else its kind. A ranking inside a kind tab or a type is that scope's
+// worst first; the estate-wide window would hold only the scope's share of
+// it, and the scope's other scored assets would follow unscored ones.
+type RankScope struct {
+	Type string
+	Kind Kind
+}
+
+// rankScopeOf is the scope of f's type, else its kind. The other filters
+// narrow within the ranking, as before.
+func rankScopeOf(f Filter) RankScope {
+	if f.Type != "" {
+		return RankScope{Type: f.Type}
+	}
+	return RankScope{Kind: f.Kind}
+}
+
+// Types is the scope as type lists, as kindCond selects a kind: in, or for
+// the resource kind notIn (every type the other kinds list). Both empty is
+// the whole estate.
+func (s RankScope) Types() (in, notIn []string) {
+	switch {
+	case s.Type != "":
+		return []string{s.Type}, nil
+	case s.Kind == KindResource:
+		return nil, nonResourceTypes()
+	case s.Kind != "":
+		return KindTypes[s.Kind], nil
+	}
+	return nil, nil
+}
+
+// nonResourceTypes is every type the code, software and identity kinds list.
+func nonResourceTypes() []string {
+	var out []string
+	for _, k := range []Kind{KindCode, KindSoftware, KindIdentity} {
+		out = append(out, KindTypes[k]...)
+	}
+	return out
 }
 
 // TopFinding is a resource's worst open finding and the signals across all of
@@ -187,7 +229,7 @@ func (l *Lister) scoped(f Filter, page Page) Page {
 // selected reads a page of the inventory narrowed to a finding selection's
 // first rankWindow resources, saying when the selection was cut there.
 func (l *Lister) selected(ctx context.Context, req ListRequest, f Filter) (Page, error) {
-	ids, truncated, err := l.riskIDs(ctx, req.Risk)
+	ids, truncated, err := l.riskIDs(ctx, req.Risk, rankScopeOf(f))
 	if err != nil {
 		return Page{}, err
 	}
@@ -204,8 +246,8 @@ func (l *Lister) selected(ctx context.Context, req ListRequest, f Filter) (Page,
 
 // riskIDs is the id set of a finding selection: its first rankWindow
 // resources, worst first, and whether more matched.
-func (l *Lister) riskIDs(ctx context.Context, sel RiskSelect) ([]string, bool, error) {
-	ranked, err := l.rank(ctx, sel, RankByRisk)
+func (l *Lister) riskIDs(ctx context.Context, sel RiskSelect, scope RankScope) ([]string, bool, error) {
+	ranked, err := l.rank(ctx, sel, scope, RankByRisk)
 	if err != nil {
 		return nil, false, err
 	}
@@ -217,18 +259,18 @@ func (l *Lister) riskIDs(ctx context.Context, sel RiskSelect) ([]string, bool, e
 // rank reads the finding store's ranking for a selection and order, one past
 // the window to know it was cut. A page and the next ask for the same
 // ranking, so it is kept briefly (rankCache) rather than read per page.
-func (l *Lister) rank(ctx context.Context, sel RiskSelect, by RankedSort) ([]RankedRisk, error) {
+func (l *Lister) rank(ctx context.Context, sel RiskSelect, scope RankScope, by RankedSort) ([]RankedRisk, error) {
 	if l.ranker == nil {
 		return nil, ErrRankUnavailable
 	}
-	if ranked, ok := l.ranks.get(sel, by, l.svc.now()); ok {
+	if ranked, ok := l.ranks.get(sel, scope, by, l.svc.now()); ok {
 		return ranked, nil
 	}
-	ranked, err := l.ranker.RankResources(ctx, sel, by, rankWindow+1)
+	ranked, err := l.ranker.RankResources(ctx, sel, scope, by, rankWindow+1)
 	if err != nil {
 		return nil, fmt.Errorf("Page: rank: %w", err)
 	}
-	l.ranks.put(sel, by, ranked, l.svc.now())
+	l.ranks.put(sel, scope, by, ranked, l.svc.now())
 	return ranked, nil
 }
 
@@ -292,7 +334,7 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 			return Page{}, err
 		}
 	}
-	ranked, err := l.rank(ctx, req.Risk, req.Rank)
+	ranked, err := l.rank(ctx, req.Risk, rankScopeOf(f), req.Rank)
 	if err != nil {
 		return Page{}, err
 	}

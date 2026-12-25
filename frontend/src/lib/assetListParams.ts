@@ -140,3 +140,19 @@ export function activeFilterCount(v: AssetView): number {
 export function clearedFilters(v: AssetView): AssetView {
   return { ...parseAssetView({}), kind: v.kind, sort: v.sort };
 }
+
+const KIND_NOUN: Record<AssetKind, string> = {
+  resource: "cloud and infrastructure resources",
+  code: "code assets",
+  software: "software assets",
+  identity: "identities",
+};
+
+// rankScopeLabel names the ranking a ranked order or finding filter is cut
+// from. The server ranks within the view's type, else its kind (RankScope),
+// so a kind tab is its own top 2,000, not its share of the estate's.
+export function rankScopeLabel(v: AssetView): string {
+  if (v.type) return `the top 2,000 ${v.type} assets with open findings`;
+  if (v.kind) return `the top 2,000 ${KIND_NOUN[v.kind]} with open findings`;
+  return "the estate-wide top 2,000 assets with open findings";
+}

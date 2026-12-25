@@ -156,7 +156,7 @@ export interface paths {
         };
         /**
          * The Assets page list, searched, filtered, sorted and paginated
-         * @description The inventory filters apply in every order. The risk and findings orders and the finding filters (kev, must_fix, risk_band, min_risk) are cut from the finding store's estate-wide ranking, its top 2000 resources with open findings, and the filters narrow within those (rank_window, rank_truncated). Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
+         * @description The inventory filters apply in every order. The risk and findings orders and the finding filters (kev, must_fix, risk_band, min_risk) are cut from the finding store's ranking within the type, else the kind, filtered (estate-wide with neither), its top 2000 resources with open findings, and the filters narrow within those (rank_window, rank_truncated). Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
          */
         get: operations["listAssets"];
         put?: never;
@@ -3022,9 +3022,9 @@ export interface components {
             next_cursor?: string;
             /** @enum {string} */
             sort: "last_seen" | "name" | "risk" | "findings";
-            /** @description For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it. */
+            /** @description For sort=risk or findings, or a finding filter: how many ranked resources the ranking covered (read within the type filter, else the kind, else estate-wide). 0 for an account-limited MCP caller, who is not told it. */
             rank_window?: number;
-            /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
+            /** @description The ranking stopped at its window, the top 2000 of the type, else the kind, filtered (estate-wide with neither): lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
             /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
             rank_unranked_types?: string[];

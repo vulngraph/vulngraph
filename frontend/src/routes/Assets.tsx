@@ -11,7 +11,7 @@ import { DropdownMenu } from "../components/DropdownMenu";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { openAssistant } from "../lib/assistant";
 import { downloadCSV, toCSV } from "../lib/csv";
-import { assetViewToSearch, parseAssetView, type AssetView } from "../lib/assetListParams";
+import { assetViewToSearch, parseAssetView, rankScopeLabel, type AssetView } from "../lib/assetListParams";
 import { FilterBar, KIND_PANEL_ID, KindTabs, SearchBox } from "../components/AssetFilters";
 import { exposureView, isExposureClaim } from "../lib/exposure";
 
@@ -65,7 +65,7 @@ export function Assets() {
       downloadCSV("assets.csv", toCSV(header, csv));
       const notes: string[] = [];
       if (truncated) notes.push(`The export is incomplete: it ${reason}. Narrow the filters for the rest.`);
-      if (rankTruncated) notes.push("It covers the estate-wide top 2,000 resources with open findings only.");
+      if (rankTruncated) notes.push(`It covers ${rankScopeLabel(view)} only.`);
       setExportNote(notes.join(" "));
     } catch (e) {
       setExportNote(`Export failed: ${(e as Error).message}`);
@@ -102,11 +102,11 @@ export function Assets() {
         <p className="mb-2 text-[11px] text-text-3" role="note">
           {withTail
             ? first?.rank_truncated
-              ? "Ranked from the estate-wide top 2,000 resources with open findings, worst first; the ranking stopped there, so every other asset, scored or not, follows newest first."
-              : "Ranked from the estate-wide top 2,000 resources with open findings, worst first; the other filters narrow within those. Assets with no open findings follow, newest first."
+              ? `Ranked from ${rankScopeLabel(view)}, worst first; the ranking stopped there, so every other asset, scored or not, follows newest first.`
+              : `Ranked from ${rankScopeLabel(view)}, worst first; the other filters narrow within those. Assets with no open findings follow, newest first.`
             : first?.rank_truncated
-              ? "Limited to the estate-wide top 2,000 resources with open findings: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters."
-              : "Ranked from the estate-wide top 2,000 resources with open findings; the other filters narrow within those, and assets with no open findings are not ranked."}
+              ? `Limited to ${rankScopeLabel(view)}: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters.`
+              : `Ranked from ${rankScopeLabel(view)}; the other filters narrow within those, and assets with no open findings are not ranked.`}
           {first?.rank_unranked_types?.includes("container_image") &&
             " Container images are ranked only by their own findings: what they ship is on their packages, so open an image to see its package findings."}
         </p>

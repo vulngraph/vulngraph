@@ -272,10 +272,10 @@ test("the kind tabs move with the arrow keys and label their panel", async () =>
   await waitFor(() => expect(within(tabs).getByRole("tab", { name: /All kinds/ })).toHaveAttribute("aria-selected", "true"));
 });
 
-test("a finding filter says it is cut from the estate-wide top 2,000", async () => {
+test("a finding filter says it is cut from its kind's top 2,000", async () => {
   serve(() => ({ items: [ec2], sort: "risk", rank_window: 2000, rank_truncated: true }));
   renderApp("/investigate/assets?sort=risk&provider=aws&kev=true");
-  expect(await screen.findByText(/Limited to the estate-wide top 2,000 resources with open findings/)).toBeInTheDocument();
+  expect(await screen.findByText(/Limited to the top 2,000 cloud and infrastructure resources with open findings/)).toBeInTheDocument();
 });
 
 test("the plain page opens worst risk first, and says the unscored assets follow", async () => {
@@ -293,7 +293,7 @@ test("the URL sort param still picks another order", async () => {
   renderApp("/investigate/assets?sort=last_seen");
   expect(await screen.findByText("web")).toBeInTheDocument();
   expect(sorts[0]).toBeNull();
-  expect(screen.queryByText(/Ranked from the estate-wide/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Ranked from the/)).not.toBeInTheDocument();
 });
 
 test("a tag's empty value is a tag of its own, not any value", async () => {

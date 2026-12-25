@@ -115,15 +115,15 @@ func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, change
 }
 
 // ChangeLog returns an asset's field-change history, newest first. Rows an
-// earlier version wrote for a re-stamped observation (ObservationOnlyChange)
-// are left out.
+// earlier version wrote for no change to the resource (NotAChange: a
+// re-stamped observation, a clock counter's tick) are left out.
 func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]FieldChange, error) {
 	changes, err := s.repo.ChangeLog(ctx, assetID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ChangeLog: %w", err)
 	}
 	return slices.DeleteFunc(changes, func(c FieldChange) bool {
-		return ObservationOnlyChange(c.Field, c.OldValue, c.NewValue)
+		return NotAChange(c.Field, c.OldValue, c.NewValue)
 	}), nil
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { changeFieldLabel, jsonFieldDiff, metaValue, presentMetadata } from "./assetMetadata";
+import { changeCountLabel, changeFieldLabel, isFirstRecorded, jsonFieldDiff, metaValue, presentMetadata } from "./assetMetadata";
 import { formatDateTime } from "./format";
 
 describe("presentMetadata", () => {
@@ -114,6 +114,24 @@ describe("presentMetadata", () => {
     expect(byKey.access_key_age_days.value).toBe("< 1 day");
     expect(byKey.access_key_last_used_days).toMatchObject({ label: "Access key last used", value: "never used" });
     expect(byKey.access_key_max_idle_days.value).toBe("0 days");
+  });
+});
+
+// "Created at ∅ → 2026-10-07" on an instance created in October read as a
+// change: the collector had only begun to gather the field.
+describe("first-recorded fields", () => {
+  test("a metadata key from no value is first recorded; a core field or a removal is a change", () => {
+    expect(isFirstRecorded({ field: "meta:created_at", old_value: "" })).toBe(true);
+    expect(isFirstRecorded({ field: "meta:created_at", old_value: "2026-10-07" })).toBe(false);
+    expect(isFirstRecorded({ field: "public_ip", old_value: "" })).toBe(false);
+  });
+
+  test("the count names changes and first-recorded fields apart", () => {
+    const first = { field: "meta:package_type", old_value: "" };
+    const real = { field: "meta:instance_type", old_value: "t3.micro" };
+    expect(changeCountLabel([real])).toBe("1 recent change");
+    expect(changeCountLabel([first])).toBe("1 field first recorded");
+    expect(changeCountLabel([real, real, first, first])).toBe("2 recent changes · 2 fields first recorded");
   });
 });
 

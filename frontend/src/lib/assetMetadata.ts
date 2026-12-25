@@ -125,7 +125,26 @@ export function changeFieldLabel(field: string): string {
   return metaLabel(field.startsWith("meta:") ? field.slice(5) : field);
 }
 
-export type LeafChange = { path: string; old: string; new: string };
+// isFirstRecorded reports a metadata change from no value: the first time a
+// sync recorded the key. That is as often a collector that newly gathers the
+// field ("Created at ∅ → 2026-10-07" on an instance created in October) as a
+// change to the resource, so it is shown as first recorded, never as a change.
+export function isFirstRecorded(c: { field: string; old_value: string }): boolean {
+  return c.field.startsWith("meta:") && c.old_value === "";
+}
+
+// changeCountLabel counts a change history's rows: changes, and the fields
+// first recorded beside them.
+export function changeCountLabel(changes: { field: string; old_value: string }[]): string {
+  const first = changes.filter(isFirstRecorded).length;
+  const real = changes.length - first;
+  const parts = [];
+  if (real > 0 || first === 0) parts.push(`${real} recent change${real !== 1 ? "s" : ""}`);
+  if (first > 0) parts.push(`${first} field${first !== 1 ? "s" : ""} first recorded`);
+  return parts.join(" · ");
+}
+
+export type LeafChange ={ path: string; old: string; new: string };
 
 // jsonFieldDiff turns a change whose old and new values are both JSON objects
 // into the leaves that differ ("levels[0].target_id: a → b"), so a change log

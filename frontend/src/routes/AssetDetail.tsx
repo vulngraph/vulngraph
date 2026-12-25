@@ -6,7 +6,7 @@ import { BackLink, Card, DetailSkeleton, Empty, ErrorNote, KevBadge, Loading, Sc
 import { GraphView } from "../components/GraphView";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase } from "../lib/format";
-import { presentMetadata } from "../lib/assetMetadata";
+import { changeCountLabel, presentMetadata } from "../lib/assetMetadata";
 import { exposureView, isExposureClaim } from "../lib/exposure";
 import { environmentLabel } from "../lib/environment";
 import { openAssistant } from "../lib/assistant";
@@ -500,7 +500,7 @@ function AssetChangeTimeline({ assetId }: { assetId: string }) {
     <>
       <h2 className="mb-2 mt-6 font-display text-sm text-text">
         Change history
-        <span className="ml-2 text-[11px] text-text-3">{changes.length} recent changes</span>
+        <span className="ml-2 text-[11px] text-text-3">{changeCountLabel(changes)}</span>
       </h2>
       <AssetChangeRows changes={changes} />
     </>

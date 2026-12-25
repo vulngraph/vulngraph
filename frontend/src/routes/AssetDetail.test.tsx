@@ -178,6 +178,11 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
   expect(within(raw).getByText("prov_connector_id")).toBeInTheDocument();
   expect(await screen.findByText("Package type")).toBeInTheDocument();
   expect(screen.queryByText("meta:package_type")).not.toBeInTheDocument();
+  // A key no earlier sync recorded is first recorded, not a change from ∅.
+  expect(screen.getByText("first recorded")).toBeInTheDocument();
+  expect(screen.getByText("1 field first recorded")).toBeInTheDocument();
+  expect(screen.queryByText("∅")).not.toBeInTheDocument();
+  expect(screen.queryByText(/recent change/)).not.toBeInTheDocument();
 });
 
 // At 390 px a long unbroken name (an ECR image ref) must truncate inside the

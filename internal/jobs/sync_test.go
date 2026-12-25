@@ -29,14 +29,12 @@ type fakeSyncRecorder struct {
 func TestRecordSyncDoesNotStampSuccessAfterPressureCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(worklimit.ErrDeferred)
-	rec := &fakeSyncRecorder{}
+	// A deferral records nothing at all (TestRecordSync_ADeferralRecordsNothing):
+	// neither a success nor a connector error.
+	rec := &countingSyncRecorder{}
 	require.NoError(t, recordSync(ctx, rec, "conn", nil, true, false))
-	require.ErrorIs(t, rec.runErr, worklimit.ErrDeferred)
-	require.False(t, rec.cleanNoOp)
-	require.False(t, rec.sawExpiredCtx)
-	providerErr := errors.New("provider failed")
-	require.NoError(t, recordSync(ctx, rec, "conn", providerErr, false, false))
-	require.ErrorIs(t, rec.runErr, providerErr)
+	require.NoError(t, recordSync(ctx, rec, "conn", errors.New("provider failed"), false, false))
+	require.Zero(t, rec.calls)
 }
 
 func (f *fakeSyncRecorder) RecordSyncNoted(ctx context.Context, _ string, runErr error, note string, _ time.Time, cleanNoOp, partial bool, cause connector.PartialCause) error {

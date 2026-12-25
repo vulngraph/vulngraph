@@ -32,6 +32,18 @@ test("credential advice only for credential or permission errors", () => {
   expect(syncFailureAdvice("Select: context canceled")).toMatch(/interrupted/);
 });
 
+// A sync that ran out of its own time says so, not "the next sweep retries it"
+// as if a read had been cancelled at random.
+test("a named time limit gets its own advice", () => {
+  for (const e of [
+    "the sync's write phase exceeded its reserved window (10m0s): load-set marker: Begin: context deadline exceeded",
+    "the sync job's timeout ended it (30m0s): Collect: context deadline exceeded",
+    "collection exceeded its time budget (20m0s): Collect: context deadline exceeded",
+  ]) {
+    expect(syncFailureAdvice(e), e).toMatch(/ran out of time/);
+  }
+});
+
 // Amber is only for a sync a budget cut short; a partial sync for any other
 // cause is red with the failures, so amber never hides one.
 test("in progress is amber, partial is red with real failures", () => {

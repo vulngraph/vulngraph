@@ -210,11 +210,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	var phases syncPhases
 	defer phases.log(logger, c.ID, start)
 	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
-	// A failed collection reports nothing about what it read; every scope
-	// keeps its previous read time.
-	if runErr == nil {
-		recordScopeReads(ctx, w.connectors, c.ID, res.ReadScopes, start)
+	if deferral := syncDeferral(ctx, runErr); deferral != nil {
+		return deferredSync(ctx, c.ID, deferral)
 	}
+	// What was read is written in a window of its own (sync_window.go).
+	ctx, window := openWriteWindow(ctx, time.Now())
+	defer window.close()
 	// A sync a probe asked for measures the change only once it has read
 	// every changed scope; one that did not cannot say the change reached
 	// its findings. Measured, its offered findings carry the change.
@@ -646,7 +647,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		evaluateForget(ctx, w.forget, w.metrics, c.ID, res, start, stamped)
 	}
 
-	runErr = syncOutcome(ctx, runErr)
+	runErr = window.name(ctx, syncOutcome(ctx, runErr))
+	if deferral := syncDeferral(ctx, runErr); deferral != nil {
+		return deferredSync(ctx, c.ID, deferral)
+	}
+	// Only a sync whose writes all landed moves its scopes' read times: one
+	// that failed reads the same scopes first again (sweepOrder).
+	if runErr == nil {
+		recordScopeReads(ctx, w.connectors, c.ID, res.ReadScopes, start)
+	}
 	rec := sweepRecordFor(res, gap, partial, partialNote, ciemUnread, reads, c.CreatedAt, time.Now())
 	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, rec.note,
 		cleanNoOp(runErr, skipped, rec.notClean, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {

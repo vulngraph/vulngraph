@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -472,4 +472,46 @@ test("Home requests only what it displays", async () => {
   expect(urls).not.toContain("/api/decisions");
   expect(urls).toContain("/api/findings/clusters?limit=20");
   expect(urls).not.toContain("/api/findings/clusters");
+});
+
+// Before the decisions and connectors arrive, Home says it is loading: an
+// unanswered request must not read as "nothing decided yet" or an empty "—".
+test("the freshness line and Decide footer show loading, not empty, before data arrives", async () => {
+  server.use(
+    http.get("/api/connectors", async () => { await delay("infinite"); return HttpResponse.json([]); }),
+    http.get("/api/decisions/summary", async () => { await delay("infinite"); return HttpResponse.json({}); }),
+    http.get("/api/decisions", async () => { await delay("infinite"); return HttpResponse.json(decisionData); }),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  // The rest of the page has answered; only the held reads are still out.
+  expect(await screen.findByText("HTTP/2 Stream Cancellation Attack")).toBeInTheDocument();
+  expect(screen.getByText("synced loading… · last decision loading…")).toBeInTheDocument();
+  expect(screen.queryByText("nothing decided yet")).not.toBeInTheDocument();
+  expect(screen.queryByText(/last decision —/)).not.toBeInTheDocument();
+  expect(screen.getByText("Decide").closest("a")).toHaveTextContent("Decideloading…");
+  expect(screen.getByText("Learn").closest("a")).toHaveTextContent("Learnloading…");
+});
+
+// A failed decisions read is unknown, never the empty trail.
+test("a failed decisions read is unavailable, not nothing decided", async () => {
+  server.use(
+    http.get("/api/decisions", () => HttpResponse.json({ title: "boom" }, { status: 500 })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText(/last decision unknown/)).toBeInTheDocument();
+  expect(screen.getByText("Decide").closest("a")).toHaveTextContent("Decideunavailable");
+  expect(screen.queryByText("nothing decided yet")).not.toBeInTheDocument();
+});
+
+// Loaded and empty is its own statement.
+test("an empty decision trail reads as nothing decided yet once loaded", async () => {
+  server.use(...baseHandlers());
+  renderApp("/");
+
+  expect(await screen.findByText("nothing decided yet")).toBeInTheDocument();
+  expect(screen.getByText(/last decision never/)).toBeInTheDocument();
 });

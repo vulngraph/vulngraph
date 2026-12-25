@@ -59,6 +59,21 @@ const FEATURED_EXAMPLES = FEATURED_IDS
   .map((id) => CYPHER_EXAMPLES.find((e) => e.id === id))
   .filter((e): e is CypherExample => Boolean(e));
 
+// The empty state's starter chips, by library id. They were looked up by
+// labels the library no longer has, so none rendered; ids are pinned by
+// Explore.test.tsx.
+export const STARTER_IDS = [
+  "repos-deploying-to-exposed-services",
+  "privesc-chains",
+  "reachable-services-kev-images",
+  "dns-points-to",
+  "expiring-certs-on-exposed",
+  "k8s-internet-exposed-services",
+];
+const STARTER_EXAMPLES = STARTER_IDS
+  .map((id) => CYPHER_EXAMPLES.find((e) => e.id === id))
+  .filter((e): e is CypherExample => Boolean(e));
+
 const SAVED_KEY = "graph.savedCypher";
 function loadSaved(): SavedQuery[] {
   try {
@@ -444,15 +459,12 @@ export function Explore() {
             Ask in plain English, pick from the library above, or write Cypher — then Run.
           </div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            {["Repo → what it deploys", "Privilege escalation", "Internet-exposed KEV", "DNS resolution", "Certs expiring ≤30 days", "K8s services"].map((label) => {
-              const ex = CYPHER_EXAMPLES.find((e) => e.label === label);
-              return ex ? (
-                <button key={label} onClick={() => setQuery(ex.cypher)}
-                  className="rounded border border-border-subtle bg-surface px-3 py-1.5 text-[11px] text-text-2 hover:border-teal/30 hover:text-text transition-colors">
-                  {label}
-                </button>
-              ) : null;
-            })}
+            {STARTER_EXAMPLES.filter((ex) => !missingConnector(ex, connectorTypes)).map((ex) => (
+              <button key={ex.id} onClick={() => setQuery(ex.cypher)}
+                className="rounded border border-border-subtle bg-surface px-3 py-1.5 text-[11px] text-text-2 hover:border-teal/30 hover:text-text transition-colors">
+                {ex.label}
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -565,12 +577,8 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
     <div className="mt-3">
       {/* Stats + view toggle */}
       <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-text-3">
-        {isScalar ? (
-          <span>
-            <span className="tabular-nums text-text">{scalarRows.length}</span>{" "}
-            {scalarRows.length === 1 ? "row" : "rows"}
-          </span>
-        ) : (
+        {/* A scalar result's row count is ScalarResult's table header. */}
+        {!isScalar && (
           <span>
             <span className="tabular-nums text-text">{merged.nodes.length}</span> nodes ·{" "}
             <span className="tabular-nums text-text">{merged.edges.length}</span> edges

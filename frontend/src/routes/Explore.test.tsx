@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { buildSuggestions, mergeGraph } from "./Explore";
+import { buildSuggestions, mergeGraph, STARTER_IDS } from "./Explore";
 import { CYPHER_EXAMPLES } from "../lib/queryLibrary";
 
 // The Graph page is now a single Cypher workbench — no tabs.
@@ -267,6 +267,36 @@ test("a Try suggestion never offers the query that just ran", () => {
   const result = { nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws" }], edges: [], truncated: false, addresses_known: true, columns: [], rows: [] };
   expect(buildSuggestions(result, undefined).map((s) => s.id)).toContain("exposed-high-risk");
   expect(buildSuggestions(result, ex.cypher).map((s) => s.id)).not.toContain("exposed-high-risk");
+});
+
+// The empty state's starter chips were looked up by labels the library no
+// longer had, so none rendered.
+test("every empty-state starter names a library query", () => {
+  for (const id of STARTER_IDS) expect(CYPHER_EXAMPLES.some((e) => e.id === id), id).toBe(true);
+});
+
+test("the empty state offers its starter queries", async () => {
+  server.use(meHandler("viewer"));
+  renderApp("/investigate/graph");
+  fireEvent.click(await screen.findByRole("button", { name: "clear" }));
+  expect(await screen.findByText(/Your security graph, queryable/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "DNS resolution chains" })).toBeInTheDocument();
+});
+
+test("a scalar table prints its row count once", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.post("/api/graph/cypher", () =>
+      HttpResponse.json({ nodes: [], edges: [], truncated: false, columns: ["type", "n"], rows: [{ type: "s3_bucket", n: 1 }, { type: "iam_role", n: 3 }] }),
+    ),
+  );
+  renderApp("/investigate/graph");
+  expect(await screen.findByText("s3_bucket")).toBeInTheDocument();
+  // Innermost elements whose whole text is "2 rows" (the count can sit in a
+  // child span, so own-text matching would miss it).
+  const rowCounts = screen.getAllByText((_, el) =>
+    el?.textContent?.trim() === "2 rows" && !Array.from(el.children).some((c) => c.textContent?.trim() === "2 rows"));
+  expect(rowCounts).toHaveLength(1);
 });
 
 // A failed run clears the previous answer: the old "N nodes · M edges" under a

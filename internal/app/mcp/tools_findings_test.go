@@ -495,3 +495,35 @@ func TestListFindings_EnumeratesTheMustFixSet(t *testing.T) {
 	}
 	require.Equal(t, []string{"m0", "m1", "m2", "m3", "m4", "m5", "m6"}, seen)
 }
+
+// fixedClusters resolves one queue cluster key to ids.
+type fixedClusters struct {
+	key      string
+	ids      []string
+	complete bool
+}
+
+func (c fixedClusters) ClusterFindingIDs(_ context.Context, key string) ([]string, bool, error) {
+	if key != c.key {
+		return nil, false, nil
+	}
+	return c.ids, c.complete, nil
+}
+
+// list_findings takes a queue cluster by key, as GET /api/findings?cluster=
+// does: exactly the cluster's findings, with cluster_complete, and an unknown
+// key is invalid params rather than every finding.
+func TestListFindings_ClusterIsTheQueueCardsSet(t *testing.T) {
+	var got finding.Filter
+	h := NewHandler(fakeAssets{}, recordingFindings{got: &got}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{}).WithQueueClusters(fixedClusters{key: "CVE-1|remediate", ids: []string{"f1", "f2"}})
+	out := fencedBody(t, callTool(t, viewerCtx(), h, "list_findings", map[string]any{"cluster": "CVE-1|remediate"}))
+	assert.Equal(t, []string{"f1", "f2"}, got.IDIn)
+	assert.Equal(t, false, out["cluster_complete"])
+
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_findings", map[string]any{"cluster": "gone|remediate"}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_findings", map[string]any{"cluster": "CVE-1|remediate", "ids": "f1"}), codeInvalidParams)
+	bare := NewHandler(fakeAssets{}, recordingFindings{got: &got}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	requireRPCError(t, callTool(t, viewerCtx(), bare, "list_findings", map[string]any{"cluster": "CVE-1|remediate"}), codeInvalidParams)
+}

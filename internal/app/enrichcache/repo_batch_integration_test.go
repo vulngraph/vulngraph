@@ -69,8 +69,9 @@ func applyLaterAlters(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tab
 		require.NoError(t, err)
 		parts := strings.SplitN(string(data), "-- +goose Up", 2)
 		up := strings.SplitN(parts[len(parts)-1], "-- +goose Down", 2)[0]
-		for _, stmt := range strings.Split(up, ";") {
-			stmt = strings.TrimSpace(stripSQLComments(stmt))
+		// Strip comments before splitting: a comment may itself contain ';'.
+		for _, stmt := range strings.Split(stripSQLComments(up), ";") {
+			stmt = strings.TrimSpace(stmt)
 			for _, table := range tables {
 				if strings.HasPrefix(stmt, "ALTER TABLE "+table+" ") {
 					_, err := pool.Exec(ctx, stmt)

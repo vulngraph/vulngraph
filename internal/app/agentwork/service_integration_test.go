@@ -57,10 +57,10 @@ func TestAgentWork_ProposalLifecycle(t *testing.T) {
 
 	_, err = svc.RequestReview(agent, p.ID, "is stopping it safe?", "")
 	require.NoError(t, err)
-	own, err := svc.Queue(agent, []string{KindReview}, 0)
+	own, _, err := svc.Queue(agent, []string{KindReview}, 0)
 	require.NoError(t, err)
 	require.NotContains(t, workIDsFor(own, p.ID), p.ID, "the proposer does not see its own review request")
-	queue, err := svc.Queue(reviewer, []string{KindReview}, 0)
+	queue, _, err := svc.Queue(reviewer, []string{KindReview}, 0)
 	require.NoError(t, err)
 	review := findFor(t, queue, p.ID)
 	_, err = svc.Claim(reviewer, review.ID)
@@ -75,7 +75,7 @@ func TestAgentWork_ProposalLifecycle(t *testing.T) {
 
 	_, err = svc.Decide(human, p.ID, StatusChangesRequested, "follow the reviewer")
 	require.NoError(t, err)
-	decided, err := svc.Queue(agent, []string{KindProposalDecided}, 0)
+	decided, _, err := svc.Queue(agent, []string{KindProposalDecided}, 0)
 	require.NoError(t, err)
 	require.Contains(t, findFor(t, decided, p.ID).Instructions, "follow the reviewer")
 
@@ -192,7 +192,7 @@ func TestAgentWork_ClaimsAndAddressing(t *testing.T) {
 	addressed, err := svc.CreateWork(human, NewWorkItem{SubjectKind: SubjectFinding, SubjectID: "f-" + uuid.NewString(), Title: "look", Assignee: aRef})
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = svc.repo.Cancel(context.Background(), addressed.ID, time.Now()) })
-	bq, err := svc.Queue(b, nil, 0)
+	bq, _, err := svc.Queue(b, nil, 0)
 	require.NoError(t, err)
 	require.NotContains(t, workIDs(bq), addressed.ID)
 	_, err = svc.Claim(b, addressed.ID)
@@ -226,7 +226,7 @@ func TestAgentWork_AccountLimitedAgentSeesOnlyItsOwnWork(t *testing.T) {
 		_, _ = svc.repo.Cancel(context.Background(), mine.ID, time.Now())
 	})
 
-	q, err := svc.Queue(limited, nil, 0)
+	q, _, err := svc.Queue(limited, nil, 0)
 	require.NoError(t, err)
 	require.Contains(t, workIDs(q), mine.ID)
 	require.NotContains(t, workIDs(q), open.ID)
@@ -236,7 +236,7 @@ func TestAgentWork_AccountLimitedAgentSeesOnlyItsOwnWork(t *testing.T) {
 	require.NoError(t, err)
 
 	unlimited := agentCtx(ctx, "u-it-l", "key-u-"+uuid.NewString(), auth.RoleAnalyst)
-	q, err = svc.Queue(unlimited, nil, 0)
+	q, _, err = svc.Queue(unlimited, nil, 0)
 	require.NoError(t, err)
 	require.Contains(t, workIDs(q), open.ID, "an unlimited agent still sees the open pool")
 
@@ -249,7 +249,7 @@ func TestAgentWork_AccountLimitedAgentSeesOnlyItsOwnWork(t *testing.T) {
 	review, err := svc.RequestReview(proposer, p.ID, "check this", ref)
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = svc.repo.Cancel(context.Background(), review.ID, time.Now()) })
-	q, err = svc.Queue(limited, nil, 0)
+	q, _, err = svc.Queue(limited, nil, 0)
 	require.NoError(t, err)
 	require.NotContains(t, workIDs(q), review.ID)
 	// Out of scope reads as absent, so the refusal names nothing about the change.

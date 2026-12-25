@@ -46,6 +46,9 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 		return result, err
 	}
 	if len(walk.nodes) == 0 {
+		// An AWS identity that reaches nothing modelled is a floor of 0, as
+		// BlastRadiusAccounts reports it, never "touches nothing".
+		result.LowerBound = blastLowerBoundFor(dir, result.Assets)
 		return result, nil
 	}
 	ids := blastNodeIDs(walk.nodes)
@@ -72,12 +75,18 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if dir == DirAttack && len(result.Assets) == 1 && len(result.Sentinels) > 0 {
 		return result, fmt.Errorf("BlastRadius: %w", BlastOnlySentinels(seed.Type))
 	}
-	if dir == DirAttack || dir == DirOut {
-		// Outward, an AWS identity's unmodelled grants are reach the walk
-		// misses; inward they are not what is asked.
-		result.LowerBound = BlastLowerBoundOf(result.Assets)
-	}
+	result.LowerBound = blastLowerBoundFor(dir, result.Assets)
 	return result, nil
+}
+
+// blastLowerBoundFor is why a walk in dir over assets is a floor. Outward, an
+// AWS identity's unmodelled grants are reach the walk misses; inward they are
+// not what is asked.
+func blastLowerBoundFor(dir Direction, assets []Asset) string {
+	if dir == DirAttack || dir == DirOut {
+		return BlastLowerBoundOf(assets)
+	}
+	return ""
 }
 
 // BlastRadiusAccounts uses the identical traversal and node budget as the full

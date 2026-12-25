@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
 // ErrUnusablePlanText is the answer of CheckPlanText: a plan's summary or
@@ -126,6 +128,8 @@ func trimUnpairedClosers(text string) string {
 // it.”}<br>" reads "…on it."), as is a trailing } or ] that closes nothing
 // ("…running it.}"), a closing single quote nothing opened ("…acting.'") and
 // a doubled full stop ("…acting..").
+// The prompt fence's escape marker the model copies from fenced text
+// ("untrusted_ESCAPED") reads as the word it escaped (promptfence.Unescape).
 // The residue is the close of a JSON string whose opening quote was never in
 // the field, so it is removed only when its quote has no partner: an odd
 // number of unescaped straight quotes, or a ” with no “ for it. A plan that
@@ -133,7 +137,7 @@ func trimUnpairedClosers(text string) string {
 // The reasoner applies it to every fresh plan and Decide to every cached one;
 // the decision and queue responses apply it to rows recorded before it.
 func CleanPlanText(text string) string {
-	text = lineBreak.ReplaceAllStringFunc(stripInvisible(StripControlTokens(text)), func(m string) string {
+	text = lineBreak.ReplaceAllStringFunc(promptfence.Unescape(stripInvisible(StripControlTokens(text))), func(m string) string {
 		if strings.HasSuffix(m, "\n") {
 			return "\n"
 		}

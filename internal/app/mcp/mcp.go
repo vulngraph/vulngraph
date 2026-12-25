@@ -144,6 +144,11 @@ type (
 	// ConnectorLister lists available connectors. connector.Service implements it.
 	ConnectorLister interface {
 		List(ctx context.Context, enabledOnly bool) ([]connector.Connector, error)
+		// AllScopeReads is each connector's oldest full scope reads.
+		AllScopeReads(ctx context.Context) (map[string]connector.ScopeReads, error)
+		// AccountsByConnector maps each enabled AWS connector's id to the
+		// account it reads.
+		AccountsByConnector(ctx context.Context) (map[string]string, error)
 	}
 	// ActionExecutor runs a cloud remediation action. *executor.Service satisfies it.
 	ActionExecutor interface {
@@ -160,16 +165,19 @@ type tool struct {
 	Annotations toolAnnotations `json:"annotations"`
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
-	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
+	// pages is the top-level result list its cursor pages, for a tool whose
+	// every form pages; pagesFor replaces it for a tool with forms that do
+	// not. One of the two is set exactly when the tool takes a cursor.
+	pages string
 	// pageUnit is the entry key whose distinct values limit counts, when limit
 	// does not count entries (list_note_suggestions counts accounts).
 	pageUnit string
-	// pagedWhen reports whether a call's form takes cursor and limit; nil means
-	// every form does. narrow, when set, is the truncation advice on how to
-	// narrow a call, built from its own arguments; nil names the schema's
-	// filters the call did not pass.
-	pagedWhen func(args map[string]any) bool
-	narrow    func(args map[string]any) string
+	// pagesFor names the list a call's form pages, or "" for a form that
+	// takes no cursor or limit. narrow, when set, is the truncation advice on
+	// how to narrow a call, built from its own arguments; nil names the
+	// schema's filters the call did not pass.
+	pagesFor func(args map[string]any) string
+	narrow   func(args map[string]any) string
 }
 
 // Handler is the MCP JSON-RPC endpoint.
@@ -192,6 +200,10 @@ type Handler struct {
 	packageFindings assetctx.PackageFindings // findings on an image's or VM's packages; nil => package_findings known=false
 	assetDetails    AssetDetailSource        // owner and exposure tier on get_asset_context; nil => both left out
 	assetRisk       AssetRiskReader          // finding risk on get_asset_context; nil => risk_known=false
+	// assetPackageRisk rolls an image's package findings into that risk; nil
+	// => an image's risk_known=false.
+	assetPackageRisk asset.PackageRiskReader
+	assetSummary     AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -203,10 +215,11 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
 			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
 			"a lower bound; blast_radius_lower_bound true means the walk holds an AWS role or user whose data-plane and out-of-inventory assume grants are not modelled, or stopped at its 500-asset budget, so the count is a lower bound too, never 'reaches little' (blast_radius_lower_bound_reason says what is missing); blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
-			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked. At most " +
+			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked; a row with risk_unknown_reason (a container image, whose findings sit on its packages) has no max_score and ranks first, never as 0. At most " +
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
 			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
-			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED. " +
+			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED (risk_unknown_reason says why when it is not a failed read). " +
+			"On a container image, finding_count and max_score include the findings on the packages it ships (risk_includes_packages true); when those could not be read, risk_known is false. " +
 			"On an AWS IAM role or user, admin_known false means its admin signal is UNKNOWN (a policy, boundary or SCP was not fully read), never 'not admin'; is_admin is present only beside admin_known true, and admin_denies names the narrow Denies an admin holds (a region lock, a guardrail); admin_unless_scp true (beside admin_known false) means its own and boundary policies grant admin and only the unread SCPs keep it unknown: admin unconfirmed, never admin. " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),
@@ -253,7 +266,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"notes holds at most " + fmt.Sprint(maxContextNotes) + " and code_links at most " + fmt.Sprint(maxContextCodeLinks) +
 			" (notes_truncated and code_links_truncated say more exist; list_notes reads every note), and the blast graph at most " +
 			fmt.Sprint(maxContextGraphAssets) + " assets (the seed, then highest risk first) and " + fmt.Sprint(maxContextGraphEdges) + " edges among them (blast.graph_*_truncated; the totals cover the whole walk). " +
-			"exposure.edge_known false means the exposed_to_internet read failed, so internet_facing false is then NOT MEASURED; edge_tier is present only when it is true, and is reachable for a package whose must-fix verdict rests on a modeled internet path to a workload running it. " +
+			"exposure.edge_known false means the exposed_to_internet read failed, so internet_facing false is then NOT MEASURED, and internet_reachable is null rather than false; edge_tier is present only when it is true, and is reachable for a package whose must-fix verdict rests on a modeled internet path to a workload running it. " +
 			"exposure.privesc_peer_finding is a ciem_privesc finding on this resource: false means none was found, NEVER that the identity is unprivileged; exposure.privilege_tier is the identity's own CIEM tier, and only standard means not privileged (unknown means its permissions were not fully read). " +
 			"cve carries EPSS, KEV and the fixed version for a CVE finding (cve.epss_known false means no EPSS score, never a 0% probability); identity the role a workload executes as; supply_chain the repositories and workloads behind repository_lineage, at most " +
 			fmt.Sprint(maxContextLineage) + " of each (repo_ids_truncated and workloads_truncated say more exist); and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
@@ -273,7 +286,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	h.registerCompliance(comp)
 	// get_graph_stats — only registered when a GraphStats provider is available.
 	if stats != nil {
-		h.registerGraphStats(stats)
+		h.registerGraphStats(stats, cypher)
 	}
 
 	// suppress_finding silences a low-urgency finding (tools_suppress.go).

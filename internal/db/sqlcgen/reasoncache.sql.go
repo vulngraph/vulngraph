@@ -12,6 +12,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPendingReasoning = `-- name: CountPendingReasoning :many
+SELECT plan_action_class, count(*)::bigint AS n FROM reasoning_cache
+WHERE outcome IN ('parked_for_approval', 'escalated')
+GROUP BY plan_action_class
+`
+
+type CountPendingReasoningRow struct {
+	PlanActionClass string
+	N               int64
+}
+
+// How many decisions await a governor, per action class: what the queue's
+// capped scan is measured against, so a cut is reported, never silent.
+func (q *Queries) CountPendingReasoning(ctx context.Context) ([]CountPendingReasoningRow, error) {
+	rows, err := q.db.Query(ctx, countPendingReasoning)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountPendingReasoningRow
+	for rows.Next() {
+		var i CountPendingReasoningRow
+		if err := rows.Scan(&i.PlanActionClass, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getReasoningCache = `-- name: GetReasoningCache :one
 SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache WHERE finding_id = $1
 `
@@ -48,7 +81,10 @@ const listPendingReasoning = `-- name: ListPendingReasoning :many
 SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
   AND ($2::text IS NULL OR plan_action_class = $2)
-ORDER BY decided_at DESC
+ORDER BY CASE plan_action_class
+    WHEN 'isolate' THEN 0 WHEN 'destroy' THEN 1 WHEN 'remediate' THEN 2 WHEN 'modify' THEN 3
+    WHEN 'observe' THEN 5 ELSE 4 END,
+  decided_at DESC
 LIMIT $1
 `
 
@@ -57,14 +93,66 @@ type ListPendingReasoningParams struct {
 	ActionClass pgtype.Text
 }
 
-// Decisions awaiting a human governor: parked-for-approval or escalated, newest
-// first. The govern queue composes these with finding context and excludes any
+// Decisions awaiting a human governor: parked-for-approval or escalated,
+// ranked by action class before the limit (isolate, destroy, remediate,
+// modify, any other class, then observe) and newest first within a class, so
+// a full scan window cuts observe decisions before any containment or fix.
+// The govern queue composes these with finding context and excludes any
 // finding that already has a verdict. action_class narrows the scan to a
 // single action class (NULL means unfiltered) — filtered server-side, ahead of
 // the limit, so a narrow filter can't be starved by unrelated rows filling the
 // capped scan window (mirrors respond.ListDecisions' filter-before-cap).
 func (q *Queries) ListPendingReasoning(ctx context.Context, arg ListPendingReasoningParams) ([]ReasoningCache, error) {
 	rows, err := q.db.Query(ctx, listPendingReasoning, arg.Limit, arg.ActionClass)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReasoningCache
+	for rows.Next() {
+		var i ReasoningCache
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.Fingerprint,
+			&i.PlanActionClass,
+			&i.PlanSummary,
+			&i.PlanRationale,
+			&i.Outcome,
+			&i.DecidedAt,
+			&i.ConfidenceBand,
+			&i.ConfidenceScore,
+			&i.EffectiveN,
+			&i.SampleCount,
+			&i.BlastRadius,
+			&i.CoveConcerns,
+			&i.SafetyBand,
+			&i.RepeatCount,
+			&i.LastRepeatedAt,
+			&i.EscalationReason,
+			&i.BlastRadiusKnown,
+			&i.ContextFingerprint,
+			&i.BlastRadiusLowerBound,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingReasoningFor = `-- name: ListPendingReasoningFor :many
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound FROM reasoning_cache
+WHERE outcome IN ('parked_for_approval', 'escalated')
+  AND finding_id = ANY($1::text[])
+`
+
+// The pending decisions of the given findings, whatever the queue's scan
+// window holds: a verdict names its targets, so it must find them all.
+func (q *Queries) ListPendingReasoningFor(ctx context.Context, findingIds []string) ([]ReasoningCache, error) {
+	rows, err := q.db.Query(ctx, listPendingReasoningFor, findingIds)
 	if err != nil {
 		return nil, err
 	}

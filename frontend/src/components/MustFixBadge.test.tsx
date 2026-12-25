@@ -22,6 +22,12 @@ test("routine on an observed-exposed resource never reads not urgent", () => {
   );
 });
 
+test("routine on a possibly exposed resource says possibly exposed, never not urgent", () => {
+  render(<MustFixBadge cls="routine" state="enriched" possibleAccess />);
+  expect(screen.queryByText(/Not urgent/)).toBeNull();
+  expect(screen.getByText(/Possibly exposed/).closest("span")).toHaveAttribute("title", expect.stringMatching(/possible but not confirmed/));
+});
+
 test("must fix covers an observed active compromise on its own", () => {
   render(<MustFixBadge cls="must_fix" state="enriched" />);
   expect(screen.getByText(/Urgent/).closest("span")).toHaveAttribute(

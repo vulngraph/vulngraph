@@ -19,12 +19,13 @@ type fakeDrift struct {
 	err       error
 	gotSince  time.Duration
 	gotLimit  int
+	got       asset.DriftQuery
 	callCount int
 }
 
-func (f *fakeDrift) EventsRead(_ context.Context, since time.Duration, limit int) (asset.DriftRead, error) {
+func (f *fakeDrift) Read(_ context.Context, q asset.DriftQuery) (asset.DriftRead, error) {
 	f.callCount++
-	f.gotSince, f.gotLimit = since, limit
+	f.gotSince, f.gotLimit, f.got = q.Since, q.Limit, q
 	return f.read, f.err
 }
 
@@ -79,12 +80,46 @@ func TestListDriftEvents_InvalidParams(t *testing.T) {
 		"negative limit":   {"limit": -1},
 		"limit over cap":   {"limit": 501},
 		"limit not number": {"limit": "ten"},
+		"unknown kind":     {"kind": "exposed"},
+		"until not a time": {"until": "yesterday"},
+		"forged cursor":    {"cursor": "not-a-cursor"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			requireRPCError(t, callTool(t, viewerCtx(), h, "list_drift_events", args), codeInvalidParams)
 		})
 	}
 	require.Zero(t, f.callCount, "invalid params never reach the reader")
+}
+
+// The feed pages: a cut read gives next_cursor, the cursor continues after
+// the last event it names, until ends the window, kind narrows the read, and
+// a cursor and until together keep the tighter bound.
+func TestListDriftEvents_PagesWithCursorUntilAndKind(t *testing.T) {
+	last := asset.DriftKey{At: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC), AssetID: "a3"}
+	f := &fakeDrift{read: asset.DriftRead{Events: driftEvents(), Truncated: true, Next: last}}
+	h := newHandler().WithDriftEvents(f)
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", map[string]any{"kind": "new_exposure"}))
+	require.Equal(t, asset.DriftKindNewExposure, f.got.Kind)
+	require.True(t, f.got.After.IsZero())
+	cursor, ok := got["next_cursor"].(string)
+	require.True(t, ok, "a cut read gives a cursor")
+
+	fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", map[string]any{"cursor": cursor}))
+	require.Equal(t, last.AssetID, f.got.After.AssetID)
+	require.True(t, f.got.After.At.Equal(last.At))
+
+	until := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", map[string]any{"until": until.Format(time.RFC3339)}))
+	require.True(t, f.got.After.At.Equal(until))
+	require.Empty(t, f.got.After.AssetID)
+
+	fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", map[string]any{"until": until.Format(time.RFC3339), "cursor": cursor}))
+	require.True(t, f.got.After.At.Equal(until), "the earlier until is the tighter bound")
+
+	f.read = asset.DriftRead{Events: driftEvents()}
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", nil))
+	require.NotContains(t, got, "next_cursor", "the last page has no cursor")
 }
 
 func TestListDriftEvents_FailureIsAnError(t *testing.T) {

@@ -112,6 +112,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Blast.GraphAssets[].ID":                 "$.blast.graph_assets[].id",
 	"$.Blast.GraphAssets[].Name":               "$.blast.graph_assets[].name",
 	"$.Blast.GraphAssets[].Score":              "$.blast.graph_assets[].max_score",
+	"$.Blast.GraphAssets[].ScoreUnknown":       "$.blast.graph_assets[].risk_unknown",
 	"$.Blast.GraphAssets[].Type":               "$.blast.graph_assets[].type",
 	"$.Blast.GraphEdgeCounts.x":                "$.blast.graph_edge_counts.x",
 	"$.Blast.GraphEdgesTotal":                  "$.blast.graph_edges_total",
@@ -123,6 +124,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Blast.TopReachable[].ID":                "$.blast.top_reachable[].id",
 	"$.Blast.TopReachable[].Name":              "$.blast.top_reachable[].name",
 	"$.Blast.TopReachable[].Score":             "$.blast.top_reachable[].max_score",
+	"$.Blast.TopReachable[].ScoreUnknown":      "$.blast.top_reachable[].risk_unknown",
 	"$.Blast.TopReachable[].Type":              "$.blast.top_reachable[].type",
 	"$.Blast.Truncated":                        "$.blast.truncated",
 	"$.Blast.UnmeasuredReason":                 "$.blast.unmeasured_reason",
@@ -344,7 +346,7 @@ func TestGetFindingContext_KeepsEveryOldField(t *testing.T) {
 	var fc findingctx.FindingContext
 	(&sentinels{}).fill(reflect.ValueOf(&fc).Elem())
 	// The finding page lists only edges between its listed assets.
-	fc.Blast.GraphAssets = append(fc.Blast.GraphAssets, respond.AssetRef{ID: "v-dst", Name: "v-dst-name", Type: "v-dst-type", Score: 1})
+	fc.Blast.GraphAssets = append(fc.Blast.GraphAssets, respond.AssetRef{ID: "v-dst", Name: "v-dst-name", Type: "v-dst-type", Score: 1, ScoreUnknown: true})
 	fc.Blast.GraphEdges[0].SrcID, fc.Blast.GraphEdges[0].DstID = fc.Blast.GraphAssets[0].ID, "v-dst"
 	old := jsonLeafValues(t, fc)
 

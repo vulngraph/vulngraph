@@ -44,15 +44,35 @@ import (
 // argument's name (ClickHouse's ILLEGAL_AGGREGATION). type is filtered again
 // after argMax: an asset whose latest type is outside the set is not sampled.
 //
+// Each sample also counts the live assets of its shape and names up to
+// maxSampleIDs of them (whichever ClickHouse reads first), so a check that
+// cannot evaluate a shape can say which assets it is missing evidence on.
+//
+// An asset row its connector's latest successful sync did not see is not
+// inventory: spec.Sweeps binds as two parallel arrays (connector IDs, then
+// each one's cutoff in Unix seconds), and a row whose latest
+// prov_connector_id is among them with a last_seen before that cutoff is
+// left out. A row naming no listed connector stays (nothing says it is gone).
+// A row in a region its connector's sync leaves out (a third parallel array,
+// each sweep's unread regions) stays too when its region's scope read it
+// (asset.MetaReadScope): that sync never read it, so it is not gone, but it
+// is not current evidence either, so its sample is marked unread and gives
+// no check evaluated credit. A globally listed row there (an S3 bucket) was
+// read whatever its region, so one the sweep no longer returns is swept.
+//
 // Placeholders bind in text order: value keys, probe providers, probe types,
-// probe key sets, then the type set twice.
+// probe key sets, then the type set twice, then the sweep connectors,
+// cutoffs and unread regions.
 //
 // Not a const: it concatenates asset.InventoryReadCond, a package-level var.
 var inventorySamples = `SELECT provider, type,
 		arrayMap(kv -> kv.1, evidence) AS evidence_keys,
-		arrayMap(kv -> kv.2, evidence) AS evidence_values
+		arrayMap(kv -> kv.2, evidence) AS evidence_values,
+		count() AS members,
+		groupArray(` + maxSampleIDsSQL + `)(id) AS member_ids,
+		unread
 	FROM (
-		SELECT provider, type,
+		SELECT id, provider, type, unread,
 			arrayMap(kv -> (kv.1, multiIf(
 				kv.1 = 'permissions', if(kv.2 = '', '', 'observed'),
 				has(CAST(? AS Array(String)), kv.1), kv.2,
@@ -62,16 +82,19 @@ var inventorySamples = `SELECT provider, type,
 				provider = 'oci' AND kv.1 IN ('ingress', 'egress'), if(isValidJSON(kv.2) AND JSONType(kv.2) = 'Array', '[]', kv.2),
 				'')), raw) AS evidence
 		FROM (
-			SELECT provider, type, raw, arrayMap(kv -> kv.1, raw) AS present
+			SELECT id, provider, type, unread, raw, arrayMap(kv -> kv.1, raw) AS present
 			FROM (
-				SELECT provider, type,
+				SELECT id, provider, type,
+					toUInt8(sweep != 0 AND NOT seen) AS unread,
 					arraySort(arrayFilter(kv -> has([%[2]s], kv.1), JSONExtractKeysAndValues(metadata, 'String'))) AS raw
 				FROM (
-					SELECT asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata FROM (
+					SELECT id, asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata,
+						asset_region AS region FROM (
 						SELECT id,
 							argMax(provider, synced_at) AS asset_provider,
 							argMax(type, synced_at) AS asset_type,
 							argMax(metadata, synced_at) AS asset_md,
+							argMax(region, synced_at) AS asset_region,
 							max(last_seen) AS latest_seen
 						FROM assets
 						WHERE type IN (%[1]s)
@@ -79,10 +102,14 @@ var inventorySamples = `SELECT provider, type,
 					)
 				)
 				WHERE type IN (%[1]s) AND ` + asset.InventoryReadCond + `
+					AND ((indexOf(CAST(? AS Array(String)), JSONExtractString(metadata, 'prov_connector_id')) AS sweep) = 0
+						OR (toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep] AS seen)
+						OR (has(CAST(? AS Array(Array(String)))[sweep], region)
+							AND JSONExtractString(metadata, '` + asset.MetaReadScope + `') = '` + asset.ReadScopeRegion + `'))
 			)
 		)
 	)
-	GROUP BY provider, type, evidence`
+	GROUP BY provider, type, evidence, unread`
 
 // sgRulesDecodable holds when kv.2 is a rule list checks.decodeSGRules
 // provably accepts: empty, or a JSON array of objects whose keys are distinct
@@ -111,6 +138,13 @@ const sgRulesDecodable = `(kv.2 = '' OR (isValidJSON(kv.2) AND JSONType(kv.2) = 
 //
 // Not a const: it concatenates asset.InventoryReadCond, a package-level var.
 var inventoryProviders = `SELECT provider FROM assets WHERE ` + asset.InventoryReadCond + ` GROUP BY provider`
+
+// maxSampleIDs bounds the asset IDs one sample names (maxSampleIDsSQL is the
+// same number as SQL text).
+const (
+	maxSampleIDs    = 10
+	maxSampleIDsSQL = "10"
+)
 
 // inventoryTimeout bounds the sample read; it scans the gated assets table.
 const inventoryTimeout = 30 * time.Second
@@ -144,7 +178,7 @@ func NewCHInventory(ch *db.CH) *CHInventory { return &CHInventory{ch: ch} }
 
 // Samples implements Inventory. spec.Keys must be non-empty: with no evidence
 // keys nothing is known to make an asset evaluable.
-func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]asset.Asset, error) {
+func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample, error) {
 	if len(spec.Types) == 0 {
 		return nil, nil
 	}
@@ -164,12 +198,20 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]asset.A
 	valueKeys := append([]string{}, spec.ValueKeys...) // never nil: binds as []
 	args := []any{valueKeys, probeProviders, probeTypes, probeKeys}
 	args = append(append(append(args, keyArgs...), typeArgs...), typeArgs...)
-	var out []asset.Asset
+	sweepIDs, sweepCutoffs, sweepUnread := []string{}, []int64{}, [][]string{} // never nil: binds as []
+	for _, sw := range spec.Sweeps {
+		sweepIDs, sweepCutoffs = append(sweepIDs, sw.ConnectorID), append(sweepCutoffs, sw.Before.Unix())
+		sweepUnread = append(sweepUnread, append([]string{}, sw.Unread...))
+	}
+	args = append(args, sweepIDs, sweepCutoffs, sweepUnread)
+	var out []Sample
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var provider, typ string
-			var ks, vs []string
-			if err := rows.Scan(&provider, &typ, &ks, &vs); err != nil {
+			var ks, vs, ids []string
+			var members uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
+			var unread uint8
+			if err := rows.Scan(&provider, &typ, &ks, &vs, &members, &ids, &unread); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			if len(ks) != len(vs) {
@@ -179,7 +221,7 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]asset.A
 			for i, k := range ks {
 				a.Metadata[k] = vs[i]
 			}
-			out = append(out, a)
+			out = append(out, Sample{Asset: a, Members: int(members), MemberIDs: ids, Unread: unread != 0})
 		}
 		return rows.Err()
 	}, fmt.Sprintf(inventorySamples, typePH, keyPH), args...)

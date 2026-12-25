@@ -411,6 +411,17 @@ func (p *SupplyChainPath) coverageSentence() string {
 	return fmt.Sprintf("Only %d of %d repository SBOMs were read, so other repositories may also depend on it.", p.SBOM.Read, p.SBOM.Total())
 }
 
+// ReportedWorkloadRead is WorkloadRead as a reader is told it. A complete read
+// of the lineage edges is not a complete answer while a container runtime has
+// no workload inventory (InventoryGap): workloads there were never observed,
+// so the read is unknown, never complete.
+func (p *SupplyChainPath) ReportedWorkloadRead() LineageRead {
+	if p.WorkloadRead == LineageComplete && p.InventoryGap != "" {
+		return LineageUnknown
+	}
+	return p.WorkloadRead
+}
+
 // Summary is the evidence statement shared by the human narrative and the
 // reasoning prompt. Counts describe only the observed endpoints.
 func (p *SupplyChainPath) Summary() string {

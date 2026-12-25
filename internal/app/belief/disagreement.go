@@ -25,7 +25,7 @@ var decisiveMustFixClasses = map[string]bool{
 // NeedsAdjudication reports whether a finding is ambiguous enough to warrant
 // the N-sample adversarial adjudicator: a high raw band whose must-fix class
 // is not one Reconcile already decides — "" (unenriched), "elevated" (partial
-// signal), or "routine" (the classifier found no urgency evidence, which a
+// signal), "unproven" (an escalation nobody measured), or "routine" (the classifier found no urgency evidence, which a
 // high raw band contradicts).
 //
 // The default arm is deliberately "adjudicate": an unrecognized class costs

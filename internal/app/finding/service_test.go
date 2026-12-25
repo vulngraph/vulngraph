@@ -195,6 +195,10 @@ func (f *fakeRepo) OpenKeysByConnector(_ context.Context, source, connectorID st
 // condition (an empty page means the walk is past the end) is exercised against
 // realistic data — and so the ordering is by id, which is what makes the walk
 // converge even when every candidate shares an enriched_at.
+func (f *fakeRepo) OpenKEVIDsBehindCutoff(context.Context, time.Time, string, int) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeRepo) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
 	var ids []string
 	for _, fnd := range f.stored {
@@ -354,6 +358,10 @@ func (f *fakeRepo) OpenResourceCounts(context.Context, []ControlCheck, []Exclude
 	return map[string]ResourceCount{}, map[string]ResourceCount{}, nil
 }
 
+func (f *fakeRepo) OpenGradeCounts(context.Context, []ControlCheck, []ControlCheckResource, []ExcludedScope) (map[ControlCheck]GradeCounts, error) {
+	return map[ControlCheck]GradeCounts{}, nil
+}
+
 func (f *fakeRepo) OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error) {
 	named, err := f.OpenResourcesByCheck(ctx, checkIDs, excl)
 	out := map[string]CheckResources{}
@@ -377,7 +385,7 @@ func (f *fakeRepo) OpenCheckIDs(_ context.Context, _ string, _ []ExcludedScope) 
 	return OpenChecks{Live: slices.Sorted(maps.Keys(live)), Declared: slices.Sorted(maps.Keys(declared))}, nil
 }
 
-func (f *fakeRepo) Clusters(_ context.Context, filter Filter) ([]Cluster, int, error) {
+func (f *fakeRepo) Clusters(_ context.Context, filter Filter, _ ClusterPage) ([]Cluster, int, error) {
 	f.filter = filter
 	byCheck := map[string]*Cluster{}
 	res := map[string]map[string]bool{}
@@ -451,7 +459,7 @@ func TestClusters_GroupsByCheck(t *testing.T) {
 		{ID: "3", CheckID: "aws-privesc-01", Title: "IAM privesc", Severity: SeverityCritical, Source: "cspm", ResourceID: "u1", Score: 70, ScoreBand: "pipeline"},
 		{ID: "4", CheckID: "CVE-2023-44487", Title: "HTTP/2", Severity: SeverityHigh, Source: "supply_chain", ResourceID: "pkg1", Score: 90, ScoreBand: "page"},
 	}}
-	got, total, err := NewService(repo).Clusters(context.Background(), Filter{})
+	got, total, err := NewService(repo).Clusters(context.Background(), Filter{}, ClusterPage{})
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	require.Equal(t, 2, total)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
@@ -113,6 +114,35 @@ func excludedRegions(c connector.Connector) []ExcludedRegion {
 	return out
 }
 
+// SweepAllowance is how far a live asset's last_seen may trail its
+// connector's latest successful, complete sync. last_seen is stamped when a
+// sweep writes, and an unchanged set is written at most every
+// asset.RestampWriteInterval, with up to a sync backoff between sweeps
+// (TestRestampWriteIntervalFitsEveryStampReader pins that it covers both).
+// A row further behind was not seen by that sync.
+const SweepAllowance = connector.DefaultStaleAfter + asset.RestampWriteInterval
+
+// connectorSweeps is, per healthy connector whose latest sync completed in
+// full (connectorStaleReason "", PartialStreak 0), the cutoff before which an
+// asset row it wrote was not seen by that sync. A partial sync still moves
+// last_success_at although it skipped scopes, so after two partials that
+// skipped a region a cutoff from it would drop that region's live rows and
+// read their control as passing: only a complete sync vouches for every
+// scope. A stale, partial or never-synced connector gives none: what its sync
+// did not read is no evidence of deletion.
+func connectorSweeps(conns []connector.Connector, now time.Time) []ConnectorSweep {
+	var out []ConnectorSweep
+	for _, c := range conns {
+		// A row with no prov_connector_id reads as "", which no connector is.
+		if c.ID == "" || !c.Enabled || c.LastSuccessAt == nil || c.PartialStreak != 0 || connectorStaleReason(c, now) != "" {
+			continue
+		}
+		unread := append(slices.Clip(c.ExcludedRegions), c.UnreachableRegions...)
+		out = append(out, ConnectorSweep{ConnectorID: c.ID, Before: c.LastSuccessAt.Add(-SweepAllowance), Unread: unread})
+	}
+	return out
+}
+
 // connectorStaleReason is why an enabled connector cannot vouch for its
 // cloud's inventory, or "" when it can. A never-synced connector is stale from
 // the start (cloudEvidence has always read it so), before Stale's 24h grace.
@@ -142,11 +172,9 @@ func sortedClouds(m map[string]CloudEvidence) []CloudEvidence {
 // the providers with live inventory. Both views read it, so a cloud's
 // has_inventory and stale never depend on which checks a view maps. A
 // provider no connector type collects (unattributed packages) is not a cloud.
-func (s *Service) clouds(ctx context.Context) (map[string]CloudEvidence, error) {
-	conns, err := s.conns.List(ctx, true)
-	if err != nil {
-		return nil, fmt.Errorf("clouds: %w", err)
-	}
+// conns is the caller's one connector list (s.conns.List), shared with the
+// inventory sweep cutoffs.
+func (s *Service) clouds(ctx context.Context, conns []connector.Connector) (map[string]CloudEvidence, error) {
 	providers, err := s.inventory.Providers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("clouds: %w", err)

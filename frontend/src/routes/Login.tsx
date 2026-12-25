@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { useAuthProviders, useLogin, useSessionExpired } from "../lib/queries";
 import { APIError } from "../lib/api";
+import { resumeChatStorage } from "../lib/chatStorage";
 import { browser, rememberReturnPath } from "../lib/returnTo";
 import { Loading } from "../components/ui";
 
@@ -53,6 +54,9 @@ export function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
+
+  // The shell has dropped the old user, so chat may persist after the next sign-in.
+  useEffect(() => resumeChatStorage(), []);
 
   const list = providers.data;
   const ids = new Set((list ?? []).map((p) => p.id));

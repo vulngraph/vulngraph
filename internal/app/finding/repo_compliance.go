@@ -44,6 +44,31 @@ const openResourceCounts = openFindingsCTE + `
 	)
 	GROUP BY GROUPING SETS ((ctl), (check_id))`
 
+// openGradeCounts counts, per control and check, the open live findings by
+// graded severity and score band, over openResourcesByCheck's set of open live
+// findings: the findings the control's state and resource counts read. Pairs
+// bind as two parallel arrays (controls, then their checks), as in
+// openResourceCounts; the excluded (control, check, resource) triples, the
+// resources a compliance exception sets aside, bind as three more. The band
+// is the latest enrichment's, ” for a finding never enriched.
+const openGradeCounts = openFindingsCTE + `
+	SELECT live.ctl, live.check_id, live.severity, fe.score_band, count()
+	FROM (
+		SELECT id, check_id, severity, resource_id, arrayJoin(arrayFilter((c, k) -> k = check_id, ?, ?)) AS ctl
+		FROM open_findings
+		WHERE source != '` + SourceIaC + `'
+			AND (resource_id = '' OR ` + notVerifiedDead + `)
+	) AS live
+	LEFT JOIN (
+		SELECT id, argMax(score_band, enriched_at) AS score_band
+		FROM finding_enrichment
+		WHERE id IN (SELECT id FROM open_findings)
+		GROUP BY id
+	) AS fe ON fe.id = live.id
+	WHERE NOT has(arrayZip(CAST(? AS Array(String)), CAST(? AS Array(String)), CAST(? AS Array(String))),
+		(live.ctl, live.check_id, live.resource_id))
+	GROUP BY live.ctl, live.check_id, live.severity, fe.score_band`
+
 // liveResourceCond keeps a collapsed finding whose latest resource is not
 // verified gone, by notVerifiedDead's rule (a matched assets row whose
 // liveness is false), scoped to the resources of the one check (bound once);
@@ -170,4 +195,65 @@ func (r *CHRepo) OpenResourceCounts(ctx context.Context, pairs []ControlCheck, e
 		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
 	}
 	return byControl, byCheck, nil
+}
+
+// OpenGradeCounts returns, per control/check pair with an open live finding,
+// its findings' counts by graded severity and score band, leaving out the
+// excluded resources. A pair with none is absent.
+//
+// excl drops the findings of admin-excluded regions, as the control's state
+// and resource counts do (excluding); its arguments bind where its gate sits,
+// before the excluded triples.
+func (r *CHRepo) OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource, excl []ExcludedScope) (map[ControlCheck]GradeCounts, error) {
+	out := map[ControlCheck]GradeCounts{}
+	if len(pairs) == 0 {
+		return out, nil
+	}
+	qCtx, cancel := context.WithTimeout(ctx, openResourcesTimeout)
+	defer cancel()
+	seen := map[string]bool{}
+	var checks []string
+	ctls, keys := make([]string, 0, len(pairs)), make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		ctls, keys = append(ctls, p.Control), append(keys, p.Check)
+		if !seen[p.Check] {
+			seen[p.Check] = true
+			checks = append(checks, p.Check)
+		}
+	}
+	// Never nil: an empty exclusion binds as [].
+	exCtls, exChecks, exResources := []string{}, []string{}, []string{}
+	for _, e := range excluded {
+		exCtls, exChecks, exResources = append(exCtls, e.Control), append(exChecks, e.Check), append(exResources, e.Resource)
+	}
+	ph, args := dbutil.CHIn(checks)
+	candidates := fmt.Sprintf(checkCandidates, "check_id IN ("+ph+")")
+	query, exclArgs, err := excluding(fmt.Sprintf(openGradeCounts, candidates, "check_id IN ("+ph+")"), []any{}, excl)
+	if err != nil {
+		return nil, fmt.Errorf("OpenGradeCounts: %w", err)
+	}
+	args = append(append(append(args, args...), ctls, keys), exclArgs...)
+	args = append(args, exCtls, exChecks, exResources)
+	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var ctl, check, severity, band string
+			var n uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
+			if err := rows.Scan(&ctl, &check, &severity, &band, &n); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			k := ControlCheck{Control: ctl, Check: check}
+			g, ok := out[k]
+			if !ok {
+				g = GradeCounts{BySeverity: map[Severity]int{}, ByScoreBand: map[string]int{}}
+			}
+			g.BySeverity[Severity(severity)] += int(n)
+			g.ByScoreBand[band] += int(n)
+			out[k] = g
+		}
+		return rows.Err()
+	}, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("OpenGradeCounts: %w", err)
+	}
+	return out, nil
 }

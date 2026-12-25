@@ -27,6 +27,15 @@ const (
 	ProviderAzure      Provider = "azure"
 )
 
+// KnownProviders is every provider an asset can carry, and
+// ProviderUnattributed, sorted: the values a provider filter can match.
+// TestKnownProvidersCoverEveryProducer keeps it whole. okta and google are
+// the identity collectors' providers.
+var KnownProviders = []string{
+	string(ProviderAWS), string(ProviderAzure), string(ProviderCloudflare), string(ProviderGCP),
+	string(ProviderGitHub), "google", string(ProviderKubernetes), string(ProviderOCI), "okta", ProviderUnattributed,
+}
+
 // ProviderUnattributed is the facet label and filter value for assets with no
 // provider: the image scanner's package assets, found inside scanned
 // container images whose locations each carry their own provider. An empty
@@ -707,7 +716,7 @@ const (
 // resource.
 var unloggedMetadataKeys = append(slices.Clone(CredentialMetadataKeys),
 	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaCodeScanningAlertsReadAt,
-	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt)
+	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt, MetaReadScope)
 
 // loggedMetadataKey reports whether a metadata key's changes belong in the change log.
 func loggedMetadataKey(k string) bool { return !slices.Contains(unloggedMetadataKeys, k) }

@@ -59,6 +59,8 @@ const safetyFreshWindow = 7 * 24 * time.Hour
 //     excludes from classification — so they change nothing today. They are kept
 //     rather than dropped because they are the CORRECT dependents for a package:
 //     if that exclusion is ever lifted, the count is right instead of zero.
+//   - runs_image / runs_container  a workload runs this image or container;
+//     changing it changes what the workload runs
 //
 // Deliberately excluded, each for its own reason:
 //

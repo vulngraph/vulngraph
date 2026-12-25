@@ -411,16 +411,19 @@ const summaryLatestRows = `SELECT sev,band,owner,env,mfc,safe,counted,count() FR
 ) GROUP BY sev,band,owner,env,mfc,safe,counted`
 
 const clustersLatestRows = `SELECT check_id,
- argMax(title,score),argMax(severity,score),source,argMax(remediation,score),uniqExact(remediation),argMax(id,score),max(score),
- argMax(score_band,score),count(),uniqExact(resource_id),max(known_exploited),max(detected_at),count() OVER ()
+ argMin(title,` + topInstanceKey + `),argMin(severity,` + topInstanceKey + `),source,argMin(remediation,` + topInstanceKey + `),uniqExact(remediation),` + topFindingIDExpr + `,max(score),
+ argMin(score_band,` + topInstanceKey + `),count(),uniqExact(resource_id),max(known_exploited),max(detected_at),
+ granted_by,countIf(escalation='` + EscalationProven + `'),countIf(escalation='` + EscalationUnknown + `'),count() OVER ()
  FROM (
  SELECT legacy.id AS id,legacy.check_id AS check_id,legacy.source AS source,legacy.resource_id AS resource_id,
  legacy.title AS title,legacy.severity AS severity,legacy.remediation AS remediation,
- fe.score AS score,fe.score_band AS score_band,fe.known_exploited AS known_exploited,legacy.detected_at AS detected_at
+ fe.score AS score,fe.score_band AS score_band,fe.known_exploited AS known_exploited,legacy.detected_at AS detected_at,
+ legacy.granted_by AS granted_by,legacy.escalation AS escalation
  FROM (
-  SELECT id,check_id,source,resource_id,title,severity,remediation,detected_at FROM findings FINAL
+  SELECT id,check_id,source,resource_id,title,severity,remediation,detected_at,
+  tags['` + GrantedByKey + `'] AS granted_by,tags['` + EscalationKey + `'] AS escalation FROM findings FINAL
   WHERE resolved_at<toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `
  ) legacy LEFT JOIN (
   SELECT id,score,score_band,known_exploited FROM finding_enrichment FINAL
  ) fe ON legacy.id=fe.id
- ) GROUP BY source,check_id ORDER BY max(score) DESC,count() DESC LIMIT ?`
+ ) GROUP BY source,check_id,granted_by ORDER BY max(score) DESC,count() DESC,source,check_id,granted_by LIMIT ? OFFSET ?`

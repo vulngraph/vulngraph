@@ -193,6 +193,13 @@ type fakeSupplyChainReach struct {
 	// deployed package whose walk found every place it runs.
 	runtimeUnproven bool
 	runtimeErr      error
+	// images scripts PackageImages: how many images ship the package.
+	images        int
+	imagesAtLeast bool
+}
+
+func (f fakeSupplyChainReach) PackageImages(context.Context, string) (int, bool, error) {
+	return f.images, f.imagesAtLeast, nil
 }
 
 func (f fakeSupplyChainReach) RepoSBOMFullyRead(context.Context) (bool, error) {
@@ -912,9 +919,10 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
-// Set for enrichcache v23 (a blast floor of 0 reads "blast radius unmeasured:
-// <why>", never "unmeasured beyond a floor of 0").
-const classifyMustFixPin = "0f19c40c1b6702ef9c8d6a01e4edd4340d76ac46d3494edee6a0969d991b5f21"
+// Set for enrichcache v26 (an escalation nobody measured is unproven, below
+// elevated, whatever its reach or blast; one whose targets could not be read
+// is at least elevated, never unproven or routine).
+const classifyMustFixPin = "f1517d0051b903e933095c0a7cb56e3bde4c5b450c613e68286dba5242daf7c3"
 
 func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	bools := []bool{false, true}
@@ -936,7 +944,7 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 									for _, blastKnown := range bools {
 										for _, hops := range hopsSet {
 											for _, blast := range blastSet {
-												for _, escalation := range []string{"", "unknown"} {
+												for _, escalation := range []string{"", "unknown", escalationTargetUnread} {
 													in := mustFixInputs{
 														present: present, reachKnown: reachKnown, hops: hops,
 														reachable: reachable, exploitable: exploitable, blast: blast,
@@ -944,6 +952,7 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 														controlled: controlled, kev: kev, identity: identity,
 														activeThreat:      activeThreat,
 														escalationUnknown: escalation == "unknown",
+														escalationUnread:  escalation == escalationTargetUnread,
 													}
 													for _, floor := range []string{"", "grants not modelled"} {
 														in.blastFloor = floor
@@ -966,7 +975,7 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	sum := sha256.Sum256([]byte(b.String()))
 	got := hex.EncodeToString(sum[:])
 
-	require.Equal(t, 49152, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
+	require.Equal(t, 73728, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
 	require.Equal(t, classifyMustFixPin, got,
 		"classifyMustFix's decision table changed.\n"+
 			"If that was INTENDED: bump the version prefix in enrichcache.Fingerprint (with a changelog\n"+

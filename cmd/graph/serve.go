@@ -195,14 +195,19 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	ownerCfgSvc := ownerconfig.NewService(ownerconfig.NewPGRepo(pool), ownerTagKeys(getenv)).WithAudit(adminAudit)
 	assetSvc.WithOwnerConfig(ownerCfgSvc)
 	findingRepo := finding.NewCHRepo(ch)
+	enrichCache := enrichcache.NewService(enrichcache.NewPGRepo(pool))
 	findingSvc := finding.NewService(findingRepo).WithOwnerConfig(ownerCfgSvc).
 		// A resolve ends the finding's alert episode, so a regression re-alerts.
-		WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool))).
+		WithResolveObserver(enrichCache).
+		// The summary counts the findings still on an older enrichment logic.
+		WithStaleLogic(enrichCache).
 		// A manual resolve is audited; on an API key it must pass the same
 		// rule as MCP suppress_finding.
 		WithAudit(adminAudit).WithAgentGuard(enrich.AgentRefusal).
 		// Findings in an admin-excluded region are last known: they fail no control.
-		WithExcludedScopes(excludedFindingScopes(connectorSvc))
+		WithExcludedScopes(excludedFindingScopes(connectorSvc)).
+		// The findings list folds binary siblings by the Assets list's source groups.
+		WithSourceGroups(assetSvc)
 	// PurgeAndDelete (the confirmed-dead-account admin action) needs both
 	// domains; every other connector operation on this server never touches
 	// them, which is why this is a separate wiring step rather than a
@@ -570,7 +575,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
@@ -584,7 +589,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security: security,
 		Auth:     authHandler,
-		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).
+		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).WithPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithLister(assetList),
 		Connector:       connector.NewHandler(connectorSvc, enqueuer),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),

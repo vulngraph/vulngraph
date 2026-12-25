@@ -126,6 +126,13 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 			reason = "partial must-fix conditions met"
 		}
 		ev = append(ev, Evidence{Clause: reason, Source: "must_fix", Fact: reason})
+	case "unproven":
+		claim = "unproven — a privilege-escalation path whose escalation was not measured (its target's privilege or trust was not read)"
+		reason := in.MustFixReason
+		if reason == "" {
+			reason = "unproven escalation recorded without a reason"
+		}
+		ev = append(ev, Evidence{Clause: reason, Source: "must_fix", Fact: reason})
 	}
 
 	// A page floor outranks the must-fix demotions, exactly as it outranks
@@ -154,6 +161,13 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 	// answer pending confirmation: proposed at medium confidence. A page floor
 	// (KEV, active compromise) is observed exploitation and confirms it.
 	confidence, status := ConfidenceHigh, StatusConfirmed
+	if in.MustFixClass == "unproven" {
+		// The class says its escalation was not measured, so its belief is
+		// always the rule's answer pending confirmation, never confirmed:
+		// thousands of roles sharing one unread grant would otherwise be
+		// confirmed high beliefs.
+		confidence, status = ConfidenceMedium, StatusProposed
+	}
 	// A blank must-fix class is no verdict: the finding was not classified, or
 	// the classifier failed open on missing reach, exposure or deployment
 	// evidence. The severity is then the score's alone, and the belief must not

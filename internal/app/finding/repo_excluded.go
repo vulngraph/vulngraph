@@ -30,10 +30,12 @@ func notVerifiedDeadOrExcluded(n int) string {
 }
 
 // excluding rewrites a compliance read whose liveness gate is notVerifiedDead
-// to drop the excluded scopes' resources too, binding their pairs last. The
-// gate has no placeholders and every such read binds nothing after it, so the
-// pairs go at the end. A query without exactly one gate is an error, never a
-// read that quietly keeps the excluded findings.
+// to drop the excluded scopes' resources too, appending their pairs to args.
+// The gate has no placeholders, so the pairs bind right after every argument
+// before it: a read that binds more after the gate (openGradeCounts) passes
+// only the earlier args and appends the later ones to the result. A query
+// without exactly one gate is an error, never a read that quietly keeps the
+// excluded findings.
 func excluding(query string, args []any, excl []ExcludedScope) (string, []any, error) {
 	if len(excl) == 0 {
 		return query, args, nil

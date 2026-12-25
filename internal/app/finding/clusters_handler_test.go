@@ -48,3 +48,18 @@ func TestNewClustersResponse_FixOnlyWhenInstancesAgree(t *testing.T) {
 		})
 	}
 }
+
+// A privilege-escalation cluster reports its proven and unknown escalations
+// apart, and names its grant; any other cluster carries neither count.
+func TestNewClustersResponse_EscalationCountsApart(t *testing.T) {
+	got := NewClustersResponse([]Cluster{
+		{CheckID: "aws-privesc-15", GrantedBy: "CH-S3 statement 2 (0a1b2c3d)", EscalationProven: 3, EscalationUnknown: 2441},
+		{CheckID: "CVE-2026-1"},
+	}, 2).Items
+	require.Equal(t, "CH-S3 statement 2 (0a1b2c3d)", got[0].GrantedBy)
+	require.NotNil(t, got[0].EscalationProven)
+	require.Equal(t, 3, *got[0].EscalationProven)
+	require.Equal(t, 2441, *got[0].EscalationUnknown)
+	require.Nil(t, got[1].EscalationProven)
+	require.Nil(t, got[1].EscalationUnknown)
+}

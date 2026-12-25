@@ -35,6 +35,7 @@ type fakeRepo struct {
 	unreachable        map[string]map[string]time.Time
 	collecting         map[string][]string
 	orgAccounts        map[string]map[string]OrgAccount
+	orgListCalls       int
 	scopeReads         map[string]map[string]time.Time
 	scopeReadsErr      error
 	// beforeReseal, when set, runs inside ResealConfig before the
@@ -983,4 +984,17 @@ func TestConnectorsCollecting_ReturnsEveryCollector(t *testing.T) {
 	ids, err = svc.ConnectorsCollecting(context.Background(), "sg-unknown")
 	require.NoError(t, err)
 	require.Empty(t, ids)
+}
+
+// Two AWS connectors that read one account both map to it: keyed by account,
+// one of them would lose its account and read as unknown.
+func TestAccountsByConnector_KeysByConnector(t *testing.T) {
+	svc, _ := newTestService(t)
+	a, err := svc.Create(context.Background(), TypeAWS, "prod-a", awsConfig, "")
+	require.NoError(t, err)
+	b, err := svc.Create(context.Background(), TypeAWS, "prod-b", awsConfig, "")
+	require.NoError(t, err)
+	got, err := svc.AccountsByConnector(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{a.ID: "1", b.ID: "1"}, got)
 }

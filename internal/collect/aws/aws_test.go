@@ -586,6 +586,27 @@ func TestCollect_EmitsCloudAccountAnchor_EvenWithNoInstances(t *testing.T) {
 	require.False(t, accounts[0].DiscoveredAt.IsZero(), "DiscoveredAt must be set")
 }
 
+// The anchor carries the account name the sync hands the collector.
+func TestCollect_CloudAccountAnchorNamedFromConfig(t *testing.T) {
+	noNetworkCfg(t)
+	fake := &fakeEC2{
+		sgPages:       []*ec2.DescribeSecurityGroupsOutput{{}},
+		instancePages: []*ec2.DescribeInstancesOutput{{}},
+	}
+	cfg := staticKeysFor("123456789012")
+	cfg[collect.AccountNameConfigKey] = "payments-prod"
+
+	res, err := withFake(fake).Collect(context.Background(), cfg)
+	require.NoError(t, err)
+	for _, a := range res.Assets {
+		if a.Type == "cloud_account" {
+			require.Equal(t, "payments-prod", a.Name)
+			return
+		}
+	}
+	t.Fatal("no cloud_account anchor")
+}
+
 // Regression guard: the anchor must not be duplicated when the account spans
 // multiple regions (each region's collectInstances used to try to emit it).
 func TestCollect_CloudAccountAnchor_NotDuplicatedAcrossRegions(t *testing.T) {

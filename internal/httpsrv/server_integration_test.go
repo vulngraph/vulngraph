@@ -40,6 +40,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/memory"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/notify"
+	"github.com/vulngraph/vulngraph/internal/app/ownerconfig"
 	"github.com/vulngraph/vulngraph/internal/app/pkginv"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
@@ -85,7 +86,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 	connSvc := connector.NewService(connector.NewPGRepo(pool), cipher)
 	assetRepo := asset.NewCHRepo(ch)
 	assetSvc := asset.NewService(assetRepo)
-	findingSvc := finding.NewService(finding.NewCHRepo(ch))
+	findingSvc := finding.NewService(finding.NewCHRepo(ch)).WithSourceGroups(assetSvc)
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))
 	noteSvc := note.NewService(note.NewPGRepo(pool)).WithAudit(note.NewCHAuditRepo(ch))
 	complianceCatalog, err := compliance.LoadCatalog("")
@@ -129,6 +130,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 			WithLister(asset.NewLister(assetSvc, assetRepo, AssetRiskProvider(findingSvc), AssetRiskRanker(findingSvc), nil)),
 		DriftData:       asset.NewDriftHandlerWithPool(asset.NewCHRepo(ch), pool),
 		Connector:       connector.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
+		OwnerConfig:     ownerconfig.NewHandler(ownerconfig.NewService(ownerconfig.NewPGRepo(pool), nil)),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),
 		PackageFindings: finding.NewPackageRollupHandler(finding.NewPackageRollupService(assetSvc, finding.NewCHRepo(ch))),
 		AlertCtx:        alertctx.NewHandler(alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, assetSvc, findingSvc)),

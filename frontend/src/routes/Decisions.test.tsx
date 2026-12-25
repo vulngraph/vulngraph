@@ -343,6 +343,24 @@ test("the banner says when the queue could not be read", async () => {
   expect(screen.queryByRole("button", { name: /verdicts? awaits? you/ })).not.toBeInTheDocument();
 });
 
+// The queue is built from a capped scan of the pending decisions. When the
+// scan read fewer than exist, the page says so instead of presenting the
+// clusters it holds as the whole queue.
+test("a truncated queue says how many pending decisions it was built from", async () => {
+  server.use(
+    meHandler("viewer"),
+    decisionsHandler(),
+    http.get("/api/queue", () =>
+      HttpResponse.json({ items: [], total: 0, truncated: true, decisions_total: 1722, decisions_read: 1000 }),
+    ),
+  );
+  renderApp("/decisions");
+  await screen.findByText("Escalated remediate");
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
+
+  expect(await screen.findByText(/built from 1,000 of\s+1,722 pending decisions/)).toBeInTheDocument();
+});
+
 // At 390 px a long resource id beside the title widened the page to 571 px:
 // the row wraps, and the id truncates instead of holding its full width.
 test("a repeated-escalation row wraps and truncates its resource id", async () => {

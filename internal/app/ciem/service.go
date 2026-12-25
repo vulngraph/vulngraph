@@ -35,6 +35,9 @@ type AnalysisResult struct {
 	// can re-decide the unknown ones against other connectors' principals.
 	pending []pendingProof
 	proof   *proofIndex
+	// scoring holds each scored principal's row before the bump and its
+	// paths, so rescoreUnproven can score it again once verdicts change.
+	scoring map[string]scoringInput
 }
 
 // PrivescFinding is the engine's finding-shaped output for one detected path.
@@ -58,6 +61,13 @@ type PrivescFinding struct {
 	// detection and severity in every case.
 	Escalation       string
 	EscalationDetail string // why an assume-chain verdict was reached; "" otherwise
+	// GrantedBy names the policy statements that grant the path
+	// (PrivescResult.GrantedBy), so one shared policy groups as one grant.
+	GrantedBy []string
+	// TargetUnread: the escalation is unknown because the read of its
+	// targets in other accounts failed (ExternalTargetsUnread), not because
+	// targets that were read fell short.
+	TargetUnread bool
 }
 
 // AnalyzeIAMAssets runs CIEM privilege escalation detection across all IAM
@@ -67,7 +77,7 @@ type PrivescFinding struct {
 // the risk outward to adjacent nodes.
 func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult {
 	logger := log.FromContext(ctx)
-	var result AnalysisResult
+	result := AnalysisResult{scoring: map[string]scoringInput{}}
 
 	// Applicability is principal-specific: SCPs do not constrain management
 	// accounts or service-linked roles, and missing inventory is unknown.
@@ -206,6 +216,7 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				Steps:         p.Steps,
 				Resources:     p.Resources,
 				Escalation:    EscalationProven,
+				GrantedBy:     p.GrantedBy,
 			})
 		}
 
@@ -213,18 +224,20 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		// BFS picks up the elevated score on the next graph rebuild and propagates
 		// it outward to adjacent assets (EC2s executing as this role, etc.).
 		bumped := a
-		bumped.RiskScore = privescScore(pathsByAsset[a.ID], a)
+		bumped.RiskScore = privescScore(pathsByAsset[a.ID], a, nil)
 		result.ScoredAssets = append(result.ScoredAssets, bumped)
+		result.scoring[a.ID] = scoringInput{base: a, paths: pathsByAsset[a.ID]}
 
 		logger.Debug().Str("asset_id", a.ID).Int("paths", len(pathsByAsset[a.ID])).Int("findings", len(paths)).
 			Str("trust_entry", a.Metadata["trust_entry"]).
-			Uint8("score", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
+			Uint8("score_before_verdicts", bumped.RiskScore).Msg("ciem: privilege escalation paths detected")
 	}
 
 	for _, pp := range result.pending {
 		f := &result.Findings[pp.finding]
 		f.Escalation, f.EscalationDetail = pp.verdict(result.proof, nil)
 	}
+	result.rescoreUnproven()
 
 	result.Tiers = classifyTiers(assets, tierByAsset, pathsByAsset, adminEscalationProven, unevaluable)
 	// The analysis result carries the same tier interpretation as its scores.
@@ -345,9 +358,13 @@ func buildGCPPermissions(p Principal) []EffectivePermission {
 
 // worstSeverityScore returns the highest risk score implied by the detected
 // privesc paths, clamped to never decrease below current.
-func worstSeverityScore(paths []PrivescResult, current uint8) uint8 {
+func worstSeverityScore(paths []PrivescResult, current uint8, unproven func(rule string) bool) uint8 {
 	score := current
 	for _, p := range paths {
+		if unproven != nil && unproven(p.Rule.ID) {
+			score = max(score, unprovenScoreCap)
+			continue
+		}
 		var s uint8
 		switch p.Rule.Severity {
 		case SeverityCritical:
@@ -369,8 +386,8 @@ func worstSeverityScore(paths []PrivescResult, current uint8) uint8 {
 // assumability. The actions are real, but a role no attacker can get INTO
 // without an IdP session (or a specific upstream principal) must not score
 // like a wildcard-assumable one. Never decreases an existing score.
-func privescScore(paths []PrivescResult, a asset.Asset) uint8 {
-	score := worstSeverityScore(paths, a.RiskScore)
+func privescScore(paths []PrivescResult, a asset.Asset, unproven func(rule string) bool) uint8 {
+	score := worstSeverityScore(paths, a.RiskScore, unproven)
 	if ceil := entryCap(a); ceil != 0 && score > ceil {
 		if ceil < a.RiskScore {
 			ceil = a.RiskScore // cap the bump, never decrease an existing score

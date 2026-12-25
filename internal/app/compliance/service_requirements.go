@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/checks/benchmarks"
 	"github.com/vulngraph/vulngraph/internal/checks/frameworks"
 )
@@ -155,10 +156,15 @@ func (s *Service) frameworkStatuses(ctx context.Context) ([]FrameworkStatus, err
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
 	est := estate{failing: setOf(open.Live), declared: setOf(open.Declared)}
-	if est.evidence, err = s.checkEvidence(ctx, s.catalog.mappedChecks()); err != nil {
+	// One connector list serves the sweep cutoffs and the clouds' health.
+	conns, err := s.conns.List(ctx, true)
+	if err != nil {
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
-	if est.clouds, err = s.clouds(ctx); err != nil {
+	if est.evidence, err = s.checkEvidence(ctx, conns, s.catalog.mappedChecks()); err != nil {
+		return nil, fmt.Errorf("frameworkStatuses: %w", err)
+	}
+	if est.clouds, err = s.clouds(ctx, conns); err != nil {
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
 	clouds := sortedClouds(est.clouds)
@@ -209,14 +215,15 @@ func (c Catalog) mappedChecks() []string {
 // checkEvidence classifies each check against one inventory sample read. A
 // check the registry does not know is unevaluated: nothing is known to
 // evaluate it.
-func (s *Service) checkEvidence(ctx context.Context, ids []string) (map[string]checkEvidence, error) {
-	samples, err := s.inventory.Samples(ctx, s.evidenceSpec(ids))
+func (s *Service) checkEvidence(ctx context.Context, conns []connector.Connector, ids []string) (map[string]checkEvidence, error) {
+	samples, err := s.inventory.Samples(ctx, s.inventorySpec(conns, ids))
 	if err != nil {
 		return nil, fmt.Errorf("checkEvidence: %w", err)
 	}
+	assets := sampleAssets(samples)
 	out := make(map[string]checkEvidence, len(ids))
 	for _, id := range ids {
-		out[id] = s.classify(id, samples)
+		out[id] = s.classify(id, assets)
 	}
 	return out, nil
 }

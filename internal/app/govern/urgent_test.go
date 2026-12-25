@@ -24,7 +24,7 @@ func TestApplyPolicyRules_DisabledKeepsUrgentItems(t *testing.T) {
 		"f-urgent":  {ID: "f-urgent", CheckID: "kev", Score: 95, ScoreBand: string(enrich.BandPage), ResourceID: "h1"},
 		"f-routine": {ID: "f-routine", CheckID: "tag", Score: 40, ScoreBand: string(enrich.BandPipeline), ResourceID: "h2"},
 	}
-	items, err := makeQueueSvc(pol, entries, finds).Queue(context.Background(), "")
+	items, err := queueItemsOf(makeQueueSvc(pol, entries, finds).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, []string{"f-urgent"}, items[0].FindingIDs)

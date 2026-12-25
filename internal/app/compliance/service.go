@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/pkg/concurrent"
@@ -17,7 +18,8 @@ import (
 
 // CheckIDs supplies the check_ids that have open findings, split into live
 // and declared (IaC) evidence, and, for the failing ones, the distinct
-// resources they fail on under the same definition of open and alive.
+// resources they fail on and how their findings were graded, under the same
+// definition of open and alive.
 // finding.Service implements it. Using distinct check_ids (not paginated
 // findings) ensures compliance coverage is accurate regardless of how many
 // findings exist.
@@ -25,6 +27,7 @@ type CheckIDs interface {
 	OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error)
 	OpenResourceCounts(ctx context.Context, pairs []finding.ControlCheck) (byControl, byCheck map[string]finding.ResourceCount, err error)
 	OpenResourceSets(ctx context.Context, checkIDs []string) (map[string]finding.CheckResources, error)
+	OpenGradeCounts(ctx context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error)
 }
 
 // Inventory supplies, among spec.Types, one representative live asset per
@@ -35,9 +38,39 @@ type CheckIDs interface {
 // Providers is every provider with live inventory, under the Assets page's
 // definition (asset.InventoryReadCond): the one source of a cloud's
 // has_inventory, whichever checks a view maps. CHInventory implements it.
+// A row of a spec.Sweeps connector last seen before that connector's cutoff
+// is not inventory: its latest successful sync did not see it.
 type Inventory interface {
-	Samples(ctx context.Context, spec EvidenceSpec) ([]asset.Asset, error)
+	Samples(ctx context.Context, spec EvidenceSpec) ([]Sample, error)
 	Providers(ctx context.Context) ([]string, error)
+}
+
+// Sample is one distinct evaluability shape of the live inventory: its
+// representative asset, how many live assets share the shape (Members), and
+// up to maxSampleIDs of their IDs (MemberIDs).
+type Sample struct {
+	asset.Asset
+	Members   int
+	MemberIDs []string
+	// Unread: the shape's rows sit in a region their connector's latest sync
+	// left out (excluded or unreachable), kept as unread, not current. They
+	// may name missing evidence but never give a check evaluated credit: that
+	// region's findings are excluded too, so a check evaluated on them alone
+	// would read passing on evidence nothing read.
+	Unread bool
+}
+
+// sampleAssets is the representative assets of the samples that may give a
+// check evaluated credit: every one but the unread (Sample.Unread). A check
+// whose only applicable assets are unread then has none, and stays unassessed.
+func sampleAssets(samples []Sample) []asset.Asset {
+	out := make([]asset.Asset, 0, len(samples))
+	for _, sm := range samples {
+		if !sm.Unread {
+			out = append(out, sm.Asset)
+		}
+	}
+	return out
 }
 
 // ciemEvidenceKeys are the metadata keys ciem.Graded reads.
@@ -232,14 +265,15 @@ func countState(passing, failing, partial, notAssessed, outOfScope *int, state s
 	}
 }
 
-// failingCheck is a check's title, severity and fix, from the registry or,
-// for a CIEM rule, the rule (the same text sync_ciem stamps on its findings).
+// failingCheck is a check's title, catalog severity and fix, from the
+// registry or, for a CIEM rule, the rule (the same text sync_ciem stamps on its
+// findings). How its findings were graded is not here: evidenceFor reads it.
 func (s *Service) failingCheck(id string) FailingCheck {
 	if chk, ok := s.registry.ByID(id); ok {
-		return FailingCheck{CheckID: id, Title: chk.Title, Severity: string(chk.Severity), Remediation: chk.Remediation}
+		return FailingCheck{CheckID: id, Title: chk.Title, CatalogSeverity: string(chk.Severity), Remediation: chk.Remediation}
 	}
 	if r, ok := privescRules[id]; ok {
-		return FailingCheck{CheckID: id, Title: ciem.PrivescTitle(r.Technique), Severity: r.Severity,
+		return FailingCheck{CheckID: id, Title: ciem.PrivescTitle(r.Technique), CatalogSeverity: r.Severity,
 			Remediation: ciem.PrivescRemediation(r.Technique)}
 	}
 	return FailingCheck{CheckID: id}
@@ -297,7 +331,10 @@ func controlState(c Control, failing map[string]bool, ev assessment) string {
 type assessment struct {
 	evaluated map[string]bool
 	// why is, for a check that evaluated nothing, the Gap* reason.
-	why        map[string]string
+	why map[string]string
+	// missing is, for a GapMissingEvidence check, the live assets that lack
+	// what it reads.
+	missing    map[string]missingAssets
 	outOfScope map[string]bool
 	stale      map[string]bool
 	provider   map[string]string
@@ -353,25 +390,31 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 	for _, c := range controls {
 		ids = append(ids, c.CheckIDs...)
 	}
+	conns, err := s.conns.List(ctx, true)
+	if err != nil {
+		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
+	}
+	spec := s.inventorySpec(conns, ids)
 	var (
-		samples []asset.Asset
+		samples []Sample
 		clouds  map[string]CloudEvidence
 	)
-	err := concurrent.Reads(ctx,
+	err = concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
-			samples, err = s.inventory.Samples(ctx, s.evidenceSpec(ids))
+			samples, err = s.inventory.Samples(ctx, spec)
 			return err
 		},
 		func(ctx context.Context) (err error) {
-			clouds, err = s.clouds(ctx)
+			clouds, err = s.clouds(ctx, conns)
 			return err
 		})
 	if err != nil {
 		return assessment{}, fmt.Errorf("assessedChecks: %w", err)
 	}
 
-	ev := assessment{evaluated: map[string]bool{}, why: map[string]string{}, outOfScope: map[string]bool{}, stale: map[string]bool{},
-		provider: map[string]string{}, clouds: clouds}
+	ev := assessment{evaluated: map[string]bool{}, why: map[string]string{}, missing: map[string]missingAssets{},
+		outOfScope: map[string]bool{}, stale: map[string]bool{}, provider: map[string]string{}, clouds: clouds}
+	assets := sampleAssets(samples)
 	for _, id := range ids {
 		if p, ok := s.checkProvider(id); ok {
 			ce, configured := clouds[string(p)]
@@ -381,9 +424,50 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 			}
 			ev.provider[id], ev.stale[id] = string(p), ce.Stale
 		}
-		ev.evaluated[id], ev.why[id] = s.checkEvaluated(id, samples)
+		ev.evaluated[id], ev.why[id] = s.checkEvaluated(id, assets)
+		if ev.why[id] == GapMissingEvidence {
+			ev.missing[id] = s.missingEvidence(id, samples)
+		}
 	}
 	return ev, nil
+}
+
+// missingAssets is how many live assets lack what a check reads, and up to
+// MaxUnassessedAssetIDs of their IDs, sorted.
+type missingAssets struct {
+	n   int
+	ids []string
+}
+
+// missingEvidence is the live assets a check applies to but cannot evaluate:
+// every member of each sample shape it cannot evaluate (checks.Check.Evaluable,
+// or ciem.Graded for a CIEM rule), so the gap names the assets behind it.
+func (s *Service) missingEvidence(id string, samples []Sample) missingAssets {
+	chk, registered := s.registry.ByID(id)
+	sc, isCIEM := ciemScopeFor(id)
+	var out missingAssets
+	for _, sm := range samples {
+		switch {
+		case registered && chk.AppliesTo(sm.Asset) && !chk.Evaluable(sm.Asset),
+			!registered && isCIEM && sm.Provider == sc.provider && slices.Contains(sc.types, sm.Type) && !ciem.Graded(sm.Asset):
+			out.n += sm.Members
+			out.ids = append(out.ids, sm.MemberIDs...)
+		}
+	}
+	slices.Sort(out.ids)
+	out.ids = slices.Compact(out.ids)
+	if len(out.ids) > MaxUnassessedAssetIDs {
+		out.ids = out.ids[:MaxUnassessedAssetIDs]
+	}
+	return out
+}
+
+// inventorySpec is evidenceSpec for ids plus the connector sweeps that leave
+// out asset rows the latest successful sync of their connector did not see.
+func (s *Service) inventorySpec(conns []connector.Connector, ids []string) EvidenceSpec {
+	spec := s.evidenceSpec(ids)
+	spec.Sweeps = connectorSweeps(conns, s.now())
+	return spec
 }
 
 // evidenceSpec is what decides evaluability for the given checks: every
@@ -524,6 +608,9 @@ func (s *Service) unassessedChecks(c Control, ev assessment) []UnassessedCheck {
 			if u.Reason == GapMissingEvidence {
 				u.EvidenceKeys = []string{ciem.MetaPrivilegeTier}
 			}
+		}
+		if u.Reason == GapMissingEvidence {
+			u.Assets, u.AssetIDs = ev.missing[id].n, ev.missing[id].ids
 		}
 		out = append(out, u)
 	}

@@ -104,7 +104,7 @@ type DecisionsPage struct {
 // ListDecisions returns the agent decision trail, newest first, one keyset page —
 // each decision's opaque target id resolved to its finding title + resource, so
 // the trail is human-readable. Route:
-// GET /api/decisions?cursor&limit&outcome&action_class.
+// GET /api/decisions?cursor&limit&outcome&action_class&target_id.
 //
 // outcome and action_class are optional AND-ed filters, applied server-side
 // so a filtered view is never silently truncated to whatever page happened to
@@ -118,7 +118,7 @@ func (h *Handler) ListDecisions(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	filter := DecisionFilter{Outcome: q.Get("outcome"), ActionClass: q.Get("action_class")}
+	filter := DecisionFilter{Outcome: q.Get("outcome"), ActionClass: q.Get("action_class"), TargetID: q.Get("target_id")}
 	page, err := h.DecisionsPage(r.Context(), q.Get("cursor"), limit, filter)
 	switch {
 	case errors.Is(err, ErrInvalidCursor):

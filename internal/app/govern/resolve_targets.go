@@ -27,7 +27,7 @@ type resolveTargets struct {
 // share one action class — that class, not the request's, is what the memory
 // outcome and the pattern verdict are filed under.
 func (s *Service) pendingTargets(ctx context.Context, findingIDs []string) (resolveTargets, error) {
-	pend, err := s.pending.ListPending(ctx, pendingScanLimit, "")
+	pend, err := s.pending.PendingFor(ctx, findingIDs)
 	if err != nil {
 		return resolveTargets{}, fmt.Errorf("pendingTargets: %w", err)
 	}

@@ -266,6 +266,10 @@ func buildPrompt(pack respond.ContextPack) string {
 			if name == "" {
 				name = a.ID
 			}
+			if a.ScoreUnknown {
+				fmt.Fprintf(&b, "  %s (%s, score=unknown: its findings sit on the packages it ships, not read here)\n", fence(name), a.Type)
+				continue
+			}
 			fmt.Fprintf(&b, "  %s (%s, score=%d)\n", fence(name), a.Type, a.Score)
 		}
 	}
@@ -371,7 +375,7 @@ func blastLine(bl respond.BlastSummary) string {
 	}
 	line := fmt.Sprintf("- Blast radius: %d reachable asset(s)", bl.Count)
 	if bl.LowerBound != "" {
-		line = fmt.Sprintf("- Blast radius: at least %d reachable asset(s) — a lower bound, not a small blast radius: %s", bl.Count, fence(bl.LowerBound))
+		line = fmt.Sprintf("- Blast radius: at least %d reachable asset(s) — a lower bound, not a small blast radius; do not describe its damage potential as limited or contained: %s", bl.Count, fence(bl.LowerBound))
 	}
 	if bl.Truncated {
 		line += " (truncated)"

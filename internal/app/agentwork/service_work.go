@@ -170,24 +170,28 @@ func (s *Service) heldItem(ctx context.Context, c caller, id string) (WorkItem, 
 
 // Queue is what the calling agent can work on: open items addressed to it or
 // to any agent (review requests for others' proposals among them), the
-// decisions on its proposals, and the items it holds.
-func (s *Service) Queue(ctx context.Context, kinds []string, limit int) ([]WorkItem, error) {
+// decisions on its proposals, and the items it holds. full reports that the
+// read returned as many items as its limit, counted before the scope filter
+// drops any, so more may exist even when fewer are returned.
+func (s *Service) Queue(ctx context.Context, kinds []string, limit int) (items []WorkItem, full bool, err error) {
 	c, err := agentCaller(ctx, auth.RoleViewer)
 	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
+		return nil, false, fmt.Errorf("Queue: %w", err)
 	}
 	for _, k := range kinds {
 		if !slices.Contains([]string{KindInvestigate, KindReview, KindProposalDecided}, k) {
-			return nil, fmt.Errorf("Queue: %w: unknown kind %q", ErrInvalid, k)
+			return nil, false, fmt.Errorf("Queue: %w: unknown kind %q", ErrInvalid, k)
 		}
 	}
 	_, scoped := estatescope.From(ctx)
-	items, err := s.repo.ListWorkForAgent(ctx, c.agent, kinds, scoped, s.now(), clampLimit(limit))
+	limit = clampLimit(limit)
+	items, err = s.repo.ListWorkForAgent(ctx, c.agent, kinds, scoped, s.now(), limit)
 	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
+		return nil, false, fmt.Errorf("Queue: %w", err)
 	}
+	full = len(items) >= limit
 	if !scoped {
-		return items, nil
+		return items, full, nil
 	}
 	// A review item's title is the plan, so an account-limited agent sees one
 	// only when the change runs in its accounts, however it was addressed.
@@ -198,11 +202,11 @@ func (s *Service) Queue(ctx context.Context, kinds []string, limit int) ([]WorkI
 		case errors.Is(err, ErrNotFound):
 			continue
 		case err != nil:
-			return nil, fmt.Errorf("Queue: %w", err)
+			return nil, false, fmt.Errorf("Queue: %w", err)
 		}
 		out = append(out, w)
 	}
-	return out, nil
+	return out, full, nil
 }
 
 // reviewInScope is proposalInScope for the proposal a review item is about;

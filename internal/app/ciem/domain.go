@@ -35,7 +35,12 @@ import "time"
 // v6: an AWS principal whose admin verdict only its unread SCPs keep unknown
 // is stamped admin_unless_scp; no finding changes, but the stamp reaches an
 // unchanged principal only through the backfill this version forces.
-const LogicVersion = "v6"
+// v7: every finding names the policy statements that grant it (granted_by),
+// so a check clusters by the shared policy, and a principal whose only path
+// on a rule is an unknown escalation scores at most unprovenScoreCap, below
+// any proven path; one whose targets in other accounts could not be read
+// says so (escalation_target_unread) and is not capped.
+const LogicVersion = "v7"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged
@@ -210,6 +215,10 @@ type PrivescResult struct {
 	// *detection* (suppressing benign scopes without risking false negatives on a
 	// scoped-but-admin target) is deferred to a dedicated design decision.
 	Resources []string
+	// GrantedBy names the policy statements that grant the rule's required
+	// actions (grantingSources): one shared managed policy attached to many
+	// roles is one grant to fix, not one per role.
+	GrantedBy []string
 }
 
 // Principal represents an IAM identity (user, role, or service account).

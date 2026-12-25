@@ -161,10 +161,14 @@ func boundedLargeJoinCounts(ctx context.Context, ch *db.CH) (rowCounts, error) {
 }
 
 // The oracle is row-wise Go, independent of either database's latest-row joins.
+// A cluster's top finding is its highest-scored instance, the smallest id on a
+// tie, and its title, severity, fix and band come from that instance.
 func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []finding.Cluster) {
-	summary := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}}
+	summary := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}, ByMustFixClass: map[string]int{}}
 	clusters := map[string]*finding.Cluster{}
 	resources := map[string]map[string]bool{}
+	fixes := map[string]map[string]bool{}
+	topScore := map[string]uint8{}
 	for i := uint64(0); i < n; i++ {
 		src := "noise"
 		if i%100 == 1 {
@@ -177,7 +181,8 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 		if (i%100)%13 == 0 {
 			severity = finding.SeverityCritical
 		}
-		owner, env, band := "", "", ""
+		// The fixture never writes must_fix_class: every finding is unclassed.
+		owner, env, band, class := "", "", "", ""
 		score := uint8(0)
 		kev := false
 		if i%19 != 0 {
@@ -191,6 +196,7 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 		summary.BySeverity[severity]++
 		summary.ByOwner[owner]++
 		summary.ByEnvironment[env]++
+		summary.ByMustFixClass[class]++
 		if band != "" {
 			summary.ByBand[band]++
 		} else {
@@ -199,16 +205,20 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 		key := fmt.Sprintf("large-check-%d", i%100)
 		c := clusters[key]
 		if c == nil {
-			c = &finding.Cluster{CheckID: key, Title: "Large finding", Severity: severity, Source: src, Remediation: "fix"}
+			c = &finding.Cluster{CheckID: key, Source: src}
 			clusters[key] = c
 			resources[key] = map[string]bool{}
+			fixes[key] = map[string]bool{}
 		}
 		c.Instances++
 		resources[key][fmt.Sprintf("resource-%d", i%10000)] = true
-		if score > c.MaxScore {
-			c.MaxScore = score
-			c.WorstBand = band
+		fixes[key]["fix"] = true
+		id := fmt.Sprintf("large-f-%d", i)
+		if best, seen := topScore[key]; !seen || score > best || score == best && id < c.TopFindingID {
+			topScore[key] = score
+			c.TopFindingID, c.Title, c.Severity, c.Remediation, c.WorstBand = id, "Large finding", severity, "fix", band
 		}
+		c.MaxScore = max(c.MaxScore, score)
 		c.KnownExploited = c.KnownExploited || kev
 		at := time.Unix(stamp-int64(i%1000), 0).UTC()
 		if at.After(c.LastDetected) {
@@ -218,9 +228,41 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 	var out []finding.Cluster
 	for key, c := range clusters {
 		c.Resources = len(resources[key])
+		c.Remediations = len(fixes[key])
 		out = append(out, *c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CheckID < out[j].CheckID })
+	return summary, out
+}
+
+// largeJoinRead names the experiment SQL a sample reads through: "" is the
+// production repo, anything else goes to the join candidate readers.
+func largeJoinRead(mode, experiment string, currentProduction bool) string {
+	switch {
+	case mode == "candidate" && experiment == "latest_enrichment_keys":
+		return experiment
+	case currentProduction || experiment == "":
+		return ""
+	case mode == "candidate" && (experiment == "enrichment_keys" || experiment == "latest_rows"):
+		return experiment
+	default:
+		return "baseline_rows"
+	}
+}
+
+// largeJoinWant is the oracle output of a read through largeJoinRead's SQL. The
+// frozen candidate SQL never selected the must-fix class, the remediation count
+// or the top finding, so those stay blank for it.
+func largeJoinWant(summary finding.Summary, clusters []finding.Cluster, source, read string) (finding.Summary, []finding.Cluster) {
+	if read == "" || candidateReadsRepo(source, read) {
+		return summary, clusters
+	}
+	summary.ByMustFixClass = nil
+	out := make([]finding.Cluster, len(clusters))
+	for i, c := range clusters {
+		c.Remediations, c.TopFindingID = 0, ""
+		out[i] = c
+	}
 	return summary, out
 }
 
@@ -376,32 +418,22 @@ func TestLargeJoinCosts(t *testing.T) {
 						}
 						var got, want any
 						var callErr error
+						read := largeJoinRead(mode, report.Experiment, currentProduction)
+						readSummary, readClusters := largeJoinWant(wantSummary, wantClusters, source, read)
 						if kind == "summary" {
-							if mode == "candidate" && report.Experiment == "latest_enrichment_keys" {
-								got, callErr = readJoinSummaryCandidate(ctx, app, source, report.Experiment)
-							} else if currentProduction {
-								got, callErr = findingRepo.Summary(ctx, finding.Filter{Source: source})
-							} else if mode == "candidate" && (report.Experiment == "enrichment_keys" || report.Experiment == "latest_rows") {
-								got, callErr = readJoinSummaryCandidate(ctx, app, source, report.Experiment)
-							} else if report.Experiment == "" {
+							if read == "" {
 								got, callErr = findingRepo.Summary(ctx, finding.Filter{Source: source})
 							} else {
-								got, callErr = readJoinSummaryCandidate(ctx, app, source, "baseline_rows")
+								got, callErr = readJoinSummaryCandidate(ctx, app, source, read)
 							}
-							want = wantSummary
+							want = readSummary
 						} else {
 							var rows []finding.Cluster
 							var total int
-							if mode == "candidate" && report.Experiment == "latest_enrichment_keys" {
-								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, report.Experiment)
-							} else if currentProduction {
-								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source})
-							} else if mode == "candidate" && (report.Experiment == "enrichment_keys" || report.Experiment == "latest_rows") {
-								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, report.Experiment)
-							} else if report.Experiment == "" {
-								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source})
+							if read == "" {
+								rows, total, callErr = findingRepo.Clusters(ctx, finding.Filter{Source: source}, finding.ClusterPage{})
 							} else {
-								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, "baseline_rows")
+								rows, total, callErr = readJoinClustersCandidate(ctx, app, source, read)
 							}
 							if callErr == nil && total != len(wantClusters) {
 								return fmt.Errorf("cluster total %d != %d", total, len(wantClusters))
@@ -410,7 +442,7 @@ func TestLargeJoinCosts(t *testing.T) {
 							for i := range rows {
 								rows[i].LastDetected = rows[i].LastDetected.UTC()
 							}
-							got, want = rows, wantClusters
+							got, want = rows, readClusters
 						}
 						if callErr != nil {
 							return callErr

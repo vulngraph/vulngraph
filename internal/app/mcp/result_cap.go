@@ -75,7 +75,7 @@ type resultShape struct {
 }
 
 // shapeOf is the shape of one call of t. A form of the tool its cursor does not
-// page (pagedWhen false) takes neither cursor nor limit.
+// page (pagesFor "") takes neither cursor nor limit.
 func shapeOf(t tool, callArgs map[string]any) resultShape {
 	s := resultShape{args: map[string]bool{}, set: map[string]bool{}, callArgs: callArgs, pages: t.pages, unit: t.pageUnit, narrow: t.narrow}
 	props, _ := t.InputSchema["properties"].(map[string]any)
@@ -87,8 +87,10 @@ func shapeOf(t tool, callArgs map[string]any) resultShape {
 			s.set[k] = true
 		}
 	}
-	if t.pagedWhen != nil && !t.pagedWhen(callArgs) {
-		s.pages = ""
+	if t.pagesFor != nil {
+		s.pages = t.pagesFor(callArgs)
+	}
+	if t.pagesFor != nil && s.pages == "" {
 		delete(s.args, "cursor")
 		delete(s.args, "limit")
 	}

@@ -148,6 +148,7 @@ func TestListDecisions_FiltersThreadThroughToTheRepo(t *testing.T) {
 	}{
 		{"by outcome", "?outcome=escalated", DecisionFilter{Outcome: "escalated"}},
 		{"by action_class", "?action_class=remediate", DecisionFilter{ActionClass: "remediate"}},
+		{"by target_id", "?target_id=f1", DecisionFilter{TargetID: "f1"}},
 		{"needs_action", "?outcome=needs_action", DecisionFilter{Outcome: "needs_action"}},
 		{"safe_to_fix", "?outcome=safe_to_fix", DecisionFilter{Outcome: "safe_to_fix"}},
 		{

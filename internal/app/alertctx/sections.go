@@ -199,7 +199,7 @@ func summarizeBlast(seedID string, br asset.BlastRadius, risk map[string]asset.A
 		return b
 	}
 	sort.Slice(reach, func(i, j int) bool {
-		si, sj := risk[reach[i].ID].MaxScore, risk[reach[j].ID].MaxScore
+		si, sj := asset.RankScore(reach[i], risk[reach[i].ID]), asset.RankScore(reach[j], risk[reach[j].ID])
 		if si != sj {
 			return si > sj
 		}
@@ -209,7 +209,8 @@ func summarizeBlast(seedID string, br asset.BlastRadius, risk map[string]asset.A
 		reach = reach[:MaxTop]
 	}
 	for _, a := range reach {
-		b.TopReachable = append(b.TopReachable, ReachableAsset{ID: a.ID, Name: clean(a.Name), Type: a.Type, MaxScore: risk[a.ID].MaxScore})
+		b.TopReachable = append(b.TopReachable, ReachableAsset{ID: a.ID, Name: clean(a.Name), Type: a.Type, MaxScore: risk[a.ID].MaxScore,
+			RiskUnknown: asset.RiskUnmeasured(a, risk[a.ID])})
 	}
 	return b
 }

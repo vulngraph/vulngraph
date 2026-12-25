@@ -83,6 +83,9 @@ type ReachableAssetResponse struct {
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	MaxScore int    `json:"max_score"`
+	// RiskUnknown: max_score is not the asset's risk (a container image's
+	// findings sit on its packages), so it is unmeasured, never 0.
+	RiskUnknown bool `json:"risk_unknown,omitempty"`
 }
 
 type BlastResponse struct {
@@ -178,7 +181,7 @@ func assetResponse(a AssetContext) AssetResponse {
 		ByType: nonNilMap(b.ByType), TopReachable: make([]ReachableAssetResponse, 0, len(b.TopReachable)),
 	}
 	for _, t := range b.TopReachable {
-		r.Blast.TopReachable = append(r.Blast.TopReachable, ReachableAssetResponse{ID: t.ID, Name: t.Name, Type: t.Type, MaxScore: int(t.MaxScore)})
+		r.Blast.TopReachable = append(r.Blast.TopReachable, ReachableAssetResponse{ID: t.ID, Name: t.Name, Type: t.Type, MaxScore: int(t.MaxScore), RiskUnknown: t.RiskUnknown})
 	}
 
 	f := a.Findings

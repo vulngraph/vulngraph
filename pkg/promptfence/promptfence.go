@@ -74,6 +74,19 @@ const escapedSuffix = "_escaped"
 
 var untrustedWord = regexp.MustCompile(`(?i)untrusted(?:_escaped)?`)
 
+// escapedWord is the word as Escape leaves it, the word kept in group 1.
+var escapedWord = regexp.MustCompile(`(?i)(untrusted)_escaped`)
+
+// Unescape drops the "_ESCAPED" suffix Escape appends, keeping the word's
+// casing. A model quoting fenced text copies the escape into its answer
+// ("untrusted_ESCAPED networks"); text a model wrote is recorded and shown
+// through Unescape so the marker never reaches a reader. Its output is not
+// prompt-safe: any later interpolation into a prompt goes through Fence,
+// which escapes it again.
+func Unescape(s string) string {
+	return escapedWord.ReplaceAllString(s, "$1")
+}
+
 // Fence wraps untrusted text in the delimiters after neutralising any
 // delimiter the text itself carries. Use it (or internal/reason's fence(),
 // which delegates here) for every interpolation of scan-derived or otherwise

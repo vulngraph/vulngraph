@@ -31,12 +31,68 @@ type fakeInventory struct {
 	providers []string
 }
 
-func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]asset.Asset, error) {
+func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]Sample, error) {
 	f.spec = spec
 	if f.err != nil {
 		return nil, f.err
 	}
-	return sampleByEvidence(spec, f.samples), nil
+	return samplesOf(spec, f.samples), nil
+}
+
+// samplesOf is inventorySamples over assets: rows a swept connector's latest
+// successful sync did not see are left out, or kept as unread in a region it
+// leaves out (sweepState), then each (provider, type, reduced evidence,
+// unread) is one sample (sampleByEvidence) counting its members and naming up
+// to maxSampleIDs of them in input order.
+func samplesOf(spec EvidenceSpec, assets []asset.Asset) []Sample {
+	var read, unread []asset.Asset
+	for _, a := range assets {
+		switch dropped, isUnread := sweepState(spec.Sweeps, a); {
+		case dropped:
+		case isUnread:
+			unread = append(unread, a)
+		default:
+			read = append(read, a)
+		}
+	}
+	return append(groupSamples(spec, read, false), groupSamples(spec, unread, true)...)
+}
+
+func groupSamples(spec EvidenceSpec, kept []asset.Asset, unread bool) []Sample {
+	reps := sampleByEvidence(spec, kept)
+	out := make([]Sample, len(reps))
+	at := map[string]int{}
+	for i, r := range reps {
+		out[i].Asset, out[i].Unread = r, unread
+		at[evidenceGroupKey(r)] = i
+	}
+	for _, a := range kept {
+		i := at[evidenceGroupKey(reduceEvidence(spec, a))]
+		out[i].Members++
+		if len(out[i].MemberIDs) < maxSampleIDs {
+			out[i].MemberIDs = append(out[i].MemberIDs, a.ID)
+		}
+	}
+	return out
+}
+
+// sweepState is the SQL's sweep condition for one asset: a swept connector's
+// row its latest sync did not see is dropped, unless it sits in a region that
+// sync leaves out and its region's scope read it, which keeps it as unread.
+func sweepState(sweeps []ConnectorSweep, a asset.Asset) (dropped, unread bool) {
+	for _, sw := range sweeps {
+		if sw.ConnectorID != a.Metadata["prov_connector_id"] {
+			continue
+		}
+		switch {
+		case a.LastSeen.Unix() >= sw.Before.Unix():
+			return false, false
+		case slices.Contains(sw.Unread, a.Region) && a.Metadata[asset.MetaReadScope] == asset.ReadScopeRegion:
+			return false, true
+		}
+		return true, false
+	}
+	return false, false
 }
 
 func (f *fakeInventory) Providers(context.Context) ([]string, error) {
@@ -136,6 +192,32 @@ func (f fakeFindings) OpenResourceSets(_ context.Context, ids []string) (map[str
 func (f fakeFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
 	byControl, byCheck := openCounts(f.findings, nil, pairs)
 	return byControl, byCheck, nil
+}
+
+func (f fakeFindings) OpenGradeCounts(_ context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error) {
+	return openGrades(f.findings, nil, pairs, excluded), nil
+}
+
+// openGrades is finding.CHRepo.OpenGradeCounts over fs: per pair, the open
+// live findings no excluded triple names, by severity and score band.
+func openGrades(fs []finding.Finding, dead map[string]bool, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) map[finding.ControlCheck]finding.GradeCounts {
+	out := map[finding.ControlCheck]finding.GradeCounts{}
+	for _, p := range pairs {
+		for _, fnd := range fs {
+			if fnd.CheckID != p.Check || dead[fnd.ResourceID] || fnd.Source == finding.SourceIaC ||
+				slices.Contains(excluded, finding.ControlCheckResource{Control: p.Control, Check: p.Check, Resource: fnd.ResourceID}) {
+				continue
+			}
+			g, ok := out[p]
+			if !ok {
+				g = finding.GradeCounts{BySeverity: map[finding.Severity]int{}, ByScoreBand: map[string]int{}}
+			}
+			g.BySeverity[fnd.Severity]++
+			g.ByScoreBand[fnd.ScoreBand]++
+			out[p] = g
+		}
+	}
+	return out
 }
 
 // openCounts is finding.CHRepo.OpenResourceCounts over fs.
@@ -259,6 +341,10 @@ func (f livenessAwareFindings) OpenCheckIDs(context.Context, string) (finding.Op
 func (f livenessAwareFindings) OpenResourceCounts(_ context.Context, pairs []finding.ControlCheck) (map[string]finding.ResourceCount, map[string]finding.ResourceCount, error) {
 	byControl, byCheck := openCounts(f.findings, f.dead, pairs)
 	return byControl, byCheck, nil
+}
+
+func (f livenessAwareFindings) OpenGradeCounts(_ context.Context, pairs []finding.ControlCheck, excluded []finding.ControlCheckResource) (map[finding.ControlCheck]finding.GradeCounts, error) {
+	return openGrades(f.findings, f.dead, pairs, excluded), nil
 }
 
 func (f livenessAwareFindings) OpenResourceSets(_ context.Context, ids []string) (map[string]finding.CheckResources, error) {

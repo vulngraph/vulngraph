@@ -16,7 +16,7 @@ type Repo interface {
 	List(ctx context.Context, f Filter) ([]Finding, error)
 	EnrichmentCandidates(ctx context.Context, f Filter) (EnrichmentPage, error)
 	Summary(ctx context.Context, f Filter) (Summary, error)
-	Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
+	Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error)
 	RiskByResource(ctx context.Context, ids []string) (map[string]Risk, error)
 	RiskiestResources(ctx context.Context, limit int) ([]ResourceRisk, error)
 	RankResources(ctx context.Context, sel RankSelect) ([]RankedResource, error)
@@ -30,6 +30,7 @@ type Repo interface {
 	OpenResourcesByCheck(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string][]string, error)
 	OpenResourceSets(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string]CheckResources, error)
 	OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error)
+	OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource, excl []ExcludedScope) (map[ControlCheck]GradeCounts, error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
@@ -38,6 +39,7 @@ type Repo interface {
 	// OpenIDsBehindCutoff walks the corpus for a full re-enrichment pass, ordered
 	// by id from a caller-held cursor (see reenrich.go).
 	OpenIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
+	OpenKEVIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
 	SourceActivity(ctx context.Context) ([]SourceActivity, error)
 }
 
@@ -53,6 +55,9 @@ type Service struct {
 	// none (WithExcludedScopes).
 	excluded ExcludedScopes
 	ownerCfg OwnerConfigSource // nil: owners are matched and counted as stored
+	stale    StaleLogicCounter // nil: the stale-logic count is not read
+	// sourceGroups resolves package findings' source groups; nil: never grouped.
+	sourceGroups SourceGrouper
 }
 
 // ExcludedScopes lists the regions admins excluded from their connectors'
@@ -85,6 +90,15 @@ func (s *Service) excludedScopes(ctx context.Context) []ExcludedScope {
 	}
 	return excl
 }
+
+// StaleLogicCounter counts the findings whose stored verdict was computed
+// under an older enrichment logic version. enrichcache.Service implements it.
+type StaleLogicCounter interface {
+	StaleLogic(ctx context.Context) (int, error)
+}
+
+// WithStaleLogic wires the stale-logic count into Summary.
+func (s *Service) WithStaleLogic(c StaleLogicCounter) *Service { s.stale = c; return s }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo} }
 
@@ -461,6 +475,18 @@ func (s *Service) OpenResourceCounts(ctx context.Context, pairs []ControlCheck) 
 		return nil, nil, fmt.Errorf("OpenResourceCounts: %w", err)
 	}
 	return byControl, byCheck, nil
+}
+
+// OpenGradeCounts counts, per control/check pair, the open live findings by
+// graded severity and score band, leaving out the excluded resources. Used by
+// the compliance control rollup so a failing check reports how its findings
+// were graded, not only the check's catalog severity.
+func (s *Service) OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource) (map[ControlCheck]GradeCounts, error) {
+	out, err := s.repo.OpenGradeCounts(ctx, pairs, excluded, s.excludedScopes(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("OpenGradeCounts: %w", err)
+	}
+	return out, nil
 }
 
 // OpenResourceSets is OpenResourcesByCheck plus, per check, whether a live

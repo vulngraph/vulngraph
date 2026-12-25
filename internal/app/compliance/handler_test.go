@@ -16,11 +16,14 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		Controls: []Status{
 			{Control: Control{ID: "1.1", Title: "Root MFA", CheckIDs: []string{"aws_root_mfa"}, Frameworks: []string{FrameworkCIS}}, State: StatePassing, Passing: true},
 			{Control: Control{ID: "1.2", Title: "No checks yet"}, State: StateNotAssessed, StaleClouds: []string{"gcp"}, DeclaredChecks: []string{"gcp-gce-public-ip"},
-				UnassessedChecks: []UnassessedCheck{{CheckID: "gcp-gce-public-ip", Reason: GapStaleCloud, Cloud: "gcp", ResourceType: "gce_instance"}}},
+				UnassessedChecks: []UnassessedCheck{{CheckID: "gcp-gce-public-ip", Reason: GapStaleCloud, Cloud: "gcp", ResourceType: "gce_instance"},
+					{CheckID: "gcp-gcs-public-bucket", Reason: GapMissingEvidence, Cloud: "gcp", ResourceType: "gcs_bucket", EvidenceKeys: []string{"public_access"},
+						Assets: 12, AssetIDs: []string{"b-1", "b-2"}}}},
 			{Control: Control{ID: "1.3", Title: "Public IPs", CheckIDs: []string{"a", "b"}}, State: StateFailing,
 				FailingChecks: []FailingCheck{
-					{CheckID: "a", Title: "A", Severity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true, Intended: 1},
-					{CheckID: "b", Title: "B", Severity: "low"},
+					{CheckID: "a", Title: "A", CatalogSeverity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true, Intended: 1,
+						Graded: &GradedFindings{Findings: 4, BySeverity: map[string]int{"medium": 3, "high": 1}, ByScoreBand: map[string]int{"monitor": 4}, MaxSeverity: "high"}},
+					{CheckID: "b", Title: "B", CatalogSeverity: "low"},
 				}, FailingResources: 3, IntendedResources: 1, Exceptions: []Exception{
 					{ControlID: "1.3", CheckID: "a", ResourceID: "r9", Reason: "ingress", CreatedBy: "a@x", CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), ExpiresAt: time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)},
 				}},
@@ -42,11 +45,13 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		"total": 4, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 1, "out_of_scope": 1,
 		"controls": [
 			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": []},
-			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": [{"check_id": "gcp-gce-public-ip", "reason": "stale_cloud", "cloud": "gcp", "resource_type": "gce_instance", "evidence_keys": []}]},
+			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": [{"check_id": "gcp-gce-public-ip", "reason": "stale_cloud", "cloud": "gcp", "resource_type": "gce_instance", "evidence_keys": [], "assets": 0, "asset_ids": []},
+				{"check_id": "gcp-gcs-public-bucket", "reason": "missing_evidence", "cloud": "gcp", "resource_type": "gcs_bucket", "evidence_keys": ["public_access"], "assets": 12, "asset_ids": ["b-1", "b-2"]}]},
 			{"control": {"id": "1.3", "title": "Public IPs", "check_ids": ["a", "b"], "frameworks": []}, "state": "failing", "passing": false, "stale_clouds": [], "declared_checks": [],
 				"failing_checks": [
-					{"check_id": "a", "title": "A", "severity": "high", "remediation": "fix a", "resources": 3, "intended": 1},
-					{"check_id": "b", "title": "B", "severity": "low", "remediation": "", "resources": null, "intended": 0}
+					{"check_id": "a", "title": "A", "catalog_severity": "high", "severity": "high", "remediation": "fix a", "resources": 3, "intended": 1,
+						"graded": {"findings": 4, "by_severity": {"medium": 3, "high": 1}, "by_score_band": {"monitor": 4}, "unscored": 0, "max_severity": "high"}},
+					{"check_id": "b", "title": "B", "catalog_severity": "low", "severity": "low", "graded": null, "remediation": "", "resources": null, "intended": 0}
 				], "failing_resources": null, "intended_resources": 1, "unassessed_checks": [], "exceptions": [
 					{"control_id": "1.3", "check_id": "a", "resource_id": "r9", "reason": "ingress", "created_by": "a@x", "created_at": "2026-12-01T00:00:00Z", "expires_at": "2027-03-01T00:00:00Z"}
 				]},

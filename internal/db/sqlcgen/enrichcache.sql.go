@@ -10,6 +10,21 @@ import (
 	"time"
 )
 
+const countStaleLogicEnrichCache = `-- name: CountStaleLogicEnrichCache :one
+SELECT count(*) FROM enrich_cache
+WHERE input_fp <> '' AND logic_version <> $1::text
+`
+
+// Cached entries of open findings (a fingerprint: a resolved or vanished
+// finding's is cleared) whose verdict was computed under another LogicVersion
+// than @logic_version, however long ago.
+func (q *Queries) CountStaleLogicEnrichCache(ctx context.Context, logicVersion string) (int64, error) {
+	row := q.db.QueryRow(ctx, countStaleLogicEnrichCache, logicVersion)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteFindingAlertStates = `-- name: DeleteFindingAlertStates :exec
 DELETE FROM finding_alert_state WHERE finding_id = ANY($1::text[])
 `
@@ -22,7 +37,7 @@ func (q *Queries) DeleteFindingAlertStates(ctx context.Context, findingIds []str
 }
 
 const getEnrichCache = `-- name: GetEnrichCache :one
-SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach FROM enrich_cache WHERE finding_id = $1
+SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version FROM enrich_cache WHERE finding_id = $1
 `
 
 func (q *Queries) GetEnrichCache(ctx context.Context, findingID string) (EnrichCache, error) {
@@ -37,6 +52,7 @@ func (q *Queries) GetEnrichCache(ctx context.Context, findingID string) (EnrichC
 		&i.GraphExposed,
 		&i.GraphPrivesc,
 		&i.GraphReach,
+		&i.LogicVersion,
 	)
 	return i, err
 }
@@ -69,6 +85,40 @@ func (q *Queries) InvalidateEnrichFingerprints(ctx context.Context, findingIds [
 	return err
 }
 
+const listStaleLogicEnrichCache = `-- name: ListStaleLogicEnrichCache :many
+SELECT finding_id FROM enrich_cache
+WHERE input_fp <> '' AND logic_version <> $1::text AND finding_id > $2::text
+ORDER BY finding_id
+LIMIT $3::int
+`
+
+type ListStaleLogicEnrichCacheParams struct {
+	LogicVersion string
+	AfterID      string
+	Lim          int32
+}
+
+// The ids CountStaleLogicEnrichCache counts, in id order after @after_id.
+func (q *Queries) ListStaleLogicEnrichCache(ctx context.Context, arg ListStaleLogicEnrichCacheParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStaleLogicEnrichCache, arg.LogicVersion, arg.AfterID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var finding_id string
+		if err := rows.Scan(&finding_id); err != nil {
+			return nil, err
+		}
+		items = append(items, finding_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pruneFindingAlertStates = `-- name: PruneFindingAlertStates :execrows
 DELETE FROM finding_alert_state a
 WHERE a.alerted_at < $1::timestamptz
@@ -91,9 +141,10 @@ func (q *Queries) PruneFindingAlertStates(ctx context.Context, olderThan time.Ti
 
 const upsertEnrichCache = `-- name: UpsertEnrichCache :exec
 INSERT INTO enrich_cache (finding_id, input_fp, context_fp, score_band, enriched_at,
-                          graph_exposed, graph_privesc, graph_reach)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                          graph_exposed, graph_privesc, graph_reach, logic_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (finding_id) DO UPDATE SET
+    logic_version = EXCLUDED.logic_version,
     input_fp      = EXCLUDED.input_fp,
     context_fp    = EXCLUDED.context_fp,
     score_band    = EXCLUDED.score_band,
@@ -112,6 +163,7 @@ type UpsertEnrichCacheParams struct {
 	GraphExposed string
 	GraphPrivesc string
 	GraphReach   string
+	LogicVersion string
 }
 
 func (q *Queries) UpsertEnrichCache(ctx context.Context, arg UpsertEnrichCacheParams) error {
@@ -124,6 +176,7 @@ func (q *Queries) UpsertEnrichCache(ctx context.Context, arg UpsertEnrichCachePa
 		arg.GraphExposed,
 		arg.GraphPrivesc,
 		arg.GraphReach,
+		arg.LogicVersion,
 	)
 	return err
 }

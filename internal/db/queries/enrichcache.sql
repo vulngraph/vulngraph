@@ -3,9 +3,10 @@ SELECT * FROM enrich_cache WHERE finding_id = $1;
 
 -- name: UpsertEnrichCache :exec
 INSERT INTO enrich_cache (finding_id, input_fp, context_fp, score_band, enriched_at,
-                          graph_exposed, graph_privesc, graph_reach)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                          graph_exposed, graph_privesc, graph_reach, logic_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (finding_id) DO UPDATE SET
+    logic_version = EXCLUDED.logic_version,
     input_fp      = EXCLUDED.input_fp,
     context_fp    = EXCLUDED.context_fp,
     score_band    = EXCLUDED.score_band,
@@ -13,6 +14,20 @@ ON CONFLICT (finding_id) DO UPDATE SET
     graph_exposed = EXCLUDED.graph_exposed,
     graph_privesc = EXCLUDED.graph_privesc,
     graph_reach   = EXCLUDED.graph_reach;
+
+-- name: CountStaleLogicEnrichCache :one
+-- Cached entries of open findings (a fingerprint: a resolved or vanished
+-- finding's is cleared) whose verdict was computed under another LogicVersion
+-- than @logic_version, however long ago.
+SELECT count(*) FROM enrich_cache
+WHERE input_fp <> '' AND logic_version <> @logic_version::text;
+
+-- name: ListStaleLogicEnrichCache :many
+-- The ids CountStaleLogicEnrichCache counts, in id order after @after_id.
+SELECT finding_id FROM enrich_cache
+WHERE input_fp <> '' AND logic_version <> @logic_version::text AND finding_id > @after_id::text
+ORDER BY finding_id
+LIMIT @lim::int;
 
 -- name: InvalidateEnrichFingerprints :exec
 -- Forces the next enrich of each finding past the change-gate while keeping

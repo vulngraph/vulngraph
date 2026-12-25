@@ -455,6 +455,9 @@ func TestAssessImpact_DependentReasonsFollowEdgeTypes(t *testing.T) {
 		want string
 	}{
 		{"image dependency", []asset.Edge{{SrcID: "img", EdgeType: "runs_package"}}, "1 asset(s) depend on this (an image ships it) — confirm"},
+		{"workloads running an image", []asset.Edge{
+			{SrcID: "svc-a", EdgeType: "runs_image"}, {SrcID: "svc-b", EdgeType: "runs_container"},
+		}, "2 asset(s) depend on this (a workload runs it) — confirm"},
 		{"dns and workload, registry order", []asset.Edge{
 			{SrcID: "pod", EdgeType: "executes_as"}, {SrcID: "rec", EdgeType: "dns_points_to"},
 		}, "2 asset(s) depend on this (a DNS record resolves to it; a workload runs as it) — confirm"},

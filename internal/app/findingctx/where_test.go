@@ -216,6 +216,28 @@ func TestWhere_CloudResource(t *testing.T) {
 	assert.Equal(t, WhereUnknown, w.Environment.State)
 }
 
+// An exposure finding on a resource whose exposure edges grade it possible is
+// possible public access: the Where line and the narrative never call it
+// confirmed or observed.
+func TestWhere_ExposureFindingOnPossibleTierIsPossible(t *testing.T) {
+	fc := FindingContext{ContextPack: respond.ContextPack{
+		Finding: finding.Finding{
+			Source: "cspm", ResourceType: "load_balancer", ResourceID: "arn:lb", ResourceName: "web",
+			Title: "ALB is internet-facing",
+		},
+		Exposure: respond.ExposureFlags{InternetFacing: true, PeersKnown: true, EdgeKnown: true, EdgeTier: asset.PublicAccessPossible},
+		Blast:    respond.BlastSummary{Known: true},
+	}}
+	w := buildWhere(fc, false)
+	assert.Equal(t, WherePossible, w.Exposure.State)
+	assert.Contains(t, w.Exposure.Text, "not confirmed")
+	assert.NotContains(t, w.Exposure.Text, "(confirmed)")
+
+	n := buildNarrative(fc.ContextPack)
+	assert.Contains(t, n, "graded possible, not confirmed")
+	assert.NotContains(t, n, "provides evidence of public access")
+}
+
 func TestWhere_CloudIdentityIsNotAWorkload(t *testing.T) {
 	fc := FindingContext{ContextPack: respond.ContextPack{
 		Finding:    finding.Finding{Source: "cspm", Type: "ciem_privesc", ResourceType: "iam_role", ResourceID: "arn:role", ResourceName: "deploy-role"},

@@ -79,7 +79,7 @@ func rankedMatch(f Filter) (string, []any) {
 	}
 	if f.MustFixClass != "" {
 		conds = append(conds, "must_fix_class = ?")
-		args = append(args, f.MustFixClass)
+		args = append(args, storedMustFixClass(f.MustFixClass))
 	}
 	switch {
 	case f.Owner == OwnerUnowned:

@@ -572,7 +572,7 @@ func TestCHRepo_ResolvedFindingsExcludedFromAggregates(t *testing.T) {
 	require.Zero(t, sum.BySeverity[SeverityCritical], "the resolved critical must not linger in the dashboard")
 	require.Equal(t, 1, sum.BySeverity[SeverityHigh])
 
-	clusters, totalChecks, err := repo.Clusters(ctx, Filter{Source: src})
+	clusters, totalChecks, err := repo.Clusters(ctx, Filter{Source: src}, ClusterPage{})
 	require.NoError(t, err)
 	require.Len(t, clusters, 1)
 	require.Equal(t, 1, totalChecks, "total_checks counts post-HAVING clusters, before the LIMIT")
@@ -721,6 +721,27 @@ func TestCHRepo_OpenCheckIDs_SplitsDeclaredFromLive(t *testing.T) {
 	require.NotContains(t, byCheck, declaredOnly, "an IaC declaration is not live evidence")
 	require.Equal(t, ResourceCount{Resources: 1, Unnamed: true}, byControl[ctlA])
 	require.Equal(t, ResourceCount{Resources: 1}, byControl[ctlB])
+
+	// Graded counts cover the same live findings: by the severity graded on
+	// each finding and its latest score band ('' when never enriched), never
+	// the declaration, and leaving out a resource an exception sets aside for
+	// that control only.
+	require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{{ID: "iacsplit-live-" + suffix, Score: 20, ScoreBand: "monitor", EnrichedAt: now}}))
+	grades, err := repo.OpenGradeCounts(ctx, []ControlCheck{
+		{Control: ctlA, Check: both}, {Control: ctlA, Check: unnamed}, {Control: ctlA, Check: declaredOnly}, {Control: ctlB, Check: both},
+	}, []ControlCheckResource{{Control: ctlB, Check: both, Resource: liveRes}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, GradeCounts{BySeverity: map[Severity]int{SeverityHigh: 1}, ByScoreBand: map[string]int{"monitor": 1}}, grades[ControlCheck{Control: ctlA, Check: both}])
+	require.Equal(t, GradeCounts{BySeverity: map[Severity]int{SeverityHigh: 1}, ByScoreBand: map[string]int{"": 1}}, grades[ControlCheck{Control: ctlA, Check: unnamed}])
+	require.NotContains(t, grades, ControlCheck{Control: ctlA, Check: declaredOnly}, "an IaC declaration is not live evidence")
+	require.NotContains(t, grades, ControlCheck{Control: ctlB, Check: both}, "the excepted resource is left out for its control")
+	// An excluded region binds its arguments where its gate sits: one that
+	// matches nothing leaves the grades as they were.
+	excluded, err := repo.OpenGradeCounts(ctx, []ControlCheck{
+		{Control: ctlA, Check: both}, {Control: ctlA, Check: unnamed}, {Control: ctlA, Check: declaredOnly}, {Control: ctlB, Check: both},
+	}, []ControlCheckResource{{Control: ctlB, Check: both, Resource: liveRes}}, []ExcludedScope{{ConnectorID: "no-such-connector", Region: "nowhere-1"}})
+	require.NoError(t, err)
+	require.Equal(t, grades, excluded)
 
 	// The live-only list is what compliance counts: the live finding, never the
 	// declaration on the repository.

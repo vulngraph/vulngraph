@@ -272,10 +272,10 @@ func evaluatePermissions(principal Principal, conditional *[]actionResource) ([]
 		case PolicySCP:
 			hasSCP = true
 		}
-		for _, stmt := range stmts {
+		for i, stmt := range stmts {
 			switch stmt.Effect {
 			case "Allow":
-				pairs := expandActionsResources(stmt, policy.Name)
+				pairs := expandActionsResources(stmt, statementSource(policy.Name, i, stmt))
 				switch policy.Type {
 				case PolicyBoundary:
 					boundaryAllows = append(boundaryAllows, pairs...)
@@ -445,7 +445,7 @@ type actionResource struct {
 	notActions, notResources []string
 }
 
-func expandActionsResources(stmt PermissionStatement, policyName string) []actionResourceSource {
+func expandActionsResources(stmt PermissionStatement, source string) []actionResourceSource {
 	actions := stmt.Actions
 	if widensNotAction(stmt) {
 		// NotAction = "all actions except these"; treated conservatively as
@@ -462,7 +462,7 @@ func expandActionsResources(stmt PermissionStatement, policyName string) []actio
 	for _, a := range actions {
 		for _, r := range resources {
 			pairs = append(pairs, actionResourceSource{
-				action: a, resource: r, source: policyName, approximate: approximate,
+				action: a, resource: r, source: source, approximate: approximate,
 			})
 		}
 	}

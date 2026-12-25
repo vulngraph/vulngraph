@@ -117,7 +117,7 @@ type Finding struct {
 
 	// Evidence-backed urgency tier, computed at enrich from real
 	// reachability + exploitability + blast + compensating controls — NOT the score.
-	// "must_fix" | "elevated" | "contained" | "controlled" | "routine" | ""
+	// "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine" | ""
 	// (unenriched). "routine" is the classifier's fall-through — weighed, no urgency
 	// evidence — and is the MAJORITY verdict; it ranks below "contained".
 	MustFixClass  string
@@ -176,6 +176,18 @@ const (
 	EscalationProven    = "proven"
 	EscalationUnknown   = "unknown"
 )
+
+// EscalationTargetUnreadKey is "true" on a ciem_privesc finding whose
+// escalation is unknown because the read of its targets in other accounts
+// failed: the gap is a failed read, not targets read and found short, so it
+// is never classed unproven on it.
+const EscalationTargetUnreadKey = "escalation_target_unread"
+
+// GrantedByKey is the Metadata key on a ciem_privesc finding naming the
+// policy statements that grant the path ("<policy> statement <n> (<hash>)",
+// "; "-joined). One managed policy attached to thousands of roles is one
+// grant to fix: clusters group a check's findings by it.
+const GrantedByKey = "granted_by"
 
 // The validity values GitHub reports on a secret-scanning alert.
 const (
@@ -253,6 +265,32 @@ type ResourceCount struct {
 type ControlCheck struct {
 	Control string
 	Check   string
+}
+
+// ControlCheckResource is one resource of a control's check that
+// OpenGradeCounts leaves out (a compliance exception sets it aside).
+type ControlCheckResource struct {
+	Control  string
+	Check    string
+	Resource string
+}
+
+// GradeCounts is how one control's check's open live findings were graded:
+// how many carry each severity (as graded on the finding, not the check's
+// catalog value) and each enrichment score band ("" for a finding not yet
+// scored, which is unknown, never the lowest band).
+type GradeCounts struct {
+	BySeverity  map[Severity]int
+	ByScoreBand map[string]int
+}
+
+// Findings is how many findings the counts cover.
+func (g GradeCounts) Findings() int {
+	n := 0
+	for _, c := range g.BySeverity {
+		n += c
+	}
+	return n
 }
 
 // ErrLiveOnlyNeedsCheck: Filter.LiveOnly without a CheckID.
@@ -345,6 +383,26 @@ const OwnerUnowned = "unowned"
 // finding whose owner we could not establish must still reach someone, so it
 // goes wherever unowned findings go rather than nowhere.
 func (f Finding) Unowned() bool { return f.OwnerSource == "" || f.OwnerSource == "none" }
+
+// Reasons served for a finding with no must-fix class and no stored reason.
+const (
+	MustFixReasonNotEnriched = "no urgency class yet: the finding has not been enriched"
+	MustFixReasonUnstated    = "no urgency class: it was enriched before the classifier named what it could not weigh, " +
+		"and is re-classified on its next enrichment"
+)
+
+// MustFixReasonShown is the must-fix reason a reader is served. A finding
+// with no class always says why, even one stored before the classifier named
+// its unknowns: a blank class with a blank reason read as nothing to say.
+func (f Finding) MustFixReasonShown() string {
+	switch {
+	case f.MustFixClass != "" || f.MustFixReason != "":
+		return f.MustFixReason
+	case f.EnrichedAt.IsZero() || f.EnrichedAt.Year() < 2000:
+		return MustFixReasonNotEnriched
+	}
+	return MustFixReasonUnstated
+}
 
 // EnrichmentState is how far enrichment has got on a finding. It exists because
 // every enrichment output uses "" / 0 for BOTH "the pipeline has not run" and

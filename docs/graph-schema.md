@@ -9,6 +9,7 @@ Schema fingerprint: `6f1338dcd855c80f`.
 
 ## Query rules
 
+- Zero-score assets with no traversed edge are not loaded (see get_graph_stats by_type)
 - Queries are read-only: CREATE, MERGE, SET, DELETE, DROP, COPY, ALTER, CALL and multiple statements are rejected
 - Flag fields (exposed, has_kev, exploitable, toxic_combo, public, expiring_soon, is_admin, admin_known, admin_unless_scp, grants_admin) are INT32 — use = 1 not = true
 - `Group` is a reserved word: always write the label backtick-escaped, (g:`Group`), and never alias anything AS group

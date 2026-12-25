@@ -232,12 +232,18 @@ the connectors behind it and why (`stale_connectors`, or a cloud-level `stale_re
 
 **The Posture page leads with what fails and what to fix.** A scope summary says which clouds are
 assessed, which are stale and why, and which clouds the catalogue covers but nothing connects.
-Failing controls come first, ranked by the worst severity among their failing checks and then by how
-many resources fail. Each lists its failing checks with the check's fix, the distinct live resources
-it fails on (`failing_checks`, `failing_resources`, read under the same definition of open as the
+Failing controls come first, ranked by the worst severity their failing checks' findings were graded
+at and then by how many resources fail. Each lists its failing checks with the check's fix, how its
+findings were graded (`graded`: counts by graded severity and score band, the findings not scored
+yet, and the worst grade; the check's catalog default is `catalog_severity`, labelled as such and
+never shown as a grade), the distinct live resources it fails on (`failing_checks`, `failing_resources`, read under the same definition of open as the
 state; null, shown as "resources unknown", when the findings name no resource) and a link to that
-check's findings. Controls that cannot be assessed yet are grouped apart, each with the reason and
-what unblocks it. A control whose every check reads a cloud with no connector and no inventory is
+check's findings. Controls that cannot be assessed yet are grouped apart, each with the reason its
+checks give (`unassessed_checks[].reason`) and what unblocks it; a check missing evidence names the
+assets that lack it (`assets`, and up to 10 `asset_ids`). An asset row whose connector's latest
+sync completed in full and did not see it (last seen more than 30 hours, the 24-hour stale window plus the
+6-hour restamp interval, before that sync) is a deleted resource, not inventory, and never holds a
+control back. A partial sync skipped scopes, so after one no row is dropped, and a row in a region the sync leaves out (excluded by an admin, or unreachable) is never dropped either: that sync never read it. A control whose every check reads a cloud with no connector and no inventory is
 `out_of_scope`, counted apart (`out_of_scope`) and listed collapsed at the bottom; it is never a pass
 and never a gap. Framework tags (CIS, SOC2, PCI-DSS, HIPAA) filter the page and show coverage
 counts, not a score; a framework with no control in scope is not offered. PCI-DSS and HIPAA apply
@@ -455,7 +461,11 @@ findings with no class (never enriched, or classified fail-open on missing evide
 reason always starts "unknown:" and names what was missing, for example that no lineage resolves where
 the package runs or that not every place it runs was read) and the
 elevated ones (linking the elevated set), and says that is not evidence that nothing is reachable or exploitable
-(`by_must_fix_class` in `GET /api/findings/summary`). A link into Findings that names a filter
+(`by_must_fix_class` in `GET /api/findings/summary`, whose `unknown` key `must_fix_class=unknown` lists;
+an empty `must_fix_class=` is a 400). A finding with no class and no stored reason, enriched before
+the classifier named its unknowns, says so. `stale_logic` in the summary counts the findings still
+serving a verdict computed under an older enrichment logic version; a re-enrichment pass is not
+complete while any remain. A link into Findings that names a filter
 (a Home signal, Drift, Decisions, Posture) opens the **All** view, so the finding it points at is
 never hidden behind a pre-filtered tab; All is also the default when Urgent is empty.
 
@@ -463,9 +473,10 @@ never hidden behind a pre-filtered tab; All is also the default when Urgent is e
 |---|---|---|
 | `must_fix` | Urgent | An internet-reachable attack path that is exploitable (known-exploited, an active threat or a proven privilege escalation) with a blast radius of 5 or more on a resource that still exists; an observed active compromise (GuardDuty credential exfiltration, malware, crypto mining or another critical threat detection) whatever its reach; or a non-test credential leaked in a public repository that GitHub has not reported revoked. |
 | `elevated` | Elevated | High-signal, but not every condition is known to hold. A known-exploited package whose deployment is unresolved is `elevated` with the unknown named, never blank. |
+| `unproven` | Unproven | A privilege-escalation path whose escalation was not measured (an assume chain whose target's privilege or trust was not read). Ranked below `elevated`, never promoted on reach or blast radius; only a known-exploited CVE or an active threat lifts it. Not a verdict that there is no escalation. |
 | `contained` | Contained | A measured absence of internet reach, or a leaked credential known not to work (a test-mode key, or one GitHub reports inactive). Reach needs positive evidence: a full exposure sweep within the 48-hour edge freshness window and no exposure claim in the resource's own metadata that no edge draws. The graph serves "not reached" only while the sweep behind its build is inside that window. A vulnerable package also needs runtime proof (below). Without that evidence the reach is unknown, never contained. |
 | `controlled` | Controlled | An observed compensating control gates a privilege-escalation path: a role whose assumption requires MFA or enters through a non-admin SSO permission set, or an inactive or MFA-gated user with no access key. Never applied to a known-exploited or active-threat finding. |
-| `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`. |
+| `routine` | Not urgent | No exploitability evidence (no KEV, no privilege-escalation path). It does not mean "not exploitable". A threat detection is never `routine`, and neither is the account root user without MFA (`aws-iam-root-no-mfa`), which is at least `elevated`. |
 
 An assume-chain privilege escalation (`aws-privesc-15`, `-16`) carries an `escalation` verdict of
 `proven` or `unknown`: it is proven when a role it reaches is known to be admin and, for
@@ -475,8 +486,13 @@ escalation path of its own and grants nothing the principal does not already hol
 `sts:AssumeRole`, its trust refuses the principal); a pattern grant also needs the account's roles to
 have been listed in full that sweep (`role_listing_complete`). An unknown path names what was not
 measured in `escalation_detail` (a grant over accounts whose roles were not listed in full, a role not
-read, a role in another account, a role that can escalate further, a role granting more), and is held
-at `elevated`, never promoted to `must_fix` and never demoted for being unknown. A principal whose own
+read, a role in another account, a role that can escalate further, a role granting more), and is classed
+`unproven`, never promoted to `must_fix` and never demoted to `routine` for being unknown. An
+unproven path adds at most 40 to its principal's graph score, below any proven path, so the
+Identity page's "score ≥ 70" preset is not filled by unread targets. Every privilege-escalation
+finding names the policy statements that grant it (`granted_by`), and the Findings clusters group a
+check per grant, with `escalation_proven` and `escalation_unknown` counted apart: one managed policy
+attached to thousands of roles is one row to fix. A principal whose own
 identity policies already allow every action on every resource raises no privilege-escalation finding
 inside its account: its techniques there reach nothing it does not hold, and service control policies
 bind every principal of its account alike. Its assume chains into other or unlisted accounts are still
@@ -504,7 +520,11 @@ on such a floor gets a verification concern and goes to a person. See
 
 **An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
 the asset's risk as its worst open finding score (`max_score`), labelled "worst finding" beside the
-open finding count, with `risk_known` false when that rollup could not be read. The graph's base score (80 for an open critical finding, 60 for high, a CIEM
+open finding count, with `risk_known` false when that rollup could not be read. A container image's
+findings sit on the packages it ships, so its own rollup counts none of them: the single-asset read
+(and `get_asset_context`) rolls its package findings in (`risk_includes_packages`), and a list row,
+which reads no package rollup, serves an image's risk as unmeasured with `risk_unknown_reason`, never
+as a known 0. A ranking names the types it cannot place (`rank_unranked_types`). The graph's base score (80 for an open critical finding, 60 for high, a CIEM
 privilege-escalation score, otherwise 0) is served apart as `graph_base_score` and is not the asset's
 risk.
 

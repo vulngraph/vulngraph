@@ -14,12 +14,29 @@ import (
 const maxRequirementsPage = compliance.MaxRequirementsPage
 
 // complianceNarrow is get_compliance's truncation advice: the framework form
-// pages its requirements; the other forms are summaries that do not page.
+// pages its requirements and the control form a check's resources; the other
+// forms are summaries that do not page.
 func complianceNarrow(args map[string]any) string {
 	if id, _ := args["framework"].(string); id != "" {
 		return "page the requirements with a smaller limit and cursor (next_cursor of the previous page) until next_cursor is absent"
 	}
-	return "this form does not page; framework=<id> with limit and cursor pages one framework's requirements"
+	if control, _ := args["control"].(string); control != "" {
+		return "page the check's resources with a smaller limit and cursor (next_cursor of the previous page) until next_cursor is absent"
+	}
+	return "this form does not page; framework=<id> with limit and cursor pages one framework's requirements, and control=<id> with check_id pages one failing check's resources"
+}
+
+// compliancePages names the list a get_compliance call pages: a framework's
+// requirements or a failing check's resources (items). The summaries do not
+// page.
+func compliancePages(args map[string]any) string {
+	if id, _ := args["framework"].(string); id != "" {
+		return "requirements"
+	}
+	if control, _ := args["control"].(string); control != "" {
+		return "items"
+	}
+	return ""
 }
 
 // optionalString reads an optional string argument: "" when absent, an
@@ -54,17 +71,15 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 	h.register(tool{
 		Name:        "get_compliance",
 		Annotations: annRead,
-		pages:       "requirements",
-		// Only the framework form pages; the summaries take no cursor or limit.
-		pagedWhen: func(args map[string]any) bool { id, _ := args["framework"].(string); return id != "" },
-		narrow:    complianceNarrow,
+		pagesFor:    compliancePages,
+		narrow:      complianceNarrow,
 		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
 			"frameworks are CIS and SOC2, plus PCI-DSS and HIPAA only where the deployment's COMPLIANCE_FRAMEWORKS enables them; " +
 			"a control whose cloud evidence is stale never passes: with no failing finding it reads partial or not_assessed and names the cloud in stale_clouds, and one failing on a live finding reads failing; each cloud names the connectors that make it stale in stale_connectors. " +
 			"Only live evidence fails a control: declared_checks are checks with an open IaC finding (declared in code, no live evidence), " +
 			"never a failure, and a cloud with no connector or inventory stays out of scope whatever code declares: a control whose every check reads such a cloud reads out_of_scope (counted in out_of_scope, never passing or not_assessed). " +
-			"A failing control lists failing_checks (check_id, title, severity, remediation, resources: distinct live resources, null when its findings name none) and failing_resources (null when any failing check's count is unknown). " +
-			"A control that is not_assessed or partial lists unassessed_checks: per check, reason (no_assets, missing_evidence with the evidence_keys a live asset lacks, stale_cloud, unknown_check), cloud and resource_type; a stale cloud's stale_connectors carry the connector's sync note (what it could not read, e.g. a region or a missing permission). " +
+			"A failing control lists failing_checks (check_id, title, catalog_severity: the check's default severity from the catalog, never how its findings were graded (severity is the same value under its old name, deprecated and removed after one release); graded: the findings' distribution by graded severity (by_severity), by score band (by_score_band, with unscored for findings not scored yet) and their max_severity, null when not measured; remediation, resources: distinct live resources, null when its findings name none) and failing_resources (null when any failing check's count is unknown). Rank and report a failing check by graded, not catalog_severity. " +
+			"A control that is not_assessed or partial lists unassessed_checks: per check, reason (no_assets, missing_evidence with the evidence_keys a live asset lacks, how many assets lack them and asset_ids naming up to 10, stale_cloud, unknown_check), cloud and resource_type; answer why a control is not assessed from these reasons, not from the cloud being stale: stale_cloud is the only reason that is staleness. An asset row its connector's latest successful sync did not see (a deleted resource) is not inventory and never makes a check unassessed; a stale cloud's stale_connectors carry the connector's sync note (what it could not read, e.g. a region or a missing permission). " +
 			"control=<id> with check_id=<one of its failing_checks> returns that check's failing resources, most urgent first (score order), limit (1-100, default 25) from cursor: per resource finding_id, severity, score, score_band, must_fix_class and reason, resource name, type, account_id, region, environment, owner_team, owner_source and owner_confidence, evidence (the finding's facts and the inventory values the check judged), description, remediation, fix_target and fix_in_code, and intended (an exception, or null). " +
 			"exceptions are (check_id, resource_id) pairs a signed-in admin marked intentionally out of what that check requires for the control, with a reason and expiry: until it expires that check does not fail the control on that resource, while the same resource failing another check still does; intended_resources and each failing check's intended count them, and resources leaves them out; who made one is not shown here, and this tool cannot create or change one. " +
 			"framework=<id> returns that framework's requirement-level status (each requirement's state, failing, declared and " +

@@ -2,6 +2,7 @@ package respond
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -146,6 +147,8 @@ var dependentReason = map[string]string{
 	"accesses_secret":  "a workload reads it",
 	"depends_on":       "a repository declares it as a dependency",
 	"runs_package":     "an image ships it",
+	"runs_image":       "a workload runs it",
+	"runs_container":   "a workload runs it",
 }
 
 // dependentReasons names, in DependentEdgeTypes order, how the dependents rely
@@ -158,7 +161,7 @@ func dependentReasons(dependents []asset.Edge) string {
 	}
 	var parts []string
 	for _, t := range dependentEdgeTypes {
-		if r := dependentReason[t]; present[t] && r != "" {
+		if r := dependentReason[t]; present[t] && r != "" && !slices.Contains(parts, r) {
 			parts = append(parts, r)
 		}
 	}

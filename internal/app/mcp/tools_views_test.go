@@ -23,12 +23,16 @@ type fakeClusters struct {
 	total     int
 	err       error
 	gotSource *string
+	gotPage   *finding.ClusterPage
 	log       *reads
 }
 
-func (f fakeClusters) Clusters(_ context.Context, flt finding.Filter) ([]finding.Cluster, int, error) {
+func (f fakeClusters) Clusters(_ context.Context, flt finding.Filter, page finding.ClusterPage) ([]finding.Cluster, int, error) {
 	f.log.add("Clusters")
 	*f.gotSource = flt.Source
+	if f.gotPage != nil {
+		*f.gotPage = page
+	}
 	return f.clusters, f.total, f.err
 }
 
@@ -45,7 +49,9 @@ func TestListFindingClusters_MatchesRESTAndPassesTheSourceFilter(t *testing.T) {
 	h := newHandler().WithFindingClusters(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"source": "cspm"}))
-	require.Equal(t, asMap(t, finding.NewClustersResponse(f.clusters, 40)), got)
+	want := asMap(t, finding.NewClustersResponse(f.clusters, 40))
+	want["total"], want["next_cursor"] = float64(40), "2"
+	require.Equal(t, want, got, "the REST shape in the list envelope")
 	require.Equal(t, "cspm", source)
 	require.Equal(t, true, got["truncated"], "40 checks exist and 2 are listed")
 	require.EqualValues(t, 40, got["total_checks"])
@@ -54,6 +60,48 @@ func TestListFindingClusters_MatchesRESTAndPassesTheSourceFilter(t *testing.T) {
 	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", nil))
 	require.Equal(t, "", source)
 	require.Len(t, got["items"], 2)
+}
+
+// The clusters page: the cursor is the offset the next page starts at, the
+// limit reaches the read, and the last page has no cursor.
+func TestListFindingClusters_PagesByCursor(t *testing.T) {
+	var source string
+	var page finding.ClusterPage
+	f := fakeClusters{clusters: sampleClusters(), total: 4, gotSource: &source, gotPage: &page, log: &reads{}}
+	h := newHandler().WithFindingClusters(f)
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"limit": 2}))
+	require.Equal(t, finding.ClusterPage{}, page)
+	require.Equal(t, "2", got["next_cursor"])
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"limit": 2, "cursor": "2"}))
+	require.Equal(t, finding.ClusterPage{Offset: 2}, page)
+	require.NotContains(t, got, "next_cursor", "offset 2 and 2 clusters are all 4")
+	require.Equal(t, false, got["truncated"])
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"cursor": "x"}), codeInvalidParams)
+}
+
+// pagedClusters serves a page of 4 clusters by offset, as the repo does: the
+// total rides on the rows, so a page past the end carries none.
+type pagedClusters struct{}
+
+func (pagedClusters) Clusters(_ context.Context, f finding.Filter, page finding.ClusterPage) ([]finding.Cluster, int, error) {
+	all := append(sampleClusters(), sampleClusters()...)
+	if page.Offset >= len(all) {
+		return nil, 0, nil
+	}
+	end := min(len(all), page.Offset+max(f.Limit, 1))
+	return all[page.Offset:end], len(all), nil
+}
+
+// A cursor past the last cluster gives an empty page that still says how
+// many checks there are, never total_checks 0.
+func TestListFindingClusters_PastTheEndKeepsTheTotal(t *testing.T) {
+	h := newHandler().WithFindingClusters(pagedClusters{})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"cursor": "9"}))
+	require.Empty(t, got["items"])
+	require.EqualValues(t, 4, got["total_checks"])
+	require.EqualValues(t, 4, got["total"])
+	require.Equal(t, false, got["truncated"])
 }
 
 func TestListFindingClusters_InvalidSourceNeverReachesTheReader(t *testing.T) {

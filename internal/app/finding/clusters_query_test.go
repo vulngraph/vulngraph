@@ -17,18 +17,25 @@ func TestClustersQuery_GroupsBySourceAndCheck(t *testing.T) {
 		"filtered (argMax read)":       {Source: "cspm"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			q, _ := clustersQuery(f)
+			q, _ := clustersQuery(f, ClusterPage{})
 			// One spacing for both query forms: single spaces, none after a comma.
-			compact := strings.ReplaceAll(strings.Join(strings.Fields(q), " "), ", ", ",")
-			require.Contains(t, compact, "GROUP BY source,check_id", q)
+			compact := strings.ReplaceAll(strings.ReplaceAll(strings.Join(strings.Fields(q), " "), ", ", ","), " = ", "=")
+			require.Contains(t, compact, "GROUP BY source,check_id,granted_by", q,
+				"a privilege-escalation check clusters per granting statement: one shared policy is one row")
+			require.Contains(t, compact, "tags['"+GrantedByKey+"']")
+			require.Contains(t, compact, "countIf(escalation='"+EscalationUnknown+"')", "proven and unknown escalations are counted apart")
 			require.NotContains(t, compact, "any(source)")
 			require.NotContains(t, compact, "uniq(resource_id)")
+			require.Contains(t, q, topFindingIDExpr, "a score tie picks the same top finding on every read")
+			require.Equal(t, 5, strings.Count(q, topInstanceKey), "the top finding and its title, severity, fix and band are one instance")
+			require.NotContains(t, compact, ",score)", "argMax(_, score) picks an arbitrary instance on a score tie")
 		})
 	}
 }
 
 // ?limit= shortens the page and never lengthens it past clusterLimit; the
-// limit is the statement's last argument in both query forms.
+// limit and then the offset are the statement's last arguments in both query
+// forms.
 func TestClustersQuery_Limit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -41,8 +48,8 @@ func TestClustersQuery_Limit(t *testing.T) {
 		{"at the cap", Filter{Limit: clusterLimit}, clusterLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, args := clustersQuery(tc.f)
-			require.Equal(t, tc.want, args[len(args)-1])
+			_, args := clustersQuery(tc.f, ClusterPage{Offset: 7})
+			require.Equal(t, []any{tc.want, 7}, args[len(args)-2:])
 		})
 	}
 }

@@ -31,13 +31,13 @@ func (s *Service) RecordExecution(ctx context.Context, fix ExecutedFix) error {
 	}
 	// The verdict snapshots the decision's current fingerprint, as Resolve
 	// does, so a later material change re-surfaces the finding.
-	pending, err := s.pending.ListPending(ctx, pendingScanLimit, fix.ActionClass)
+	pending, err := s.pending.PendingFor(ctx, []string{fix.FindingID})
 	if err != nil {
 		return fmt.Errorf("RecordExecution: %w", err)
 	}
 	fingerprint := ""
 	for _, e := range pending {
-		if e.FindingID == fix.FindingID {
+		if e.FindingID == fix.FindingID && e.ActionClass == fix.ActionClass {
 			fingerprint = e.Fingerprint
 		}
 	}

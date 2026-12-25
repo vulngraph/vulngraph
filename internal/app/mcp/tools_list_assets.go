@@ -35,21 +35,22 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 	h.register(tool{
 		Name:        "list_assets",
 		Annotations: annRead,
-		pages:       "assets",
+		pages:       "items",
 		Description: "The Assets page: list assets with its search, filters and sorts, one page at a time (pass next_cursor back as cursor). " +
 			"query matches by shape: an IP (private or public, including Elastic IPs), a CIDR such as 10.1.0.0/16 (assets with an address in it), an ARN or AWS id (i-…, sg-…), " +
 			"an image digest or repo:tag, a package name@version, a repository org/name, a DNS name, or free text; each row's matched_on says what it matched. " +
 			"kind is resource (cloud and cluster resources), code (repositories), software (packages and container images) or identity. " +
 			"Each row carries its finding risk (max_score is its WORST finding's score; finding_count beside it), why (the worst finding, KEV, must-fix class and reason), owner (with source), environment, account_name, exposure_tier (confirmed or possible; absent is no claim, not 'none'), " +
 			"and for a package or image a footprint: images, hosts and repos it is in, running yes/no/unknown with running_why, and the top locations. " +
+			"risk_known false means that risk was NOT MEASURED: on a container image always, since its findings sit on the packages it ships (risk_unknown_reason; read get_asset_context, whose package_findings rolls them up). " +
 			"known false on a footprint, owner_known false and why_known false mean NOT READ, never zero or none. Binary packages of one source package and version are one row (group, members), with issues deduplicated by CVE. " +
-			"sort=risk or findings, and kev, must_fix, risk_band and min_risk, are cut from the estate-wide top 2000 resources with findings; the other filters narrow within those, and rank_truncated says the ranking stopped there (always true for an account-limited credential). sort=risk or findings without those finding filters then lists every other matching asset, newest first, so unscored assets come last. " +
+			"sort=risk or findings, and kev, must_fix, risk_band and min_risk, are cut from the estate-wide top 2000 resources with findings; the other filters narrow within those, and rank_truncated says the ranking stopped there (always true for an account-limited credential), and rank_unranked_types names the types the ranking and those filters cannot place by their risk (container images: kev, must_fix and min_risk do not select an image by the findings its packages carry). sort=risk or findings without those finding filters then lists every other matching asset, newest first, so unscored assets come last. " +
 			"An account-limited credential gets only its accounts' assets, and no owners or footprints (both cross accounts).",
 		InputSchema: objSchema(map[string]any{
 			"query":       strProp("optional search: IP, CIDR, ARN, instance id, image digest or repo:tag, name@version, org/name, DNS name or free text"),
 			"kind":        strProp("optional: resource, code, software or identity"),
-			"type":        strProp("optional: one asset type (ec2_instance, package, ...)"),
-			"provider":    strProp("optional: aws, gcp, azure, github, kubernetes, or 'unattributed' for assets tied to no cloud account (packages found in scanned images)"),
+			"type":        strProp("optional: one asset type (ec2_instance, package, ...); an unknown type is refused with the known ones"),
+			"provider":    strProp("optional: aws, gcp, azure, github, kubernetes, oci, cloudflare, okta, google, or 'unattributed' for assets tied to no cloud account (packages found in scanned images); any other value is refused"),
 			"account_id":  strListProp("optional: cloud account ids, any of"),
 			"region":      strListProp("optional: regions, any of"),
 			"tag":         strListProp("optional: tags, all of; each key=value, or key alone for any value (e.g. team=payments)"),
@@ -69,6 +70,9 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			vals, err := listAssetsArgs.query(args)
 			if err != nil {
+				return nil, fmt.Errorf("list_assets: %w", err)
+			}
+			if err := assetEnums(args); err != nil {
 				return nil, fmt.Errorf("list_assets: %w", err)
 			}
 			if err := arrayArgs(args, vals, listAssetsArrays); err != nil {
@@ -103,6 +107,14 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 		},
 	})
 	return h
+}
+
+// assetEnums refuses a type or provider no asset can carry.
+func assetEnums(args map[string]any) error {
+	if err := enumArg(args, "type", asset.KnownTypes()); err != nil {
+		return err
+	}
+	return enumArg(args, "provider", asset.KnownProviders)
 }
 
 // withholdCrossAccount drops what an account-limited caller may not see on

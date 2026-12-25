@@ -21,18 +21,38 @@ type Cluster struct {
 	Title       string
 	Severity    Severity
 	Source      string
-	Remediation string // how to fix it, from the highest-scored instance
+	Remediation string // how to fix it, from the top instance (TopFindingID)
 	// Remediations is how many distinct remediation texts the instances carry.
 	// Above 1 the representative text is one instance's fix, not the cluster's.
 	Remediations   int
-	TopFindingID   string // the highest-scored instance, for a link to it
+	TopFindingID   string // the highest-scored instance (smallest id on a tie), for a link to it
 	MaxScore       uint8  // highest enriched score across the cluster's instances
-	WorstBand      string // score band of the highest-scoring instance
+	WorstBand      string // score band of the top instance
 	Instances      int    // total findings in the cluster
 	Resources      int    // distinct resources affected
 	KnownExploited bool   // any instance is CISA-KEV
 	LastDetected   time.Time
+	// GrantedBy is the policy statements behind a privilege-escalation
+	// cluster (GrantedByKey): a check's instances are clustered per grant, so
+	// one managed policy shared by thousands of roles is one row to fix.
+	// Empty for every other check.
+	GrantedBy string
+	// EscalationProven and EscalationUnknown count the instances whose
+	// escalation verdict (EscalationKey) was proven and unknown; an instance
+	// with neither is not a privilege-escalation finding, or predates the
+	// verdict.
+	EscalationProven  int
+	EscalationUnknown int
 }
+
+// topInstanceKey orders a cluster's instances for argMin: highest score first,
+// then smallest id. Instances often tie on score, and argMax(_, score) returns
+// whichever tied row the aggregation met first, so every representative column
+// takes this one key: the top finding and its title, severity, fix and band are
+// one instance, the same on every read.
+const topInstanceKey = `(-toInt16(score), id)`
+
+const topFindingIDExpr = `argMin(id, ` + topInstanceKey + `)`
 
 // clustersByCheck groups deduplicated open findings by check into clusters.
 // The inner GROUP BY (source, id) collapses ReplacingMergeTree versions via
@@ -46,23 +66,26 @@ type Cluster struct {
 //
 // score/score_band/known_exploited come from finding_enrichment via a LEFT
 // JOIN — `findings` carries no enrichment columns. The inner subquery (aliased
-// legacy) exposes id so the join can key on it; the outer aggregation picks
-// the representative title/severity/remediation by the highest score in the
-// cluster via argMax(_, score).
+// legacy) exposes id so the join can key on it; the outer aggregation takes
+// the representative title/severity/remediation/band from the top instance
+// (topInstanceKey).
 const clustersByCheck = `SELECT
 		check_id,
-		argMax(title, score)       AS title,
-		argMax(severity, score)    AS severity,
+		argMin(title, ` + topInstanceKey + `)    AS title,
+		argMin(severity, ` + topInstanceKey + `) AS severity,
 		source,
-		argMax(fix, score)         AS remediation,
+		argMin(fix, ` + topInstanceKey + `)      AS remediation,
 		uniqExact(fix)             AS remediations,
-		argMax(id, score)          AS top_finding_id,
+		` + topFindingIDExpr + `   AS top_finding_id,
 		max(score)                 AS max_score,
-		argMax(score_band, score)  AS worst_band,
+		argMin(score_band, ` + topInstanceKey + `) AS worst_band,
 		count()                    AS instances,
 		uniqExact(resource_id)     AS resources,
 		max(known_exploited)       AS kev,
 		max(detected_at)           AS last_detected,
+		granted_by,
+		countIf(escalation = '` + EscalationProven + `')  AS proven,
+		countIf(escalation = '` + EscalationUnknown + `') AS unproven,
 		count() OVER ()            AS total_checks
 	FROM (
 		SELECT legacy.id           AS id,
@@ -75,9 +98,13 @@ const clustersByCheck = `SELECT
 			fe.score                AS score,
 			fe.score_band           AS score_band,
 			fe.known_exploited      AS known_exploited,
-			legacy.detected_at      AS detected_at
+			legacy.detected_at      AS detected_at,
+			legacy.granted_by       AS granted_by,
+			legacy.escalation       AS escalation
 		FROM (
 			SELECT id, check_id, source, resource_id,
+				argMax(tags['` + GrantedByKey + `'], synced_at)  AS granted_by,
+				argMax(tags['` + EscalationKey + `'], synced_at) AS escalation,
 				argMax(title, synced_at)       AS title,
 				argMax(severity, synced_at)    AS severity,
 				argMax(remediation, synced_at) AS remediation,
@@ -97,9 +124,16 @@ const clustersByCheck = `SELECT
 			GROUP BY id
 		) fe ON legacy.id = fe.id
 	)
-	GROUP BY source, check_id
-	ORDER BY max_score DESC, instances DESC
-	LIMIT ?`
+	GROUP BY source, check_id, granted_by
+	ORDER BY max_score DESC, instances DESC, source, check_id, granted_by
+	LIMIT ? OFFSET ?`
+
+// ClusterPage is where a page of the cluster list starts: after the first
+// Offset clusters (Filter.Limit sizes it). The list pages by offset because
+// its order is over aggregates.
+type ClusterPage struct {
+	Offset int
+}
 
 // clusterLimit caps the cluster list. The original "tens of distinct checks"
 // assumption is false at scale — every CVE is its own check_id, so the estate
@@ -112,15 +146,17 @@ const clusterLimit = 500
 // Clusters returns findings grouped by check, worst-score first, plus the true
 // number of clusters before the LIMIT so callers can disclose truncation.
 // f.Limit, when set, returns fewer than clusterLimit.
+// page selects the clusters; source and check id break score ties, so the
+// pages of an unchanged estate neither repeat nor skip a cluster.
 // Source, CheckIDIn, Category, Provider and Search narrow the instances; when
 // they do, the total is that of the narrowed set. Other Filter fields are
 // ignored (a per-check rollup filtered by score/severity would hide instances
 // that belong to the cluster).
-func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error) {
+func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	query, args := clustersQuery(f)
+	query, args := clustersQuery(f, page)
 
 	var out []Cluster
 	var totalChecks uint64
@@ -134,11 +170,13 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 				instances uint64 // count() / uniq() are UInt64; downcast explicitly (CLAUDE.md)
 				resources uint64
 				fixes     uint64
+				proven    uint64
+				unproven  uint64
 			)
 			if err := rows.Scan(
 				&c.CheckID, &c.Title, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
 				&maxScore, &c.WorstBand, &instances, &resources, &kev, &c.LastDetected,
-				&totalChecks,
+				&c.GrantedBy, &proven, &unproven, &totalChecks,
 			); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
@@ -148,6 +186,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 			c.Resources = int(resources)
 			c.Remediations = int(fixes)
 			c.KnownExploited = kev != 0
+			c.EscalationProven, c.EscalationUnknown = int(proven), int(unproven)
 			out = append(out, c)
 		}
 		return rows.Err()
@@ -162,7 +201,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error)
 // read; a filter narrows the aggregated rows first: identity columns directly,
 // and the search through the ids whose rows ever matched, rechecked on each
 // id's latest version.
-func clustersQuery(f Filter) (string, []any) {
+func clustersQuery(f Filter, page ClusterPage) (string, []any) {
 	var conds []string
 	var args []any
 	if f.Source != "" {
@@ -184,15 +223,16 @@ func clustersQuery(f Filter) (string, []any) {
 	if f.Limit > 0 && f.Limit < clusterLimit {
 		limit = f.Limit
 	}
+	offset := max(page.Offset, 0)
 	if len(conds) == 0 {
-		return clustersLatestRows, []any{limit}
+		return clustersLatestRows, []any{limit, offset}
 	}
 	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
-	return query, append(args, limit)
+	return query, append(args, limit, offset)
 }
 
 // Clusters returns findings grouped by check, worst-score first — the triage
 // view — plus the true cluster count before the LIMIT.
-func (s *Service) Clusters(ctx context.Context, f Filter) ([]Cluster, int, error) {
-	return s.repo.Clusters(ctx, f)
+func (s *Service) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error) {
+	return s.repo.Clusters(ctx, f, page)
 }

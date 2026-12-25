@@ -107,6 +107,8 @@ export function Assets() {
             : first?.rank_truncated
               ? "Limited to the estate-wide top 2,000 resources with open findings: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters."
               : "Ranked from the estate-wide top 2,000 resources with open findings; the other filters narrow within those, and assets with no open findings are not ranked."}
+          {first?.rank_unranked_types?.includes("container_image") &&
+            " Container images are ranked only by their own findings: what they ship is on their packages, so open an image to see its package findings."}
         </p>
       )}
 
@@ -223,7 +225,9 @@ function askAI(a: AssetRow) {
 
 function RiskCell({ a }: { a: AssetRow }) {
   if (!a.risk_known) {
-    return <span className="text-[11px] text-text-3" title="The finding rollup could not be read">unknown</span>;
+    return <span className="text-[11px] text-text-3" title={a.risk_unknown_reason || "The finding rollup could not be read"}>
+      {a.risk_unknown_reason ? "see packages" : "unknown"}
+    </span>;
   }
   if (a.finding_count === 0) return <span className="text-[11px] text-text-3" title="No open findings">—</span>;
   const issues = a.group?.issues_known ? a.group.issues : a.why?.issues;

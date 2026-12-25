@@ -1,6 +1,9 @@
 package asset
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/vulngraph/vulngraph/internal/distro"
 )
 
@@ -37,6 +40,33 @@ func SourceGroupKey(a Asset) (key, label string, ok bool) {
 		return "", "", false
 	}
 	return eco + "\x00" + qName + "\x00" + qVersion, qName + " " + qVersion, true
+}
+
+// SourceGroupLabel is a package's source group: its key and label
+// (SourceGroupKey).
+type SourceGroupLabel struct {
+	Key, Label string
+}
+
+// SourceGroupsByID returns the source group of each package id that has one
+// (SourceGroupKey), so another domain groups binary siblings by the same
+// notion the Assets list uses. An id with no group, or not in the
+// inventory, is absent. A failed read is an error, never an empty map.
+func (s *Service) SourceGroupsByID(ctx context.Context, ids []string) (map[string]SourceGroupLabel, error) {
+	out := map[string]SourceGroupLabel{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.repo.ByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("SourceGroupsByID: %w", err)
+	}
+	for _, a := range rows {
+		if key, label, ok := SourceGroupKey(a); ok {
+			out[a.ID] = SourceGroupLabel{Key: key, Label: label}
+		}
+	}
+	return out, nil
 }
 
 // SourceGroup is the source package a list row stands for when several of

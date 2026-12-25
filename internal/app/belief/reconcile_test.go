@@ -249,6 +249,8 @@ func TestReconcile_UnmeasuredEvidenceIsNotConfirmed(t *testing.T) {
 		{"fully measured", "must_fix", "iam_role", "active privilege-escalation path · blast radius 12", false, StatusConfirmed},
 		{"leaked secret, validity unknown", "must_fix", "github_repo", "credential exposed in acme/app — not a test-mode key, validity unknown (GitHub has not reported whether it still works), so graded as urgent; readable by anyone", false, StatusConfirmed},
 		{"contained is never downgraded", "contained", "iam_role", "blast radius unmeasured", false, StatusConfirmed},
+		{"unproven escalation", "unproven", "iam_role", "privilege-escalation path whose target privilege was not read (unproven, below elevated) · blast radius 9", false, StatusProposed},
+		{"unproven escalation beside a page floor", "unproven", "iam_role", "privilege-escalation path whose target privilege was not read (unproven, below elevated)", true, StatusProposed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

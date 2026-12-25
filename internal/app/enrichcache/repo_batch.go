@@ -64,6 +64,7 @@ func (r *PGRepo) UpsertBatch(ctx context.Context, entries []Entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
+	params.LogicVersion = LogicVersion
 	if err := r.q.UpsertEnrichCacheBatch(ctx, params); err != nil {
 		return fmt.Errorf("UpsertBatch: %w", err)
 	}
@@ -84,7 +85,7 @@ func (r *PGRepo) CompleteBatch(ctx context.Context, token string, entries []Entr
 	if len(entries) == 0 {
 		return nil
 	}
-	err = r.q.CompleteEnrichCacheBatch(ctx, sqlcgen.CompleteEnrichCacheBatchParams{Ids: p.Ids, InputFps: p.InputFps, ContextFps: p.ContextFps, Bands: p.Bands, EnrichedAts: p.EnrichedAts, Exposed: p.Exposed, Privesc: p.Privesc, Reach: p.Reach, PendingToken: token})
+	err = r.q.CompleteEnrichCacheBatch(ctx, sqlcgen.CompleteEnrichCacheBatchParams{Ids: p.Ids, InputFps: p.InputFps, ContextFps: p.ContextFps, Bands: p.Bands, EnrichedAts: p.EnrichedAts, Exposed: p.Exposed, Privesc: p.Privesc, Reach: p.Reach, PendingToken: token, LogicVersion: LogicVersion})
 	if err != nil {
 		return fmt.Errorf("CompleteBatch: %w", err)
 	}

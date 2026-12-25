@@ -55,6 +55,9 @@ type LineageProvider interface {
 // finding to contained on a truncated walk.
 type deployExposure struct {
 	lineage, imageLineage, deployed, exposed, truncated bool
+	// images is how many distinct container images ship the package (a
+	// floor when truncated).
+	images int
 }
 
 // unknownDeployPoints is the factor a package earns when nothing was found
@@ -285,6 +288,16 @@ func (s SupplyChainExposure) PackageRuntimeProven(ctx context.Context, packageID
 	return w.proven, nil
 }
 
+// PackageImages implements SupplyChainReachProvider: how many container
+// images ship the package, and whether that is a floor (the walk was cut).
+func (s SupplyChainExposure) PackageImages(ctx context.Context, packageID string) (int, bool, error) {
+	w, err := s.deployWalk(ctx, packageID)
+	if err != nil {
+		return 0, false, fmt.Errorf("PackageImages: %w", err)
+	}
+	return w.de.images, w.de.truncated, nil
+}
+
 // unknownDeployReason says why an unrun package is not proven absent, most
 // specific cause first.
 func unknownDeployReason(de deployExposure, inv asset.WorkloadInventory) string {
@@ -364,6 +377,7 @@ func (s SupplyChainExposure) packageDeployExposure(ctx context.Context, packageI
 	return deployExposure{
 		lineage:      repo.lineage || img.lineage || vm.lineage,
 		imageLineage: img.lineage,
+		images:       img.images,
 		deployed:     repo.deployed || img.deployed || vm.deployed,
 		exposed:      vm.exposed,
 		truncated:    truncated || repo.truncated || img.truncated || vm.truncated,
@@ -445,12 +459,12 @@ func (s SupplyChainExposure) imageDeployExposure(ctx context.Context, imgEdges [
 	// in storage. Shared pods cannot consume the cap once per image.
 	runners, err := asset.ImageRunnersOf(ctx, s.lineage(), imageIDs, maxSupplyChainImages, maxSupplyChainWorkloads)
 	if err != nil {
-		return deployExposure{lineage: true, imageLineage: true}, err
+		return deployExposure{lineage: true, imageLineage: true, images: len(imageIDs)}, err
 	}
 	if len(runners.Workloads) == 0 {
 		// No fresh runs_image edge. Whether that means nothing runs it is the
 		// caller's deploy-state question, never answered here.
-		return deployExposure{lineage: true, imageLineage: true, truncated: runners.Truncated}, nil
+		return deployExposure{lineage: true, imageLineage: true, images: len(imageIDs), truncated: runners.Truncated}, nil
 	}
 
 	// Step 3: pod → internet.
@@ -462,7 +476,7 @@ func (s SupplyChainExposure) imageDeployExposure(ctx context.Context, imgEdges [
 	if err != nil {
 		return deployExposure{lineage: true, imageLineage: true, deployed: true}, err
 	}
-	return deployExposure{lineage: true, imageLineage: true, deployed: true, exposed: exposed, truncated: runners.Truncated || unknown}, nil
+	return deployExposure{lineage: true, imageLineage: true, images: len(imageIDs), deployed: true, exposed: exposed, truncated: runners.Truncated || unknown}, nil
 }
 
 // isSupplyChainPackage reports whether a finding's resource is a bare package

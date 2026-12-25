@@ -19,6 +19,13 @@ const (
 	MustFixElevated   = "elevated"   // high-signal but not all must-fix conditions met
 	MustFixContained  = "contained"  // definitively NOT internet-reachable (internal/lateral only)
 	MustFixControlled = "controlled" // an observed compensating control (isControlled) gates a non-exploited privesc path
+	// MustFixUnproven is a privilege-escalation path whose escalation nobody
+	// measured: an assume chain (sts:AssumeRole, a trust rewrite) whose target
+	// was not read to be more privileged, or whose trust was not read to admit
+	// the holder. It ranks below elevated: thousands of roles sharing one
+	// wildcard sts:AssumeRole grant held at elevated buried every proven path.
+	// It is not routine either, which would claim there is no escalation.
+	MustFixUnproven = "unproven"
 	// MustFixRoutine is the terminal verdict for a finding with no urgency evidence:
 	// not exploitable (no KEV, no privesc), and not provably unreachable either, so
 	// neither a promote nor the "contained" demote applies. A package that runs only
@@ -42,10 +49,15 @@ const (
 const mustFixBlastThreshold = 5
 
 // unknownEscalationDetail is the must-fix reason fragment for an assume-chain
-// path whose target privilege was not read. It is weighed as exploitable but
-// held at elevated: promoting it would claim an escalation nobody measured,
-// and routine would claim there is none.
-const unknownEscalationDetail = "privilege-escalation path whose target privilege was not read (held at elevated)"
+// path whose target privilege was not read. It is classed unproven: promoting
+// it would claim an escalation nobody measured, holding it at elevated ranks
+// it beside proven paths, and routine would claim there is none.
+const unknownEscalationDetail = "privilege-escalation path whose target privilege was not read (unproven, below elevated)"
+
+// unreadEscalationDetail is the fragment for a path whose targets in other
+// accounts could not be read this sweep: a failed read, not an unproven
+// escalation, so it is held at elevated.
+const unreadEscalationDetail = "privilege-escalation path whose targets in other accounts could not be read (held at elevated)"
 
 // maxMustFixHops: reachable-for-must-fix means within the attacker-movement depth
 // the graph computes (0 = direct .. maxReachDepth transitive).
@@ -81,6 +93,10 @@ type SupplyChainReachProvider interface {
 	// walk found every place it runs (asset.RuntimeProven): untruncated, and
 	// for an image every container runtime inventoried. Contained needs it.
 	PackageRuntimeProven(ctx context.Context, packageID string) (bool, error)
+	// PackageImages reports how many container images ship the package
+	// (atLeast when the walk was cut), so an unresolved deployment says it
+	// ships in images none known to run, never that no image lineage reaches it.
+	PackageImages(ctx context.Context, packageID string) (images int, atLeast bool, err error)
 }
 
 // mustFixInputs are the evidence facts the pure classifier weighs.
@@ -112,6 +128,11 @@ type mustFixInputs struct {
 	// exploited, so no reachability or compensating-control demotion applies.
 	activeThreat bool
 	identity     bool // the resource is a principal (IAM user/role, GCP SA), not a network endpoint
+	// escalationUnread: a privesc path whose escalation is unknown because
+	// the read of its targets in other accounts failed. Weighed as
+	// exploitable and held at elevated as before, never classed unproven on
+	// a failed read, and never promoted past elevated without KEV or a threat.
+	escalationUnread bool
 	// escalationUnknown: a privesc path whose target privilege was not read
 	// (privescEscalation). Exploitable, but never promoted past elevated
 	// unless KEV or an active threat says it is already being exploited.
@@ -245,6 +266,7 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 		controlled:        isControlled(ctx, seed, f, sso),
 		identity:          IsIdentityResource(f.ResourceType),
 		escalationUnknown: escalation == finding.EscalationUnknown,
+		escalationUnread:  escalation == escalationTargetUnread,
 	}
 	// Only ask the network-reachability BFS about a resource type where that
 	// question is meaningful (IsNetworkReachableResource) or an identity (its
@@ -267,6 +289,7 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	}
 	measureMustFixBlast(ctx, f, blast, &in)
 	class, reason = classifyMustFix(in)
+	class, reason = rootConsoleFloor(f, seed, class, reason)
 	if class == MustFix && in.activeThreat && !in.kev && resourceGone(seed, now) && !isCredentialExfiltration(f) {
 		return MustFixElevated, goneHostThreatDetail
 	}
@@ -385,9 +408,10 @@ func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyCh
 		}
 	}
 
-	repoKnown, repoExposed, repoTruncated := false, false, false
+	repoKnown, repoExposed, repoTruncated, lineageErr := false, false, false, error(nil)
 	if scReach != nil {
-		if anyDeployed, anyExposed, truncated, err := scReach.PackageDeployExposure(ctx, f.ResourceID); err == nil && anyDeployed {
+		anyDeployed, anyExposed, truncated, err := scReach.PackageDeployExposure(ctx, f.ResourceID)
+		if lineageErr = err; err == nil && anyDeployed {
 			repoKnown = true
 			repoExposed = anyExposed
 			repoTruncated = truncated
@@ -415,7 +439,7 @@ func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyCh
 	case f.KnownExploited:
 		return MustFixElevated, kevDeployUnknownDetail
 	}
-	return "", unknownDeploymentDetail
+	return "", unresolvedDeploymentReason(ctx, f, scReach, lineageErr)
 }
 
 // kevDeployUnknownDetail is the must-fix reason for a known-exploited package
@@ -655,9 +679,13 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// unmeasured walk), and it documents the intent explicitly rather than
 	// relying on an implicit "threshold happens to be positive" invariant
 	// a future edit could break without noticing.
-	// An escalation whose target privilege was not read is weighed, but only
-	// observed exploitation (KEV, an active threat) promotes it past elevated.
-	promotable := in.exploitable && (!in.escalationUnknown || exploited)
+	// An escalation whose target privilege was not read is weighed but not
+	// proven: its own class below elevated, whatever its reach or blast, and
+	// only observed exploitation (KEV, an active threat) lifts it.
+	if in.escalationUnknown && !exploited {
+		return MustFixUnproven, mustFixReason(in)
+	}
+	promotable := in.exploitable && (!in.escalationUnread || exploited)
 	if in.reachKnown && in.reachable && promotable && in.blastKnown && in.blast >= mustFixBlastThreshold && in.present {
 		return MustFix, mustFixReason(in)
 	}
@@ -691,6 +719,11 @@ func classifyMustFix(in mustFixInputs) (class, reason string) {
 	// too, where that framing is a category error.
 	// TestAssessMustFix_NonNetworkResourceNeverReachDemoted checks for exactly this
 	// phrase leaking.
+	if in.escalationUnread {
+		// Its targets were not read, so no reach or blast below the bar says
+		// it is minor: held at elevated, never routine on a failed read.
+		return MustFixElevated, mustFixReason(in)
+	}
 	if in.exploitable && (in.blastStale || in.blastFloor != "") {
 		// The blast that could promote it was not measured: never routine.
 		return MustFixElevated, mustFixReason(in)
@@ -739,6 +772,8 @@ func mustFixReason(in mustFixInputs) string {
 		parts = append(parts, "active compromise detected")
 	} else if in.escalationUnknown {
 		parts = append(parts, unknownEscalationDetail)
+	} else if in.escalationUnread {
+		parts = append(parts, unreadEscalationDetail)
 	} else if in.exploitable {
 		parts = append(parts, "active privilege-escalation path")
 	}
@@ -746,38 +781,4 @@ func mustFixReason(in mustFixInputs) string {
 		parts = append(parts, c)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// isControlled reports whether a privilege-escalation finding's principal is gated
-// by a real, POSITIVELY OBSERVED compensating control. Metadata from
-// collect/aws/iam.go. Only meaningful for privesc findings; this is the
-// "years-old privesc behind SSO isn't urgent" signal.
-//
-// Both branches obey one rule — absence of evidence never demotes. For an
-// iam_role that means "only an AWS service can assume this role" is not a
-// compensating control: it is the definition of a workload role rather than a
-// gate on it. classifyRoleTrust (sources_identity.go) owns that judgement and is shared with
-// the IdentityHygiene score source, so the class and the band cannot disagree.
-func isControlled(ctx context.Context, a asset.Asset, f finding.Finding, sso SSOResolver) bool {
-	if !isPrivesc(f) {
-		return false
-	}
-	if a.Type == "iam_role" {
-		ctrl, _ := classifyRoleTrust(ctx, a, sso)
-		return ctrl.demotes()
-	}
-	// iam_user: no trust policy exists, so demote only on a positively-present
-	// control — an inactive user, or an MFA-gated console-only user with no
-	// standalone access key to bypass it. Absence of evidence never demotes.
-	// active_key_count must be PRESENT and "0": the collector omits it when
-	// ListAccessKeys fails, and an unread key count is not a keyless user.
-	if a.Type == "iam_user" {
-		if a.Metadata["inactive"] == "true" {
-			return true
-		}
-		if a.Metadata["mfa_enabled"] == "true" && a.Metadata["active_key_count"] == "0" {
-			return true
-		}
-	}
-	return false
 }

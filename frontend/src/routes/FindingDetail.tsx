@@ -13,7 +13,7 @@ import { GraphView } from "../components/GraphView";
 import { ReasoningTrace } from "../components/ReasoningTrace";
 import {
   askAIAboutFinding, ResolveControl, SafeToFixSection, ScoreFactors, SuppressControl,
-  ExposureEvidence,
+  ExposureEvidence, observedPublicAccess, possiblePublicAccess,
 } from "../components/FindingDetailPanel";
 import { Notes } from "../components/Notes";
 import { ownerDisplay } from "../components/Ownership";
@@ -96,7 +96,7 @@ export function FindingDetail() {
           <ScoreBadge score={f.score} band={f.score_band} />
           <SeverityBadge severity={f.severity} />
           {f.known_exploited && <KevBadge />}
-          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={f.exposure?.internet_facing} />
+          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={observedPublicAccess(f.exposure)} possibleAccess={possiblePublicAccess(f.exposure)} />
           <ExposureEvidence exposure={f.exposure} />
           <GraphRetrying state={escalation} />
           {f.resource_id && !escalation.isLoading && escalation.data && (
@@ -344,8 +344,9 @@ export function FindingDetail() {
                     <div className="text-sm font-medium text-text group-hover:text-teal transition-colors">{a.name || cleanResourceId(a.id)}</div>
                     <div className="mt-0.5 text-[11px] text-text-3">{assetTypeLabel(a.type)}</div>
                   </div>
-                  {!blastRiskKnown ? (
-                    <span className="shrink-0 text-[11px] text-text-3">risk unknown</span>
+                  {!blastRiskKnown || a.risk_unknown ? (
+                    <span className="shrink-0 text-[11px] text-text-3"
+                      title={a.risk_unknown ? "An image's findings sit on the packages it ships; open it to see its package findings" : undefined}>risk unknown</span>
                   ) : (a.max_score ?? 0) > 0 && (
                     <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
                       {
@@ -369,8 +370,8 @@ export function FindingDetail() {
               centerId={f.resource_id}
               nodes={blastAssets.map((a) => ({
                 id: a.id ?? "", label: a.name || a.id || "",
-                sub: blastRiskKnown ? a.type ?? "" : `${a.type ?? ""} · risk unknown`,
-                risk: blastRiskKnown ? a.max_score ?? 0 : undefined,
+                sub: blastRiskKnown && !a.risk_unknown ? a.type ?? "" : `${a.type ?? ""} · risk unknown`,
+                risk: blastRiskKnown && !a.risk_unknown ? a.max_score ?? 0 : undefined,
               }))}
               edges={blastEdges.map((e) => ({ source: e.src_id ?? "", target: e.dst_id ?? "", label: e.edge_type ?? "" }))}
               onNodeClick={(nid) => navigate({ to: "/investigate/assets/$id", params: { id: nid } })}

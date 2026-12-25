@@ -23,6 +23,21 @@ type fakePager struct {
 	afterIDs []string
 	err      error
 	calls    int
+	kevPages [][]string
+	kevCalls int
+}
+
+func (f *fakePager) OpenKEVIDsBehindCutoff(_ context.Context, cutoff time.Time, _ string, _ int) ([]string, error) {
+	f.cutoffs = append(f.cutoffs, cutoff)
+	if f.err != nil {
+		return nil, f.err
+	}
+	i := f.kevCalls
+	f.kevCalls++
+	if i < len(f.kevPages) {
+		return f.kevPages[i], nil
+	}
+	return nil, nil
 }
 
 func (f *fakePager) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
@@ -41,8 +56,25 @@ func (f *fakePager) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, aft
 }
 
 type fakeMarker struct {
-	marked int
-	err    error
+	marked   int
+	err      error
+	stale    int
+	staleErr error
+	// stalePages scripts StaleLogicIDs; staleAfter records its cursors.
+	stalePages [][]string
+	staleAfter []string
+}
+
+func (f *fakeMarker) StaleLogic(context.Context) (int, error) { return f.stale, f.staleErr }
+
+func (f *fakeMarker) StaleLogicIDs(_ context.Context, afterID string, _ int) ([]string, error) {
+	f.staleAfter = append(f.staleAfter, afterID)
+	if len(f.stalePages) == 0 {
+		return nil, f.staleErr
+	}
+	page := f.stalePages[0]
+	f.stalePages = f.stalePages[1:]
+	return page, f.staleErr
 }
 
 func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
@@ -56,7 +88,7 @@ func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
 // construct ReenrichAllArgs directly with a mismatched Version.
 func reenrichJob(round int, cutoff int64) *river.Job[ReenrichAllArgs] {
 	return &river.Job[ReenrichAllArgs]{
-		Args: ReenrichAllArgs{Round: round, Cutoff: cutoff, Version: enrichcache.LogicVersion},
+		Args: ReenrichAllArgs{Round: round, Cutoff: cutoff, Version: enrichcache.LogicVersion, Corpus: true},
 	}
 }
 
@@ -69,6 +101,85 @@ func TestReenrichWorker_EmptyPageMeansConvergedAndMarks(t *testing.T) {
 
 	require.NoError(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
 	require.Equal(t, 1, marker.marked)
+}
+
+// A walk that converged while findings still carry an older logic version
+// (enriched after the cutoff by a pod still on the old version) is not done:
+// it walks again from a fresh cutoff, a bounded number of times, and never
+// marks the pass complete over them. An unread count fails the round.
+func TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged(t *testing.T) {
+	marker := &fakeMarker{stale: 336}
+	pager := &fakePager{}
+	w := &ReenrichWorker{findings: pager, cache: marker}
+	require.NoError(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
+	require.Zero(t, marker.marked, "336 findings on the old logic are not a converged corpus")
+
+	// The stale walk reads only the stale ids, never the corpus.
+	marker.stalePages = [][]string{{"f-stale"}}
+	stale := reenrichJob(4, time.Now().Unix())
+	stale.Args.StaleWalk, stale.Args.Restarts = true, 1
+	calls := pager.calls
+	require.NoError(t, w.Work(context.Background(), stale))
+	require.Equal(t, []string{""}, marker.staleAfter)
+	require.Equal(t, calls, pager.calls, "a stale walk never walks the whole corpus again")
+
+	job := reenrichJob(3, time.Now().Unix())
+	job.Args.Restarts = reenrichMaxRestarts
+	require.NoError(t, w.Work(context.Background(), job))
+	require.Zero(t, marker.marked, "out of restarts: stop loudly, never mark")
+
+	failing := &fakeMarker{staleErr: errors.New("pg down")}
+	w = &ReenrichWorker{findings: &fakePager{}, cache: failing}
+	require.Error(t, w.Work(context.Background(), reenrichJob(3, time.Now().Unix())))
+	require.Zero(t, failing.marked)
+}
+
+// A round's continuation keeps the walk's phase, cursor and restart count: a
+// dropped Corpus sent the corpus walk back to the KEV walk, its cursor to the
+// start every other round, and a dropped Restarts let stale walks repeat
+// without bound. A skipped round keeps its cursor and round, and spends a skip.
+func TestNextRound_CarriesThePhase(t *testing.T) {
+	cutoff := time.Unix(1_700_000_000, 0)
+	cur := ReenrichAllArgs{Round: 7, Skips: 2, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-100", Corpus: true, StaleWalk: true, Restarts: 2}
+	require.Equal(t, ReenrichAllArgs{Round: 8, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-200", Corpus: true, StaleWalk: true, Restarts: 2},
+		nextRound(cur, cutoff, false, "f-200"))
+	require.Equal(t, ReenrichAllArgs{Round: 7, Skips: 3, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-100", Corpus: true, StaleWalk: true, Restarts: 2},
+		nextRound(cur, cutoff, true, "ignored"))
+}
+
+// A converged walk's wait for the enrich queue to drain spends its own budget,
+// never a backpressure skip: a queue busy for hours delays the stale count but
+// does not abandon the pass.
+func TestDrainWait_SpendsItsOwnBudget(t *testing.T) {
+	cutoff := time.Unix(1_700_000_000, 0)
+	cur := ReenrichAllArgs{Round: 9, Skips: 4, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-9", Corpus: true, Restarts: 1, DrainWaits: 7}
+	require.Equal(t, ReenrichAllArgs{Round: 9, Skips: 4, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-9", Corpus: true, Restarts: 1, DrainWaits: 8},
+		drainWait(cur, cutoff))
+	require.Greater(t, reenrichMaxDrainWaits, reenrichMaxSkips, "the drain wait outlasts the backpressure budget")
+}
+
+// A pass walks the known-exploited findings first, at a priority above the
+// rest of the pass: a Debian-"unimportant" KEV stayed in the page band for
+// hours while an id-ordered pass worked through everything else. Only once the
+// KEV walk is empty does the corpus walk start, under the same cutoff, and
+// never by marking the pass complete.
+func TestReenrichWorker_KEVFindingsFirst(t *testing.T) {
+	pager := &fakePager{kevPages: [][]string{{"kev-1"}}}
+	marker := &fakeMarker{}
+	w := &ReenrichWorker{findings: pager, cache: marker}
+	kev := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.LogicVersion}}
+
+	require.NoError(t, w.Work(context.Background(), kev))
+	require.Equal(t, 1, pager.kevCalls)
+	require.Zero(t, pager.calls, "the corpus walk waits for the KEV walk")
+
+	require.NoError(t, w.Work(context.Background(), kev))
+	require.Equal(t, 2, pager.kevCalls)
+	require.Zero(t, pager.calls)
+	require.Zero(t, marker.marked, "an empty KEV walk moves on to the corpus, it is not convergence")
+
+	require.Equal(t, enrichSweepPriority, reenrichInsertParams([]string{"kev-1"}, false)[0].InsertOpts.Priority)
+	require.Equal(t, reenrichPriority, reenrichInsertParams([]string{"f-1"}, true)[0].InsertOpts.Priority)
 }
 
 // The cutoff must be stamped once and carried across rounds. Re-deriving "now" every
@@ -386,7 +497,7 @@ func TestReenrichInsertParams_DemotesPriority(t *testing.T) {
 	require.Greater(t, reenrichPriority, enrichSweepPriority)
 	require.LessOrEqual(t, reenrichPriority, 4, "River rejects a priority outside 1-4")
 	ids := []string{"f1", "f2", "f3"}
-	params := reenrichInsertParams(ids)
+	params := reenrichInsertParams(ids, true)
 	require.Len(t, params, len(ids))
 	for i, p := range params {
 		require.Equal(t, reenrichPriority, p.InsertOpts.Priority,

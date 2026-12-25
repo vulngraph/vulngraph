@@ -285,6 +285,10 @@ components:
         sort: { type: string, enum: [last_seen, name, risk, findings] }
         rank_window: { type: integer, description: 'For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it.' }
         rank_truncated: { type: boolean, description: 'The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts.' }
+        rank_unranked_types:
+          type: array
+          items: { type: string }
+          description: Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry.
         scan_partial: { type: boolean, description: 'An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
     AssetRow:
       description: An asset as a list row, with what explains it.
@@ -317,7 +321,7 @@ components:
         check_id: { type: string, description: The CVE for a supply-chain finding. }
         score: { type: integer, minimum: 0, maximum: 100 }
         kev: { type: boolean, description: This finding is known-exploited (CISA KEV). }
-        must_fix_class: { type: string, description: 'The finding''s urgency class: must_fix, elevated, contained, controlled or routine; empty when not yet classified.' }
+        must_fix_class: { type: string, description: 'The finding''s urgency class: must_fix, elevated, unproven, contained, controlled or routine; empty when not yet classified.' }
         must_fix_reason: { type: string, description: 'The compact evidence behind the class, e.g. "internet-reachable (2 hops) · KEV · blast 42".' }
         any_kev: { type: boolean, description: Any open finding on the asset is known-exploited. }
         must_fix_count: { type: integer }
@@ -457,7 +461,9 @@ components:
         private_ip: { type: string }
         domain: { type: string }
         graph_base_score: { type: integer, minimum: 0, maximum: 100, description: "The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score." }
-        risk_known: { type: boolean, description: "False when the finding rollup could not be read; finding_count, max_score and risk_band are then unmeasured, never 0." }
+        risk_known: { type: boolean, description: "False when the finding rollup could not be read, or for a container image whose package findings were not rolled in (every list row; risk_unknown_reason says so); finding_count, max_score and risk_band are then unmeasured, never 0." }
+        risk_unknown_reason: { type: string, description: "Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them." }
+        risk_includes_packages: { type: boolean, description: "On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships." }
         finding_count: { type: integer, description: Number of open findings on this asset. Meaningful only when risk_known is true. }
         max_score: { type: integer, minimum: 0, maximum: 100, description: 'The asset''s risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true.' }
         risk_band: { type: string, description: Score band of the worst finding on this asset. }

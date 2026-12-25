@@ -17,7 +17,7 @@ import (
 // Unique checks make the expected representative row unambiguous. The oracle
 // uses the current observations below, not either SQL implementation.
 func latestLifecycleOracle(current []finding.Finding, enrichment map[string]finding.Enrichment) (finding.Summary, []finding.Cluster) {
-	s := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}}
+	s := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}, ByMustFixClass: map[string]int{}}
 	var clusters []finding.Cluster
 	for _, f := range current {
 		if !f.ResolvedAt.IsZero() {
@@ -32,12 +32,13 @@ func latestLifecycleOracle(current []finding.Finding, enrichment map[string]find
 		s.BySeverity[f.Severity]++
 		s.ByOwner[owner]++
 		s.ByEnvironment[e.Environment]++
+		s.ByMustFixClass[e.MustFixClass]++
 		if e.ScoreBand != "" {
 			s.ByBand[e.ScoreBand]++
 		} else {
 			s.Unenriched++
 		}
-		clusters = append(clusters, finding.Cluster{CheckID: f.CheckID, Title: f.Title, Severity: f.Severity, Source: f.Source, Remediation: f.Remediation, MaxScore: e.Score, WorstBand: e.ScoreBand, Instances: 1, Resources: 1, KnownExploited: e.KnownExploited, LastDetected: f.DetectedAt})
+		clusters = append(clusters, finding.Cluster{CheckID: f.CheckID, Title: f.Title, Severity: f.Severity, Source: f.Source, Remediation: f.Remediation, Remediations: 1, TopFindingID: f.ID, MaxScore: e.Score, WorstBand: e.ScoreBand, Instances: 1, Resources: 1, KnownExploited: e.KnownExploited, LastDetected: f.DetectedAt})
 	}
 	sort.Slice(clusters, func(i, j int) bool { return clusters[i].CheckID < clusters[j].CheckID })
 	return s, clusters
@@ -83,25 +84,35 @@ func checkLatestRowLifecycle(t *testing.T, ctx context.Context, admin, app *db.C
 			var c []finding.Cluster
 			var total int
 			var err error
+			mode := "baseline_rows"
 			if candidate {
-				s, err = readJoinSummaryCandidate(ctx, app, "", candidateMode)
-			} else {
-				s, err = readJoinSummaryCandidate(ctx, app, "", "baseline_rows")
+				mode = candidateMode
 			}
+			s, err = readJoinSummaryCandidate(ctx, app, "", mode)
 			require.NoError(t, err, name)
-			require.Equal(t, wantSummary, s, name)
-			if candidate {
-				c, total, err = readJoinClustersCandidate(ctx, app, "", candidateMode)
-			} else {
-				c, total, err = readJoinClustersCandidate(ctx, app, "", "baseline_rows")
+			want := wantSummary
+			if !candidateReadsRepo("", mode) {
+				// The frozen candidate SQL never selected the must-fix class.
+				want.ByMustFixClass = nil
 			}
+			require.Equal(t, want, s, name)
+			c, total, err = readJoinClustersCandidate(ctx, app, "", mode)
 			require.NoError(t, err, name)
 			require.Equal(t, len(wantClusters), total, name)
 			sort.Slice(c, func(i, j int) bool { return c[i].CheckID < c[j].CheckID })
 			for i := range c {
 				c[i].LastDetected = c[i].LastDetected.UTC()
 			}
-			require.Equal(t, wantClusters, c, name)
+			wantC := wantClusters
+			if !candidateReadsRepo("", mode) {
+				// The frozen candidate SQL never selected the remediation count or top finding.
+				wantC = make([]finding.Cluster, len(wantClusters))
+				for i, w := range wantClusters {
+					w.Remediations, w.TopFindingID = 0, ""
+					wantC[i] = w
+				}
+			}
+			require.Equal(t, wantC, c, name)
 		}
 		steps = append(steps, name)
 	}

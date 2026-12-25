@@ -1,6 +1,8 @@
 package asset
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -101,6 +103,29 @@ func TestSourceGroupKey(t *testing.T) {
 		_, _, ok := SourceGroupKey(a)
 		require.False(t, ok, name)
 	}
+}
+
+// SourceGroupsByID answers other domains with SourceGroupKey's groups, and a
+// failed read is an error, never "no package groups with another".
+func TestSourceGroupsByID(t *testing.T) {
+	repo := newFakeRepo()
+	for _, name := range []string{"openssl", "libssl3t64"} {
+		repo.assets["pkg:deb/debian/"+name] = Asset{ID: "pkg:deb/debian/" + name, Name: name, Type: "package",
+			Metadata: map[string]string{"ecosystem": "Debian:13", "package": name, "version": "3.5.6-1", "source_package": "openssl"}}
+	}
+	repo.assets["pkg:pypi/requests"] = Asset{ID: "pkg:pypi/requests", Name: "requests", Type: "package",
+		Metadata: map[string]string{"ecosystem": "PyPI", "version": "2.0"}}
+	svc := NewService(repo)
+
+	got, err := svc.SourceGroupsByID(context.Background(), []string{"pkg:deb/debian/openssl", "pkg:deb/debian/libssl3t64", "pkg:pypi/requests"})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, got["pkg:deb/debian/openssl"], got["pkg:deb/debian/libssl3t64"])
+	require.Equal(t, "openssl 3.5.6-1", got["pkg:deb/debian/openssl"].Label)
+
+	repo.byIDsErr = errors.New("timeout")
+	_, err = svc.SourceGroupsByID(context.Background(), []string{"pkg:deb/debian/openssl"})
+	require.Error(t, err)
 }
 
 func TestKindOf(t *testing.T) {

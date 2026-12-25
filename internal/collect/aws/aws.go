@@ -151,7 +151,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// instances anywhere never gets an "aws:<accountID>" node, leaving
 	// grants_access_to/grants_admin SSO edges pointing at a nonexistent asset.
 	if accountID != "" {
-		result.Assets = append(result.Assets, accountAsset(accountID, cfg["name"], now))
+		result.Assets = append(result.Assets, accountAsset(accountID, cfg[collect.AccountNameConfigKey], now))
 	}
 
 	// resultMu guards every write to result/eksListedRegions from here on: the
@@ -706,7 +706,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if tally.allRefused() {
 		return collect.Result{}, fmt.Errorf("%w: AWS refused every collection call for account %s — the connector's credentials or role permissions are unusable", collect.ErrPermanent, accountID)
 	}
-
+	stampRegionScope(result.Assets) // what the global services scope did not return
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global

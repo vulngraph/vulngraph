@@ -11,11 +11,14 @@ type Ctl = {
   passing: boolean;
   stale_clouds: string[];
   declared_checks: string[];
-  failing_checks: { check_id: string; title: string; severity: string; remediation: string; resources: number | null }[];
+  failing_checks: {
+    check_id: string; title: string; catalog_severity: string; remediation: string; resources: number | null;
+    graded: { findings: number; by_severity: Record<string, number>; by_score_band: Record<string, number>; unscored: number; max_severity: string } | null;
+  }[];
   failing_resources: number | null;
   exceptions: { control_id: string; check_id: string; resource_id: string; reason: string; created_by?: string; created_at: string; expires_at: string }[];
   intended_resources: number;
-  unassessed_checks: { check_id: string; reason: string; cloud: string; resource_type: string; evidence_keys: string[] }[];
+  unassessed_checks: { check_id: string; reason: string; cloud: string; resource_type: string; evidence_keys: string[]; assets?: number; asset_ids?: string[] }[];
 };
 
 function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {}): Ctl {
@@ -30,20 +33,23 @@ function ctl(id: string, title: string, state: string, extra: Partial<Ctl> = {})
 const CONTROLS: Ctl[] = [
   ctl("CIS-AWS-5.2", "Subnets do not auto-assign public IPs", "failing", {
     control: { id: "CIS-AWS-5.2", title: "Subnets do not auto-assign public IPs", check_ids: ["aws-subnet-auto-assign-public-ip"], frameworks: [] },
-    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", severity: "low", remediation: "Turn it off.", resources: 40 }],
+    failing_checks: [{ check_id: "aws-subnet-auto-assign-public-ip", title: "Subnet auto-assigns public IPs", catalog_severity: "low", remediation: "Turn it off.", resources: 40,
+      graded: { findings: 40, by_severity: { high: 2, low: 38 }, by_score_band: { pipeline: 40 }, unscored: 0, max_severity: "high" } }],
     failing_resources: 40,
   }),
   ctl("SOC2-CC6.3-AWS", "IAM principals hold no privesc", "failing", {
     control: { id: "SOC2-CC6.3-AWS", title: "IAM principals hold no privesc", check_ids: ["aws-privesc-18", "aws-privesc-02"], frameworks: ["SOC2", "HIPAA"] },
     failing_checks: [
-      { check_id: "aws-privesc-18", title: "Privilege escalation: ec2:ModifyInstanceAttribute", severity: "high", remediation: "Scope the permissions.", resources: 96 },
-      { check_id: "aws-privesc-02", title: "Privilege escalation: iam:SetDefaultPolicyVersion", severity: "critical", remediation: "", resources: null },
+      { check_id: "aws-privesc-18", title: "Privilege escalation: ec2:ModifyInstanceAttribute", catalog_severity: "high", remediation: "Scope the permissions.", resources: 96,
+        graded: { findings: 96, by_severity: { medium: 60, high: 36 }, by_score_band: { monitor: 90, high: 4 }, unscored: 2, max_severity: "high" } },
+      { check_id: "aws-privesc-02", title: "Privilege escalation: iam:SetDefaultPolicyVersion", catalog_severity: "critical", remediation: "", resources: null, graded: null },
     ],
     failing_resources: null,
   }),
   ctl("CIS-AWS-4.1", "EC2 not internet-exposed", "failing", {
     control: { id: "CIS-AWS-4.1", title: "EC2 not internet-exposed", check_ids: ["aws-ec2-public-ip"], frameworks: ["SOC2"] },
-    failing_checks: [{ check_id: "aws-ec2-public-ip", title: "EC2 instance has a public IP", severity: "low", remediation: "Remove the public IP.", resources: 70 }],
+    failing_checks: [{ check_id: "aws-ec2-public-ip", title: "EC2 instance has a public IP", catalog_severity: "low", remediation: "Remove the public IP.", resources: 70,
+      graded: { findings: 70, by_severity: { low: 70 }, by_score_band: { monitor: 70 }, unscored: 0, max_severity: "low" } }],
     failing_resources: 70,
   }),
   ctl("CIS-AWS-2.1", "S3 buckets not public", "not_assessed", {
@@ -133,14 +139,29 @@ test("the headline counts only controls that apply here and shows no score over 
   expect(screen.queryByText(/controls passing overall/)).not.toBeInTheDocument();
 });
 
-test("failing controls are ranked by severity, then resources, and say how many resources fail", async () => {
+test("failing controls are ranked by graded severity, then resources, and say how many resources fail", async () => {
   mockCompliance();
   renderApp("/compliance");
 
   const section = await screen.findByTestId("failing-section");
-  expect(rowTitles(section)).toEqual(["IAM principals hold no privesc", "EC2 not internet-exposed", "Subnets do not auto-assign public IPs"]);
+  // The IAM control's catalog-critical check has no grading: unknown is not
+  // severity 0, so it ranks at the worst its catalog says it can mean, ahead
+  // of the subnets (graded up to high), which beat the low EC2 control.
+  expect(rowTitles(section)).toEqual(["IAM principals hold no privesc", "Subnets do not auto-assign public IPs", "EC2 not internet-exposed"]);
   const counts = within(section).getAllByTestId("failing-resources").map((e) => e.textContent);
-  expect(counts).toEqual(["resources unknown", "70 resources", "40 resources"]);
+  expect(counts).toEqual(["resources unknown", "40 resources", "70 resources"]);
+});
+
+test("a failing check shows how its findings were graded, and its catalog severity only as the catalog's", async () => {
+  mockCompliance();
+  renderApp("/compliance");
+
+  fireEvent.click(await screen.findByText("IAM principals hold no privesc"));
+  const graded = await screen.findAllByTestId("graded-findings");
+  expect(graded[0]).toHaveTextContent("96 findings graded 36 high · 60 medium; score band 4 high · 90 monitor · 2 not scored yet · catalog severity high");
+  expect(graded[1]).toHaveTextContent("grading unknown · catalog severity critical");
+  const cards = screen.getAllByTestId("failing-check");
+  expect(within(cards[1]).queryByText("critical")).not.toBeInTheDocument();
 });
 
 test("expanding a failing control lists each failing check with its fix and a link to exactly that check", async () => {
@@ -339,6 +360,44 @@ test("a not-assessed control says, per check, what is missing and what unblocks 
   const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
   expect(gaps[0]).toContain("aws-s3-public-bucket: read AWS, but its evidence is stale");
   expect(gaps[1]).toContain("dns-cname-takeover-risk: some route53_record lack cname_target");
+});
+
+test("a not-assessed control's reason comes from its checks: missing evidence on a stale cloud names the bucket, not the staleness", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "CIS-AWS-2.1" ? {
+      ...c,
+      stale_clouds: ["aws"],
+      unassessed_checks: [{ check_id: "aws-s3-public-bucket", reason: "missing_evidence", cloud: "aws", resource_type: "s3_bucket",
+        evidence_keys: ["public_access"], assets: 1, asset_ids: ["arn:aws:s3:::old-logs"] }],
+    } : c)),
+  });
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
+  expect(reasons[0]).toContain("Some resources lack the evidence a check reads");
+  expect(reasons[0]).not.toContain("evidence is stale");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[0]).toContain("aws-s3-public-bucket: 1 s3_bucket lack public_access: arn:aws:s3:::old-logs.");
+  expect(gaps[0]).toContain("or whether the resource still exists");
+  expect(gaps[0]).not.toContain("give the connector read access");
+});
+
+test("a missing-evidence gap counts the assets it does not name", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "SEC-DNS-1.1" ? {
+      ...c,
+      unassessed_checks: [{ check_id: "dns-cname-takeover-risk", reason: "missing_evidence", cloud: "aws", resource_type: "route53_record",
+        evidence_keys: ["cname_target"], assets: 12, asset_ids: ["r-1", "r-2"] }],
+    } : c)),
+  });
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[1]).toContain("12 route53_record lack cname_target: r-1, r-2 and 10 more.");
 });
 
 test("a control lists its intended resources with their expiry, and an admin can revoke one", async () => {

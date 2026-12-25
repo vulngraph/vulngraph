@@ -77,6 +77,7 @@ type Repo interface {
 	// atomically.
 	DeleteOrg(ctx context.Context, id string) error
 	ListOrgAccounts(ctx context.Context, orgID string) ([]OrgAccount, error)
+	OrgAccountName(ctx context.Context, orgID, accountID string) (string, error)
 	UpsertOrgAccounts(ctx context.Context, accounts []OrgAccount, at time.Time) error
 }
 

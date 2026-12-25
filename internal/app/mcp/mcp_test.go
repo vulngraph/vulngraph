@@ -112,7 +112,7 @@ func (fakeCompliance) ControlResources(_ context.Context, control, check, cursor
 		return compliance.ResourcePage{}, compliance.ErrInvalidPage
 	}
 	return compliance.ResourcePage{ControlID: control, NextCursor: "next",
-		Check: compliance.FailingCheck{CheckID: check, Title: "EC2 instance has a public IP", Severity: "low", Remediation: "Remove the public IP.", Resources: 70, ResourcesKnown: true},
+		Check: compliance.FailingCheck{CheckID: check, Title: "EC2 instance has a public IP", CatalogSeverity: "low", Remediation: "Remove the public IP.", Resources: 70, ResourcesKnown: true},
 		Items: []compliance.ResourceFinding{{FindingID: "f1", Severity: "low", Score: 44, MustFixClass: "routine", ResourceID: "i-1", ResourceName: "bastion",
 			ResourceType: "ec2_instance", AccountID: "111", AssetKnown: true, Region: "us-east-1", Environment: "prod",
 			OwnerTeam: "platform", OwnerSource: "tag", OwnerConfidence: "high",

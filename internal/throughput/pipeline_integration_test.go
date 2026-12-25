@@ -81,6 +81,8 @@ func (s signalSource) SignalsByResource(ctx context.Context) (map[string]graphst
 	return out, nil
 }
 
+const recordExposureSweep = `INSERT INTO correlate_sweeps (rule,view_version) VALUES (?,now64(9))`
+
 const changeSignals = `INSERT INTO finding_enrichment (id,score,score_band,known_exploited,enriched_at)
  VALUES ('bench-finding-cspm0',95,'critical',1,toDateTime64(?,3))`
 
@@ -126,9 +128,16 @@ func TestPipelineThroughput(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, before.Assets, "refusing to seed an occupied database")
 	require.Zero(t, before.Edges, "refusing to seed an occupied database")
-	stamp := time.Now().Add(-5 * time.Minute).Unix()
+	// Seeded two hours back so the exposure sweep recorded below, whose view is
+	// taken now, covers every asset: an asset first seen within
+	// asset.FirstSeenInsertMargin of the view is uncorrelated, and its reach unknown.
+	stamp := time.Now().Add(-2 * time.Hour).Unix()
 	start := time.Now()
 	require.NoError(t, seed(ctx, ch, p, stamp))
+	// A fresh full exposure sweep stands behind the seeded edges, as correlate
+	// records after a full sweep. Without one, not reaching a node is no
+	// measurement and the graph serves it as unknown (asserted after the loop).
+	require.NoError(t, ch.Exec(ctx, recordExposureSweep, asset.ExposureReachabilityRule))
 	r.SeedSeconds = time.Since(start).Seconds()
 	r.Rows, err = counts(ctx, ch)
 	require.NoError(t, err)
@@ -192,9 +201,11 @@ func TestPipelineThroughput(t *testing.T) {
 			scenario.name, m.Path, m.Seconds, m.Nodes, m.Edges, len(m.Queries), m.ReadRows, m.MaxQueryMemory, m.PeakRSSBytes)
 		require.NoError(t, syncErr)
 		require.NotEmpty(t, m.Queries, "query logging is required; empty telemetry is not success")
-		// One asset read, critical/bulk edge reads, package risk, and findings.
+		// One asset read, critical/bulk edge reads, package risk, findings, and
+		// the internet-reachability sweep's completion time (exposure is unknown,
+		// not "not exposed", without a fresh sweep; a one-row read).
 		// A new read must be reviewed explicitly rather than hiding N+1 growth.
-		require.Len(t, m.Queries, 5, "graph refresh query count changed")
+		require.Len(t, m.Queries, 6, "graph refresh query count changed")
 		// Bound storage work independently of timing. The edge-type index must
 		// keep package rows out of unrelated topology scans.
 		require.LessOrEqual(t, m.ReadRows, 3*(r.Rows.AssetVersions+r.Rows.EdgeVersions), "read amplification exceeded fixture budget")
@@ -205,7 +216,10 @@ func TestPipelineThroughput(t *testing.T) {
 		require.Zero(t, missing)
 		public, err := svc.TryNodeSignals(ctx, "pod-0")
 		require.NoError(t, err)
-		require.Equal(t, 2, public.InternetHops)
+		// ingress-0's exposed_to_internet edge carries no public_access tier, so
+		// it is a possible seed (asset.ExposureEdgeTier) entering at
+		// possibleSeedDepth 1: ingress-0 1, routes_to service-0 2, targets pod-0 3.
+		require.Equal(t, 3, public.InternetHops)
 		private, err := svc.TryNodeSignals(ctx, "pod-10")
 		require.NoError(t, err)
 		require.Equal(t, graphstore.ReachNone, private.InternetHops)
@@ -233,6 +247,16 @@ func TestPipelineThroughput(t *testing.T) {
 		require.True(t, found)
 	}
 	r.Lineage = measureLineage(t, ctx, ch, inv, svc, p)
+	// With no exposure sweep on record, pod-10's unreached state is unknown, not
+	// measured unreachable; pod-0's modeled path is still served.
+	require.NoError(t, ch.Exec(ctx, "TRUNCATE TABLE correlate_sweeps"))
+	require.NoError(t, svc.SyncFromSources(ctx, 0, inv, inv, signals))
+	unswept, err := svc.TryNodeSignals(ctx, "pod-10")
+	require.NoError(t, err)
+	require.Equal(t, graphstore.ReachUnknown, unswept.InternetHops)
+	public, err := svc.TryNodeSignals(ctx, "pod-0")
+	require.NoError(t, err)
+	require.Equal(t, 3, public.InternetHops)
 	r.Deletion = measureDeletion(t, ctx, pgDSN, p)
 	r.Passed = true
 }

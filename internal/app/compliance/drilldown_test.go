@@ -44,9 +44,9 @@ const sgCheck = "aws-security-group-world-open-admin-port"
 func drillService(t *testing.T, exc []Exception) (*Service, *fakeFindingList) {
 	t.Helper()
 	open := []finding.Finding{
-		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-open"},
-		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-intended"},
-		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-third"},
+		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-open", Severity: finding.SeverityHigh, ScoreBand: "monitor"},
+		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-intended", Severity: finding.SeverityCritical, ScoreBand: "page"},
+		{Source: "cspm", CheckID: sgCheck, ResourceID: "sg-third", Severity: finding.SeverityMedium},
 	}
 	list := &fakeFindingList{page: []finding.Finding{
 		{ID: "f-open", Source: "cspm", CheckID: sgCheck, ResourceID: "sg-open", ResourceName: "launch-wizard-6", ResourceType: "security_group",
@@ -105,6 +105,9 @@ func TestControlResources(t *testing.T) {
 	require.Equal(t, 2, page.Check.Resources, "the remaining failing resources: sg-open and sg-third")
 	require.Equal(t, 1, page.Check.Intended)
 	require.True(t, page.Check.ResourcesKnown)
+	require.Equal(t, &GradedFindings{Findings: 2, BySeverity: map[string]int{"high": 1, "medium": 1},
+		ByScoreBand: map[string]int{"monitor": 1}, Unscored: 1, MaxSeverity: "high"}, page.Check.Graded,
+		"the drill-down's grades are the control's: the intended resource's critical finding is set aside")
 
 	// The control's own count agrees with the drill-down's.
 	cov, err := svc.Compute(context.Background())

@@ -41,8 +41,8 @@ components:
             schema: { type: string, enum: ['true'] }
           - name: must_fix_class
             in: query
-            description: 'Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class.'
-            schema: { type: string, enum: [must_fix, elevated, contained, routine] }
+            description: 'Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. `unknown` selects the findings with no class (never enriched, or the classifier failed open on missing evidence): the `unknown` key of by_must_fix_class. An empty value is a 400, never "no filter".'
+            schema: { type: string, enum: [must_fix, elevated, unproven, contained, controlled, routine, unknown] }
           - name: include_resolved
             in: query
             description: '`true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them.'
@@ -82,6 +82,10 @@ components:
             in: query
             description: Opaque cursor from a prior response's `next_cursor`; pages forward.
             schema: { type: string }
+          - name: source_groups
+            in: query
+            description: '`true` adds each supply-chain package finding''s `source_group` and the page''s `source_groups_known`, so a list can fold binary siblings of one source package.'
+            schema: { type: string, enum: ['true'] }
         responses:
           '200':
             description: A page of findings.
@@ -143,7 +147,10 @@ components:
               Findings collapsed into one cluster per check and source (an IaC
               declaration of a check is a cluster of its own). The filters narrow
               the instances before they are grouped, so `total_checks` and
-              `truncated` describe the filtered set.
+              `truncated` describe the filtered set. A privilege-escalation
+              check is clustered per granting policy statement, so
+              `total_checks` counts cluster rows: such a check counts once per
+              grant.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/FindingClusters' }
@@ -370,6 +377,12 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Finding' }
         next_cursor: { type: string }
+        source_groups_known:
+          type: boolean
+          description: >-
+            Only with `source_groups=true`. False when the source groups could not be read:
+            no row then carries `source_group`, and findings of one source package may
+            stand as separate rows.
     FindingSummary:
       type: object
       description: >-
@@ -378,6 +391,14 @@ components:
         is never served once it is more than five minutes old.
       required: [total, by_severity, by_band, unenriched, by_owner, by_environment, by_must_fix_class, quick_wins, runtime_alerts, computed_at]
       properties:
+        stale_logic:
+          type: integer
+          minimum: 0
+          description: >-
+            Findings whose stored verdict (score, band, must-fix class and reason) was computed under an older
+            enrichment logic version than the deployed one, or before the version was recorded: the findings a
+            version bump has not reached yet. Absent when it was not read, and on a source-scoped summary; never 0
+            in its place.
         total: { type: integer }
         runtime_alerts: { type: integer, description: 'Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown.' }
         computed_at:
@@ -406,9 +427,9 @@ components:
           type: object
           additionalProperties: { type: integer }
           description: >-
-            Open findings per must-fix class (must_fix, elevated, contained, controlled, routine).
-            The empty-string key counts findings with no class: never enriched, or the classifier
-            failed open on missing evidence. An empty must-fix list is only an answer for the
+            Open findings per must-fix class (must_fix, elevated, unproven, contained, controlled, routine).
+            The `unknown` key counts findings with no class: never enriched, or the classifier
+            failed open on missing evidence; `must_fix_class=unknown` lists them. An empty must-fix list is only an answer for the
             classified findings. The `must_fix` key is the Findings Urgent tab's count.
         quick_wins:
           type: integer
@@ -455,6 +476,9 @@ components:
         resources: { type: integer, description: Distinct resources affected. }
         known_exploited: { type: boolean }
         last_detected: { type: string, format: date-time }
+        granted_by: { type: string, description: "On a privilege-escalation cluster: the policy statements that grant every instance (policy name, statement number and a content hash, '; '-joined). A check's escalation findings are clustered per grant, so one managed policy shared by many roles is one row." }
+        escalation_proven: { type: integer, minimum: 0, description: "On a privilege-escalation cluster: instances whose escalation is proven (the path reaches a more privileged principal that admits it)." }
+        escalation_unknown: { type: integer, minimum: 0, description: "On a privilege-escalation cluster: instances whose escalation is unknown (the target's privilege or trust was not read). Not proven, and not disproven." }
     Severity:
       type: string
       enum: [critical, high, medium, low, info]
@@ -516,7 +540,7 @@ components:
         fix_target: { type: string, description: 'Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region".' }
         must_fix_class:
           type: string
-          enum: ['', must_fix, elevated, contained, controlled, routine]
+          enum: ['', must_fix, elevated, unproven, contained, controlled, routine]
           description: >
             Evidence-backed urgency, computed at enrich from reachability +
             exploitability + blast + compensating controls (not the score). Always
@@ -530,11 +554,15 @@ components:
             secret-scanning validity is `active` or unknown (the reason says which:
             "live" only for `active`). The same credential in a private or
             `internal` repository is `elevated`; a test-mode credential, or one
-            GitHub reports `inactive`, is `contained`. `routine` is the verdict
+            GitHub reports `inactive`, is `contained`. `unproven` is a
+            privilege-escalation path whose escalation nobody measured (an assume
+            chain whose target's privilege or trust was not read): weighed, never
+            promoted on reach or blast, and ranked below `elevated`; only KEV or an
+            active threat lifts it. `routine` is the verdict
             for "weighed, no urgency evidence" — no exploitability evidence (no
             KEV, no privilege-escalation path) and not provably contained —
             typically most findings; it is also the class of a
-            privilege-escalation path that is neither internet-reachable nor has a
+            proven privilege-escalation path that is neither internet-reachable nor has a
             measured blast radius of 5+ assets, and of a package
             that runs only on inventoried VMs, whose urgency is carried by its
             per-fleet vm_vuln finding. "" means enrichment has not run
@@ -574,6 +602,17 @@ components:
         owner_source: { $ref: '#/components/schemas/FindingOwnerSource' }
         owner_confidence: { type: string, enum: [high, medium, low] }
         environment: { $ref: '#/components/schemas/FindingEnvironment' }
+        source_group:
+          type: object
+          description: >-
+            Only with `source_groups=true`, on a supply-chain package finding: the source
+            package its binary package is built from, at one version (the Assets list's
+            source group). Binary siblings of one source carry one CVE as several findings;
+            rows sharing `key` and `check_id` are one issue.
+          required: [key, label]
+          properties:
+            key: { type: string }
+            label: { type: string, description: 'The source package and version, e.g. "openssl 3.5.6-1".' }
     FindingCodeLink:
       type: object
       additionalProperties: false
@@ -690,7 +729,7 @@ components:
         enriched_at: { type: string, format: date-time, description: When enrichment last ran on this finding. Absent if it never has. }
         must_fix_class:
           type: string
-          enum: ['', must_fix, elevated, contained, controlled, routine]
+          enum: ['', must_fix, elevated, unproven, contained, controlled, routine]
           description: >
             Evidence-backed urgency, so the detail page can answer "why must I fix
             this?". See the Finding schema for what "" means.
@@ -806,7 +845,7 @@ components:
           type: object
           properties:
             internet_facing: { type: boolean, description: "Current finding evidence of a public grant or endpoint." }
-            internet_reachable: { type: boolean, description: "Public access evidence or a modeled path in the stored urgency assessment." }
+            internet_reachable: { type: [boolean, 'null'], description: "Public access evidence or a modeled path in the stored urgency assessment. Null when there is neither and edge_known is false: the resource's own exposure was not read, so false would read as not reachable." }
             peers_known: { type: boolean, description: "The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured." }
             privesc_peer_finding: { type: boolean, description: "A current ciem_privesc finding on this resource: a privilege-escalation path through it. False means none was found, never that the identity is unprivileged." }
             public_repository: { type: boolean, description: "A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime." }
@@ -868,6 +907,7 @@ components:
                   name: { type: string }
                   type: { type: string }
                   max_score: { type: integer }
+                  risk_unknown: { type: boolean, description: "max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score." }
             graph_assets:
               type: array
               description: Bounded BFS asset list for the blast-radius graph view — eliminates a second API call.
@@ -878,6 +918,7 @@ components:
                   name: { type: string }
                   type: { type: string }
                   max_score: { type: integer }
+                  risk_unknown: { type: boolean, description: "max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score." }
             graph_edges:
               type: array
               description: Bounded BFS edges between the listed assets, for the blast-radius graph view.
@@ -905,7 +946,7 @@ components:
           required: [repo_read, workload_read, repositories_observed, workloads_observed, workloads_running, deploy_state, exposure_known]
           properties:
             repo_read: { type: string, enum: [complete, truncated, unknown, unavailable] }
-            workload_read: { type: string, enum: [complete, truncated, unavailable] }
+            workload_read: { type: string, enum: [complete, truncated, unknown, unavailable], description: "unknown: the lineage edges were read in full, but a container runtime has no workload inventory (inventory_gap), so workloads there were never observed." }
             repositories_observed: { type: integer, minimum: 0 }
             workloads_observed: { type: integer, minimum: 0 }
             deploy_state: { type: string, enum: [deployed, absent, unknown] }

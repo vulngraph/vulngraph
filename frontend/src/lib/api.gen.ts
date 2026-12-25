@@ -2898,8 +2898,12 @@ export interface components {
             domain?: string;
             /** @description The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score. */
             graph_base_score: number;
-            /** @description False when the finding rollup could not be read; finding_count, max_score and risk_band are then unmeasured, never 0. */
+            /** @description False when the finding rollup could not be read, or for a container image whose package findings were not rolled in (every list row; risk_unknown_reason says so); finding_count, max_score and risk_band are then unmeasured, never 0. */
             risk_known: boolean;
+            /** @description Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them. */
+            risk_unknown_reason?: string;
+            /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
+            risk_includes_packages?: boolean;
             /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
             finding_count: number;
             /** @description The asset's risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true. */
@@ -2946,7 +2950,7 @@ export interface components {
             score: number;
             /** @description This finding is known-exploited (CISA KEV). */
             kev: boolean;
-            /** @description The finding's urgency class: must_fix, elevated, contained, controlled or routine; empty when not yet classified. */
+            /** @description The finding's urgency class: must_fix, elevated, unproven, contained, controlled or routine; empty when not yet classified. */
             must_fix_class?: string;
             /** @description The compact evidence behind the class, e.g. "internet-reachable (2 hops) · KEV · blast 42". */
             must_fix_reason?: string;
@@ -3022,6 +3026,8 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
+            /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
+            rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
         };
@@ -3755,6 +3761,8 @@ export interface components {
                     type: string;
                     /** @description The asset's worst open finding score. */
                     max_score: number;
+                    /** @description max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score. */
+                    risk_unknown?: boolean;
                 }[];
                 /** @description The reachable assets' finding rollup was read; false leaves top_reachable empty. */
                 risk_known: boolean;
@@ -4011,10 +4019,10 @@ export interface components {
             /** @description Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region". */
             fix_target?: string;
             /**
-             * @description Evidence-backed urgency, computed at enrich from reachability + exploitability + blast + compensating controls (not the score). Always present. `must_fix` = internet-reachable, exploitable (KEV, an active threat, or a privilege-escalation path), blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (a control makes a non-KEV, non-active-threat finding `controlled`); an observed active compromise (a threat detection in the page band, such as GuardDuty credential exfiltration), whatever its reach or blast; or a non-test-mode credential leaked in a public repository whose GitHub secret-scanning validity is `active` or unknown (the reason says which: "live" only for `active`). The same credential in a private or `internal` repository is `elevated`; a test-mode credential, or one GitHub reports `inactive`, is `contained`. `routine` is the verdict for "weighed, no urgency evidence" — no exploitability evidence (no KEV, no privilege-escalation path) and not provably contained — typically most findings; it is also the class of a privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets, and of a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet vm_vuln finding. "" means enrichment has not run (check enrichment_state) or the classifier failed open on missing evidence (for example no resource, unknown repo visibility, a truncated supply-chain walk, a package or code-scanning alert with no deployment lineage, or no RBAC subject evidence). A known-exploited (KEV) package with no deployment lineage is never blank: it is `elevated`, and its reason says where it runs is unknown. `routine` is a deliberate scope boundary rather than a gap: outside the leaked-secret, supply-chain, code-scanning and Kubernetes RBAC paths, must_fix and elevated require KEV, an active threat or a privesc path, which a plain reachable misconfiguration does not have. Distinguish a weighed `routine` from "never looked" via enrichment_state.
+             * @description Evidence-backed urgency, computed at enrich from reachability + exploitability + blast + compensating controls (not the score). Always present. `must_fix` = internet-reachable, exploitable (KEV, an active threat, or a privilege-escalation path), blast radius of 5+ assets, on a resource that still exists, and not gated by a compensating control (a control makes a non-KEV, non-active-threat finding `controlled`); an observed active compromise (a threat detection in the page band, such as GuardDuty credential exfiltration), whatever its reach or blast; or a non-test-mode credential leaked in a public repository whose GitHub secret-scanning validity is `active` or unknown (the reason says which: "live" only for `active`). The same credential in a private or `internal` repository is `elevated`; a test-mode credential, or one GitHub reports `inactive`, is `contained`. `unproven` is a privilege-escalation path whose escalation nobody measured (an assume chain whose target's privilege or trust was not read): weighed, never promoted on reach or blast, and ranked below `elevated`; only KEV or an active threat lifts it. `routine` is the verdict for "weighed, no urgency evidence" — no exploitability evidence (no KEV, no privilege-escalation path) and not provably contained — typically most findings; it is also the class of a proven privilege-escalation path that is neither internet-reachable nor has a measured blast radius of 5+ assets, and of a package that runs only on inventoried VMs, whose urgency is carried by its per-fleet vm_vuln finding. "" means enrichment has not run (check enrichment_state) or the classifier failed open on missing evidence (for example no resource, unknown repo visibility, a truncated supply-chain walk, a package or code-scanning alert with no deployment lineage, or no RBAC subject evidence). A known-exploited (KEV) package with no deployment lineage is never blank: it is `elevated`, and its reason says where it runs is unknown. `routine` is a deliberate scope boundary rather than a gap: outside the leaked-secret, supply-chain, code-scanning and Kubernetes RBAC paths, must_fix and elevated require KEV, an active threat or a privesc path, which a plain reachable misconfiguration does not have. Distinguish a weighed `routine` from "never looked" via enrichment_state.
              * @enum {string}
              */
-            must_fix_class: "" | "must_fix" | "elevated" | "contained" | "controlled" | "routine";
+            must_fix_class: "" | "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine";
             /** @description Compact "why you must fix this now" evidence, e.g. "internet-reachable (2 hops) · KEV · blast 42". */
             must_fix_reason?: string;
             /**
@@ -4038,14 +4046,24 @@ export interface components {
             /** @enum {string} */
             owner_confidence?: "high" | "medium" | "low";
             environment: components["schemas"]["FindingEnvironment"];
+            /** @description Only with `source_groups=true`, on a supply-chain package finding: the source package its binary package is built from, at one version (the Assets list's source group). Binary siblings of one source carry one CVE as several findings; rows sharing `key` and `check_id` are one issue. */
+            source_group?: {
+                key: string;
+                /** @description The source package and version, e.g. "openssl 3.5.6-1". */
+                label: string;
+            };
         };
         /** @description A page of findings. next_cursor is present only when more may follow. */
         FindingPage: {
             items: components["schemas"]["Finding"][];
             next_cursor?: string;
+            /** @description Only with `source_groups=true`. False when the source groups could not be read: no row then carries `source_group`, and findings of one source package may stand as separate rows. */
+            source_groups_known?: boolean;
         };
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
+            /** @description Findings whose stored verdict (score, band, must-fix class and reason) was computed under an older enrichment logic version than the deployed one, or before the version was recorded: the findings a version bump has not reached yet. Absent when it was not read, and on a source-scoped summary; never 0 in its place. */
+            stale_logic?: number;
             total: number;
             /** @description Open runtime sensor alerts (ADR 103), counted apart: they are not in total or any breakdown. */
             runtime_alerts: number;
@@ -4070,7 +4088,7 @@ export interface components {
             by_environment: {
                 [key: string]: number;
             };
-            /** @description Open findings per must-fix class (must_fix, elevated, contained, controlled, routine). The empty-string key counts findings with no class: never enriched, or the classifier failed open on missing evidence. An empty must-fix list is only an answer for the classified findings. The `must_fix` key is the Findings Urgent tab's count. */
+            /** @description Open findings per must-fix class (must_fix, elevated, unproven, contained, controlled, routine). The `unknown` key counts findings with no class: never enriched, or the classifier failed open on missing evidence; `must_fix_class=unknown` lists them. An empty must-fix list is only an answer for the classified findings. The `must_fix` key is the Findings Urgent tab's count. */
             by_must_fix_class: {
                 [key: string]: number;
             };
@@ -4099,6 +4117,12 @@ export interface components {
             known_exploited: boolean;
             /** Format: date-time */
             last_detected: string;
+            /** @description On a privilege-escalation cluster: the policy statements that grant every instance (policy name, statement number and a content hash, '; '-joined). A check's escalation findings are clustered per grant, so one managed policy shared by many roles is one row. */
+            granted_by?: string;
+            /** @description On a privilege-escalation cluster: instances whose escalation is proven (the path reaches a more privileged principal that admits it). */
+            escalation_proven?: number;
+            /** @description On a privilege-escalation cluster: instances whose escalation is unknown (the target's privilege or trust was not read). Not proven, and not disproven. */
+            escalation_unknown?: number;
         };
         /** @description Findings grouped by check — one row per check, worst-score first. */
         FindingClusters: {
@@ -4255,7 +4279,7 @@ export interface components {
              * @description Evidence-backed urgency, so the detail page can answer "why must I fix this?". See the Finding schema for what "" means.
              * @enum {string}
              */
-            must_fix_class: "" | "must_fix" | "elevated" | "contained" | "controlled" | "routine";
+            must_fix_class: "" | "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine";
             /** @description Compact "why you must fix this now" evidence, e.g. "internet-reachable (2 hops) · KEV · blast 42". */
             must_fix_reason?: string;
             /**
@@ -4345,8 +4369,8 @@ export interface components {
             exposure: {
                 /** @description Current finding evidence of a public grant or endpoint. */
                 internet_facing?: boolean;
-                /** @description Public access evidence or a modeled path in the stored urgency assessment. */
-                internet_reachable?: boolean;
+                /** @description Public access evidence or a modeled path in the stored urgency assessment. Null when there is neither and edge_known is false: the resource's own exposure was not read, so false would read as not reachable. */
+                internet_reachable?: boolean | null;
                 /** @description The resource peer read completed below its cap or no resource applies. When false, a missing flag is unmeasured. */
                 peers_known?: boolean;
                 /** @description A current ciem_privesc finding on this resource: a privilege-escalation path through it. False means none was found, never that the identity is unprivileged. */
@@ -4397,6 +4421,8 @@ export interface components {
                     name?: string;
                     type?: string;
                     max_score?: number;
+                    /** @description max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score. */
+                    risk_unknown?: boolean;
                 }[];
                 /** @description Bounded BFS asset list for the blast-radius graph view — eliminates a second API call. */
                 graph_assets?: {
@@ -4404,6 +4430,8 @@ export interface components {
                     name?: string;
                     type?: string;
                     max_score?: number;
+                    /** @description max_score is not this asset's risk: a container image's findings sit on the packages it ships, so it is unmeasured, never 0. Such an asset ranks above every score. */
+                    risk_unknown?: boolean;
                 }[];
                 /** @description Bounded BFS edges between the listed assets, for the blast-radius graph view. */
                 graph_edges?: {
@@ -4416,8 +4444,11 @@ export interface components {
             repository_lineage?: {
                 /** @enum {string} */
                 repo_read: "complete" | "truncated" | "unknown" | "unavailable";
-                /** @enum {string} */
-                workload_read: "complete" | "truncated" | "unavailable";
+                /**
+                 * @description unknown: the lineage edges were read in full, but a container runtime has no workload inventory (inventory_gap), so workloads there were never observed.
+                 * @enum {string}
+                 */
+                workload_read: "complete" | "truncated" | "unknown" | "unavailable";
                 repositories_observed: number;
                 workloads_observed: number;
                 /** @enum {string} */
@@ -5465,14 +5496,29 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
-        /** @description Pending agent decisions awaiting human authorization. */
+        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. */
         Queue: {
             items: components["schemas"]["QueueItem"][];
+            /** @description Clusters in the whole queue, every page included. */
+            total: number;
+            /** @description Present while clusters remain after this page. */
+            next_cursor?: string;
+            /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
+            cursor_stale?: boolean;
+            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total): clusters of the lowest-ranked action classes may be missing, or short of some of their findings. action_class narrows the scan ahead of its cap. */
+            truncated: boolean;
+            /** @description Pending decisions in the asked action class (all of them when none is asked), including any a standing verdict already covers. */
+            decisions_total: number;
+            /** @description Pending decisions the scan read. */
+            decisions_read: number;
         };
-        /** @description The decision queue's counts. verdicts <= proposals. */
+        /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read. */
         QueueSummary: {
             proposals: number;
             verdicts: number;
+            truncated: boolean;
+            decisions_total: number;
+            decisions_read: number;
         };
         /** @description A governor's verdict on a queued cluster. */
         ResolveRequest: {
@@ -5498,6 +5544,10 @@ export interface components {
             cloud: string;
             resource_type: string;
             evidence_keys: string[];
+            /** @description For missing_evidence, how many live assets lack the evidence_keys; 0 for any other reason. An asset row its connector's latest successful sync did not see is not a live asset. */
+            assets: number;
+            /** @description For missing_evidence, up to 10 of those assets, sorted; empty for any other reason. */
+            asset_ids: string[];
         };
         ComplianceException: {
             control_id: string;
@@ -5517,12 +5567,36 @@ export interface components {
             check_ids: string[];
             frameworks: string[];
         };
+        GradedFindings: {
+            /** @description How many open live findings the distribution covers. */
+            findings: number;
+            /** @description Findings per severity as graded on each finding (critical, high, medium, low, info). */
+            by_severity: {
+                [key: string]: number;
+            };
+            /** @description Findings per enrichment score band (page, high, pipeline, monitor); unscored findings are not here. */
+            by_score_band: {
+                [key: string]: number;
+            };
+            /** @description Findings enrichment has not scored yet; their band is unknown, not the lowest. */
+            unscored: number;
+            /** @description The worst graded severity among the findings. */
+            max_severity: string;
+        };
         FailingCheck: {
+            /** @description The check's default severity from the check catalog (or the CIEM rule): what the check can mean at worst, not how its findings were graded. graded says that. */
+            catalog_severity: string;
+            /**
+             * @deprecated
+             * @description Deprecated, removed after one release: catalog_severity under its old name. It was never how the findings were graded; read catalog_severity and graded.
+             */
+            severity?: string;
+            /** @description How the check's open live findings that no exception sets aside were graded; null when not measured, never an empty distribution. */
+            graded: components["schemas"]["GradedFindings"] | null;
             /** @description Resources the check fails on that an unexpired exception sets aside for the control. They are not in resources. */
             intended: number;
             check_id: string;
             title: string;
-            severity: string;
             /** @description The fix the check prescribes; empty when it names none. */
             remediation: string;
             /** @description Distinct resources with an open live finding for this check that no exception sets aside (the remaining failing resources); null when its findings name no resource, so the count is no measurement. */
@@ -7917,8 +7991,8 @@ export interface operations {
                 safe?: "true";
                 /** @description `true` returns only evidence-backed must-fix findings (internet-reachable + exploitable + real blast on a present resource, an observed active compromise, or a non-test-mode credential leaked in a public repository that GitHub's validity check reports active or has not checked) — the "must fix now" worklist. */
                 must_fix?: "true";
-                /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. A finding enrichment has not classified matches no class. */
-                must_fix_class?: "must_fix" | "elevated" | "contained" | "routine";
+                /** @description Only findings of this urgency class. `must_fix` is the same set as `must_fix=true`; combining `must_fix=true` with another class is a 400. `unknown` selects the findings with no class (never enriched, or the classifier failed open on missing evidence): the `unknown` key of by_must_fix_class. An empty value is a 400, never "no filter". */
+                must_fix_class?: "must_fix" | "elevated" | "unproven" | "contained" | "controlled" | "routine" | "unknown";
                 /** @description `true` includes auto-resolved findings (no longer observed by their emitting check, or resource deleted). Default excludes them. */
                 include_resolved?: "true";
                 /** @description Only findings whose resolved owner (owner tag, CODEOWNERS or the declaring repository, stamped by enrichment) is this team: normalised server-side, so "@acme/Payments" and "payments" select the same team, matched across the team's alias group (Settings → Ownership) and without an email address's domain. `unowned` selects findings whose owner resolved to nobody. A finding enrichment has not reached yet matches no owner. */
@@ -7935,6 +8009,8 @@ export interface operations {
                 checks?: string;
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
                 cursor?: string;
+                /** @description `true` adds each supply-chain package finding's `source_group` and the page's `source_groups_known`, so a list can fold binary siblings of one source package. */
+                source_groups?: "true";
             };
             header?: never;
             path?: never;
@@ -7999,7 +8075,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Findings collapsed into one cluster per check and source (an IaC declaration of a check is a cluster of its own). The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. */
+            /** @description Findings collapsed into one cluster per check and source (an IaC declaration of a check is a cluster of its own). The filters narrow the instances before they are grouped, so `total_checks` and `truncated` describe the filtered set. A privilege-escalation check is clustered per granting policy statement, so `total_checks` counts cluster rows: such a check counts once per grant. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9169,6 +9245,8 @@ export interface operations {
                 outcome?: "observed" | "escalated" | "parked_for_approval" | "suppressed_by_verdict" | "needs_action" | "safe_to_fix";
                 /** @description Filter to decisions whose plan has this action class. ANDs with outcome. An unrecognized value 400s. */
                 action_class?: "observe" | "remediate" | "modify" | "isolate" | "destroy";
+                /** @description Filter to decisions on this target (a finding id). ANDs with the other filters. */
+                target_id?: string;
             };
             header?: never;
             path?: never;
@@ -9561,6 +9639,10 @@ export interface operations {
             query?: {
                 /** @description Filter to queue clusters with this action class, applied server-side ahead of the pending-scan cap. An unrecognized value 400s. */
                 action_class?: "observe" | "remediate" | "modify" | "isolate" | "destroy";
+                /** @description Clusters per page (1-200). Absent returns every cluster. */
+                limit?: number;
+                /** @description next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true. */
+                cursor?: string;
             };
             header?: never;
             path?: never;

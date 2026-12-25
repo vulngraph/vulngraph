@@ -64,6 +64,8 @@ func buildNarrative(pack respond.ContextPack) string {
 		if sentence := packageExposureSentence(pack); sentence != "" {
 			s = append(s, sentence)
 		}
+	case pack.Exposure.InternetFacing && pack.Exposure.PossiblyExposed():
+		s = append(s, "A finding reports public access to this resource, but its exposure is graded possible, not confirmed.")
 	case pack.Exposure.InternetFacing && pack.Exposure.PrivescPeer:
 		s = append(s, "Findings provide evidence of public access and a privilege-escalation path on this resource.")
 	case pack.Exposure.InternetFacing:
@@ -76,7 +78,7 @@ func buildNarrative(pack respond.ContextPack) string {
 	if pack.Exposure.PublicRepository {
 		s = append(s, "The repository is public, so its source is disclosed; that is not public access to a running resource.")
 	}
-	if pack.Exposure.PrivescPeer && !pack.Exposure.InternetFacing {
+	if pack.Exposure.PrivescPeer && !pack.Exposure.ObservedPublicAccess() {
 		s = append(s, "A peer finding identifies a privilege-escalation path.")
 	}
 	if !pack.Exposure.InternetFacing && transitivelyReachable(f) {

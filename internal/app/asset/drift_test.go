@@ -9,10 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// mergeDriftEvents is what stops the two-query (new + changed) merge in
+// pageDrift is what stops the two-query (new + changed) merge in
 // ReadDrift/ReadPGDrift from returning up to 2x the requested limit,
 // ordered as "all new-asset events, then all changed/exposure events"
 // instead of one true newest-first feed.
+// mergedPage is the page pageDrift cuts from events when no query was cut.
+func mergedPage(events []DriftEvent, limit int) []DriftEvent {
+	page, _, _ := pageDrift(events, nil, limit)
+	return page
+}
+
 func TestMergeDriftEvents(t *testing.T) {
 	now := time.Now()
 	at := func(minutesAgo int) time.Time { return now.Add(-time.Duration(minutesAgo) * time.Minute) }
@@ -26,7 +32,7 @@ func TestMergeDriftEvents(t *testing.T) {
 			{AssetID: "changed-newest", Kind: DriftKindChanged, DetectedAt: at(1)},
 			{AssetID: "changed-old", Kind: DriftKindChanged, DetectedAt: at(45)},
 		}
-		got := mergeDriftEvents(events, 10)
+		got := mergedPage(events, 10)
 		var order []string
 		for _, e := range got {
 			order = append(order, e.AssetID)
@@ -40,7 +46,7 @@ func TestMergeDriftEvents(t *testing.T) {
 			{AssetID: "b", DetectedAt: at(1)},
 			{AssetID: "c", DetectedAt: at(2)},
 		}
-		got := mergeDriftEvents(events, 2)
+		got := mergedPage(events, 2)
 		require.Len(t, got, 2)
 		require.Equal(t, "b", got[0].AssetID)
 		require.Equal(t, "c", got[1].AssetID)
@@ -48,12 +54,12 @@ func TestMergeDriftEvents(t *testing.T) {
 
 	t.Run("limit<=0 means no truncation", func(t *testing.T) {
 		events := []DriftEvent{{AssetID: "a", DetectedAt: at(1)}, {AssetID: "b", DetectedAt: at(2)}}
-		got := mergeDriftEvents(events, 0)
+		got := mergedPage(events, 0)
 		require.Len(t, got, 2)
 	})
 
 	t.Run("empty input", func(t *testing.T) {
-		require.Empty(t, mergeDriftEvents(nil, 10))
+		require.Empty(t, mergedPage(nil, 10))
 	})
 }
 

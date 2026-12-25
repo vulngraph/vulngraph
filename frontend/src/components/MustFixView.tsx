@@ -111,14 +111,18 @@ export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed:
     return `${head} How many findings are unclassified could not be loaded, so this is not an all-clear.`;
   }
   const byClass = summary.by_must_fix_class ?? {};
-  const unclassed = byClass[""] ?? 0;
+  const unclassed = byClass.unknown ?? 0;
   const elevated = byClass.elevated ?? 0;
+  const unproven = byClass.unproven ?? 0;
   const parts: string[] = [];
   if (unclassed > 0) {
     parts.push(`${unclassed.toLocaleString()} finding${unclassed === 1 ? " has" : "s have"} no urgency class yet (not enriched, or reach or blast evidence was missing), so ${unclassed === 1 ? "it was" : "they were"} not weighed`);
   }
   if (elevated > 0) {
     parts.push(`${elevated.toLocaleString()} ${elevated === 1 ? "is" : "are"} elevated: an urgent signal whose reach or blast is unknown or below the bar`);
+  }
+  if (unproven > 0) {
+    parts.push(`${unproven.toLocaleString()} ${unproven === 1 ? "is a privilege-escalation path" : "are privilege-escalation paths"} whose escalation was not measured (unproven)`);
   }
   if (parts.length === 0) return `${head} Every open finding has a class. Check Quick wins for low-risk fixes.`;
   return `${head} ${parts.join("; ")}. This is not evidence that nothing is reachable or exploitable.`;

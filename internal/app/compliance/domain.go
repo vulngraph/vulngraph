@@ -85,11 +85,28 @@ func ParseFrameworkOptIn(v string) ([]string, error) {
 //
 // Everywhere else a value is noise (an AWS policy document, a rule list), and
 // grouping on it would return about one sample per asset.
+//
+// Sweeps leaves out the asset rows a connector's latest successful sync did
+// not see (ConnectorSweep).
 type EvidenceSpec struct {
 	Types     []string
 	Keys      []string
 	ValueKeys []string
 	Probes    []ProbeSet
+	Sweeps    []ConnectorSweep
+}
+
+// ConnectorSweep says an asset row whose latest prov_connector_id is
+// ConnectorID and whose last_seen is before Before was not seen by that
+// connector's latest successful sync: a resource since deleted, not
+// inventory. A row naming no swept connector is kept.
+type ConnectorSweep struct {
+	ConnectorID string
+	Before      time.Time
+	// Unread are the regions its sync leaves out as a known coverage gap
+	// (excluded by an admin, or unreachable): a row there was not read, so
+	// it is never dropped as one the sync did not see.
+	Unread []string
 }
 
 // ProbeSet is one multi-key check's RequiredKeys, on the assets it applies to
@@ -304,7 +321,14 @@ type UnassessedCheck struct {
 	// EvidenceKeys, for GapMissingEvidence, are what the check reads and
 	// some live asset lacks.
 	EvidenceKeys []string `json:"evidence_keys"`
+	// Assets, for GapMissingEvidence, counts the live assets that lack it;
+	// AssetIDs names up to MaxUnassessedAssetIDs of them, sorted.
+	Assets   int      `json:"assets"`
+	AssetIDs []string `json:"asset_ids"`
 }
+
+// MaxUnassessedAssetIDs bounds the assets an unassessed check names.
+const MaxUnassessedAssetIDs = 10
 
 // Why a check cannot vouch for its control.
 const (
@@ -358,12 +382,19 @@ const (
 )
 
 // FailingCheck is one check failing a control, with the fix the check
-// prescribes and the resources it fails on.
+// prescribes, the resources it fails on and how its findings were graded.
 type FailingCheck struct {
-	CheckID     string `json:"check_id"`
-	Title       string `json:"title"`
-	Severity    string `json:"severity"`
-	Remediation string `json:"remediation"`
+	CheckID string `json:"check_id"`
+	Title   string `json:"title"`
+	// CatalogSeverity is the check's (or CIEM rule's) default severity from
+	// the catalog: what the check can mean at worst, never how the findings
+	// it raised were graded. Graded says that.
+	CatalogSeverity string `json:"catalog_severity"`
+	// Graded is the distribution of the check's open live findings (those no
+	// exception sets aside) by graded severity and score band; nil when it
+	// was not measured, never an empty distribution.
+	Graded      *GradedFindings `json:"graded"`
+	Remediation string          `json:"remediation"`
 	// Resources counts the distinct resources with an open live finding;
 	// ResourcesKnown is false when its findings name no resource.
 	Resources      int  `json:"resources"`
@@ -371,6 +402,19 @@ type FailingCheck struct {
 	// Intended counts the resources the check fails on that an unexpired
 	// exception sets aside for the control; Resources leaves them out.
 	Intended int `json:"intended"`
+}
+
+// GradedFindings is how a failing check's open live findings were graded.
+// BySeverity is keyed by the severity graded on each finding, ByScoreBand by
+// its enrichment score band; Unscored counts the findings enrichment has not
+// scored yet (no band, unknown rather than the lowest). MaxSeverity is the
+// worst graded severity among them.
+type GradedFindings struct {
+	Findings    int            `json:"findings"`
+	BySeverity  map[string]int `json:"by_severity"`
+	ByScoreBand map[string]int `json:"by_score_band"`
+	Unscored    int            `json:"unscored"`
+	MaxSeverity string         `json:"max_severity"`
 }
 
 // ResourcePage is one page of a failing check's open live findings

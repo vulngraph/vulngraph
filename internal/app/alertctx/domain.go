@@ -176,6 +176,9 @@ type ReachableAsset struct {
 	Name     string
 	Type     string
 	MaxScore uint8 // worst open finding score
+	// RiskUnknown: MaxScore is not the asset's risk, a container image whose
+	// findings sit on its packages (asset.RiskUnmeasured).
+	RiskUnknown bool
 }
 
 // Blast is the attacker-direction blast radius summary.

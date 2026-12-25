@@ -162,7 +162,7 @@ components:
   schemas:
     UnassessedCheck:
       type: object
-      required: [check_id, reason, cloud, resource_type, evidence_keys]
+      required: [check_id, reason, cloud, resource_type, evidence_keys, assets, asset_ids]
       properties:
         check_id: { type: string }
         reason:
@@ -179,6 +179,16 @@ components:
         evidence_keys:
           type: array
           items: { type: string }
+        assets:
+          type: integer
+          description: >-
+            For missing_evidence, how many live assets lack the evidence_keys;
+            0 for any other reason. An asset row its connector's latest
+            successful sync did not see is not a live asset.
+        asset_ids:
+          type: array
+          items: { type: string }
+          description: For missing_evidence, up to 10 of those assets, sorted; empty for any other reason.
     ComplianceResourcePage:
       type: object
       required: [control_id, check, items]
@@ -508,8 +518,28 @@ components:
           description: state == passing (a partial or not-assessed control is not passing).
     FailingCheck:
       type: object
-      required: [check_id, title, severity, remediation, resources, intended]
+      required: [check_id, title, catalog_severity, graded, remediation, resources, intended]
       properties:
+        catalog_severity:
+          type: string
+          description: >-
+            The check's default severity from the check catalog (or the CIEM
+            rule): what the check can mean at worst, not how its findings were
+            graded. graded says that.
+        severity:
+          type: string
+          deprecated: true
+          description: >-
+            Deprecated, removed after one release: catalog_severity under its
+            old name. It was never how the findings were graded; read
+            catalog_severity and graded.
+        graded:
+          oneOf:
+            - { $ref: '#/components/schemas/GradedFindings' }
+            - { type: 'null' }
+          description: >-
+            How the check's open live findings that no exception sets aside were
+            graded; null when not measured, never an empty distribution.
         intended:
           type: integer
           description: >-
@@ -517,7 +547,6 @@ components:
             for the control. They are not in resources.
         check_id: { type: string }
         title: { type: string }
-        severity: { type: string }
         remediation:
           type: string
           description: The fix the check prescribes; empty when it names none.
@@ -527,6 +556,27 @@ components:
             Distinct resources with an open live finding for this check that no
             exception sets aside (the remaining failing resources); null when
             its findings name no resource, so the count is no measurement.
+    GradedFindings:
+      type: object
+      required: [findings, by_severity, by_score_band, unscored, max_severity]
+      properties:
+        findings:
+          type: integer
+          description: How many open live findings the distribution covers.
+        by_severity:
+          type: object
+          additionalProperties: { type: integer }
+          description: Findings per severity as graded on each finding (critical, high, medium, low, info).
+        by_score_band:
+          type: object
+          additionalProperties: { type: integer }
+          description: Findings per enrichment score band (page, high, pipeline, monitor); unscored findings are not here.
+        unscored:
+          type: integer
+          description: Findings enrichment has not scored yet; their band is unknown, not the lowest.
+        max_severity:
+          type: string
+          description: The worst graded severity among the findings.
     FrameworkCoverage:
       type: object
       required: [framework, total, passing, failing, partial, not_assessed, out_of_scope]

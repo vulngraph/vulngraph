@@ -25,6 +25,10 @@ type Repo interface {
 	RecordAlert(ctx context.Context, s AlertState) error
 	ClearAlertStates(ctx context.Context, findingIDs []string) error
 	PruneAlertStates(ctx context.Context, olderThan time.Time) (int64, error)
+	// CountStaleLogic and StaleLogicIDs count and list the open entries
+	// computed under another LogicVersion (see StaleLogic).
+	CountStaleLogic(ctx context.Context) (int, error)
+	StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error)
 }
 
 // Service is the read/write seam the enrich worker depends on.
@@ -115,6 +119,29 @@ func (s *Service) FullPassNeeded(ctx context.Context) (bool, string, error) {
 		return true, last, err
 	}
 	return last != LogicVersion, last, nil
+}
+
+// StaleLogic counts the open findings whose stored verdict was computed under
+// an older LogicVersion than the deployed one (or before the version was
+// recorded), however long ago: the findings a version bump has not reached
+// yet. A resolved or vanished finding's fingerprint is cleared, so it is not
+// one. A failed read is an error, never 0.
+func (s *Service) StaleLogic(ctx context.Context) (int, error) {
+	n, err := s.repo.CountStaleLogic(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("StaleLogic: %w", err)
+	}
+	return n, nil
+}
+
+// StaleLogicIDs lists the findings StaleLogic counts, in id order after
+// afterID, at most limit.
+func (s *Service) StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error) {
+	ids, err := s.repo.StaleLogicIDs(ctx, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
+	}
+	return ids, nil
 }
 
 // MarkFullPassComplete records that a full pass finished for the deployed version.

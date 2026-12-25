@@ -221,6 +221,9 @@ type AssetRef struct {
 	Name  string
 	Type  string
 	Score uint8
+	// ScoreUnknown: Score is not the asset's risk, a container image whose
+	// findings sit on its packages (asset.RiskUnmeasured).
+	ScoreUnknown bool
 }
 
 // PeerSummary is another finding on the same resource.

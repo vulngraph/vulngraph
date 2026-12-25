@@ -77,6 +77,14 @@ func (h *Handler) WithAssetDetail(d AssetDetailSource, r AssetRiskReader) *Handl
 	return h
 }
 
+// WithAssetPackageRisk rolls an image's package findings into the asset
+// block's risk, as GET /api/assets/{id} does. Without it an image's risk_known
+// is false.
+func (h *Handler) WithAssetPackageRisk(p asset.PackageRiskReader) *Handler {
+	h.assetPackageRisk = p
+	return h
+}
+
 // assetDetail is the asset block of get_asset_context: GET /api/assets/{id}
 // (asset.NewDetailResponse, whose risk_known says whether its finding risk was
 // read), plus its first observation (null when unknown).
@@ -118,5 +126,6 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	if !a.FirstDiscoveredAt.IsZero() && a.FirstDiscoveredAt.Year() > 2000 {
 		first = &a.FirstDiscoveredAt
 	}
+	risk = asset.FoldPackageRisk(ctx, h.assetPackageRisk, a, risk, riskKnown)
 	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, riskKnown, owner, tier), FirstDiscoveredAt: first}
 }

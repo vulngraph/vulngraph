@@ -118,8 +118,8 @@ func (s *Service) ControlResources(ctx context.Context, controlID, checkID, curs
 }
 
 // checkCounts is one check's FailingCheck for a control: its remaining failing
-// resources and those an exception sets aside, as the control's rollup counts
-// them. The resource IDs are read only when the check has an exception.
+// resources, those an exception sets aside and how its findings were graded,
+// as the control's rollup counts them. The resource IDs are read only when the check has an exception.
 func (s *Service) checkCounts(ctx context.Context, controlID, checkID string, excepted map[string]Exception) (FailingCheck, error) {
 	fc := s.failingCheck(checkID)
 	live := map[string]bool{checkID: true}
@@ -137,6 +137,7 @@ func (s *Service) checkCounts(ctx context.Context, controlID, checkID string, ex
 	}
 	ce := evidenceFor(Control{ID: controlID, CheckIDs: []string{checkID}}, live, ev, exc)
 	fc.Resources, fc.ResourcesKnown, fc.Intended = ce.remaining[checkID], !ce.unknown[checkID], ce.intendedByCheck[checkID]
+	fc.Graded = ce.graded[checkID]
 	return fc, nil
 }
 

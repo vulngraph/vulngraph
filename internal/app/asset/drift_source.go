@@ -22,41 +22,38 @@ func NewDriftSource(repo *CHRepo, pool pgDriftPool) *DriftSource {
 // Events returns inventory changes within since, newest first, at most limit,
 // each with its open-finding count.
 func (s *DriftSource) Events(ctx context.Context, since time.Duration, limit int) ([]DriftEvent, error) {
-	read, err := s.EventsRead(ctx, since, limit)
+	read, err := s.Read(ctx, DriftQuery{Since: since, Limit: limit, WithFindings: true})
 	if err != nil {
 		return nil, err
 	}
 	return read.Events, nil
 }
 
-// EventsRead is Events plus whether the read hit its limit, so a caller can say
-// the list is not the whole window.
-func (s *DriftSource) EventsRead(ctx context.Context, since time.Duration, limit int) (DriftRead, error) {
-	return s.read(ctx, since, limit, "", true)
-}
-
-// KindRead is EventsRead narrowed to one kind ("" is every kind) by the
-// queries themselves, so the limit applies to that kind alone.
+// KindRead is Events narrowed to one kind ("" is every kind) by the queries
+// themselves, so the limit applies to that kind alone, and it reports whether
+// the read hit its limit.
 func (s *DriftSource) KindRead(ctx context.Context, since time.Duration, limit int, kind DriftKind) (DriftRead, error) {
-	return s.read(ctx, since, limit, kind, true)
+	return s.Read(ctx, DriftQuery{Since: since, Limit: limit, Kind: kind, WithFindings: true})
 }
 
 // Recent is Events without the per-event findings lookup, and it reports
 // whether the read hit its limit. It serves callers that only count and name
 // the changes.
 func (s *DriftSource) Recent(ctx context.Context, since time.Duration, limit int) (DriftRead, error) {
-	return s.read(ctx, since, limit, "", false)
+	return s.Read(ctx, DriftQuery{Since: since, Limit: limit})
 }
 
-func (s *DriftSource) read(ctx context.Context, since time.Duration, limit int, kind DriftKind, withFindings bool) (DriftRead, error) {
+// Read is one page of the drift feed: q.After continues it, and the read's
+// Next is where the following page starts.
+func (s *DriftSource) Read(ctx context.Context, q DriftQuery) (DriftRead, error) {
 	var (
 		read DriftRead
 		err  error
 	)
 	if s.pool != nil {
-		read, err = s.repo.ReadPGDrift(ctx, s.pool, since, limit, kind, withFindings)
+		read, err = s.repo.ReadPGDrift(ctx, s.pool, q)
 	} else {
-		read, err = s.repo.ReadDrift(ctx, since, limit, kind, withFindings)
+		read, err = s.repo.ReadDrift(ctx, q)
 	}
 	if err != nil {
 		return DriftRead{}, fmt.Errorf("drift events: %w", err)

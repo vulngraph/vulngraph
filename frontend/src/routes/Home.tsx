@@ -258,7 +258,11 @@ export function Home() {
           errorLabel="Could not load the verdict queue"
           zero={queue.isSuccess && proposalCount === 0}
           zeroHeadline="No verdicts waiting"
-          sub={`Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`}
+          sub={
+            queue.data?.truncated
+              ? `Covering at least ${fmt(proposalCount)} agent proposals: only ${fmt(queue.data.decisions_read)} of ${fmt(queue.data.decisions_total)} pending decisions were read.`
+              : `Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`
+          }
           zeroSub="The agent has nothing parked for you."
           cta="Give verdicts"
           href="/decisions"

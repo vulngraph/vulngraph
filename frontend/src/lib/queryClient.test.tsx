@@ -204,6 +204,13 @@ test("signing out clears every stored chat transcript, even when the server call
     fireEvent.click(await screen.findByLabelText("Sign out"));
 
     await waitFor(() => expect(localStorage.getItem("graph.chat.u1.sessions")).toBeNull());
+    // Let the app settle before the final check: a chat panel that mounts after
+    // the clear (it is lazy-loaded, and a failed logout keeps the shell) must
+    // not write the keys back.
+    if (status === 204) expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    else expect(await screen.findByLabelText("Open AI assistant")).toBeInTheDocument();
+    expect(localStorage.getItem("graph.chat.u1.sessions")).toBeNull();
+    expect(localStorage.getItem("graph.chat.u1.active")).toBeNull();
     expect(localStorage.getItem("graph.chat.u2.sessions")).toBeNull();
     unmount();
   }

@@ -50,3 +50,33 @@ func TestBlastRadius_AWSIdentityIsALowerBound(t *testing.T) {
 	assert.True(t, body.LowerBound)
 	assert.Contains(t, body.LowerBoundReason, "sts:AssumeRole")
 }
+
+// A role whose grants have no edge at all walks nothing, and that empty walk
+// is a floor of 0, not "reaches no other asset": its kms:Decrypt or wildcard
+// sts:AssumeRole are what the walk cannot see. The account summary the score
+// reads says the same, and an inward walk asks a different question.
+func TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
+	repo.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance"}
+	svc := NewService(repo)
+
+	br, err := svc.BlastRadius(t.Context(), "role", 0)
+	require.NoError(t, err)
+	require.Len(t, br.Assets, 1, "the walk reaches nothing modelled")
+	assert.Contains(t, br.LowerBound, "sts:AssumeRole", "an empty walk from a role is a floor")
+	counts, err := svc.BlastRadiusAccounts(t.Context(), "role", 0)
+	require.NoError(t, err)
+	assert.Equal(t, counts.LowerBound, br.LowerBound, "the full walk and the account summary agree on the floor")
+
+	out, err := svc.BlastRadiusDir(t.Context(), "role", 0, DirOut)
+	require.NoError(t, err)
+	assert.NotEmpty(t, out.LowerBound)
+	in, err := svc.BlastRadiusDir(t.Context(), "role", 0, DirIn)
+	require.NoError(t, err)
+	assert.Empty(t, in.LowerBound, "inward, unmodelled grants are not what is asked")
+
+	vm, err := svc.BlastRadius(t.Context(), "vm", 0)
+	require.NoError(t, err)
+	assert.Empty(t, vm.LowerBound, "a VM that reaches nothing is a measured zero")
+}

@@ -52,13 +52,47 @@ function providerOf(id: string): string | null {
   return null;
 }
 
-const SEVERITY_RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
+const SEVERITY_RANK: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2, info: 1 };
+const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
+const BAND_ORDER = ["page", "high", "pipeline", "monitor"];
 
-// impact orders failing controls: the worst severity among the failing checks,
-// then how many resources fail (an unknown count sorts as if none, after every
-// measured one of the same severity), then the worst enriched score.
+// gradedMax is the worst severity a failing check's findings were graded at,
+// "" when the grading was not measured. Never the catalog severity.
+function gradedMax(f: FailingCheck): string {
+  return f.graded?.max_severity ?? "";
+}
+
+// severityRank ranks a failing check by how its findings were graded. An
+// ungraded check (graded null) is unknown, not severity 0: it ranks at the
+// worst its catalog severity says it can mean, so an unread grading never
+// sorts a control below every measured one.
+function severityRank(f: FailingCheck): number {
+  return f.graded ? (SEVERITY_RANK[gradedMax(f)] ?? 0) : (SEVERITY_RANK[f.catalog_severity] ?? 0);
+}
+
+// countsLabel lists counts in a fixed order, then any key the order does not name.
+function countsLabel(counts: Record<string, number>, order: string[]): string {
+  const keys = [...order.filter((k) => counts[k]), ...Object.keys(counts).filter((k) => !order.includes(k) && counts[k]).sort()];
+  return keys.map((k) => `${counts[k]} ${k}`).join(" · ");
+}
+
+// gradedLabel says how a failing check's findings were graded, by severity and
+// by score band, or that the grading is unknown.
+function gradedLabel(f: FailingCheck): string {
+  const g = f.graded;
+  if (!g) return "grading unknown";
+  const bands = countsLabel(g.by_score_band, BAND_ORDER);
+  const scored = [bands, g.unscored ? `${g.unscored} not scored yet` : ""].filter(Boolean).join(" · ");
+  return `${g.findings} finding${g.findings !== 1 ? "s" : ""} graded ${countsLabel(g.by_severity, SEVERITY_ORDER)}` +
+    (scored ? `; score band ${scored}` : "");
+}
+
+// impact orders failing controls: the worst graded severity among the failing
+// checks' findings, then how many resources fail (an unknown count sorts as if
+// none, after every measured one of the same severity), then the worst
+// enriched score.
 function impact(c: ControlStatus, clusters: Map<string, FindingCluster>): [number, number, number] {
-  const sev = Math.max(0, ...c.failing_checks.map((f) => SEVERITY_RANK[f.severity] ?? 0));
+  const sev = Math.max(0, ...c.failing_checks.map(severityRank));
   const score = Math.max(0, ...c.failing_checks.map((f) => clusters.get(f.check_id)?.max_score ?? 0));
   return [sev, c.failing_resources ?? -1, score];
 }
@@ -270,7 +304,7 @@ export function Compliance() {
 
           {failing.length > 0 && (
             <Section title="Failing — fix these first" count={failing.length} testId="failing-section"
-              note="Ranked by the worst severity among the failing checks, then by how many resources fail.">
+              note="Ranked by the worst severity the failing checks' findings were graded at, then by how many resources fail.">
               {failing.map((c) => (
                 <FailingRow key={c.control.id} status={c} clusters={clustersByCheck} />
               ))}
@@ -460,7 +494,7 @@ function IntendedNote({ c }: { c: ControlStatus }) {
 function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: Map<string, FindingCluster> }) {
   const [open, setOpen] = useState(false);
   const worstSeverity = c.failing_checks.reduce<string>(
-    (w, f) => ((SEVERITY_RANK[f.severity] ?? 0) > (SEVERITY_RANK[w] ?? 0) ? f.severity : w), "");
+    (w, f) => ((SEVERITY_RANK[gradedMax(f)] ?? 0) > (SEVERITY_RANK[w] ?? 0) ? gradedMax(f) : w), "");
   return (
     <div className="border-b border-border-subtle/40 last:border-0">
       <div
@@ -515,12 +549,16 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-text">{title}</span>
             {cl?.known_exploited && <KevBadge />}
-            {f.severity && <SeverityBadge severity={f.severity} />}
+            {gradedMax(f) && <SeverityBadge severity={gradedMax(f)} />}
             <span className="font-mono text-[11px] text-text-3">{f.check_id}</span>
           </div>
           <div className="mt-1 text-[11px] text-text-3">
             fails on {resourcesLabel(f.resources)}
             {f.intended > 0 && <>, {f.intended} more marked intended</>}
+          </div>
+          <div className="mt-0.5 text-[11px] text-text-3" data-testid="graded-findings">
+            {gradedLabel(f)}
+            {f.catalog_severity && <span> · catalog severity {f.catalog_severity}</span>}
           </div>
           {fix && (
             <div className="mt-1.5 text-[11px]">
@@ -543,7 +581,8 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
             className="inline-flex items-center gap-1.5 rounded border border-teal/30 bg-teal/10 px-2 py-1 text-[11px] text-teal hover:bg-teal/20"
             onClick={() => {
               const facts = [`Check: ${f.check_id}`, resourcesLabel(f.resources)];
-              if (f.severity) facts.push(`Severity: ${f.severity}`);
+              facts.push(`Graded: ${gradedLabel(f)}`);
+              if (f.catalog_severity) facts.push(`Catalog severity (the check's default, not a grade): ${f.catalog_severity}`);
               if (fix) facts.push(`Fix hint: ${fix.split(/\.\s/)[0]}`);
               openAssistant({ subject: `Compliance control: ${title}`, facts, question: "What is the risk and recommended remediation path?" });
             }}
@@ -558,20 +597,36 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
 }
 
 // unassessedReason says why a control with no failing finding cannot pass, in
-// terms of what would unblock it.
+// terms of what would unblock it. It is chosen from the checks' own reasons
+// (unassessed_checks[].reason): a stale cloud is named only when a check is
+// held back by it, never because the control's cloud happens to be stale.
 function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; stale: boolean } {
-  const stale = clouds.filter((cl) => cl.stale && (c.stale_clouds ?? []).includes(cl.provider));
+  const gaps = c.unassessed_checks ?? [];
+  const reasons = new Set(gaps.map((u) => u.reason));
+  const parts: string[] = [];
+  const staleProviders = new Set(gaps.filter((u) => u.reason === "stale_cloud").map((u) => u.cloud));
+  const stale = clouds.filter((cl) => cl.stale && staleProviders.has(cl.provider));
   if (stale.length > 0) {
-    return {
-      stale: true,
-      why: stale.map((cl) => `${cloudName(cl.provider)} evidence is stale: ${staleCloudReason(cl)}`).join(". ") +
-        ". Once those connectors sync fully this control can pass or fail.",
-    };
+    parts.push(stale.map((cl) => `${cloudName(cl.provider)} evidence is stale: ${staleCloudReason(cl)}`).join(". ") +
+      ". Once those connectors sync fully this control can pass or fail");
+  } else if (staleProviders.size > 0) {
+    parts.push(`${[...staleProviders].map(cloudName).join(", ")} evidence is stale`);
   }
-  if (c.state === "partial") {
-    return { stale: false, why: "Only some of its checks could read the live estate; the rest found no resource they grade, or the evidence they read was never collected." };
+  if (reasons.has("missing_evidence")) {
+    parts.push("some resources lack the evidence a check reads (named below): the collector did not read it, or the resource no longer exists");
   }
-  return { stale: false, why: "None of its checks found a live resource they grade, or the evidence they read was never collected. If you run these resources, check the connector's permissions." };
+  if (reasons.has("no_assets")) parts.push("a check found no live resource it grades");
+  if (reasons.has("unknown_check")) parts.push("nothing evaluates a check");
+  if (parts.length === 0) {
+    return { stale: false, why: c.state === "partial"
+      ? "Only some of its checks could read the live estate; the rest found no resource they grade, or the evidence they read was never collected."
+      : "None of its checks found a live resource they grade, or the evidence they read was never collected. If you run these resources, check the connector's permissions." };
+  }
+  const body = parts.join("; ");
+  const why = c.state === "partial"
+    ? `Only some of its checks could read the live estate: ${body}.`
+    : `${body.charAt(0).toUpperCase()}${body.slice(1)}.`;
+  return { stale: staleProviders.size > 0, why };
 }
 
 // gapLine says, for one check, what is missing and what unblocks it.
@@ -583,8 +638,13 @@ function gapLine(u: ControlStatus["unassessed_checks"][number]): string {
       return `${u.check_id}: read ${cloud}, but its evidence is stale (above).`;
     case "no_assets":
       return `${u.check_id}: no ${what} in the ${cloud} inventory. If you run them, the connector is not reading them: check its permissions for that service.`;
-    case "missing_evidence":
-      return `${u.check_id}: some ${what} lack ${u.evidence_keys.join(", ")}: the collector did not read them; give the connector read access to them.`;
+    case "missing_evidence": {
+      const ids = u.asset_ids ?? [];
+      const more = u.assets > ids.length ? ` and ${u.assets - ids.length} more` : "";
+      const named = ids.length > 0 ? `: ${ids.join(", ")}${more}` : "";
+      const count = u.assets > 0 ? `${u.assets} ${what}` : `some ${what}`;
+      return `${u.check_id}: ${count} lack ${u.evidence_keys.join(", ")}${named}. The collector did not read it: check the connector can, or whether the resource still exists.`;
+    }
     default:
       return `${u.check_id}: nothing evaluates this check.`;
   }

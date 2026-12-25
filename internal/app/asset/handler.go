@@ -23,6 +23,10 @@ type AssetRisk struct {
 	Count    int
 	MaxScore uint8
 	Band     string
+	// IncludesPackages says the findings on the packages an image ships are
+	// rolled in (FoldPackageRisk). Without it an image's rollup is not its
+	// risk (RiskHeldByPackages).
+	IncludesPackages bool
 }
 
 // RankedRisk pairs a resource id with its risk for the risk-sorted inventory.
@@ -47,7 +51,12 @@ type Handler struct {
 	list         *Lister
 	ownerTagKeys []string // nil = DefaultOwnerTagKeys
 	workloads    WorkloadReacher
+	packageRisk  PackageRiskReader
 }
+
+// WithPackageRisk rolls an image's package findings into its risk on the
+// single-asset read. Without it an image's risk is served unmeasured.
+func (h *Handler) WithPackageRisk(p PackageRiskReader) *Handler { h.packageRisk = p; return h }
 
 // WorkloadReacher measures what a Kubernetes workload reaches through its
 // pods, for the asset page. The workload's own row has no outgoing edges.
@@ -92,13 +101,20 @@ type AssetResponse struct {
 	GraphBaseScore uint8 `json:"graph_base_score"`
 	// RiskKnown is false when the finding rollup could not be read:
 	// finding_count, max_score and risk_band are then unmeasured, never 0.
-	RiskKnown    bool              `json:"risk_known"`
-	FindingCount int               `json:"finding_count"`
-	MaxScore     uint8             `json:"max_score"`
-	RiskBand     string            `json:"risk_band,omitempty"`
-	Tags         map[string]string `json:"tags,omitempty"`
-	Metadata     map[string]string `json:"metadata,omitempty"`
-	LastSeen     time.Time         `json:"last_seen"`
+	RiskKnown bool `json:"risk_known"`
+	// RiskUnknownReason says why risk_known is false when the cause is not a
+	// failed read: a container image whose package findings were not rolled
+	// in (PackageRiskReason).
+	RiskUnknownReason string `json:"risk_unknown_reason,omitempty"`
+	// RiskIncludesPackages: finding_count and max_score count the findings
+	// on the packages the image ships (the single-asset read).
+	RiskIncludesPackages bool              `json:"risk_includes_packages,omitempty"`
+	FindingCount         int               `json:"finding_count"`
+	MaxScore             uint8             `json:"max_score"`
+	RiskBand             string            `json:"risk_band,omitempty"`
+	Tags                 map[string]string `json:"tags,omitempty"`
+	Metadata             map[string]string `json:"metadata,omitempty"`
+	LastSeen             time.Time         `json:"last_seen"`
 	// Environment is ClassifyEnvironment's verdict: prod|staging|dev|unknown,
 	// never omitted — "unknown" is a real answer. EnvironmentSource names the
 	// evidence ("tag:env", "account_id", "conflict:tag", …); empty when unknown.
@@ -220,7 +236,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		log.FromContext(r.Context()).Warn().Err(err).Str("asset_id", id).Msg("exposure tier lookup failed; reported unknown")
 	}
 	risk, riskKnown := h.riskFor(r.Context(), []string{id})
-	writeJSON(r.Context(), w, http.StatusOK, NewDetailResponse(a, risk[id], riskKnown, owner, tier))
+	own := FoldPackageRisk(r.Context(), h.packageRisk, a, risk[id], riskKnown)
+	writeJSON(r.Context(), w, http.StatusOK, NewDetailResponse(a, own, riskKnown, owner, tier))
 }
 
 // NewDetailResponse is the single-asset read, GET /api/assets/{id}, shared
@@ -395,6 +412,12 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		GraphBaseScore: a.RiskScore, RiskKnown: riskKnown,
 		FindingCount: risk.Count, MaxScore: risk.MaxScore, RiskBand: risk.Band,
 		Tags: a.Tags, Metadata: WireMetadata(a.Metadata), LastSeen: a.LastSeen,
+	}
+	resp.RiskIncludesPackages = riskKnown && risk.IncludesPackages
+	if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {
+		// A rollup by the image's own id counts none of what it ships: a
+		// known 0 would rank an image with KEV packages as clean.
+		resp.RiskKnown, resp.RiskUnknownReason = false, PackageRiskReason
 	}
 	if AdminSignalApplies(a) {
 		isAdmin, known := AdminVerdict(a)

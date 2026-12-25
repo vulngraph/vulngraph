@@ -130,8 +130,9 @@ type Result struct {
 	// (internal/jobs findDeletedAssets → applyDeletions, which prunes hashes,
 	// records asset_deletions and resolves findings as resource-gone) and by
 	// GuardDuty finding closure (reconcileGuardDutyFindings). For asset
-	// deletion it only narrows what a non-partial sweep may delete and never
-	// grants deletion on its own. GuardDuty closure runs on any sweep without
+	// deletion it narrows what a sweep may delete to the scopes read in full;
+	// on a partial sweep only a forget.Family.PartialSweepSafe scope (an AWS
+	// region's listing) retires anything. GuardDuty closure runs on any sweep without
 	// an error, partial or not, and there a completed region scope alone
 	// authorizes closing that region's unreturned findings.
 	CompletedEnumerations []ScopeEnumeration

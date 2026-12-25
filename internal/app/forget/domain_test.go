@@ -207,7 +207,7 @@ func TestForgetNeverActsWithoutProvenCompleteness(t *testing.T) {
 // far side of the seam, which no amount of running the code can do.
 func TestEnforceableFamiliesAreDeclaredByACollector(t *testing.T) {
 	sources := map[string]string{}
-	for _, f := range []string{"../../collect/aws/aws.go", "../../collect/gcp/gcp.go", "../../collect/azure/azure.go", "../../collect/github/github.go", "../../collect/github/source_coverage.go", "../../collect/kubernetes/kubernetes.go"} {
+	for _, f := range []string{"../../collect/aws/aws.go", "../../collect/aws/regional_catalogue.go", "../../collect/gcp/gcp.go", "../../collect/azure/azure.go", "../../collect/github/github.go", "../../collect/github/source_coverage.go", "../../collect/kubernetes/kubernetes.go"} {
 		b, err := os.ReadFile(f)
 		require.NoError(t, err)
 		sources[f] = string(b)
@@ -226,9 +226,28 @@ func TestEnforceableFamiliesAreDeclaredByACollector(t *testing.T) {
 	}
 }
 
+// Only the AWS regional families may retire on a partial sweep: their claims
+// sit beside each region's own error handling. A GitHub or Kubernetes claim
+// may lean on the whole sweep having read everything.
+func TestPartialSweepSafeFamilies(t *testing.T) {
+	for family, f := range enforceableFamilies {
+		if f.PartialSweepSafe {
+			require.True(t, f.RegionScoped, family)
+		}
+	}
+	for _, key := range []string{"github/github:repos", "c/kubernetes:pods", "global/compute.instances"} {
+		sc, ok := ParseScope(key)
+		require.True(t, ok, key)
+		require.False(t, sc.Family.PartialSweepSafe, key)
+	}
+	sc, ok := ParseScope("eu-west-1/secretsmanager:secrets")
+	require.True(t, ok)
+	require.True(t, sc.Family.PartialSweepSafe)
+}
+
 func TestEnforceableTypes(t *testing.T) {
 	require.Equal(t,
-		[]string{"azure_vm", "declared_ci_access", "ec2_instance", "elastic_ip", "gce_instance", "github_app_grant", "github_app_installation", "github_app_token_scope", "github_org", "github_pat", "github_repo", "github_workflow", "github_workflow_reference", "k8s_pod", "security_group", "subnet", "vpc"},
+		[]string{"acm_certificate", "acmpca_certificate_authority", "agentcore_browser", "agentcore_gateway", "agentcore_runtime", "api_gateway_domain", "api_gateway_stage", "appsync_graphql_api", "athena_workgroup", "autoscaling_group", "autoscaling_launch_configuration", "aws_rds_settings", "azure_vm", "backup_vault", "client_vpn_endpoint", "cloudformation_stack", "codebuild_project", "codebuild_report_group", "cognito_identity_pool", "cognito_user_pool", "connect_instance", "datasync_task", "dax_cluster", "declared_ci_access", "dms_endpoint", "dms_replication_instance", "dms_replication_task", "docdb_cluster", "dynamodb_table", "ebs_snapshot", "ebs_volume", "ec2_instance", "ecr_repository", "efs_access_point", "efs_file_system", "eks_cluster", "elastic_ip", "elasticache_cluster", "elasticache_replication_group", "elasticbeanstalk_environment", "emr_cluster", "emr_security_configuration", "eventbridge_bus", "firehose_delivery_stream", "fsx_file_system", "gce_instance", "github_app_grant", "github_app_installation", "github_app_token_scope", "github_org", "github_pat", "github_repo", "github_workflow", "github_workflow_reference", "glue_job", "glue_ml_transform", "k8s_pod", "kinesis_stream", "lambda_function", "launch_template", "lb_target_group", "mq_broker", "msk_cluster", "msk_connector", "neptune_cluster", "network_acl", "network_firewall", "network_firewall_policy", "network_firewall_rule_group", "opensearch_domain", "rds_cluster", "rds_instance", "rds_proxy", "rds_snapshot", "redshift_cluster", "redshift_serverless_workgroup", "s3_directory_bucket", "sagemaker_endpoint_config", "sagemaker_feature_group", "sagemaker_model", "sagemaker_monitoring_job_definition", "sagemaker_monitoring_schedule", "sagemaker_notebook", "secretsmanager_secret", "security_group", "servicecatalog_portfolio", "ses_configuration_set", "sns_topic", "spot_fleet_request", "ssm_parameter", "stepfunctions_state_machine", "subnet", "transfer_connector", "transfer_server", "transit_gateway", "vpc", "vpn_connection", "workspaces_workspace"},
 		EnforceableTypes(),
 		"the audited type set is a deliberate, reviewed list — widening it is a considered decision")
 }

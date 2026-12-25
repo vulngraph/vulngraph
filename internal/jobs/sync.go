@@ -610,19 +610,14 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		}
 
 		// Remove hashes for assets no longer returned by the collector (deleted in
-		// cloud) and resolve their findings. ONLY on a COMPLETE collection: a
-		// best-effort skip or partial listing (res.Partial) means an absent asset
-		// may just be un-fetched this sweep, not deleted — pruning/resolving on
-		// that would wrongly churn hashes and auto-resolve live findings.
+		// cloud) and resolve their findings, only for the (region, type) pairs a
+		// scope this sweep read in full (collect.Result.CompletedEnumerations,
+		// findDeletedAssets). On a partial collection (res.Partial) an absent
+		// asset may just be un-fetched, so only forget.Family.PartialSweepSafe
+		// scopes retire (reconcilableScopes): an AWS region's own listing.
 		// OCI is the exception in both directions: absence is never evidence
 		// there, and a resource the provider explicitly reports as terminated
 		// is retired even when a sibling scope made the sweep partial.
-		//
-		// res.Partial is the outer guard; scope-awareness
-		// (findDeletedAssets narrowing to (region, type) pairs a completed scope
-		// this sweep proved it fully enumerated, collect.Result.
-		// CompletedEnumerations) is an ADDITIONAL narrowing on top of it, not a
-		// replacement — see findDeletedAssets' doc comment.
 		if c.Type == connector.TypeKubernetes && !res.Partial && currentHashes != nil {
 			if err := w.addQuarantinedPods(ctx, c, res, currentHashes); err != nil {
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: quarantined pod recovery deferred until the next complete enumeration")

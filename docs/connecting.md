@@ -74,6 +74,20 @@ cause makes it `partial` (red). Either way its note names what was not read, whe
 `security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
 Nothing it did not read is retired or closed.
 
+**What an AWS sync retires.** A resource is retired, with its open findings resolved as
+`resource_gone`, when a listing that region read in full no longer returns it, even on a sync that
+another region or service left partial. This covers EC2 instances, security groups, VPCs, subnets,
+Elastic IPs, EBS volumes and snapshots, Lambda functions, EKS clusters, ACM certificates, Secrets
+Manager secrets (one scheduled for deletion counts as gone), SSM SecureString parameters, ECR
+repositories, SNS topics, RDS, Redshift, OpenSearch, DMS, ElastiCache, MSK, EFS, FSx, Backup vaults,
+DynamoDB, DAX, Kinesis, Firehose, Glue, Athena, S3 directory buckets, network ACLs, transit gateways,
+VPN and Client VPN endpoints, launch templates, spot fleets, Auto Scaling, target groups, API Gateway
+stages and domains, Network Firewall, and the SageMaker, Bedrock AgentCore, WorkSpaces, Transfer,
+CloudFormation, Step Functions, EventBridge, MQ, SES, Service Catalog, Connect, DataSync, Private CA,
+CodeBuild, Cognito, EMR, AppSync and Elastic Beanstalk listings. A listing that failed or was cut short
+retires nothing in that region. An ECS service's `runs_image` edges are its running images only: when
+its running tasks were all read, edges to images of earlier deployments are removed.
+
 **A region that can never be read.** A region that has never been read in full, has been unreachable on
 every sync for more than 24 hours, and that nothing was collected from is excluded as unreachable. One
 failed connection starts that clock but excludes nothing; a sync that reaches the region resets it. It is a known coverage gap, not a partial sync. The connector lists it under **Coverage gap**,

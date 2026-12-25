@@ -278,6 +278,13 @@ limits are in [capabilities](capabilities.md).
   when an application's destination covers every path; a path-limited destination, a port or other
   destination the collector does not parse, and a wildcard hostname leave it `unknown`. Neither
   Access coverage nor a tunnel says the origin is reachable from the internet.
+- **Some AWS resources are never retired by a sync.** KMS keys, SQS queues, API Gateway REST and
+  HTTP APIs, load balancers, WAF ACLs and rule groups, SSM documents, EKS node groups, ECS clusters,
+  services and task definitions, AMIs, S3 access points, ECR images and every global resource (IAM,
+  S3 buckets, CloudFront, Route 53) have no deletion scope yet: their listing either drops a resource
+  when a per-resource read fails, shares an asset type with another collector, or (IAM's AWS-managed
+  policies, ECR image digests) has an id other accounts share. A deleted one stays in inventory, with
+  its open findings, until the asset freshness expiry.
 - **Cloudflare assets are never retired by a sync.** The collector declares no deletion scope, so a zone,
   DNS record, Access application or tunnel removed from Cloudflare stays in inventory until the asset
   freshness expiry. A proxied record's stored `access_coverage` is not refreshed in a sync where its

@@ -190,23 +190,16 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		markSkipped(err, region, what)
 	}
 
-	// complete is skip's counterpart and lives here, immediately beside it, for
-	// one reason: the claim "this listing was complete" is only true because of
-	// the error handling directly above. A collector call may declare its scope
-	// complete ONLY when it returned a nil error AND its own pagination loop
-	// reads every page and returns (nil, err) on any page error — so a nil error
-	// is a completeness guarantee rather than a best-effort summary. Calling
-	// complete from anywhere that cannot see the error path is how a false
-	// completeness claim gets made.
-	//
-	// family is the API surface, not the asset type: the scope key must stay
-	// stable across sweeps because a watermark gauge is keyed on it.
-	//
-	// It takes completeMu rather than resultMu deliberately. Every call site is
-	// inside a regional task, most of which already hold resultMu while
-	// appending assets, and sync.Mutex is not reentrant — sharing resultMu would
-	// make the natural call position a deadlock. completeMu guards
-	// result.CompletedEnumerations and nothing else.
+	// complete is skip's counterpart and lives beside it because the claim
+	// "this listing was complete" is only true because of that error handling.
+	// A call may declare its scope complete ONLY when it returned a nil error
+	// AND its pagination loop returns (nil, err) on any page error, so a nil
+	// error is a completeness guarantee. Calling complete from anywhere that
+	// cannot see the error path is how a false completeness claim gets made.
+	// family is the API surface, not the asset type, and stays stable across
+	// sweeps (a watermark gauge is keyed on it). It takes completeMu, not
+	// resultMu: call sites often hold resultMu, and sync.Mutex is not
+	// reentrant. completeMu guards result.CompletedEnumerations only.
 	var completeMu sync.Mutex
 	complete := func(region, family string, types []string, n int) {
 		completeMu.Lock()
@@ -475,6 +468,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					regionSkip(err, region, "volume")
 					return
 				}
+				complete(region, "ec2:volumes", []string{"ebs_volume"}, len(vols))
 				resultMu.Lock()
 				defer resultMu.Unlock()
 				result.Assets = append(result.Assets, vols...)
@@ -489,6 +483,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					regionSkip(err, region, "ebs snapshot")
 					return
 				}
+				complete(region, "ec2:snapshots", []string{"ebs_snapshot"}, len(snaps))
 				resultMu.Lock()
 				defer resultMu.Unlock()
 				result.Assets = append(result.Assets, snaps...)
@@ -535,6 +530,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 						regionSkip(err, region, "lambda")
 						return
 					}
+					complete(region, "lambda:functions", []string{"lambda_function"}, countTypes(more, []string{"lambda_function"}))
 					resultMu.Lock()
 					defer resultMu.Unlock()
 					result.Assets = append(result.Assets, more...)
@@ -565,6 +561,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					if partial {
 						return
 					}
+					complete(region, "eks:clusters", []string{"eks_cluster"}, countTypes(more, []string{"eks_cluster"}))
 					// Record that we actually LOOKED here: absence of a cluster is only
 					// evidence in a region whose listing succeeded and emitted every
 					// cluster it listed (uninventoriedEKSClusterFindings).

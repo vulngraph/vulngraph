@@ -103,7 +103,9 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 				h.skip(err, region, svc.name+" service")
 			default:
 				h.add(more, partial, svc.proves)
-				if svc.family != "" && !partial {
+				// An account-less sweep builds account-less ids, which another
+				// connector can share: no completeness claim on them.
+				if svc.family != "" && !partial && accountID != "" {
 					h.complete(region, svc.family, svc.types, countTypes(more, svc.types))
 				}
 			}

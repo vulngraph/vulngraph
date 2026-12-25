@@ -175,19 +175,14 @@ jobs:
 
       - run: go test ./... -count=1
 
-      # Restored and re-saved on every push, the build cache only grew (6.3 GB,
-      # minutes to restore in every job that uses it). go touches an entry it
-      # uses when the entry is over an hour old, so one untouched for a day was
-      # not used by this run: drop it before saving.
+      # Restored and re-saved on every push, the build cache only grew: 30 GB on
+      # disk (6 GB compressed, minutes to restore in every job that uses it), of
+      # which a run uses 13. go touches an entry it uses when the entry is over
+      # an hour old, so one untouched for a day was not used by this run: drop
+      # it before saving.
       - name: Drop build cache entries this run did not use
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         run: find ~/.cache/go-build -type f -mmin +1440 -delete
-
-      - name: TEMP measure the trim
-        run: |
-          du -sh ~/go/pkg/mod ~/.cache/go-build
-          find ~/.cache/go-build -type f -mmin +1440 -printf '%s\n' | awk '{s+=$1; n++} END {printf "would drop %d files, %.2f GB\n", n, s/1e9}'
-          find ~/.cache/go-build -type f -mmin -1440 -printf '%s\n' | awk '{s+=$1; n++} END {printf "would keep %d files, %.2f GB\n", n, s/1e9}'
 
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}

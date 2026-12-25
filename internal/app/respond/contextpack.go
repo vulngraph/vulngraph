@@ -222,8 +222,9 @@ type AssetRef struct {
 	Name  string
 	Type  string
 	Score uint8
-	// ScoreUnknown: Score is not the asset's risk, a container image whose
-	// findings sit on its packages (asset.RiskUnmeasured).
+	// ScoreUnknown: Score is not the asset's risk: a container image whose
+	// findings sit on its packages, or an asset whose findings are all
+	// unscored (asset.RiskUnmeasured).
 	ScoreUnknown bool
 }
 

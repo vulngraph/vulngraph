@@ -2938,9 +2938,9 @@ export interface components {
             domain?: string;
             /** @description The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score. */
             graph_base_score: number;
-            /** @description False when the finding rollup could not be read, or for a container image whose package findings were not rolled in (every list row; risk_unknown_reason says so); finding_count, max_score and risk_band are then unmeasured, never 0. */
+            /** @description False when the finding rollup could not be read, for a container image whose package findings were not rolled in (every list row), or when every open finding on the asset is unscored (never enriched); risk_unknown_reason names the last two. finding_count, max_score and risk_band are then unmeasured: they are sent as 0 and empty, never a partial rollup, and mean nothing. */
             risk_known: boolean;
-            /** @description Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them. */
+            /** @description Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them; or no open finding on the asset is scored yet. */
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
@@ -3669,10 +3669,12 @@ export interface components {
             created_at_source?: string;
             /** @description Open findings on this asset. Meaningful only when findings_known is true. */
             findings_count: number;
-            /** @description Worst enriched score (0 = none). Meaningful only when findings_known is true. */
+            /** @description Worst enriched score. Meaningful only when score_known is true. */
             max_score: number;
             /** @description False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. */
             findings_known: boolean;
+            /** @description False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0. True with findings_count 0 is a measured 0. */
+            score_known: boolean;
             /** @description Human-readable explanation of the change. */
             why?: string;
             old_value?: string;
@@ -4096,6 +4098,11 @@ export interface components {
             /** @description Compact "why you must fix this now" evidence, e.g. "internet-reachable (2 hops) · KEV · blast 42". */
             must_fix_reason?: string;
             /**
+             * @description With a routine must_fix_class: the public-access verdict enrichment stored (observed or possible, by the same rule as the finding context's exposure.public_access), so a list row does not call an exposed resource not urgent. Absent otherwise.
+             * @enum {string}
+             */
+            public_access?: "observed" | "possible";
+            /**
              * Format: date-time
              * @description When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent until first written.
              */
@@ -4477,6 +4484,11 @@ export interface components {
                  * @enum {string}
                  */
                 edge_tier?: "confirmed" | "possible" | "reachable" | "none";
+                /**
+                 * @description The one public-access verdict: observed (a confirmed exposure tier, or an exposure check the exposure rules did not grade down) or possible (the exposure rules grade the resource possible, even when a check saw a public endpoint). Absent for neither. The stored must-fix reason and the exposure score factor use the same rule.
+                 * @enum {string}
+                 */
+                public_access?: "observed" | "possible";
                 /** @description The CIEM privilege tier of an identity resource, graded from its own permissions: admin, can_escalate_to_admin, high or standard. unknown means its permissions were not fully read or evaluated. Absent for a resource that is not an identity. Only standard means the identity is not privileged. */
                 privilege_tier?: string;
             };

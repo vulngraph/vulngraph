@@ -50,6 +50,19 @@ func (s RankScope) Types() (in, notIn []string) {
 	return nil, nil
 }
 
+// TypesFor is Types for a ranking cut by sel. A risk_band selection leaves out
+// the PackageRiskTypes: the band of an image's own worst finding is not its
+// band (its package findings may sit far above it), so the filter would place
+// it in a band its packages contradict. kev, must_fix and min_risk only miss
+// such an image, never misplace it, so they keep it.
+func (s RankScope) TypesFor(sel RiskSelect) (in, notIn []string) {
+	in, notIn = s.Types()
+	if sel.Band == "" {
+		return in, notIn
+	}
+	return in, append(slices.Clone(notIn), PackageRiskTypes...)
+}
+
 // nonResourceTypes is every type the code, software and identity kinds list.
 func nonResourceTypes() []string {
 	var out []string

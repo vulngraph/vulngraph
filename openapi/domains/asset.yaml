@@ -485,8 +485,8 @@ components:
         private_ip: { type: string }
         domain: { type: string }
         graph_base_score: { type: integer, minimum: 0, maximum: 100, description: "The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score." }
-        risk_known: { type: boolean, description: "False when the finding rollup could not be read, or for a container image whose package findings were not rolled in (every list row; risk_unknown_reason says so); finding_count, max_score and risk_band are then unmeasured, never 0." }
-        risk_unknown_reason: { type: string, description: "Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them." }
+        risk_known: { type: boolean, description: "False when the finding rollup could not be read, for a container image whose package findings were not rolled in (every list row), or when every open finding on the asset is unscored (never enriched); risk_unknown_reason names the last two. finding_count, max_score and risk_band are then unmeasured: they are sent as 0 and empty, never a partial rollup, and mean nothing." }
+        risk_unknown_reason: { type: string, description: "Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them; or no open finding on the asset is scored yet." }
         risk_includes_packages: { type: boolean, description: "On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships." }
         finding_count: { type: integer, description: Number of open findings on this asset. Meaningful only when risk_known is true. }
         max_score: { type: integer, minimum: 0, maximum: 100, description: 'The asset''s risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true.' }
@@ -755,7 +755,7 @@ components:
         truncated: { type: boolean, description: 'A query hit its limit: the window may hold more events than returned, so counts taken from events are lower bounds.' }
     DriftEvent:
       type: object
-      required: [kind, asset_id, asset_name, asset_type, provider, account_id, detected_at, findings_count, max_score, findings_known]
+      required: [kind, asset_id, asset_name, asset_type, provider, account_id, detected_at, findings_count, max_score, findings_known, score_known]
       properties:
         kind:
           type: string
@@ -787,8 +787,9 @@ components:
             its primary network interface or root volume); absent when created_at is the API's own
             field. The why names the inference.
         findings_count: { type: integer, description: Open findings on this asset. Meaningful only when findings_known is true. }
-        max_score: { type: integer, description: Worst enriched score (0 = none). Meaningful only when findings_known is true. }
+        max_score: { type: integer, description: Worst enriched score. Meaningful only when score_known is true. }
         findings_known: { type: boolean, description: False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. }
+        score_known: { type: boolean, description: "False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0. True with findings_count 0 is a measured 0." }
         why: { type: string, description: Human-readable explanation of the change. }
         old_value: { type: string }
         new_value: { type: string }

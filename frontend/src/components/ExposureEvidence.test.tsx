@@ -9,13 +9,23 @@ test("a public repository is source disclosure, never public access", () => {
 });
 
 test("a finding's public access on a possible-tier resource is possible, never observed", () => {
-  render(<ExposureEvidence exposure={{ internet_facing: true, edge_known: true, edge_tier: "possible", peers_known: true }} />);
+  render(<ExposureEvidence exposure={{ internet_facing: true, edge_known: true, edge_tier: "possible", public_access: "possible", peers_known: true }} />);
   expect(screen.getByText("public access possible (not confirmed)")).toBeInTheDocument();
   expect(screen.queryByText("public access observed")).not.toBeInTheDocument();
 });
 
+test("the pills follow the server's verdict, not internet_facing", () => {
+  render(<ExposureEvidence exposure={{ internet_facing: false, edge_known: true, edge_tier: "possible", public_access: "possible", peers_known: true }} />);
+  expect(screen.getByText("public access possible (not confirmed)")).toBeInTheDocument();
+});
+
+test("internet_facing without an observed verdict is not called observed", () => {
+  render(<ExposureEvidence exposure={{ internet_facing: true, edge_known: true, edge_tier: "possible", peers_known: true }} />);
+  expect(screen.queryByText("public access observed")).not.toBeInTheDocument();
+});
+
 test("confirmed-tier public access is observed", () => {
-  render(<ExposureEvidence exposure={{ internet_facing: true, edge_known: true, edge_tier: "confirmed", peers_known: true }} />);
+  render(<ExposureEvidence exposure={{ internet_facing: true, edge_known: true, edge_tier: "confirmed", public_access: "observed", peers_known: true }} />);
   expect(screen.getByText("public access observed")).toBeInTheDocument();
 });
 

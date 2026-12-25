@@ -13154,7 +13154,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildContextPack_PublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/contextpack_build.go",
-		Old:  "\t\t\tcase enrich.ConfirmsPublicRepository(p, f.ResourceID):\n\t\t\t\tpack.Exposure.PublicRepository = true\n",
+		Old:  "\tcase enrich.ConfirmsPublicRepository(p, resourceID):\n\t\te.PublicRepository = true\n",
 		New:  "",
 		Why:  "a public-repository peer finding is dropped, so the source disclosure is never shown",
 	},
@@ -14949,16 +14949,16 @@ var mutations = []Mutation{
 	// ── Zero is not clean: an image's risk is on its packages ──────────────
 	{
 		Guard: "TestGet_ImageRiskIncludesItsPackages", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/handler.go",
-		Old:  "if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {",
-		New:  "if false {",
+		File: "internal/app/asset/package_risk.go",
+		Old:  "case RiskHeldByPackages(a.Type) && !r.IncludesPackages:",
+		New:  "case false:",
 		Why:  "an image with 957 package findings, 3 of them KEV, reads finding_count 0, max_score 0, risk_known true",
 	},
 	{
 		Guard: "TestList_ImageRiskIsUnmeasuredOnARow", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/handler.go",
-		Old:  "if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {",
-		New:  "if riskKnown && RiskHeldByPackages(a.Type) && risk.IncludesPackages {",
+		File: "internal/app/asset/package_risk.go",
+		Old:  "case RiskHeldByPackages(a.Type) && !r.IncludesPackages:",
+		New:  "case RiskHeldByPackages(a.Type) && r.IncludesPackages:",
 		Why:  "the Assets list ranks an image that carries KEV packages as having no open findings",
 	},
 	{
@@ -15162,9 +15162,9 @@ var mutations = []Mutation{
 	// siblings, code-scanning titles, account names, PQC policy advice ──
 	{
 		Guard: "TestWhere_ExposureFindingOnPossibleTierIsPossible", Pkg: "./internal/app/findingctx",
-		File: "internal/app/respond/exposure_flags.go",
-		Old:  "return e.InternetFacing && !e.PossiblyExposed()",
-		New:  "return e.InternetFacing",
+		File: "internal/app/asset/public_access.go",
+		Old:  "\tcase tierKnown && tier == PublicAccessPossible:\n\t\treturn PublicAccessPossibly\n",
+		New:  "",
 		Why:  "an exposure finding on a possible-tier resource reads \"internet-exposed (confirmed)\" beside edge_tier possible",
 	},
 	{

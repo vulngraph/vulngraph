@@ -1097,7 +1097,7 @@ function FindingRow({ finding: f, siblingNote = "", isAdmin, compact, preview, s
             <OwnerBadge finding={f} />
             <EnvironmentBadge env={f.environment} />
             {/* Evidence-backed urgency (the must-fix tier). */}
-            <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
+            <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.public_access} />
             <StalenessNote state={f.enrichment_state} />
             {/* check_id in flat view — helps identify the specific rule without expanding */}
             {!compact && f.check_id && (

@@ -399,6 +399,30 @@ const (
 		"and is re-classified on its next enrichment"
 )
 
+// The routine reasons enrichment stores for a finding with public access and
+// no exploitability evidence, by asset.PublicAccessOf's verdict. The must-fix
+// lens promotes on exploitability, and public access alone is not that, so the
+// class stays routine; but the bare "no exploitability evidence" reason would
+// hide what is known about the resource's exposure, so these say both.
+const (
+	MustFixReasonPublicAccessObserved = "public access observed, but no exploitability evidence (no KEV, no privilege-escalation path), so not promoted; the score carries the exposure"
+	MustFixReasonPublicAccessPossible = "public access possible (the exposure rules grade it possible, not confirmed), but no exploitability evidence (no KEV, no privilege-escalation path), so not promoted"
+)
+
+// PublicAccessShown is the public-access verdict enrichment stored in the
+// must-fix reason (asset.PublicAccessObserved or PublicAccessPossibly), or ""
+// when it stored neither: what a list row's badge says without re-reading the
+// resource's exposure.
+func (f Finding) PublicAccessShown() string {
+	switch f.MustFixReason {
+	case MustFixReasonPublicAccessObserved:
+		return "observed"
+	case MustFixReasonPublicAccessPossible:
+		return "possible"
+	}
+	return ""
+}
+
 // MustFixReasonShown is the must-fix reason a reader is served. A finding
 // with no class always says why, even one stored before the classifier named
 // its unknowns: a blank class with a blank reason read as nothing to say.

@@ -158,7 +158,12 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // signal floor, as the score breakdown says.
 // v31: v27 and v30 were cut on separate branches; v31 holds both, so a
 // finding enriched under either re-enriches once.
-const LogicVersion = "v31"
+// v32: one rule (asset.PublicAccessOf) says whether public access is observed
+// or possible. A check that saw a public endpoint on a resource the exposure
+// rules grade possible no longer stores "public access observed" in its
+// routine reason or exposure factor, and a routine finding on a possible-tier
+// resource names that in its reason, so the stored reasons re-enrich once.
+const LogicVersion = "v32"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

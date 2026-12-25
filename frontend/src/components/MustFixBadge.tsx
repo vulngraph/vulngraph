@@ -76,27 +76,25 @@ function isMustFixClass(v?: string): v is MustFixClass {
 // While the finding is unenriched there is genuinely no verdict yet, and callers
 // should show their pending state instead — pass state and this renders nothing.
 //
-// publicAccess is the page's observed-exposure evidence (exposure.internet_facing).
-// Routine weighs exploitability only, so on an observed-exposed resource "Not
-// urgent" would contradict the "public access observed" pill beside it; the
-// badge then says what routine actually found and the title says why.
+// access is the server's one public-access verdict: observed or possible
+// (exposure.public_access on a finding page, public_access on a list row).
+// Routine weighs exploitability only, so on an exposed resource "Not urgent"
+// would contradict the exposure evidence; the badge then says what routine
+// actually found and the title says why.
 export function MustFixBadge({
   cls,
   state,
-  publicAccess = false,
-  possibleAccess = false,
+  access,
   className = "",
 }: {
   cls?: string;
   state?: string;
-  publicAccess?: boolean;
-  // possibleAccess: the resource's exposure is graded possible, not observed.
-  possibleAccess?: boolean;
+  access?: string;
   className?: string;
 }) {
   if (state === "never_enriched") return null;
 
-  if (cls === "routine" && possibleAccess && !publicAccess) {
+  if (cls === "routine" && access === "possible") {
     return (
       <span
         className={`inline-flex items-center gap-1 rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium uppercase text-amber ${className}`}
@@ -107,7 +105,7 @@ export function MustFixBadge({
     );
   }
 
-  if (cls === "routine" && publicAccess) {
+  if (cls === "routine" && access === "observed") {
     return (
       <span
         className={`inline-flex items-center gap-1 rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium uppercase text-amber ${className}`}

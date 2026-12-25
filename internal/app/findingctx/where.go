@@ -424,6 +424,15 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 		// deployment, so they answer nothing here either way.
 		return unknown("it is code, not a deployed resource; exposure is measured on what is deployed" + publicNote)
 	}
+	shipped := kind == WhereKindPackage || kind == WhereKindImage
+	if shipped && !scoped {
+		// The workloads' graded tier is the package's exposure. The must-fix
+		// reason's modeled path may rest on a possible-tier entry alone, so it
+		// never outranks a tier the lineage read found.
+		if l, ok := workloadExposureLine(fc.SupplyChain); ok {
+			return l
+		}
+	}
 	switch {
 	case e.ObservedPublicAccess():
 		return line(WhereYes, "yes: internet-exposed (confirmed)"+publicNote, resourceLinks(f)...)
@@ -434,7 +443,7 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	case e.PossiblyExposed():
 		return line(WherePossible, "possibly: its settings allow internet access, but no path is confirmed"+publicNote, resourceLinks(f)...)
 	}
-	if kind == WhereKindPackage || kind == WhereKindImage {
+	if shipped {
 		sc := fc.SupplyChain
 		switch {
 		case scoped:
@@ -446,19 +455,17 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 		case !sc.ExposureKnown:
 			return unknown("the internet exposure of the workloads running it was not read")
 		}
-		switch sc.ExposureTier {
-		case asset.PublicAccessConfirmed:
-			return line(WhereYes, "yes: a workload running it is internet-exposed", workloadLinks(sc)...)
-		case asset.PublicAccessPossible:
-			return line(WherePossible, "possibly: a workload running it allows internet access, but no path is confirmed", workloadLinks(sc)...)
-		case asset.PublicAccessNone:
-			return line(WhereNo, "no: no workload running it is internet-exposed")
-		}
 		return line(WhereYes, "yes: a modeled internet path reaches a workload running it")
 	}
 	switch kind {
 	case WhereKindSecret:
 		return line(WhereNotApplicable, "does not apply: a leaked secret is exposed to whoever can read the repository"+publicNote)
+	}
+	switch e.MemberTier {
+	case asset.PublicAccessConfirmed:
+		return line(WhereYes, "yes: a resource in the group is internet-exposed (confirmed)"+publicNote, memberLinks(e)...)
+	case asset.PublicAccessPossible:
+		return line(WherePossible, "possibly: a resource in the group allows internet access, but no path is confirmed"+publicNote, memberLinks(e)...)
 	}
 	if e.Measured() {
 		return line(WhereNo, "no: no internet exposure was found"+publicNote)
@@ -467,6 +474,32 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 		return unknown("the exposure findings on the resource could not all be read" + publicNote)
 	}
 	return unknown(exposureUnknownReason(e.EdgeUnknown, f.ResourceType) + publicNote)
+}
+
+func memberLinks(e respond.ExposureFlags) []WhereLink {
+	out := make([]WhereLink, 0, len(e.MemberExposed))
+	for _, id := range e.MemberExposed {
+		out = append(out, assetLink(id, id))
+	}
+	return out
+}
+
+// workloadExposureLine is a package's or image's exposure from the tier the
+// lineage read graded the workloads running it; false when it graded none
+// (unread, or only the modeled path).
+func workloadExposureLine(sc *respond.SupplyChainPath) (WhereLine, bool) {
+	if sc == nil || !sc.ExposureKnown {
+		return WhereLine{}, false
+	}
+	switch sc.ExposureTier {
+	case asset.PublicAccessConfirmed:
+		return line(WhereYes, "yes: a workload running it is internet-exposed", workloadLinks(sc)...), true
+	case asset.PublicAccessPossible:
+		return line(WherePossible, "possibly: a workload running it allows internet access, but no path is confirmed", workloadLinks(sc)...), true
+	case asset.PublicAccessNone:
+		return line(WhereNo, "no: no workload running it is internet-exposed"), true
+	}
+	return WhereLine{}, false
 }
 
 // exposureUnknownReason says in plain words why the exposure read has no answer.

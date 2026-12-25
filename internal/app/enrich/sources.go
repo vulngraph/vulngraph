@@ -130,18 +130,29 @@ func (k KEV) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, err
 // medium and 0 for high/critical (which already have sufficient base).
 // New intelligence domains are required to be separate Sources; this
 // follows that pattern rather than hard-coding into BaseSeverity.
-type ExposureType struct{}
+//
+// Exposure words the factor by the public-access verdict (publicAccess): the
+// points are the same either way, but a check that saw an endpoint the
+// exposure rules grade possible is not called observed. Nil words it by the
+// check alone.
+type ExposureType struct {
+	Exposure ExposureTierReader
+}
 
 func (ExposureType) Name() string { return sourceExposureType }
 
-func (ExposureType) Evaluate(_ context.Context, f finding.Finding) (Factor, bool, error) {
+func (e ExposureType) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
 	if !exposureTypeCovers(f) {
 		return Factor{}, false, nil
+	}
+	detail := exposureTypeObservedDetail
+	if publicAccess(ctx, e.Exposure, f) == asset.PublicAccessPossibly {
+		detail = exposureTypePossibleDetail
 	}
 	return Factor{
 		Source: sourceExposureType,
 		Points: 12,
-		Detail: "observed public endpoint or grant on the resource",
+		Detail: detail,
 	}, true, nil
 }
 

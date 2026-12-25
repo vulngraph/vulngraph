@@ -361,7 +361,8 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   }
 
   const worstFinding = topFindings.reduce((max, f) => Math.max(max, f.score ?? 0), 0);
-  const findingTotal = a?.finding_count ?? topFindings.length;
+  // An unmeasured rollup's finding_count is no count: the list read stands in.
+  const findingTotal = a?.risk_known ? a.finding_count : topFindings.length;
   const findingsSummary = findings.isLoading
     ? "Loading…"
     : findings.isError
@@ -516,7 +517,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                     <ScoreBadge score={f.score} band={f.score_band} />
                   )}
                   <SeverityBadge severity={f.severity} />
-                  <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
+                  <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.public_access} />
                   <span
                     className="min-w-0 flex-1 truncate text-[12px] text-text-2"
                     title={f.title}

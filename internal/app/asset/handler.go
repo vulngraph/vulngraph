@@ -27,7 +27,19 @@ type AssetRisk struct {
 	// rolled in (FoldPackageRisk). Without it an image's rollup is not its
 	// risk (RiskHeldByPackages).
 	IncludesPackages bool
+	// Unscored counts the findings enrichment has not scored yet. When every
+	// finding is unscored the rollup measures nothing (Unmeasured).
+	Unscored int
 }
+
+// Unmeasured reports a rollup whose findings are all unscored: its MaxScore
+// of 0 is no measurement, and an asset with only a never-enriched finding is
+// not risk 0.
+func (r AssetRisk) Unmeasured() bool { return r.Count > 0 && r.Unscored >= r.Count }
+
+// UnscoredRiskReason is why risk_known is false for an asset whose open
+// findings are all unscored.
+const UnscoredRiskReason = "no open finding on it is scored yet, so its risk is unmeasured"
 
 // RankedRisk pairs a resource id with its risk for the risk-sorted inventory.
 type RankedRisk struct {
@@ -439,10 +451,14 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		Tags: a.Tags, Metadata: WireMetadata(a.Metadata), LastSeen: a.LastSeen,
 	}
 	resp.RiskIncludesPackages = riskKnown && risk.IncludesPackages
-	if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {
-		// A rollup by the image's own id counts none of what it ships: a
-		// known 0 would rank an image with KEV packages as clean.
-		resp.RiskKnown, resp.RiskUnknownReason = false, PackageRiskReason
+	// A rollup by an image's own id counts none of what it ships, and an
+	// unscored finding's 0 is no score: either known 0 would rank as clean.
+	if why := RiskUnmeasuredReason(a, risk); riskKnown && why != "" {
+		resp.RiskKnown, resp.RiskUnknownReason = false, why
+	}
+	if !resp.RiskKnown {
+		// Unmeasured, never a partial rollup that reads as a measurement.
+		resp.FindingCount, resp.MaxScore, resp.RiskBand, resp.RiskIncludesPackages = 0, 0, "", false
 	}
 	if AdminSignalApplies(a) {
 		isAdmin, known := AdminVerdict(a)

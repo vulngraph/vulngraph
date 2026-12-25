@@ -22,3 +22,15 @@ func TestRankReachable_ImageRiskIsUnmeasured(t *testing.T) {
 	require.EqualValues(t, 90, *rows[1].MaxScore)
 	require.Empty(t, rows[1].RiskUnknownReason)
 }
+
+// A reachable asset whose only finding is unscored is unmeasured, never a
+// known 0 ranked last.
+func TestRankReachable_UnscoredRiskIsUnmeasured(t *testing.T) {
+	reach := []asset.Asset{{ID: "vm", Type: "ec2_instance"}, {ID: "vol", Type: "ebs_volume"}}
+	risk := fakeRisk{byID: map[string]asset.AssetRisk{"vm": {Count: 1, MaxScore: 90}, "vol": {Count: 1, Unscored: 1}}}
+	rows, known, _ := RankReachable(t.Context(), risk, reach, 0)
+	require.True(t, known)
+	require.Equal(t, "vol", rows[0].ID)
+	require.Nil(t, rows[0].MaxScore)
+	require.Equal(t, asset.UnscoredRiskReason, rows[0].RiskUnknownReason)
+}

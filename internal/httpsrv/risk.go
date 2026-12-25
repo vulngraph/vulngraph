@@ -34,7 +34,7 @@ func (a assetRiskAdapter) RiskByResource(ctx context.Context, ids []string) (map
 	}
 	out := make(map[string]asset.AssetRisk, len(in))
 	for id, r := range in {
-		out[id] = asset.AssetRisk{Count: r.Count, MaxScore: r.MaxScore, Band: r.WorstBand}
+		out[id] = asset.AssetRisk{Count: r.Count, MaxScore: r.MaxScore, Band: r.WorstBand, Unscored: r.Unscored}
 	}
 	return out, nil
 }
@@ -85,7 +85,7 @@ func (a packageRiskAdapter) PackageRisk(ctx context.Context, img asset.Asset) (a
 	if r.Unmeasured() {
 		return asset.AssetRisk{}, fmt.Errorf("PackageRisk: %w (%s)", errPackagesUnjudged, strings.Join(r.LowerBounds(), ", "))
 	}
-	return asset.AssetRisk{Count: r.Total, MaxScore: r.MaxScore, Band: r.MaxScoreBand, IncludesPackages: true}, nil
+	return asset.AssetRisk{Count: r.Total, MaxScore: r.MaxScore, Band: r.MaxScoreBand, IncludesPackages: true, Unscored: r.Unscored}, nil
 }
 
 // findingRanker is the slice of finding.Service the Assets page's ranked
@@ -104,7 +104,7 @@ type assetRankAdapter struct{ f findingRanker }
 func AssetRiskRanker(f findingRanker) asset.RiskRanker { return assetRankAdapter{f: f} }
 
 func (a assetRankAdapter) RankResources(ctx context.Context, sel asset.RiskSelect, scope asset.RankScope, by asset.RankedSort, limit int) ([]asset.RankedRisk, error) {
-	typesIn, typesNotIn := scope.Types()
+	typesIn, typesNotIn := scope.TypesFor(sel)
 	in, err := a.f.RankResources(ctx, finding.RankSelect{
 		KEV: sel.KEV, MustFix: sel.MustFix, Band: sel.Band, MinScore: sel.MinScore,
 		ByCount: by == asset.RankByFindings, TypesIn: typesIn, TypesNotIn: typesNotIn, Limit: limit,

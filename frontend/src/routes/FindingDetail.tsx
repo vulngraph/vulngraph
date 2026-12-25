@@ -13,7 +13,7 @@ import { GraphView } from "../components/GraphView";
 import { ReasoningTrace } from "../components/ReasoningTrace";
 import {
   askAIAboutFinding, ResolveControl, SafeToFixSection, ScoreFactors, SuppressControl,
-  ExposureEvidence, observedPublicAccess, possiblePublicAccess,
+  ExposureEvidence,
 } from "../components/FindingDetailPanel";
 import { Notes } from "../components/Notes";
 import { ownerDisplay } from "../components/Ownership";
@@ -96,7 +96,7 @@ export function FindingDetail() {
           <ScoreBadge score={f.score} band={f.score_band} />
           <SeverityBadge severity={f.severity} />
           {f.known_exploited && <KevBadge />}
-          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={observedPublicAccess(f.exposure)} possibleAccess={possiblePublicAccess(f.exposure)} />
+          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.exposure?.public_access} />
           <ExposureEvidence exposure={f.exposure} />
           <GraphRetrying state={escalation} />
           {f.resource_id && !escalation.isLoading && escalation.data && (

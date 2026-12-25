@@ -150,7 +150,7 @@ func (r *fakeRanker) RankResources(_ context.Context, sel RiskSelect, scope Rank
 	if r.err != nil {
 		return nil, r.err
 	}
-	in, notIn := scope.Types()
+	in, notIn := scope.TypesFor(sel) // as the finding-store adapter scopes it
 	var out []RankedRisk
 	for _, rr := range r.ranked {
 		if (sel.KEV && !rr.HasKEV) || (sel.MustFix && !rr.MustFix) || rr.MaxScore < sel.MinScore ||
@@ -343,6 +343,34 @@ func TestList_RiskOrderRanksWithinTheKindOrType(t *testing.T) {
 	in, notIn = RankScope{}.Types()
 	require.Empty(t, in)
 	require.Empty(t, notIn, "no kind or type ranks the whole estate")
+}
+
+// An image's own worst finding (20, monitor) is not its band: its package
+// findings may sit far above it. risk_band never places an image, so the
+// monitor filter does not return an image whose packages are pipeline.
+func TestList_RiskBandNeverPlacesAnImage(t *testing.T) {
+	lf := newListFake()
+	ranker := &fakeRanker{types: map[string]string{"img": "container_image", "vol": "ebs_volume"}}
+	lf.assets["img"] = Asset{ID: "img", Name: "img", Type: "container_image"}
+	lf.assets["vol"] = Asset{ID: "vol", Name: "vol", Type: "ebs_volume"}
+	ranker.ranked = []RankedRisk{
+		{ResourceID: "img", AssetRisk: AssetRisk{Count: 3, MaxScore: 20, Band: "monitor"}},
+		{ResourceID: "vol", AssetRisk: AssetRisk{Count: 1, MaxScore: 20, Band: "monitor"}},
+	}
+	h := listHandler(lf, nil, ranker)
+
+	code, page, body := getList(t, h, "risk_band=monitor")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []string{"vol"}, rowIDs(page))
+	code, page, body = getList(t, h, "risk_band=monitor&type=container_image")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Empty(t, rowIDs(page), "scoped to images, the band selects none")
+
+	in, notIn := RankScope{Type: "container_image"}.TypesFor(RiskSelect{KEV: true})
+	require.Equal(t, []string{"container_image"}, in)
+	require.Empty(t, notIn, "kev only misses an image, never misplaces it")
+	_, notIn = RankScope{}.TypesFor(RiskSelect{Band: "monitor"})
+	require.Equal(t, PackageRiskTypes, notIn)
 }
 
 // An account-limited caller is never told the size of the estate-wide

@@ -62,7 +62,7 @@ func RankReachable(ctx context.Context, r RiskReader, reachable []asset.Asset, l
 		rows[i] = ReachableRow{ID: a.ID, Name: a.Name, Type: a.Type, Provider: string(a.Provider), AccountID: a.AccountID}
 		switch {
 		case riskKnown && asset.RiskUnmeasured(a, risk[a.ID]):
-			rows[i].RiskUnknownReason = asset.PackageRiskReason
+			rows[i].RiskUnknownReason = asset.RiskUnmeasuredReason(a, risk[a.ID])
 		case riskKnown:
 			score := risk[a.ID].MaxScore
 			rows[i].MaxScore = &score

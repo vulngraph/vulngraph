@@ -88,16 +88,48 @@ func TestParseCheckFilters(t *testing.T) {
 // rule whose placeholders do not match its columns would emit broken SQL.
 func TestCheckFilterRulesFormat(t *testing.T) {
 	for name := range checkCategories {
-		conds, _ := identityConds(Filter{Category: name}, "f.check_id", "f.source")
+		conds, _ := identityConds(Filter{Category: name}, "f.check_id", "f.source", "f.resource_id")
 		require.Len(t, conds, 1)
 		require.NotContains(t, conds[0], "%!", name)
 		require.Contains(t, conds[0], "f.check_id", name)
 	}
-	for name := range checkProviders {
-		conds, _ := identityConds(Filter{Provider: name}, "f.check_id", "f.source")
+	for name := range findingProviders {
+		conds, args := identityConds(Filter{Provider: name}, "f.check_id", "f.source", "f.resource_id")
 		require.Len(t, conds, 1)
 		require.NotContains(t, conds[0], "%!", name)
+		require.Equal(t, strings.Count(conds[0], "?"), len(args), name)
 	}
+}
+
+// The provider filter reads the real provider: the source when it names one,
+// else the provider of the asset the finding is on. A check-id prefix decides
+// only for a resource the inventory never held, and a CVE check id never
+// makes a finding AWS (a GitHub repository's CVE counted under both).
+func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
+	for _, tc := range []struct {
+		provider    string
+		wantSources []any
+	}{
+		{"aws", []any{"aws_guardduty"}},
+		{"github", []any{"ghas_code_scanning", "ghas_secrets", "ci_access"}},
+		{"gcp", []any{"gcp_scc"}},
+	} {
+		cond, args, ok := providerCond(tc.provider, "f.check_id", "f.source", "f.resource_id")
+		require.True(t, ok)
+		require.Equal(t, tc.wantSources, args[:len(tc.wantSources)], tc.provider)
+		require.Contains(t, cond, "f.resource_id IN (SELECT id FROM assets WHERE provider = ?)", tc.provider)
+		require.Contains(t, cond, "f.resource_id NOT IN (SELECT id FROM assets)", tc.provider)
+		require.Contains(t, args, any(tc.provider), tc.provider)
+		require.NotContains(t, cond, "CVE", tc.provider)
+		require.NotContains(t, cond, "supply", tc.provider)
+		// The mixed-source branch excludes every single-provider source, so
+		// a secret-scanning finding never lands under AWS by its asset.
+		require.Contains(t, args, any("ghas_secrets"), tc.provider)
+	}
+	_, _, ok := providerCond("nope", "c", "s", "r")
+	require.False(t, ok)
+	_, err := ParseListFilter(url.Values{"provider": {"azure"}})
+	require.NoError(t, err)
 }
 
 // The full list query applies the class, not only the ranked shortcut: a

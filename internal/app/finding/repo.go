@@ -358,7 +358,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 			"(upper(f.check_id) IN ("+checkPh+") OR upper(f.tags['cve']) IN ("+tagPh+"))")
 		matchArgs = append(matchArgs, append(checkArgs, tagArgs...)...)
 	}
-	idConds, idArgs := identityConds(f, "f.check_id", "f.source")
+	idConds, idArgs := identityConds(f, "f.check_id", "f.source", "f.resource_id")
 	matchConds = append(matchConds, idConds...)
 	matchArgs = append(matchArgs, idArgs...)
 	if cond, args := searchCond(f, "f.title", "f.check_id", "f.resource_id"); cond != "" {

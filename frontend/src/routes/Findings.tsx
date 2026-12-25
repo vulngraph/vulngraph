@@ -63,6 +63,7 @@ const SOURCES = [
 const PROVIDERS = [
   { value: "", label: "All providers" },
   { value: "aws", label: "AWS" },
+  { value: "azure", label: "Azure" },
   { value: "gcp", label: "GCP" },
   { value: "github", label: "GitHub" },
   { value: "kubernetes", label: "K8s" },

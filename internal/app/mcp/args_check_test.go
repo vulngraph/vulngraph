@@ -117,3 +117,18 @@ func TestListFindings_AssetIDIsRefusedNotIgnored(t *testing.T) {
 	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"cursor": ""}))
 	require.Nil(t, resp.Error, "an empty cursor is the first page")
 }
+
+// list_findings carries the Findings page's provider filter, so an agent's
+// "AWS findings" is the same set the UI shows under AWS.
+func TestListFindings_ProviderReachesTheFilter(t *testing.T) {
+	got := recordingFindings{got: new(finding.Filter)}
+	h := NewHandler(fakeAssets{}, got, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	resp := rpc(t, h, toolCall(t, "list_findings", map[string]any{"provider": "github"}))
+	require.Nil(t, resp.Error)
+	assert.Equal(t, "github", got.got.Provider)
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"provider": "mars"}))
+	require.NotNil(t, resp.Error)
+	assert.Equal(t, codeInvalidParams, resp.Error.Code)
+}

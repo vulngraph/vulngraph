@@ -8001,8 +8001,8 @@ export interface operations {
                 environment?: "prod" | "staging" | "dev" | "unknown";
                 /** @description Only findings whose check id names this type (the server holds each rule). */
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
-                /** @description Only findings whose check id (or, for github, source) names this provider. */
-                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on; a resource never inventoried falls back to its check id prefix. */
+                provider?: "aws" | "azure" | "gcp" | "github" | "kubernetes";
                 /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
@@ -8060,8 +8060,8 @@ export interface operations {
                 source?: string;
                 /** @description Only findings whose check id names this type (the server holds each rule). */
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
-                /** @description Only findings whose check id (or, for github, source) names this provider. */
-                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on; a resource never inventoried falls back to its check id prefix. */
+                provider?: "aws" | "azure" | "gcp" | "github" | "kubernetes";
                 /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */

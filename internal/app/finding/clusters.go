@@ -208,7 +208,7 @@ func clustersQuery(f Filter, page ClusterPage) (string, []any) {
 		conds = append(conds, "source = ?")
 		args = append(args, f.Source)
 	}
-	idConds, idArgs := identityConds(f, "check_id", "source")
+	idConds, idArgs := identityConds(f, "check_id", "source", "resource_id")
 	conds = append(conds, idConds...)
 	args = append(args, idArgs...)
 	search, searchArgs := searchCond(f, "title", "check_id", "resource_id")

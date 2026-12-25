@@ -23,7 +23,7 @@ const (
 )
 
 var listFindingsArgs = listArgs{
-	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "must_fix_class", "sort", "cursor"},
+	strs:  []string{"source", "provider", "resource_id", "check_id", "owner", "environment", "must_fix_class", "sort", "cursor"},
 	bools: []string{"must_fix", "safe", "include_resolved"},
 	ints:  []string{"limit", "min_score"},
 }
@@ -43,6 +43,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),
+			"provider":         strProp("filter by provider, as the Findings page provider filter: aws, azure, gcp, github or kubernetes. A finding belongs to the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else to the provider of the asset it is on"),
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),

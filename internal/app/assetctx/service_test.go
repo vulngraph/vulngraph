@@ -42,7 +42,19 @@ func (f *fakeFindings) List(_ context.Context, flt finding.Filter) ([]finding.Fi
 	if f.errFor != "" && flt.Source == f.errFor {
 		return nil, errors.New("clickhouse down")
 	}
-	return f.byKey[flt.ResourceID+"|"+flt.Source], nil
+	rows := f.byKey[flt.ResourceID+"|"+flt.Source]
+	if flt.Cursor != "" {
+		for i, r := range rows {
+			if finding.EncodeCursor(r, flt.SortByScore) == flt.Cursor {
+				rows = rows[i+1:]
+				break
+			}
+		}
+	}
+	if flt.Limit > 0 && len(rows) > flt.Limit {
+		rows = rows[:flt.Limit]
+	}
+	return rows, nil
 }
 
 // fakeSuppressions serves fixed rows; a row is expired once its expiry passed.
@@ -282,11 +294,27 @@ func TestInvestigate_FindingsCountIsALowerBoundWhenTheReadHitsItsLimit(t *testin
 		}
 		return fs
 	}
-	t.Run("a full read is a lower bound", func(t *testing.T) {
-		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit)...)).
+	t.Run("a full first page is counted on to the exact total", func(t *testing.T) {
+		fs := rows(112)
+		for i := range fs {
+			if i >= 105 {
+				fs[i].Severity = finding.SeverityCritical
+			}
+		}
+		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(fs...)).
+			Investigate(context.Background(), testAsset, match, 20)
+		require.NotContains(t, out, "findings_count_at_least")
+		require.Equal(t, 112, out["findings_count"])
+		require.Len(t, out["findings"], findingsReadLimit, "the list stays one page")
+		require.Contains(t, out["investigation_summary"], "112 findings (7 critical, 0 KEV",
+			"the counts cover every finding, not the listed ones")
+		require.NotContains(t, out["investigation_summary"], "at least")
+	})
+	t.Run("a count past the tally limit is a lower bound", func(t *testing.T) {
+		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingTallyLimit+5)...)).
 			Investigate(context.Background(), testAsset, match, 20)
 		require.Equal(t, true, out["findings_count_at_least"])
-		require.Contains(t, out["investigation_summary"], "at least 100 findings")
+		require.Contains(t, out["investigation_summary"], fmt.Sprintf("at least %d findings", findingTallyLimit))
 	})
 	t.Run("a short read is the whole list", func(t *testing.T) {
 		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit-1)...)).

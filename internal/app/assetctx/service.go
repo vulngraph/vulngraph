@@ -205,20 +205,14 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 
 	findingsPart := "findings unavailable"
 	riskPart := "finding risk unmeasured"
-	raw, atLeast, findingsErr := s.assetFindings(ctx, a)
+	raw, tally, findingsErr := s.assetFindings(ctx, a)
 	if findingsErr != nil {
 		log.FromContext(ctx).Warn().Err(findingsErr).Str("asset_id", a.ID).Msg("assetctx: investigate findings unavailable")
 		out["findings_known"], out["findings_reason"] = false, "the findings read failed"
 	} else {
 		views, suppressionKnown := s.annotate(ctx, raw)
-		var critCount, kevCount, suppressedCount, expiredCount int
+		var suppressedCount, expiredCount int
 		for _, v := range views {
-			if v.Severity == finding.SeverityCritical {
-				critCount++
-			}
-			if v.KnownExploited {
-				kevCount++
-			}
 			if v.IsSuppressed != nil && *v.IsSuppressed {
 				suppressedCount++
 			}
@@ -229,18 +223,24 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		out["findings"], out["findings_known"] = views, true
 		out["suppression_known"] = suppressionKnown
 		lowerBound := ""
-		if atLeast {
+		if !tally.complete {
 			out["findings_count_at_least"] = true
 			lowerBound = "at least "
 		}
-		findingsPart = fmt.Sprintf("%s%d findings (%d critical, %d KEV", lowerBound, len(views), critCount, kevCount)
+		out["findings_count"] = tally.total
+		findingsPart = fmt.Sprintf("%s%d findings (%d critical, %d KEV", lowerBound, tally.total, tally.critical, tally.kev)
+		// Suppression standing is read for the listed findings only.
+		listedNote := ""
+		if tally.total > len(views) {
+			listedNote = fmt.Sprintf(" of the %d listed", len(views))
+		}
 		if suppressionKnown {
-			findingsPart += fmt.Sprintf(", %d suppressed, %d expired exceptions", suppressedCount, expiredCount)
+			findingsPart += fmt.Sprintf(", %d suppressed, %d expired exceptions%s", suppressedCount, expiredCount, listedNote)
 		} else {
 			out["suppression_reason"] = "the suppression read failed; no finding's suppression standing is asserted"
 		}
 		findingsPart += ")"
-		riskPart = findingRiskPart(raw, atLeast)
+		riskPart = findingRiskPart(raw, !tally.complete)
 	}
 
 	if asset.HasPackageList(a.Type) {

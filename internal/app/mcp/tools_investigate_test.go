@@ -97,6 +97,25 @@ func TestInvestigateResource_ResolvesExactly(t *testing.T) {
 	require.Contains(t, text, `"findings_known":true`)
 }
 
+// A findings list cut to fit the response cap says how to read the findings
+// it dropped: by resource with list_findings, not with max_blast_radius,
+// which bounds nothing about findings.
+func TestInvestigateResource_TruncatedFindingsNameHowToReadThem(t *testing.T) {
+	a := asset.Asset{ID: "example-org/repo", Name: "repo", Type: "github_repo"}
+	fs := make([]finding.Finding, 60)
+	for i := range fs {
+		fs[i] = finding.Finding{ID: strings.Repeat("f", 8) + string(rune('A'+i%26)) + string(rune('a'+i/26)),
+			ResourceID: a.ID, Description: strings.Repeat("x", 3000)}
+	}
+	h := investigateHandler(fakeResolver{a: a, id: a.ID}, fixedAsset{a: a},
+		&filterAwareFindings{byKey: map[string][]finding.Finding{a.ID + "|": fs}})
+	text := investigateText(t, h, a.ID)
+	require.Contains(t, text, `"response_truncated"`)
+	require.Contains(t, text, "list_findings resource_id=<asset.id from this result>")
+	require.Contains(t, text, `"findings_count":60`)
+	require.Contains(t, text, "60 findings (", "the summary counts every finding, not the kept ones")
+}
+
 // An identifier that names no single asset is an explicit error the client
 // can act on — never the first substring match.
 func TestInvestigateResource_AmbiguousOrUnresolvedIsAnError(t *testing.T) {

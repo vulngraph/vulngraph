@@ -110,16 +110,19 @@ type Response struct {
 	Evidence   string `json:"evidence,omitempty"`
 	References string `json:"references,omitempty"`
 
-	// reasoning_known / factors_known are false when that read failed: an absent
-	// reasoning or factors list is then not "never reasoned" / "no breakdown".
-	ReasoningKnown bool           `json:"reasoning_known"`
-	FactorsKnown   bool           `json:"factors_known"`
-	Reasoning      *reasoningResp `json:"reasoning,omitempty"`
-	Exposure       exposureResp   `json:"exposure"`
-	Blast          blastResp      `json:"blast"`
-	Provenance     provenanceResp `json:"provenance"`
-	Impact         impactResp     `json:"impact"`
-	Factors        []factorResp   `json:"factors,omitempty"`
+	// reasoning_known is true only when reasoning holds a decision;
+	// reasoning_status says why it is false (not_yet_reasoned or unread).
+	// factors_known is false when that read failed: an absent factors list is
+	// then not "no breakdown".
+	ReasoningKnown  bool           `json:"reasoning_known"`
+	ReasoningStatus string         `json:"reasoning_status"`
+	FactorsKnown    bool           `json:"factors_known"`
+	Reasoning       *reasoningResp `json:"reasoning,omitempty"`
+	Exposure        exposureResp   `json:"exposure"`
+	Blast           blastResp      `json:"blast"`
+	Provenance      provenanceResp `json:"provenance"`
+	Impact          impactResp     `json:"impact"`
+	Factors         []factorResp   `json:"factors,omitempty"`
 	// FactorsAsOf is when the factors were recorded. Their details are a
 	// snapshot from then, while narrative, blast and repository_lineage are live.
 	FactorsAsOf *time.Time `json:"factors_as_of,omitempty"`
@@ -453,6 +456,7 @@ func ToResponse(fc FindingContext) Response {
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
 		ReasoningKnown:   fc.ReasoningKnown,
+		ReasoningStatus:  fc.ReasoningStatus,
 		FactorsKnown:     fc.FactorsKnown,
 		NotesKnown:       fc.NotesKnown,
 		Notes:            noteResponses(fc.Notes),

@@ -695,7 +695,7 @@ components:
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, factors_known, where]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, reasoning_status, factors_known, where]
       properties:
         id: { type: string }
         source: { type: string }
@@ -791,8 +791,16 @@ components:
         reasoning_known:
           type: boolean
           description: >
-            False when the reasoning read failed. reasoning is then absent,
-            which is not the same as the finding never having been reasoned.
+            True only when reasoning holds a decision. reasoning_status says why
+            it is false: the finding is not yet reasoned, or the read failed.
+        reasoning_status:
+          type: string
+          enum: [reasoned, not_yet_reasoned, unread]
+          description: >
+            reasoned: reasoning holds the decision. not_yet_reasoned: no decision
+            has been made for this finding yet (the reasoner has not reached it).
+            unread: the decision could not be read, which is not the same as
+            never reasoned.
         factors_known:
           type: boolean
           description: >

@@ -4336,8 +4336,13 @@ export interface components {
             evidence?: string;
             /** @description Scanner-native: newline-joined reference links for the check. */
             references?: string;
-            /** @description False when the reasoning read failed. reasoning is then absent, which is not the same as the finding never having been reasoned. */
+            /** @description True only when reasoning holds a decision. reasoning_status says why it is false: the finding is not yet reasoned, or the read failed. */
             reasoning_known: boolean;
+            /**
+             * @description reasoned: reasoning holds the decision. not_yet_reasoned: no decision has been made for this finding yet (the reasoner has not reached it). unread: the decision could not be read, which is not the same as never reasoned.
+             * @enum {string}
+             */
+            reasoning_status: "reasoned" | "not_yet_reasoned" | "unread";
             /** @description False when the score-factor read failed. factors is then absent, which is not the same as there being no breakdown. */
             factors_known: boolean;
             /**

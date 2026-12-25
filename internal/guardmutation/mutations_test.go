@@ -9940,6 +9940,13 @@ var mutations = []Mutation{
 		Why:  "a failed reasoning read is served as never reasoned",
 	},
 	{
+		Guard: "TestContext_ReasoningKnownFollowsTheRead", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/service.go",
+		Old:  "out.ReasoningKnown = out.ReasoningStatus == ReasoningReasoned",
+		New:  "out.ReasoningKnown = out.ReasoningStatus != ReasoningUnread",
+		Why:  "a top KEV finding the reasoner has not reached reads reasoning_known true with no reasoning",
+	},
+	{
 		Guard: "TestSummarizeBlast_BoundsGraphListsAndKeepsCounts", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/blast_graph.go",
 		Old:  "if len(assets) <= limit {",

@@ -21,10 +21,11 @@ import (
 // reasoning decision and the per-source score factors on top.
 type FindingContext struct {
 	respond.ContextPack
-	Reasoning *Reasoning // nil when the finding has not been reasoned yet, or ReasoningKnown is false
-	// ReasoningKnown is false when the reasoning read failed: a nil Reasoning
-	// is then not "never reasoned".
-	ReasoningKnown bool
+	Reasoning *Reasoning // nil unless ReasoningStatus is ReasoningReasoned
+	// ReasoningKnown is true only when a decision exists and Reasoning holds
+	// it. ReasoningStatus says why it is false: not yet reasoned, or unread.
+	ReasoningKnown  bool
+	ReasoningStatus string
 	// Factors is the per-source score breakdown — the "why" behind the score.
 	// ContextPack.FactorsKnown is false when the read failed: empty Factors is
 	// then not "no breakdown".
@@ -164,3 +165,12 @@ type Reasoning struct {
 	SafetyBand string
 	DecidedAt  time.Time
 }
+
+// ReasoningStatus values: why a finding context does or does not carry a
+// decision. A KEV finding the reasoner has not reached yet is
+// not_yet_reasoned, never a known answer with nothing in it.
+const (
+	ReasoningReasoned = "reasoned"         // a decision exists and is shown
+	ReasoningNotYet   = "not_yet_reasoned" // no decision has been made for it
+	ReasoningUnread   = "unread"           // the decision could not be read
+)

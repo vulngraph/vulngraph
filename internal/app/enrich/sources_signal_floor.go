@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
@@ -22,6 +23,22 @@ const sourceSignalFloor = "signal_floor"
 // (a GitHub secret-scanning alert).
 func isSecretFinding(f finding.Finding) bool {
 	return f.Source == "ghas_secrets"
+}
+
+// isCredentialIdentifier reports whether a leaked secret is the identifier
+// half of a credential pair rather than a secret: an OAuth client ID, an
+// access key ID (AWS, Google Cloud Storage HMAC and the like). The secret_type
+// slug names it ("google_oauth_client_id", "aws_access_key_id",
+// "google_cloud_storage_user_access_key_id"). An identifier alone
+// authenticates nothing; its paired secret, when leaked too, is a finding of
+// its own (aws_secret_access_key, google_oauth_client_secret), and that one is
+// graded as the working credential it may be.
+func isCredentialIdentifier(f finding.Finding) bool {
+	if !isSecretFinding(f) {
+		return false
+	}
+	slug := strings.ToLower(f.CheckID)
+	return strings.HasSuffix(slug, "_client_id") || strings.HasSuffix(slug, "_key_id")
 }
 
 // isWebVulnFinding reports whether a finding is an active web-scan vulnerability

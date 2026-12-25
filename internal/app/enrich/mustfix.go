@@ -480,22 +480,6 @@ func isTestModeCredential(f finding.Finding) bool {
 	return slices.Contains(tokens, "test")
 }
 
-// isCredentialIdentifier reports whether a leaked secret is the identifier
-// half of a credential pair rather than a secret: an OAuth client ID, an
-// access key ID (AWS, Google Cloud Storage HMAC and the like). The secret_type
-// slug names it ("google_oauth_client_id", "aws_access_key_id",
-// "google_cloud_storage_user_access_key_id"). An identifier alone
-// authenticates nothing; its paired secret, when leaked too, is a finding of
-// its own (aws_secret_access_key, google_oauth_client_secret), and that one is
-// graded as the working credential it may be.
-func isCredentialIdentifier(f finding.Finding) bool {
-	if !isSecretFinding(f) {
-		return false
-	}
-	slug := strings.ToLower(f.CheckID)
-	return strings.HasSuffix(slug, "_client_id") || strings.HasSuffix(slug, "_key_id")
-}
-
 // secretValidityInactive reports whether GitHub's validity check found a
 // leaked secret no longer works (finding.SecretValidityKey). Only "inactive"
 // counts: "unknown" and an absent verdict say nothing either way.

@@ -23,7 +23,7 @@ components:
             schema: { type: string }
           - name: sort
             in: query
-            description: '`detected` for newest-first; otherwise sorted by score.'
+            description: '`detected` for newest-first by first_detected_at (when the finding first appeared, not its last re-observation); otherwise sorted by score.'
             schema: { type: string, enum: [detected] }
           - name: limit
             in: query

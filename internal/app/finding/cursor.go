@@ -92,3 +92,28 @@ func decodeStaleCursor(token string) (keysetCursor, error) {
 	}
 	return keysetCursor{ts: time.Unix(0, ns).UTC(), id: parts[2]}, nil
 }
+
+// EncodeFirstSeenCursor returns the resume token for the last finding on a
+// NewestFirstSeen page (first_detected_at descending). It has its own mode so
+// a detected_at cursor cannot seek a first-seen page.
+func EncodeFirstSeenCursor(f Finding) string {
+	sortval := strconv.FormatInt(f.FirstDetectedAt.UnixNano(), 10)
+	return base64.RawURLEncoding.EncodeToString([]byte("f|" + sortval + "|" + f.ID))
+}
+
+// decodeFirstSeenCursor parses a token from EncodeFirstSeenCursor.
+func decodeFirstSeenCursor(token string) (keysetCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return keysetCursor{}, ErrBadCursor
+	}
+	parts := strings.SplitN(string(raw), "|", 3)
+	if len(parts) != 3 || parts[0] != "f" {
+		return keysetCursor{}, ErrBadCursor
+	}
+	ns, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return keysetCursor{}, ErrBadCursor
+	}
+	return keysetCursor{ts: time.Unix(0, ns).UTC(), id: parts[2]}, nil
+}

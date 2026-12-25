@@ -45,6 +45,7 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		ResourceID:      q.Get("resource_id"),
 		CheckID:         q.Get("check_id"),
 		SortByScore:     q.Get("sort") != "detected",
+		NewestFirstSeen: q.Get("sort") == "detected",
 		SafeOnly:        q.Get("safe") == "true",
 		MustFixOnly:     q.Get("must_fix") == "true",
 		IncludeResolved: q.Get("include_resolved") == "true",
@@ -160,6 +161,9 @@ func parseCheckFilters(q url.Values, f *Filter) error {
 func NextCursor(page []Finding, f Filter) string {
 	if len(page) == 0 || len(page) != effectiveLimit(f.Limit) {
 		return ""
+	}
+	if f.NewestFirstSeen && !f.SortByScore {
+		return EncodeFirstSeenCursor(page[len(page)-1])
 	}
 	return EncodeCursor(page[len(page)-1], f.SortByScore)
 }

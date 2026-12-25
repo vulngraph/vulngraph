@@ -131,7 +131,7 @@ type findingPage struct {
 
 // List returns a page of findings, filterable by ?source= and ?severity= with
 // ?limit=. Results are sorted by enriched score (the surfaced risk value) by
-// default; ?sort=detected reverts to newest-first. Pass ?cursor= (from a prior
+// default; ?sort=detected is newest-first by first_detected_at. Pass ?cursor= (from a prior
 // response's next_cursor) to page forward.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	f, err := ParseListFilter(r.URL.Query())

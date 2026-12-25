@@ -92,6 +92,7 @@ const (
 const selectFindingBaseKeys = `SELECT f.id,
  argMax(f.severity, f.synced_at) AS severity,
  argMax(f.detected_at, f.synced_at) AS detected_at,
+ minIf(f.first_detected_at, f.first_detected_at > toDateTime(0)) AS first_detected_at,
  argMax(f.resolved_at, f.synced_at) AS resolved_at
  FROM findings f`
 
@@ -329,7 +330,7 @@ func listKeysQuery(f Filter) (string, []any, error) {
 // key. Base predicates stay inside that collapse; mutable predicates follow it.
 const selectCollapsedFindingKeys = `SELECT f.id, f.severity AS severity,
  fe.score AS score,fe.safety_class AS safety_class,fe.must_fix_class AS must_fix_class,
- fe.enr_at AS enriched_at,f.detected_at AS detected_at,f.resolved_at AS resolved_at
+ fe.enr_at AS enriched_at,f.detected_at AS detected_at,f.first_detected_at AS first_detected_at,f.resolved_at AS resolved_at
  FROM (%s) f %s JOIN (
  SELECT id,` + findingKeysEnrichmentCols + ` FROM finding_enrichment WHERE %s GROUP BY id%s
  ) fe ON fe.id=f.id`
@@ -487,6 +488,13 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 			// mirror of the descending default below.
 			havingConds = append(havingConds, "(detected_at, id) > (?, ?)")
 			havingArgs = append(havingArgs, c.ts, c.id)
+		case f.NewestFirstSeen && !f.SortByScore:
+			c, err := decodeFirstSeenCursor(f.Cursor)
+			if err != nil {
+				return "", nil, err
+			}
+			havingConds = append(havingConds, "(first_detected_at, id) < (?, ?)")
+			havingArgs = append(havingArgs, c.ts, c.id)
 		default:
 			c, err := decodeCursor(f.Cursor, f.SortByScore)
 			if err != nil {
@@ -588,6 +596,8 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		orderCol, orderDir = "enriched_at", "ASC"
 	case f.OldestFirst:
 		orderDir = "ASC"
+	case f.NewestFirstSeen:
+		orderCol = "first_detected_at"
 	}
 
 	args = append(args, effectiveLimit(f.Limit))

@@ -54,7 +54,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Urgent tab), elevated, unproven (a privilege-escalation path whose escalation was not measured, ranked below elevated), contained, controlled, routine, or unknown (no class: never enriched, or its evidence was missing); an empty value is an error"),
 			"safe":             boolProp("only findings classed safe to fix; with min_score 50 it is the UI's Quick wins tab"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
-			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),
+			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first: by first_detected_at, when the finding first appeared, not by the last re-observation)"),
 			"limit":            intProp(fmt.Sprintf("page size (1-%d, default %d)", maxFindingsLimit, defaultFindingsLimit)),
 			"cursor":           strProp("next_cursor of the previous page"),
 		}),

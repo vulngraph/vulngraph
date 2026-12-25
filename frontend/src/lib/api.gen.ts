@@ -7983,7 +7983,7 @@ export interface operations {
                 resource_id?: string;
                 /** @description only findings from this check (drill-down from a cluster). */
                 check_id?: string;
-                /** @description `detected` for newest-first; otherwise sorted by score. */
+                /** @description `detected` for newest-first by first_detected_at (when the finding first appeared, not its last re-observation); otherwise sorted by score. */
                 sort?: "detected";
                 limit?: number;
                 min_score?: number;

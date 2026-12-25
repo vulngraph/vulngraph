@@ -505,7 +505,11 @@ type Filter struct {
 	// OLDER than that window, it re-examines the same live rows forever and
 	// resolves nothing. Ordering oldest-first puts the backlog directly under the
 	// ceiling. Pairs naturally with DetectedBefore to bound the candidate set.
-	OldestFirst     bool
+	OldestFirst bool
+	// NewestFirstSeen is the Findings page's "Newest" (sort=detected): first
+	// observation descending. detected_at is re-stamped by every sweep, so
+	// ordering by it lists whatever the last sync re-observed, not what is new.
+	NewestFirstSeen bool
 	IncludeResolved bool // include auto-resolved findings (resolved_at set); default false hides them
 	// LiveOnly keeps only live evidence, as compliance counts it (OpenCheckIDs):
 	// no IaC declaration, and no finding whose resource is verified gone (a

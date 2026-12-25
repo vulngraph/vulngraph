@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -206,7 +207,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		// OwnerIn is inert without Owner.
 		"Owner": {"team", true}, "OwnerIn": {[]string{"team"}, false}, "Environment": {"prod", true}, "StaleFirst": {true, true},
 		"EnrichedBefore": {now, true},
-		"OldestFirst":    {true, false}, "IncludeResolved": {true, false},
+		"OldestFirst":    {true, false}, "IncludeResolved": {true, false}, "NewestFirstSeen": {true, false},
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {10, false}, "Cursor": {EncodeCursor(Finding{ID: "id", DetectedAt: now}, false), false},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
@@ -243,7 +244,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"MinScore": {uint8(1), false}, "SortByScore": {false, false},
 		"SafeOnly": {true, false}, "MustFixOnly": {true, false}, "MustFixClass": {"elevated", false}, "Unenriched": {true, false},
 		"Owner": {"team", false}, "OwnerIn": {[]string{"team"}, true}, "Environment": {"prod", false}, "StaleFirst": {true, false},
-		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false},
+		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false}, "NewestFirstSeen": {true, true},
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
@@ -333,7 +334,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"MinScore": {uint8(1), true}, "SortByScore": {false, false},
 		"SafeOnly": {true, true}, "MustFixOnly": {true, true}, "MustFixClass": {"elevated", true}, "Unenriched": {true, false},
 		"Owner": {"team", true}, "OwnerIn": {[]string{"team"}, true}, "Environment": {"prod", true}, "StaleFirst": {true, false},
-		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false},
+		"EnrichedBefore": {now, false}, "OldestFirst": {true, false}, "IncludeResolved": {true, false}, "NewestFirstSeen": {true, true},
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
@@ -483,4 +484,36 @@ func TestListKeysQueryLiveOnly(t *testing.T) {
 	_, _, err = listKeysQuery(Filter{LiveOnly: true})
 	require.ErrorIs(t, err, ErrLiveOnlyNeedsCheck)
 	require.False(t, unfilteredScorePage(Filter{SortByScore: true, LiveOnly: true}))
+}
+
+// "Newest" (sort=detected) orders by first observation: detected_at is
+// re-stamped by every sweep, so ordering by it listed the last sync's
+// re-observations as the newest findings. The cursor carries the first-seen
+// time and refuses a detected_at token.
+func TestListKeysQuery_NewestSortsByFirstSeen(t *testing.T) {
+	f, err := ParseListFilter(url.Values{"sort": {"detected"}})
+	require.NoError(t, err)
+	require.True(t, f.NewestFirstSeen)
+	q, _, err := listKeysQuery(f)
+	require.NoError(t, err)
+	require.Contains(t, q, "ORDER BY first_detected_at DESC, id DESC")
+	require.Contains(t, q, "minIf(f.first_detected_at, f.first_detected_at > toDateTime(0)) AS first_detected_at")
+
+	first := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	page := make([]Finding, effectiveLimit(f.Limit))
+	page[len(page)-1] = Finding{ID: "last", DetectedAt: first.Add(48 * time.Hour), FirstDetectedAt: first}
+	f.Cursor = NextCursor(page, f)
+	q, args, err := listKeysQuery(f)
+	require.NoError(t, err)
+	require.Contains(t, q, "(first_detected_at, id) < (?, ?)")
+	require.Contains(t, args, any(first))
+
+	f.Cursor = EncodeCursor(Finding{ID: "x", DetectedAt: first}, false)
+	_, _, err = listKeysQuery(f)
+	require.ErrorIs(t, err, ErrBadCursor)
+
+	// Internal sweeps that page by detected_at keep their order.
+	q, _, err = listKeysQuery(Filter{OldestFirst: true})
+	require.NoError(t, err)
+	require.Contains(t, q, "ORDER BY detected_at ASC")
 }

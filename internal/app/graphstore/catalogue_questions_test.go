@@ -507,3 +507,32 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 	})
 	t.Run("second rings on a truncated build", func(t *testing.T) { secondRings(t, partial) })
 }
+
+// Both questions are about a chain (workloads sharing a role; workload → role
+// → secret). They returned the nodes without the relationships, so the
+// console drew disconnected dots and nothing showed which workload shares
+// which role. Each now returns its links; role-solo has one workload and is
+// not shared, and ec2-int is not exposed.
+func TestChainQuestionsReturnTheirRelationships(t *testing.T) {
+	a := catalogueAsset
+	assets := []asset.Asset{
+		a("ec2-exp", "ec2_instance", nil), a("lambda-b", "lambda_function", nil), a("ec2-int", "ec2_instance", nil),
+		scoredAsset("role-shared", "iam_role", 40, nil), a("role-solo", "iam_role", nil), a("secret-x", "secretsmanager_secret", nil),
+	}
+	edges := []asset.Edge{
+		exposedEdge("ec2-exp", "ec2_instance", nil),
+		pathEdge("ec2-exp", "ec2_instance", "role-shared", "iam_role", "has_role"),
+		pathEdge("lambda-b", "lambda_function", "role-shared", "iam_role", "executes_as"),
+		pathEdge("ec2-int", "ec2_instance", "role-solo", "iam_role", "has_role"),
+		pathEdge("role-shared", "iam_role", "secret-x", "secretsmanager_secret", "accesses_secret"),
+	}
+	svc := syncCatalogueFixture(t, assets, stubEdges{edges}, nil)
+
+	nodes, got := catalogueGraph(t, svc, "shared-iam-identity")
+	require.ElementsMatch(t, []string{"role-shared", "ec2-exp", "lambda-b"}, nodes)
+	require.ElementsMatch(t, []string{"ec2-exp -HasRole-> role-shared", "lambda-b -ExecutesAs-> role-shared"}, got)
+
+	nodes, got = catalogueGraph(t, svc, "exposed-workload-to-secret")
+	require.ElementsMatch(t, []string{"ec2-exp", "role-shared", "secret-x"}, nodes)
+	require.ElementsMatch(t, []string{"ec2-exp -HasRole-> role-shared", "role-shared -AccessesSecret-> secret-x"}, got)
+}

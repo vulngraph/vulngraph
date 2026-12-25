@@ -489,17 +489,17 @@ ORDER BY r.score DESC
 LIMIT 50
 ```
 
-**Shared IAM identity** (`shared-iam-identity`). IAM roles used by more than one workload — compromise one, you own everything sharing it
+**Shared IAM identity** (`shared-iam-identity`). The ten highest-scored IAM roles that more than one workload runs as, each drawn with the workloads that share it — compromise one, you own everything sharing it. A role shared by hundreds of workloads can fill the result; the result then says it is capped.
 
 ```cypher
 MATCH (role:IamRole)<-[:ExecutesAs|HasRole]-(w:Asset)
-WITH role, collect(w) AS workloads
-WHERE size(workloads) > 1
-WITH role, workloads
+WITH role, count(DISTINCT w) AS workloads
+WHERE workloads > 1
+WITH role
 ORDER BY role.score DESC
-LIMIT 30
-UNWIND workloads AS w
-RETURN role, w
+LIMIT 10
+MATCH (role)<-[x:ExecutesAs|HasRole]-(w:Asset)
+RETURN role, x, w
 ```
 
 ### OIDC / CI-CD
@@ -799,9 +799,9 @@ LIMIT 50
 
 ```cypher
 MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)
-MATCH (r)-[:AccessesSecret]->(secret:Asset)
-RETURN w, r, secret
+MATCH (w)-[x:ExecutesAs|HasRole]->(r:IamRole)
+MATCH (r)-[s:AccessesSecret]->(secret:Asset)
+RETURN w, x, r, s, secret
 ORDER BY w.score DESC
 LIMIT 30
 ```

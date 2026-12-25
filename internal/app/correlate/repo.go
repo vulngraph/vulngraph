@@ -55,6 +55,8 @@ var correlationTypes = []string{
 	"cloudsql_instance", "cloudrun_service", "cloud_function",
 	// Internet entry points.
 	"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function", "cloudfront_distribution",
+	// A task definition no service runs carries its task role (ExecutesAs).
+	"ecs_task_definition",
 	// Azure assets.
 	"azure_vm", "azure_public_ip",
 	"azure_webapp", "azure_app_gateway", "azure_storage_account",

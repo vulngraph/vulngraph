@@ -13,8 +13,8 @@ import (
 // traversal on the fallback matched zero rows, silently.
 func TestCHEdgeTypesTranslatesRelNames(t *testing.T) {
 	assert.Equal(t, []string{"exposed_to_internet"}, chEdgeTypes([]string{"ExposedToInternet"}))
-	// One rel can be fed by several edge types (Accesses ← runs_in/targets/routes_to).
-	assert.ElementsMatch(t, []string{"runs_in", "targets", "routes_to"}, chEdgeTypes([]string{"Accesses"}))
+	// One rel can be fed by several edge types (Accesses ← runs_in/targets/routes_to/injects_secret).
+	assert.ElementsMatch(t, []string{"runs_in", "targets", "routes_to", "injects_secret"}, chEdgeTypes([]string{"Accesses"}))
 	// snake_case input passes through untouched.
 	assert.Equal(t, []string{"can_assume"}, chEdgeTypes([]string{"can_assume"}))
 	// Unknown names pass through (they simply match nothing, same as before).

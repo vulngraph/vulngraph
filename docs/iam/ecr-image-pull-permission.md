@@ -88,8 +88,8 @@ It uses only read actions already in `ViewOnlyAccess` and `SecurityAudit`
 | Action | Used for |
 |---|---|
 | `ecs:ListClusters`, `ecs:DescribeClusters` | clusters |
-| `ecs:ListServices`, `ecs:DescribeServices` | services, `assignPublicIp`, target groups |
-| `ecs:DescribeTaskDefinition` | task role (`executes_as`) and container definitions |
+| `ecs:ListServices`, `ecs:DescribeServices` | services, `assignPublicIp`, awsvpc security groups and subnets (`connected_via_sg`), target groups |
+| `ecs:DescribeTaskDefinition` | task role (`executes_as`, for services and for task definitions no service runs), container definitions, and the Secrets Manager secrets and SSM parameters the containers are handed (`injects_secret`, from `secrets[].valueFrom`: the reference, never the value) |
 | `ecs:ListTasks`, `ecs:DescribeTasks` | the image **digest** each running service task resolved (`containers[].imageDigest`) — the `container_image` + `runs_image` edges |
 | `elasticloadbalancing:DescribeTargetGroups` | which load balancers forward to a service (`load_balancer -routes_to-> ecs_service`) |
 

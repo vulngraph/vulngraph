@@ -25,6 +25,9 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 		"exposed_to_internet", "can_assume", "executes_as", "federated_access",
 		"github_app_installation", "github_installation_grant", "github_grant_repository", "github_workflow", "github_workflow_token", "github_token_grant", "github_token_repository", "github_workflow_call",
 		"can_escalate_to", "deploys_to", "sg_allows_from", "accesses_secret",
+		// injects_secret: an ECS workload is handed this secret at launch, the
+		// workload half of accesses_secret; a Reach type, so uncapped.
+		"injects_secret",
 		"protected_by", "binds", "owns", "has_policy", "allows_action",
 		"connected_via_sg", "has_role", "routes_to", "targets",
 		// grants_admin: a permission set granting admin on an account is
@@ -134,7 +137,9 @@ func TestRegistryDerivationsMatchLegacy(t *testing.T) {
 	assert.Equal(t, map[string]bool{
 		"executes_as": true, "has_role": true, "can_assume": true,
 		"can_escalate_to": true, "accesses_secret": true,
-		"routes_to": true, "targets": true,
+		// injects_secret: a compromised workload holds the secrets it is given.
+		"injects_secret": true,
+		"routes_to":      true, "targets": true,
 		// binds (k8s RBAC): the middle of workload→SA→binding→ClusterRole, the only
 		// path connecting an exposed workload to the RBAC privileges it holds.
 		"binds": true,

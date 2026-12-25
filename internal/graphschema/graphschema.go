@@ -407,6 +407,14 @@ var EdgeTypes = []EdgeType{
 	// secret, which is not a thing anyone remediates.
 	{Type: "accesses_secret", Rel: "AccessesSecret", Tier: TierCritical, Reach: true, Weight: defaultWeight, Dir: DirReverse,
 		Doc: "IAM role, IAM user or GCP service account can read this secret; dst is the secret:* sentinel for a grant on every secret"},
+	// The workload half of the same capability, for a secret the platform reads
+	// on the workload's behalf: ECS fetches a task definition's secrets[] with
+	// the execution role and hands each to the container as an environment
+	// variable, so whoever controls the workload holds the value. Reach and
+	// DirReverse for the reasons accesses_secret gives. Both ends carry the
+	// Asset label, so it rides the generic Accesses table.
+	{Type: "injects_secret", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: defaultWeight, Dir: DirReverse,
+		Doc: "ECS service or task definition injects this Secrets Manager secret or SSM parameter into a container (secrets[].valueFrom, read by the execution role at launch)"},
 	// DirReverse: every producer (collect/aws/elb.go, collect/aws/instances.go,
 	// collect/azure/vms.go) emits src=the protected resource, dst=the control, so
 	// reverse is "a permissive control raises what it guards". The forward reading
@@ -724,7 +732,7 @@ var Rels = []Rel{
 		DropReason: "bfs_only: package→asset placement from scanner feeds — no named query traverses it; kept for BFS",
 		Doc:        "package runs in this asset", Props: relPropsVia},
 	{Name: "Accesses", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "generic containment/topology (runs_in, targets, routes_to). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute.", Props: relPropsVia},
+		Doc: "generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute.", Props: relPropsVia},
 	// RunsImage is Loaded, with endpoints declared K8sWorkload→Asset rather than
 	// generic Asset→Asset. It is the only edge from a container_image back to a
 	// running workload, and RunsPackage is the only edge from an image to a

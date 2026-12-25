@@ -180,7 +180,7 @@ AWS managed policies can too; see the last item):
 
   | Call | Secret-bearing content | Kept |
   |---|---|---|
-  | `ecs:DescribeTaskDefinition` (`ecs.go`, `ecs_taskdef.go`) | Container environment variables | Names of secret-looking plaintext variables, to flag them |
+  | `ecs:DescribeTaskDefinition` (`ecs.go`, `ecs_taskdef.go`, `ecs_secrets.go`) | Container environment variables | Names of secret-looking plaintext variables, to flag them; the ARNs of the secrets a container is handed (`secrets[].valueFrom`), which are references, not values |
   | `codebuild:BatchGetProjects` (`codebuild.go`) | Project environment variables | Names of plaintext AWS-credential variables, to flag them |
   | `elasticbeanstalk:DescribeConfigurationSettings` (`elasticbeanstalk.go`) | Every option setting, including environment properties, read into memory | Three platform options (health reporting, managed actions, log streaming) |
   | `lambda:ListFunctions` (`lambda.go`) | Function environment variables | None |

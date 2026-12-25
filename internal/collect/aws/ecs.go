@@ -109,7 +109,7 @@ func collectECSResources(ctx context.Context, client ecsAPI, tgClient targetGrou
 		// (it can be run later, or by a scheduled task elsewhere), so it is
 		// graded in every region; an unused region lists no family.
 		sw.collectLatestTaskDefinitions(ctx, client)
-		return sw.assets, nil, sw.partial, nil
+		return sw.assets, sw.edges, sw.partial, nil
 	}
 
 	// DescribeClusters takes at most 100 clusters per call.
@@ -382,6 +382,7 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	if taskDef == nil {
 		return
 	}
+	sw.edges = append(sw.edges, taskSecretEdges(serviceARN, "ecs_service", taskDef, sw.region, sw.accountID)...)
 	for _, cd := range taskDef.ContainerDefinitions {
 		name := awssdk.ToString(cd.Name)
 		if name == "" {

@@ -27,6 +27,9 @@ var capabilityReachTypes = map[string]bool{
 	// A principal that can read a high-value secret is a higher-value target. The
 	// secret inheriting the principal's exposure buys nothing, so DirReverse.
 	"accesses_secret": true,
+	// The workload half of accesses_secret: an ECS workload handed a secret at
+	// launch. Same reasoning, DirReverse.
+	"injects_secret": true,
 }
 
 // TestRegistryConsistency is the gate the old hand-maintained lists never had:

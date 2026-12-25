@@ -203,6 +203,9 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			}
 			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
 			escalation, detail := EscalationProven, ""
+			if why, reuse := roleReuseRules[p.Rule.ID]; reuse {
+				escalation, detail = EscalationUnknown, why
+			}
 			if len(p.ConditionGated) > 0 {
 				// A grant that holds only under an unevaluated Condition proves
 				// nothing: graded unknown, and no higher than medium.

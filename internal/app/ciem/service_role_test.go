@@ -24,7 +24,13 @@ func TestAnalyze_ControlPlaneServiceRoleRaisesNothing(t *testing.T) {
 		raises                        bool
 	}{
 		{"EKS cluster role", TrustEntryServiceOnly, trust(`{"Service":"eks.amazonaws.com"}`), false},
-		{"control-plane services only", TrustEntryServiceOnly, trust(`{"Service":["eks.amazonaws.com","cloudformation.amazonaws.com"]}`), false},
+		{"control-plane services only", TrustEntryServiceOnly, trust(`{"Service":["eks.amazonaws.com","config.amazonaws.com"]}`), false},
+		// CloudFormation reuses a stack's service role on UpdateStack and change
+		// sets, EventBridge and Scheduler fire existing targets with theirs, all
+		// without a PassRole: anyone driving the service acts as the role.
+		{"CloudFormation service role", TrustEntryServiceOnly, trust(`{"Service":"cloudformation.amazonaws.com"}`), true},
+		{"EventBridge role", TrustEntryServiceOnly, trust(`{"Service":"events.amazonaws.com"}`), true},
+		{"Scheduler role", TrustEntryServiceOnly, trust(`{"Service":"scheduler.amazonaws.com"}`), true},
 		{"EC2 instance role", TrustEntryServiceOnly, trust(`{"Service":"ec2.amazonaws.com"}`), true},
 		{"EKS Pod Identity role", TrustEntryServiceOnly, trust(`{"Service":"pods.eks.amazonaws.com"}`), true},
 		{"control plane beside a workload service", TrustEntryServiceOnly, trust(`{"Service":["eks.amazonaws.com","ec2.amazonaws.com"]}`), true},

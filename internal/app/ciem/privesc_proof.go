@@ -44,6 +44,16 @@ var assumeChainRules = map[string]string{
 // holder. A trust-policy rewrite needs no consent from the target.
 var needsTrust = map[string]bool{"aws-privesc-15": true}
 
+// roleReuseRules are the techniques that act as a role some existing resource
+// already holds (a CloudFormation stack's service role), with no PassRole and
+// no named target. Which stacks exist, and what their roles grant, is not
+// collected, so such a path is always an unknown escalation, never proven and
+// never dropped.
+var roleReuseRules = map[string]string{
+	"aws-privesc-29": "it acts as the service role of whatever stack it updates; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
+	"aws-privesc-30": "it acts as the service role of whatever stack its change set targets; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
+}
+
 // Escalation proof details, per rule shape.
 type proofWording struct{ proven, unknown string }
 

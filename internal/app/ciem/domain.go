@@ -45,7 +45,10 @@ import "time"
 // never proven; a PassRole grant pinned by iam:PassedToService to other
 // services raises no path for a technique that passes the role elsewhere;
 // a role only control-plane services can assume (an EKS cluster role)
-// raises none; an unknown admin verdict whose own policies hold an admin-wide
+// raises none, though a CloudFormation, EventBridge or Scheduler role, which
+// those services reuse without a PassRole, keeps its paths, and updating an
+// existing stack (UpdateStack, or a change set) is an unknown escalation into
+// its service role (aws-privesc-29/-30); an unknown admin verdict whose own policies hold an admin-wide
 // grant is stamped admin_grant, the census counts unconfirmed admins by
 // admin_grant and admin_unless_scp alone, and a Deny that takes admin away
 // is not admin even while the SCPs are unread.

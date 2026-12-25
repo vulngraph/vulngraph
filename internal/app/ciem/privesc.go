@@ -250,6 +250,10 @@ func buildSteps(rule PrivescRule, principal Principal) []string {
 		steps = append(steps, "Send commands to SSM-managed instances", "Commands execute with the instance's IAM role permissions")
 	case "aws-privesc-20":
 		steps = append(steps, "Create a new IAM user", "Attach an administrator policy to the new user", "Use the new user's credentials for full account access")
+	case "aws-privesc-29":
+		steps = append(steps, "Pick an existing stack that has a privileged service role", "Update it with a template that creates or changes resources the attacker controls", "CloudFormation applies the template as the stack's role, with no iam:PassRole")
+	case "aws-privesc-30":
+		steps = append(steps, "Create a change set on an existing stack that has a privileged service role", "Execute the change set", "CloudFormation applies it as the stack's role, with no iam:PassRole")
 	case "gcp-privesc-01":
 		steps = append(steps, "Call setIamPolicy on the GCP project or organization", "Grant the attacker's identity the roles/owner binding", "Principal now has full Owner access to the project")
 	case "gcp-privesc-02":

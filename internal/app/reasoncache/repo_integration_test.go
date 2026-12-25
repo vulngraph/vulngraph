@@ -31,7 +31,7 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	e := Entry{
-		FindingID: id, Fingerprint: "fp-1", ContextFingerprint: "ctx-1", ActionClass: "remediate", Summary: "s", Rationale: "r",
+		FindingID: id, Fingerprint: "fp-1", ContextFingerprint: "ctx-1", EvidenceFingerprint: "ev-1", ActionClass: "remediate", Summary: "s", Rationale: "r",
 		Outcome: "parked_for_approval", ConfidenceBand: "high", ConfidenceScore: 0.92,
 		EffectiveN: 4.5, SampleCount: 6, BlastRadius: 3, CoVeConcerns: []string{"destructive on prod"},
 		SafetyBand: "safe", DecidedAt: now,
@@ -42,6 +42,7 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "fp-1", got.Fingerprint)
 	require.Equal(t, "ctx-1", got.ContextFingerprint)
+	require.Equal(t, "ev-1", got.EvidenceFingerprint)
 	require.Equal(t, "remediate", got.ActionClass)
 	require.WithinDuration(t, now, got.DecidedAt, time.Second)
 	// The full 7-step trace round-trips, not just the plan.

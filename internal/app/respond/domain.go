@@ -77,6 +77,17 @@ type DecisionDetails struct {
 	// SampleCount is nil when the row does not carry it, which leaves its
 	// confidence reason unknown rather than a cold start.
 	SampleCount *int `json:"sample_count"`
+	// Summary and the blast radius are what the trail shows of the plan; an
+	// approval from the trail sends their digest (DecisionResponse.PlanDigest).
+	Summary               string `json:"summary"`
+	BlastRadius           int    `json:"blast_radius"`
+	BlastRadiusKnown      bool   `json:"blast_radius_known"`
+	BlastRadiusLowerBound bool   `json:"blast_radius_lower_bound"`
+	// Evidence and the rest of the conclusion rebuild the decision's binding
+	// (reasoncache.Binding), which the plan digest covers.
+	Evidence     string   `json:"evidence"`
+	SafetyBand   string   `json:"safety_band"`
+	CoVeConcerns []string `json:"cove_concerns"`
 }
 
 // ParseDecisionDetails reads a decision audit row's details JSON.
@@ -137,9 +148,17 @@ type Decision struct {
 	Outcome     Outcome
 	DecidedAt   time.Time
 	// Fingerprint is the context fingerprint this decision was made under —
-	// the same value the reasoning cache stores. A human approval (an email
-	// link) binds to it, so the approval lapses if the context changes.
+	// the same value the reasoning cache stores; a plan is reused only on it.
 	Fingerprint string
+	// Binding is the evidence and the conclusion (reasoncache.Binding): a
+	// human approval (an email link) and a governor's verdict bind to it, so
+	// they lapse when the evidence or the conclusion changes, not when a pod
+	// is rescheduled.
+	Binding string
+	// Evidence is the evidence fingerprint the decision rests on
+	// (reasoncache.EvidenceFingerprint), logged so the trail can tell a new
+	// footing from a repeat (selectEscalationHotspots).
+	Evidence string
 }
 
 // PatternVerdictMaxAge bounds how long a pattern verdict is trusted. A human

@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -435,4 +435,39 @@ test("a repeated-escalation row's findings link opens the All view", async () =>
   const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
   expect(search.get("view")).toBe("all");
   expect(search.get("q")).toBe("Role can escalate");
+});
+
+// A trail row offers a verdict only while it is the finding's pending plan
+// (the server sets plan_digest then); a historic row says so and points at
+// the queue instead, and an approval refused because the plan changed links
+// there too.
+test("only the current pending row offers a verdict, and a changed plan links to the queue", async () => {
+  const row = (id: string, digest?: string) => ({
+    id,
+    ts: "2026-06-14T00:00:03Z",
+    actor: "agent",
+    action: "decision",
+    target_type: "finding",
+    target_id: "f-" + id,
+    target_title: "Public bucket " + id,
+    confidence_reason: "measured",
+    details: JSON.stringify({ action_class: "remediate", outcome: "parked_for_approval", summary: "block public access " + id }),
+    ...(digest ? { plan_digest: digest } : {}),
+  });
+  server.use(
+    meHandler("admin"),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [row("current", "d-current"), row("historic")], next_cursor: "" })),
+    http.post("/api/queue/resolve", () => HttpResponse.json({ detail: "the plan changed" }, { status: 409 })),
+  );
+  renderApp("/decisions");
+
+  const reviews = await screen.findAllByRole("button", { name: /^review →$/i });
+  fireEvent.click(reviews[1]);
+  expect(await screen.findByTestId("historic-decision")).toHaveTextContent("not the plan pending now");
+  expect(screen.queryByRole("button", { name: /Approve fix/ })).not.toBeInTheDocument();
+
+  fireEvent.click(reviews[0]);
+  fireEvent.click(await screen.findByRole("button", { name: /Approve fix/ }));
+  const alert = (await screen.findByText(/The plan changed since this row was logged/)).closest("p") as HTMLElement;
+  expect(within(alert).getByRole("link", { name: /Review the current plan in the queue/ })).toBeInTheDocument();
 });

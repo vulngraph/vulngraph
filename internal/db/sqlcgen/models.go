@@ -836,6 +836,7 @@ type ReasoningCache struct {
 	BlastRadiusKnown      bool
 	ContextFingerprint    string
 	BlastRadiusLowerBound bool
+	EvidenceFingerprint   string
 }
 
 type RuntimeAlertDelivery struct {

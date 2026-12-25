@@ -5152,6 +5152,8 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
             details?: string;
+            /** @description Identifies what this row shows (the plan summary, the blast radius and whether it is a floor, and the conclusion: outcome, action class, confidence and safety bands, guardrails). Set only on the row that is the finding's pending decision now; a historic row, or a row logged before decisions carried their evidence, has none and offers no approval. An approval from the trail sends it as the resolve plan_digest, and is refused with 409 when the pending decision now shows anything else. */
+            plan_digest?: string;
         };
         DecisionPage: {
             items: components["schemas"]["Decision"][];
@@ -5208,7 +5210,7 @@ export interface components {
             };
             /** @description insufficient_confidence escalations made in cold start (no outcome history yet for their key). */
             cold_start_escalations: number;
-            /** @description Findings with three or more logged escalations in the last 30 days. A finding kept open on unchanged evidence is logged once, so re-confirming it never counts again. */
+            /** @description Findings escalated three or more times in the last 30 days, each time on new evidence or a new conclusion (action class, confidence and safety bands, guardrails). count is the number of changes of evidence or conclusion among the finding's escalations in time order: consecutive rows that repeat one, such as those logged once per sweep before repeats were deduplicated, count once, and a finding that changes back to an earlier footing counts every change. */
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
         /** @description A follow-up question about the decision named in the path. */
@@ -5479,6 +5481,8 @@ export interface components {
             count: number;
             resources: number;
             finding_ids: string[];
+            /** @description Identifies what this card shows: the plan summary (case and whitespace aside), the blast radius and whether it is a floor, and the conclusion (outcome, action class, confidence and safety bands, guardrails). An approval or risk acceptance of the card sends it back as plan_digest, and is refused with 409 when any of it changed since. */
+            plan_digest: string;
             sample_targets?: string[];
             /** Format: date-time */
             decided_at: string;
@@ -5533,6 +5537,8 @@ export interface components {
             /** @enum {string} */
             verdict: "approved" | "risk_accepted" | "denied";
             note?: string;
+            /** @description Required to approve or accept risk: the plan_digest of the queue card or decision row the governor read. 409 when the decisions now show another plan summary, blast radius or conclusion (a person approves the plan they saw). Not needed to deny. */
+            plan_digest?: string;
         };
         UnassessedCheck: {
             check_id: string;

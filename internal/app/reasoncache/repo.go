@@ -108,6 +108,7 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 		SafetyBand:            e.SafetyBand,
 		EscalationReason:      e.EscalationReason,
 		ContextFingerprint:    e.ContextFingerprint,
+		EvidenceFingerprint:   e.EvidenceFingerprint,
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
@@ -149,6 +150,7 @@ func entryFromRow(row sqlcgen.ReasoningCache) Entry {
 		FindingID:             row.FindingID,
 		Fingerprint:           row.Fingerprint,
 		ContextFingerprint:    row.ContextFingerprint,
+		EvidenceFingerprint:   row.EvidenceFingerprint,
 		ActionClass:           row.PlanActionClass,
 		Summary:               row.PlanSummary,
 		Rationale:             row.PlanRationale,

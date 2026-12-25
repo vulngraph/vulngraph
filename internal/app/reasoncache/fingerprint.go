@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -40,6 +42,22 @@ type FingerprintInput struct {
 	// behind the edges. Fingerprint hashes them with Extra, as one sorted
 	// list; ContextFingerprint leaves them out.
 	SweepExtra []string
+	// Members are the Extra parts that name individual members by id (the
+	// supply-chain workloads running a package): pods and tasks are replaced
+	// on every rollout, so their ids churn while nothing about the finding
+	// changed. Fingerprint and ContextFingerprint hash them with Extra, so
+	// the plan is still reasoned again; EvidenceFingerprint keeps only their
+	// kinds (MemberKinds).
+	Members []string
+
+	// BlastKinds and MemberKinds describe the blast-radius members (the seed
+	// excluded) and the Members without their ids, one entry per member: its
+	// type and what makes it matter (its environment, whether it is public),
+	// such as "rds_instance env=prod public=possible". Only
+	// EvidenceFingerprint reads them; the ids already cover them in
+	// Fingerprint.
+	BlastKinds  []string
+	MemberKinds []string
 }
 
 // LogicVersion identifies the CURRENT reasoning-cache fingerprint scheme — the
@@ -125,8 +143,12 @@ const LogicVersion = "v5"
 // in, prefixed with LogicVersion so a version bump invalidates every existing
 // entry (see LogicVersion's doc comment for the full invalidation story).
 func Fingerprint(in FingerprintInput) string {
+	return fingerprint(LogicVersion, in)
+}
+
+func fingerprint(prefix string, in FingerprintInput) string {
 	var b strings.Builder
-	b.WriteString(LogicVersion)
+	b.WriteString(prefix)
 	b.WriteByte('\n')
 	b.WriteString(in.FindingID)
 	b.WriteByte('\n')
@@ -150,7 +172,7 @@ func Fingerprint(in FingerprintInput) string {
 		}
 	}
 
-	extra := append(append([]string(nil), in.Extra...), in.SweepExtra...)
+	extra := slices.Concat(in.Extra, in.SweepExtra, in.Members)
 	sort.Strings(extra)
 	for _, e := range extra {
 		b.WriteString("x:")
@@ -173,4 +195,50 @@ func Fingerprint(in FingerprintInput) string {
 func ContextFingerprint(in FingerprintInput) string {
 	in.BlastAssetIDs, in.BlastTruncated, in.SweepExtra = nil, false, nil
 	return Fingerprint(in)
+}
+
+// evidenceVersion prefixes EvidenceFingerprint. It is not LogicVersion: a
+// reasoning-logic bump changes the full fingerprint, so every plan is
+// reasoned again, but it changes no evidence, so a plan that reaches the same
+// conclusion under it is no new decision. Bump it when the set of facts it
+// covers changes.
+const evidenceVersion = "evidence-v3"
+
+// EvidenceFingerprint identifies the evidence a decision rests on: what
+// respond.Decide compares to tell a new decision from a repeat
+// (sameEvidence), and what an approval is bound to (Binding). It never
+// selects a plan to reuse; only Fingerprint does. It is Fingerprint without
+// the ids that churn while the finding does not (a rollout replaces the pods
+// and tasks the walk reaches and the workloads running a package): the blast
+// members and the Members are kept as how many of each kind there are, to
+// within a doubling, so a replaced or rescaled pod is the same evidence while
+// a new kind of member (a production database, a public load balancer) or a
+// widened reach is not. Everything else, including the sweep parts (a walk
+// turning unknown, a new execution principal), still changes it.
+func EvidenceFingerprint(in FingerprintInput) string {
+	extra := slices.Clone(in.Extra)
+	if !in.BlastTruncated {
+		extra = append(extra, kindCounts("blast", in.BlastKinds)...)
+	}
+	in.Extra = append(extra, kindCounts("member", in.MemberKinds)...)
+	in.BlastAssetIDs, in.Members, in.BlastKinds, in.MemberKinds = nil, nil, nil, nil
+	return fingerprint(evidenceVersion, in)
+}
+
+// kindCounts is one part per distinct kind with its count to within a
+// doubling ("blast:k8s_pod env=prod<2^3"), and "<label>:none" when there are
+// no members, so an empty radius is not one with members of no kind.
+func kindCounts(label string, kinds []string) []string {
+	if len(kinds) == 0 {
+		return []string{label + ":none"}
+	}
+	counts := map[string]int{}
+	for _, k := range kinds {
+		counts[k]++
+	}
+	out := make([]string, 0, len(counts))
+	for k, n := range counts {
+		out = append(out, fmt.Sprintf("%s:%s<2^%d", label, k, bits.Len(uint(n))))
+	}
+	return out
 }

@@ -4087,6 +4087,7 @@
         "module:internal/app/respond/blast_graph.go",
         "module:internal/app/respond/blast_stale.go",
         "module:internal/app/respond/contextpack.go",
+        "module:internal/app/respond/evidence.go",
         "module:internal/app/respond/contextpack_build.go",
         "module:internal/app/respond/exposure_flags.go",
         "module:internal/app/respond/cove.go",
@@ -6571,8 +6572,10 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/reasoncache/binding.go",
         "module:internal/app/reasoncache/domain.go",
         "module:internal/app/reasoncache/fingerprint.go",
+        "module:internal/app/reasoncache/plan_digest.go",
         "module:internal/app/reasoncache/repo.go",
         "module:internal/app/reasoncache/service.go"
       ],
@@ -6771,6 +6774,7 @@
         "migration:migrations/postgres/00052_connector_environment.sql",
         "migration:migrations/postgres/00053_enrich_cache_logic_version.sql",
         "migration:migrations/postgres/00054_connector_not_offered.sql",
+        "migration:migrations/postgres/00059_reasoning_cache_evidence_fingerprint.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

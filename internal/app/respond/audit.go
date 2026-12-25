@@ -23,6 +23,7 @@ func auditFor(d Decision) AuditEvent {
 		"safety_band":                     d.SafetyBand,
 		"fix_location":                    d.FixLocation.fixLocationJSON(),
 		"outcome":                         string(d.Outcome),
+		"evidence":                        d.Evidence,
 	})
 	return AuditEvent{
 		TS:         d.DecidedAt,

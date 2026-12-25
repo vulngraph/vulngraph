@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Bot, Check, ChevronDown, ChevronUp, Edit2, Send, X } from "lucide-react";
-import { errorMessage, streamPost, type Decision } from "../lib/api";
+import { APIError, errorMessage, streamPost, type Decision } from "../lib/api";
 import { useIsAdmin, useResolveDecision } from "../lib/queries";
 import { type FixLocation } from "./SafetyBadge";
 import { ProposedFix } from "./ProposedFix";
@@ -139,8 +139,13 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
   const hasConcerns = (detail.cove_concerns?.length ?? 0) > 0;
   // Every state-changing plan gets the full fix breakdown; observe changes nothing.
   const proposesChange = !!detail.action_class && detail.action_class !== "observe";
-  const canAct =
-    (detail.outcome === "escalated" || detail.outcome === "parked_for_approval") && isAdmin;
+  const awaitsPerson = detail.outcome === "escalated" || detail.outcome === "parked_for_approval";
+  // Only the row that is the finding's pending decision now carries a
+  // plan_digest; a historic row (an older plan or conclusion) offers no
+  // verdict, so no click can apply to a plan its approver did not see.
+  const canAct = awaitsPerson && isAdmin && !!decision.plan_digest;
+  const historic = awaitsPerson && isAdmin && !decision.plan_digest;
+  const planChanged = resolve.error instanceof APIError && resolve.error.status === 409;
 
   const accentColor =
     tone === "teal" ? "var(--graph-teal)" :
@@ -159,6 +164,7 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
       cluster_key: clusterKey,
       action_class: detail.action_class ?? decision.action,
       verdict: v,
+      plan_digest: decision.plan_digest,
     });
   }
 
@@ -217,12 +223,23 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
           <X className="h-3.5 w-3.5" /> Deny
         </button>
       </div>
-      {resolve.isError && (
+      {resolve.isError && !planChanged && (
         <p role="alert" className="text-[11px] text-red">
           Couldn't record the verdict: {errorMessage(resolve.error)}
         </p>
       )}
+      {planChanged && (
+        <p role="alert" className="text-[11px] text-red">
+          The plan changed since this row was logged.{" "}
+          <Link to="/decisions" className="underline">Review the current plan in the queue</Link>.
+        </p>
+      )}
       {resolve.isSuccess && <p className="text-[11px] text-emerald">Verdict recorded.</p>}
+    </div>
+  ) : historic ? (
+    <div className="shrink-0 border-t border-border-subtle px-4 py-3 text-[11px] text-text-3" data-testid="historic-decision">
+      This is an earlier decision on this finding, not the plan pending now.{" "}
+      <Link to="/decisions" className="text-teal underline">Review the current plan in the queue</Link>.
     </div>
   ) : null;
 

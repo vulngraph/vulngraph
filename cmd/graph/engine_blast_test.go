@@ -119,9 +119,25 @@ type stubBlastAssets struct {
 	calls int
 	// staleErr fails BlastCorrelated: no current correlation sweep covers the seed.
 	staleErr error
+	// rows are the members' current rows ByIDs serves; rowsErr fails it.
+	rows    map[string]asset.Asset
+	rowsErr error
 }
 
 func (s *stubBlastAssets) BlastCorrelated(context.Context, string) error { return s.staleErr }
+
+func (s *stubBlastAssets) ByIDs(_ context.Context, ids []string) ([]asset.Asset, error) {
+	if s.rowsErr != nil {
+		return nil, s.rowsErr
+	}
+	var out []asset.Asset
+	for _, id := range ids {
+		if r, ok := s.rows[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
 
 func (s *stubBlastAssets) BlastRadius(_ context.Context, seedID string, _ int) (asset.BlastRadius, error) {
 	s.calls++

@@ -560,7 +560,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
 	})
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
-		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide))
+		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)).
+		WithCurrentPlans(reasonCacheSvc) // a trail row offers an approval only while it is the pending plan
 	samlDirectories, err := identity.ParseSAMLDirectories(getenv("IDENTITY_SAML_DIRECTORIES"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)

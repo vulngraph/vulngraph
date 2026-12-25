@@ -232,7 +232,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	// longer applies and the finding re-surfaces.
 	pending := entries[:0]
 	for _, e := range entries {
-		if fp, ok := resolved[e.FindingID]; ok && fp == e.Fingerprint {
+		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
 			continue
 		}
 		pending = append(pending, e)
@@ -394,6 +394,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		resources     map[string]bool
 		concerns      map[string]bool
 		resourceTypes map[string]int
+		shown         []reasoncache.PlanShown
 	}
 	groups := map[string]*agg{}
 	var order []string
@@ -432,6 +433,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		}
 		it.Count++
 		it.FindingIDs = append(it.FindingIDs, e.FindingID)
+		g.shown = append(g.shown, e.Shown())
 		if f.Score > it.WorstScore {
 			it.WorstScore = f.Score
 			it.WorstBand = f.ScoreBand
@@ -482,6 +484,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 	for _, key := range order {
 		g := groups[key]
 		g.item.Resources = len(g.resources)
+		g.item.PlanDigest = reasoncache.PlanDigest(g.shown)
 		for c := range g.concerns {
 			g.item.CoVeConcerns = append(g.item.CoVeConcerns, c)
 		}
@@ -526,6 +529,12 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) error {
 	if in.ActionClass != "" && in.ActionClass != targets.actionClass {
 		return fmt.Errorf("Resolve: %w: request says %q, the pending decisions say %q",
 			ErrTargetMismatch, in.ActionClass, targets.actionClass)
+	}
+	// An approval approves the plan its approver read: the summary and blast
+	// radius the card (or the email) showed, never one written since (ADR
+	// 087). A denial approves nothing and needs no digest.
+	if in.Verdict != VerdictDenied && in.PlanDigest != targets.planDigest() {
+		return fmt.Errorf("Resolve: %w", ErrPlanChanged)
 	}
 	ids, actionClass, fps := targets.ids, targets.actionClass, targets.fingerprints
 

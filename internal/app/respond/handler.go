@@ -14,6 +14,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/memory"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -51,7 +52,18 @@ type Handler struct {
 	decisions DecisionLister
 	findings  Findings
 	guide     RemediationGuide
+	current   CurrentPlans
 }
+
+// CurrentPlans reads the decisions pending now (reasoncache.Service), so a
+// trail row offers an approval only while it is the plan the queue shows.
+type CurrentPlans interface {
+	PendingFor(ctx context.Context, findingIDs []string) ([]reasoncache.Entry, error)
+}
+
+// WithCurrentPlans wires the pending-decision read behind the trail's
+// plan_digest. Without it no trail row offers an approval.
+func (h *Handler) WithCurrentPlans(c CurrentPlans) *Handler { h.current = c; return h }
 
 func NewHandler(d DecisionLister, f Findings) *Handler { return &Handler{decisions: d, findings: f} }
 
@@ -80,6 +92,11 @@ type DecisionResponse struct {
 	// thin_history, measured, or unknown when the details do not say.
 	ConfidenceReason string `json:"confidence_reason"`
 	Details          string `json:"details,omitempty"`
+	// PlanDigest identifies the summary and blast radius this row shows
+	// (reasoncache.PlanDigest). An approval from the trail sends it, and is
+	// refused when the pending decision now shows another plan. Set only on
+	// a decision that awaits a person.
+	PlanDigest string `json:"plan_digest,omitempty"`
 }
 
 // RemediationResponse is the executor action that would carry out the
@@ -179,13 +196,49 @@ func (h *Handler) DecisionsPage(ctx context.Context, cursor string, limit int, f
 			Remediation:      h.remediation(f, e.Details),
 			ConfidenceReason: string(decisionConfidenceReason(e.Details)),
 			Details:          cleanDetailsText(e.Details),
+			PlanDigest:       planDigestOf(e.TargetID, cleanDetailsText(e.Details)),
 		}
 	}
+	h.keepCurrentPlanDigests(ctx, page.Items)
 	if len(events) == limit {
 		last := events[len(events)-1]
 		page.NextCursor = encodeCursor(last.TS, last.ID)
 	}
 	return page, nil
+}
+
+// keepCurrentPlanDigests keeps a row's plan_digest only while it is what the
+// finding's pending decision shows now: the current row of a decision that
+// awaits a person. A historic row (an older plan, a conclusion since changed,
+// a decision since resolved) carries none, so it offers no approval. A failed
+// read, or no reader wired, keeps none: an approval is then made from the
+// queue, never against a plan that may be stale.
+func (h *Handler) keepCurrentPlanDigests(ctx context.Context, items []DecisionResponse) {
+	var ids []string
+	for _, it := range items {
+		if it.PlanDigest != "" {
+			ids = append(ids, it.TargetID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	current := map[string]string{} // finding id -> the plan digest its pending decision shows
+	if h.current != nil {
+		pending, err := h.current.PendingFor(ctx, ids)
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Int("rows", len(ids)).
+				Msg("decisions: pending plans unreadable — no trail row offers an approval")
+		}
+		for _, e := range pending {
+			current[e.FindingID] = reasoncache.PlanDigest([]reasoncache.PlanShown{e.Shown()})
+		}
+	}
+	for i := range items {
+		if d, ok := current[items[i].TargetID]; !ok || d != items[i].PlanDigest {
+			items[i].PlanDigest = ""
+		}
+	}
 }
 
 // cleanDetailsText applies CleanPlanText to the plan text in a recorded
@@ -293,9 +346,10 @@ func (h *Handler) DecisionsSummaryReport(ctx context.Context) (DecisionsSummaryR
 				hErr = fmt.Errorf("escalation hotspots panicked: %v", p)
 			}
 		}()
-		// Logged escalations in the hotspot window: Decide logs one only on
-		// changed evidence or a changed conclusion, so an unchanged open
-		// escalation kept across sweeps never counts twice.
+		// Changes of footing among the logged escalations in the hotspot
+		// window (selectEscalationHotspots): consecutive rows on the same
+		// evidence and conclusion count once, so the rows logged once per
+		// sweep before Decide deduplicated repeats never inflate a count.
 		hotspots, hErr = h.decisions.EscalationHotspots(ctx)
 	})
 	wg.Wait()
@@ -376,6 +430,24 @@ func (h *Handler) remediation(f finding.Finding, details string) *RemediationRes
 		Action: g.Action, Change: g.Change, Destructive: g.Destructive,
 		Reversible: g.Reversible, Rollback: g.Rollback, CLI: g.CLI,
 	}
+}
+
+// planDigestOf is the digest of what a decision row shows (the plan, its
+// blast radius and the conclusion: reasoncache.PlanDigest), rebuilt from the
+// row's details as the cache entry's is. It is "" unless the decision awaits
+// a person (parked or escalated), and for a row logged before the evidence
+// existed, which cannot rebuild its binding: an approval from it then sends
+// no digest and is refused, which fails safe.
+func planDigestOf(findingID, details string) string {
+	d, err := ParseDecisionDetails(details)
+	if err != nil || findingID == "" || d.Evidence == "" || d.Outcome != OutcomeParked && d.Outcome != OutcomeEscalated {
+		return ""
+	}
+	return reasoncache.PlanDigest([]reasoncache.PlanShown{{
+		FindingID: findingID, Summary: d.Summary, BlastRadius: d.BlastRadius, BlastRadiusKnown: d.BlastRadiusKnown,
+		BlastRadiusLowerBound: d.BlastRadiusLowerBound,
+		Binding:               reasoncache.Binding(d.Evidence, string(d.Outcome), d.ActionClass, d.ConfidenceBand, d.SafetyBand, d.CoVeConcerns),
+	}})
 }
 
 // decisionConfidenceReason reads a decision row's confidence reason. Details

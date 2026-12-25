@@ -1,0 +1,198 @@
+package respond
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/pkg/log"
+)
+
+// MemberFacts reads what a decision's evidence needs to know about the assets
+// it names by id (the blast members, the workloads running a package) to
+// count them by kind: their rows (environment, public access in metadata,
+// public IP) and the exposure their fresh exposed_to_internet edges claim
+// (S3 public by policy and the like, which is an edge property, not a
+// column). asset.Service implements it. Optional: without it every member
+// counts by id, so nothing dedupes across an id change.
+type MemberFacts interface {
+	ByIDs(ctx context.Context, ids []string) ([]asset.Asset, error)
+	// ExposureClaimsFresh is ExposureClaims and whether the exposure sweep
+	// behind them is fresh (asset.Service.ExposureClaimsFresh): without a
+	// fresh sweep a missing claim is unknown, not "not public".
+	ExposureClaimsFresh(ctx context.Context, ids []string) (map[string]string, bool, error)
+}
+
+// WithMemberFacts wires the member reads the evidence fingerprint counts by
+// kind. Call before Decide.
+func (s *Service) WithMemberFacts(m MemberFacts) *Service { s.memberFacts = m; return s }
+
+// memberFacts are the member reads for one decision. A part not known is
+// never read as "private, unknown environment": its members count by id.
+type memberFacts struct {
+	exposure       map[string]string
+	exposureKnown  bool
+	exposureFresh  bool
+	workloads      map[string]asset.Asset
+	workloadsKnown bool
+}
+
+// readMemberFacts reads the exposure claims of the blast members and the
+// workloads, and the workloads' rows (the blast walk carries its members'
+// rows already). Both reads are bounded: the walk stops at its node budget,
+// and the workloads at maxWorkloads.
+func (s *Service) readMemberFacts(ctx context.Context, br asset.BlastRadius, pack ContextPack) memberFacts {
+	var facts memberFacts
+	if s.memberFacts == nil {
+		return facts
+	}
+	var workloadIDs []string
+	if pack.SupplyChain != nil {
+		for _, w := range pack.SupplyChain.Workloads {
+			workloadIDs = append(workloadIDs, w.ID)
+		}
+	}
+	ids := append(assetIDs(reachableAssets(br.Assets)), workloadIDs...)
+	logger := log.FromContext(ctx)
+	if len(ids) == 0 {
+		facts.exposureKnown, facts.exposureFresh = true, true
+	} else if claims, fresh, err := s.memberFacts.ExposureClaimsFresh(ctx, ids); err != nil {
+		logger.Warn().Err(err).Str("finding_id", pack.Finding.ID).
+			Msg("respond: member exposure unreadable — members count by id in the evidence")
+	} else {
+		facts.exposure, facts.exposureKnown, facts.exposureFresh = claims, true, fresh
+	}
+	if len(workloadIDs) == 0 {
+		facts.workloadsKnown = true
+		return facts
+	}
+	rows, err := s.memberFacts.ByIDs(ctx, workloadIDs)
+	if err != nil {
+		logger.Warn().Err(err).Str("finding_id", pack.Finding.ID).
+			Msg("respond: workload rows unreadable — workloads count by id in the evidence")
+		return facts
+	}
+	facts.workloads, facts.workloadsKnown = make(map[string]asset.Asset, len(rows)), true
+	for _, r := range rows {
+		facts.workloads[r.ID] = r
+	}
+	return facts
+}
+
+// fingerprintInput is everything Decide fingerprints for f: the reasoning
+// fingerprint's facts, and the kinds of the members it names by id, for the
+// evidence fingerprint (reasoncache.EvidenceFingerprint).
+func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack, facts memberFacts) reasoncache.FingerprintInput {
+	in := reasoncache.FingerprintInput{
+		FindingID: f.ID, CheckID: f.CheckID, Type: f.Type,
+		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
+		BlastAssetIDs: assetIDs(br.Assets), BlastTruncated: br.Truncated, SeedID: f.ResourceID,
+		BlastKinds: blastKinds(br, facts),
+	}
+	in.Extra, in.SweepExtra = pack.fingerprintParts()
+	in.Members, in.MemberKinds = pack.fingerprintMembers(), workloadKinds(pack, facts)
+	return in
+}
+
+// blastKinds describes each reachable asset without its id: its type, its
+// environment, and its public access (in its metadata, a public IP, or the
+// exposure its edges claim). A pod replaced by a production database, or by a
+// public load balancer, is then new evidence though the radius kept its size.
+// When the walk could not read its members' rows
+// (asset.BlastRadius.MemberFactsUnread), or their exposure could not be read,
+// their kind is unknown, so each member is its own kind, by id: a replaced
+// member is then new evidence, never assumed to be like the one before.
+func blastKinds(br asset.BlastRadius, facts memberFacts) []string {
+	assets := reachableAssets(br.Assets)
+	kinds := newKindList(len(assets))
+	for _, a := range assets {
+		if br.MemberFactsUnread || !facts.exposureKnown {
+			kinds.add("id="+a.ID, false)
+			continue
+		}
+		kinds.add(memberKind(a, facts.exposure[a.ID], facts.exposureFresh))
+	}
+	return kinds.out
+}
+
+// kindList collects member kinds. A pod counts once per owning controller
+// (memberKind): a surge or a rollout runs one, two or more pods of the same
+// Deployment, StatefulSet, DaemonSet or Job, and that count is no evidence.
+type kindList struct {
+	out         []string
+	controllers map[string]bool
+}
+
+func newKindList(n int) *kindList {
+	return &kindList{out: make([]string, 0, n), controllers: map[string]bool{}}
+}
+
+func (k *kindList) add(kind string, byController bool) {
+	if byController {
+		if k.controllers[kind] {
+			return
+		}
+		k.controllers[kind] = true
+	}
+	k.out = append(k.out, kind)
+}
+
+// workloadKinds describes each workload running the package as blastKinds
+// does a blast member, from its row; a workload whose row or exposure could
+// not be read counts by id. A workload with no row (not in the inventory) is
+// its type alone, as the walk's stub for a missing row is.
+func workloadKinds(pack ContextPack, facts memberFacts) []string {
+	if pack.SupplyChain == nil {
+		return nil
+	}
+	kinds := newKindList(len(pack.SupplyChain.Workloads))
+	for _, w := range pack.SupplyChain.Workloads {
+		if !facts.workloadsKnown || !facts.exposureKnown {
+			kinds.add("id="+w.ID, false)
+			continue
+		}
+		row, ok := facts.workloads[w.ID]
+		if !ok {
+			row = asset.Asset{ID: w.ID}
+		}
+		row.Type = w.Type
+		kinds.add(memberKind(row, facts.exposure[w.ID], facts.exposureFresh))
+	}
+	return kinds.out
+}
+
+// memberKind is "<type> env=<environment>" and, when anything says the asset
+// is public, " public=<every such signal>"; byController reports a pod named
+// by its owning controller ("controller=Deployment:<cluster>/<ns>/<name>"),
+// which counts once however many of its pods run. A member of a type the
+// exposure sweep evaluates with no claim is not public only while that sweep
+// is fresh (exposureFresh); otherwise its exposure is unknown, and it counts
+// by id rather than as private.
+func memberKind(a asset.Asset, claim string, exposureFresh bool) (kind string, byController bool) {
+	if claim == "" && !exposureFresh && graphschema.IsExposureEvaluated(a.Type) {
+		return "id=" + a.ID, false
+	}
+	kind = a.Type + " env=" + string(asset.ClassifyEnvironment(a).Env)
+	var public []string
+	if p := a.Metadata[asset.EdgePropPublicAccess]; p != "" {
+		public = append(public, p)
+	}
+	if a.PublicIP != "" {
+		public = append(public, "ip")
+	}
+	if claim != "" {
+		public = append(public, "edge:"+claim)
+	}
+	if len(public) > 0 {
+		slices.Sort(public)
+		kind += " public=" + strings.Join(public, "+")
+	}
+	if owner := a.Metadata["owner_kind"]; a.Type == "k8s_pod" && owner != "" {
+		return kind + " controller=" + owner + ":" + a.Region + "/" + a.Metadata["namespace"] + "/" + a.Metadata["owner_name"], true
+	}
+	return kind, false
+}

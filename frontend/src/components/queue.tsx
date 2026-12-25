@@ -251,6 +251,7 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
             cluster_key: q.cluster_key,
             action_class: q.action_class,
             verdict: v,
+            plan_digest: q.plan_digest,
             note: `bulk verdict across ${group.length} clusters of ${sameCheck ? head.check_id || head.title : family(head.title)}`,
           });
           resolvedKeys.current.add(q.cluster_key);
@@ -386,6 +387,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
       cluster_key: q.cluster_key,
       action_class: q.action_class,
       verdict: v,
+      plan_digest: q.plan_digest,
     });
   }
 

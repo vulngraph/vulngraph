@@ -15,9 +15,12 @@ import (
 
 // resolveTargets is the server-side view of what a verdict applies to.
 type resolveTargets struct {
-	ids          []string          // deduplicated, request order
-	actionClass  string            // shared by every target's pending decision
-	fingerprints map[string]string // finding id -> current context fingerprint
+	ids         []string // deduplicated, request order
+	actionClass string   // shared by every target's pending decision
+	// fingerprints is each finding's current decision binding
+	// (reasoncache.Entry.Binding: the evidence and the conclusion), what a
+	// verdict is stored with and a link is signed over.
+	fingerprints map[string]string
 	entries      []reasoncache.Entry
 }
 
@@ -49,7 +52,7 @@ func (s *Service) pendingTargets(ctx context.Context, findingIDs []string) (reso
 		if !ok {
 			return resolveTargets{}, fmt.Errorf("%w: %s", ErrNotPending, id)
 		}
-		if fp, done := resolved[id]; done && fp == e.Fingerprint {
+		if fp, done := resolved[id]; done && boundTo(fp, e) {
 			return resolveTargets{}, fmt.Errorf("%w: %s", ErrAlreadyResolved, id)
 		}
 		switch {
@@ -60,13 +63,32 @@ func (s *Service) pendingTargets(ctx context.Context, findingIDs []string) (reso
 				ErrTargetMismatch, t.actionClass, e.ActionClass)
 		}
 		t.ids = append(t.ids, id)
-		t.fingerprints[id] = e.Fingerprint
+		t.fingerprints[id] = e.Binding()
 		t.entries = append(t.entries, e)
 	}
 	if len(t.ids) == 0 {
 		return resolveTargets{}, ErrNoTargets
 	}
 	return t, nil
+}
+
+// planDigest is the digest of the plan the targets show now
+// (reasoncache.PlanDigest).
+func (t resolveTargets) planDigest() string {
+	shown := make([]reasoncache.PlanShown, len(t.entries))
+	for i, e := range t.entries {
+		shown[i] = e.Shown()
+	}
+	return reasoncache.PlanDigest(shown)
+}
+
+// boundTo reports whether a verdict stored with fp still holds for the
+// decision in e: fp is its binding (the evidence and the conclusion), so a
+// rescheduled pod keeps the verdict while new evidence or a new conclusion
+// re-surfaces the finding. A verdict stored before the binding existed holds
+// while the full fingerprint it was stored with is unchanged.
+func boundTo(fp string, e reasoncache.Entry) bool {
+	return fp != "" && (fp == e.Binding() || fp == e.Fingerprint)
 }
 
 // decisionSetHash identifies an exact set of decisions: each finding id with

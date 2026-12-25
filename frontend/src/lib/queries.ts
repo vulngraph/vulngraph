@@ -1536,6 +1536,9 @@ export interface ResolveInput {
   action_class?: string;
   verdict: "approved" | "risk_accepted" | "denied";
   note?: string;
+  // The digest of the plan the governor read (the card's or the decision
+  // row's plan_digest): an approval of any other plan is refused.
+  plan_digest?: string;
 }
 
 // useResolveDecision records the governor's verdict on a queued cluster, then

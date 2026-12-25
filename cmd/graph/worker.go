@@ -385,6 +385,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	).WithFactors(signalRepo). // per-source score breakdown → reason prompt
 					WithEPSS(epssCache).                             // live EPSS probability for CVE findings
 					WithRepositoryLineage(assetSvc).                 // bounded repository deployment lineage
+					WithMemberFacts(assetSvc).                       // member kinds for the decision evidence
 					WithWorkloadInventory(assetSvc).                 // deploy state of a package: absent only when every runtime is inventoried
 					WithRisk(httpsrv.AssetRiskProvider(findingSvc)). // reachable assets ranked by their worst finding
 					WithOwnerTagKeys(ownerTagKeys(getenv)).          // same owner keys enrich routes by

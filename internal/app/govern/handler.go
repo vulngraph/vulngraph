@@ -53,15 +53,17 @@ type QueueItemResponse struct {
 	// BlastRadiusLowerBound is true when any finding's walk was a floor: the
 	// cluster reaches at least BlastRadius assets, maybe more (an AWS role's
 	// data-plane and out-of-inventory assume grants are not modelled).
-	BlastRadiusLowerBound bool      `json:"blast_radius_lower_bound"`
-	CoVeConcerns          []string  `json:"cove_concerns,omitempty"`
-	SafetyBand            string    `json:"safety_band,omitempty"`
-	UnusedCount           int       `json:"unused_count"`
-	Count                 int       `json:"count"`
-	Resources             int       `json:"resources"`
-	FindingIDs            []string  `json:"finding_ids"`
-	SampleTargets         []string  `json:"sample_targets,omitempty"`
-	DecidedAt             time.Time `json:"decided_at"`
+	BlastRadiusLowerBound bool     `json:"blast_radius_lower_bound"`
+	CoVeConcerns          []string `json:"cove_concerns,omitempty"`
+	SafetyBand            string   `json:"safety_band,omitempty"`
+	UnusedCount           int      `json:"unused_count"`
+	Count                 int      `json:"count"`
+	Resources             int      `json:"resources"`
+	FindingIDs            []string `json:"finding_ids"`
+	// PlanDigest is what an approval of this card sends back (plan_digest).
+	PlanDigest    string    `json:"plan_digest"`
+	SampleTargets []string  `json:"sample_targets,omitempty"`
+	DecidedAt     time.Time `json:"decided_at"`
 	// ConfidenceEffectiveN, ConfidenceGap, and Unlocks are the teaching-value
 	// annotation (empty/zero when no confidence reader is wired).
 	ConfidenceEffectiveN float64 `json:"confidence_effective_n"`
@@ -195,6 +197,7 @@ func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) 
 			Count:                 it.Count,
 			Resources:             it.Resources,
 			FindingIDs:            it.FindingIDs,
+			PlanDigest:            it.PlanDigest,
 			SampleTargets:         it.SampleTargets,
 			DecidedAt:             it.DecidedAt,
 			ConfidenceEffectiveN:  it.ConfidenceEffectiveN,
@@ -214,6 +217,7 @@ type resolveRequest struct {
 	ActionClass string   `json:"action_class"`
 	Verdict     string   `json:"verdict"`
 	Note        string   `json:"note"`
+	PlanDigest  string   `json:"plan_digest"`
 }
 
 // Resolve records a governor's verdict on a queued cluster. The actor is the
@@ -238,8 +242,11 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 		Verdict:     Verdict(req.Verdict),
 		Actor:       actor(r),
 		Note:        req.Note,
+		PlanDigest:  req.PlanDigest,
 	})
 	switch {
+	case errors.Is(err, ErrPlanChanged):
+		errs.WriteHTTPError(w, errs.Conflict("the plan changed since this card was loaded — review the current plan before approving"))
 	case errors.Is(err, ErrBadVerdict):
 		errs.WriteHTTPError(w, errs.InvalidInput("verdict must be approved, risk_accepted, or denied"))
 	case errors.Is(err, ErrNoTargets):
@@ -340,6 +347,8 @@ func (h *Handler) writeLinkError(w http.ResponseWriter, r *http.Request, err err
 	switch {
 	case errors.Is(err, ErrAlreadyResolved):
 		msg = "This link was already used, or the decision was already resolved."
+	case errors.Is(err, ErrPlanChanged):
+		msg = "The plan changed since this email. Review it in Vulngraph."
 	case errors.Is(err, ErrNotPending), errors.Is(err, ErrTargetMismatch):
 		msg = "This decision has changed since the email was sent. Review it in the decision queue instead."
 	case errors.Is(err, ErrLinkCannotApprove):

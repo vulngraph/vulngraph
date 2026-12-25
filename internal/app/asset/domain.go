@@ -576,6 +576,12 @@ type BlastRadius struct {
 	// (BlastLowerBound): the walk holds an identity part of whose reach the
 	// graph does not model.
 	LowerBound string `json:",omitempty"`
+	// MemberFactsUnread: the walk found its members but could not read their
+	// rows (their tags and metadata), so what kind of asset each one is
+	// beyond its type (its environment, its public access) is unknown. Only
+	// the in-memory engine walk can leave it set: it hydrates the facts the
+	// ClickHouse walk reads with its members.
+	MemberFactsUnread bool `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of

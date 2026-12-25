@@ -111,3 +111,18 @@ test("a failed single verdict shows an error instead of failing silently", async
   expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't record the verdict: You don't have permission/);
   expect(screen.getByRole("button", { name: /Approve/ })).toBeEnabled();
 });
+
+test("an approval sends back the digest of the plan its card showed", async () => {
+  const bodies: { plan_digest?: string }[] = [];
+  server.use(
+    http.post("/api/queue/resolve", async ({ request }) => {
+      bodies.push((await request.json()) as { plan_digest?: string });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  renderWithClient(<QueueCard item={{ ...item("solo"), plan_digest: "digest-of-the-card" }} isAdmin />);
+  fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+
+  await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ plan_digest: "digest-of-the-card" })]));
+});

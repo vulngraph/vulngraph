@@ -54,7 +54,9 @@ import "time"
 // is not admin even while the SCPs are unread.
 // v9: a grant held only under a service-prefixed resource tag Condition
 // (ec2:ResourceTag/*, s3:ExistingObjectTag/*) is an unknown escalation at
-// most medium, as one under aws:ResourceTag already was, never proven.
+// most medium, as one under aws:ResourceTag already was, never proven; a
+// resource-tag condition does not restrict a holder with a free Allow of
+// the service's tag action (or tag:TagResources) over the gated resources.
 const LogicVersion = "v9"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture

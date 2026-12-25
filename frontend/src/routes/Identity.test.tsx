@@ -249,7 +249,15 @@ test("Machine roles admin chips and count come from the server admin verdict", a
     meHandler("viewer"),
     censusHandler({ roles: { total: 4, by_class: { workload: 4 }, stale_by_class: {} } }),
     http.get("/api/assets", ({ request }) => {
-      if (new URL(request.url).searchParams.get("type") !== "iam_role") {
+      const type = new URL(request.url).searchParams.get("type");
+      if (type === "gcp_service_account") {
+        // No server admin verdict: unknown, never clean.
+        return HttpResponse.json({
+          items: [{ id: "sa:deployer", type: "gcp_service_account", name: "deployer-sa", provider: "gcp", account_id: "example-project", metadata: { roles: "roles/owner" } }],
+          next_cursor: "",
+        });
+      }
+      if (type !== "iam_role") {
         return HttpResponse.json({ items: [], next_cursor: "" });
       }
       return HttpResponse.json({
@@ -274,9 +282,38 @@ test("Machine roles admin chips and count come from the server admin verdict", a
   expect(await row("break-glass")).not.toHaveTextContent(/admin (unconfirmed|unknown)/i);
   expect(await row("scp-gated")).toHaveTextContent(/admin unconfirmed/i);
   expect(await row("unread")).toHaveTextContent(/admin unknown/i);
+  expect(await row("deployer-sa")).toHaveTextContent(/admin unknown/i);
   expect(screen.getByText("1 admin")).toBeInTheDocument();
   expect(screen.getByText("1 admin unconfirmed")).toBeInTheDocument();
   expect(screen.queryByText(/admin policy/)).not.toBeInTheDocument();
+});
+
+// A directory identity (Google Workspace) carries an is_admin of its own,
+// not the CIEM verdict, and its chip reads it.
+test("People rows show a Workspace identity's own admin flag", async () => {
+  server.use(
+    meHandler("viewer"),
+    censusHandler(),
+    http.get("/api/assets", ({ request }) => {
+      if (new URL(request.url).searchParams.get("type") !== "human_identity") {
+        return HttpResponse.json({ items: [], next_cursor: "" });
+      }
+      return HttpResponse.json({
+        items: [
+          { id: "p:admin", type: "human_identity", name: "admin@example.com", provider: "google_workspace", metadata: { is_admin: "true", full_name: "Admin Person" } },
+          { id: "p:user", type: "human_identity", name: "user@example.com", provider: "google_workspace", metadata: { is_admin: "false", full_name: "Plain Person" } },
+        ],
+        next_cursor: "",
+      });
+    }),
+  );
+
+  renderApp("/investigate/identity");
+  fireEvent.click(await screen.findByRole("button", { name: /People/ }));
+
+  const row = async (name: string) => (await screen.findByText(name)).closest("button") as HTMLElement;
+  expect(await row("Admin Person")).toHaveTextContent(/admin/i);
+  expect(await row("Plain Person")).not.toHaveTextContent(/admin/i);
 });
 
 // sort=risk ranks the whole estate and the API answers 400 when it is combined

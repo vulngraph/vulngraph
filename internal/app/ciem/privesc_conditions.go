@@ -53,15 +53,56 @@ func restricting(key string) bool {
 
 // resourceTagKey reports whether a lower-cased condition key reads a tag on
 // the resource acted on: <service>:resourcetag/<key> for any service (aws
-// included), or s3:existingobjecttag/<key>. Retagging a resource takes a
-// grant no rule requires, so such an Allow may cover only resources the
-// holder already controls, such as its own instance.
+// included), or s3:existingobjecttag/<key>. Such an Allow may cover only
+// resources someone else tagged, such as the holder's own instance, unless
+// the holder can set the tag itself (holderSetsTag).
 func resourceTagKey(key string) bool {
 	service, rest, ok := strings.Cut(key, ":")
 	if !ok || service == "" {
 		return false
 	}
 	return strings.HasPrefix(rest, "resourcetag/") || strings.HasPrefix(key, "s3:existingobjecttag/")
+}
+
+// tagActions are the actions that set a tag a service's resource-tag
+// condition key reads. tagFallbackAction (the Resource Groups Tagging API)
+// tags a resource of any service.
+var tagActions = map[string][]string{
+	"ec2": {"ec2:CreateTags"},
+	"iam": {"iam:TagRole", "iam:TagUser", "iam:TagPolicy", "iam:TagInstanceProfile"},
+	"s3":  {"s3:PutObjectTagging"},
+}
+
+const tagFallbackAction = "tag:TagResources"
+
+// holderSetsTag reports whether the holder can set the resource tag that key
+// (a condition on an Allow of action over scope) reads: a free Allow (no
+// restricting condition of its own, no Deny over it) of the service's tag
+// action on a resource covering scope. Such a holder tags any resource and
+// then acts on it, so the condition does not restrict it. The service of an
+// aws:ResourceTag key is the gated action's.
+func holderSetsTag(permissions []EffectivePermission, key, action, scope string, holder holderTags) bool {
+	lk := strings.ToLower(key)
+	if !resourceTagKey(lk) {
+		return false
+	}
+	service, _, _ := strings.Cut(lk, ":")
+	if service == "aws" {
+		service, _, _ = strings.Cut(strings.ToLower(action), ":")
+	}
+	actions := append(slices.Clone(tagActions[service]), tagFallbackAction)
+	for _, tagAction := range actions {
+		for _, t := range permissions {
+			if t.Effect != EffectAllow || !t.MatchesAction(tagAction) || !t.CoversResource(scope) {
+				continue
+			}
+			if scopeDenied(permissions, tagAction, scope, t.Grant) || len(restrictingConditionKeys(t.Conditions, holder)) > 0 {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // holderTags is what a Condition on aws:PrincipalTag is judged against: the
@@ -130,6 +171,9 @@ func conditionGate(rule PrivescRule, permissions []EffectivePermission, holder h
 					residual = slices.DeleteFunc(residual, func(k string) bool { return strings.EqualFold(k, keyPassedToService) })
 				}
 			}
+			residual = slices.DeleteFunc(residual, func(k string) bool {
+				return holderSetsTag(permissions, k, action, scope, holder)
+			})
 			if len(residual) == 0 {
 				free = true
 				break

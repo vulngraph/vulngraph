@@ -55,21 +55,60 @@ func TestAnalyze_OnlyRestrictingConditionKeysLeaveAPathUnproven(t *testing.T) {
 	}
 }
 
-// The live shape: a role may change attributes only of the instance tagged
-// with its own name (ec2:ResourceTag/Name), the instance it already runs on,
-// and holds no ec2:CreateTags to tag another. That grant was read as
-// unconditional and graded a proven escalation. A service-prefixed resource
-// tag restricts the holder as aws:ResourceTag does, so the path is unknown,
-// at most medium.
-func TestAnalyze_ServiceResourceTagConditionLeavesThePathUnknown(t *testing.T) {
-	role := conditionRole(t, "exit-node-role", condAllow("ec2:ModifyInstanceAttribute",
-		"arn:aws:ec2:us-east-2:111111111111:instance/*",
-		map[string]any{"StringEquals": map[string]any{"ec2:ResourceTag/Name": "exit-node-a"}}))
-	f, ok := findingsByRule(AnalyzeIAMAssets(t.Context(), []asset.Asset{role}), role.ID)["aws-privesc-18"]
-	require.True(t, ok)
-	require.Equal(t, EscalationUnknown, f.Escalation)
-	require.Contains(t, f.EscalationDetail, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)")
-	require.Equal(t, SeverityMedium, f.Severity)
+// A role may change attributes only of the instance tagged with its own name
+// (ec2:ResourceTag/Name), the instance it already runs on. That grant was
+// read as unconditional and graded a proven escalation. A service-prefixed
+// resource tag restricts the holder as aws:ResourceTag does, so the path is
+// unknown, at most medium, unless the holder can set the tag itself: a free
+// Allow of the service's tag action (or tag:TagResources) over the gated
+// scope lets it tag any instance and then modify it, so the path stays
+// proven.
+func TestAnalyze_ResourceTagConditionRestrictsUnlessTheHolderSetsTheTag(t *testing.T) {
+	const instances = "arn:aws:ec2:us-east-2:111111111111:instance/*"
+	tagged := func(key, value string) map[string]any {
+		return map[string]any{"StringEquals": map[string]any{key: value}}
+	}
+	modify := condAllow("ec2:ModifyInstanceAttribute", instances, tagged("ec2:ResourceTag/Name", "web-1"))
+	for _, tc := range []struct {
+		name       string
+		rule       string
+		statements []map[string]any
+		want       string
+		severity   string
+		detail     string
+	}{
+		{"no tag grant", "aws-privesc-18", []map[string]any{modify},
+			EscalationUnknown, SeverityMedium, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)"},
+		{"unconditional ec2:CreateTags", "aws-privesc-18", []map[string]any{modify, condAllow("ec2:CreateTags", "*", nil)},
+			EscalationProven, SeverityHigh, ""},
+		{"tag:TagResources fallback", "aws-privesc-18", []map[string]any{modify, condAllow("tag:TagResources", "*", nil)},
+			EscalationProven, SeverityHigh, ""},
+		{"ec2:CreateTags under its own resource tag", "aws-privesc-18",
+			[]map[string]any{modify, condAllow("ec2:CreateTags", "*", tagged("ec2:ResourceTag/Name", "web-1"))},
+			EscalationUnknown, SeverityMedium, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)"},
+		{"ec2:CreateTags on a narrower scope", "aws-privesc-18",
+			[]map[string]any{modify, condAllow("ec2:CreateTags", "arn:aws:ec2:us-east-2:111111111111:instance/i-0example", nil)},
+			EscalationUnknown, SeverityMedium, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)"},
+		{"another service's tag action", "aws-privesc-18",
+			[]map[string]any{modify, condAllow("iam:TagRole", "*", nil)},
+			EscalationUnknown, SeverityMedium, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)"},
+		{"aws:ResourceTag takes the gated action's service", "aws-privesc-04",
+			[]map[string]any{condAllow("iam:AttachRolePolicy", "*", tagged("aws:ResourceTag/team", "ops")), condAllow("iam:TagRole", "*", nil)},
+			EscalationProven, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			role := conditionRole(t, "instance-role", tc.statements...)
+			f, ok := findingsByRule(AnalyzeIAMAssets(t.Context(), []asset.Asset{role}), role.ID)[tc.rule]
+			require.True(t, ok)
+			require.Equal(t, tc.want, f.Escalation)
+			if tc.severity != "" {
+				require.Equal(t, tc.severity, f.Severity)
+			}
+			if tc.detail != "" {
+				require.Contains(t, f.EscalationDetail, tc.detail)
+			}
+		})
+	}
 }
 
 func TestResourceTagKey(t *testing.T) {

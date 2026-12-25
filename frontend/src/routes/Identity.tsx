@@ -826,12 +826,13 @@ function cloudProviderStyle(p: string) { return CLOUD_PROVIDER[p] ?? { label: p,
 // the asset page use. A policy name is no verdict: a *FullAccess policy on one
 // service is not admin. "unconfirmed" is an admin-wide grant whose verdict is
 // unknown, "unknown" a principal whose policies, boundary or SCPs were not read
-// well enough to tell. null means no admin claim: known not-admin, or a type
-// the verdict is not stated for.
+// well enough to tell, or one the server states no verdict for (a GCP
+// service account): a missing verdict is not a clean one. null means known
+// not-admin.
 export type AdminStatus = "admin" | "unconfirmed" | "unknown" | null;
 
 export function adminStatus(asset: Asset): AdminStatus {
-  if (asset.admin_known === undefined) return null;
+  if (asset.admin_known === undefined) return "unknown";
   if (asset.admin_known) return asset.is_admin ? "admin" : null;
   return asset.admin_grant || asset.admin_unless_scp ? "unconfirmed" : "unknown";
 }

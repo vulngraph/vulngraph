@@ -252,6 +252,15 @@ func lastPerIdentity(ctx context.Context, findings []Finding) []Finding {
 // page; this is not a durable enumeration contract. Durable enrichment uses
 // EnrichmentCandidates, retaining phase one's key and row count.
 func (r *CHRepo) List(ctx context.Context, f Filter) ([]Finding, error) {
+	if needsIDBatches(f) {
+		return r.listByIDBatches(ctx, f)
+	}
+	return r.listPage(ctx, f)
+}
+
+// listPage is List in one page query: f's exact id set, if any, fits one
+// bounded query.
+func (r *CHRepo) listPage(ctx context.Context, f Filter) ([]Finding, error) {
 	qCtx, cancel := context.WithTimeout(ctx, batchReadTimeout)
 	defer cancel()
 

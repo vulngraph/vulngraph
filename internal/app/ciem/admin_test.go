@@ -137,18 +137,18 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 			org: ptr(memberCapped(scpRegionLockAll)), want: grant},
 		{name: "conditional deny on a narrow action stays admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyLogsMFA)) },
 			org: &standalone, want: adminWith("logs:DeleteLogGroup (conditional)")},
-		{name: "iam:* deny is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAM)) }, org: &standalone, want: notAdmin},
-		{name: "iam:* deny in a read SCP is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
-			org: ptr(memberCapped(scpDenyIAM)), want: notAdmin},
-		{name: "PassRole deny is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyPassRole)) }, org: &standalone, want: notAdmin},
+		{name: "iam:* deny leaves sts:AssumeRole, so admin is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAM)) }, org: &standalone, want: grant},
+		{name: "iam:* deny in a read SCP leaves admin unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpDenyIAM)), want: grant},
+		{name: "PassRole deny leaves policy writes, so admin is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyPassRole)) }, org: &standalone, want: grant},
 		{name: "deny of all but s3 is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyOnlyS3)) }, org: &standalone, want: notAdmin},
 		{name: "conditional iam deny is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAMNoMFA)) }, org: &standalone, want: grant},
 		{name: "iam deny on one role is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAMOnOneRole)) }, org: &standalone, want: grant},
 		{name: "iam deny outside one role (NotResource) is unknown", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll, map[string]any{"Effect": "Deny", "Action": "iam:*", "NotResource": "arn:aws:iam::111:role/break-glass"}))
 		}, org: &standalone, want: grant},
-		{name: "allow-list SCP written as a NotAction Deny is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
-			org: ptr(memberCapped(scpAllowListByDeny)), want: notAdmin},
+		{name: "allow-list SCP written as a NotAction Deny that keeps iam:* leaves admin unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpAllowListByDeny)), want: grant},
 		{name: "the same allow-list SCP written as an Allow is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
 			org: ptr(memberCapped(scpAllowListByAllow)), want: notAdmin},
 		{name: "organizations:* deny alone is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
@@ -156,9 +156,9 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		{name: "sts:AssumeRole deny alone is unknown", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll, map[string]any{"Effect": "Deny", "Action": "sts:AssumeRole", "Resource": "*"}))
 		}, org: &standalone, want: grant},
-		{name: "Put{Role,User,Group}Policy denied together cover iam:Put*Policy", pol: func(t *testing.T) string {
+		{name: "Put{Role,User,Group}Policy denied together leave other routes, so admin is unknown", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll, map[string]any{"Effect": "Deny", "Action": []string{"iam:PutRolePolicy", "iam:PutUserPolicy", "iam:PutGroupPolicy"}, "Resource": "*"}))
-		}, org: &standalone, want: notAdmin},
+		}, org: &standalone, want: grant},
 		{name: "two of the three Put*Policy denied stays admin", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll, map[string]any{"Effect": "Deny", "Action": []string{"iam:PutRolePolicy", "iam:PutUserPolicy"}, "Resource": "*"}))
 		}, org: &standalone, want: adminWith("iam:PutRolePolicy", "iam:PutUserPolicy")},
@@ -168,17 +168,17 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		}, org: &standalone, want: grant},
 		{name: "admin through a group", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
 			meta: map[string]string{MetaGroupPolicies: policySet(t, policyEntry(t, "identity", allowAll))}, org: &standalone, want: admin},
-		{name: "group Deny on iam takes admin away", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
-			meta: map[string]string{MetaGroupPolicies: policySet(t, policyEntry(t, "identity", denyIAM))}, org: &standalone, want: notAdmin},
+		{name: "group Deny on iam leaves admin unknown", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			meta: map[string]string{MetaGroupPolicies: policySet(t, policyEntry(t, "identity", denyIAM))}, org: &standalone, want: grant},
 		{name: "user in no group with a read-only grant", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
 			org: &standalone, want: notAdmin},
 		{name: "user whose groups were not read", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
 			meta: map[string]string{MetaGroupPoliciesComplete: "false", MetaGroupPolicies: ""}, org: &standalone, want: unknown},
 		{name: "legacy user with no group evidence", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowS3Read)) },
 			meta: map[string]string{MetaGroupPoliciesComplete: "", MetaGroupPolicies: ""}, org: &standalone, want: unknown},
-		{name: "boundary deny on iam is not admin", pol: func(t *testing.T) string {
+		{name: "boundary deny on iam leaves admin unknown", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowAll, denyIAM))
-		}, org: &standalone, want: notAdmin},
+		}, org: &standalone, want: grant},
 		{name: "boundary limits *:* to s3", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowStatement("s3:*", "*")))
 		}, org: &standalone, want: notAdmin},
@@ -197,7 +197,7 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		{name: "SCP unknown and the boundary unread", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
 			meta: map[string]string{"permission_boundary_complete": "false"}, want: grant},
 		{name: "SCP unknown and a conditional iam deny", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAMNoMFA)) }, want: grant},
-		{name: "SCP unknown and an iam:* deny", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAM)) }, want: notAdmin},
+		{name: "SCP unknown and an iam:* deny leaves admin unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll, denyIAM)) }, want: grant},
 		{name: "SCP unknown and a boundary capping to s3", pol: func(t *testing.T) string {
 			return policySet(t, policyEntry(t, "identity", allowAll), policyEntry(t, "boundary", allowStatement("s3:*", "*")))
 		}, want: notAdmin},

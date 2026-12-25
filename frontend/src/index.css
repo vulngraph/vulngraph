@@ -538,11 +538,11 @@ select option { background: var(--graph-panel-bg); color: var(--graph-text); }
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-right: 1px solid var(--graph-border);
 }
+/* Opaque: content scrolled under a see-through bar drew the breadcrumb over
+   whatever sat beneath it (the Cypher editor, after the graph's fullscreen). */
 .vg-topbar {
   height: var(--topbar-h);
-  background: var(--graph-chrome);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  background: var(--graph-bg);
   border-bottom: 1px solid var(--graph-border);
 }
 :root[data-light="neutral"] .vg-topbar,

@@ -366,6 +366,22 @@ export function GraphView({
     return () => window.removeEventListener("keydown", onKey);
   }, [rfApi, menu, fullscreen]);
 
+  // Fullscreen takes the canvas out of the page flow, so the page shrinks and
+  // the browser clamps its scroll; on exit the page grows back with the scroll
+  // still clamped, and the content sits under the top bar. Put the scroll back
+  // where it was.
+  const scrollBeforeFullscreen = useRef<number | null>(null);
+  useEffect(() => {
+    if (fullscreen) {
+      scrollBeforeFullscreen.current = window.scrollY;
+      return;
+    }
+    const y = scrollBeforeFullscreen.current;
+    if (y === null) return;
+    scrollBeforeFullscreen.current = null;
+    window.scrollTo({ top: y });
+  }, [fullscreen]);
+
   // Refit when entering/leaving fullscreen so the graph fills the new size.
   //
   // The timer MUST be cleared on unmount. Without cleanup it still fires 60ms

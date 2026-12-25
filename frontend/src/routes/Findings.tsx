@@ -419,7 +419,7 @@ export function Findings() {
             </span>
           )}
           {cluster && (
-            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal" title={cluster}>
+            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal" title={`${cluster}: read again from the queue, so it may differ from the card when decisions changed since`}>
               queue cluster
               <button onClick={() => setParam("cluster", "")} aria-label="Clear the queue cluster" className="hover:text-red">✕</button>
             </span>

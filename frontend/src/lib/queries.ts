@@ -158,7 +158,7 @@ export type FindingFilter = {
   limit?: number; // page size; the API caps it. Used for cheap probes, not just paging.
   source_groups?: boolean; // each package finding's source_group, to fold binary siblings
   ids?: string[]; // exact finding ids (a hotspot)
-  cluster?: string; // a review-queue cluster key: exactly the findings its card counts
+  cluster?: string; // a review-queue cluster key, read again on the server
   live_only?: boolean; // one check's live evidence, as a compliance control counts it
 } & FindingCheckFilter;
 

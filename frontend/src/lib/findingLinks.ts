@@ -8,10 +8,11 @@ export function findingsListSearch(filters: Record<string, string | boolean>): R
   return { ...filters, view: "all" } as Record<string, string>;
 }
 
-// clusterFindingsSearch opens exactly the findings a queue cluster counts, by
-// its key: the server resolves the key to the cluster's findings whatever
-// their number, so the URL stays short and never widens to a check search
-// (a check-id text search also matched other sources' findings of the CVE).
+// clusterFindingsSearch opens a queue cluster's findings by its key: the
+// server reads the cluster again (it may differ from the card when decisions
+// changed since) whatever its size, so the URL stays short and never widens
+// to a check search (a check-id text search also matched other sources'
+// findings of the CVE).
 export function clusterFindingsSearch(c: { cluster_key: string }): Record<string, string> {
   return findingsListSearch({ cluster: c.cluster_key });
 }

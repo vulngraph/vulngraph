@@ -84,7 +84,7 @@ components:
             schema: { type: string }
           - name: cluster
             in: query
-            description: Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), exactly the set its card counts, whatever its size. Not with `ids`; 404 when no pending cluster has the key.
+            description: Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), read again from a queue scan of its action class, whatever its size; it may differ from the card that linked here when decisions were resolved or added since, or when the card's unfiltered queue was cut. Not with `ids`; 404 when no pending cluster has the key.
             schema: { type: string }
           - name: live_only
             in: query

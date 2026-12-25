@@ -8030,7 +8030,7 @@ export interface operations {
                 checks?: string;
                 /** @description Only these exact finding ids, comma-separated (at most 500); a queue cluster or escalation hotspot links its own findings. */
                 ids?: string;
-                /** @description Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), exactly the set its card counts, whatever its size. Not with `ids`; 404 when no pending cluster has the key. */
+                /** @description Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), read again from a queue scan of its action class, whatever its size; it may differ from the card that linked here when decisions were resolved or added since, or when the card's unfiltered queue was cut. Not with `ids`; 404 when no pending cluster has the key. */
                 cluster?: string;
                 /** @description `true` keeps only live evidence, as a compliance control counts it: no IaC declaration and no verified-gone resource. Needs exactly one check (`check_id`, or `checks` naming one); otherwise a 400. */
                 live_only?: "true";

@@ -48,7 +48,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),
 			"ids":              strProp("only these exact finding ids, comma-separated (at most 500): a review-queue cluster's finding_ids, the set the UI's cluster link opens"),
-			"cluster":          strProp("only the findings of the review-queue cluster with this cluster_key (from get_review_queue), exactly the set its card counts, whatever its size, as the UI's cluster link opens; not with ids. cluster_complete false means the queue scan was cut, so the cluster may hold more"),
+			"cluster":          strProp("only the findings of the review-queue cluster with this cluster_key (from get_review_queue), read again from a queue scan of its action class, whatever its size, as the UI's cluster link opens; it may differ from an earlier get_review_queue answer when decisions changed since or that answer's scan was cut. Not with ids; refused to a credential limited to some accounts. cluster_complete false means the queue scan was cut, so the cluster may hold more"),
 			"live_only":        boolProp("with check_id, only that check's live evidence as get_compliance counts it: no IaC declaration and no verified-gone resource (the UI's compliance 'View findings' link)"),
 			"owner":            strProp("only findings of this resolved owner team, matched across the team's alias group (Settings → Ownership) and without an email domain, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),

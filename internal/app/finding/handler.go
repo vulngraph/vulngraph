@@ -206,8 +206,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 
-// applyCluster narrows f to the queue cluster ?cluster= names, the exact
-// findings its card counts, and reports whether the queue read the whole
+// applyCluster narrows f to the queue cluster ?cluster= names, read again
+// from the queue (it may differ from the card that linked here), and reports whether the queue read the whole
 // cluster (nil without ?cluster=). It writes the error and returns false when
 // the key cannot be resolved: an unknown cluster is a 404, never every finding.
 func (h *Handler) applyCluster(w http.ResponseWriter, r *http.Request, f *Filter) (*bool, bool) {

@@ -2807,8 +2807,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Billed AWS spend (actual) over the last 30 stored days
-         * @description Actual billed spend from AWS Cost Explorer: daily UnblendedCost of RECORD_TYPE Usage records, USD, for every enabled connector, over the 30 days ending at the newest stored day (`window_end`, which Cost Explorer may still revise: `provisional_date`). `total_usd` is absent when `collected` is false (unknown, never $0). An account with no stored row in the window has `priced` false and no `cost_usd`, and is counted in `accounts_not_priced`, not in `total_usd`. A `daily` row with `accounts_reporting` 0 holds no data, not $0 spend. MCP get_cost_summary returns this same body as `spend`.
+         * AWS spend (actual) over the last 30 stored days
+         * @description Actual spend from AWS Cost Explorer on the basis `basis` states: daily AmortizedCost (usage at on-demand rates, Savings Plan and Reserved Instance covered usage at its effective rate with commitment fees spread over the term, Support and other fees; credits, refunds and tax excluded), USD, grouped by service and linked AWS account. Spend is keyed by the AWS account it belongs to, so an account read by two connectors (an organization's management account and the member's own) counts once. The window is the 30 days ending at the newest stored day; a `daily` row with `provisional` true is some connector's newest day, which Cost Explorer may still revise. `total_usd` is absent when `collected` is false (unknown, never $0). `connectors` lists every enabled AWS connector: one with no stored row in the window has `priced` false and is counted in `connectors_not_priced`. A `daily` row with `accounts_reporting` 0 holds no data, not $0 spend. MCP get_cost_summary returns this same body as `spend`.
          */
         get: operations["getCostSummary"];
         put?: never;
@@ -2828,7 +2828,7 @@ export interface paths {
         };
         /**
          * Idle resources priced as estimated monthly savings
-         * @description Live inventory that bills while idle (unattached EBS volumes, unassociated Elastic IPs), priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`; a `stale` item (last seen over 48 hours ago) may already be gone. `monthly_usd` at the top sums only priced, current items, and is a floor when `truncated` is true. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this same body as `savings`.
+         * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this same body as `savings`.
          */
         get: operations["listCostOpportunities"];
         put?: never;
@@ -6821,7 +6821,8 @@ export interface components {
             /** @enum {string} */
             kind: "actual";
             source: string;
-            metric: string;
+            /** @description What the figure is: the Cost Explorer metric and which charges it includes. */
+            basis: string;
             currency: string;
             /** @description False: no spend is stored for any account, so every figure is unknown. */
             collected: boolean;
@@ -6830,11 +6831,6 @@ export interface components {
             window_start?: string;
             /** Format: date */
             window_end?: string;
-            /**
-             * Format: date
-             * @description The newest day, which Cost Explorer may still revise.
-             */
-            provisional_date?: string;
             /** Format: date-time */
             last_collected_at?: string;
             /**
@@ -6842,9 +6838,13 @@ export interface components {
              * @description Absent when collected is false.
              */
             total_usd?: number;
-            accounts_priced: number;
-            /** @description Accounts with no stored spend in the window; their spend is unknown and not in total_usd. */
-            accounts_not_priced: number;
+            /** @description Distinct AWS accounts with spend in the window. */
+            accounts_billed: number;
+            /** @description Enabled AWS connectors. */
+            connectors_total: number;
+            connectors_reporting: number;
+            /** @description Enabled AWS connectors with no stored spend in the window. */
+            connectors_not_priced: number;
             daily: {
                 /** Format: date */
                 date: string;
@@ -6852,6 +6852,8 @@ export interface components {
                 cost_usd: number;
                 /** @description 0 means no data for that day, not $0. */
                 accounts_reporting: number;
+                /** @description Some connector's newest stored day; Cost Explorer may still revise it. */
+                provisional: boolean;
             }[];
             services: {
                 service: string;
@@ -6863,18 +6865,28 @@ export interface components {
                 prior_7d_usd: number;
             }[];
             accounts: {
+                /** @description The AWS account; the connector id when account_known is false. */
+                account_id: string;
+                account_known: boolean;
+                /** Format: double */
+                cost_usd: number;
+                days_reported: number;
+                /** Format: date */
+                latest_date: string;
+                /** @description The connectors that read this account. */
+                connector_ids: string[];
+            }[];
+            connectors: {
                 connector_id: string;
+                name: string;
                 account_id?: string;
                 account_known: boolean;
-                /** @description The last collection outcome, as in GET /api/cost/status. */
+                /** @description The last collection outcome, as in GET /api/cost/status; empty when never attempted. */
                 outcome: string;
+                /** @description False: no stored spend in the window. */
                 priced: boolean;
-                /**
-                 * Format: double
-                 * @description Absent when priced is false.
-                 */
-                cost_usd?: number;
-                days_reported: number;
+                /** @description AWS accounts this connector stored spend for. */
+                accounts: number;
                 /** Format: date */
                 latest_date?: string;
             }[];
@@ -6922,7 +6934,6 @@ export interface components {
             environment: "prod" | "staging" | "dev" | "unknown";
             /** Format: date-time */
             last_seen?: string;
-            stale: boolean;
         };
         CostOpportunities: {
             /** @enum {string} */
@@ -6934,14 +6945,19 @@ export interface components {
             period: "month";
             /**
              * Format: double
-             * @description Sum over priced, non-stale items.
+             * @description Sum over priced items; absent when no figure can be given.
              */
-            monthly_usd: number;
+            monthly_usd?: number;
+            /** @description True when unpriced, stale, truncated or unread idle resources mean the real figure can only be higher. */
+            monthly_is_floor: boolean;
             priced: number;
             not_priced: number;
+            /** @description Idle resources last seen over 48 hours ago; not listed or priced. */
             stale: number;
-            /** @description More idle resources exist than were read; monthly_usd is a floor. */
+            /** @description More idle resources exist than were read. */
             truncated: boolean;
+            /** @description Idle asset types with no inventory seen in the last 48 hours. */
+            unread_types: string[];
             items: components["schemas"]["CostOpportunity"][];
         };
     };
@@ -11705,7 +11721,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Billed spend summary. */
+            /** @description Spend summary. */
             200: {
                 headers: {
                     [name: string]: unknown;

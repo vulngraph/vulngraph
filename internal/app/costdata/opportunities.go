@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
@@ -25,10 +24,6 @@ func (s *Service) WithIdleSource(src IdleSource) *Service { s.idle = src; return
 // on-demand list prices, not the account's bill: discounts, credits and
 // other regions' rates are not applied.
 const PricingBasis = "AWS on-demand list prices for us-east-1 (USD); other regions, discounts and credits are not applied"
-
-// StaleAfter is how long since a resource was last seen before its
-// opportunity is listed as unconfirmed and left out of the total.
-const StaleAfter = 48 * time.Hour
 
 // hoursPerMonth is AWS's own monthly conversion for hourly prices.
 const hoursPerMonth = 730
@@ -50,8 +45,8 @@ var ebsGBMonthUSD = map[string]float64{
 	"standard": 0.05,
 }
 
-// Opportunities returns the idle inventory priced as monthly savings,
-// largest first, then the unpriced and the unconfirmed ones.
+// Opportunities returns the current idle inventory priced as monthly
+// savings, largest first, then the unpriced ones.
 func (s *Service) Opportunities(ctx context.Context) (OpportunityReport, error) {
 	if s.idle == nil {
 		return OpportunityReport{}, ErrOpportunitiesUnavailable
@@ -60,30 +55,32 @@ func (s *Service) Opportunities(ctx context.Context) (OpportunityReport, error) 
 	if err != nil {
 		return OpportunityReport{}, fmt.Errorf("Opportunities: %w", err)
 	}
-	return priceOpportunities(idle, s.now()), nil
+	return priceOpportunities(idle), nil
 }
 
-func priceOpportunities(idle asset.IdleReport, now time.Time) OpportunityReport {
-	out := OpportunityReport{Truncated: idle.Truncated, PricingBasis: PricingBasis}
+func priceOpportunities(idle asset.IdleReport) OpportunityReport {
+	out := OpportunityReport{
+		Truncated:    idle.Truncated,
+		Stale:        idle.Stale,
+		Unread:       idle.Unread,
+		PricingBasis: PricingBasis,
+	}
 	for _, r := range idle.Resources {
 		o := priceOne(r)
-		o.Stale = now.Sub(r.LastSeen) > StaleAfter
-		switch {
-		case o.Stale:
-			out.Stale++
-		case o.Priced:
+		if o.Priced {
 			out.Priced++
 			out.MonthlyUSD += o.MonthlyUSD
-		default:
+		} else {
 			out.NotPriced++
 		}
 		out.Items = append(out.Items, o)
 	}
+	// No figure at all when every idle type went uncollected, or idle
+	// resources exist and none could be priced: $0 would read as "no waste".
+	out.MonthlyKnown = len(idle.Unread) < len(asset.IdleTypes) && (out.Priced > 0 || out.NotPriced == 0)
+	out.MonthlyIsFloor = out.NotPriced > 0 || out.Stale > 0 || out.Truncated || len(idle.Unread) > 0
 	rank := func(o Opportunity) int {
-		switch {
-		case o.Stale:
-			return 2
-		case o.Priced:
+		if o.Priced {
 			return 0
 		}
 		return 1

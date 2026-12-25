@@ -11,7 +11,7 @@ import {
   useCostSummary,
 } from "../lib/queries";
 import { type CostAnomaly, type CostAtRiskItem, type CostStatusResponse } from "../lib/api";
-import { Loading, PageHeader } from "../components/ui";
+import { PageHeader } from "../components/ui";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { SCORE_THRESHOLDS } from "../lib/format";
 import {
@@ -21,8 +21,7 @@ import {
   KindBadge,
   OpportunityList,
   ServiceBreakdown,
-  usd,
-  type SpendAccount,
+  savingsValue,
 } from "../components/cost/CostSpend";
 
 // Everything here is server-computed, and MCP get_cost_summary returns the
@@ -176,6 +175,8 @@ export function Cost() {
   const atRiskQ = useCostAtRisk();
   const connectorsQ = useConnectors();
 
+  // Connector names label the anomaly and failure rows; the spend coverage
+  // (which connectors count, which are not priced) comes from the server.
   const awsConnectors = useMemo(
     () => (connectorsQ.data ?? []).filter((c) => c.type === "aws"),
     [connectorsQ.data],
@@ -189,18 +190,6 @@ export function Cost() {
   const spend = spendQ.data;
   const status = statusQ.data;
   const requiredPermission = status?.required_iam_permission ?? "ce:GetCostAndUsage";
-
-  // Every AWS connector is an account the page must account for: one with no
-  // collection attempt yet is not in the summary at all, and is listed as not
-  // priced rather than silently dropped from the denominator.
-  const accounts: SpendAccount[] = useMemo(() => {
-    const listed = spend?.accounts ?? [];
-    const seen = new Set(listed.map((a) => a.connector_id));
-    const missing = awsConnectors
-      .filter((c) => !seen.has(c.id))
-      .map((c) => ({ connector_id: c.id, account_known: false, outcome: "", priced: false, days_reported: 0 }));
-    return [...listed, ...missing];
-  }, [spend, awsConnectors]);
 
   // Anomalies for EVERY AWS connector that has stored billing data — showing
   // only the first AWS connector would make an anomaly in any other account
@@ -234,24 +223,16 @@ export function Cost() {
     [status],
   );
 
-  if (spendQ.isLoading && savingsQ.isLoading) return <Loading />;
-
-  const accountLabel = (a: SpendAccount) =>
-    connectorName.get(a.connector_id) ?? (a.account_known ? a.account_id : undefined) ?? a.connector_id;
-
   return (
     <div style={{ fontFamily: "var(--font-body)" }}>
       <PageHeader
         title="Cost"
-        subtitle="What AWS billed (actual, from Cost Explorer), what idle resources cost (estimated from inventory at list prices), and which billed resources carry serious findings."
+        subtitle="What AWS charged (actual, from Cost Explorer), what idle resources cost (estimated from inventory at list prices), and which billed resources carry serious findings."
       />
 
       <CostHeadline
-        spend={spend}
-        spendError={spendQ.isError}
-        savings={savingsQ.data}
-        savingsError={savingsQ.isError}
-        accountsTotal={accounts.length}
+        spend={spendQ}
+        savings={savingsQ}
         atRisk={{
           value: atRiskQ.isError ? "unknown" : atRisk ? atRisk.total.toLocaleString("en-US") : "…",
           line: atRiskQ.isError
@@ -265,29 +246,28 @@ export function Cost() {
       {/* ── Where it goes ───────────────────────────────────────────────── */}
       <SectionLabel>Where the money goes</SectionLabel>
       <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4 }}>
-        AWS Cost Explorer, daily unblended cost of usage records (credits, refunds and taxes excluded), per account and
-        service. The newest day is provisional: AWS revises it for up to a day.
+        {spend?.basis ??
+          "AWS Cost Explorer AmortizedCost, USD: on-demand usage, commitment-covered usage at its effective rate, Support and other fees; credits, refunds and tax excluded."}{" "}
+        Per AWS account and service; an account read by two connectors counts once. A connector&apos;s newest day is
+        provisional: AWS revises it for up to a day.
       </p>
       {spendQ.isError ? (
         <EmptyState
           icon={<ShieldAlert style={{ width: 14, height: 14, color: "var(--graph-text-3)" }} />}
           message="The spend summary failed to load. This is an error, not an absence of spend."
         />
-      ) : spend && spend.collected ? (
+      ) : spendQ.isLoading || !spend ? (
+        <div style={{ fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>Loading spend…</div>
+      ) : spend.collected ? (
         <>
-          <DailySpendChart spend={spend} accountsPriced={spend.accounts_priced} />
+          <DailySpendChart spend={spend} />
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12, marginBottom: 28 }}>
             <ServiceBreakdown spend={spend} />
-            <AccountBreakdown
-              accounts={accounts}
-              total={spend.total_usd ?? 0}
-              name={accountLabel}
-              outcomeCopy={(o) => outcomeCopy(o, requiredPermission)}
-            />
+            <AccountBreakdown spend={spend} outcomeCopy={(o) => outcomeCopy(o, requiredPermission)} />
           </div>
         </>
       ) : (
-        <EmptyState message="No billed spend is stored for any account, so where it goes is unknown. Billing collection below says why." />
+        <EmptyState message="No spend is stored for any AWS account, so where it goes is unknown. Billing collection below says why." />
       )}
 
       {/* ── What we could save ──────────────────────────────────────────── */}
@@ -295,9 +275,10 @@ export function Cost() {
       <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
         <KindBadge kind="estimated" />
         <span>
-          Idle resources from the inventory, priced per month at {savingsQ.data?.pricing_basis ?? "AWS us-east-1 list prices"}.
-          Vulngraph never deletes anything itself: each action is guidance for a person.
-          {savingsQ.data && savingsQ.data.monthly_usd > 0 ? ` Total of priced, current items: ${usd(savingsQ.data.monthly_usd)}/mo.` : ""}
+          Idle resources seen in the last 48 hours, priced per month at{" "}
+          {savingsQ.data?.pricing_basis ?? "AWS us-east-1 list prices"}. Vulngraph never deletes anything itself: each
+          action is guidance for a person.
+          {savingsQ.data ? ` Total: ${savingsValue(savingsQ.data)}.` : ""}
         </span>
       </p>
       {savingsQ.isError ? (
@@ -305,10 +286,10 @@ export function Cost() {
           icon={<ShieldAlert style={{ width: 14, height: 14, color: "var(--graph-text-3)" }} />}
           message="The savings read failed. This is an error, not a clean bill."
         />
-      ) : savingsQ.data ? (
-        <OpportunityList savings={savingsQ.data} onSelect={setSelectedAssetId} />
-      ) : (
+      ) : savingsQ.isLoading || !savingsQ.data ? (
         <div style={{ fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>Loading savings…</div>
+      ) : (
+        <OpportunityList savings={savingsQ.data} onSelect={setSelectedAssetId} />
       )}
 
       {/* ── Billing collection status ───────────────────────────────────── */}

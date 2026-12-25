@@ -19,9 +19,16 @@ const (
 	IdleUnassociatedIP = "unassociated_ip"
 )
 
+// IdleTypes are the asset types the idle read covers.
+var IdleTypes = []string{"ebs_volume", "elastic_ip"}
+
 // IdleCandidateLimit bounds one idle read. A larger set is reported as
 // truncated, so a caller says "at least", never a complete total.
 const IdleCandidateLimit = 500
+
+// IdleFreshness is how recently a resource must have been seen to be listed.
+// One seen earlier may already be gone: it is counted as stale, not listed.
+const IdleFreshness = 48 * time.Hour
 
 // IdleResource is one resource the inventory shows as idle, with the facts
 // it is priced from and who it belongs to.
@@ -45,15 +52,21 @@ type IdleResource struct {
 	Environment EnvClassification
 }
 
-// IdleReport is the idle set. Truncated means more than IdleCandidateLimit
-// resources matched and only the first IdleCandidateLimit (by id) are listed.
+// IdleReport is the idle set seen within IdleFreshness, largest volumes
+// first. Truncated means more matched than IdleCandidateLimit. Stale counts
+// the idle resources last seen earlier. Unread names the idle types with no
+// row seen within IdleFreshness: their inventory is not being collected, so
+// their waste is unknown, not zero.
 type IdleReport struct {
 	Resources []IdleResource
 	Truncated bool
+	Stale     int
+	Unread    []string
 }
 
 type idleRepo interface {
-	IdleCandidates(ctx context.Context, limit int) ([]IdleResource, error)
+	IdleCandidates(ctx context.Context, fresh time.Duration, limit int) ([]IdleResource, error)
+	IdleStale(ctx context.Context, fresh time.Duration) (int, error)
 }
 
 // ErrIdleUnsupported is returned when the wired repository cannot read the
@@ -69,11 +82,25 @@ func (s *Service) IdleResources(ctx context.Context) (IdleReport, error) {
 	if !ok {
 		return IdleReport{}, ErrIdleUnsupported
 	}
-	found, err := r.IdleCandidates(ctx, IdleCandidateLimit+1)
+	var report IdleReport
+	for _, t := range IdleTypes {
+		hw, err := s.repo.TypeHighWater(ctx, t)
+		if err != nil {
+			return IdleReport{}, fmt.Errorf("IdleResources: %w", err)
+		}
+		if hw.IsZero() || s.now().Sub(hw) > IdleFreshness {
+			report.Unread = append(report.Unread, t)
+		}
+	}
+	found, err := r.IdleCandidates(ctx, IdleFreshness, IdleCandidateLimit+1)
 	if err != nil {
 		return IdleReport{}, fmt.Errorf("IdleResources: %w", err)
 	}
-	report := IdleReport{Resources: found}
+	report.Stale, err = r.IdleStale(ctx, IdleFreshness)
+	if err != nil {
+		return IdleReport{}, fmt.Errorf("IdleResources: %w", err)
+	}
+	report.Resources = found
 	if len(found) > IdleCandidateLimit {
 		report.Resources, report.Truncated = found[:IdleCandidateLimit], true
 	}

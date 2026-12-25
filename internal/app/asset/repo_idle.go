@@ -9,37 +9,50 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
-// idleCandidates selects the live inventory that bills while idle: EBS volumes
-// in state "available" and Elastic IPs with neither an association nor a
-// network interface. Only the columns the filter and the price need are
-// aggregated; the page's names and tags are hydrated by id (ByIDs). `type` is
-// the table's leading sort key, so the WHERE reads only the two types' parts.
-// inventoryReadCond is applied on the raw rows, where `type` and `last_seen`
-// are the table's own columns; the projection uses non-shadowing aliases.
-var idleCandidates = `
-SELECT id, asset_type, region, account_id, size_gb, volume_type, last_seen_at
-FROM (
+// idleRows is the shared inner read of the idle queries: the current row of
+// every EBS volume and Elastic IP, with only the columns the filter, the price
+// and the ordering need. `type` is the table's leading sort key, so the WHERE
+// reads only the two types' parts. inventoryReadCond is applied on the raw
+// rows, where `type` and `last_seen` are the table's own columns; the
+// projection uses non-shadowing aliases.
+var idleRows = `
 	SELECT id,
-		argMax(type, synced_at)                                          AS asset_type,
-		argMax(region, synced_at)                                        AS region,
-		argMax(account_id, synced_at)                                    AS account_id,
-		argMax(JSONExtractString(metadata, 'state'), synced_at)          AS vol_state,
-		argMax(JSONExtractString(metadata, 'size_gb'), synced_at)        AS size_gb,
-		argMax(JSONExtractString(metadata, 'volume_type'), synced_at)    AS volume_type,
-		argMax(JSONExtractString(metadata, 'association_id'), synced_at) AS assoc,
+		argMax(type, synced_at)                                                AS asset_type,
+		argMax(region, synced_at)                                              AS region,
+		argMax(account_id, synced_at)                                          AS account_id,
+		argMax(JSONExtractString(metadata, 'state'), synced_at)                AS vol_state,
+		argMax(JSONExtractString(metadata, 'size_gb'), synced_at)              AS size_gb,
+		argMax(JSONExtractString(metadata, 'volume_type'), synced_at)          AS volume_type,
+		argMax(JSONExtractString(metadata, 'association_id'), synced_at)       AS assoc,
 		argMax(JSONExtractString(metadata, 'network_interface_id'), synced_at) AS eni,
-		max(last_seen)                                                   AS last_seen_at
+		max(last_seen)                                                         AS last_seen_at
 	FROM assets
 	WHERE type IN ('ebs_volume', 'elastic_ip') AND ` + inventoryReadCond + `
-	GROUP BY id
-)
-WHERE (asset_type = 'ebs_volume' AND vol_state = 'available')
-   OR (asset_type = 'elastic_ip' AND assoc = '' AND eni = '')
-ORDER BY id
+	GROUP BY id`
+
+const idleShape = `((asset_type = 'ebs_volume' AND vol_state = 'available')
+   OR (asset_type = 'elastic_ip' AND assoc = '' AND eni = ''))`
+
+// idleCandidates selects the idle resources seen within the freshness window,
+// largest volumes first and then the addresses, so the LIMIT keeps the
+// biggest savings rather than the lowest ids.
+var idleCandidates = `
+SELECT id, asset_type, region, account_id, size_gb, volume_type, last_seen_at
+FROM (` + idleRows + `)
+WHERE ` + idleShape + ` AND last_seen_at >= now() - INTERVAL ? SECOND
+ORDER BY asset_type = 'ebs_volume' DESC, toUInt32OrZero(size_gb) DESC, id
 LIMIT ?`
 
-// IdleCandidates returns up to limit idle resources, ordered by id.
-func (r *CHRepo) IdleCandidates(ctx context.Context, limit int) ([]IdleResource, error) {
+// idleStaleCount counts the idle resources last seen before the freshness
+// window: they may already be gone, so they are counted, never priced.
+var idleStaleCount = `
+SELECT count()
+FROM (` + idleRows + `)
+WHERE ` + idleShape + ` AND last_seen_at < now() - INTERVAL ? SECOND`
+
+// IdleCandidates returns up to limit idle resources seen within fresh,
+// largest first.
+func (r *CHRepo) IdleCandidates(ctx context.Context, fresh time.Duration, limit int) ([]IdleResource, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -61,11 +74,31 @@ func (r *CHRepo) IdleCandidates(ctx context.Context, limit int) ([]IdleResource,
 			out = append(out, res)
 		}
 		return nil
-	}, idleCandidates, limit)
+	}, idleCandidates, int64(fresh.Seconds()), limit)
 	if err != nil {
 		return nil, fmt.Errorf("IdleCandidates: %w", err)
 	}
 	return out, nil
+}
+
+// IdleStale counts idle resources last seen before fresh.
+func (r *CHRepo) IdleStale(ctx context.Context, fresh time.Duration) (int, error) {
+	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	var n uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			if err := rows.Scan(&n); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+		}
+		return nil
+	}, idleStaleCount, int64(fresh.Seconds()))
+	if err != nil {
+		return 0, fmt.Errorf("IdleStale: %w", err)
+	}
+	return int(n), nil
 }
 
 func idleReason(assetType string) string {

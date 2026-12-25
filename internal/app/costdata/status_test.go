@@ -28,9 +28,11 @@ type fakeRepo struct {
 	statusErr error
 	// statusCtxErr is the context error SaveStatus saw, so a test can tell a
 	// write that ran on a cancelled context.
-	statusCtxErr error
-	run          RunState
-	runSaved     []RunState
+	statusCtxErr  error
+	run           RunState
+	runSaved      []RunState
+	connectors    []ConnectorRef
+	connectorsErr error
 }
 
 func (f *fakeRepo) SaveSnapshots(_ context.Context, snaps []CostSnapshot) error {
@@ -47,6 +49,12 @@ func (f *fakeRepo) ListRecent(context.Context, string, int) ([]CostSnapshot, err
 
 func (f *fakeRepo) ListWindow(context.Context, int) ([]CostSnapshot, error) {
 	return f.recent, f.recentErr
+}
+
+func (f *fakeRepo) PruneSnapshots(context.Context, string, int) error { return nil }
+
+func (f *fakeRepo) AWSConnectors(context.Context) ([]ConnectorRef, error) {
+	return f.connectors, f.connectorsErr
 }
 
 func (f *fakeRepo) DetectAnomalies(context.Context, string) ([]CostAnomaly, error) {

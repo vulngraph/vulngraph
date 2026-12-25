@@ -247,12 +247,15 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 		Daily:    []costdata.DailySpend{{Date: day, CostUSD: 12.5, Accounts: 1}},
 		Services: []costdata.ServiceSpend{{Service: "Amazon S3", CostUSD: 412.5}},
 		Accounts: []costdata.AccountSpend{
-			{ConnectorID: "c2", AccountID: "222", AccountKnown: true, Outcome: "ok", Priced: true, CostUSD: 412.5, DaysReported: 30, LatestDate: day},
-			{ConnectorID: "c1", AccountID: "111", AccountKnown: true, Outcome: costdata.OutcomePermissionDenied},
+			{AccountID: "222", AccountKnown: true, CostUSD: 412.5, DaysReported: 30, LatestDate: day, Connectors: []string{"c2"}},
+		},
+		Connectors: []costdata.ConnectorCoverage{
+			{ConnectorID: "c2", Name: "prod", AccountID: "222", AccountKnown: true, Outcome: "ok", Priced: true, Accounts: 1, LatestDate: day},
+			{ConnectorID: "c1", Name: "sandbox", AccountID: "111", AccountKnown: true, Outcome: costdata.OutcomePermissionDenied},
 		},
 	}
 	savings := costdata.OpportunityReport{
-		MonthlyUSD: 3.65, Priced: 1, NotPriced: 1, PricingBasis: costdata.PricingBasis,
+		MonthlyUSD: 3.65, MonthlyKnown: true, MonthlyIsFloor: true, Priced: 1, NotPriced: 1, PricingBasis: costdata.PricingBasis,
 		Items: []costdata.Opportunity{
 			{AssetID: "eipalloc-1", Type: "elastic_ip", Reason: "unassociated_ip", Priced: true, MonthlyUSD: 3.65},
 			{AssetID: "vol-1", Type: "ebs_volume", Reason: "unattached_volume", NotPricedReason: "the volume type was not collected yet"},
@@ -274,10 +277,13 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 
 	sp := got["spend"].(map[string]any)
 	require.Equal(t, "actual", sp["kind"])
-	require.EqualValues(t, 1, sp["accounts_not_priced"], "an account with no stored spend is counted as not priced")
+	require.Equal(t, costdata.CostBasis, sp["basis"], "the basis is stated to agents as on the page")
+	require.EqualValues(t, 1, sp["connectors_not_priced"], "a connector with no stored spend is counted as not priced")
+	require.EqualValues(t, 2, sp["connectors_total"])
 	sv := got["savings"].(map[string]any)
 	require.Equal(t, "estimated", sv["kind"])
 	require.EqualValues(t, 1, sv["not_priced"])
+	require.Equal(t, true, sv["monthly_is_floor"], "an unpriced item makes the total a floor")
 	item := sv["items"].([]any)[1].(map[string]any)
 	require.NotContains(t, item, "monthly_usd", "an unpriced item carries no dollar figure, never $0")
 	require.Equal(t, "/investigate/assets/vol-1", item["asset_path"])

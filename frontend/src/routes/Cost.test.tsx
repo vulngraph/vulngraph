@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -48,16 +48,19 @@ const connectorsHandler = http.get("/api/connectors", () =>
 const notCollectedSpend = {
   kind: "actual",
   source: "AWS Cost Explorer (GetCostAndUsage)",
-  metric: "UnblendedCost",
+  basis: "AWS Cost Explorer AmortizedCost, USD: credits, refunds and tax are excluded.",
   currency: "USD",
   collected: false,
   window_days: 30,
-  accounts_priced: 0,
-  accounts_not_priced: 1,
+  accounts_billed: 0,
+  connectors_total: 1,
+  connectors_reporting: 0,
+  connectors_not_priced: 1,
   daily: [],
   services: [],
-  accounts: [{ connector_id: "c-1", account_known: false, outcome: "permission_denied", priced: false, days_reported: 0 }],
-  week: { known: false, reason: "no billed spend is stored", last_7d_usd: 0, prior_7d_usd: 0 },
+  accounts: [],
+  connectors: [{ connector_id: "c-1", name: "aws-prod", account_known: false, outcome: "permission_denied", priced: false, accounts: 0 }],
+  week: { known: false, reason: "no spend is stored", last_7d_usd: 0, prior_7d_usd: 0 },
 };
 
 const noSavings = {
@@ -67,10 +70,12 @@ const noSavings = {
   currency: "USD",
   period: "month",
   monthly_usd: 0,
+  monthly_is_floor: false,
   priced: 0,
   not_priced: 0,
   stale: 0,
   truncated: false,
+  unread_types: [],
   items: [],
 };
 
@@ -94,18 +99,25 @@ const collectedSpend = {
   collected: true,
   window_start: day(0),
   window_end: day(29),
-  provisional_date: day(29),
   last_collected_at: "2026-12-30T10:00:00Z",
   total_usd: 1234.5,
-  accounts_priced: 1,
-  accounts_not_priced: 1,
-  daily: Array.from({ length: 30 }, (_, i) => ({ date: day(i), cost_usd: i === 10 ? 0 : 41.15, accounts_reporting: i === 10 ? 0 : 1 })),
+  accounts_billed: 1,
+  connectors_total: 2,
+  connectors_reporting: 1,
+  connectors_not_priced: 1,
+  daily: Array.from({ length: 30 }, (_, i) => ({
+    date: day(i),
+    cost_usd: i === 10 ? 0 : 41.15,
+    accounts_reporting: i === 10 ? 0 : 1,
+    provisional: i === 29,
+  })),
   services: [{ service: "Amazon Simple Storage Service", cost_usd: 1000, last_7d_usd: 0, prior_7d_usd: 0 }],
-  accounts: [
-    { connector_id: "c-1", account_id: "1234", account_known: true, outcome: "ok", priced: true, cost_usd: 1234.5, days_reported: 29, latest_date: day(29) },
-    { connector_id: "c-2", account_known: false, outcome: "permission_denied", priced: false, days_reported: 0 },
+  accounts: [{ account_id: "123456789012", account_known: true, cost_usd: 1234.5, days_reported: 29, latest_date: day(29), connector_ids: ["c-1"] }],
+  connectors: [
+    { connector_id: "c-1", name: "aws-prod", account_id: "123456789012", account_known: true, outcome: "ok", priced: true, accounts: 1, latest_date: day(29) },
+    { connector_id: "c-2", name: "aws-sandbox", account_known: false, outcome: "permission_denied", priced: false, accounts: 0 },
   ],
-  week: { known: false, reason: "the number of accounts reporting changed", last_7d_usd: 0, prior_7d_usd: 0 },
+  week: { known: false, reason: "the accounts reporting changed during these two weeks", last_7d_usd: 0, prior_7d_usd: 0 },
 };
 
 test("the at-risk headline is the server-side total, not the page size", async () => {
@@ -277,14 +289,18 @@ test("billed spend is labelled actual, with its source, period and unpriced acco
 
   expect(await screen.findByText("$1,235")).toBeInTheDocument();
   expect(screen.getAllByText("actual").length).toBeGreaterThan(0);
-  expect(screen.getByText(/1 of 2 AWS accounts priced · 1 not priced/)).toBeInTheDocument();
+  // The coverage count is the server's, as MCP reads it: enabled AWS
+  // connectors, not the browser's connector list.
+  expect(screen.getByText(/1 AWS account · 1 of 2 connectors reporting · 1 not priced/)).toBeInTheDocument();
+  expect(screen.getByText(/amortized; credits, refunds and tax excluded/)).toBeInTheDocument();
+  expect(screen.getByText("123456789012")).toBeInTheDocument();
   expect(screen.getByText(/AWS Cost Explorer · collected/)).toBeInTheDocument();
   // The account that stored nothing is listed as not priced, never as $0.
   expect(screen.getByText("aws-sandbox")).toBeInTheDocument();
   expect(screen.getAllByText("not priced").length).toBeGreaterThan(0);
   expect(screen.queryByText("$0")).not.toBeInTheDocument();
   // A week across a coverage change is not compared.
-  expect(screen.getByText(/Not comparable: the number of accounts reporting changed/)).toBeInTheDocument();
+  expect(screen.getByText(/Not comparable: the accounts reporting changed/)).toBeInTheDocument();
   expect(screen.getByText("Amazon Simple Storage Service")).toBeInTheDocument();
 });
 
@@ -293,7 +309,7 @@ test("no stored spend reads as unknown, never as $0", async () => {
 
   renderApp("/investigate/cost");
 
-  expect(await screen.findByText(/No billed spend is stored for any account. See billing collection/)).toBeInTheDocument();
+  expect(await screen.findByText(/No spend is stored for any AWS account. See billing collection/)).toBeInTheDocument();
   expect(screen.getAllByText("unknown").length).toBeGreaterThan(0);
   expect(screen.queryByText("$0")).not.toBeInTheDocument();
 });
@@ -308,6 +324,7 @@ test("savings are labelled estimated, ranked with dollars, and an unpriced item 
       HttpResponse.json({
         ...noSavings,
         monthly_usd: 11.65,
+        monthly_is_floor: true,
         priced: 2,
         not_priced: 1,
         items: [
@@ -316,14 +333,14 @@ test("savings are labelled estimated, ranked with dollars, and an unpriced item 
             account_id: "1234", reason: "unattached_volume", evidence: "EBS volume state is available (attached to no instance), 100 GB gp3",
             action: "Attach it if it is still needed; otherwise snapshot it if the data matters, then delete the volume.",
             priced: true, monthly_usd: 8, price_basis: "100 GB x $0.080 per GB-month (gp3 storage)",
-            owner: "payments", owner_known: true, environment: "staging", stale: false,
+            owner: "payments", owner_known: true, environment: "staging",
           },
           {
             asset_id: "vol-2", asset_path: "/investigate/assets/vol-2", name: "old-disk", type: "ebs_volume", region: "eu-west-1",
             account_id: "1234", reason: "unattached_volume", evidence: "EBS volume state is available (attached to no instance), 50 GB",
             action: "Attach it if it is still needed.", priced: false,
             not_priced_reason: "the volume type was not collected yet (it is read from the next sync)",
-            owner_known: false, environment: "unknown", stale: false,
+            owner_known: false, environment: "unknown",
           },
         ],
       }),
@@ -332,9 +349,10 @@ test("savings are labelled estimated, ranked with dollars, and an unpriced item 
 
   renderApp("/investigate/cost");
 
-  expect(await screen.findByText("$11.65/mo")).toBeInTheDocument();
+  // An unpriced item makes the total a floor, and it says so.
+  expect(await screen.findByText("≥ $11.65/mo")).toBeInTheDocument();
   expect(screen.getAllByText("estimated").length).toBeGreaterThan(0);
-  expect(screen.getByText("2 priced idle resources · 1 not priced")).toBeInTheDocument();
+  expect(screen.getByText("2 priced · 1 not priced")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "scratch-disk" })).toHaveAttribute("href", "/investigate/assets/vol-1");
   expect(screen.getByText(/the volume type was not collected yet/)).toBeInTheDocument();
   expect(screen.getByText(/owner payments · env staging/)).toBeInTheDocument();
@@ -361,4 +379,45 @@ test("the at-risk floor is the server's, as MCP reads it", async () => {
 
   expect((await screen.findAllByText(/finding scoring ≥ 61/)).length).toBeGreaterThan(0);
   expect(asked).not.toContain("min_score");
+});
+
+test("a savings total that cannot be given reads unknown, with the reason", async () => {
+  useCost(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    costStatusHandler(true),
+    connectorsHandler,
+    http.get("/api/cost/opportunities", () =>
+      HttpResponse.json({ ...noSavings, monthly_usd: undefined, monthly_is_floor: true, stale: 4, unread_types: ["ebs_volume", "elastic_ip"] }),
+    ),
+  );
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText(/Not collected recently: ebs_volume, elastic_ip/)).toBeInTheDocument();
+  expect(screen.getAllByText("unknown").length).toBeGreaterThan(0);
+  expect(screen.getByText(/4 more idle resources were last seen over 48 hours ago/)).toBeInTheDocument();
+  expect(screen.queryByText("$0.00/mo")).not.toBeInTheDocument();
+});
+
+// Each card reads its own query: savings still loading must not borrow the
+// spend card's state, or show a total it does not have yet.
+test("a section still loading says so, whatever the others hold", async () => {
+  useCost(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    costStatusHandler(true),
+    connectorsHandler,
+    http.get("/api/cost/summary", () => HttpResponse.json(collectedSpend)),
+    http.get("/api/cost/opportunities", async () => {
+      await delay("infinite");
+      return HttpResponse.json(noSavings);
+    }),
+  );
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("$1,235")).toBeInTheDocument();
+  expect(screen.getAllByText("Loading savings…").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/\/mo$/)).not.toBeInTheDocument();
 });

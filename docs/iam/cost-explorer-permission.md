@@ -1,6 +1,7 @@
 # Granting Vulngraph AWS Cost Explorer read access (`ce:GetCostAndUsage`)
 
-Vulngraph's Cost surface collects daily per-service spend from **AWS Cost Explorer**
+Vulngraph's Cost surface collects daily spend per service and linked account
+(`AmortizedCost`, without credits, refunds and tax) from **AWS Cost Explorer**
 (`internal/collect/aws/costexplorer.go`, called about 30 minutes after the worker
 starts and then every 6h by
 the `cost_collect` job in `internal/jobs/cost_collect.go`) and stores it in
@@ -55,7 +56,11 @@ Two account-level prerequisites beyond IAM, both one-time:
    `DataUnavailableException`.
 2. In an AWS Organization, member accounts see their own spend only if the payer
    has **"Linked account access to Cost Explorer"** turned on; otherwise collect
-   only ever succeeds for the management account.
+   only ever succeeds for the management account. A connector on the
+   management account collects every member's spend (grouped by
+   `LINKED_ACCOUNT`), so the grant there alone covers the organization. Spend
+   is stored per AWS account, and an account read by both the management
+   connector and its own counts once.
 
 ## How to tell whether it worked
 

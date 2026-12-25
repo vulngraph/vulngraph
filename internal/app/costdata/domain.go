@@ -12,7 +12,26 @@ import (
 	"time"
 )
 
-// CostSnapshot is one (connector, service, date) cost data point.
+// CurrentMetric tags the rows collected on today's basis. Readers use only
+// rows with it, so rows of an earlier basis never mix into a total.
+const CurrentMetric = "amortized_excl_credit_refund_tax"
+
+// CostBasis says what the collected figure is, for the page and MCP.
+const CostBasis = "AWS Cost Explorer AmortizedCost, USD: on-demand usage, usage covered by a Savings Plan or Reserved Instance at its effective rate (commitment fees spread over the term), Support and other fees. Credits, refunds and tax are excluded."
+
+// SnapshotRetentionDays is how long snapshots are kept. The summary and the
+// anomaly rules read at most 30 days.
+const SnapshotRetentionDays = 90
+
+// ConnectorRef is an enabled AWS connector: the population spend coverage is
+// counted over.
+type ConnectorRef struct {
+	ID   string
+	Name string
+}
+
+// CostSnapshot is one (connector, account, service, date) cost data point.
+// ConnectorID is who read it; AccountID is the AWS account it belongs to.
 type CostSnapshot struct {
 	ID          string
 	ConnectorID string
@@ -41,33 +60,40 @@ type SnapshotCount struct {
 	LastCollectedAt time.Time
 }
 
-// SpendSummary is billed AWS spend as Cost Explorer reported it: daily
-// UnblendedCost of Usage records, per account and service, over the window
-// ending at the newest day any enabled connector has stored. Nothing in it is
-// estimated. An account with no rows in the window is listed unpriced, never
-// as a $0 contribution, and a day with no rows from any account has Accounts 0.
+// SpendSummary is AWS spend as Cost Explorer reported it, on the collected
+// basis (CostBasis): daily amortized cost per AWS account and service, over
+// the window ending at the newest day any enabled connector stored. Nothing in
+// it is estimated. Spend is keyed by the AWS account it belongs to, so an
+// account read by two connectors (an organization's management account and
+// the member's own connector) counts once. A connector with no rows in the
+// window is listed unpriced, never as a $0 contribution, and a day with no
+// rows has Accounts 0.
 type SpendSummary struct {
 	Collected       bool // false: no stored row in the window, every figure is unknown
 	WindowDays      int
 	WindowStart     time.Time
-	WindowEnd       time.Time // the newest stored day; Cost Explorer may still revise it
+	WindowEnd       time.Time
 	LastCollectedAt time.Time
 	TotalUSD        float64
 	Daily           []DailySpend
 	Services        []ServiceSpend
 	Accounts        []AccountSpend
+	Connectors      []ConnectorCoverage
 	Week            WeekChange
 }
 
-// DailySpend is one day's billed total across the accounts that reported it.
+// DailySpend is one day's total across the accounts that reported it.
+// Provisional is true when the day is some connector's newest stored day,
+// which Cost Explorer may still revise.
 type DailySpend struct {
-	Date     time.Time
-	CostUSD  float64
-	Accounts int
+	Date        time.Time
+	CostUSD     float64
+	Accounts    int
+	Provisional bool
 }
 
-// ServiceSpend is one AWS service's billed total over the window, and over
-// the two weeks Week compares (meaningful only when Week.Known).
+// ServiceSpend is one AWS service's total over the window, and over the two
+// weeks Week compares (meaningful only when Week.Known).
 type ServiceSpend struct {
 	Service   string
 	CostUSD   float64
@@ -75,25 +101,38 @@ type ServiceSpend struct {
 	Prior7USD float64
 }
 
-// AccountSpend is one connector's billed total. Priced is false when it stored
-// no row in the window: its spend is unknown, and CostUSD is then 0 only
-// because a number must be something.
+// AccountSpend is one AWS account's total. AccountKnown is false when the
+// rows name no account (collected before spend was keyed by account), and
+// AccountID is then the connector's id.
 type AccountSpend struct {
+	AccountID    string
+	AccountKnown bool
+	CostUSD      float64
+	DaysReported int
+	LatestDate   time.Time
+	Connectors   []string
+}
+
+// ConnectorCoverage is one enabled AWS connector and what it stored in the
+// window. Priced is false when it stored nothing: its accounts' spend is
+// unknown unless another connector reported them.
+type ConnectorCoverage struct {
 	ConnectorID  string
+	Name         string
 	AccountID    string
 	AccountKnown bool
 	Outcome      string
 	Priced       bool
-	CostUSD      float64
-	DaysReported int
+	Accounts     int
 	LatestDate   time.Time
 }
 
-// WeekChange compares the last seven complete days (the window's newest day is
-// left out: Cost Explorer is still filling it) with the seven before. Known is
-// false, with Reason, when fewer than 14 complete days are stored or a
-// different number of accounts reported on some of those days, since a change
-// in coverage would read as a change in spend.
+// WeekChange compares the last seven complete days with the seven before.
+// The last complete day is the day before the earliest connector's newest
+// day: each connector's newest day is provisional. Known is false, with
+// Reason, when fewer than 14 complete days are stored or the set of accounts
+// reporting differs on any of those days, since a change in coverage would
+// read as a change in spend.
 type WeekChange struct {
 	Known       bool
 	Reason      string
@@ -125,21 +164,24 @@ type Opportunity struct {
 	OwnerKnown      bool
 	Environment     string
 	LastSeen        time.Time
-	// Stale is true when the resource was last seen over StaleAfter ago: it may
-	// already be gone, so it is listed but not counted in the total.
-	Stale bool
 }
 
-// OpportunityReport is the ranked idle set. MonthlyUSD sums the priced,
-// current opportunities only; Truncated means the inventory held more than
-// were read, so MonthlyUSD is a floor.
+// OpportunityReport is the ranked idle set, current resources only.
+// MonthlyUSD sums the priced items. MonthlyKnown is false when no figure can
+// be given (the idle types were not collected recently, or idle resources
+// exist and none could be priced); MonthlyIsFloor is true when the real
+// figure can only be higher (unpriced, stale or truncated resources exist).
 type OpportunityReport struct {
-	Items        []Opportunity
-	MonthlyUSD   float64
-	Priced       int
-	NotPriced    int
-	Stale        int
-	Truncated    bool
+	Items          []Opportunity
+	MonthlyUSD     float64
+	MonthlyKnown   bool
+	MonthlyIsFloor bool
+	Priced         int
+	NotPriced      int
+	Stale          int
+	Truncated      bool
+	// Unread names the idle types with no live inventory, whose waste is unknown.
+	Unread       []string
 	PricingBasis string
 }
 

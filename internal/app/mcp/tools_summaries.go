@@ -100,13 +100,15 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 		Name:        "get_cost_summary",
 		Annotations: annRead,
 		Description: "Everything the Cost page shows, in four parts. " +
-			"spend is GET /api/cost/summary: ACTUAL billed AWS spend from Cost Explorer (kind actual; UnblendedCost of Usage records, USD) over the last 30 stored days, " +
-			"by day, service and account, with window_start/window_end, last_collected_at, and provisional_date (Cost Explorer may still revise that day). " +
-			"total_usd is absent when collected is false: unknown, never $0. accounts_not_priced counts accounts with no stored spend in the window; their spend is unknown and not in total_usd. " +
+			"spend is GET /api/cost/summary: ACTUAL AWS spend from Cost Explorer (kind actual; basis states the metric: amortized cost without credits, refunds and tax, USD) over the last 30 stored days, " +
+			"by day, service and AWS account (each account counted once, whichever connector read it), with window_start/window_end and last_collected_at. " +
+			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
+			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
-			"savings is GET /api/cost/opportunities: idle resources (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
+			"savings is GET /api/cost/opportunities: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
 			"at the list prices in pricing_basis, each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
-			"monthly_usd at the top sums the priced, current items only; not_priced and stale (last seen over 48h ago) are counted separately; truncated true makes it a floor. " +
+			"monthly_usd at the top sums the priced items and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
+			"(not_priced, stale = idle resources last seen over 48h ago, truncated, or unread_types = idle types whose inventory is not being collected). " +
 			"collection is GET /api/cost/status: per-connector collection outcome and the IAM permission collection needs. " +
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
 			"a count with no dollar figure. total is the population; returned is only the page size.",

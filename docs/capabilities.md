@@ -73,16 +73,21 @@ same figures from the same service calls.
 
 | Section | Kind | Source | What it means |
 |---|---|---|---|
-| Billed spend, 30 days; per day; by service; by account | **actual** | AWS Cost Explorer `GetCostAndUsage`, daily `UnblendedCost` of `RECORD_TYPE=Usage`, USD (`GET /api/cost/summary`) | What AWS billed over the 30 days ending at the newest stored day. Credits, refunds, taxes and other non-usage charges are excluded. The newest day is provisional: AWS revises it for up to a day. |
-| Last 7 days vs prior 7 | **actual** | the same rows | The last 7 complete days against the 7 before. Shown only when every one of the 14 days was reported by the same number of accounts; otherwise "not comparable", with the reason, since more accounts reporting is not more spend. |
-| Idle spend you could save; the opportunity list | **estimated** | the inventory at its last sync, priced at AWS us-east-1 on-demand list prices (`GET /api/cost/opportunities`) | Unattached EBS volumes (GB × the volume type's GB-month price; provisioned IOPS and throughput are extra) and unassociated Elastic IPs ($0.005 an hour × 730), per month. Discounts, credits and other regions' rates are not applied. Each row has the evidence, the action, owner, environment and a link to the asset. Vulngraph never deletes or releases anything itself. |
+| AWS spend, 30 days; per day; by service; by AWS account | **actual** | AWS Cost Explorer `GetCostAndUsage`, daily `AmortizedCost` grouped by service and linked account, USD (`GET /api/cost/summary`) | What AWS charged over the 30 days ending at the newest stored day: on-demand usage, usage a Savings Plan or Reserved Instance covers at its effective rate (the commitment's fees spread over its term), Support and other fees. Credits, refunds and tax are excluded. Each AWS account counts once: an organization's management account answers for every member, and a member read by its own connector too is not counted twice. A connector's newest day is provisional: AWS revises it for up to a day. |
+| Last 7 days vs prior 7 | **actual** | the same rows | The last 7 complete days (ending the day before the earliest connector's newest day) against the 7 before. Shown only when the same set of AWS accounts reported on every one of the 14 days; otherwise "not comparable", with the reason, since a change in coverage is not a change in spend. |
+| Idle spend you could save; the opportunity list | **estimated** | the inventory, resources seen in the last 48 hours, priced at AWS us-east-1 on-demand list prices (`GET /api/cost/opportunities`) | Unattached EBS volumes (GB × the volume type's GB-month price; provisioned IOPS and throughput are extra) and unassociated Elastic IPs ($0.005 an hour × 730), per month, largest volumes first. Discounts, credits and other regions' rates are not applied. Each row has the evidence, the action, owner, environment and a link to the asset. Vulngraph never deletes or releases anything itself. |
 | Billed resources at risk | count | findings joined to billed resource types (`GET /api/findings/cost-at-risk`) | Resources of a billed type carrying a finding at or above the high band (61). No dollar figure: Cost Explorer reports spend per service, not per resource. |
 
-Missing data is never $0. An AWS account with no stored spend is listed as **not priced** with its
-collection outcome, and the headline counts it apart ("3 of 4 AWS accounts priced · 1 not priced"). A
-day no account reported is drawn as no data. An idle volume whose size or type was not collected is
-**not priced**, with the reason. A resource last seen over 48 hours ago is **unconfirmed** and left
-out of the total, and a set of more than 500 idle resources is truncated, the total then a floor.
+Missing data is never $0. Every enabled AWS connector is counted; one with no stored spend is listed
+as **not priced** with its collection outcome, and the headline counts it apart ("4 AWS accounts · 2
+of 3 connectors reporting · 1 not priced"). A day no account reported is drawn as no data. An idle
+volume whose size or type was not collected is **not priced**, with the reason. The savings total is
+"unknown" when no figure can be given (no EBS volume or Elastic IP inventory seen in 48 hours, or
+idle resources exist and none could be priced), and "≥ $X" when it can only be higher: some items are
+not priced, idle resources last seen over 48 hours ago (counted, not listed), a type not collected
+recently, or more than 500 idle resources.
+
+Cost snapshots are kept for 90 days.
 
 Not shown: spend by owner or environment (Cost Explorer is read per account and service, not per
 cost-allocation tag), and waste shapes beyond the two above (stopped or oversized instances, old

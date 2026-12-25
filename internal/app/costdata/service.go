@@ -20,6 +20,8 @@ type Repo interface {
 	SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error
 	ListRecent(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error)
 	ListWindow(ctx context.Context, days int) ([]CostSnapshot, error)
+	PruneSnapshots(ctx context.Context, connectorID string, days int) error
+	AWSConnectors(ctx context.Context) ([]ConnectorRef, error)
 	DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
 	SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error)
 	SaveStatus(ctx context.Context, st CollectStatus) error
@@ -79,9 +81,15 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 
 	snaps := make([]CostSnapshot, 0, len(entries))
 	for _, e := range entries {
+		// Each row is keyed by the account Cost Explorer attributes it to: a
+		// management account answers for every member of its organization.
+		acct := e.AccountID
+		if acct == "" {
+			acct = accountID
+		}
 		snaps = append(snaps, CostSnapshot{
 			ConnectorID: connectorID,
-			AccountID:   accountID,
+			AccountID:   acct,
 			Service:     e.Service,
 			CostUSD:     e.CostUSD,
 			PeriodDate:  e.Date,
@@ -89,6 +97,12 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 	}
 
 	if err := s.repo.SaveSnapshots(ctx, snaps); err != nil {
+		st.Outcome = OutcomeStoreError
+		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
+	}
+	// Retention only after a good save: a failed collection never shrinks
+	// what is stored.
+	if err := s.repo.PruneSnapshots(ctx, connectorID, SnapshotRetentionDays); err != nil {
 		st.Outcome = OutcomeStoreError
 		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}
@@ -183,12 +197,36 @@ func (s *Service) GetAnomalies(ctx context.Context, connectorID string) ([]CostA
 	for _, a := range out {
 		covered[a.ConnectorID+"|"+a.Service] = true
 	}
-	for _, a := range detectResourceAnomalies(snaps) {
+	for _, a := range detectResourceAnomalies(sumAccounts(snaps)) {
 		if !covered[a.ConnectorID+"|"+a.Service] {
 			out = append(out, a)
 		}
 	}
 	return out, nil
+}
+
+// sumAccounts folds a connector's per-account rows into one row per service
+// and day, the series the anomaly rule reads: an organization connector holds
+// many accounts per service and day, and each would otherwise be a separate
+// point in one series.
+func sumAccounts(snaps []CostSnapshot) []CostSnapshot {
+	type key struct {
+		connector, service string
+		day                time.Time
+	}
+	idx := map[key]int{}
+	var out []CostSnapshot
+	for _, s := range snaps {
+		k := key{s.ConnectorID, s.Service, s.PeriodDate}
+		if i, ok := idx[k]; ok {
+			out[i].CostUSD += s.CostUSD
+			continue
+		}
+		idx[k] = len(out)
+		s.AccountID = ""
+		out = append(out, s)
+	}
+	return out
 }
 
 // detectResourceAnomalies compares each service's latest day's cost against

@@ -4,11 +4,20 @@ import type { CostOpportunities, CostOpportunity, CostSpendSummary } from "../..
 import { timeAgo } from "../../lib/format";
 
 // Presentation of the Cost page's two dollar sections. Every figure carries
-// its kind (actual: billed by AWS; estimated: inventory priced at list
-// prices), its unit, its period and its source. Missing data renders as
-// "not priced" or "no data", never as $0.
+// its kind (actual: reported by AWS Cost Explorer; estimated: inventory priced
+// at list prices), its unit, its period and its source. Missing data renders
+// as "unknown", "not priced" or "no data", never as $0. Each card reads its
+// own query, so one still loading never shows another's copy.
 
 export type SpendAccount = CostSpendSummary["accounts"][number];
+export type SpendConnector = CostSpendSummary["connectors"][number];
+
+/** The three states a section renders from; data is only read when neither of the others holds. */
+export interface Q<T> {
+  data?: T;
+  isLoading: boolean;
+  isError: boolean;
+}
 
 const usdWhole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const usdCents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -23,11 +32,14 @@ function shortDate(d?: string): string {
   return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
+/** The basis in a few words, for card lines; the full sentence is the section's note and the API's `basis`. */
+export const SPEND_BASIS_SHORT = "USD, amortized; credits, refunds and tax excluded";
+
 export function KindBadge({ kind }: { kind: "actual" | "estimated" }) {
   const actual = kind === "actual";
   return (
     <span
-      title={actual ? "Billed by AWS, read from Cost Explorer" : "Vulngraph's estimate from inventory and list prices, not a bill"}
+      title={actual ? "Reported by AWS Cost Explorer" : "Vulngraph's estimate from inventory and list prices, not a bill"}
       style={{
         fontSize: 9,
         fontWeight: 700,
@@ -94,112 +106,118 @@ function StatCard({
   );
 }
 
-/** The headline row: billed spend, its weekly trend, estimated savings, and the at-risk count. */
+const LOADING = "…";
+
+function spendCard(q: Q<CostSpendSummary>) {
+  if (q.isError) return { value: "unknown", muted: true, lines: ["The spend summary failed to load: an error, not $0."] };
+  const s = q.data;
+  if (q.isLoading || !s) return { value: LOADING, muted: true, lines: ["Loading spend…"] };
+  if (!s.collected || s.total_usd == null) {
+    return { value: "unknown", muted: true, lines: ["No spend is stored for any AWS account. See billing collection below."] };
+  }
+  return {
+    value: usd(s.total_usd),
+    muted: false,
+    lines: [
+      `${shortDate(s.window_start)} to ${shortDate(s.window_end)} · ${SPEND_BASIS_SHORT}`,
+      `${s.accounts_billed} AWS ${s.accounts_billed === 1 ? "account" : "accounts"} · ${s.connectors_reporting} of ${s.connectors_total} connectors reporting${
+        s.connectors_not_priced ? ` · ${s.connectors_not_priced} not priced` : ""
+      }`,
+      `AWS Cost Explorer · collected ${timeAgo(s.last_collected_at)}`,
+    ],
+  };
+}
+
+function weekCard(q: Q<CostSpendSummary>) {
+  if (q.isError) return { value: "unknown", muted: true, lines: ["The spend summary failed to load."] };
+  const w = q.data?.week;
+  if (q.isLoading || !w) return { value: LOADING, muted: true, lines: ["Loading spend…"] };
+  if (!w.known || w.prior_7d_usd <= 0) {
+    return { value: "n/a", muted: true, lines: [`Not comparable: ${w.reason ?? "no spend in the earlier week"}.`] };
+  }
+  const pct = ((w.last_7d_usd - w.prior_7d_usd) / w.prior_7d_usd) * 100;
+  return {
+    value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
+    muted: false,
+    lines: [
+      `${usd(w.last_7d_usd)} (${shortDate(w.last_7d_start)} to ${shortDate(w.last_7d_end)})`,
+      `vs ${usd(w.prior_7d_usd)} (${shortDate(w.prior_7d_start)} to ${shortDate(w.prior_7d_end)})`,
+      "Complete days only; each connector's newest day is left out",
+    ],
+  };
+}
+
+/** The savings total as it may be stated: unknown, a floor ("≥"), or exact. */
+export function savingsValue(s: CostOpportunities): string {
+  if (s.monthly_usd == null) return "unknown";
+  return `${s.monthly_is_floor ? "≥ " : ""}${usd(s.monthly_usd)}/mo`;
+}
+
+function savingsCard(q: Q<CostOpportunities>) {
+  if (q.isError) return { value: "unknown", muted: true, lines: ["The savings read failed: an error, not $0."] };
+  const s = q.data;
+  if (q.isLoading || !s) return { value: LOADING, muted: true, lines: ["Loading savings…"] };
+  const counts = [
+    `${s.priced} priced`,
+    s.not_priced ? `${s.not_priced} not priced` : "",
+    s.stale ? `${s.stale} not seen in 48h` : "",
+    s.truncated ? "list truncated" : "",
+  ].filter(Boolean);
+  const lines = [counts.join(" · "), "Inventory seen in the last 48h, at AWS us-east-1 list prices"];
+  if (s.unread_types.length > 0) lines.push(`Not collected recently: ${s.unread_types.join(", ")}`);
+  return { value: savingsValue(s), muted: s.monthly_usd == null, lines };
+}
+
+/** The headline row: spend, its weekly trend, estimated savings, and the at-risk count. */
 export function CostHeadline({
   spend,
-  spendError,
   savings,
-  savingsError,
-  accountsTotal,
   atRisk,
 }: {
-  spend?: CostSpendSummary;
-  spendError: boolean;
-  savings?: CostOpportunities;
-  savingsError: boolean;
-  accountsTotal: number;
+  spend: Q<CostSpendSummary>;
+  savings: Q<CostOpportunities>;
   atRisk: { value: string; line: string };
 }) {
-  const week = spend?.week;
-  const pct =
-    week?.known && week.prior_7d_usd > 0 ? ((week.last_7d_usd - week.prior_7d_usd) / week.prior_7d_usd) * 100 : null;
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 28 }}>
-      <StatCard
-        label="Billed spend, 30 days"
-        kind="actual"
-        value={spendError ? "unknown" : spend?.collected && spend.total_usd != null ? usd(spend.total_usd) : "unknown"}
-        muted={!spend?.collected}
-        lines={
-          spendError
-            ? ["The spend summary failed to load: this is an error, not $0."]
-            : spend?.collected
-              ? [
-                  `${shortDate(spend.window_start)} to ${shortDate(spend.window_end)} · USD, unblended, usage only`,
-                  `${spend.accounts_priced} of ${accountsTotal} AWS accounts priced${
-                    accountsTotal > spend.accounts_priced ? ` · ${accountsTotal - spend.accounts_priced} not priced` : ""
-                  }`,
-                  `AWS Cost Explorer · collected ${timeAgo(spend.last_collected_at)}`,
-                ]
-              : ["No billed spend is stored for any account. See billing collection below."]
-        }
-      />
-      <StatCard
-        label="Last 7 days vs prior 7"
-        kind="actual"
-        value={pct == null ? "n/a" : `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`}
-        muted={pct == null}
-        lines={
-          week?.known
-            ? [
-                `${usd(week.last_7d_usd)} (${shortDate(week.last_7d_start)} to ${shortDate(week.last_7d_end)})`,
-                `vs ${usd(week.prior_7d_usd)} (${shortDate(week.prior_7d_start)} to ${shortDate(week.prior_7d_end)})`,
-                "Complete days only; the newest day is still being finalised by AWS",
-              ]
-            : [week?.reason ? `Not comparable: ${week.reason}.` : "Not comparable: no billed spend is stored."]
-        }
-      />
-      <StatCard
-        label="Idle spend you could save"
-        kind="estimated"
-        value={savingsError || !savings ? "unknown" : `${usd(savings.monthly_usd)}/mo`}
-        muted={savingsError || !savings}
-        lines={
-          savingsError || !savings
-            ? ["The savings read failed: this is an error, not $0."]
-            : [
-                `${savings.priced} priced idle ${savings.priced === 1 ? "resource" : "resources"}${
-                  savings.not_priced ? ` · ${savings.not_priced} not priced` : ""
-                }${savings.stale ? ` · ${savings.stale} unconfirmed` : ""}${savings.truncated ? " · list truncated, a floor" : ""}`,
-                "Inventory at the last sync, priced at AWS us-east-1 list prices",
-              ]
-        }
-      />
+      <StatCard label="AWS spend, 30 days" kind="actual" {...spendCard(spend)} />
+      <StatCard label="Last 7 days vs prior 7" kind="actual" {...weekCard(spend)} />
+      <StatCard label="Idle spend you could save" kind="estimated" {...savingsCard(savings)} />
       <StatCard label="Billed resources at risk" value={atRisk.value} lines={[atRisk.line, "A count from findings; no per-resource dollar figure exists"]} />
     </div>
   );
 }
 
-/** Daily billed spend as bars. A day nobody reported is drawn as a gap labelled "no data". */
-export function DailySpendChart({ spend, accountsPriced }: { spend: CostSpendSummary; accountsPriced: number }) {
+/** Daily spend as bars. A day nobody reported is drawn as a gap labelled "no data". */
+export function DailySpendChart({ spend }: { spend: CostSpendSummary }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...spend.daily.map((d) => d.cost_usd));
+  const most = Math.max(0, ...spend.daily.map((d) => d.accounts_reporting));
   const shown = hover != null ? spend.daily[hover] : undefined;
   return (
     <div style={{ ...card, marginBottom: 28 }}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--graph-text)" }}>Billed spend per day</span>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--graph-text)" }}>Spend per day</span>
         <KindBadge kind="actual" />
         <span style={{ fontSize: 11, color: "var(--graph-text-3)", marginLeft: "auto" }}>
           {shown
             ? shown.accounts_reporting === 0
               ? `${shortDate(shown.date)}: no data from any account`
-              : `${shortDate(shown.date)}: ${usd(shown.cost_usd)} from ${shown.accounts_reporting} of ${accountsPriced} accounts${
-                  shown.date === spend.provisional_date ? " (provisional)" : ""
-                }`
+              : `${shortDate(shown.date)}: ${usd(shown.cost_usd)} from ${shown.accounts_reporting} AWS ${
+                  shown.accounts_reporting === 1 ? "account" : "accounts"
+                }${shown.provisional ? " (provisional)" : ""}`
             : `USD per day · peak ${usd(max)}`}
         </span>
       </div>
       <div
         role="img"
-        aria-label={`Daily billed spend from ${spend.window_start} to ${spend.window_end}`}
+        aria-label={`Daily spend from ${spend.window_start} to ${spend.window_end}`}
         style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 120 }}
         onMouseLeave={() => setHover(null)}
       >
         {spend.daily.map((d, i) => {
           const noData = d.accounts_reporting === 0;
-          const partial = !noData && d.accounts_reporting < accountsPriced;
-          const provisional = d.date === spend.provisional_date;
+          const partial = !noData && d.accounts_reporting < most;
           return (
             <div
               key={d.date}
@@ -214,7 +232,7 @@ export function DailySpendChart({ spend, accountsPriced }: { spend: CostSpendSum
                   borderRadius: 2,
                   background: noData
                     ? "repeating-linear-gradient(45deg, transparent 0 3px, var(--graph-border) 3px 4px)"
-                    : provisional || partial
+                    : d.provisional || partial
                       ? "rgba(13,148,136,0.35)"
                       : "var(--graph-teal)",
                   opacity: hover == null || hover === i ? 1 : 0.6,
@@ -229,7 +247,7 @@ export function DailySpendChart({ spend, accountsPriced }: { spend: CostSpendSum
         <span>{shortDate(spend.window_end)}</span>
       </div>
       <div style={{ fontSize: 10, color: "var(--graph-text-3)", marginTop: 8 }}>
-        Lighter bars: the newest day (AWS is still finalising it) or a day not every account reported. Hatched: no data.
+        Lighter bars: a connector's newest day (AWS may still revise it) or a day fewer accounts reported. Hatched: no data.
       </div>
     </div>
   );
@@ -237,7 +255,7 @@ export function DailySpendChart({ spend, accountsPriced }: { spend: CostSpendSum
 
 const TOP_SERVICES = 10;
 
-/** Where billed spend goes, by AWS service. */
+/** Where spend goes, by AWS service. */
 export function ServiceBreakdown({ spend }: { spend: CostSpendSummary }) {
   const total = spend.total_usd ?? 0;
   const top = spend.services.slice(0, TOP_SERVICES);
@@ -274,43 +292,47 @@ function weekChange(last: number, prior: number): string | undefined {
   return `${p > 0 ? "+" : ""}${p.toFixed(0)}%`;
 }
 
-/** Where billed spend goes, by account. An account with nothing stored is listed as not priced. */
+/**
+ * Where spend goes, by AWS account, each counted once whichever connector
+ * read it, then the connectors that stored nothing: their accounts are not
+ * priced.
+ */
 export function AccountBreakdown({
-  accounts,
-  total,
-  name,
+  spend,
   outcomeCopy,
 }: {
-  accounts: SpendAccount[];
-  total: number;
-  name: (a: SpendAccount) => string;
+  spend: CostSpendSummary;
   outcomeCopy: (outcome: string) => string;
 }) {
+  const total = spend.total_usd ?? 0;
+  const names = new Map(spend.connectors.map((c) => [c.connector_id, c.name]));
+  const unpriced = spend.connectors.filter((c) => !c.priced);
   return (
     <div style={card}>
-      <BreakdownTitle title="By account" note="30 days, USD" />
-      {accounts.map((a) =>
-        a.priced && a.cost_usd != null ? (
-          <ShareRow
-            key={a.connector_id}
-            label={name(a)}
-            value={a.cost_usd}
-            share={total > 0 ? a.cost_usd / total : 0}
-            change={a.days_reported < 30 ? `${a.days_reported} days` : undefined}
-            changeTitle="Days with stored spend in the window; missing days are not counted as $0"
-          />
-        ) : (
-          <div key={a.connector_id} style={{ padding: "7px 0", borderTop: "1px solid var(--graph-border)", fontSize: 11 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-              <span style={{ color: "var(--graph-text-2)", fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis" }}>
-                {name(a)}
-              </span>
-              <span style={{ color: "var(--graph-orange)", whiteSpace: "nowrap" }}>not priced</span>
-            </div>
-            <div style={{ color: "var(--graph-text-3)", marginTop: 2 }}>{outcomeCopy(a.outcome)}</div>
+      <BreakdownTitle title="By AWS account" note="30 days, USD" />
+      {spend.accounts.map((a) => (
+        <ShareRow
+          key={a.account_id}
+          label={a.account_known ? a.account_id : `${names.get(a.account_id) ?? a.account_id} (account not recorded)`}
+          sublabel={`read by ${a.connector_ids.map((id) => names.get(id) ?? id).join(", ")}`}
+          value={a.cost_usd}
+          share={total > 0 ? a.cost_usd / total : 0}
+          change={a.days_reported < spend.window_days ? `${a.days_reported} days` : undefined}
+          changeTitle="Days with stored spend in the window; missing days are not counted as $0"
+        />
+      ))}
+      {unpriced.map((c) => (
+        <div key={c.connector_id} style={{ padding: "7px 0", borderTop: "1px solid var(--graph-border)", fontSize: 11 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <span style={{ color: "var(--graph-text-2)", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {c.name}
+              {c.account_known ? ` (${c.account_id})` : ""}
+            </span>
+            <span style={{ color: "var(--graph-orange)", whiteSpace: "nowrap" }}>not priced</span>
           </div>
-        ),
-      )}
+          <div style={{ color: "var(--graph-text-3)", marginTop: 2 }}>{outcomeCopy(c.outcome)}</div>
+        </div>
+      ))}
       <div style={{ fontSize: 10, color: "var(--graph-text-3)", marginTop: 8 }}>
         Spend by owner or environment is not shown: Cost Explorer is read per account and service, not per tag.
       </div>
@@ -330,12 +352,14 @@ function BreakdownTitle({ title, note }: { title: string; note: string }) {
 
 function ShareRow({
   label,
+  sublabel,
   value,
   share,
   change,
   changeTitle,
 }: {
   label: string;
+  sublabel?: string;
   value: number;
   share: number;
   change?: string;
@@ -356,6 +380,7 @@ function ShareRow({
           )}
         </span>
       </div>
+      {sublabel && <div style={{ fontSize: 10, color: "var(--graph-text-3)", marginTop: 2 }}>{sublabel}</div>}
       <div style={{ height: 3, background: "var(--graph-surface-3)", borderRadius: 2, marginTop: 5, overflow: "hidden" }}>
         <div style={{ height: "100%", width: `${Math.max(1, share * 100)}%`, background: "var(--graph-teal)", borderRadius: 2 }} />
       </div>
@@ -376,24 +401,29 @@ export function OpportunityList({
   savings: CostOpportunities;
   onSelect: (id: string) => void;
 }) {
-  if (savings.items.length === 0) {
-    return (
-      <div style={{ ...card, fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>
-        The inventory holds no unattached EBS volume and no unassociated Elastic IP. These are the only idle shapes
-        Vulngraph prices today; other waste (oversized or stopped instances, old snapshots) is not assessed.
-      </div>
-    );
-  }
+  const notes = [
+    savings.stale > 0 ? `${savings.stale} more idle resources were last seen over 48 hours ago and may be gone; they are not listed or priced.` : "",
+    savings.unread_types.length > 0
+      ? `No ${savings.unread_types.join(" or ")} inventory was seen in the last 48 hours, so its waste is unknown, not zero.`
+      : "",
+    savings.truncated ? "More idle resources exist than were read; the total is a floor." : "",
+  ].filter(Boolean);
   return (
     <div style={{ ...card, padding: 0, overflow: "hidden", marginBottom: 28 }}>
+      {savings.items.length === 0 && (
+        <div style={{ padding: "12px 18px", fontSize: 12, color: "var(--graph-text-3)" }}>
+          No current unattached EBS volume or unassociated Elastic IP. These are the only idle shapes Vulngraph prices
+          today; other waste (oversized or stopped instances, old snapshots) is not assessed.
+        </div>
+      )}
       {savings.items.map((o, i) => (
         <OpportunityRow key={o.asset_id} o={o} first={i === 0} onSelect={onSelect} />
       ))}
-      {savings.truncated && (
-        <div style={{ padding: "10px 18px", fontSize: 11, color: "var(--graph-text-3)", borderTop: "1px solid var(--graph-border)" }}>
-          More idle resources exist than were read; the total is a floor.
+      {notes.map((n) => (
+        <div key={n} style={{ padding: "10px 18px", fontSize: 11, color: "var(--graph-text-3)", borderTop: "1px solid var(--graph-border)" }}>
+          {n}
         </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -407,7 +437,6 @@ function OpportunityRow({ o, first, onSelect }: { o: CostOpportunity; first: boo
         gap: 12,
         padding: "12px 18px",
         borderTop: first ? "none" : "1px solid var(--graph-border)",
-        opacity: o.stale ? 0.65 : 1,
       }}
     >
       <div style={{ minWidth: 0 }}>
@@ -425,11 +454,6 @@ function OpportunityRow({ o, first, onSelect }: { o: CostOpportunity; first: boo
             {o.name || o.asset_id}
           </Link>
           <span style={{ fontSize: 10, color: "var(--graph-text-3)" }}>{REASON_LABEL[o.reason] ?? o.reason}</span>
-          {o.stale && (
-            <span style={{ fontSize: 10, color: "var(--graph-orange)" }} title="Last seen over 48 hours ago; not counted in the total">
-              unconfirmed, last seen {timeAgo(o.last_seen)}
-            </span>
-          )}
         </div>
         <div style={{ fontSize: 11, color: "var(--graph-text-3)", lineHeight: 1.5 }}>
           {o.evidence} · {o.account_id || "account unknown"} · {o.region || "region unknown"} · owner{" "}

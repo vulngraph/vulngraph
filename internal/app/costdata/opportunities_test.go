@@ -65,33 +65,56 @@ func TestPriceOne(t *testing.T) {
 }
 
 func TestPriceOpportunities_RanksAndCountsHonestly(t *testing.T) {
-	stale := vol("v-stale", 500, "gp3")
-	stale.LastSeen = now.Add(-72 * time.Hour)
-	rep := priceOpportunities(asset.IdleReport{Truncated: true, Resources: []asset.IdleResource{
+	rep := priceOpportunities(asset.IdleReport{Truncated: true, Stale: 1, Resources: []asset.IdleResource{
 		vol("v-small", 10, "gp3"),
 		vol("v-unpriced", 100, ""),
-		stale,
 		vol("v-big", 1000, "gp2"),
 		{ID: "eip", Type: "elastic_ip", Reason: asset.IdleUnassociatedIP, LastSeen: now},
-	}}, now)
+	}})
 
 	ids := make([]string, len(rep.Items))
 	for i, o := range rep.Items {
 		ids[i] = o.AssetID
 	}
-	require.Equal(t, []string{"v-big", "eip", "v-small", "v-unpriced", "v-stale"}, ids,
-		"priced by dollars first, then unpriced, then unconfirmed")
-	require.InDelta(t, 100+3.65+0.8, rep.MonthlyUSD, 1e-9, "stale and unpriced items are not in the total")
+	require.Equal(t, []string{"v-big", "eip", "v-small", "v-unpriced"}, ids, "priced by dollars first, then unpriced")
+	require.InDelta(t, 100+3.65+0.8, rep.MonthlyUSD, 1e-9, "unpriced items are not in the total")
 	require.Equal(t, 3, rep.Priced)
 	require.Equal(t, 1, rep.NotPriced)
-	require.Equal(t, 1, rep.Stale)
+	require.Equal(t, 1, rep.Stale, "stale resources are counted from the inventory, never priced")
 	require.True(t, rep.Truncated)
+	require.True(t, rep.MonthlyKnown)
+	require.True(t, rep.MonthlyIsFloor)
 	require.Equal(t, PricingBasis, rep.PricingBasis)
 
 	resp := NewOpportunitiesResponse(rep)
 	require.Equal(t, KindEstimated, resp.Kind)
+	require.NotNil(t, resp.MonthlyUSD)
+	require.True(t, resp.MonthlyIsFloor)
 	require.Nil(t, resp.Items[3].MonthlyUSD, "unpriced: no monthly_usd on the wire")
 	require.Equal(t, "/investigate/assets/v-big", resp.Items[0].AssetPath)
+}
+
+func TestPriceOpportunities_UnknownIsNotZero(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in    asset.IdleReport
+		known bool
+		floor bool
+	}{
+		"nothing collected":      {asset.IdleReport{Unread: asset.IdleTypes}, false, true},
+		"idle but none priced":   {asset.IdleReport{Resources: []asset.IdleResource{vol("v", 100, "")}}, false, true},
+		"one type not collected": {asset.IdleReport{Unread: []string{"elastic_ip"}}, true, true},
+		"only stale ones":        {asset.IdleReport{Stale: 3}, true, true},
+		"truly nothing idle":     {asset.IdleReport{}, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep := priceOpportunities(tc.in)
+			require.Equal(t, tc.known, rep.MonthlyKnown)
+			require.Equal(t, tc.floor, rep.MonthlyIsFloor)
+			resp := NewOpportunitiesResponse(rep)
+			require.Equal(t, tc.known, resp.MonthlyUSD != nil, "an unknown total is absent, never $0")
+			require.NotNil(t, resp.UnreadTypes)
+		})
+	}
 }
 
 func TestOpportunities_ErrorsAreNotEmptyReports(t *testing.T) {
@@ -108,7 +131,6 @@ func TestOpportunities_ErrorsAreNotEmptyReports(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	svc := NewService(&fakeRepo{}).WithIdleSource(fakeIdle{report: asset.IdleReport{Resources: []asset.IdleResource{vol("v", 100, "gp3")}}})
-	svc.now = func() time.Time { return now }
 	NewHandler(svc).OpportunitiesList(rec, httptest.NewRequest(http.MethodGet, "/api/cost/opportunities", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"monthly_usd":8`)

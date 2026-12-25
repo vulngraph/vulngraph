@@ -134,6 +134,7 @@ type internalHealthResponse struct {
 	Ready                bool                   `json:"ready"`
 	NodeCount            int64                  `json:"node_count"`
 	LastBuilt            *time.Time             `json:"last_built,omitempty"`
+	RefreshSeconds       int64                  `json:"refresh_interval_seconds,omitempty"`
 }
 
 // Health returns the worker graph's build state for the serve pod.
@@ -142,6 +143,7 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	resp := internalHealthResponse{
 		WorkerCapacity: hl.WorkerCapacity,
 		Ready:          hl.Ready, NodeCount: hl.NodeCount,
+		RefreshSeconds: int64(hl.RefreshInterval / time.Second),
 	}
 	if t := hl.LastBuiltAt; !t.IsZero() {
 		resp.LastBuilt = &t

@@ -262,6 +262,7 @@ type rpcHealthResp struct {
 	Ready                bool              `json:"ready"`
 	NodeCount            int64             `json:"node_count"`
 	LastBuilt            *time.Time        `json:"last_built"`
+	RefreshSeconds       int64             `json:"refresh_interval_seconds,omitempty"`
 }
 
 // rpcMigrationWait mirrors graphstore.migrationWaitResponse.
@@ -294,6 +295,7 @@ func (r *EngineRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	h := GraphHealth{
 		WorkerCapacity: s.WorkerCapacity,
 		Ready:          s.Ready, NodeCount: s.NodeCount,
+		RefreshInterval: time.Duration(s.RefreshSeconds) * time.Second,
 	}
 	if s.LastBuilt != nil {
 		h.LastBuiltAt = *s.LastBuilt

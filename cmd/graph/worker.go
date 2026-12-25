@@ -530,7 +530,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 
 	if graphDB != nil {
-		graphDB.WithWorkCapacity(capacity)
+		graphDB.WithWorkCapacity(capacity).
+			WithRefreshInterval(jobs.CorrelateEvery(parseDuration(getenv("CORRELATE_INTERVAL"))))
 		capacity.SetReserve(worklimit.Graph, int64(workerGraphMemoryMB(getenv))<<20)
 		capacity.SetReserveFunc(worklimit.Graph, graphDB.ReplacementEstimate)
 	}

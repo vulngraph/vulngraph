@@ -6018,6 +6018,10 @@ export interface components {
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */
             stale_seconds?: number;
+            /** @description How often a current graph's build time advances: one correlate sweep, which rebuilds the graph or stamps it current. Absent when the worker does not report it, or with last_built_at. */
+            refresh_interval_seconds?: number;
+            /** @description stale_seconds is more than two refresh intervals, so at least one sweep did not land and the graph lags the latest observations. Absent with refresh_interval_seconds: an unknown lag is never false. */
+            behind?: boolean;
             /** @description Migration sets still behind the binary, as "<db> <applied><<target>" (for example "clickhouse 34<35"). Present only while the state is waiting_for_migrations. */
             pending_migrations?: string[];
         };

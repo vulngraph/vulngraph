@@ -82,6 +82,23 @@ func TestGetGraphStats_CarriesTheGraphStatusFields(t *testing.T) {
 	require.Equal(t, built.Format(time.RFC3339), got["last_built_at"])
 }
 
+// The Graph page shows whether the build is behind its sweep cadence; the tool
+// reports the same verdict, from the same GraphStatus, so the two never differ.
+func TestGetGraphStats_SaysWhetherTheBuildIsBehind(t *testing.T) {
+	built := time.Now().Add(-2 * time.Hour).UTC()
+	stats := fakeGraphStats{health: explore.GraphHealth{Ready: true, NodeCount: 7, LastBuiltAt: built, RefreshInterval: 30 * time.Minute}}
+	got := callGraphStats(t, stats)
+	rest := explore.NewHandler(nil, fakeRunner{log: &reads{}}).WithNodeStats(stats)
+	want := restBody(t, rest.Status, "/api/graph/status").(map[string]any)
+	require.Equal(t, true, got["behind"])
+	require.Equal(t, want["behind"], got["behind"])
+	require.Equal(t, 1800., got["refresh_interval_seconds"])
+	require.Equal(t, want["refresh_interval_seconds"], got["refresh_interval_seconds"])
+
+	unknown := callGraphStats(t, fakeGraphStats{health: explore.GraphHealth{Ready: true, NodeCount: 7, LastBuiltAt: built}})
+	require.Nil(t, unknown["behind"], "an unreported cadence is an unknown lag, never not-behind")
+}
+
 func TestGetGraphStats_NeverBuiltGraphIsNotReadyAndHasNoAge(t *testing.T) {
 	got := callGraphStats(t, fakeGraphStats{})
 	require.Equal(t, "not_ready", got["state"])

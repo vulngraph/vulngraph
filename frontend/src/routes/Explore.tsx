@@ -1,4 +1,5 @@
 import { WorkerCapacityNotice } from "../components/WorkerCapacityNotice";
+import { GraphFreshness } from "../components/GraphFreshness";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -276,6 +277,7 @@ export function Explore() {
       <div className="mb-1">
         <h1 className="font-display text-xl text-text">Graph</h1>
         <p className="text-[11px] text-text-3">Query your security graph — ask in plain English or write Cypher.</p>
+        <GraphFreshness status={graphStatus.data} />
       </div>
 
       {/* NL Ask box — NLQBar owns the one NL→Cypher path (/api/graph/nl), answers

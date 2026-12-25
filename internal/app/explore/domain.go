@@ -216,6 +216,10 @@ type GraphHealth struct {
 	Ready                bool
 	NodeCount            int64
 	LastBuiltAt          time.Time
+	// RefreshInterval is the cadence LastBuiltAt advances at on a current graph
+	// (one correlate sweep). Zero when the owner does not report it: whether
+	// the build is behind is then unknown.
+	RefreshInterval time.Duration `json:",omitempty"` // omitted when zero so the regression goldens stay unchanged
 }
 
 // MigrationWait is a worker held at start-up until the migrate job has run.

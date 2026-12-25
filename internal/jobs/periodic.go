@@ -165,16 +165,23 @@ func periodicSingletonOpts(queue string, maxAttempts int) river.InsertOpts {
 	}
 }
 
+// CorrelateEvery is the correlate sweep cadence a configured interval yields
+// (zero or negative: defaultCorrelateInterval). The graph rebuilds once per
+// sweep, so this is also how often a current graph's build time advances.
+func CorrelateEvery(configured time.Duration) time.Duration {
+	if configured <= 0 {
+		return defaultCorrelateInterval
+	}
+	return configured
+}
+
 // buildPeriodicJobs assembles the periodic schedule. It is the single source of
 // the schedule, registered identically on the worker and scanner clients.
 func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 	// cfg.SyncInterval itself is consumed elsewhere (EnqueueWorker.baseSyncInterval,
 	// wired in registerRealWorkers) — this function's own sync-related periodic
 	// job ticks at enqueueCheckInterval, deliberately decoupled from it.
-	correlateEvery := cfg.CorrelateInterval
-	if correlateEvery <= 0 {
-		correlateEvery = defaultCorrelateInterval
-	}
+	correlateEvery := CorrelateEvery(cfg.CorrelateInterval)
 
 	periodic := []*river.PeriodicJob{
 		// RunOnStart: true — connector sync must kick off immediately at startup

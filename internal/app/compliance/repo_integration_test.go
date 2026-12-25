@@ -236,18 +236,45 @@ func TestCHInventory_SamplesNameMembersAndDropUnseenRows(t *testing.T) {
 	require.Equal(t, 4, mine[0].Members, "the row the swept connector's sync did not see is not inventory")
 	require.ElementsMatch(t, []string{ids[0], ids[1], ids[3], ids[4]}, mine[0].MemberIDs)
 
-	// A region the swept connector's sync leaves out (excluded or
-	// unreachable) was never read: its rows stay inventory. The old row is in
-	// the zero region "", which is not among the unread regions here, so the
-	// sweep names one that matches it.
-	kept, err := NewCHInventory(ch).Samples(ctx, EvidenceSpec{Types: []string{"s3_bucket"}, Keys: []string{marker},
-		Sweeps: []ConnectorSweep{{ConnectorID: swept, Before: now.Add(-time.Hour), Unread: []string{""}}}})
+}
+
+// A row in a region its connector's sync leaves out is kept only when its
+// region's scope read it (asset.MetaReadScope), and then as an unread sample
+// of its own, never as current evidence; a globally listed row there (an S3
+// bucket the global scope lists) the sweep no longer returns is dropped.
+func TestCHInventory_UnreadRegionRowsAreUnreadSamples(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
 	require.NoError(t, err)
-	members := 0
-	for _, sm := range kept {
+	t.Cleanup(func() { _ = ch.Close() })
+
+	suffix := time.Now().Format("150405.000000")
+	marker := "compliance_it_u_" + suffix
+	swept := "conn-unread-" + suffix
+	ids := []string{"cmp-it-u1-" + suffix, "cmp-it-u2-" + suffix, "cmp-it-u3-" + suffix}
+	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN (?, ?, ?)", ids[0], ids[1], ids[2]) })
+	now := time.Now().Truncate(time.Second)
+	old := now.Add(-72 * time.Hour)
+	bucket := func(id, region, scope string, seen time.Time) asset.Asset {
+		md := map[string]string{marker: "1", "prov_connector_id": swept, asset.MetaReadScope: scope}
+		return asset.Asset{ID: id, Provider: asset.ProviderAWS, Type: "s3_bucket", Name: id, Region: region, LastSeen: seen, Metadata: md}
+	}
+	require.NoError(t, asset.NewService(asset.NewCHRepo(ch)).IngestAssets(ctx, []asset.Asset{
+		bucket(ids[0], "us-east-1", asset.ReadScopeRegion, now),
+		bucket(ids[1], "eu-west-1", asset.ReadScopeRegion, old),
+		bucket(ids[2], "eu-west-1", asset.ReadScopeGlobal, old),
+	}))
+
+	samples, err := NewCHInventory(ch).Samples(ctx, EvidenceSpec{Types: []string{"s3_bucket"}, Keys: []string{marker},
+		Sweeps: []ConnectorSweep{{ConnectorID: swept, Before: now.Add(-time.Hour), Unread: []string{"eu-west-1"}}}})
+	require.NoError(t, err)
+	byUnread := map[bool][]string{}
+	for _, sm := range samples {
 		if _, ok := sm.Metadata[marker]; ok {
-			members += sm.Members
+			byUnread[sm.Unread] = append(byUnread[sm.Unread], sm.MemberIDs...)
 		}
 	}
-	require.Equal(t, 5, members, "a row in a region its sync leaves out is not dropped as unseen")
+	require.Equal(t, []string{ids[0]}, byUnread[false], "the row the sync read is current evidence")
+	require.Equal(t, []string{ids[1]}, byUnread[true], "a regionally read row in an unread region is kept, as unread")
+	require.NotContains(t, append(byUnread[false], byUnread[true]...), ids[2], "a globally listed bucket the sweep no longer returns is gone")
 }

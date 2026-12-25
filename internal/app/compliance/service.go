@@ -52,13 +52,23 @@ type Sample struct {
 	asset.Asset
 	Members   int
 	MemberIDs []string
+	// Unread: the shape's rows sit in a region their connector's latest sync
+	// left out (excluded or unreachable), kept as unread, not current. They
+	// may name missing evidence but never give a check evaluated credit: that
+	// region's findings are excluded too, so a check evaluated on them alone
+	// would read passing on evidence nothing read.
+	Unread bool
 }
 
-// sampleAssets is the samples' representative assets, which evaluability reads.
+// sampleAssets is the representative assets of the samples that may give a
+// check evaluated credit: every one but the unread (Sample.Unread). A check
+// whose only applicable assets are unread then has none, and stays unassessed.
 func sampleAssets(samples []Sample) []asset.Asset {
-	out := make([]asset.Asset, len(samples))
-	for i, sm := range samples {
-		out[i] = sm.Asset
+	out := make([]asset.Asset, 0, len(samples))
+	for _, sm := range samples {
+		if !sm.Unread {
+			out = append(out, sm.Asset)
+		}
 	}
 	return out
 }

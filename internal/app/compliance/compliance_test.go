@@ -40,21 +40,30 @@ func (f *fakeInventory) Samples(_ context.Context, spec EvidenceSpec) ([]Sample,
 }
 
 // samplesOf is inventorySamples over assets: rows a swept connector's latest
-// successful sync did not see are left out, then each (provider, type,
-// reduced evidence) is one sample (sampleByEvidence) counting its members and
-// naming up to maxSampleIDs of them in input order.
+// successful sync did not see are left out, or kept as unread in a region it
+// leaves out (sweepState), then each (provider, type, reduced evidence,
+// unread) is one sample (sampleByEvidence) counting its members and naming up
+// to maxSampleIDs of them in input order.
 func samplesOf(spec EvidenceSpec, assets []asset.Asset) []Sample {
-	var kept []asset.Asset
+	var read, unread []asset.Asset
 	for _, a := range assets {
-		if !sweptAway(spec.Sweeps, a) {
-			kept = append(kept, a)
+		switch dropped, isUnread := sweepState(spec.Sweeps, a); {
+		case dropped:
+		case isUnread:
+			unread = append(unread, a)
+		default:
+			read = append(read, a)
 		}
 	}
+	return append(groupSamples(spec, read, false), groupSamples(spec, unread, true)...)
+}
+
+func groupSamples(spec EvidenceSpec, kept []asset.Asset, unread bool) []Sample {
 	reps := sampleByEvidence(spec, kept)
 	out := make([]Sample, len(reps))
 	at := map[string]int{}
 	for i, r := range reps {
-		out[i].Asset = r
+		out[i].Asset, out[i].Unread = r, unread
 		at[evidenceGroupKey(r)] = i
 	}
 	for _, a := range kept {
@@ -67,14 +76,23 @@ func samplesOf(spec EvidenceSpec, assets []asset.Asset) []Sample {
 	return out
 }
 
-// sweptAway is the SQL's sweep condition for one asset.
-func sweptAway(sweeps []ConnectorSweep, a asset.Asset) bool {
+// sweepState is the SQL's sweep condition for one asset: a swept connector's
+// row its latest sync did not see is dropped, unless it sits in a region that
+// sync leaves out and its region's scope read it, which keeps it as unread.
+func sweepState(sweeps []ConnectorSweep, a asset.Asset) (dropped, unread bool) {
 	for _, sw := range sweeps {
-		if sw.ConnectorID == a.Metadata["prov_connector_id"] {
-			return a.LastSeen.Unix() < sw.Before.Unix()
+		if sw.ConnectorID != a.Metadata["prov_connector_id"] {
+			continue
 		}
+		switch {
+		case a.LastSeen.Unix() >= sw.Before.Unix():
+			return false, false
+		case slices.Contains(sw.Unread, a.Region) && a.Metadata[asset.MetaReadScope] == asset.ReadScopeRegion:
+			return false, true
+		}
+		return true, false
 	}
-	return false
+	return false, false
 }
 
 func (f *fakeInventory) Providers(context.Context) ([]string, error) {

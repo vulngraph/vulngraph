@@ -56,7 +56,7 @@ func collectGlobalServices(
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, dnsRecords...)
+			result.Assets = append(result.Assets, globalScope(dnsRecords)...)
 			result.Edges = append(result.Edges, dnsEdges...)
 			result.Partial = result.Partial || partial
 			resultMu.Unlock()
@@ -68,7 +68,7 @@ func collectGlobalServices(
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, iamAssets...)
+			result.Assets = append(result.Assets, globalScope(iamAssets)...)
 			result.Edges = append(result.Edges, iamEdges...)
 			resultMu.Unlock()
 		}},
@@ -93,7 +93,7 @@ func collectGlobalServices(
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, ssoAssets...)
+			result.Assets = append(result.Assets, globalScope(ssoAssets)...)
 			result.Edges = append(result.Edges, ssoEdges...)
 			resultMu.Unlock()
 		}},
@@ -104,7 +104,7 @@ func collectGlobalServices(
 			scpAssets, observedMembership, err := collectSCPs(ctx, cfg, accountID, now)
 			membership = observedMembership
 			resultMu.Lock()
-			result.Assets = append(result.Assets, scpAssets...)
+			result.Assets = append(result.Assets, globalScope(scpAssets)...)
 			resultMu.Unlock()
 			if err != nil {
 				skip(err, "", "scp")
@@ -119,7 +119,7 @@ func collectGlobalServices(
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, orgAssets...)
+			result.Assets = append(result.Assets, globalScope(orgAssets)...)
 			resultMu.Unlock()
 		}},
 		{"s3", func() {
@@ -130,7 +130,7 @@ func collectGlobalServices(
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, s3Buckets...)
+			result.Assets = append(result.Assets, globalScope(s3Buckets)...)
 			result.Edges = append(result.Edges, s3Edges...)
 			result.Partial = result.Partial || partial
 			resultMu.Unlock()
@@ -147,7 +147,7 @@ func collectGlobalServices(
 			settings.set(trailSelectorRollup(ctAssets))
 			settings.set(collectCISAlarms(ctx, cfg, accountID, ctAssets))
 			resultMu.Lock()
-			result.Assets = append(result.Assets, ctAssets...)
+			result.Assets = append(result.Assets, globalScope(ctAssets)...)
 			resultMu.Unlock()
 		}},
 		// Groups, every customer-managed policy, server certificates and the
@@ -157,7 +157,7 @@ func collectGlobalServices(
 			wide := collectIAMAccountWide(ctx, cfg, accountID, now)
 			settings.set(wide.settings)
 			resultMu.Lock()
-			result.Assets = append(result.Assets, wide.assets...)
+			result.Assets = append(result.Assets, globalScope(wide.assets)...)
 			resultMu.Unlock()
 			if wide.err != nil {
 				skip(wide.err, "", "iam account-wide")
@@ -210,7 +210,7 @@ func collectGlobalServices(
 	resultMu.Unlock()
 	if accountID != "" {
 		resultMu.Lock()
-		result.Assets = append(result.Assets, settings.asset(accountID, now))
+		result.Assets = append(result.Assets, globalScope([]asset.Asset{settings.asset(accountID, now)})...)
 		resultMu.Unlock()
 	}
 	if globalElapsed := time.Since(globalStarted); globalElapsed > slowCollectorThreshold {
@@ -252,7 +252,7 @@ func globalAssets(
 			return
 		}
 		resultMu.Lock()
-		result.Assets = append(result.Assets, more...)
+		result.Assets = append(result.Assets, globalScope(more)...)
 		resultMu.Unlock()
 	}
 }

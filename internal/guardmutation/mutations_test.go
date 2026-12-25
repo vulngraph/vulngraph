@@ -14800,8 +14800,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/repo.go",
-		Old:  "OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep]\n",
-		New:  "OR 1\n",
+		Old:  "OR (toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep] AS seen)\n",
+		New:  "OR (1 AS seen)\n",
 		Why:  "the sample read keeps every row its connector's latest successful sync did not see, so a deleted resource still holds a control back",
 	},
 	// ── Finding page wording, dependents, rationale fences, page-band
@@ -15016,9 +15016,45 @@ var mutations = []Mutation{
 	{
 		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/repo.go",
-		Old:  "\t\t\t\t\t\tOR has(CAST(? AS Array(Array(String)))[sweep], region))",
-		New:  "\t\t\t\t\t\tOR (has(CAST(? AS Array(Array(String)))[sweep], region) AND 0))",
+		Old:  "\t\t\t\t\t\tOR (has(CAST(? AS Array(Array(String)))[sweep], region)\n",
+		New:  "\t\t\t\t\t\tOR (0\n",
 		Why:  "the sample read drops a region's rows that the connector's sync never read, so an unread region reads as clean",
+	},
+	// ── Unread regions: no evaluated credit, and only region-read rows ──
+	{
+		Guard: "TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "\t\tif !sm.Unread {\n",
+		New:  "\t\tif true {\n",
+		Why:  "a row in a region the sync never read gives the check evaluated credit while that region's findings are excluded, so the control reads passing",
+	},
+	{
+		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/repo.go",
+		Old:  "\t\t\t\t\t\t\tAND JSONExtractString(metadata, '` + asset.MetaReadScope + `') = '` + asset.ReadScopeRegion + `'))",
+		New:  "\t\t\t\t\t\t\tAND 1))",
+		Why:  "a globally listed bucket in a left-out region the sweep no longer returns is kept as unread for the TTL instead of swept",
+	},
+	{
+		Guard: "TestReadScope_StampsWhichScopeReadEachAsset", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/read_scope.go",
+		Old:  "\tstampReadScope(assets, asset.ReadScopeGlobal)\n",
+		New:  "\tstampReadScope(assets, asset.ReadScopeRegion)\n",
+		Why:  "a globally listed S3 bucket is stamped as region-read, so one deleted in a left-out region lingers as unread",
+	},
+	{
+		Guard: "TestGlobalServicesStampEveryAsset", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/globalservices.go",
+		Old:  "append(result.Assets, globalScope(s3Buckets)...)",
+		New:  "append(result.Assets, s3Buckets...)",
+		Why:  "the buckets the global scope lists go unstamped, read as region-scoped, and a deleted one in a left-out region lingers",
+	},
+	{
+		Guard: "TestGlobalServicesStampEveryAsset", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/aws.go",
+		Old:  "\tstampRegionScope(result.Assets) // what the global services scope did not return\n",
+		New:  "\t_ = stampRegionScope // what the global services scope did not return\n",
+		Why:  "region-read rows go unstamped, so a left-out region's rows are swept as unseen and the region reads clean",
 	},
 }
 

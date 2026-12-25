@@ -716,7 +716,7 @@ const (
 // resource.
 var unloggedMetadataKeys = append(slices.Clone(CredentialMetadataKeys),
 	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaCodeScanningAlertsReadAt,
-	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt)
+	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt, MetaReadScope)
 
 // loggedMetadataKey reports whether a metadata key's changes belong in the change log.
 func loggedMetadataKey(k string) bool { return !slices.Contains(unloggedMetadataKeys, k) }

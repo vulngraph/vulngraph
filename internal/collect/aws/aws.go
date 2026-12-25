@@ -706,7 +706,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	if tally.allRefused() {
 		return collect.Result{}, fmt.Errorf("%w: AWS refused every collection call for account %s — the connector's credentials or role permissions are unusable", collect.ErrPermanent, accountID)
 	}
-
+	stampRegionScope(result.Assets) // what the global services scope did not return
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global

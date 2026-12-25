@@ -126,6 +126,47 @@ func TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory(t *testing.T) {
 	require.Equal(t, StateNotAssessed, st.State)
 }
 
+// A row in a region its connector's sync leaves out is kept as unread, never
+// as evidence. Bug: a complete sync with eu-west-1 excluded kept that
+// region's buckets, so the check was evaluated on them alone while the
+// region's findings were excluded, and the control read passing. And a
+// globally listed bucket there (S3 is listed whatever its region) is read
+// every sweep, so one the sweep no longer returns is gone, not unread.
+func TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit(t *testing.T) {
+	bucket := func(id, scope string, seen time.Time, md map[string]string) asset.Asset {
+		m := map[string]string{"prov_connector_id": "c-aws", asset.MetaReadScope: scope}
+		for k, v := range md {
+			m[k] = v
+		}
+		return asset.Asset{ID: id, Provider: asset.ProviderAWS, Type: "s3_bucket", Region: "eu-west-1", LastSeen: seen, Metadata: m}
+	}
+	evidence := map[string]string{"public": "false", "bpa_all_enabled": "true", "public_read": "false", "public_write": "false"}
+	blind := map[string]string{"public": "false", "bpa_all_enabled": "true"}
+	excluding := conn(connector.TypeAWS, &syncedAt)
+	excluding.ID, excluding.ExcludedRegions = "c-aws", []string{"eu-west-1"}
+	gone := syncedAt.Add(-SweepAllowance - time.Hour)
+	state := func(samples ...asset.Asset) Status {
+		t.Helper()
+		cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, checks.Default(), &fakeConnectors{conns: []connector.Connector{excluding}}).Compute(context.Background())
+		require.NoError(t, err)
+		return statusOf(t, cov, "CIS-AWS-2.1")
+	}
+
+	st := state(bucket("unread", asset.ReadScopeRegion, gone, evidence))
+	require.Equal(t, StateNotAssessed, st.State, "a check whose only assets sit in an unread region is not evaluated")
+
+	read := func(a asset.Asset) asset.Asset { a.Region = "us-east-1"; return a }
+	st = state(read(bucket("live", asset.ReadScopeRegion, syncedAt, evidence)), bucket("unread-blind", asset.ReadScopeRegion, gone, blind))
+	require.Equal(t, StatePassing, st.State, "the read regions decide it: an unread row is neither credit nor a gap of its own")
+
+	st = state(read(bucket("live-blind", asset.ReadScopeRegion, syncedAt, blind)), bucket("unread-blind", asset.ReadScopeRegion, gone, blind))
+	require.Equal(t, StatePartial, st.State)
+	require.Equal(t, []string{"live-blind", "unread-blind"}, st.UnassessedChecks[0].AssetIDs, "an unread row may name missing evidence")
+
+	st = state(bucket("live", asset.ReadScopeGlobal, syncedAt, evidence), bucket("deleted", asset.ReadScopeGlobal, gone, blind))
+	require.Equal(t, StatePassing, st.State, "a globally listed bucket the sweep no longer returns is gone, not unread")
+}
+
 // TestConnectorSweeps: only a healthy, enabled connector that has succeeded
 // gives a cutoff, SweepAllowance behind its latest success.
 func TestConnectorSweeps(t *testing.T) {

@@ -78,10 +78,10 @@ describe("presentMetadata", () => {
     expect(metaValue("version", "v0.0.0-20210813160813-60bcf6d5ab4a")).toBe("v0.0.0");
   });
 
-  // An RDS master_username "evidence_admin" read as "evidence admin": an
+  // An RDS master_username "app_admin" read as "app admin": an
   // identifier changed on screen. Only our own enum values lose underscores.
   test("snake_case identifiers stay verbatim, enum values read as words", () => {
-    expect(metaValue("master_username", "evidence_admin")).toBe("evidence_admin");
+    expect(metaValue("master_username", "app_admin")).toBe("app_admin");
     expect(metaValue("db_name", "app_primary")).toBe("app_primary");
     expect(metaValue("privilege_tier_source", "no_permission_data")).toBe("no permission data");
   });

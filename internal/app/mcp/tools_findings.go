@@ -23,7 +23,7 @@ const (
 )
 
 var listFindingsArgs = listArgs{
-	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "must_fix_class", "sort", "cursor"},
+	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "must_fix_class", "category", "provider", "q", "sort", "cursor"},
 	bools: []string{"must_fix", "safe", "include_resolved"},
 	ints:  []string{"limit", "min_score"},
 }
@@ -51,6 +51,9 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
 			"must_fix":         boolProp("only findings classed must-fix: the UI's Urgent tab (the same as must_fix_class must_fix)"),
 			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Urgent tab), elevated, unproven (a privilege-escalation path whose escalation was not measured, ranked below elevated), contained, controlled, routine, or unknown (no class: never enriched, or its evidence was missing); an empty value is an error"),
+			"category":         strProp("only findings of this type, the Findings page's type filter: privesc, k8s, exposure, dns, cert, vulnerability, network or audit"),
+			"provider":         strProp("only findings of this provider, the Findings page's provider filter: aws, gcp, github or kubernetes"),
+			"q":                strProp("the Findings page's search: text in the title, check or resource (2-200 characters)"),
 			"safe":             boolProp("only findings classed safe to fix; with min_score 50 it is the UI's Quick wins tab"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
 			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),

@@ -362,6 +362,9 @@ func TestListFindings_MatchesRESTList(t *testing.T) {
 		"must_fix_class":   {"must_fix_class=elevated", map[string]any{"must_fix_class": "elevated"}},
 		"safe":             {"safe=true", map[string]any{"safe": true}},
 		"include_resolved": {"include_resolved=true", map[string]any{"include_resolved": true}},
+		"category":         {"category=privesc", map[string]any{"category": "privesc"}},
+		"provider":         {"provider=aws", map[string]any{"provider": "aws"}},
+		"search":           {"q=c1", map[string]any{"q": "c1"}},
 		"combined":         {"include_resolved=true&check_id=c1&owner=payments&sort=detected", map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments", "sort": "detected"}},
 		"first page":       {"limit=2", map[string]any{"limit": 2}},
 		"second page": {
@@ -391,6 +394,9 @@ func TestListFindings_RefusesWhatRESTRefuses(t *testing.T) {
 		"min_score":   {"min_score=101", map[string]any{"min_score": 101}},
 		"limit":       {"limit=-1", map[string]any{"limit": -1}},
 		"cursor":      {"cursor=junk", map[string]any{"cursor": "junk"}},
+		"category":    {"category=bogus", map[string]any{"category": "bogus"}},
+		"provider":    {"provider=azure", map[string]any{"provider": "azure"}},
+		"search":      {"q=x", map[string]any{"q": "x"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, status := restFindings(t, svc, tc.query)

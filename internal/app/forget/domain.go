@@ -326,7 +326,6 @@ var enforceableFamilies = map[string]Family{
 	"transfer:servers-connectors":        awsRegional("transfer_server", "transfer_connector"),
 	"cloudformation:stacks":              awsRegional("cloudformation_stack"),
 	"states:state-machines":              awsRegional("stepfunctions_state_machine"),
-	"events:event-buses":                 awsRegional("eventbridge_bus"),
 	"mq:brokers":                         awsRegional("mq_broker"),
 	"ses:configuration-sets":             awsRegional("ses_configuration_set"),
 	"servicecatalog:portfolios":          awsRegional("servicecatalog_portfolio"),

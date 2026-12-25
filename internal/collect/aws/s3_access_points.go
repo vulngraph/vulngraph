@@ -233,16 +233,22 @@ func listS3DirectoryBuckets(ctx context.Context, client s3DirectoryBucketAPI, re
 		} else {
 			unread++
 		}
+		// The bucket's own region when AWS names it: the region's claim
+		// counts and covers only rows stored under that region.
+		bucketRegion := region
+		if r := awssdk.ToString(b.BucketRegion); r != "" {
+			bucketRegion = r
+		}
 		id := awssdk.ToString(b.BucketArn)
 		if id == "" {
-			id = fmt.Sprintf("arn:%s:s3express:%s:%s:bucket/%s", partitionFor(region), region, accountID, name)
+			id = fmt.Sprintf("arn:%s:s3express:%s:%s:bucket/%s", partitionFor(bucketRegion), bucketRegion, accountID, name)
 		}
 		assets = append(assets, asset.Asset{
 			ID:           id,
 			Name:         name,
 			Type:         "s3_directory_bucket",
 			Provider:     asset.ProviderAWS,
-			Region:       region,
+			Region:       bucketRegion,
 			AccountID:    accountID,
 			Metadata:     meta,
 			DiscoveredAt: now,

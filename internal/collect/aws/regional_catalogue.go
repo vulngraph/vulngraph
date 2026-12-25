@@ -74,7 +74,7 @@ var regionalServices = []regionalService{
 	{name: "transfer", regionLimited: true, host: transferHost, fn: whole(collectTransfer), family: "transfer:servers-connectors", types: []string{transferServerType, transferConnectorType}},
 	{name: "cloudformation", host: cloudFormationHost, fn: whole(collectCloudFormation), family: "cloudformation:stacks", types: []string{cloudFormationStackType}},
 	{name: "stepfunctions", host: stepFunctionsHost, fn: whole(collectStepFunctions), family: "states:state-machines", types: []string{stateMachineType}},
-	{name: "eventbridge", host: eventBridgeHost, fn: whole(collectEventBridge), family: "events:event-buses", types: []string{eventBusType}},
+	{name: "eventbridge", host: eventBridgeHost, fn: whole(collectEventBridge)},
 	{name: "mq", regionLimited: true, host: mqHost, fn: whole(collectMQ), family: "mq:brokers", types: []string{mqBrokerType}},
 	{name: "ses", regionLimited: true, host: sesHost, fn: whole(collectSES), family: "ses:configuration-sets", types: []string{sesConfigurationSetType}},
 	{name: "servicecatalog", host: serviceCatalogHost, fn: whole(collectServiceCatalog), family: "servicecatalog:portfolios", types: []string{serviceCatalogPortfolioType}},

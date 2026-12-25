@@ -83,9 +83,10 @@ repositories, SNS topics, RDS, Redshift, OpenSearch, DMS, ElastiCache, MSK, EFS,
 DynamoDB, DAX, Kinesis, Firehose, Glue, Athena, S3 directory buckets, network ACLs, transit gateways,
 VPN and Client VPN endpoints, launch templates, spot fleets, Auto Scaling, target groups, API Gateway
 stages and domains, Network Firewall, and the SageMaker, Bedrock AgentCore, WorkSpaces, Transfer,
-CloudFormation, Step Functions, EventBridge, MQ, SES, Service Catalog, Connect, DataSync, Private CA,
+CloudFormation, Step Functions, MQ, SES, Service Catalog, Connect, DataSync, Private CA,
 CodeBuild, Cognito, EMR, AppSync and Elastic Beanstalk listings. A listing that failed or was cut short
-retires nothing in that region. An ECS service's `runs_image` edges are its running images only: when
+retires nothing in that region, and a listing retires only rows of the account it read, so a connector
+repointed at another account never retires the old account's inventory. An ECS service's `runs_image` edges are its running images only: when
 its running tasks were all read, edges to images of earlier deployments are removed.
 
 **A region that can never be read.** A region that has never been read in full, has been unreachable on

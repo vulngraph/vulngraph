@@ -7,6 +7,7 @@ package jobs
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -144,8 +145,12 @@ func coveredScopes(completed []collect.ScopeEnumeration) map[coverageKey]bool {
 		if sc.Family.RegionScoped {
 			region = sc.Region
 		}
+		// Only the types this claim names: a family claimed type by type
+		// covers a type only when its own claim was delivered.
 		for _, t := range sc.Family.Types {
-			out[coverageKey{account: se.Account, region: region, typ: t}] = true
+			if slices.Contains(se.Types, t) {
+				out[coverageKey{account: se.Account, region: region, typ: t}] = true
+			}
 		}
 	}
 	return out

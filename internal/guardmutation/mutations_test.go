@@ -9130,8 +9130,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcileDeletions_UndeliveredScopeRetiresNothing", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_reconcile.go",
-		Old:  "\treturn n >= se.Count\n",
-		New:  "\treturn true\n",
+		Old:  "\t\tif delivered[deliveredKey{region: sc.Region, typ: t}] < se.Count {\n\t\t\treturn false\n\t\t}\n",
+		New:  "",
 		Why:  "a scope that claimed complete and then lost its payload reads every stored asset of its types as deleted",
 	},
 	{

@@ -282,7 +282,19 @@ limits are in [capabilities](capabilities.md).
   listed and scanned, at most 500 per region. The repository's `image_coverage` says so: `partial`
   with `images_in_registry` and `images_listed` when older images are left out, `unknown` when its
   images were not read. A finding-free partial repository is not a clean one.
-- **Some AWS resources are never retired by a sync.** KMS keys, SQS queues, API Gateway REST and
+- **Some AWS resources retire while AWS still lists them as going.** A listing that leaves out a
+  resource in a terminal-but-not-yet-gone state retires it: an OpenSearch domain marked deleted, a
+  Private CA in `DELETED` (still restorable within its restore window), an EMR cluster that is
+  `TERMINATING`, and an SSM parameter whose type changed from SecureString (`ssm_parameter` holds
+  SecureString parameters only). Each is accepted: none can serve traffic again without a deliberate
+  restore, which brings it back on the next sync. A spot fleet in `cancelled_running` is kept, since
+  its instances still run.
+- **AWS-managed IAM policies are never retired.** An AWS-managed policy is global and owned by no
+  account, so no account's listing retires it; it stays until the asset freshness expiry after the
+  last account stops attaching it. An organization CloudTrail trail is attributed to the management
+  account its ARN names, so filtering a member account's assets no longer lists it.
+- **Some AWS resources are never retired by a sync.** KMS keys, SQS queues, EventBridge buses (the
+  default bus is not inventoried unless it has a policy), API Gateway REST and
   HTTP APIs, load balancers, WAF ACLs and rule groups, SSM documents, EKS node groups, ECS clusters,
   services and task definitions, AMIs, S3 access points, ECR images and every global resource (IAM,
   S3 buckets, CloudFront, Route 53) have no deletion scope yet: their listing either drops a resource

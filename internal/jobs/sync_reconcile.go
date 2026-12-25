@@ -140,14 +140,15 @@ func reconcilableScopes(ctx context.Context, connectorID string, res collect.Res
 	return out
 }
 
-// scopeDelivered reports whether the assets of a claimed scope's types that
-// reached res.Assets number at least its declared count. The count covers all
-// of the scope's types together (a catalogue claim counts every type it
-// lists), so it is checked against their sum.
+// scopeDelivered reports whether every type of a claimed scope reached
+// res.Assets at least its declared count, type by type as checkDelivered does:
+// a claim counts one type (the AWS catalogue claims each type of a family
+// separately), so a short type cannot hide behind a sibling's surplus.
 func scopeDelivered(sc forget.Scope, se collect.ScopeEnumeration, delivered map[deliveredKey]int) bool {
-	n := 0
 	for _, t := range se.Types {
-		n += delivered[deliveredKey{region: sc.Region, typ: t}]
+		if delivered[deliveredKey{region: sc.Region, typ: t}] < se.Count {
+			return false
+		}
 	}
-	return n >= se.Count
+	return true
 }

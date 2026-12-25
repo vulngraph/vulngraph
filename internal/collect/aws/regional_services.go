@@ -106,12 +106,27 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 				// An account-less sweep builds account-less ids, which another
 				// connector can share: no completeness claim on them.
 				if svc.family != "" && !partial && accountID != "" {
-					h.complete(region, svc.family, svc.types, countTypes(more, svc.types))
+					// One claim per type, counting only this region's rows,
+					// so the sync checks each type's delivery on its own.
+					for _, t := range svc.types {
+						h.complete(region, svc.family, []string{t}, countTypesIn(more, t, region))
+					}
 				}
 			}
 		})
 	}
 	return tasks
+}
+
+// countTypesIn counts the assets of type typ stored under region.
+func countTypesIn(assets []asset.Asset, typ, region string) int {
+	n := 0
+	for _, a := range assets {
+		if a.Type == typ && a.Region == region {
+			n++
+		}
+	}
+	return n
 }
 
 func countTypes(assets []asset.Asset, types []string) int {

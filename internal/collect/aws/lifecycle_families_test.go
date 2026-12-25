@@ -68,7 +68,9 @@ func TestRegionalServiceTasks_NoClaimWithoutAccount(t *testing.T) {
 	saved := regionalServices
 	t.Cleanup(func() { regionalServices = saved })
 	regionalServices = []regionalService{{name: "x", host: func(string) string { return "" },
-		fn: whole(func(context.Context, map[string]string, string, string, time.Time) ([]asset.Asset, error) { return nil, nil }),
+		fn: whole(func(context.Context, map[string]string, string, string, time.Time) ([]asset.Asset, error) {
+			return nil, nil
+		}),
 		family: "secretsmanager:secrets", types: []string{"secretsmanager_secret"}}}
 	for _, account := range []string{"", "111111111111"} {
 		claims := 0

@@ -164,7 +164,10 @@ func readSpotFleetRequests(ctx context.Context, client launchTemplateAPI, region
 		for _, r := range out.SpotFleetRequestConfigs {
 			id := awssdk.ToString(r.SpotFleetRequestId)
 			switch r.SpotFleetRequestState {
-			case ec2types.BatchStateSubmitted, ec2types.BatchStateActive, ec2types.BatchStateModifying:
+			// cancelled_running: the request is cancelled but its instances
+			// still run, so the fleet still exists.
+			case ec2types.BatchStateSubmitted, ec2types.BatchStateActive, ec2types.BatchStateModifying,
+				ec2types.BatchStateCancelledRunning:
 			default:
 				continue
 			}

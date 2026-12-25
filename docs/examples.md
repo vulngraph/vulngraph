@@ -124,7 +124,7 @@ On a terminal the table is fitted to the width: REGION is dropped first, then RE
 cut with `…`. `--wide` prints it in full, and piped output and `--format json` always carry full values.
 The installer needs a published release.
 
-![graph scan demo runs from the Vulngraph image with networking disabled, against Acme, the fictional AWS account bundled as fixture data. The --severity high scan lists the three most serious findings in about half a second: an IAM user without MFA, an instance allowing IMDSv1, and a security group open to the internet on an admin port. A --format json | jq count then shows 36 assets, 21 findings and a complete, non-partial scan](images/quick-scan-dark.gif)
+![scan demo runs in the Vulngraph container image (docker run ... scan demo) with networking disabled, against Acme, the fictional AWS account bundled as fixture data. The --severity high scan lists the three most serious findings in about half a second: an IAM user without MFA, an instance allowing IMDSv1, and a security group open to the internet on an admin port. A --format json | jq count then shows 36 assets, 21 findings and a complete, non-partial scan](images/quick-scan-dark.gif)
 
 ## More queries
 

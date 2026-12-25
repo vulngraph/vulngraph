@@ -418,8 +418,10 @@ func guardDutyResource(r *gdtypes.Resource, accountID, region string) (id, typ s
 // accessKeyPrincipal rebuilds the ARN of the principal an access-key finding
 // names, because iam_user/iam_role assets are keyed by ARN (collectUsers,
 // collectRoles) and the bare user name never joined. GuardDuty reports no IAM
-// path, so a principal created under a path ("/ops/") still misses — the
-// common path-less principal joins. A bare name cannot establish principal identity.
+// path, so the ARN is built path-less; bindGuardDutyPrincipals then joins a
+// principal created under a path (every SSO permission-set role, every
+// service-linked role) to its inventoried ARN. A bare name cannot establish
+// principal identity.
 func accessKeyPrincipal(d *gdtypes.AccessKeyDetails, accountID, region string) (id, typ string) {
 	name := awssdk.ToString(d.UserName)
 	if accountID == "" || region == "" {
@@ -440,6 +442,67 @@ func accessKeyPrincipal(d *gdtypes.AccessKeyDetails, accountID, region string) (
 		return "", "iam_role"
 	}
 	return "", "iam_user"
+}
+
+// ssoReservedRolePath is the fixed path IAM Identity Center creates every
+// permission-set role under; the role name alone (AWSReservedSSO_*) fixes it.
+const ssoReservedRolePath = "aws-reserved/sso.amazonaws.com/"
+
+// bindGuardDutyPrincipals rewrites the path-less principal ARN of each
+// GuardDuty finding (accessKeyPrincipal) to the ARN of the inventoried user or
+// role it names. IAM user and role names are unique within an account
+// whatever their path, so the account and name identify the principal
+// exactly. A role this sweep did not inventory joins by its known path form
+// when its name fixes one (AWSReservedSSO_*); otherwise the ARN is left as
+// GuardDuty implies it. The finding ID is not changed: it stays the one
+// identity the finding has had on every sweep.
+func bindGuardDutyPrincipals(findings []finding.Finding, assets []asset.Asset) {
+	byName := map[string]string{} // principalNameKey → inventoried ARN
+	for _, a := range assets {
+		if a.Type != "iam_role" && a.Type != "iam_user" {
+			continue
+		}
+		if key, ok := principalNameKey(a.Type, a.ID); ok {
+			byName[key] = a.ID
+		}
+	}
+	for i := range findings {
+		f := &findings[i]
+		if f.Source != "aws_guardduty" || f.ResourceID == "" || f.ResourceType != "iam_role" && f.ResourceType != "iam_user" {
+			continue
+		}
+		key, ok := principalNameKey(f.ResourceType, f.ResourceID)
+		if !ok {
+			continue
+		}
+		if arn, found := byName[key]; found {
+			f.ResourceID = arn
+			continue
+		}
+		if prefix, name, cut := strings.Cut(f.ResourceID, ":role/"); cut && f.ResourceType == "iam_role" &&
+			strings.HasPrefix(name, "AWSReservedSSO_") && !strings.Contains(name, "/") {
+			f.ResourceID = prefix + ":role/" + ssoReservedRolePath + name
+		}
+	}
+}
+
+// principalNameKey keys an IAM user or role ARN by type, account and name,
+// dropping its path: arn:aws:iam::111111111111:role/aws-reserved/x/Name and
+// arn:aws:iam::111111111111:role/Name share a key.
+func principalNameKey(typ, arn string) (string, bool) {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) != 6 || parts[2] != "iam" || parts[4] == "" {
+		return "", false
+	}
+	kind, rest, ok := strings.Cut(parts[5], "/")
+	if !ok || kind != "role" && kind != "user" || rest == "" {
+		return "", false
+	}
+	name := rest[strings.LastIndex(rest, "/")+1:]
+	if name == "" {
+		return "", false
+	}
+	return typ + "\x00" + parts[1] + ":" + parts[4] + ":" + kind + "/" + name, true
 }
 
 // guardDutyListingUnreadCheckID names the coverage finding an account gets

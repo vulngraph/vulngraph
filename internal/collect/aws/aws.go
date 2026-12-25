@@ -712,11 +712,11 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
 	collect.AddExposedSecrets(&result)
 
-	// Inventory coverage: EKS clusters GuardDuty reports threats about that this
-	// sweep's asset inventory does not contain. Runs last so it sees every asset
-	// and every provider finding collected above.
-	result.Findings = append(result.Findings,
-		uninventoriedEKSClusterFindings(result.Findings, result.Assets, eksListedRegions, now)...)
+	// GuardDuty principals join their inventoried IAM path, then the EKS clusters
+	// GuardDuty names that the inventory does not hold are reported. Runs last so
+	// it sees every asset and every provider finding collected above.
+	bindGuardDutyPrincipals(result.Findings, result.Assets)
+	result.Findings = append(result.Findings, uninventoriedEKSClusterFindings(result.Findings, result.Assets, eksListedRegions, now)...)
 	if accountID != "" {
 		gdUnread.apply(&result, accountID, now)
 	}

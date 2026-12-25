@@ -182,7 +182,7 @@ export const TIER_META: Record<SafetyTier, { label: string; sub: string; dot: st
   },
   caution: {
     label: "Verify first",
-    sub: "stale or possibly-gone resources — worth a glance before approving",
+    sub: "not proven safe — its environment, internet reach or liveness is unknown, or it is an identity; verify before approving",
     dot: "bg-amber",
     text: "text-amber",
   },

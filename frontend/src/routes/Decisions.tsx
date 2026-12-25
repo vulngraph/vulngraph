@@ -131,7 +131,10 @@ export function Decisions() {
   // quietly fail to add up.
   const reasonsCovered = escalationReasons.reduce((n, [, count]) => n + count, 0);
   const alreadyRuled = summary?.suppressed_by_verdict ?? 0;
-  const needsAction = counts.escalated + counts.parked_for_approval;
+  // The tab opens the live queue, so it counts the queue's proposals, not the
+  // all-time escalations on the trail (5,800 logged, 488 open). Unknown until
+  // the queue loads, so no count rather than a guess.
+  const needsAction = allQueue.data ? queued.proposals : undefined;
 
   return (
     <div>
@@ -256,7 +259,7 @@ export function Decisions() {
             className="rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-text-2"
           >
             <option value="">All</option>
-            <option value="needs_action">Needs action{needsAction > 0 ? ` (${needsAction})` : ""}</option>
+            <option value="needs_action">Needs action{needsAction !== undefined ? ` (${needsAction.toLocaleString()})` : ""}</option>
             <option value="safe_to_fix">Safe to fix{quickWins > 0 ? ` (${quickWins})` : ""}</option>
             <option value="observed">Observed (read-only)</option>
             <option value="escalated">Escalated</option>

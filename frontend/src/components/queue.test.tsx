@@ -5,7 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 import type { QueueItem } from "../lib/api";
-import { queueVerdicts } from "./queue";
+import { TIER_META, queueVerdicts } from "./queue";
 import sharedVerdictCasesJSON from "./queueVerdicts.cases.json";
 
 const sharedVerdictCases = sharedVerdictCasesJSON as Array<{
@@ -83,6 +83,36 @@ test("confidence_known=false renders no numeric gap — a failed lookup is not a
   // Never render "gap 0" (or any gap text) when the lookup is not known-good.
   expect(screen.queryByText(/more evidence to high confidence/)).not.toBeInTheDocument();
   expect(screen.queryByText(/advances \d+ similar decision/)).not.toBeInTheDocument();
+});
+
+// Caution is "some safety evidence is missing" (enrich.SafetyCaution): live
+// packages, ALBs and roles land there, so the tier must not call them stale or
+// possibly gone.
+test("the Verify first tier says why in the classifier's terms", () => {
+  expect(TIER_META.caution.sub).not.toMatch(/stale|possibly-gone/);
+  expect(TIER_META.caution.sub).toMatch(/not proven safe/);
+});
+
+// The Needs action tab opens the live queue, so it counts the queue's
+// proposals, not the all-time escalations logged on the trail.
+test("the Needs action tab counts the queue it opens", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 6000, observed: 0, escalated: 5800, parked_for_approval: 12, quick_wins: 0, unique_resources: 0,
+        action_classes: {}, confidence_bands: {}, escalation_reasons: {}, hotspots: [],
+      }),
+    ),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/queue", () =>
+      HttpResponse.json({ items: [item({ cluster_key: "a", finding_ids: ["f1"] }), item({ cluster_key: "b", title: "u", finding_ids: ["f2"] })] }),
+    ),
+  );
+
+  renderApp("/decisions");
+  expect(await screen.findByRole("option", { name: "Needs action (2)" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /5,?8\d\d/ })).not.toBeInTheDocument();
 });
 
 // A cluster's "findings →" opens exactly the findings it counts. The check-id

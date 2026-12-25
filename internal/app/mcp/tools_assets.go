@@ -105,14 +105,32 @@ func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
 		Annotations: annRead,
 		Description: "The inventory counts the Assets page shows: total assets, by provider and by type. " +
 			"Provider 'unattributed' is assets with no provider of their own (packages found in scanned container images; each location names its image's provider). " +
-			"Not available to a credential limited to some accounts: the counts cover the whole estate.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			"Not available to a credential limited to some accounts: the counts cover the whole estate. " +
+			"facets true adds facets, GET /api/assets/facets: the Assets page's filter counts (by kind, type, provider, region, account, tag key and owner; " +
+			"a list with known false was NOT READ and truncated true is a prefix).",
+		InputSchema: objSchema(map[string]any{
+			"facets": boolProp("also return the Assets page's filter counts"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			withFacets, err := optionalBool(args, "facets")
+			if err != nil {
+				return nil, fmt.Errorf("get_asset_summary: %w", err)
+			}
 			sum, err := s.Summary(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_asset_summary: %w", err)
 			}
-			return asset.NewSummaryResponse(sum), nil
+			if !withFacets {
+				return asset.NewSummaryResponse(sum), nil
+			}
+			if h.assetFacets == nil {
+				return nil, fmt.Errorf("get_asset_summary: %w: facets are not served here", errInvalidParams)
+			}
+			f, err := h.assetFacets.Facets(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_asset_summary: facets: %w", err)
+			}
+			return map[string]any{"summary": asset.NewSummaryResponse(sum), "facets": asset.NewFacetsResponse(f)}, nil
 		},
 	})
 	return h

@@ -25,9 +25,15 @@ func (h *Handler) registerGraphStats(stats GraphStats, cypher GraphCypher) {
 			"While the worker is held at start-up for database migrations the call fails saying so (the operator must run the migrate job). " +
 			"by_type compares, per asset type, the nodes the graph loaded with the assets in the inventory (loaded null: that type's label is not counted); by_type_known false means it could not be read, with the reason. " +
 			"load_rule states which assets the graph holds: " + graphschema.LoadRule + ". " +
-			"Use to gauge graph coverage before running Cypher queries.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			"Use to gauge graph coverage before running Cypher queries." + queryHealthDescription,
+		InputSchema: objSchema(map[string]any{
+			"query_health": boolProp("also probe the named queries (the Explore library's health)"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			withHealth, err := optionalBool(args, "query_health")
+			if err != nil {
+				return nil, fmt.Errorf("get_graph_stats: %w", err)
+			}
 			hl, err := stats.GraphHealth(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_graph_stats: %w", err)
@@ -46,7 +52,7 @@ func (h *Handler) registerGraphStats(stats GraphStats, cypher GraphCypher) {
 			}
 			st := explore.GraphStatusFromHealth(hl)
 			byType, known, reason := h.graphCoverage(ctx, cypher)
-			return map[string]any{
+			out := map[string]any{
 				"load_rule":      graphschema.LoadRule,
 				"by_type":        byType,
 				"by_type_known":  known,
@@ -62,7 +68,13 @@ func (h *Handler) registerGraphStats(stats GraphStats, cypher GraphCypher) {
 				"node_count":      st.NodeCount,
 				"stale_seconds":   st.StaleSeconds,
 				"worker_capacity": st.WorkerCapacity,
-			}, nil
+			}
+			if withHealth {
+				if err := h.addQueryHealth(ctx, out); err != nil {
+					return nil, fmt.Errorf("get_graph_stats: %w", err)
+				}
+			}
+			return out, nil
 		},
 	})
 }

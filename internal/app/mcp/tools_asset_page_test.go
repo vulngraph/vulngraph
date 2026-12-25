@@ -86,6 +86,10 @@ func (f fakeOwnerSettings) Get(context.Context) (ownerconfig.Settings, error) {
 
 func (fakeOwnerSettings) EnvTagKeys() []string { return []string{"owner"} }
 
+func (fakeOwnerSettings) Suggestions(context.Context) ([]ownerconfig.Suggestion, bool, error) {
+	return []ownerconfig.Suggestion{{Key: "squad", Assets: 120}}, true, nil
+}
+
 // The ownership settings are GET /api/settings/ownership without who saved
 // them, an email shown to signed-in sessions only.
 func TestGetOwnershipSettings(t *testing.T) {
@@ -96,6 +100,11 @@ func TestGetOwnershipSettings(t *testing.T) {
 	require.Equal(t, []any{map[string]any{"canonical": "payments", "aliases": []any{"payments-team", "@acme/payments"}}}, got["aliases"])
 	require.Equal(t, "2026-12-08T09:00:00Z", got["updated_at"])
 	require.NotContains(t, got, "updated_by")
+	require.NotContains(t, got, "suggestions", "only asked for")
+
+	got = fencedBody(t, callTool(t, viewerCtx(), h, toolGetOwnershipSettings, map[string]any{"include_suggestions": true}))
+	require.Equal(t, map[string]any{"items": []any{map[string]any{"key": "squad", "assets": 120.0}}, "truncated": true}, got["suggestions"])
+	require.Equal(t, []any{"team"}, got["tag_keys"], "the settings stay beside them")
 
 	requireRefusedWhenScoped(t, h, scopedViewer(), toolGetOwnershipSettings, nil)
 	requireToolError(t, callTool(t, viewerCtx(), newHandler().WithOwnershipSettings(fakeOwnerSettings{err: errors.New("pg down")}), toolGetOwnershipSettings, nil))

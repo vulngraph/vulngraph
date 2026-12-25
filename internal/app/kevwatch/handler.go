@@ -50,6 +50,11 @@ func (h *Handler) Additions(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list KEV additions"))
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusOK, NewAdditionsResponse(adds))
+}
+
+// NewAdditionsResponse is GET /api/kev/additions for the additions read.
+func NewAdditionsResponse(adds []Addition) AdditionsResponse {
 	resp := AdditionsResponse{Additions: make([]AdditionResponse, len(adds))}
 	for i, a := range adds {
 		resp.Additions[i] = AdditionResponse{
@@ -63,7 +68,7 @@ func (h *Handler) Additions(w http.ResponseWriter, r *http.Request) {
 			resp.Additions[i].DateAdded = &d
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {

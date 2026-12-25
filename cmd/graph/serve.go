@@ -569,6 +569,15 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch))
+	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool))
+	exploreHandler := func() *explore.Handler {
+		h := explore.NewHandler(exploreSvc, cypherRunner)
+		qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))
+		for i, q := range graphstore.NamedQueries {
+			qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory}
+		}
+		return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
+	}()
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
@@ -578,7 +587,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetPage(assetSvc).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
-		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
+		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
+		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -613,14 +623,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader.WithImpact(assetCtxSvc)).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
-		Explore: func() *explore.Handler {
-			h := explore.NewHandler(exploreSvc, cypherRunner)
-			qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))
-			for i, q := range graphstore.NamedQueries {
-				qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory}
-			}
-			return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
-		}(),
+		Explore:       exploreHandler,
 		ChangeWebhook: webhook.NewChangeHandler(connectorSvc, enqueuer),
 		Webhook:       webhook.NewHandler(connectorSvc, enqueuer),
 		Executor:      executor.NewHandler(executorSvc),
@@ -637,7 +640,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		SavedQuery:    savedquery.NewHandler(savedQuerySvc),
 		LLMUsage:      llmusage.NewHandler(llmUsage),
 		OwnerConfig:   ownerconfig.NewHandler(ownerCfgSvc),
-		KEV:           kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),
+		KEV:           kevwatch.NewHandler(kevSvc),
 		// Readiness: DB reachable. (Graph readiness is deliberately excluded — the
 		// serve pod stays ready and falls back to ClickHouse BFS when the graph engine is down.)
 		Ready: ready.Check,

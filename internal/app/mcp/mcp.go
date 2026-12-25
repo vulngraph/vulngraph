@@ -206,8 +206,11 @@ type Handler struct {
 	// assetPackageRisk rolls an image's package findings into that risk; nil
 	// => an image's risk_known=false.
 	assetPackageRisk asset.PackageRiskReader
-	assetSummary     AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
-	assetPage        AssetPageReader // get_asset_context direction and include_changes; nil => attacker walk only, changes_known=false
+	assetSummary     AssetSummarizer       // inventory counts by type for get_graph_stats; nil => by_type known=false
+	assetPage        AssetPageReader       // get_asset_context direction and include_changes; nil => attacker walk only, changes_known=false
+	queryHealth      QueryHealthReader     // get_graph_stats query_health; nil => refused
+	connDetails      ConnectorDetailReader // list_connectors org_connector_id; nil => refused
+	assetFacets      AssetFacetReader      // get_asset_summary facets; nil => refused
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {

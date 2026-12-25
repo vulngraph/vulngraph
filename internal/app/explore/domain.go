@@ -317,6 +317,9 @@ func (e *QueryResourceLimit) Is(target error) bool { return target == ErrQueryRe
 // ErrEngineUnavailable matches every *EngineUnavailable.
 var ErrEngineUnavailable = errors.New("explore: graph engine unavailable")
 
+// ErrUnknownDSPMLens is a Data page lens with no store filter.
+var ErrUnknownDSPMLens = errors.New("explore: unknown DSPM lens")
+
 // EngineUnavailable is a graph call the engine could not take: the worker is
 // starting, restarting or unreachable. Nothing is known about the query or the
 // graph, so a transport answers 503 with Reason, never an empty result.

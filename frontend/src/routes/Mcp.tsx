@@ -80,6 +80,7 @@ const MCP_TOOLS = [
   { name: "get_note_gaps", description: "Where agents asked for an asset's fix location and nothing answered, with the suggestion if one fits. Admin signed-in session only." },
   { name: "list_saved_queries", description: "The saved Cypher queries with schedule and newest run outcome. Lists only: run one by passing its cypher to run_cypher." },
   { name: "get_policy", description: "The autonomy policy: the suggestion threshold and the mode of each action class. Read only." },
+  { name: "list_kev_additions", description: "The CISA KEV catalogue's newest additions, with how many open findings each had when it appeared. Read only." },
   { name: "get_ownership_settings", description: "Settings → Ownership: the owner tag keys resolution reads and the alias groups that fold labels into one team. Read only." },
 ];
 

@@ -45,7 +45,8 @@ func everyToolHandler() *Handler {
 		WithBeliefs(nil).
 		WithSavedQueries(nil).
 		WithPolicy(nil).
-		WithOwnershipSettings(nil)
+		WithOwnershipSettings(nil).
+		WithKEVAdditions(nil)
 }
 
 // TestEveryToolRefusesUnknownArguments walks every tool in the source: an

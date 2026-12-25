@@ -2,6 +2,7 @@ package explore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -483,12 +484,11 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 	if lens == "" {
 		lens = LensSensitive
 	}
-	query, err := dspmStoresQuery(lens, dspmStoreLimit+1)
-	if err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+	res, err := DSPMStoresFrom(r.Context(), h.cypher, lens)
+	if errors.Is(err, ErrUnknownDSPMLens) {
+		errs.WriteHTTPError(w, errs.InvalidInput(fmt.Sprintf("unknown lens %q", lens)))
 		return
 	}
-	res, err := h.cypher.RunCypher(r.Context(), query, dspmPageBudget.nodes, dspmPageBudget.edges)
 	if writeIfGraphUnavailable(w, err) {
 		log.FromContext(r.Context()).Warn().Err(err).Str("lens", string(lens)).Msg("dspm stores: graph engine unavailable")
 		return
@@ -498,8 +498,27 @@ func (h *Handler) DSPMStores(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("dspm stores failed: "+err.Error()))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), dspmTrimPage(res, dspmStoreLimit)))
+	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
 }
+
+// DSPMStoresFrom is the Data page's store worklist for one lens: at most
+// dspmStoreLimit stores, most sensitive first, with their data classes, and
+// Truncated when more exist. ErrUnknownDSPMLens for a lens with no filter.
+func DSPMStoresFrom(ctx context.Context, runner CypherRunner, lens DSPMLens) (Result, error) {
+	query, err := dspmStoresQuery(lens, dspmStoreLimit+1)
+	if err != nil {
+		return Result{}, fmt.Errorf("DSPMStoresFrom: %w: %w", ErrUnknownDSPMLens, err)
+	}
+	res, err := runner.RunCypher(ctx, query, dspmPageBudget.nodes, dspmPageBudget.edges)
+	if err != nil {
+		return Result{}, fmt.Errorf("DSPMStoresFrom: %w", err)
+	}
+	return dspmTrimPage(res, dspmStoreLimit), nil
+}
+
+// DSPMLenses are the lenses DSPMStoresFrom serves, in the Data page's order.
+var DSPMLenses = []DSPMLens{LensSensitive, LensSecretVault, LensPublicConfirmed, LensPublicPossible, LensPublicUnobserved,
+	LensNetworkExposed, LensUnencrypted, LensEncryptionUnknown, LensAll}
 
 // rowInt reads a numeric scalar out of a Cypher row. the graph engine/JSON round-trips
 // integers as float64 or int64 depending on the path, and a wrong type here would

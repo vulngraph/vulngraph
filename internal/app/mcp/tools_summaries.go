@@ -8,7 +8,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
@@ -66,18 +68,45 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 			"Read every figure with its denominator: encryption.unencrypted and encryption.encrypted are counts over the sensitive stores whose encryption is " +
 			"observed, encryption.unknown were never observed (neither an alarm nor a pass), encryption.coverage_pct is the observed share of sensitive stores, " +
 			"and encryption.observed_types lists the only store types whose encryption is collected, so '100% encrypted' with a low coverage_pct " +
-			"means most stores were not measured. Classification is a heuristic (see method and caveat in the result), not a content scan.",
-		InputSchema: objSchema(nil),
-		limit:       limitCypher,
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			"means most stores were not measured. Classification is a heuristic (see method and caveat in the result), not a content scan. " +
+			"lens adds stores, the Data page's store table for that lens (GET /api/dspm/stores, without addresses): at most 500 stores with their " +
+			"ContainsData edges and DataClass nodes, most sensitive first; truncated true means more exist.",
+		InputSchema: objSchema(map[string]any{
+			"lens": map[string]any{"type": "string", "enum": dspmLenses(), "description": "optional: also return the stores of this Data page lens"},
+		}),
+		limit: limitCypher,
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			lens, err := optionalString(args, "lens")
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: %w", err)
+			}
 			sum, err := explore.DSPMSummaryFrom(ctx, runner)
 			if err != nil {
 				return nil, fmt.Errorf("get_dspm_summary: %w", err)
 			}
-			return sum, nil
+			if lens == "" {
+				return sum, nil
+			}
+			stores, err := explore.DSPMStoresFrom(ctx, runner, explore.DSPMLens(lens))
+			if errors.Is(err, explore.ErrUnknownDSPMLens) {
+				return nil, fmt.Errorf("get_dspm_summary: %w: lens must be one of %s", errInvalidParams, strings.Join(dspmLenses(), ", "))
+			}
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: stores: %w", err)
+			}
+			return map[string]any{"summary": sum, "lens": lens, "stores": stores.NonNil()}, nil
 		},
 	})
 	return h
+}
+
+// dspmLenses are get_dspm_summary's lens values.
+func dspmLenses() []string {
+	out := make([]string, len(explore.DSPMLenses))
+	for i, l := range explore.DSPMLenses {
+		out[i] = string(l)
+	}
+	return out
 }
 
 // CostStatusReader reads the cost collection outcomes and one connector's

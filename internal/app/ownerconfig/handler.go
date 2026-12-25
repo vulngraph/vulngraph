@@ -104,11 +104,16 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err, "failed to read the owner tag key suggestions")
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusOK, NewSuggestionsResponse(items, truncated))
+}
+
+// NewSuggestionsResponse is GET /api/settings/ownership/suggestions.
+func NewSuggestionsResponse(items []Suggestion, truncated bool) OwnerKeySuggestionsResponse {
 	out := OwnerKeySuggestionsResponse{Items: make([]suggestionJSON, len(items)), Truncated: truncated}
 	for i, s := range items {
 		out.Items[i] = suggestionJSON(s)
 	}
-	writeJSON(r.Context(), w, http.StatusOK, out)
+	return out
 }
 
 func (h *Handler) response(st Settings) OwnerSettingsResponse {

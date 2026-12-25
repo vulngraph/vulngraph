@@ -98,16 +98,32 @@ func blastLowerBoundFor(dir Direction, assets []Asset) string {
 const ReachedByCloudIAMNote = "identities whose policies grant access to it (S3, DynamoDB, KMS, invoke and the like) " +
 	"are not modelled, only secret reads and role assumption, so more may reach it"
 
+// ReachedByKubernetesNote, ReachedByGitHubNote and ReachedByUnmodelledNote are
+// why what reaches a cluster object, a GitHub asset or any other asset is a
+// floor: the access that reaches it there is not modelled as edges.
+const (
+	ReachedByKubernetesNote = "subjects whose RBAC roles grant access to it (get, exec, patch and the like) are not modelled, " +
+		"only workload identities and service exposure, so more may reach it"
+	ReachedByGitHubNote = "people, teams and tokens with access to the repository or organization are not modelled, " +
+		"only app installations, workflow tokens and declared grants, so more may reach it"
+	ReachedByUnmodelledNote = "the access that reaches this kind of asset is not modelled as graph edges, so more may reach it"
+)
+
 // ReachedByLowerBound is why a reached-by walk from seed counts only a floor
-// of what reaches it, or "". A bucket whose walk found no one was read as
-// "Isolated — nothing can reach this asset" while any role granted s3:* on it
-// reaches it without an edge.
+// of what reaches it. No provider's inbound access is modelled in full, so a
+// walk that found no one is never "nothing can reach this asset": a bucket
+// read "Isolated" while any role granted s3:* on it reaches it without an
+// edge, and a repository while every collaborator could push to it.
 func ReachedByLowerBound(seed Asset) string {
 	switch seed.Provider {
 	case ProviderAWS, ProviderGCP, ProviderAzure, ProviderOCI:
 		return ReachedByCloudIAMNote
+	case ProviderKubernetes:
+		return ReachedByKubernetesNote
+	case ProviderGitHub:
+		return ReachedByGitHubNote
 	}
-	return ""
+	return ReachedByUnmodelledNote
 }
 
 // BlastRadiusAccounts uses the identical traversal and node budget as the full

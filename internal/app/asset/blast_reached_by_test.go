@@ -61,8 +61,8 @@ func TestBlastRadius_ReachedByIgnoresAClosedExposure(t *testing.T) {
 
 // An S3 bucket's reached-by walk found no one and read lower_bound false, so
 // the page said "Isolated" while any role granted s3:* on it reaches it with
-// no edge. What reaches a cloud resource is a floor; a resource with no IAM
-// plane of its own is not.
+// no edge. What reaches any asset is a floor, each with why: no provider's
+// inbound access is modelled in full.
 func TestBlastRadius_ReachedByACloudResourceIsAFloor(t *testing.T) {
 	repo := newFakeRepo()
 	repo.assets["bucket"] = Asset{ID: "bucket", Type: "s3_bucket", Provider: ProviderAWS}
@@ -80,7 +80,10 @@ func TestBlastRadius_ReachedByACloudResourceIsAFloor(t *testing.T) {
 
 	gh, err := svc.BlastRadiusDir(context.Background(), "repo", 2, DirReachedBy)
 	require.NoError(t, err)
-	require.Empty(t, gh.LowerBound)
+	require.Equal(t, ReachedByGitHubNote, gh.LowerBound, "collaborators reach a repository with no edge")
+	for p, want := range map[Provider]string{ProviderKubernetes: ReachedByKubernetesNote, "": ReachedByUnmodelledNote, ProviderCloudflare: ReachedByUnmodelledNote} {
+		require.Equal(t, want, ReachedByLowerBound(Asset{Provider: p}), string(p))
+	}
 	require.Equal(t, DirReachedBy, ParseDirection("reached_by"))
 }
 

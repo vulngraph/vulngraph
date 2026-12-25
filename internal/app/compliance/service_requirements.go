@@ -9,8 +9,10 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks/benchmarks"
 	"github.com/vulngraph/vulngraph/internal/checks/frameworks"
+	"github.com/vulngraph/vulngraph/pkg/concurrent"
 )
 
 // OpenResources supplies, per check, the resources with an open finding.
@@ -151,22 +153,38 @@ func (s *Service) frameworkStatuses(ctx context.Context) ([]FrameworkStatus, err
 	if s.open == nil || s.conns == nil {
 		return nil, errors.New("frameworkStatuses: requirement rollup not wired")
 	}
-	open, err := s.findings.OpenCheckIDs(ctx, "")
+	// The open checks, the inventory evidence and the clouds' health are
+	// independent reads, so they run at once: in sequence the rollup cost
+	// their sum (2.8-4.4s on a large estate), at once it costs the slowest.
+	var (
+		open finding.OpenChecks
+		est  estate
+	)
+	err := concurrent.Reads(ctx,
+		func(ctx context.Context) (err error) {
+			open, err = s.findings.OpenCheckIDs(ctx, "")
+			return err
+		},
+		func(ctx context.Context) error {
+			// One connector list serves the sweep cutoffs and the clouds' health.
+			conns, err := s.conns.List(ctx, true)
+			if err != nil {
+				return err
+			}
+			return concurrent.Reads(ctx,
+				func(ctx context.Context) (err error) {
+					est.evidence, err = s.checkEvidence(ctx, conns, s.catalog.mappedChecks())
+					return err
+				},
+				func(ctx context.Context) (err error) {
+					est.clouds, err = s.clouds(ctx, conns)
+					return err
+				})
+		})
 	if err != nil {
 		return nil, fmt.Errorf("frameworkStatuses: %w", err)
 	}
-	est := estate{failing: setOf(open.Live), declared: setOf(open.Declared)}
-	// One connector list serves the sweep cutoffs and the clouds' health.
-	conns, err := s.conns.List(ctx, true)
-	if err != nil {
-		return nil, fmt.Errorf("frameworkStatuses: %w", err)
-	}
-	if est.evidence, err = s.checkEvidence(ctx, conns, s.catalog.mappedChecks()); err != nil {
-		return nil, fmt.Errorf("frameworkStatuses: %w", err)
-	}
-	if est.clouds, err = s.clouds(ctx, conns); err != nil {
-		return nil, fmt.Errorf("frameworkStatuses: %w", err)
-	}
+	est.failing, est.declared = setOf(open.Live), setOf(open.Declared)
 	clouds := sortedClouds(est.clouds)
 	out := make([]FrameworkStatus, 0, len(s.catalog.frameworks))
 	for _, fw := range s.catalog.frameworks {

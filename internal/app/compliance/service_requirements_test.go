@@ -211,6 +211,50 @@ func TestFrameworkRollupNoInventoryIsNeverPassing(t *testing.T) {
 	require.Equal(t, []FrameworkSummary{{ID: "fw", Name: "FW", Version: "1", Source: "custom: fw.yaml", Total: 3, Unknown: 2, Manual: 1}}, fws)
 }
 
+// rendezvousFindings and rendezvousInventory each wait for the other's read to
+// start: they only both return when the rollup issues them at once.
+type rendezvousFindings struct {
+	fakeFindings
+	mine, theirs chan struct{}
+}
+
+func (f rendezvousFindings) OpenCheckIDs(ctx context.Context, src string) (finding.OpenChecks, error) {
+	close(f.mine)
+	select {
+	case <-f.theirs:
+	case <-time.After(5 * time.Second):
+		return finding.OpenChecks{}, errors.New("the inventory read never started alongside the open checks")
+	}
+	return f.fakeFindings.OpenCheckIDs(ctx, src)
+}
+
+type rendezvousInventory struct {
+	*fakeInventory
+	mine, theirs chan struct{}
+}
+
+func (f rendezvousInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample, error) {
+	close(f.mine)
+	select {
+	case <-f.theirs:
+	case <-time.After(5 * time.Second):
+		return nil, errors.New("the open-check read never started alongside the inventory")
+	}
+	return f.fakeInventory.Samples(ctx, spec)
+}
+
+// The framework rollup's reads are independent, so it issues them at once:
+// one after another, /api/compliance/frameworks took the sum (2.8-4.4s).
+func TestFrameworkRollupReadsAtOnce(t *testing.T) {
+	findingsStarted, inventoryStarted := make(chan struct{}), make(chan struct{})
+	svc := NewService(
+		rendezvousFindings{fakeFindings: fakeFindings{}, mine: findingsStarted, theirs: inventoryStarted},
+		rendezvousInventory{fakeInventory: &fakeInventory{}, mine: inventoryStarted, theirs: findingsStarted},
+		checks.Default(), freshAWS()).WithRequirements(serviceCatalog(), &fakeOpen{})
+	_, err := svc.Frameworks(context.Background())
+	require.NoError(t, err)
+}
+
 func TestFrameworkRollupPropagatesErrors(t *testing.T) {
 	svc := NewService(fakeFindings{err: errors.New("ch down")}, &fakeInventory{}, checks.Default(), freshAWS()).WithRequirements(serviceCatalog(), &fakeOpen{})
 	_, err := svc.Frameworks(context.Background())

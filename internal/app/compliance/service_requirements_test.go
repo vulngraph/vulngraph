@@ -34,6 +34,7 @@ func rollupMatrices() []benchmarks.Benchmark {
 			{ID: "manual", Status: benchmarks.StatusManual},
 			{ID: "blind", Status: benchmarks.StatusCovered, CheckIDs: []string{"c-blind"}},
 			{ID: "absent", Status: benchmarks.StatusCovered, CheckIDs: []string{"c-absent"}},
+			{ID: "unread", Status: benchmarks.StatusCovered, CheckIDs: []string{"c-unread"}},
 		}},
 		{ID: "az-b", Providers: []string{"azure"}, Controls: []benchmarks.Control{
 			{ID: "missing", Status: benchmarks.StatusMissing},
@@ -47,7 +48,7 @@ func rollupEstate() estate {
 		failing: map[string]bool{"c-fail": true},
 		evidence: map[string]checkEvidence{
 			"c-ok": evEvaluated, "c-ok2": evEvaluated, "c-fail": evEvaluated,
-			"c-blind": evUnevaluated, "c-absent": evAbsent,
+			"c-blind": evUnevaluated, "c-absent": evAbsent, "c-unread": evUnread,
 		},
 		clouds: map[string]CloudEvidence{"aws": {Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}},
 	}
@@ -75,6 +76,7 @@ func TestRollupRequirement(t *testing.T) {
 		{"an unevaluable check is unknown", []string{"aws-b/covered", "aws-b/blind"}, RequirementUnknown, nil},
 		{"nothing evaluated is unknown, not passing", []string{"aws-b/absent"}, RequirementUnknown, nil},
 		{"a check with no resources does not block a pass", []string{"aws-b/covered", "aws-b/absent"}, RequirementPassing, nil},
+		{"a check whose resources all sit in unread regions is unevaluated, not absent", []string{"aws-b/covered", "aws-b/unread"}, RequirementUnknown, nil},
 		{"a removed matrix row is a gap", []string{"aws-b/covered", "aws-b/gone"}, RequirementUnknown, []string{"aws-b/gone"}},
 		{"another provider's gap is out of scope", []string{"aws-b/covered", "az-b/missing"}, RequirementPassing, nil},
 		{"only out-of-scope controls is unknown", []string{"az-b/missing"}, RequirementUnknown, nil},
@@ -209,6 +211,50 @@ func TestFrameworkRollupNoInventoryIsNeverPassing(t *testing.T) {
 	fws, err := requirementService(t, nil, nil, &fakeOpen{}).Frameworks(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, []FrameworkSummary{{ID: "fw", Name: "FW", Version: "1", Source: "custom: fw.yaml", Total: 3, Unknown: 2, Manual: 1}}, fws)
+}
+
+// rendezvousFindings and rendezvousInventory each wait for the other's read to
+// start: they only both return when the rollup issues them at once.
+type rendezvousFindings struct {
+	fakeFindings
+	mine, theirs chan struct{}
+}
+
+func (f rendezvousFindings) OpenCheckIDs(ctx context.Context, src string) (finding.OpenChecks, error) {
+	close(f.mine)
+	select {
+	case <-f.theirs:
+	case <-time.After(5 * time.Second):
+		return finding.OpenChecks{}, errors.New("the inventory read never started alongside the open checks")
+	}
+	return f.fakeFindings.OpenCheckIDs(ctx, src)
+}
+
+type rendezvousInventory struct {
+	*fakeInventory
+	mine, theirs chan struct{}
+}
+
+func (f rendezvousInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample, error) {
+	close(f.mine)
+	select {
+	case <-f.theirs:
+	case <-time.After(5 * time.Second):
+		return nil, errors.New("the open-check read never started alongside the inventory")
+	}
+	return f.fakeInventory.Samples(ctx, spec)
+}
+
+// The framework rollup's reads are independent, so it issues them at once:
+// one after another, /api/compliance/frameworks took the sum (2.8-4.4s).
+func TestFrameworkRollupReadsAtOnce(t *testing.T) {
+	findingsStarted, inventoryStarted := make(chan struct{}), make(chan struct{})
+	svc := NewService(
+		rendezvousFindings{fakeFindings: fakeFindings{}, mine: findingsStarted, theirs: inventoryStarted},
+		rendezvousInventory{fakeInventory: &fakeInventory{}, mine: inventoryStarted, theirs: findingsStarted},
+		checks.Default(), freshAWS()).WithRequirements(serviceCatalog(), &fakeOpen{})
+	_, err := svc.Frameworks(context.Background())
+	require.NoError(t, err)
 }
 
 func TestFrameworkRollupPropagatesErrors(t *testing.T) {

@@ -56,6 +56,23 @@ func TestListHandler_ReturnsFindings(t *testing.T) {
 	require.Equal(t, "medium", got[0]["severity"])
 }
 
+// The stored observation stamp is refreshed at most daily while nothing
+// changes, so it is served as last_recorded_at: last_observed_at read as a
+// per-sync re-observation time it never was.
+func TestListHandler_ServesLastRecordedAt(t *testing.T) {
+	recorded := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	h, _ := newTestHandler([]Finding{
+		{ID: "1", Source: "cspm", Type: "exposure", Severity: SeverityMedium, Title: "x", DetectedAt: time.Now(), LastRecordedAt: recorded},
+	})
+	rec := httptest.NewRecorder()
+	h.List(rec, httptest.NewRequest(http.MethodGet, "/api/findings", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, _ := decodePage(t, rec.Body.Bytes())
+	require.Len(t, got, 1)
+	require.Equal(t, "2026-01-02T03:04:05Z", got[0]["last_recorded_at"])
+	require.NotContains(t, got[0], "last_observed_at")
+}
+
 func TestListHandler_FlagsSuppressed(t *testing.T) {
 	repo := &fakeRepo{stored: []Finding{
 		{ID: "1", Source: "cspm", Severity: SeverityHigh, Title: "a", DetectedAt: time.Now()},

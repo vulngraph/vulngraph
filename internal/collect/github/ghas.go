@@ -94,7 +94,8 @@ func classifyGHASErr(err error) ghasSkip {
 		return skipPermission
 	case strings.Contains(msg, "advanced security"):
 		return skipUnlicensed
-	case strings.Contains(msg, "scanning is disabled") || strings.Contains(msg, "scanning is not enabled"):
+	case strings.Contains(msg, "scanning is disabled") || strings.Contains(msg, "scanning is not enabled") ||
+		strings.Contains(msg, "code security must be enabled"):
 		return skipNotEnabled
 	}
 	return skipOther
@@ -445,7 +446,18 @@ func codeScanFinding(r repo, a codeScanAlert, now time.Time) finding.Finding {
 		Region:       "global",
 		CheckID:      a.Rule.ID,
 		DetectedAt:   coalesceTime(a.CreatedAt, now),
+		Metadata:     codeScanMetadata(a.MostRecentInstance.Location.Path),
 	}
+}
+
+// codeScanMetadata carries the file an alert's latest instance is in
+// (finding.CodeScanPathKey), so a workflow-file alert can be told from one in
+// application code. Absent when the alert names no file.
+func codeScanMetadata(path string) map[string]string {
+	if path == "" {
+		return nil
+	}
+	return map[string]string{finding.CodeScanPathKey: path}
 }
 
 func (c *Collector) orgCodeScanningFindings(ctx context.Context, baseURL, token, org string, active map[string]repo) ([]finding.Finding, error) {

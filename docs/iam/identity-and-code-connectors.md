@@ -24,7 +24,7 @@ Administration: read):
 | Administration: read | GraphQL `repository { defaultBranchRef { branchProtectionRule { id } } }` (`branchprotection.go`) | default-branch protection. The collector reads it only when the installation token carries Administration: read or write; without it nothing is asked, and every repo's branch protection, rulesets and review rule are unknown, never unprotected and never a finding |
 | Administration: read | GraphQL `repository { defaultBranchRef { branchProtectionRule { requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews dismissesStaleReviews requireLastPushApproval isAdminEnforced allowsForcePushes requiresStatusChecks bypassPullRequestAllowances { totalCount } } rules { nodes { type repositoryRuleset { enforcement bypassActors { totalCount } } parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview dismissStaleReviewsOnPush requireLastPushApproval } } } } } }` (`reviewrequirement.go`) | whether the default branch requires an approving review by people, from branch protection and the active rulesets with no bypass actor that apply to it ([ADR 107](../adr/107-code-fix-pull-requests.md)). The same read also records which rule types are active on the branch and how many bypass actors those rulesets have, so `github-no-branch-protection` is not raised for a branch an active ruleset protects. From the same read the collector derives the keys the review, force-push, status-check and bypass-actor checks read, each written only when the read settles it. The same grant as above: no new permission. Without it a repo's `review_required` is `unknown`, and a code fix there waits for a person's approval in Vulngraph |
 | Administration: read | GraphQL `repository { hasVulnerabilityAlertsEnabled isSecurityPolicyEnabled deployKeys(first: 10) { totalCount pageInfo { hasNextPage } nodes { readOnly } } }`, 100 repositories per query (`repo_settings.go`) | whether Dependabot alerts are enabled (not the alerts themselves), security policy and deploy-key write access (`github-repo-no-dependabot-alerts`, `github-repo-no-security-policy`, `github-repo-write-deploy-key`). Needs the same Administration: read as above and no new permission; without it nothing is asked. A field GitHub returns as null or refuses leaves its key out, and a deploy-key count is written only when all keys fit in the 10 read. Each query asks for 1,000 nodes (100 repositories x 10 keys), about 1 point of the 5,000 per hour by GitHub's documented formula (a static estimate, not yet measured with `rateLimit { cost }`); it is a separate query from the branch batches, so it adds one GraphQL request per 100 repositories |
-| Administration: read | `GET /repos/{owner}/{repo}`, one request per non-archived repository, 8 at a time (`repo_settings.go`) | secret scanning and push protection from `security_and_analysis` (`github-repo-no-secret-scanning`, `github-repo-no-push-protection`). GitHub returns that object only to a caller who can administer the repository; where it is missing or not `enabled` or `disabled` the keys are left out. This adds N requests per sweep: set `repo_security_settings` to `off` in the connector configuration (any case) to skip it. `allow_forking` is read from the repository listing already fetched and adds no request |
+| Administration: read | `GET /repos/{owner}/{repo}`, one request per non-archived repository, 8 at a time (`repo_settings.go`) | secret scanning, push protection and GitHub Code Security (`code_security`, or `advanced_security` where only that is reported) from `security_and_analysis` (`github-repo-no-secret-scanning`, `github-repo-no-push-protection`; Code Security decides whether a private repository's code-scanning alerts can read `read`). GitHub returns that object only to a caller who can administer the repository; where it is missing or not `enabled` or `disabled` the keys are left out. This adds N requests per sweep: set `repo_security_settings` to `off` in the connector configuration (any case) to skip it. `allow_forking` is read from the repository listing already fetched and adds no request |
 | Code scanning alerts: read | `GET /orgs/{org}/code-scanning/alerts`, `GET /repos/{repo}/code-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | code-scanning findings. Without it GitHub answers 403 "Resource not accessible by integration": see [a missing alerts permission](#a-missing-alerts-permission) |
 | Secret scanning alerts: read | `GET /orgs/{org}/secret-scanning/alerts`, `GET /repos/{repo}/secret-scanning/alerts` (`ghas.go`, `ghas_closed.go`) | leaked-secret findings and GitHub's validity verdict. Without it GitHub answers 403 "Resource not accessible by integration": see [a missing alerts permission](#a-missing-alerts-permission) |
 
@@ -67,13 +67,18 @@ next sweep clears the note.
 
 Each repository also says whether its alerts were read: `code_scanning_alerts` and
 `secret_scanning_alerts` on the `github_repo` asset are `read` (a listing answered for
-the repository, which is also the answer when the feature is off for it: there is
-nothing to list), `not_enabled` (Advanced Security is not licensed, or the
-repository's `secret_scanning` setting is `disabled`) or `unknown`, with
+the repository and the feature is on for it), `not_enabled` (Advanced Security is
+not licensed; GitHub answered that the feature is off for the repository; the
+repository's `secret_scanning` setting is `disabled`; or, for code scanning on a
+private or internal repository, its GitHub Code Security setting, `code_security`
+from `security_and_analysis`, is `disabled`) or `unknown`, with
 `code_scanning_alerts_reason` / `secret_scanning_alerts_reason` saying why (the
-missing App permission, a failed read, or an archived repository, whose
-code-scanning alerts are not read). The org listing and the per-repository fallback
-give the same answer for the same repository. A `read` is stamped with the day
+missing App permission, a failed read, an archived repository, whose
+code-scanning alerts are not read, or a private or internal repository whose Code
+Security setting was not read: an org listing with nothing for it says only that
+nothing was scanned). Neither `not_enabled` nor `unknown` is a clean result. A
+public repository needs no license to be scanned, so an answered listing reads
+`read` there. A `read` is stamped with the day
 it was read (`code_scanning_alerts_read_at` / `secret_scanning_alerts_read_at`). A
 sweep a rate limit cut, or that never reached a repository, keeps the stored
 answer and its day, so the coverage changes only when the repository's standing

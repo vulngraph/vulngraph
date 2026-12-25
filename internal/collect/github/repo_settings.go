@@ -40,6 +40,11 @@ const (
 	securitySettingsConcurrency = 8
 )
 
+// metaCodeSecurity is whether GitHub Code Security (code scanning on a private
+// or internal repository) is on: security_and_analysis.code_security, or
+// advanced_security where GitHub reports only the older umbrella.
+const metaCodeSecurity = "code_security"
+
 // repoSettingsOff reports whether the connector turns the one-request-per-repo
 // security_and_analysis read off. Only "off", in any case and with surrounding
 // space ignored, does.
@@ -220,6 +225,8 @@ type securityAnalysisResponse struct {
 	SecurityAndAnalysis *struct {
 		SecretScanning               *securityStatus `json:"secret_scanning"`
 		SecretScanningPushProtection *securityStatus `json:"secret_scanning_push_protection"`
+		CodeSecurity                 *securityStatus `json:"code_security"`
+		AdvancedSecurity             *securityStatus `json:"advanced_security"`
 	} `json:"security_and_analysis"`
 }
 
@@ -305,6 +312,11 @@ func (c *Collector) repoSecurityAnalysis(ctx context.Context, baseURL, token str
 	}
 	if v, ok := observedStatus(sa.SecretScanningPushProtection); ok {
 		m[metaSecretScanningPush] = v
+	}
+	if v, ok := observedStatus(sa.CodeSecurity); ok {
+		m[metaCodeSecurity] = v
+	} else if v, ok := observedStatus(sa.AdvancedSecurity); ok {
+		m[metaCodeSecurity] = v
 	}
 	return m, securityRead
 }

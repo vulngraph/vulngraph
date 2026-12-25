@@ -417,6 +417,21 @@ var EdgeTypes = []EdgeType{
 	// secret, which is not a thing anyone remediates.
 	{Type: "accesses_secret", Rel: "AccessesSecret", Tier: TierCritical, Reach: true, Weight: defaultWeight, Dir: DirReverse,
 		Doc: "IAM role, IAM user or GCP service account can read this secret; dst is the secret:* sentinel for a grant on every secret"},
+	// The workload half of the same capability, for a secret the platform reads
+	// on the workload's behalf: ECS fetches a task definition's secrets[] with
+	// the execution role and hands each to the container as an environment
+	// variable, so whoever controls the workload holds the value. Reach and
+	// DirReverse for the reasons accesses_secret gives. Both ends carry the
+	// Asset label, so it rides the generic Accesses table.
+	//
+	// DanglingBudget 0.25: the collector resolves each reference to a secret
+	// it collected and drops one that names nothing collected where the
+	// listing was read, but keeps a cross-account secret, or one in a region
+	// where nothing of the type was collected, so another connector or a later
+	// sweep can complete it. Those stay dangling until then.
+	{Type: "injects_secret", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: defaultWeight, Dir: DirReverse,
+		DanglingBudget: 0.25,
+		Doc:            "ECS service or task definition injects this Secrets Manager secret or SSM parameter into a container (secrets[].valueFrom, read by the execution role at launch)"},
 	// DirReverse: every producer (collect/aws/elb.go, collect/aws/instances.go,
 	// collect/azure/vms.go) emits src=the protected resource, dst=the control, so
 	// reverse is "a permissive control raises what it guards". The forward reading
@@ -488,7 +503,7 @@ var EdgeTypes = []EdgeType{
 	// BFS then misses the ingress→service→pod path, and an internet-facing
 	// workload's finding demotes to "contained".
 	{Type: "routes_to", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: 0.7, Dir: DirForward,
-		Doc: "k8s ingress routes to service, or an AWS load balancer forwards to an ECS service through a target group — Reach: first hop of the ingress→service→pod (and LB→ecs_service) exposure chain"},
+		Doc: "k8s ingress routes to service, or an AWS load balancer forwards to what its target groups hold (ECS service, EC2 instance, Lambda function, ALB) through a listener its security groups admit — Reach: first hop of the ingress→service→pod (and LB→target) exposure chain"},
 	{Type: "targets", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: 0.7, Dir: DirForward,
 		Reroutes: []string{"AccessesK8sWorkload"},
 		Doc:      "k8s service targets workload — Reach: last hop of the internet→ingress→service→pod exposure chain. K8sWorkload-labeled dst (k8s_deployment/k8s_pod/etc.) reroutes to AccessesK8sWorkload in buildEdgeRows — the default Accesses table is Asset→Asset and would silently drop these."},
@@ -649,7 +664,7 @@ var Rels = []Rel{
 	{Name: "ConnectedViaSG", From: NodeAsset, To: NodeAsset, Loaded: true,
 		Doc: "SG membership, asset→security_group. Sharing an SG is NOT a network path; for SG reachability walk AllowsFrom between memberships: (a)-[:ConnectedViaSG]->(s:Asset), (t:Asset)-[:AllowsFrom]->(s), (b)-[:ConnectedViaSG]->(t) — a reaches b (t = s when the SG admits its own members)", Props: relPropsVia},
 	{Name: "AllowsFrom", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members; GCP: gce_instance→gce_instance", Props: relPropsVia},
+		Doc: "firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members, or security_group→ec2_instance when a /32 rule names that instance's public IP; GCP: gce_instance→gce_instance", Props: relPropsVia},
 	{Name: "PeeredWith", From: NodeAsset, To: NodeAsset,
 		DropReason: "bfs_only: VPC peering is context topology — kept in the Go edge slice for BFS risk propagation, not query-traversable",
 		Doc:        "VPC peering connection", Props: relPropsVia},
@@ -734,7 +749,7 @@ var Rels = []Rel{
 		DropReason: "bfs_only: package→asset placement from scanner feeds — no named query traverses it; kept for BFS",
 		Doc:        "package runs in this asset", Props: relPropsVia},
 	{Name: "Accesses", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "generic containment/topology (runs_in, targets, routes_to). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute.", Props: relPropsVia},
+		Doc: "generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (k8s ingress collection always targets a k8s_service, and LoadBalancerRouting an ECS service, EC2 instance, Lambda function or ALB, all generic Asset) so it never needs the reroute.", Props: relPropsVia},
 	// RunsImage is Loaded, with endpoints declared K8sWorkload→Asset rather than
 	// generic Asset→Asset. It is the only edge from a container_image back to a
 	// running workload, and RunsPackage is the only edge from an image to a

@@ -76,12 +76,16 @@ func TestEventSelectorMeta(t *testing.T) {
 		{"basic S3 scoped to one bucket is not every bucket",
 			basic(cttypes.EventSelector{ReadWriteType: cttypes.ReadWriteTypeAll, DataResources: s3Values("arn:aws:s3:::logs/")}), "all", "none"},
 		{"advanced management, no readOnly field: all", advanced(f("eventCategory", "Management")), "all", "none"},
-		{"advanced management excluding KMS events leaves those unlogged", advanced(f("eventCategory", "Management"),
-			cttypes.AdvancedFieldSelector{Field: awssdk.String("eventSource"), NotEquals: []string{"kms.amazonaws.com"}}), "none", "none"},
-		{"basic management excluding an event source", basic(cttypes.EventSelector{IncludeManagementEvents: awssdk.Bool(true),
-			ReadWriteType: cttypes.ReadWriteTypeAll, ExcludeManagementEventSources: []string{"kms.amazonaws.com"}}), "none", "none"},
-		{"advanced management narrowed to one event source",
-			advanced(f("eventCategory", "Management"), f("eventSource", "iam.amazonaws.com")), "none", "none"},
+		{"advanced management excluding KMS events is partial, not none", advanced(f("eventCategory", "Management"),
+			cttypes.AdvancedFieldSelector{Field: awssdk.String("eventSource"), NotEquals: []string{"kms.amazonaws.com"}}), "partial", "none"},
+		{"basic management excluding an event source is partial", basic(cttypes.EventSelector{IncludeManagementEvents: awssdk.Bool(true),
+			ReadWriteType: cttypes.ReadWriteTypeAll, ExcludeManagementEventSources: []string{"kms.amazonaws.com"}}), "partial", "none"},
+		{"advanced management narrowed to one event source is partial",
+			advanced(f("eventCategory", "Management"), f("eventSource", "iam.amazonaws.com")), "partial", "none"},
+		{"a full management selector beside a narrowed one is all", cloudtrail.GetEventSelectorsOutput{AdvancedEventSelectors: []cttypes.AdvancedEventSelector{
+			{FieldSelectors: []cttypes.AdvancedFieldSelector{f("eventCategory", "Management"), {Field: awssdk.String("eventSource"), NotEquals: []string{"kms.amazonaws.com"}}}},
+			{FieldSelectors: []cttypes.AdvancedFieldSelector{f("eventCategory", "Management")}},
+		}}, "all", "none"},
 		{"advanced write-only management", advanced(f("eventCategory", "Management"), f("readOnly", "false")), "write", "none"},
 		{"advanced readOnly NotEquals true is write-only", advanced(f("eventCategory", "Management"),
 			cttypes.AdvancedFieldSelector{Field: awssdk.String("readOnly"), NotEquals: []string{"true"}}), "write", "none"},
@@ -103,6 +107,39 @@ func TestEventSelectorMeta(t *testing.T) {
 			require.Equal(t, tt.s3Ev, got["s3_data_events"])
 		})
 	}
+}
+
+// An organization trail that logs every management event except KMS and RDS
+// Data reads as partial and names the two excluded sources: "none" would say
+// it records no management events at all.
+func TestEventSelectorMeta_PartialNamesWhatIsExcluded(t *testing.T) {
+	out := cloudtrail.GetEventSelectorsOutput{AdvancedEventSelectors: []cttypes.AdvancedEventSelector{{
+		Name: awssdk.String("Management events selector"),
+		FieldSelectors: []cttypes.AdvancedFieldSelector{
+			{Field: awssdk.String("eventCategory"), Equals: []string{"Management"}},
+			{Field: awssdk.String("eventSource"), NotEquals: []string{"rdsdata.amazonaws.com", "kms.amazonaws.com"}},
+		},
+	}}}
+	got := eventSelectorMeta(&out)
+	require.Equal(t, "partial", got["management_events"])
+	require.Equal(t, "kms.amazonaws.com,rdsdata.amazonaws.com", got["management_events_excluded_sources"])
+	require.NotContains(t, got, "management_events_narrowed_by")
+
+	named := cloudtrail.GetEventSelectorsOutput{AdvancedEventSelectors: []cttypes.AdvancedEventSelector{{
+		FieldSelectors: []cttypes.AdvancedFieldSelector{
+			{Field: awssdk.String("eventCategory"), Equals: []string{"Management"}},
+			{Field: awssdk.String("eventName"), Equals: []string{"ConsoleLogin"}},
+			{Field: awssdk.String("readOnly"), Equals: []string{"false"}},
+		},
+	}}}
+	got = eventSelectorMeta(&named)
+	require.Equal(t, "partial", got["management_events"])
+	require.Equal(t, "eventName,readOnly", got["management_events_narrowed_by"])
+
+	// The rollup still holds CIS 4.1 to all management events.
+	trail := asset.Asset{Metadata: map[string]string{"multi_region": "true", "is_logging": "true",
+		"management_events": "partial", "s3_data_events": "none"}}
+	require.Equal(t, "false", trailSelectorRollup([]asset.Asset{trail})["cloudtrail_multi_region_mgmt_all"])
 }
 
 func metaAsset(kv ...string) asset.Asset {

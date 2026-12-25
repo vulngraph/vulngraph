@@ -133,6 +133,27 @@ func TestClaimsPaging(t *testing.T) {
 	}
 	_, _, err = svc.ListClaims(context.Background(), "user", "", "", 10)
 	require.ErrorIs(t, err, ErrInvalidSubjectKind)
+	require.ErrorContains(t, err, "subject_kind must be asset, finding, account, repo or estate",
+		"a claim read names the kinds it accepts, not the plain-note pair")
+}
+
+func TestClaimReads_NameTheSubjectKindsTheyAccept(t *testing.T) {
+	svc, _ := clockedService(newFakeRepo())
+	_, err := svc.ListByRelation(context.Background(), RelationRunbook, "planet", "")
+	require.ErrorIs(t, err, ErrInvalidSubjectKind)
+	require.ErrorContains(t, err, "asset, finding, account, repo or estate")
+	_, err = svc.SearchKnowledge(context.Background(), Search{SubjectKind: SubjectFinding})
+	require.ErrorIs(t, err, ErrInvalidSubjectKind)
+	require.ErrorContains(t, err, "subject_kind must be asset, account, repo or estate")
+	_, err = svc.ForSubject(context.Background(), SubjectAccount, "a-1")
+	require.ErrorContains(t, err, "subject_kind must be asset or finding", "a plain note still names its own pair")
+}
+
+func TestWriteInputError_NamesTheCallsSubjectKinds(t *testing.T) {
+	w := httptest.NewRecorder()
+	require.True(t, writeInputError(w, fmt.Errorf("ListClaims: %w", SubjectKindError{Valid: claimReadSubjectKinds})))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Contains(t, w.Body.String(), "subject_kind must be asset, finding, account, repo or estate")
 }
 
 func uniqueStrings(in []string) map[string]bool {

@@ -68,9 +68,11 @@ func applyLaterAlters(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tab
 		data, err := migrations.FS.ReadFile("postgres/" + e.Name())
 		require.NoError(t, err)
 		parts := strings.SplitN(string(data), "-- +goose Up", 2)
-		up := strings.SplitN(parts[len(parts)-1], "-- +goose Down", 2)[0]
+		// Comments go before the split: a ';' inside one (00053's does) would
+		// otherwise cut the comment and leave its tail glued to the ALTER.
+		up := stripSQLComments(strings.SplitN(parts[len(parts)-1], "-- +goose Down", 2)[0])
 		for _, stmt := range strings.Split(up, ";") {
-			stmt = strings.TrimSpace(stripSQLComments(stmt))
+			stmt = strings.TrimSpace(stmt)
 			for _, table := range tables {
 				if strings.HasPrefix(stmt, "ALTER TABLE "+table+" ") {
 					_, err := pool.Exec(ctx, stmt)

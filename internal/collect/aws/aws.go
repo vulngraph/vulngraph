@@ -7,13 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
-	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
-	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -95,7 +92,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (collect.Result, error) {
 	now := time.Now()
-	ctx, notes := withPartialNotes(ctx)
+	ctx, notes := withSweepNotes(ctx, cfg)
 	hasCreds := cfg["role_arn"] != "" || cfg["aws_access_key_id"] != ""
 
 	// Credentials first, so nothing waits on an STS that does not answer
@@ -145,6 +142,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// succeeded — guarded by resultMu. A region absent here leaves its volumes'
 	// has_snapshot unknown rather than false.
 	snapshotVolumesByRegion := map[string]map[string]bool{}
+	tags := newResourceTagSweep() // each region's Tagging API listing
 
 	// Emit the cloud_account anchor node once per sync, unconditionally — not
 	// gated on EC2 instances existing. Without this, an account with zero EC2
@@ -190,28 +188,23 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		markSkipped(err, region, what)
 	}
 
-	// complete is skip's counterpart and lives here, immediately beside it, for
-	// one reason: the claim "this listing was complete" is only true because of
-	// the error handling directly above. A collector call may declare its scope
-	// complete ONLY when it returned a nil error AND its own pagination loop
-	// reads every page and returns (nil, err) on any page error — so a nil error
-	// is a completeness guarantee rather than a best-effort summary. Calling
-	// complete from anywhere that cannot see the error path is how a false
-	// completeness claim gets made.
-	//
-	// family is the API surface, not the asset type: the scope key must stay
-	// stable across sweeps because a watermark gauge is keyed on it.
-	//
-	// It takes completeMu rather than resultMu deliberately. Every call site is
-	// inside a regional task, most of which already hold resultMu while
-	// appending assets, and sync.Mutex is not reentrant — sharing resultMu would
-	// make the natural call position a deadlock. completeMu guards
-	// result.CompletedEnumerations and nothing else.
+	// complete is skip's counterpart and lives beside it because the claim
+	// "this listing was complete" is only true because of that error handling.
+	// A call may declare its scope complete ONLY when it returned a nil error
+	// AND its pagination loop returns (nil, err) on any page error, so a nil
+	// error is a completeness guarantee. Calling complete from anywhere that
+	// cannot see the error path is how a false completeness claim gets made.
+	// family is the API surface, stable across sweeps. completeMu, not
+	// resultMu (often held by the caller; sync.Mutex is not reentrant).
 	var completeMu sync.Mutex
 	complete := func(region, family string, types []string, n int) {
+		// An inventory claim is one account's, so none without an account.
+		if accountID == "" && family != collect.GuardDutyFindingsFamily {
+			return
+		}
 		completeMu.Lock()
 		defer completeMu.Unlock()
-		result.MarkComplete(region+"/"+family, types, n)
+		result.MarkCompleteFor(accountID, region+"/"+family, types, n)
 	}
 
 	// Instance-profile → role map, built once for the account before the region
@@ -475,6 +468,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					regionSkip(err, region, "volume")
 					return
 				}
+				complete(region, "ec2:volumes", []string{"ebs_volume"}, len(vols))
 				resultMu.Lock()
 				defer resultMu.Unlock()
 				result.Assets = append(result.Assets, vols...)
@@ -489,6 +483,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					regionSkip(err, region, "ebs snapshot")
 					return
 				}
+				complete(region, "ec2:snapshots", []string{"ebs_snapshot"}, len(snaps))
 				resultMu.Lock()
 				defer resultMu.Unlock()
 				result.Assets = append(result.Assets, snaps...)
@@ -535,10 +530,12 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 						regionSkip(err, region, "lambda")
 						return
 					}
+					complete(region, "lambda:functions", []string{"lambda_function"}, countTypes(more, []string{"lambda_function"}))
 					resultMu.Lock()
 					defer resultMu.Unlock()
 					result.Assets = append(result.Assets, more...)
 				},
+				tags.task(ctx, rcfg, region, accountID, tally), // resource_tags.go
 				func() {
 					more, err := collectECRImages(ctx, rcfg, region, accountID, now)
 					if len(more) > 0 {
@@ -565,6 +562,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					if partial {
 						return
 					}
+					complete(region, "eks:clusters", []string{"eks_cluster"}, countTypes(more, []string{"eks_cluster"}))
 					// Record that we actually LOOKED here: absence of a cluster is only
 					// evidence in a region whose listing succeeded and emitted every
 					// cluster it listed (uninventoriedEKSClusterFindings).
@@ -586,6 +584,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					result.Assets = append(result.Assets, more...)
 					result.Edges = append(result.Edges, edges...)
 					result.Partial = result.Partial || partial
+					ecsImageSetsComplete(&result, more)
 				},
 				// GuardDuty threat findings (provider-native). Best-effort: a region
 				// with GuardDuty disabled or a transient error must not fail the whole
@@ -709,44 +708,21 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	stampRegionScope(result.Assets) // what the global services scope did not return
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
-	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
+	result.Assets = joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
+	result.Edges = resolveInjectedSecrets(result.Assets, result.Edges, accountID)
+	tags.stamp(result.Assets)
 	collect.AddExposedSecrets(&result)
 
-	// Inventory coverage: EKS clusters GuardDuty reports threats about that this
-	// sweep's asset inventory does not contain. Runs last so it sees every asset
-	// and every provider finding collected above.
-	result.Findings = append(result.Findings,
-		uninventoriedEKSClusterFindings(result.Findings, result.Assets, eksListedRegions, now)...)
+	// GuardDuty principals join their inventoried IAM path, then the EKS clusters
+	// GuardDuty names that the inventory does not hold are reported. Runs last so
+	// it sees every asset and every provider finding collected above.
+	bindGuardDutyPrincipals(result.Findings, result.Assets)
+	result.Findings = append(result.Findings, uninventoriedEKSClusterFindings(result.Findings, result.Assets, eksListedRegions, now)...)
 	if accountID != "" {
 		gdUnread.apply(&result, accountID, now)
 	}
 	notes.apply(&result)
 	return result, nil
-}
-
-// ec2HttpTokens returns the IMDSv2 enforcement status from instance metadata
-// options: "required" = IMDSv2 enforced (safe), "optional" = IMDSv1 still
-// allowed (SSRF risk).
-//
-// The bool is false when DescribeInstances returned no MetadataOptions at
-// all — nothing was observed, and the caller omits the key rather than
-// defaulting to "optional", which would manufacture the exact violation
-// aws-ec2-imdsv2-not-required fires on out of a collection gap.
-func ec2HttpTokens(opts *ec2types.InstanceMetadataOptionsResponse) (string, bool) {
-	if opts == nil {
-		return "", false
-	}
-	return string(opts.HttpTokens), true
-}
-
-func sgCSV(groups []ec2types.GroupIdentifier) string {
-	ids := make([]string, 0, len(groups))
-	for _, g := range groups {
-		if id := awssdk.ToString(g.GroupId); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return strings.Join(ids, ",")
 }
 
 func defaultClient(ctx context.Context, cfg map[string]string) (ec2API, string, error) {

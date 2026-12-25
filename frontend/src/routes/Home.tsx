@@ -31,6 +31,15 @@ import { clusterFixText, findingsListSearch } from "../lib/findingLinks";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
+// A freshness stamp says which of three things it is: still loading, unknown
+// (the read failed), or the time — "never" only once the read answered empty.
+// A bare "—" before data arrives would read the same as an empty trail.
+function freshness(q: { isPending: boolean; isError: boolean }, iso?: string | null): string {
+  if (q.isError) return "unknown";
+  if (q.isPending) return "loading…";
+  return iso ? timeAgo(iso) : "never";
+}
+
 const RECENT_DECISIONS = 5;
 // Signals shows the five worst clusters outside the monitor band. The server
 // sorts by score, worst first, and monitor is the lowest scored band, so the
@@ -122,7 +131,7 @@ export function Home() {
     ? "unavailable"
     : decisionsSummary.data
       ? `${fmt(escalatedTotal)} escalated · ${fmt(parkedTotal)} parked, all time`
-      : "—";
+      : "loading…";
 
   const topClusters = (clusters.data?.items ?? [])
     .filter((c) => c.worst_band !== "monitor")
@@ -192,7 +201,7 @@ export function Home() {
       <div className="flex items-baseline justify-between gap-4">
         <h1 className="font-display text-2xl font-semibold tracking-tight text-text">Security posture</h1>
         <p className="shrink-0 text-right text-[12px] text-text-3 tabular-nums">
-          synced {timeAgo(lastSync ?? undefined)} · last decision {timeAgo(lastDecision ?? undefined)}
+          synced {freshness(connectors, lastSync)} · last decision {freshness(decisions, lastDecision)}
         </p>
       </div>
 
@@ -230,7 +239,7 @@ export function Home() {
         />
         <ActionCard
           value={summary.data ? fmt(page) : "…"}
-          headline={page === 1 ? "high-score finding" : "high-score findings"}
+          headline={page === 1 ? "top-band finding" : "top-band findings"}
           state={summary.isError ? "error" : summary.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load findings"
           zero={summary.isSuccess && page === 0}
@@ -240,7 +249,7 @@ export function Home() {
               ? `${fmt(unenriched)} finding${unenriched === 1 ? "" : "s"} not scored yet`
               : "Nothing needs a fix right now"
           }
-          sub={`High score (${SCORE_THRESHOLDS.page}+): highest risk scores, not yet proven.`}
+          sub={`Top band (${SCORE_THRESHOLDS.page}+), as Findings names it: highest risk scores, not yet proven.`}
           zeroSub={
             unenriched > 0
               ? "Scoring runs after sync — this is not an all-clear until it finishes."
@@ -404,7 +413,7 @@ export function Home() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border-subtle pt-3 text-[12px] text-text-3">
         <LoopLink
           name="Sense"
-          fact={`synced ${timeAgo(lastSync ?? undefined)}`}
+          fact={`synced ${freshness(connectors, lastSync)}`}
           href="/investigate/drift"
         />
         <LoopLink
@@ -420,7 +429,15 @@ export function Home() {
         />
         <LoopLink
           name="Decide"
-          fact={latestDec ? `${latestDec.actor} ${latestDec.action} · ${timeAgo(latestDec.ts)}` : "nothing decided yet"}
+          fact={
+            decisions.isError
+              ? "unavailable"
+              : decisions.isPending
+              ? "loading…"
+              : latestDec
+              ? `${latestDec.actor} ${latestDec.action} · ${timeAgo(latestDec.ts)}`
+              : "nothing decided yet"
+          }
           href="/decisions"
         />
         <LoopLink

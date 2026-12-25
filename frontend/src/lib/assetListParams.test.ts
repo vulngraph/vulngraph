@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activeFilterCount, assetViewQuery, assetViewToSearch, clearedFilters, parseAssetView } from "./assetListParams";
+import { activeFilterCount, assetViewQuery, assetViewToSearch, clearedFilters, parseAssetView, rankScopeLabel } from "./assetListParams";
 
 test("the plain page is resources, worst risk first, with a plain URL", () => {
   const v = parseAssetView({});
@@ -57,4 +57,12 @@ test("every band the server knows survives the URL", () => {
     expect(assetViewQuery(parseAssetView(assetViewToSearch(v))).get("risk_band")).toBe(band);
   }
   expect(parseAssetView({ risk_band: "critical" }).riskBand).toBe("");
+});
+
+// The ranking is read within the view's type, else its kind: a kind tab is not
+// "the estate-wide top 2,000".
+test("the ranking note names the scope it is cut from", () => {
+  expect(rankScopeLabel(parseAssetView({}))).toBe("the top 2,000 cloud and infrastructure resources with open findings");
+  expect(rankScopeLabel(parseAssetView({ type: "dynamodb_table" }))).toBe("the top 2,000 dynamodb_table assets with open findings");
+  expect(rankScopeLabel({ ...parseAssetView({}), kind: "" })).toBe("the estate-wide top 2,000 assets with open findings");
 });

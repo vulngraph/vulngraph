@@ -145,3 +145,17 @@ test("a kind filter reads that kind from the server and shows an empty state", a
   expect(await screen.findByText("No exposures removed in this window.")).toBeInTheDocument();
   expect(kinds).toContain("removed_exposure");
 });
+
+// A first sighting with a public IP said "now exposed" while the Exposed filter
+// (kind=new_exposure, the server's exposure changes) said nothing was newly
+// exposed. Only a new_exposure event reads as an exposure change.
+test("a first-seen asset with a public IP is not called newly exposed", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/drift/events", () => HttpResponse.json({ events: [{ ...ev, public_ip: "203.0.113.7" }], truncated: false })),
+  );
+  renderApp("/investigate/drift");
+  expect(await screen.findByText("203.0.113.7")).toBeInTheDocument();
+  expect(screen.getByText(/public IP/)).toBeInTheDocument();
+  expect(screen.queryByText(/now exposed/i)).not.toBeInTheDocument();
+});

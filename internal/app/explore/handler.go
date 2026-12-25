@@ -57,7 +57,7 @@ type Handler struct {
 
 	// healthMu also serialises probing, so concurrent callers share one run.
 	healthMu sync.Mutex
-	health   []queryHealth
+	health   []QueryHealth
 	healthAt time.Time
 }
 
@@ -199,25 +199,37 @@ type cypherRequest struct {
 // healthy: false because nothing was measured. A completed run is served for
 // queryHealthTTL, so repeated calls do not re-run the catalog on the engine.
 func (h *Handler) QueryHealth(w http.ResponseWriter, r *http.Request) {
-	if h.cypher == nil {
+	results, err := h.QueryHealthReport(r.Context())
+	if err != nil {
 		errs.WriteHTTPError(w, errs.Unavailable("graph engine not available"))
 		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, results)
+}
+
+// QueryHealthReport is QueryHealth's answer: the last completed probe of the
+// catalog while it is under queryHealthTTL old, else a new one. A cancelled
+// caller's run is returned but not kept. ErrEngineUnavailable when no graph
+// engine is wired.
+func (h *Handler) QueryHealthReport(ctx context.Context) ([]QueryHealth, error) {
+	if h.cypher == nil {
+		return nil, ErrEngineUnavailable
 	}
 	h.healthMu.Lock()
 	defer h.healthMu.Unlock()
 	if h.health == nil || h.now().Sub(h.healthAt) >= queryHealthTTL {
-		results := h.probeNamedQueries(r.Context())
-		if r.Context().Err() != nil {
+		results := h.probeNamedQueries(ctx)
+		if ctx.Err() != nil {
 			// a cancelled caller's probes all failed for its own reason
-			writeJSON(r.Context(), w, http.StatusOK, results)
-			return
+			return results, nil
 		}
 		h.health, h.healthAt = results, h.now()
 	}
-	writeJSON(r.Context(), w, http.StatusOK, h.health)
+	return h.health, nil
 }
 
-type queryHealth struct {
+// QueryHealth is one named query's probe, as GET /api/graph/queries/health.
+type QueryHealth struct {
 	Name    string `json:"name"`
 	Healthy bool   `json:"healthy"`
 	Probed  bool   `json:"probed"`
@@ -225,13 +237,13 @@ type queryHealth struct {
 	Error   string `json:"error,omitempty"`
 }
 
-func (h *Handler) probeNamedQueries(ctx context.Context) []queryHealth {
-	results := make([]queryHealth, 0, len(h.namedQueries))
+func (h *Handler) probeNamedQueries(ctx context.Context) []QueryHealth {
+	results := make([]QueryHealth, 0, len(h.namedQueries))
 	for _, q := range h.namedQueries {
 		if len(q.Params) > 0 || q.Inventory {
 			// Parameterized and inventory-backed queries cannot be probed
 			// through the raw Cypher runner.
-			results = append(results, queryHealth{Name: q.Name, Healthy: false, Probed: false})
+			results = append(results, QueryHealth{Name: q.Name, Healthy: false, Probed: false})
 			continue
 		}
 		// Cap to 1 node via maxNodes — keeps the probe fast without
@@ -250,13 +262,13 @@ func (h *Handler) probeNamedQueries(ctx context.Context) []queryHealth {
 			if errors.Is(err, ErrWaitingForMigrations) {
 				msg = WaitingForMigrationsMessage
 			}
-			results = append(results, queryHealth{Name: q.Name, Healthy: false, Probed: true, Error: msg})
+			results = append(results, QueryHealth{Name: q.Name, Healthy: false, Probed: true, Error: msg})
 			continue
 		}
 		// Rows covers the scalar/tabular shape, Nodes the graph shape — a query
 		// populates one or the other, so emptiness means neither produced anything.
 		empty := len(res.Nodes) == 0 && len(res.Rows) == 0
-		results = append(results, queryHealth{Name: q.Name, Healthy: true, Probed: true, Empty: empty})
+		results = append(results, QueryHealth{Name: q.Name, Healthy: true, Probed: true, Empty: empty})
 	}
 	return results
 }
@@ -294,14 +306,26 @@ func writeIfGraphUnavailable(w http.ResponseWriter, err error) bool {
 // omitted when the build state is unknown, and the build time when the graph was
 // never built: an absent value is unknown, never a fresh build.
 type GraphStatus struct {
-	WorkerCapacity    *worklimit.Status `json:"worker_capacity,omitempty"`
-	Ready             bool              `json:"ready"`
-	State             string            `json:"state"`
-	NodeCount         *int64            `json:"node_count,omitempty"`
-	LastBuiltAt       *time.Time        `json:"last_built_at,omitempty"`
-	StaleSeconds      *int              `json:"stale_seconds,omitempty"`
-	PendingMigrations []string          `json:"pending_migrations,omitempty"`
+	WorkerCapacity *worklimit.Status `json:"worker_capacity,omitempty"`
+	Ready          bool              `json:"ready"`
+	State          string            `json:"state"`
+	NodeCount      *int64            `json:"node_count,omitempty"`
+	LastBuiltAt    *time.Time        `json:"last_built_at,omitempty"`
+	StaleSeconds   *int              `json:"stale_seconds,omitempty"`
+	// RefreshIntervalSeconds is how often a current graph's build time
+	// advances (one correlate sweep); Behind is whether the build is older
+	// than BehindAfterIntervals of them. Both are absent when the cadence or
+	// the build time is unknown: an unknown lag is never "not behind".
+	RefreshIntervalSeconds *int     `json:"refresh_interval_seconds,omitempty"`
+	Behind                 *bool    `json:"behind,omitempty"`
+	PendingMigrations      []string `json:"pending_migrations,omitempty"`
 }
+
+// BehindAfterIntervals is how many refresh intervals a build may age before it
+// reads as behind: a sweep stamps the build when it finishes, so a healthy
+// graph ages up to one interval plus the sweep's own run time, and two
+// intervals means at least one sweep did not land.
+const BehindAfterIntervals = 2
 
 // Status reports whether the graph engine has a built graph to serve.
 // Route: GET /api/graph/status — used by the frontend to tell "graph loading"
@@ -341,6 +365,10 @@ func GraphStatusFromHealth(hl GraphHealth) GraphStatus {
 		built := t.UTC()
 		stale := int(time.Since(t).Seconds())
 		resp.LastBuiltAt, resp.StaleSeconds = &built, &stale
+		if every := int(hl.RefreshInterval / time.Second); every > 0 {
+			behind := stale > BehindAfterIntervals*every
+			resp.RefreshIntervalSeconds, resp.Behind = &every, &behind
+		}
 	}
 	return resp
 }

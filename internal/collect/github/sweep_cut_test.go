@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,7 +96,11 @@ func TestCollect_DeadlineDuringSourceScanKeepsTheReadPart(t *testing.T) {
 	require.True(t, res.Partial)
 	require.Equal(t, []string{"org/repo2"}, res.UnreadScopes)
 	require.ElementsMatch(t, []string{"org/repo0", "org/repo1", "org/repo3"}, res.ReadScopes)
-	require.Empty(t, res.CompletedEnumerations, "a cut sweep proves no listing complete")
+	for _, se := range res.CompletedEnumerations {
+		name, ok := strings.CutSuffix(se.Scope, "/"+repoWorkflowsFamily)
+		require.True(t, ok, "a cut sweep proves no listing complete but a read repository's own workflows: %s", se.Scope)
+		require.Contains(t, res.ReadScopes, name, "an unread repository's workflows are never claimed")
+	}
 	for _, a := range res.Assets {
 		require.NotEqual(t, "org/repo2", a.ID, "an unread repository is not written with its facts missing")
 	}

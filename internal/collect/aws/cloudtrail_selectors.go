@@ -23,26 +23,58 @@ import (
 
 // Values of the per-trail management_events and s3_data_events keys: which
 // halves of read/write the trail records. "none" is an observation (the
-// selectors were read and exclude them).
+// selectors were read and exclude them). "partial" is management events only:
+// a selector records them but narrowed (excluded event sources, an event-name
+// filter), and management_events_excluded_sources /
+// management_events_narrowed_by name what it leaves out.
 const (
-	recordsAll   = "all"
-	recordsRead  = "read"
-	recordsWrite = "write"
-	recordsNone  = "none"
+	recordsAll     = "all"
+	recordsRead    = "read"
+	recordsWrite   = "write"
+	recordsPartial = "partial"
+	recordsNone    = "none"
 )
 
-// rwCoverage accumulates which halves of read/write some selector records.
-type rwCoverage struct{ read, write bool }
+// rwCoverage accumulates which halves of read/write some selector records in
+// full, and what narrowed selectors leave out.
+type rwCoverage struct {
+	read, write bool
+	// narrowed is set by a selector that records the category but narrowed
+	// (the recordsPartial value, not a partial sweep); excludedSources and
+	// narrowedBy say how.
+	narrowed        bool
+	excludedSources []string
+	narrowedBy      []string
+}
 
 func (c *rwCoverage) add(read, write bool) {
 	c.read = c.read || read
 	c.write = c.write || write
 }
 
+// addPartial records a narrowed selector: the event sources it excludes and
+// the other fields that narrow it.
+func (c *rwCoverage) addPartial(excludedSources, narrowedBy []string) {
+	c.narrowed = true
+	c.excludedSources = appendNew(c.excludedSources, excludedSources...)
+	c.narrowedBy = appendNew(c.narrowedBy, narrowedBy...)
+}
+
+func appendNew(dst []string, vs ...string) []string {
+	for _, v := range vs {
+		if v != "" && !slices.Contains(dst, v) {
+			dst = append(dst, v)
+		}
+	}
+	return dst
+}
+
 func (c rwCoverage) value() string {
 	switch {
 	case c.read && c.write:
 		return recordsAll
+	case c.narrowed:
+		return recordsPartial
 	case c.read:
 		return recordsRead
 	case c.write:
@@ -62,8 +94,12 @@ func eventSelectorMeta(out *cloudtrail.GetEventSelectorsOutput) map[string]strin
 		// IncludeManagementEvents defaults to true when a selector is created
 		// without it, and the API echoes that default back. Excluded event
 		// sources (KMS, RDS Data API) leave those management events unlogged.
-		if (sel.IncludeManagementEvents == nil || *sel.IncludeManagementEvents) && len(sel.ExcludeManagementEventSources) == 0 {
-			mgmt.add(read, write)
+		if sel.IncludeManagementEvents == nil || *sel.IncludeManagementEvents {
+			if len(sel.ExcludeManagementEventSources) == 0 {
+				mgmt.add(read, write)
+			} else {
+				mgmt.addPartial(sel.ExcludeManagementEventSources, nil)
+			}
 		}
 		for _, dr := range sel.DataResources {
 			if awssdk.ToString(dr.Type) == "AWS::S3::Object" && coversAllBuckets(dr.Values) {
@@ -74,10 +110,21 @@ func eventSelectorMeta(out *cloudtrail.GetEventSelectorsOutput) map[string]strin
 	for _, sel := range out.AdvancedEventSelectors {
 		advancedCoverage(sel.FieldSelectors, &mgmt, &s3)
 	}
-	return map[string]string{
+	md := map[string]string{
 		"management_events": mgmt.value(),
 		"s3_data_events":    s3.value(),
 	}
+	if md["management_events"] == recordsPartial {
+		if len(mgmt.excludedSources) > 0 {
+			slices.Sort(mgmt.excludedSources)
+			md["management_events_excluded_sources"] = strings.Join(mgmt.excludedSources, ",")
+		}
+		if len(mgmt.narrowedBy) > 0 {
+			slices.Sort(mgmt.narrowedBy)
+			md["management_events_narrowed_by"] = strings.Join(mgmt.narrowedBy, ",")
+		}
+	}
+	return md
 }
 
 func basicReadWrite(t cttypes.ReadWriteType) (read, write bool) {
@@ -115,13 +162,24 @@ func isAllBucketsARN(v string) bool {
 // selector is an AND of its field selectors; beside the category, readOnly and
 // resource type, any other condition — an event name, an excluded event
 // source, a bucket ARN prefix or an excluded bucket — leaves part of what the
-// control needs unlogged, so the selector does not count as covering it.
+// control needs unlogged, so the selector does not count as covering it. A
+// narrowed management selector still records most management events: it
+// reads as partial, naming the sources it excludes (eventSource NotEquals)
+// and any other field that narrows it.
 func advancedCoverage(fields []cttypes.AdvancedFieldSelector, mgmt, s3 *rwCoverage) {
 	var category, resourceType string
 	read, write := true, true
 	narrowed := false
+	var excludedSources, narrowedBy []string
 	for _, f := range fields {
-		switch awssdk.ToString(f.Field) {
+		field := awssdk.ToString(f.Field)
+		if field == "eventSource" && len(f.NotEquals) > 0 && len(f.Equals) == 0 && len(f.StartsWith) == 0 &&
+			len(f.EndsWith) == 0 && len(f.NotStartsWith) == 0 && len(f.NotEndsWith) == 0 {
+			narrowed = true
+			excludedSources = append(excludedSources, f.NotEquals...)
+			continue
+		}
+		switch field {
 		case "eventCategory":
 			if len(f.Equals) == 1 {
 				category = f.Equals[0]
@@ -131,6 +189,7 @@ func advancedCoverage(fields []cttypes.AdvancedFieldSelector, mgmt, s3 *rwCovera
 				resourceType = f.Equals[0]
 			} else {
 				narrowed = true
+				narrowedBy = append(narrowedBy, field)
 			}
 		case "readOnly":
 			switch {
@@ -142,12 +201,20 @@ func advancedCoverage(fields []cttypes.AdvancedFieldSelector, mgmt, s3 *rwCovera
 		case "resources.ARN":
 			if !allBucketsPrefix(f) {
 				narrowed = true
+				narrowedBy = append(narrowedBy, field)
 			}
 		default:
 			narrowed = true
+			narrowedBy = append(narrowedBy, field)
 		}
 	}
 	if narrowed {
+		if category == "Management" {
+			if !read || !write {
+				narrowedBy = append(narrowedBy, "readOnly")
+			}
+			mgmt.addPartial(excludedSources, narrowedBy)
+		}
 		return
 	}
 	switch {

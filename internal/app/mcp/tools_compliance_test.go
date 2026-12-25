@@ -86,6 +86,26 @@ func TestGetCompliance_ControlFormReturnsActionableResources(t *testing.T) {
 	requireRefusedWhenScoped(t, h, scopedViewer(), "get_compliance", map[string]any{"control": "CIS-AWS-4.1", "check_id": "aws-ec2-public-ip"})
 }
 
+// The default answer's rollup names CIS and SOC2, which framework= cannot
+// address. The refusal says the name is a control tag, not a framework id,
+// and lists the ids framework= takes, so an agent is not left guessing.
+func TestGetCompliance_RollupTagIsNotAFrameworkID(t *testing.T) {
+	h := complianceHandler(fakeCompliance{})
+	resp := callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "cis"})
+	requireRPCError(t, resp, codeInvalidParams)
+	require.Contains(t, resp.Error.Message, "CIS is a control tag of the default answer's frameworks rollup")
+	require.Contains(t, resp.Error.Message, "framework ids (list_frameworks): cis-aws")
+
+	resp = callTool(t, viewerCtx(), h, "get_compliance", map[string]any{"framework": "nope"})
+	requireRPCError(t, resp, codeInvalidParams)
+	require.NotContains(t, resp.Error.Message, "control tag")
+	require.Contains(t, resp.Error.Message, "framework ids (list_frameworks): cis-aws")
+
+	desc := h.tools["get_compliance"].Description
+	require.Contains(t, desc, "they group controls and have no requirement view, so they are not framework ids")
+	require.NotContains(t, desc, "frameworks are CIS and SOC2")
+}
+
 func complianceHandler(c ComplianceComputer) *Handler {
 	return NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, c, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 		WithLimits(unlimited{}, unlimited{})

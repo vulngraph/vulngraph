@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -114,6 +111,7 @@ type Service struct {
 	factors     FactorsReader     // per-source score breakdown from signals table
 	epss        EPSSScorer        // live EPSS probability from in-memory cache
 	repoLineage RepositoryLineage // bounded repository dependency and deployment endpoints
+	memberFacts MemberFacts       // member rows and exposure, for the evidence fingerprint
 	inventory   InventoryReader   // workload-inventory coverage behind a package's deploy state
 	risk        RiskReader        // finding rollup the reachable assets are ranked by
 
@@ -233,7 +231,7 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 	if errors.Is(err, asset.ErrNotFound) && errors.Is(walkErr, asset.ErrNotFound) {
 		// Neither its id nor its name names an asset: the resource is not
 		// collected or correlated yet, which is no failed walk.
-		return asset.BlastRadius{UnmeasuredReason: "the resource is not in the graph yet"}, false
+		return asset.BlastRadius{UnmeasuredReason: blastNotInGraph}, false
 	}
 	if err != nil || resolved == resourceID {
 		// Not fatal, but not a measurement either: the action is sized by a human.
@@ -305,13 +303,8 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// conclusion is skipped, further down, once the freshly recomputed
 	// outcome is compared against the cached one — every step through the
 	// gate still runs on every Decide.
-	fpIn := reasoncache.FingerprintInput{
-		FindingID: f.ID, CheckID: f.CheckID, Type: f.Type,
-		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
-		BlastAssetIDs: assetIDs(br.Assets), BlastTruncated: br.Truncated, SeedID: f.ResourceID,
-	}
-	fpIn.Extra, fpIn.SweepExtra = pack.fingerprintParts()
-	fp := reasoncache.Fingerprint(fpIn)
+	fpIn := fingerprintInput(f, br, pack, s.readMemberFacts(ctx, br, pack))
+	fp, evidence := reasoncache.Fingerprint(fpIn), reasoncache.EvidenceFingerprint(fpIn)
 	plan, reused, cachedEntry, err := s.planFor(ctx, &pack, fp, outageContext(br, fpIn))
 	if err != nil {
 		return Decision{}, err
@@ -357,7 +350,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		switch s.patternRulingFor(ctx, f, plan.ActionClass) {
 		case rulingDeniedAll:
 			if UrgentEvidence(f) == "" {
-				return s.decideSuppressedByVerdict(ctx, f, plan, planNotes, blastCount, pack, fp, reused, cachedEntry)
+				return s.decideSuppressedByVerdict(ctx, f, plan, planNotes, blastCount, pack, fingerprints{full: fp, evidence: evidence}, reused, cachedEntry)
 			}
 			// A denial must not silence a finding the evidence calls urgent
 			// for 90 days. It goes to a person, with the denial on record.
@@ -453,6 +446,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		Outcome:                     outcome,
 		DecidedAt:                   s.now(),
 		Fingerprint:                 fp,
+		Evidence:                    evidence,
 	}
 
 	// A cache hit that reaches every one of the same conclusions as the
@@ -475,12 +469,26 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// forced by maxCacheAge over an unchanged fingerprint is compared the
 	// same way as a reuse (sameEvidence): its evidence did not change, so
 	// reaching the same conclusion again is not a new decision either.
-	skipRecord := outage || sameEvidence(reused, fp, cachedEntry) &&
+	// The plan itself is never reused across a changed fingerprint: a pod a
+	// rollout replaced may be named in its text. Only the logging and the
+	// notification are skipped when the evidence and every conclusion repeat
+	// (sameEvidence); the cache below still takes the fresh plan. A change of
+	// the plan's wording alone is no new decision either: the plan is
+	// reasoned again on every rollout, so re-sending it would be the noise
+	// this exists to stop. An approval cannot approve the new text unseen:
+	// an emailed link and a queue approval both carry the digest of the plan
+	// their approver read (reasoncache.PlanDigest), which the new text fails,
+	// and the queue shows the new text with its new digest.
+	skipRecord := outage || sameEvidence(fp, evidence, cachedEntry) &&
 		cachedEntry.Outcome == string(d.Outcome) &&
 		cachedEntry.ActionClass == string(plan.ActionClass) &&
 		cachedEntry.ConfidenceBand == d.ConfidenceBand &&
 		cachedEntry.SafetyBand == d.SafetyBand &&
 		concernDigest(cachedEntry.CoVeConcerns) == concernDigest(cove.concerns)
+	// An approval link and a governor's verdict are bound to the evidence and
+	// the conclusion (govern: decisionSetHash, ResolvedFingerprints), so a
+	// rescheduled pod voids neither, while a change of either does.
+	d.Binding = reasoncache.Binding(evidence, string(d.Outcome), string(plan.ActionClass), d.ConfidenceBand, d.SafetyBand, cove.concerns)
 
 	if !skipRecord {
 		// No memory outcome is written here, by design: a decision is a
@@ -521,6 +529,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 			FindingID:             f.ID,
 			Fingerprint:           fp,
 			ContextFingerprint:    reasoncache.ContextFingerprint(fpIn),
+			EvidenceFingerprint:   evidence,
 			ActionClass:           string(plan.ActionClass),
 			Summary:               plan.Summary,
 			Rationale:             plan.Rationale,
@@ -609,6 +618,7 @@ func (s *Service) contextBlast(ctx context.Context, resourceID string) (br asset
 // deleted and reasoned again, never replayed for up to maxCacheAge. During a
 // correlation outage, ctxFP (outageContext) also matches a plan whose context
 // fingerprint is unchanged: see freshnessOnly.
+
 func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp, ctxFP string) (Plan, bool, reasoncache.Entry, error) {
 	var prior reasoncache.Entry
 	if s.cache != nil {
@@ -671,14 +681,27 @@ func assetIDs(assets []asset.Asset) []string {
 	return ids
 }
 
-// sameEvidence reports that the prior cached decision was reached on the
-// evidence this one sees: its plan was reused, or it was reasoned again only
-// because it aged past maxCacheAge while its fingerprint stayed the same. An
-// unchanged finding whose conclusion also repeats is then kept, never logged
-// as a new decision (and never re-escalated to a person) on every sweep.
-func sameEvidence(reused bool, fp string, prior reasoncache.Entry) bool {
-	return reused || prior.FindingID != "" && prior.Fingerprint == fp
+// sameEvidence reports that the prior cached decision, the last one logged
+// whenever it was not skipped as a repeat, rests on the evidence this one
+// sees (reasoncache.EvidenceFingerprint): what churns while the finding does
+// not (the blast members and the workloads running a package by id, the
+// reasoning LogicVersion) is no new evidence. An unchanged finding whose
+// conclusion also repeats is then reasoned again but kept, never logged as a
+// new decision (and never re-escalated to a person) on every sweep. A prior
+// entry with no evidence fingerprint (written before it existed) matches only
+// on fp.
+func sameEvidence(fp, evidence string, prior reasoncache.Entry) bool {
+	switch {
+	case prior.FindingID == "":
+		return false
+	case prior.EvidenceFingerprint == "":
+		return prior.Fingerprint == fp
+	}
+	return prior.EvidenceFingerprint == evidence
 }
+
+// fingerprints are a decision's full and evidence fingerprints.
+type fingerprints struct{ full, evidence string }
 
 // outcomeFor maps the gate's verdict to an outcome. AllowAuto is granted only
 // to read-only observe plans, so it maps to OutcomeObserved: there is nothing
@@ -694,50 +717,7 @@ func outcomeFor(d policy.Decision) Outcome {
 	}
 }
 
-// concernDigestNumber matches the volatile numeric fragments cove.go's
-// concern strings embed (e.g. "weighted blast radius 10.4 ≥ 10.0", "68
-// reachable assets with enriched score 80") — the exact GUARDRAIL that
-// tripped, not the exact number that tripped it, is the identity
-// concernDigest exists to compare.
-var concernDigestNumber = regexp.MustCompile(`\d+(\.\d+)?`)
-
-// concernDigest is an order-independent identity for a CoVe concern set, used
-// to tell "the same guardrails as last sweep" from "a guardrail just
-// tripped". Sorted before joining: verify() builds the slice from
-// independent checks and their order is not a contract, so an order flip
-// must not read as a change.
-//
-// Numbers are stripped from each concern string before hashing — cove.go's
-// checks interpolate the exact score/blast-radius/threshold values that
-// tripped them, and those wiggle sweep to sweep (score 81 -> 80, blast 68 ->
-// 67) without the guardrail's IDENTITY changing at all. Hashing the raw
-// prose made a same-band score drift look like "a new decision", producing
-// a duplicate audit row and a duplicate re-notify to the decision webhook
-// for a repeat that skipRecord was specifically built to suppress. This is
-// the same "key on fact identity, not rendered prose" principle as
-// belief.dedupeEvidence's (Source, Fact) fix, applied here since these
-// concern strings have no separate stable-kind field to key on instead.
-//
-// Side effect worth stating plainly rather than leaving implicit: \d+ also
-// erases the numeric octets of an IP address, so Check 3's "%s action on an
-// internet-facing asset (%s)" (cove.go, seedPublicIP) hashes identically for
-// EVERY public IP once normalized — the digest cannot distinguish
-// "still 203.0.113.5" from "now 198.51.100.9, a different public IP" as a
-// changed decision. Defensible for the same reason the number-stripping
-// exists at all: the guardrail's identity is "this action class trips the
-// internet-facing check", not which address it happened to see this sweep —
-// re-notifying on every DNS/IP churn of an already-flagged resource would be
-// exactly the audit-row/re-notify duplication this function exists to
-// suppress, just on a different axis. Stated here because it is easy to
-// rediscover as a surprise rather than a design decision.
-func concernDigest(concerns []string) string {
-	if len(concerns) == 0 {
-		return ""
-	}
-	normalized := make([]string, len(concerns))
-	for i, c := range concerns {
-		normalized[i] = concernDigestNumber.ReplaceAllString(c, "#")
-	}
-	sort.Strings(normalized)
-	return strings.Join(normalized, "\x1f")
-}
+// concernDigest is an order-independent identity for a CoVe concern set
+// with the numbers in it stripped (reasoncache.ConcernDigest): the guardrail
+// that tripped, not the exact score that tripped it.
+func concernDigest(concerns []string) string { return reasoncache.ConcernDigest(concerns) }

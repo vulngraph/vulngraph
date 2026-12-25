@@ -45,6 +45,7 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		ResourceID:      q.Get("resource_id"),
 		CheckID:         q.Get("check_id"),
 		SortByScore:     q.Get("sort") != "detected",
+		NewestFirstSeen: q.Get("sort") == "detected",
 		SafeOnly:        q.Get("safe") == "true",
 		MustFixOnly:     q.Get("must_fix") == "true",
 		IncludeResolved: q.Get("include_resolved") == "true",
@@ -91,8 +92,31 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		}
 		f.MinScore = uint8(n)
 	}
+	for _, id := range strings.Split(q.Get("ids"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			f.IDIn = append(f.IDIn, id)
+		}
+	}
+	if len(f.IDIn) > MaxFindingIDs {
+		return Filter{}, fmt.Errorf("ids names at most %d finding ids", MaxFindingIDs)
+	}
+	if q.Get("live_only") == "true" {
+		// The evidence a compliance control counts: one check, no IaC
+		// declaration, no verified-gone resource.
+		if f.CheckID == "" && len(f.CheckIDIn) == 1 {
+			f.CheckID, f.CheckIDIn = f.CheckIDIn[0], nil
+		}
+		if f.CheckID == "" || len(f.CheckIDIn) > 0 {
+			return Filter{}, errors.New("live_only needs exactly one check (check_id, or checks naming one)")
+		}
+		f.LiveOnly = true
+	}
 	return f, nil
 }
+
+// MaxFindingIDs bounds ?ids=, a short hand-picked set (an escalation
+// hotspot's finding); a queue cluster links by its key (?cluster=) instead.
+const MaxFindingIDs = 500
 
 // ParseClusterFilter validates the query of GET /api/findings/clusters: the
 // source plus the check filters the list takes, under the same rules, and an
@@ -132,8 +156,8 @@ func parseCheckFilters(q url.Values, f *Filter) error {
 		f.Category = c
 	}
 	if p := q.Get("provider"); p != "" {
-		if _, ok := checkProviders[p]; !ok {
-			return errors.New("provider must be one of " + strings.Join(slices.Sorted(maps.Keys(checkProviders)), ", "))
+		if !ValidProvider(p) {
+			return errors.New("provider must be one of " + strings.Join(ProviderNames(), ", "))
 		}
 		f.Provider = p
 	}
@@ -160,6 +184,9 @@ func parseCheckFilters(q url.Values, f *Filter) error {
 func NextCursor(page []Finding, f Filter) string {
 	if len(page) == 0 || len(page) != effectiveLimit(f.Limit) {
 		return ""
+	}
+	if f.NewestFirstSeen && !f.SortByScore {
+		return EncodeFirstSeenCursor(page[len(page)-1])
 	}
 	return EncodeCursor(page[len(page)-1], f.SortByScore)
 }

@@ -1,4 +1,5 @@
 import { WorkerCapacityNotice } from "../components/WorkerCapacityNotice";
+import { GraphFreshness } from "../components/GraphFreshness";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -57,6 +58,21 @@ const FEATURED_IDS = [
   "supply-chain-full-attack-chain",
 ];
 const FEATURED_EXAMPLES = FEATURED_IDS
+  .map((id) => CYPHER_EXAMPLES.find((e) => e.id === id))
+  .filter((e): e is CypherExample => Boolean(e));
+
+// The empty state's starter chips, by library id. They were looked up by
+// labels the library no longer has, so none rendered; ids are pinned by
+// Explore.test.tsx.
+export const STARTER_IDS = [
+  "repos-deploying-to-exposed-services",
+  "privesc-chains",
+  "reachable-services-kev-images",
+  "dns-points-to",
+  "expiring-certs-on-exposed",
+  "k8s-internet-exposed-services",
+];
+const STARTER_EXAMPLES = STARTER_IDS
   .map((id) => CYPHER_EXAMPLES.find((e) => e.id === id))
   .filter((e): e is CypherExample => Boolean(e));
 
@@ -159,6 +175,10 @@ export function Explore() {
   const runCypher = useMutation({
     mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
     ...graphReadRetry,
+    // The result on screen always belongs to the query that last ran: a failed
+    // or rate-limited run must not leave the previous answer (often "0 nodes")
+    // under the new query, where it reads as that query's empty result.
+    onMutate: () => setResult(undefined),
     onSuccess: (data, variables) => {
       setResult(data);
       setLastRun(variables);
@@ -258,6 +278,7 @@ export function Explore() {
       <div className="mb-1">
         <h1 className="font-display text-xl text-text">Graph</h1>
         <p className="text-[11px] text-text-3">Query your security graph — ask in plain English or write Cypher.</p>
+        <GraphFreshness status={graphStatus.data} />
       </div>
 
       {/* NL Ask box — NLQBar owns the one NL→Cypher path (/api/graph/nl), answers
@@ -441,15 +462,12 @@ export function Explore() {
             Ask in plain English, pick from the library above, or write Cypher — then Run.
           </div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            {["Repo → what it deploys", "Privilege escalation", "Internet-exposed KEV", "DNS resolution", "Certs expiring ≤30 days", "K8s services"].map((label) => {
-              const ex = CYPHER_EXAMPLES.find((e) => e.label === label);
-              return ex ? (
-                <button key={label} onClick={() => setQuery(ex.cypher)}
-                  className="rounded border border-border-subtle bg-surface px-3 py-1.5 text-[11px] text-text-2 hover:border-teal/30 hover:text-text transition-colors">
-                  {label}
-                </button>
-              ) : null;
-            })}
+            {STARTER_EXAMPLES.filter((ex) => !missingConnector(ex, connectorTypes)).map((ex) => (
+              <button key={ex.id} onClick={() => setQuery(ex.cypher)}
+                className="rounded border border-border-subtle bg-surface px-3 py-1.5 text-[11px] text-text-2 hover:border-teal/30 hover:text-text transition-colors">
+                {ex.label}
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -541,7 +559,10 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
   const gvNodes = useMemo<GraphViewNode[]>(
     () => (merged?.nodes ?? []).map((n) => ({
       id: n.id, label: n.name || n.id, sub: n.type, provider: n.provider, account: n.account_id, region: n.region,
-      risk: graphNodeRisk(n), graphScore: n.score ?? 0, exposed: n.exposed, hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
+      risk: graphNodeRisk(n),
+      // score is omitted at 0, so only score_known tells a measured 0 from a
+      // node with no graph score: unknown is never shown as 0.
+      graphScore: n.score_known ? (n.score ?? 0) : undefined, exposed: n.exposed, hasKev: n.has_kev, exploitable: n.exploitable, toxicCombo: n.toxic_combo,
       network: n.public_ip || n.domain ? { public_ip: n.public_ip, domain: n.domain } : merged?.addresses_known ? {} : undefined,
       addressUnknown: !merged?.addresses_known,
     })),
@@ -562,12 +583,8 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
     <div className="mt-3">
       {/* Stats + view toggle */}
       <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-text-3">
-        {isScalar ? (
-          <span>
-            <span className="tabular-nums text-text">{scalarRows.length}</span>{" "}
-            {scalarRows.length === 1 ? "row" : "rows"}
-          </span>
-        ) : (
+        {/* A scalar result's row count is ScalarResult's table header. */}
+        {!isScalar && (
           <span>
             <span className="tabular-nums text-text">{merged.nodes.length}</span> nodes ·{" "}
             <span className="tabular-nums text-text">{merged.edges.length}</span> edges

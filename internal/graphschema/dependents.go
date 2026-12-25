@@ -23,7 +23,7 @@ package graphschema
 //   - targets          a Service routes here — the Kubernetes analogue of
 //     dns_points_to
 //   - routes_to        a k8s ingress or an AWS load balancer forwards traffic
-//     here (the LB to ecs_service hop)
+//     here (the LB to target hop)
 //   - accesses_secret an iam_role or service account reads this secret; deleting
 //     or rotating it breaks that workload
 //   - depends_on / runs_package  the SBOM and image edges into a package
@@ -92,6 +92,10 @@ var DependentFloorTypes = []string{
 	// to them have no edge.
 	"ec2_instance", "gce_instance", "azure_vm", "k8s_ingress", "api_gateway", "dns_record",
 	"acm_certificate", "gcp_ssl_certificate",
+	// routes_to reaches a function from a load balancer's lambda target group
+	// (correlate/lb_routing.go), but an API gateway, an event source mapping or
+	// a bucket notification invoking it has no edge.
+	"lambda_function",
 	// runs_image and runs_container come from the ECS, Kubernetes and Cloud
 	// Run collectors, but an image-packaged Lambda function or an EKS cluster
 	// with no workload inventory runs an image with no edge.

@@ -42,8 +42,13 @@ func collectKinesisStreams(ctx context.Context, client kinesisAPI, region, accou
 			return nil, fmt.Errorf("collectKinesisStreams: %w", err)
 		}
 		streams = append(streams, out.StreamSummaries...)
-		if lastPage(out.NextToken) || !awssdk.ToBool(out.HasMoreStreams) {
+		if !awssdk.ToBool(out.HasMoreStreams) {
 			break
+		}
+		if lastPage(out.NextToken) {
+			// AWS says more streams follow but gives no way to read them:
+			// the listing is cut short, never complete.
+			return nil, fmt.Errorf("collectKinesisStreams: more streams reported without a NextToken")
 		}
 		if err := checkTokenAdvanced(next, out.NextToken); err != nil {
 			return nil, fmt.Errorf("collectKinesisStreams: %w", err)

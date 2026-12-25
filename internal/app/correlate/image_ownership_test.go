@@ -13,10 +13,22 @@ func liveImage(id, ref string) asset.Asset {
 	return asset.Asset{ID: id, Name: ref, Type: "container_image"}
 }
 
+// declaredImage is a repository whose workflow pushes the image: a build
+// site, the evidence image lineage rests on.
 func declaredImage(repo, image, path string) asset.Asset {
+	return declaredImageWith(repo, image, path, imageBuildPush)
+}
+
+// declaredImageWith is a declared_image_build row with the given
+// build_evidence ("" for a row collected before the key existed).
+func declaredImageWith(repo, image, path, evidence string) asset.Asset {
+	meta := map[string]string{"repo": repo, "image": image, "path": path}
+	if evidence != "" {
+		meta["build_evidence"] = evidence
+	}
 	return asset.Asset{
 		ID: "declared_image_build:" + repo + ":" + image, Name: image, Type: "declared_image_build",
-		Metadata: map[string]string{"repo": repo, "image": image, "path": path},
+		Metadata: meta,
 	}
 }
 
@@ -24,13 +36,11 @@ func repoAsset(full string) asset.Asset {
 	return asset.Asset{ID: full, Type: "github_repo"}
 }
 
-// A lone declarer is the best candidate, not a proven builder: the harvest
-// records any file naming the image (a gitops values file as readily as the
-// service repo's CI config), so the join is medium.
-func TestImageOwnership_TagFreeJoinLoneDeclarerIsMedium(t *testing.T) {
+// The one repository whose workflow pushes the image is its builder: high.
+func TestImageOwnership_LoneBuilderIsHigh(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		liveImage("image/sha256:aaa", "eu.gcr.io/example-project-a/svc-alpha:0123456789abcdef0123456789abcdef01234567"),
-		declaredImage("example-corp/data_svc-alpha", "eu.gcr.io/example-project-a/svc-alpha", "helm/values.yaml"),
+		declaredImage("example-corp/data_svc-alpha", "eu.gcr.io/example-project-a/svc-alpha", ".github/workflows/release.yml"),
 		repoAsset("example-corp/data_svc-alpha"),
 	})
 	edges := ImageOwnership{}.Correlate(g)
@@ -41,11 +51,42 @@ func TestImageOwnership_TagFreeJoinLoneDeclarerIsMedium(t *testing.T) {
 	require.Equal(t, "container_image", e.SrcType)
 	require.Equal(t, "example-corp/data_svc-alpha", e.DstID)
 	require.Equal(t, "github_repo", e.DstType)
-	require.Equal(t, "medium", e.Properties["confidence"])
+	require.Equal(t, "high", e.Properties["confidence"])
 	require.Empty(t, e.Properties["declaring_repos"])
-	require.Equal(t, "image_ref", e.Properties["provenance"])
-	require.Equal(t, "helm/values.yaml", e.Properties["path"])
+	require.Equal(t, "build_push", e.Properties["provenance"])
+	require.Equal(t, ".github/workflows/release.yml", e.Properties["path"])
 	require.Equal(t, "correlate", e.Properties["origin"])
+}
+
+// The live shape: an upstream image (ghcr.io/<vendor>/<tool>) was linked to
+// three repositories because a README and a Terraform file mention it, and
+// another team's image to a repository whose release script names it. A
+// mention is not lineage: a row whose only evidence is a reference, or that
+// carries no evidence at all, links nothing, and a compose build is medium.
+// The grade counts only the repositories that build the image.
+func TestImageOwnership_MentionsAreNotLineage(t *testing.T) {
+	upstream := "ghcr.io/example-vendor/tool"
+	g := NewGraph([]asset.Asset{
+		liveImage("image/sha256:aaa", upstream+":v1.2.3"),
+		declaredImageWith("example-org/docs", upstream, "terraform/README.md", "reference"),
+		declaredImageWith("example-org/infra", upstream, "scripts/release.sh", ""),
+		repoAsset("example-org/docs"), repoAsset("example-org/infra"),
+	})
+	require.Empty(t, ImageOwnership{}.Correlate(g), "files that name an image do not make it theirs")
+
+	built := "eu.gcr.io/example-project-a/api"
+	g = NewGraph([]asset.Asset{
+		liveImage("image/sha256:bbb", built+":1.0"),
+		declaredImageWith("example-org/api", built, "docker-compose.yml", "compose_build"),
+		declaredImageWith("example-org/gitops", built, "helm/values.yaml", "reference"),
+		repoAsset("example-org/api"), repoAsset("example-org/gitops"),
+	})
+	edges := ImageOwnership{}.Correlate(g)
+	require.Len(t, edges, 1, "the gitops mention links nothing")
+	require.Equal(t, "example-org/api", edges[0].DstID)
+	require.Equal(t, "compose_build", edges[0].Properties["provenance"])
+	require.Equal(t, "medium", edges[0].Properties["confidence"], "the one builder, though the gitops repo names it too")
+	require.Empty(t, edges[0].Properties["declaring_repos"])
 }
 
 // One declaration links EVERY deployed tag and digest of that image — this is
@@ -66,10 +107,10 @@ func TestImageOwnership_OneDeclarationCoversEveryDeployedTag(t *testing.T) {
 		[]string{edges[0].SrcID, edges[1].SrcID, edges[2].SrcID}, "edges are emitted in a stable order")
 }
 
-// Two repos naming the same image is real ambiguity (a shared deploy-config
-// repo alongside the service repo). Both edges are emitted so neither answer is
-// silently dropped, but the confidence sits below a lone declarer's and the
-// edge carries how many repos share the claim.
+// Two repos building the same image is real ambiguity (a fork, a migration).
+// Both edges are emitted so neither answer is silently dropped, but the
+// confidence sits below a lone builder's and the edge carries how many repos
+// share the claim.
 func TestImageOwnership_TwoDeclaringReposDemoteToLow(t *testing.T) {
 	g := NewGraph([]asset.Asset{
 		liveImage("image/sha256:aaa", "eu.gcr.io/example-project-a/web-frontend:fedcba9876543210fedcba9876543210fedcba98"),

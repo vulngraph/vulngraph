@@ -503,5 +503,31 @@ test("a connector names the regions it leaves out as a coverage gap", async () =
   const gap = await screen.findByTestId("coverage-gap");
   expect(gap).toHaveTextContent("excluded as unreachable: me-south-1");
   expect(gap).toHaveTextContent("excluded by an admin: ap-east-1");
+  expect(gap).toHaveTextContent("add it to excluded_regions");
+  expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
+});
+
+test("reads a region does not offer show as N/A, apart from any gap", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([
+        {
+          ...conn,
+          not_offered: [
+            { region: "ap-south-2", what: "sagemaker models" },
+            { region: "ap-southeast-7", what: "rds proxies" },
+            { region: "ap-southeast-7", what: "sagemaker models" },
+          ],
+        },
+      ]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  const na = await screen.findByTestId("not-offered");
+  expect(na).toHaveTextContent("N/A, not offered in the region: rds proxies (ap-southeast-7); sagemaker models (ap-south-2, ap-southeast-7).");
+  expect(screen.queryByTestId("coverage-gap")).not.toBeInTheDocument();
   expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
 });

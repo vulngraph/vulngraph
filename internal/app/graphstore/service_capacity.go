@@ -3,6 +3,7 @@ package graphstore
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
@@ -17,6 +18,14 @@ type WorkCapacity interface {
 
 func (s *Service) WithWorkCapacity(capacity WorkCapacity) *Service {
 	s.capacity = capacity
+	return s
+}
+
+// WithRefreshInterval records the correlate cadence: every sweep rebuilds the
+// graph or stamps it current, so a build older than that has missed sweeps.
+// Safe to call while serving.
+func (s *Service) WithRefreshInterval(d time.Duration) *Service {
+	s.refreshInterval.Store(int64(d))
 	return s
 }
 

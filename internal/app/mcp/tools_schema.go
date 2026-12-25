@@ -68,12 +68,15 @@ func (h *Handler) registerSchemaTools() {
 	h.register(tool{
 		Name:        toolListGraphExample,
 		Annotations: annRead,
-		Description: "List worked Cypher examples to adapt: the console's catalogue and the named investigation queries, " +
-			"each with id, title, description, category and the query. Filter by category or by text in the title, " +
-			"description or query. Examples are validated against the schema; whether one returns rows depends on your data.",
+		Description: "List worked Cypher examples to adapt or run: the console's catalogue and the named investigation queries, " +
+			"each with id, title, description, category, the query and params (the $names it takes). Filter by category or by text: " +
+			"every word of text must appear in the id, title, description or query (\"admin escalate\", \"attack path\", \"secret workload\"). " +
+			"Run one as it is with run_cypher example_id, passing params with a value for each it lists. " +
+			"A blast radius is not an example: get_asset_context (with direction) and investigate_resource walk it from a seed of any label. " +
+			"Examples are validated against the schema; whether one returns rows depends on your data.",
 		InputSchema: objSchema(map[string]any{
 			"category": strProp("optional category, e.g. \"IAM / Privilege escalation\" or \"Named queries\""),
-			"text":     strProp("optional case-insensitive text to match"),
+			"text":     strProp("optional words to match, case-insensitive; an example matches when it holds every word"),
 		}),
 		handler: func(_ context.Context, args map[string]any) (any, error) {
 			category, _ := args["category"].(string)
@@ -168,19 +171,42 @@ func (h *Handler) graphExamples() []graphschema.Example {
 	return h.examples
 }
 
+// filterExamples returns the examples of category (any when empty) whose id,
+// title, description or query holds every word of text, so "attack path rds"
+// finds an example that says "attack path" and "rds" apart.
 func (h *Handler) filterExamples(category, text string) []graphExample {
-	text = strings.ToLower(text)
+	words := strings.Fields(strings.ToLower(text))
 	out := []graphExample{}
 	for _, ex := range h.graphExamples() {
 		if category != "" && !strings.EqualFold(ex.Category, category) {
 			continue
 		}
-		if text != "" && !strings.Contains(strings.ToLower(ex.Title+"\n"+ex.Description+"\n"+ex.Cypher), text) {
+		hay := strings.ToLower(ex.ID + "\n" + ex.Title + "\n" + ex.Description + "\n" + ex.Cypher)
+		if !containsAll(hay, words) {
 			continue
 		}
 		out = append(out, graphExample(ex))
 	}
 	return out
+}
+
+func containsAll(hay string, words []string) bool {
+	for _, w := range words {
+		if !strings.Contains(hay, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// exampleByID is the worked example run_cypher's example_id names.
+func (h *Handler) exampleByID(id string) (graphschema.Example, bool) {
+	for _, ex := range h.graphExamples() {
+		if ex.ID == id {
+			return ex, true
+		}
+	}
+	return graphschema.Example{}, false
 }
 
 // resources are the MCP resources every endpoint serves. Each is static per

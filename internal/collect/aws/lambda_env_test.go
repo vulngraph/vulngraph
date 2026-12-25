@@ -58,6 +58,10 @@ func (lambdaEnvListing) GetPolicy(context.Context, *lambda.GetPolicyInput, ...fu
 	return nil, &lambdatypes.ResourceNotFoundException{Message: awssdk.String("no policy")}
 }
 
+func (lambdaEnvListing) ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error) {
+	return &lambda.ListAliasesOutput{}, nil
+}
+
 var _ lambdaAPI = lambdaEnvListing{}
 
 func TestCollectLambdaFunctions_SecretEnvNamesOnly(t *testing.T) {

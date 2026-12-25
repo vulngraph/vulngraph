@@ -41,7 +41,7 @@ func TestFindingPagesPreserveResultsWithoutUnusedJoin(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		f := Finding{ID: fmt.Sprintf("%s-%03d", prefix, i), Source: prefix, Type: "exposure", Severity: SeverityLow,
 			Title: fmt.Sprintf("finding %d", i), ResourceID: fmt.Sprintf("%s-resource-%d", prefix, i%2), ResourceType: "ec2_instance",
-			CheckID: "CVE-2024-0001", DetectedAt: base.Add(time.Duration(i) * time.Second), LastObservedAt: base, Metadata: map[string]string{"row": fmt.Sprint(i)}}
+			CheckID: "CVE-2024-0001", DetectedAt: base.Add(time.Duration(i) * time.Second), LastRecordedAt: base, Metadata: map[string]string{"row": fmt.Sprint(i)}}
 		findings = append(findings, f)
 		if i%2 == 0 {
 			enrichments = append(enrichments, Enrichment{ID: f.ID, Score: uint8(i % 100), ScoreBand: "monitor", EnrichedAt: version, OwnerTeam: "team", OwnerSource: "tag", Environment: "prod"})

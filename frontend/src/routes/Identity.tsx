@@ -16,6 +16,7 @@ import { Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { timeAgo as timeAgoBase, bandLabel, SCORE_THRESHOLDS } from "../lib/format";
 import { graphReadRetry } from "../lib/queryClient";
 import { GraphRetrying } from "../components/GraphRetrying";
+import { countFromRows, countQueryFor, statementLimit } from "../lib/cypherLimit";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -48,6 +49,63 @@ function mergeGraphResults(results: GraphResult[]): GraphResult {
   return { nodes: [...nodes.values()], edges: [...edges.values()], truncated, addresses_known: addressesKnown, columns: [], rows: [] };
 }
 
+// PresetCoverage is how much of the preset's answer the view shows: a
+// statement's own LIMIT cuts without the engine's truncated flag, so each cut
+// statement is counted. total is undefined when a count could not be read,
+// and failedParts names statements whose result is missing altogether.
+export type PresetCoverage = { cut: boolean; shown: number; total?: number; failedParts: number; parts: number };
+
+// runPresetStatements runs a preset's ";;"-separated statements (the former
+// engine failed on UNION ALL, so multi-source graphs are fetched separately
+// and merged), then counts every statement its LIMIT may have cut. A failed
+// statement is reported in the coverage rather than dropped silently.
+export async function runPresetStatements(cypher: string): Promise<{ result: GraphResult; coverage: PresetCoverage }> {
+  const parts = cypher.split(";;").map((s) => s.trim()).filter(Boolean);
+  const post = (query: string) => api.post<GraphResult>("/api/graph/cypher", { query, max_nodes: 300, max_edges: 600 });
+  const settled = await Promise.allSettled(parts.map(post));
+  const ok: GraphResult[] = [];
+  const shownByPart: number[] = [];
+  const counts: Promise<number | undefined>[] = [];
+  settled.forEach((s, i) => {
+    if (s.status !== "fulfilled") return;
+    ok.push(s.value);
+    // One row per link; a node-only statement has one row per node.
+    const shown = s.value.edges?.length || s.value.nodes?.length || 0;
+    shownByPart.push(shown);
+    const limit = statementLimit(parts[i]);
+    const countQuery = countQueryFor(parts[i]);
+    const maybeCut = limit !== undefined && Math.max(shown, s.value.nodes?.length ?? 0) >= limit;
+    counts.push(maybeCut && countQuery
+      ? post(countQuery).then((r) => countFromRows(r.rows), () => undefined)
+      : Promise.resolve(maybeCut ? undefined : shown));
+  });
+  if (ok.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
+  const totals = await Promise.all(counts);
+  const known = totals.every((t) => t !== undefined);
+  const total = known ? totals.reduce<number>((sum, t) => sum + (t ?? 0), 0) : undefined;
+  const shown = shownByPart.reduce((a, b) => a + b, 0);
+  return {
+    result: mergeGraphResults(ok),
+    coverage: { cut: total === undefined || total > shown, shown, total, failedParts: parts.length - ok.length, parts: parts.length },
+  };
+}
+
+// CoverageNote says how much of the preset the graph shows, so a LIMIT-cut
+// view never reads as the whole estate.
+function CoverageNote({ coverage }: { coverage: PresetCoverage }) {
+  const notes: string[] = [];
+  if (coverage.cut) {
+    notes.push(coverage.total !== undefined
+      ? `top ${coverage.shown.toLocaleString()} of ${coverage.total.toLocaleString()} by role score`
+      : `top ${coverage.shown.toLocaleString()} by role score; the full count could not be read`);
+  }
+  if (coverage.failedParts > 0) {
+    notes.push(`${coverage.failedParts} of ${coverage.parts} queries failed, so their links are missing`);
+  }
+  if (notes.length === 0) return null;
+  return <span role="status" className="text-[11px] text-amber">· {notes.join(" · ")}</span>;
+}
+
 const BADGE_CLS: Record<Badge, string> = {
   human:   "text-teal bg-teal/10 border-teal/30",
   machine: "text-sky bg-sky/10 border-sky/30",
@@ -66,7 +124,7 @@ const PRESETS = [
     id: "overview",
     icon: Network,
     label: "Identity landscape",
-    description: "All human + machine principals mapped to their IAM roles — the complete picture of who runs as what",
+    description: "Human and machine principals mapped to the IAM roles they run as or federate into, highest-scored roles first — the header says how many links exist in all",
     color: "purple" as ColorKey,
     badge: "mixed" as Badge,
     // Two source shapes (machine via ExecutesAs/HasRole, human/CI via FederatedAccess
@@ -215,18 +273,12 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
   // ALL, so multi-source graphs are fetched separately and merged). Failed
   // branches are dropped rather than failing the whole view.
   const runQuery = useMutation({
-    mutationFn: async (cypher: string): Promise<GraphResult> => {
-      const parts = cypher.split(";;").map((s) => s.trim()).filter(Boolean);
-      const settled = await Promise.allSettled(
-        parts.map((c) => api.post<GraphResult>("/api/graph/cypher", { query: c, max_nodes: 300, max_edges: 600 })),
-      );
-      const ok = settled.filter((s) => s.status === "fulfilled").map((s) => (s as PromiseFulfilledResult<GraphResult>).value);
-      if (ok.length === 0) throw (settled[0] as PromiseRejectedResult).reason;
-      return mergeGraphResults(ok);
-    },
+    mutationFn: (cypher: string) => runPresetStatements(cypher),
     ...graphReadRetry,
-    onSuccess: setResult,
+    onMutate: () => { setResult(undefined); setCoverage(undefined); },
+    onSuccess: ({ result, coverage }) => { setResult(result); setCoverage(coverage); },
   });
+  const [coverage, setCoverage] = useState<PresetCoverage | undefined>();
 
   const activePreset = PRESETS.find((p) => p.id === activeId)!;
 
@@ -242,6 +294,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
     if (nlResult) {
       runQuery.reset();
       setResult(nlResult);
+      setCoverage(undefined);
     } else {
       runQuery.mutate(cypher);
     }
@@ -319,6 +372,7 @@ function IdentityGraph({ census }: { census?: IdentityCensus }) {
                 {result.truncated && " · truncated"}
               </span>
             )}
+            {result && coverage && <CoverageNote coverage={coverage} />}
             {/* Edge breakdown by who is on the source end */}
             {[humanEdges, oidcEdges, machineEdges].filter((n) => n > 0).length > 1 && (
               <span className="flex items-center gap-1 text-[11px] text-text-3">
@@ -564,7 +618,6 @@ function AdminsNote({ admins }: { admins?: IdentityCensus["admins"] }) {
 const ADMIN_REASON_LABEL: Record<string, string> = {
   scps_unread: "SCPs unread",
   grant_unresolved: "grant conditional or approximate",
-  not_evaluated: "not evaluated yet",
 };
 
 // A single account that stopped being collected keeps contributing its whole

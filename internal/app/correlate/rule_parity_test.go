@@ -44,6 +44,15 @@ func ruleParityFixture() []asset.Asset {
 		// stays open to the world so InternetReachability keeps its edges.
 		asset.Asset{ID: "sg-shared", Type: "security_group", Metadata: map[string]string{
 			"ingress": `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"],"sg_refs":["sg-peer"]}]`}},
+		// LoadBalancerRouting: an ALB behind sg-shared forwarding 443 to a group
+		// with one registered instance.
+		asset.Asset{ID: "arn:aws:elasticloadbalancing:us-east-1:222222222222:loadbalancer/app/web/1", Type: "load_balancer",
+			Metadata: map[string]string{"type": "application", "security_groups": "sg-shared",
+				"listener_forwarding": `[{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["arn:aws:elasticloadbalancing:us-east-1:222222222222:targetgroup/web/1"]}]`}},
+		asset.Asset{ID: "arn:aws:elasticloadbalancing:us-east-1:222222222222:targetgroup/web/1", Type: "lb_target_group",
+			Metadata: map[string]string{"target_type": "instance", "targets": "i-lb-target",
+				"load_balancer_arns": "arn:aws:elasticloadbalancing:us-east-1:222222222222:loadbalancer/app/web/1"}},
+		asset.Asset{ID: "i-lb-target", Type: "ec2_instance"},
 		// FederationTrust
 		githubTrustRole("arn:aws:iam::222222222222:role/gh-deploy",
 			`,"Condition":{"StringEquals":{"token.actions.githubusercontent.com:sub":"repo:org/repo:ref:refs/heads/main"}}`),

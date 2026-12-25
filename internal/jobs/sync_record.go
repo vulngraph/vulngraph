@@ -63,7 +63,12 @@ func syncNote(budgetNote string, reasons []string, more ...string) string {
 
 // recordSyncNoted is recordSync with the reason a successful sync was partial,
 // and whether a budget alone explains it (syncPartialCause).
+// A worker-capacity deferral is not an outcome (syncDeferral) and records
+// nothing: the connector keeps what its last finished sync recorded.
 func recordSyncNoted(ctx context.Context, connectors syncRecorder, id string, runErr error, note string, cleanNoOp, partial bool, cause connector.PartialCause) error {
+	if syncDeferral(ctx, runErr) != nil {
+		return nil
+	}
 	runErr = interruptedOutcome(ctx, syncOutcome(ctx, runErr))
 	cleanNoOp = cleanNoOp && runErr == nil
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSyncTimeout)

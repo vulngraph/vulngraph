@@ -243,6 +243,12 @@ components:
         (or ever): health stays partial, and successive syncs read the least recently read scopes first, so
         the remedy is more syncs, not a fix. Absent for a permission gap, a failed read or an unclassified
         cause, which stay partial.
+    NotOffered:
+      type: object
+      required: [region, what]
+      properties:
+        region: { type: string }
+        what: { type: string, description: 'The service or listing, e.g. "sagemaker models".' }
     ScopeRead:
       type: object
       required: [scope, read_at]
@@ -357,8 +363,12 @@ components:
           items: { type: string }
         unreachable_regions:
           type: array
-          description: 'AWS regions excluded as unreachable: never read in full, and unreachable from the collector''s network on every sync for more than 24 hours. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap.'
+          description: 'AWS regions excluded as unreachable: unreachable from the collector''s network on every sync for more than 24 hours, and nothing collected from them, whether or not they were read in full before. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. Inventory read there before stays as last known and is not retired. An admin fixes the egress, or adds the region to excluded_regions to leave it out for good.'
           items: { type: string }
+        not_offered:
+          type: array
+          description: 'Reads the collector found not offered where it looked: an AWS service, or one listing of one, that a region does not run (its endpoint does not exist, or the service answers that it does not implement the operation there). Not applicable: neither a coverage gap nor a clean read, so they do not make a sync partial and nothing in them counts as read. A denied read is never here; it stays a named gap in the sync note.'
+          items: { $ref: '#/components/schemas/NotOffered' }
         mode: { $ref: '#/components/schemas/ConnectorMode' }
         disk_scan_mode: { type: string, enum: [off, existing_snapshots, create_snapshots], description: 'Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).' }
         environment: { $ref: '#/components/schemas/DeclaredEnvironment' }

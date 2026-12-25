@@ -228,6 +228,8 @@ github.com/aws/aws-sdk-go-v2/service/redshift v1.71.4 h1:ulV8NdDa+xr6O6kFt3xl/Hj
 github.com/aws/aws-sdk-go-v2/service/redshift v1.71.4/go.mod h1:PKYbFps8qRdAktPrdleW6xJmRo7FZPdbqp0IzLxhy7M=
 github.com/aws/aws-sdk-go-v2/service/redshiftserverless v1.44.4 h1:RzAs1VUObxv1eS7vzRAh1VyMB7kENIelUaFqdpFMAMo=
 github.com/aws/aws-sdk-go-v2/service/redshiftserverless v1.44.4/go.mod h1:tk/SLZyQC/W1wN+yhE8lj8aACZe5bENVIt5NA+nX384=
+github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi v1.41.11 h1:a4fHZBoS4LDgycvEUb3et+pKBNlcODnzJRJMT7idYTM=
+github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi v1.41.11/go.mod h1:LYYt6sAHTdssMfCO9XD0hrH/Nki6WNbDnUMYo1wND/A=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.63.3 h1:595VT+Zw2/wNZ7Hcf4AgZXZf2/2irBtVMx6m5/NzwGE=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.63.3/go.mod h1:JfPmtoq6Zl78Wuf0nIzcwRlFU34xUPIMaX2x3lHRIGI=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.99.0 h1:hlSuz394kV0vhv9drL5lhuEFbEOEP1VyQpy15qWh1Pk=

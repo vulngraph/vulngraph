@@ -340,9 +340,9 @@ func TestJudgeDepartures_UnwiredReadersProveNothing(t *testing.T) {
 func TestResolveDepartures_AgedOutFallback(t *testing.T) {
 	dep := &fakeDepartures{}
 	young := finding.Finding{ID: "young", ResourceType: "package", ResourceID: "pkg:npm/y@1", CheckID: "CVE-1",
-		LastObservedAt: depNow.Add(-absenceFallback + time.Hour)}
+		LastRecordedAt: depNow.Add(-absenceFallback + time.Hour)}
 	old := finding.Finding{ID: "old", ResourceType: "package", ResourceID: "pkg:npm/o@1", CheckID: "CVE-1",
-		LastObservedAt: depNow.Add(-absenceFallback - time.Hour)}
+		LastRecordedAt: depNow.Add(-absenceFallback - time.Hour)}
 	fixed, gone := resolveDepartures(context.Background(), dep.readers(), "test", []finding.Finding{young, old}, readAll, depNow)
 	require.Empty(t, fixed)
 	require.Equal(t, []finding.Finding{old}, gone)
@@ -360,8 +360,8 @@ func TestResolveDepartures_UpgradeStillVulnerableIsNotFixed(t *testing.T) {
 		findings: []finding.Finding{
 			{ID: "n1", ResourceType: "package", ResourceID: newer, CheckID: "CVE-STILL"},
 		}}
-	still := finding.Finding{ID: "f1", ResourceType: "package", ResourceID: old, CheckID: "CVE-STILL", LastObservedAt: lapsedAt}
-	cured := finding.Finding{ID: "f2", ResourceType: "package", ResourceID: old, CheckID: "CVE-CURED", LastObservedAt: lapsedAt}
+	still := finding.Finding{ID: "f1", ResourceType: "package", ResourceID: old, CheckID: "CVE-STILL", LastRecordedAt: lapsedAt}
+	cured := finding.Finding{ID: "f2", ResourceType: "package", ResourceID: old, CheckID: "CVE-CURED", LastRecordedAt: lapsedAt}
 	fixed, gone := resolveDepartures(context.Background(), dep.readers(), "test", []finding.Finding{still, cured}, readAll, depNow)
 	require.Equal(t, []finding.Finding{cured}, fixed)
 	require.Equal(t, []finding.Finding{still}, gone)
@@ -401,7 +401,7 @@ func TestResolveDepartures_UnreadTargetWithholdsFixed(t *testing.T) {
 	dep := &fakeDepartures{runners: []asset.PackageRunner{supersededBy(old, "repo")},
 		assets: map[string]asset.Asset{"repo": vm("repo", "", depNow)},
 		edges:  map[string][]asset.Edge{"repo": {runsPackage("repo", newer)}}}
-	f := finding.Finding{ID: "f", ResourceType: "package", ResourceID: old, CheckID: "CVE-1", LastObservedAt: lapsedAt}
+	f := finding.Finding{ID: "f", ResourceType: "package", ResourceID: old, CheckID: "CVE-1", LastRecordedAt: lapsedAt}
 	unread := func(p string) bool { return p != newer }
 	fixed, gone := resolveDepartures(context.Background(), dep.readers(), "test", []finding.Finding{f}, unread, depNow)
 	require.Empty(t, fixed)

@@ -1,6 +1,6 @@
 import type { AssetChange } from "../lib/queries";
 import { formatDateTime, timeAgo as timeAgoBase } from "../lib/format";
-import { changeFieldLabel, jsonFieldDiff } from "../lib/assetMetadata";
+import { changeFieldLabel, isFirstRecorded, jsonFieldDiff } from "../lib/assetMetadata";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -18,7 +18,15 @@ export function AssetChangeRows({ changes }: { changes: AssetChange[] }) {
             <span className="max-w-[40%] shrink-0 truncate rounded border border-border-subtle px-1.5 py-0.5 text-[11px] text-text-2" title={c.field}>
               {changeFieldLabel(c.field)}
             </span>
-            {leaves ? (
+            {isFirstRecorded(c) ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-[11px]">
+                <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-text-3"
+                  title="Not recorded by an earlier sync: either new on the resource or newly collected">
+                  first recorded
+                </span>
+                <span className="truncate text-text" title={c.new_value}>{c.new_value}</span>
+              </div>
+            ) : leaves ? (
               <ul className="min-w-0 flex-1 space-y-0.5 text-[11px]">
                 {leaves.map((l) => (
                   <li key={l.path} className="flex min-w-0 items-center gap-2">

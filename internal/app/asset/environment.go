@@ -58,6 +58,8 @@ const (
 	// EnvSourceConflictDeclaredProd: the connector declares prod and the
 	// resource's own evidence names a non-production stage.
 	EnvSourceConflictDeclaredProd = "conflict:declared_prod"
+	// EnvSourceTagsUnread: the asset's tags were not read this sweep.
+	EnvSourceTagsUnread = "tags:unread"
 )
 
 // ParseDeclaredEnvironment is a declared environment value: prod, staging or
@@ -127,6 +129,12 @@ func ClassifyEnvironment(a Asset) EnvClassification {
 			return EnvClassification{Env: EnvUnknown, Source: EnvSourceConflictDeclaredProd}
 		}
 		return c
+	}
+	// Unread tags may hold the environment, and a tag is stronger than any
+	// declaration below: only a declared prod, which no tag talks down,
+	// still answers.
+	if TagsUnknown(a) && (!isDeclared || declared != EnvProd) {
+		return EnvClassification{Env: EnvUnknown, Source: EnvSourceTagsUnread}
 	}
 	if isDeclared {
 		source := EnvSourceConnector

@@ -101,9 +101,9 @@ func TestVMVuln_UnlistedFleetAgesOut(t *testing.T) {
 		ec2("i-a", "web", "ami-1", asset.PackageInventorySSM), // now keyed by its ASG, not the AMI
 	}}}
 	young := openFleet("f-young", "ami", "111122223333/ami-1")
-	young.LastObservedAt = time.Now().Add(-absenceFallback + time.Hour)
+	young.LastRecordedAt = time.Now().Add(-absenceFallback + time.Hour)
 	old := openFleet("f-old", "ami", "111122223333/ami-2")
-	old.LastObservedAt = time.Now().Add(-absenceFallback - time.Hour)
+	old.LastRecordedAt = time.Now().Add(-absenceFallback - time.Hour)
 	fs := &fakeVMVulnFindings{open: []finding.Finding{young, old}}
 	require.NoError(t, (&VMVulnWorker{assets: inv, findings: fs}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
 	require.Equal(t, map[finding.ResolutionReason][]string{finding.ReasonResourceGone: {"f-old"}}, fs.resolved)

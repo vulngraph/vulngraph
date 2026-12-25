@@ -74,9 +74,27 @@ cause makes it `partial` (red). Either way its note names what was not read, whe
 `security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
 Nothing it did not read is retired or closed.
 
-**A region that can never be read.** A region that has never been read in full, has been unreachable on
-every sync for more than 24 hours, and that nothing was collected from is excluded as unreachable. One
-failed connection starts that clock but excludes nothing; a sync that reaches the region resets it. It is a known coverage gap, not a partial sync. The connector lists it under **Coverage gap**,
+**What an AWS sync retires.** A resource is retired, with its open findings resolved as
+`resource_gone`, when a listing that region read in full no longer returns it, even on a sync that
+another region or service left partial. This covers EC2 instances, security groups, VPCs, subnets,
+Elastic IPs, EBS volumes and snapshots, Lambda functions, EKS clusters, ACM certificates, Secrets
+Manager secrets (one scheduled for deletion counts as gone), SSM SecureString parameters, ECR
+repositories, SNS topics, RDS, Redshift, OpenSearch, DMS, ElastiCache, MSK, EFS, FSx, Backup vaults,
+DynamoDB, DAX, Kinesis, Firehose, Glue, Athena, S3 directory buckets, network ACLs, transit gateways,
+VPN and Client VPN endpoints, launch templates, spot fleets, Auto Scaling, target groups, API Gateway
+stages and domains, Network Firewall, and the SageMaker, Bedrock AgentCore, WorkSpaces, Transfer,
+CloudFormation, Step Functions, MQ, SES, Service Catalog, Connect, DataSync, Private CA,
+CodeBuild, Cognito, EMR, AppSync and Elastic Beanstalk listings. A listing that failed or was cut short
+retires nothing in that region, and a listing retires only rows of the account it read, so a connector
+repointed at another account never retires the old account's inventory. An ECS service's `runs_image` edges are its running images only: when
+its running tasks were all read, edges to images of earlier deployments are removed.
+
+**A region that can never be read.** A region that has been unreachable on every sync for more than 24
+hours, and that nothing was collected from, is excluded as unreachable, whether or not it was read in full
+before (an opt-in region an egress rule blocks, or one a network change cut off). One
+failed connection starts that clock but excludes nothing; a sync that reaches the region resets it. It is a
+known coverage gap, not a partial sync: fix the collector's egress, or add the region to `excluded_regions`
+to leave it out for good. Inventory read there before stays as last known and is not retired. The connector lists it under **Coverage gap**,
 Posture's **What is assessed** names it, and the auditor export adds it in an `excluded_regions` column. The
 cloud's controls are then evaluated over the regions that were read, and the sync reconciles deletions and
 resolved findings in those regions as for a complete sync. Once the region can be reached and is read, the
@@ -84,7 +102,20 @@ gap closes. To drop a region on purpose, set the optional `excluded_regions` fie
 comma-separated list of region names, for example `me-south-1,ap-east-1` (on an `aws_org` connector it
 applies to every account). Those regions are not collected, and Posture names them the same way. Inventory
 read there before you excluded the region stays as last known: it is not retired, the Assets page marks it
-as in an excluded region, and its findings do not fail a control.
+as in an excluded region, and its findings do not fail a control. Its resources do not count as evidence
+that a check passes either, and that includes S3 buckets, which are listed globally and stay fresh. A
+control can still pass on the regions that were read, and Posture names the excluded regions beside it.
+Only a check whose every resource sits in an excluded or unread region reads not assessed, with the reason
+`unread_regions` naming those regions and resources.
+
+**A service a region does not run.** Not every AWS service, or every listing of one, exists in every region:
+CodeBuild, Service Catalog and SageMaker skip some regions, one SageMaker listing can be missing from a
+region that runs the rest of SageMaker, and RDS Proxy is not in every RDS region. Such a read is not
+applicable: the connector lists it under **N/A, not offered in the region**, and it neither makes the sync
+partial nor counts as read. Only AWS's own answer marks a read N/A: the service's standard endpoint does not
+resolve while the region's EC2 read works, or the service answers `UnknownOperationException` or
+`InvalidAction`. A custom endpoint, a DNS failure for a service AWS runs everywhere, and any denied read
+(`AccessDenied`) stay named gaps in the sync note.
 
 ### AWS changes from CloudTrail
 

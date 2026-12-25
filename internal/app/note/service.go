@@ -364,7 +364,7 @@ func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID 
 	case !ValidRelation(relation):
 		return nil, fmt.Errorf("ListByRelation: %w", ErrInvalidRelation)
 	case kind != "" && !ValidSubjectKind(kind):
-		return nil, fmt.Errorf("ListByRelation: %w", ErrInvalidSubjectKind)
+		return nil, fmt.Errorf("ListByRelation: %w", SubjectKindError{Valid: claimReadSubjectKinds})
 	case len(subjectID) > MaxSubjectIDBytes || !validText(subjectID):
 		return nil, fmt.Errorf("ListByRelation: %w: subject_id", ErrInvalidText)
 	}
@@ -388,7 +388,7 @@ func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID 
 func (s *Service) ListClaims(ctx context.Context, kind, subjectID, cursor string, limit int) ([]Evaluated, string, error) {
 	switch {
 	case kind != "" && !ValidSubjectKind(kind):
-		return nil, "", fmt.Errorf("ListClaims: %w", ErrInvalidSubjectKind)
+		return nil, "", fmt.Errorf("ListClaims: %w", SubjectKindError{Valid: claimReadSubjectKinds})
 	case len(subjectID) > MaxSubjectIDBytes || !validText(subjectID):
 		return nil, "", fmt.Errorf("ListClaims: %w: subject_id", ErrInvalidText)
 	case limit < 1 || limit > MaxListRows:

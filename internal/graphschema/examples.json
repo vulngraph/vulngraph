@@ -128,9 +128,9 @@
   {
     "id": "shared-iam-identity",
     "title": "Shared IAM identity",
-    "description": "IAM roles used by more than one workload — compromise one, you own everything sharing it",
+    "description": "The ten IAM roles with the highest graph risk score that more than one workload runs as, each drawn with the workloads that share it — compromise one, you own everything sharing it. A role shared by hundreds of workloads can fill the result; the result then says it is capped.",
     "category": "IAM / Privilege escalation",
-    "cypher": "MATCH (role:IamRole)<-[:ExecutesAs|HasRole]-(w:Asset)\nWITH role, collect(w) AS workloads\nWHERE size(workloads) > 1\nWITH role, workloads\nORDER BY role.score DESC\nLIMIT 30\nUNWIND workloads AS w\nRETURN role, w"
+    "cypher": "MATCH (role:IamRole)<-[:ExecutesAs|HasRole]-(w:Asset)\nWITH role, count(DISTINCT w) AS workloads\nWHERE workloads > 1\nWITH role\nORDER BY role.score DESC\nLIMIT 10\nMATCH (role)<-[x:ExecutesAs|HasRole]-(w:Asset)\nRETURN role, x, w"
   },
   {
     "id": "repo-cloud-access",
@@ -336,7 +336,7 @@
     "title": "Exposed workload → role → secret",
     "description": "Internet-exposed compute (any exposure tier; exposed = 1 on a returned asset is confirmed) that can read secrets via its IAM role — data exfiltration path",
     "category": "Permissions & Secrets",
-    "cypher": "MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)\nMATCH (r)-[:AccessesSecret]->(secret:Asset)\nRETURN w, r, secret\nORDER BY w.score DESC\nLIMIT 30"
+    "cypher": "MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nMATCH (w)-[x:ExecutesAs|HasRole]->(r:IamRole)\nMATCH (r)-[s:AccessesSecret]->(secret:Asset)\nRETURN w, x, r, s, secret\nORDER BY w.score DESC\nLIMIT 30"
   },
   {
     "id": "people-who-can-read-secrets",
@@ -471,8 +471,7 @@
     "title": "Exposure not measured",
     "description": "How many assets, identities and k8s workloads have internet reachability that was not measured, by label and type. Unknown is not the same as safe. A node is unknown when it is reached only past the measured depth (a possible-tier entry point's last move), when its own metadata claims an exposure no exposure edge draws, when it was first seen after the exposure sweep's inventory view (the next sweep measures it), or when the graph was published from an incomplete edge read. A few such rows are normal between sweeps. A resource the graph did not load is unknown too, and has no node to count here.",
     "category": "Internet exposure",
-    "cypher": "MATCH (a:Asset) WHERE a.internet_hops = -2\nRETURN 'Asset' AS label, a.type AS type, count(*) AS n\nUNION ALL\nMATCH (r:IamRole) WHERE r.internet_hops = -2\nRETURN 'IamRole' AS label, r.type AS type, count(*) AS n\nUNION ALL\nMATCH (w:K8sWorkload) WHERE w.internet_hops = -2\nRETURN 'K8sWorkload' AS label, w.type AS type, count(*) AS n",
-    "requires_connector": "kubernetes"
+    "cypher": "MATCH (a:Asset) WHERE a.internet_hops = -2\nRETURN 'Asset' AS label, a.type AS type, count(*) AS n\nUNION ALL\nMATCH (r:IamRole) WHERE r.internet_hops = -2\nRETURN 'IamRole' AS label, r.type AS type, count(*) AS n\nUNION ALL\nMATCH (w:K8sWorkload) WHERE w.internet_hops = -2\nRETURN 'K8sWorkload' AS label, w.type AS type, count(*) AS n"
   },
   {
     "id": "iac-orphan-lbs",
@@ -566,7 +565,6 @@
     "title": "Exposed assets no repo declares",
     "description": "Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.",
     "category": "IaC / Ownership",
-    "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',\n    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',\n    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',\n    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']\n  AND NOT (a)-[:DefinedInAsset]->(:Repo)\nRETURN a\nORDER BY a.score DESC\nLIMIT 50",
-    "requires_connector": "kubernetes"
+    "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',\n    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',\n    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',\n    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']\n  AND NOT (a)-[:DefinedInAsset]->(:Repo)\nRETURN a\nORDER BY a.score DESC\nLIMIT 50"
   }
 ]

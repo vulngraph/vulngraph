@@ -217,7 +217,7 @@ var SchemaVersion = registryFingerprint()
 
 // schemaLoadRevision is bumped for a loading-set change the registry and the
 // DDL do not show.
-const schemaLoadRevision = "10" // 10: an identifier mention is mentioned_in, never a loaded defined_in
+const schemaLoadRevision = "11" // 11: unread target groups are loaded, and their projected keys (10 is #352's)
 
 func registryFingerprint() string {
 	h := sha256.New()

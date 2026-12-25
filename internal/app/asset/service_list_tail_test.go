@@ -108,7 +108,7 @@ func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 	require.Equal(t, SortStoredRisk, lf.listCalls[len(lf.listCalls)-1].Sort)
 	inner, ok := decodeTailCursor(RankByRisk, first.NextCursor)
 	require.True(t, ok)
-	require.Equal(t, storedRiskGeneration("gen-1", []string{"db", "vm"}, time.Time{})+"."+timeMark(time.Time{})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
+	require.Equal(t, storedRiskGeneration("gen-1", []string{"db", "vm"}, lf.sweep.CompletedAt)+"."+timeMark(time.Time{})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
 
 	_, second, _ := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
 	last := lf.listCalls[len(lf.listCalls)-1]
@@ -135,7 +135,7 @@ func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code, body)
 	require.Contains(t, body, "cursor_stale")
 
-	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor(storedRiskGeneration("gen-2", []string{"db", "vm"}, time.Time{})+"."+timeMark(time.Time{}), "10001"))
+	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor(storedRiskGeneration("gen-2", []string{"db", "vm"}, lf.sweep.CompletedAt)+"."+timeMark(time.Time{}), "10001"))
 	code, _, body = getList(t, h, "sort=risk&limit=3&cursor="+deep)
 	require.Equal(t, http.StatusBadRequest, code, body)
 	require.Contains(t, body, "cursor too deep")

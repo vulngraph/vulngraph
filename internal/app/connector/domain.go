@@ -185,12 +185,16 @@ type Connector struct {
 	// ExcludedRegions and UnreachableRegions are the AWS regions the last
 	// successful sync left out as a known coverage gap, not a partial sync:
 	// the regions an admin excluded (ConfigKeyExcludedRegions) and the regions
-	// excluded as unreachable (never read in full, and unreachable from the
+	// excluded as unreachable (unreachable from the
 	// collector's network on every sync for more than DefaultStaleAfter, see
 	// connector_unreachable_scopes). Whatever reads the connector as covering its
 	// cloud must name them, never present the cloud as wholly read.
 	ExcludedRegions    []string
 	UnreachableRegions []string
+	// NotOffered are the reads the collector found not offered where it
+	// looked (AWS: a service, or one listing of one, that a region does not
+	// run): not applicable, neither a coverage gap nor a clean read. Sorted.
+	NotOffered []NotOffered
 	// Environment is the operator's environment declaration for this
 	// connector's assets (EnvironmentDeclaration).
 	Environment EnvironmentDeclaration
@@ -244,6 +248,13 @@ const (
 // is not: coverage is behind the staleness window, so it stays partial.
 func (p PartialCause) Budget() bool {
 	return p == PartialCauseBudget || p == PartialCauseUnreachable
+}
+
+// NotOffered is one read a connector's collector found not offered in one
+// region (Connector.NotOffered).
+type NotOffered struct {
+	Region string
+	What   string // the service or listing, e.g. "sagemaker models"
 }
 
 // DefaultStaleAfter is how long an enabled connector may go without any sync
@@ -387,6 +398,11 @@ type AssetHashEntry struct {
 	// coveredScopes/isCovered. Leaving it empty is safe (see StoredAssetHash)
 	// but means the row can never match a region-scoped completed scope.
 	Region string
+	// AccountID is asset.Asset.AccountID at write time: an account-scoped
+	// completeness claim (collect.ScopeEnumeration.Account) covers only rows
+	// of its own account, so a connector repointed at another account never
+	// reads the old account's inventory as deleted.
+	AccountID string
 }
 
 // StoredAssetHash is a stored connector_asset_hashes row's read side —
@@ -409,6 +425,9 @@ type StoredAssetHash struct {
 	// a region-scoped family's completed scope proves only ITS region, and a
 	// row with no recorded region can never be shown to match it.
 	Region string
+	// AccountID is the row's stored account; empty (a row written before the
+	// column existed) matches no account-scoped claim.
+	AccountID string
 }
 
 // Audit actions the connector service writes to audit_events, target_type

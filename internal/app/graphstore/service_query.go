@@ -338,10 +338,10 @@ func substituteParams(queryName, query string, required []string, provided map[s
 			}
 			return "", fmt.Errorf("graphstore: query %q requires param %q, got: %s", queryName, name, gotKeys)
 		}
-		if !safeQueryParam(val) {
+		if !graphquery.SafeParamValue(val) {
 			return "", fmt.Errorf("graphstore: param %q contains unsafe characters in query %q", name, queryName)
 		}
-		query = replaceQueryParam(query, name, val)
+		query = graphquery.BindParam(query, name, val)
 	}
 	return query, nil
 }
@@ -379,40 +379,6 @@ func sortStrings(ss []string) {
 		}
 		ss[j+1] = key
 	}
-}
-
-// safeQueryParam validates that a query parameter value is safe for literal
-// substitution into a Cypher query (no Cypher metacharacters).
-func safeQueryParam(v string) bool {
-	for _, c := range v {
-		if !isIDChar(c) {
-			return false
-		}
-	}
-	return len(v) > 0
-}
-
-func isIDChar(c rune) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		(c >= '0' && c <= '9') || c == ':' || c == '/' || c == '_' ||
-		c == '-' || c == '.' || c == '@'
-}
-
-func replaceQueryParam(query, name, val string) string {
-	placeholder := "$" + name
-	var b strings.Builder
-	for i := 0; i < len(query); {
-		if i+len(placeholder) <= len(query) && query[i:i+len(placeholder)] == placeholder {
-			b.WriteByte('\'')
-			b.WriteString(val)
-			b.WriteByte('\'')
-			i += len(placeholder)
-		} else {
-			b.WriteByte(query[i])
-			i++
-		}
-	}
-	return b.String()
 }
 
 // IsExposedEdge reports whether id has an ExposedToInternet edge.

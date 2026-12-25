@@ -8,7 +8,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
@@ -66,24 +68,60 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 			"Read every figure with its denominator: encryption.unencrypted and encryption.encrypted are counts over the sensitive stores whose encryption is " +
 			"observed, encryption.unknown were never observed (neither an alarm nor a pass), encryption.coverage_pct is the observed share of sensitive stores, " +
 			"and encryption.observed_types lists the only store types whose encryption is collected, so '100% encrypted' with a low coverage_pct " +
-			"means most stores were not measured. Classification is a heuristic (see method and caveat in the result), not a content scan.",
-		InputSchema: objSchema(nil),
-		limit:       limitCypher,
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			"means most stores were not measured. Classification is a heuristic (see method and caveat in the result), not a content scan. " +
+			"lens adds stores, the Data page's store table for that lens (GET /api/dspm/stores, without addresses): at most 500 stores with their " +
+			"ContainsData edges and DataClass nodes, most sensitive first; truncated true means more exist.",
+		InputSchema: objSchema(map[string]any{
+			"lens": map[string]any{"type": "string", "enum": dspmLenses(), "description": "optional: also return the stores of this Data page lens"},
+		}),
+		limit: limitCypher,
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			lens, err := optionalString(args, "lens")
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: %w", err)
+			}
 			sum, err := explore.DSPMSummaryFrom(ctx, runner)
 			if err != nil {
 				return nil, fmt.Errorf("get_dspm_summary: %w", err)
 			}
-			return sum, nil
+			if lens == "" {
+				return sum, nil
+			}
+			stores, err := explore.DSPMStoresFrom(ctx, runner, explore.DSPMLens(lens))
+			if errors.Is(err, explore.ErrUnknownDSPMLens) {
+				return nil, fmt.Errorf("get_dspm_summary: %w: lens must be one of %s", errInvalidParams, strings.Join(dspmLenses(), ", "))
+			}
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: stores: %w", err)
+			}
+			return map[string]any{"summary": sum, "lens": lens, "stores": stores.NonNil()}, nil
 		},
 	})
 	return h
 }
 
-// CostStatusReader reads the cost collection outcomes. *costdata.Service implements it.
+// dspmLenses are get_dspm_summary's lens values.
+func dspmLenses() []string {
+	out := make([]string, len(explore.DSPMLenses))
+	for i, l := range explore.DSPMLenses {
+		out[i] = string(l)
+	}
+	return out
+}
+
+// CostStatusReader reads the cost collection outcomes and one connector's
+// daily spend and anomalies. *costdata.Service implements it.
 type CostStatusReader interface {
 	Report(ctx context.Context) (costdata.StatusReport, error)
+	GetSnapshots(ctx context.Context, connectorID string, days int) ([]costdata.CostSnapshot, error)
+	GetAnomalies(ctx context.Context, connectorID string) ([]costdata.CostAnomaly, error)
 }
+
+// Cost snapshot window bounds, the same as GET /api/cost/snapshots.
+const (
+	defaultCostDays = 30
+	maxCostDays     = 365
+)
 
 // CostAtRiskReader reads the cost-bearing resources carrying findings.
 // *finding.Service implements it.
@@ -92,16 +130,49 @@ type CostAtRiskReader interface {
 }
 
 // WithCostSummary registers the read-only get_cost_summary tool.
-func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskReader) *Handler {
+//
+// It reads exactly what the Cost page reads, through the same service calls
+// and response builders, so an agent and the page cannot disagree.
+func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskReader, spend costdata.SpendReader, savings costdata.OpportunityReader) *Handler {
 	h.register(tool{
 		Name:        "get_cost_summary",
 		Annotations: annRead,
-		Description: "Cost context, in two parts. collection is GET /api/cost/status: per-connector cost collection outcome and the IAM permission collection needs, " +
-			"so an empty cost view is explained (collected false means no cost data was stored, not that spend is zero). " +
-			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (findings scoring 60 or more on cost-bearing resources): the true total, " +
-			"its composition by type and provider, and a ranked page of returned resources. total is the population; returned is only the page size.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+		Description: "Everything the Cost page shows, in four parts. " +
+			"spend is GET /api/cost/summary: ACTUAL AWS spend from Cost Explorer (kind actual; basis states the metric: amortized cost without credits, refunds and tax, USD) over the last 30 stored days, " +
+			"by day, service and AWS account (each account counted once, whichever connector read it), with window_start/window_end and last_collected_at. " +
+			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
+			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
+			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
+			"savings is GET /api/cost/opportunities: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
+			"at the list prices in pricing_basis, each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
+			"monthly_usd at the top sums the priced items and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
+			"(not_priced, stale = idle resources last seen over 48h ago, truncated, or unread_types = idle types whose inventory is not being collected). " +
+			"collection is GET /api/cost/status: per-connector collection outcome and the IAM permission collection needs. " +
+			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
+			"a count with no dollar figure. total is the population; returned is only the page size. " +
+			"With connector_id (a connector from collection) it adds that connector's Cost page panels: anomalies (GET /api/cost/anomalies: a service whose latest daily cost departs from its rolling average, with delta_usd) " +
+			"and snapshots (GET /api/cost/snapshots: daily cost per account and service over days, default 30). Empty lists for a connector whose collection is not collected mean no data was stored, not zero spend.",
+		InputSchema: objSchema(map[string]any{
+			"connector_id": strProp("optional: also return this connector's anomalies and daily snapshots"),
+			"days":         intProp(fmt.Sprintf("with connector_id: snapshot window in days (1-%d, default %d)", maxCostDays, defaultCostDays)),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			connectorID, err := optionalString(args, "connector_id")
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			days, err := optionalInt(args, "days")
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			switch {
+			case days != 0 && connectorID == "":
+				return nil, fmt.Errorf("get_cost_summary: %w: days goes with connector_id", errInvalidParams)
+			case days < 0 || days > maxCostDays:
+				return nil, fmt.Errorf("get_cost_summary: %w: days must be between 1 and %d", errInvalidParams, maxCostDays)
+			case days == 0:
+				days = defaultCostDays
+			}
 			report, err := status.Report(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
@@ -110,10 +181,33 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
-			return map[string]any{
+			billed, err := spend.Spend(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			idle, err := savings.Opportunities(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			out := map[string]any{
+				"spend":        costdata.NewSpendResponse(billed),
+				"savings":      costdata.NewOpportunitiesResponse(idle),
 				"collection":   costdata.NewStatusResponse(report),
 				"cost_at_risk": finding.NewCostAtRiskResponse(risk),
-			}, nil
+			}
+			if connectorID == "" {
+				return out, nil
+			}
+			anomalies, err := status.GetAnomalies(ctx, connectorID)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: anomalies: %w", err)
+			}
+			snaps, err := status.GetSnapshots(ctx, connectorID, days)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: snapshots: %w", err)
+			}
+			out["anomalies"], out["snapshots"] = costdata.NewAnomaliesResponse(anomalies), costdata.NewSnapshotsResponse(snaps)
+			return out, nil
 		},
 	})
 	return h

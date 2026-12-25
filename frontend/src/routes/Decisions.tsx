@@ -96,7 +96,7 @@ export function Decisions() {
   const uniqueResources = summary?.unique_resources ?? 0;
   const hotspots = (summary?.hotspots ?? []).map((h) => {
     const key = h.target_resource || h.target_id;
-    return [key, { title: h.target_title || shortenArn(key), count: h.count, latest: h.latest }] as const;
+    return [key, { findingId: h.target_id, title: h.target_title || shortenArn(key), count: h.count, latest: h.latest }] as const;
   });
   // Escalation reasons — never collapse to one blanket "needs more evidence"
   // message. policy_blocked decisions (destroy/isolate the gate escalated)
@@ -131,7 +131,13 @@ export function Decisions() {
   // quietly fail to add up.
   const reasonsCovered = escalationReasons.reduce((n, [, count]) => n + count, 0);
   const alreadyRuled = summary?.suppressed_by_verdict ?? 0;
-  const needsAction = counts.escalated + counts.parked_for_approval;
+  // The tab opens the live queue in the action class picked below, so it
+  // counts that queue's proposals, not the all-time escalations on the trail.
+  // Unknown until the queue loads, so no count rather than a guess, and a
+  // floor ("N+") when the queue's scan was cut.
+  const needsAction = queue.data
+    ? `${queueVerdicts(queueItems).proposals.toLocaleString()}${queue.data.truncated ? "+" : ""}`
+    : undefined;
 
   return (
     <div>
@@ -202,7 +208,7 @@ export function Decisions() {
       {hotspots.length > 0 && (
         <div className="mb-4 rounded-lg border border-red/20 bg-red/5 p-3">
           <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">
-            Repeated escalations — logged 3+ times in the last 30 days, each on new evidence or a new conclusion
+            Repeated escalations — 3+ in the last 30 days, each on new evidence or a new conclusion; unchanged repeats count once
           </div>
           <div className="space-y-1.5">
             {hotspots.map(([key, v]) => (
@@ -224,7 +230,7 @@ export function Decisions() {
                   </Link>
                   <Link
                     to="/investigate/findings"
-                    search={findingsListSearch({ q: v.title || shortenArn(key) })}
+                    search={findingsListSearch({ ids: v.findingId })}
                     className="text-[11px] text-teal hover:underline"
                   >
                     findings →
@@ -256,7 +262,7 @@ export function Decisions() {
             className="rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-text-2"
           >
             <option value="">All</option>
-            <option value="needs_action">Needs action{needsAction > 0 ? ` (${needsAction})` : ""}</option>
+            <option value="needs_action">Needs action{needsAction !== undefined ? ` (${needsAction})` : ""}</option>
             <option value="safe_to_fix">Safe to fix{quickWins > 0 ? ` (${quickWins})` : ""}</option>
             <option value="observed">Observed (read-only)</option>
             <option value="escalated">Escalated</option>

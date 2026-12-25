@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 // scanFieldColumn maps each field scanAssets scans into to the ClickHouse column
@@ -199,6 +201,10 @@ func TestLoadViewProjectsAllReadMetadataKeys(t *testing.T) {
 			if !ok || sel.Sel.Name != "Metadata" {
 				return true
 			}
+			if key, ok := metadataKeyConsts[selectorName(idx.Index)]; ok {
+				found[key] = true
+				return true
+			}
 			lit, ok := idx.Index.(*ast.BasicLit)
 			if !ok {
 				// A dynamic (non-literal) key can't be enumerated statically —
@@ -222,6 +228,29 @@ func TestLoadViewProjectsAllReadMetadataKeys(t *testing.T) {
 			"rule reads Metadata[%q] but that key is not in metadataProjectedKeys (repo.go) — "+
 				"the server-side metadata projection would silently drop it; add it to the list", key)
 	}
+}
+
+// metadataKeyConsts are the named metadata keys rules index Metadata with,
+// by the selector they are written as. A new one fails the walk above until it
+// is listed here.
+var metadataKeyConsts = map[string]string{
+	"asset.MetaGitHubRepositoryID": asset.MetaGitHubRepositoryID,
+	"asset.MetaGitHubOwnerID":      asset.MetaGitHubOwnerID,
+	"asset.MetaImageCommitVia":     asset.MetaImageCommitVia,
+	"asset.MetaPushedAt":           asset.MetaPushedAt,
+}
+
+// selectorName spells a pkg.Name index expression, or "" for any other.
+func selectorName(e ast.Expr) string {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return pkg.Name + "." + sel.Sel.Name
 }
 
 func projectedSelectItems(query string) []string {

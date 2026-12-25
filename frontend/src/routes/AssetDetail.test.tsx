@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -187,7 +187,7 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
     meHandler("viewer"),
     http.get("/api/assets/role-1", () => HttpResponse.json(role)),
     http.get("/api/assets/role-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "role-1", max_depth: 2, reachable: 0, truncated: false, assets: [role], edges: [] }),
+      HttpResponse.json({ seed_id: "role-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [role], edges: [] }),
     ),
     http.get("/api/assets/role-1/changes", () =>
       HttpResponse.json({ changes: [{ field: "meta:package_type", old_value: "", new_value: "Image", changed_at: "2026-12-23T19:00:37Z" }] }),
@@ -208,6 +208,11 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
   expect(within(raw).getByText("prov_connector_id")).toBeInTheDocument();
   expect(await screen.findByText("Package type")).toBeInTheDocument();
   expect(screen.queryByText("meta:package_type")).not.toBeInTheDocument();
+  // A key no earlier sync recorded is first recorded, not a change from ∅.
+  expect(screen.getByText("first recorded")).toBeInTheDocument();
+  expect(screen.getByText("1 field first recorded")).toBeInTheDocument();
+  expect(screen.queryByText("∅")).not.toBeInTheDocument();
+  expect(screen.queryByText(/recent change/)).not.toBeInTheDocument();
 });
 
 // At 390 px a long unbroken name (an ECR image ref) must truncate inside the
@@ -218,7 +223,7 @@ test("the header title can shrink below its content width", async () => {
     meHandler("viewer"),
     http.get("/api/assets/img-2", () => HttpResponse.json(image)),
     http.get("/api/assets/img-2/blast-radius", () =>
-      HttpResponse.json({ seed_id: "img-2", max_depth: 2, reachable: 0, truncated: false, assets: [image], edges: [] }),
+      HttpResponse.json({ seed_id: "img-2", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [image], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/img-2");
@@ -493,7 +498,8 @@ test("an AWS role states its admin signal, and unknown is never no", async () =>
     [{ admin_known: true, is_admin: true, admin_denies: "organizations:LeaveOrganization" }, "yes — every action, every resource, except organizations:LeaveOrganization"],
     [{ admin_known: true, is_admin: false }, "no"],
     [{ admin_known: false }, "unknown — policies, boundary or SCPs not fully read"],
-    [{ admin_known: false, admin_unless_scp: true }, "unconfirmed — its policies grant admin, but the organization's SCPs were not read"],
+    [{ admin_known: false, admin_unless_scp: true, admin_grant: true }, "unconfirmed — its policies grant admin, but the organization's SCPs were not read"],
+    [{ admin_known: false, admin_grant: true }, "unconfirmed — its policies hold an admin-wide grant a Condition, boundary or Deny may narrow"],
   ] as const) {
     const role = { ...asset, id: "role-a", name: "deployer", type: "iam_role", ...signal };
     server.use(
@@ -521,4 +527,101 @@ test("an asset the admin signal does not apply to shows no administrator row", a
   renderApp("/investigate/assets/i-1");
   expect(await screen.findByRole("heading", { name: "web-server" })).toBeInTheDocument();
   expect(screen.queryByText("Administrator")).not.toBeInTheDocument();
+});
+
+// "Reached by" on an internet-exposed Lambda read "Isolated — nothing can
+// reach this asset". The page asks for the attack walk backwards, which
+// returns the internet as a sentinel, and draws it.
+test("Reached by an exposed function asks for reached_by and names the internet", async () => {
+  const fn = { ...asset, id: "fn-1", name: "approval-webhook", type: "lambda_function" };
+  const directions: (string | null)[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/fn-1", () => HttpResponse.json(fn)),
+    http.get("/api/assets/fn-1/blast-radius", ({ request }) => {
+      const dir = new URL(request.url).searchParams.get("direction");
+      directions.push(dir);
+      return HttpResponse.json(dir === "reached_by"
+        ? { seed_id: "fn-1", max_depth: 2, reachable: 0, truncated: false, assets: [fn], sentinels: [{ id: "internet", type: "internet" }],
+            edges: [{ src_id: "fn-1", dst_id: "internet", edge_type: "exposed_to_internet" }],
+            lower_bound: true, lower_bound_reason: "identities whose policies grant access to it are not modelled" }
+        : { seed_id: "fn-1", max_depth: 2, reachable: 0, truncated: false, assets: [fn], sentinels: [], edges: [] });
+    }),
+  );
+  renderApp("/investigate/assets/fn-1");
+  fireEvent.click(await screen.findByRole("button", { name: "Reached by" }));
+  expect(await screen.findByText("at least the internet reaches it")).toBeInTheDocument();
+  expect(directions).toContain("reached_by");
+  expect(directions).not.toContain("in");
+  expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
+});
+
+// The blast panel's Exposed, Exploitable, KEV and Toxic filters never matched
+// (its nodes carried no signal) and no attack path appeared. Its nodes now say
+// which the internet reaches, and the signals the walk cannot carry are not
+// offered as filters that would read as clean.
+test("the blast panel marks exposed nodes and offers no filter it cannot answer", async () => {
+  const fn = { ...asset, id: "fn-2", name: "webhook", type: "lambda_function", exposure_tier: "confirmed" };
+  const role = { ...asset, id: "role-2", name: "webhook-admin-role", type: "iam_role", exposure_tier: undefined };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/fn-2", () => HttpResponse.json(fn)),
+    http.get("/api/assets/fn-2/blast-radius", () => HttpResponse.json({
+      seed_id: "fn-2", max_depth: 2, reachable: 1, truncated: false, assets: [fn, role], sentinels: [{ id: "internet", type: "internet" }],
+      edges: [{ src_id: "fn-2", dst_id: "internet", edge_type: "exposed_to_internet" }, { src_id: "fn-2", dst_id: "role-2", edge_type: "executes_as" }],
+    })),
+  );
+  renderApp("/investigate/assets/fn-2");
+  expect(await screen.findByText("1 reachable")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Exposed" })).toBeInTheDocument();
+  for (const name of ["KEV", "Exploitable", "Toxic"]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Exposed" }));
+  expect(screen.queryByText("No nodes match the filter.")).not.toBeInTheDocument();
+  expect(screen.getByText(/Attack paths/)).toBeInTheDocument();
+});
+
+// A walk cut at its budget read "500 reachable" beside "Results truncated":
+// a cut walk is a floor, so its heading says "at least".
+test("a truncated walk's heading is a floor", async () => {
+  const reached = Array.from({ length: 3 }, (_, i) => ({ ...asset, id: `n${i}`, name: `n${i}` }));
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({
+        seed_id: "i-1", max_depth: 2, reachable: 3, truncated: true, lower_bound: false, sentinels: [],
+        assets: [asset, ...reached],
+        edges: reached.map((r) => ({ src_id: "i-1", dst_id: r.id, edge_type: "x" })),
+      }),
+    ),
+  );
+  renderApp("/investigate/assets/i-1");
+  expect(await screen.findByText("at least 3 reachable")).toBeInTheDocument();
+  expect(screen.getByText(/Results truncated/)).toBeInTheDocument();
+});
+
+// The asset page never showed the owner GET /api/assets/{id} resolves, so a
+// tagged EC2 instance's team, or a repo's CODEOWNERS team, could not be seen.
+test("the details card shows the resolved owner, its source, and unknown when unresolved", async () => {
+  for (const [owner, want] of [
+    [{ team: "example-team", source: "codeowners", confidence: "high" }, "example-team (from CODEOWNERS, high confidence)"],
+    [{ team: "payments", source: "tag" }, "payments (from tag)"],
+    [{ team: "", source: "none" }, "unowned — no owner tag, CODEOWNERS rule or declaring repo"],
+    [undefined, "unknown — could not be resolved"],
+  ] as const) {
+    const a = { ...asset, id: "own-a", ...(owner ? { owner } : {}) };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/assets/own-a", () => HttpResponse.json(a)),
+      http.get("/api/assets/own-a/blast-radius", () =>
+        HttpResponse.json({ seed_id: "own-a", max_depth: 2, truncated: false, sentinels: [], assets: [a], edges: [] }),
+      ),
+    );
+    const { unmount } = renderApp("/investigate/assets/own-a");
+    const row = (await screen.findByText("Owner")).closest("div")!;
+    expect(within(row).getByText(want)).toBeInTheDocument();
+    unmount();
+  }
 });

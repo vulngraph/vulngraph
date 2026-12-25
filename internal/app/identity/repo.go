@@ -49,9 +49,10 @@ var (
 	// adminSignalColumns reads a role or user row's admin evidence into
 	// AdminSignal: the collector's grant hint, whether CIEM stamped a verdict,
 	// the verdict, and the tier source naming what kept it unknown.
-	adminSignalColumns = `JSONExtractString(metadata, 'admin') = 'true', JSONHas(metadata, '` + asset.MetaAdminKnown + `'),
+	adminSignalColumns = `JSONHas(metadata, '` + asset.MetaAdminKnown + `'),
 		JSONExtractString(metadata, '` + asset.MetaAdminKnown + `') = 'true', JSONExtractString(metadata, '` + asset.MetaIsAdmin + `') = 'true',
-		JSONExtractString(metadata, 'privilege_tier_source'),`
+		JSONExtractString(metadata, 'privilege_tier_source'),
+		JSONExtractString(metadata, '` + asset.MetaAdminUnlessSCP + `') = 'true', JSONExtractString(metadata, '` + asset.MetaAdminGrant + `') = 'true',`
 
 	// identityPrincipals reads every AWS IAM user row — one per (account, user),
 	// which is exactly the duplication the census collapses. console_access and
@@ -237,7 +238,8 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 		for rows.Next() {
 			var p Principal
 			if err := rows.Scan(&p.ID, &p.Name, &p.AccountID, &p.ConsoleAccess, &p.ConsoleAccessKnown, &p.Inactive,
-				&p.Admin.Grant, &p.Admin.Stamped, &p.Admin.Known, &p.Admin.IsAdmin, &p.Admin.TierSource, &p.LastSeen); err != nil {
+				&p.Admin.Stamped, &p.Admin.Known, &p.Admin.IsAdmin, &p.Admin.TierSource,
+				&p.Admin.UnlessSCP, &p.Admin.AdminGrant, &p.LastSeen); err != nil {
 				return fmt.Errorf("scan principal: %w", err)
 			}
 			in.Principals = append(in.Principals, p)
@@ -254,7 +256,8 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 				providers string
 			)
 			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers,
-				&role.Admin.Grant, &role.Admin.Stamped, &role.Admin.Known, &role.Admin.IsAdmin, &role.Admin.TierSource, &role.LastSeen); err != nil {
+				&role.Admin.Stamped, &role.Admin.Known, &role.Admin.IsAdmin, &role.Admin.TierSource,
+				&role.Admin.UnlessSCP, &role.Admin.AdminGrant, &role.LastSeen); err != nil {
 				return fmt.Errorf("scan role: %w", err)
 			}
 			if providers != "" {

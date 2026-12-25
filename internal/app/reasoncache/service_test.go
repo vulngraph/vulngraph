@@ -44,6 +44,8 @@ func (f *fakeRepo) CountPending(context.Context) (map[string]int, error) { retur
 
 func (f *fakeRepo) PendingFor(context.Context, []string) ([]Entry, error) { return nil, nil }
 
+func (f *fakeRepo) ListStale(context.Context, int) ([]string, error) { return nil, nil }
+
 func (f *fakeRepo) Upsert(_ context.Context, e Entry) error {
 	f.entries[e.FindingID] = e
 	return nil

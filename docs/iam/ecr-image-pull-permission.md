@@ -83,20 +83,23 @@ A failed pull never fails the sweep. It is recorded per digest:
 Which images ECS runs, and how each service is exposed, comes from the AWS
 collector (`internal/collect/aws/ecs.go`, `ecs_images.go`), not from the pull.
 It uses only read actions already in `ViewOnlyAccess` and `SecurityAudit`
-(`ecs:List*`, `ecs:Describe*`, `elasticloadbalancing:Describe*`):
+(`ecs:List*`, `ecs:Describe*`):
 
 | Action | Used for |
 |---|---|
 | `ecs:ListClusters`, `ecs:DescribeClusters` | clusters |
-| `ecs:ListServices`, `ecs:DescribeServices` | services, `assignPublicIp`, target groups |
-| `ecs:DescribeTaskDefinition` | task role (`executes_as`) and container definitions |
+| `ecs:ListServices`, `ecs:DescribeServices` | services, `assignPublicIp`, awsvpc security groups and subnets (`connected_via_sg`), target groups |
+| `ecs:DescribeTaskDefinition` | task role (`executes_as`, for services and for task definitions no service runs), container definitions, and the Secrets Manager secrets and SSM parameters the containers are handed (`injects_secret`, from `secrets[].valueFrom`: the reference, never the value) |
 | `ecs:ListTasks`, `ecs:DescribeTasks` | the image **digest** each running service task resolved (`containers[].imageDigest`) — the `container_image` + `runs_image` edges |
-| `elasticloadbalancing:DescribeTargetGroups` | which load balancers forward to a service (`load_balancer -routes_to-> ecs_service`) |
 
-A denied or failed `ListTasks`/`DescribeTasks`, `DescribeTaskDefinition` or
-`DescribeTargetGroups` keeps the services but marks the sweep partial and logs
-a warning: a missing image or load-balancer link is never read as "runs
-nothing" or "not exposed".
+A service records its target groups (`target_groups`). Correlation joins them
+to the load balancers the target-group listing names, through a listener the
+balancer's security groups admit (`load_balancer -routes_to-> ecs_service`;
+the reads are in [aws-elb-permissions.md](aws-elb-permissions.md)).
+
+A denied or failed `ListTasks`/`DescribeTasks` or `DescribeTaskDefinition`
+keeps the services but marks the sweep partial and logs a warning: a missing
+image is never read as "runs nothing".
 
 ## Registry images that nothing runs yet
 

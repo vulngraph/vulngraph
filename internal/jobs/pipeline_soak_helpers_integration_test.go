@@ -103,6 +103,10 @@ type soakBlast struct {
 	failures atomic.Uint64
 	// outside counts seeds the graph refused because they are not loaded nodes.
 	outside atomic.Uint64
+	// structural counts walks answered without a count by design: no asset
+	// row (ClickHouse then answers, as the scorer does) or a seed no walk can
+	// leave (asset.BlastUnwalkableReason, scored "unmeasured: <reason>").
+	structural atomic.Uint64
 }
 
 func (s *soakBlast) observe(ctx context.Context, err error) {
@@ -110,6 +114,10 @@ func (s *soakBlast) observe(ctx context.Context, err error) {
 	// to count it and the scorer takes the ClickHouse walk, the slower path.
 	if errors.Is(err, graphstore.ErrBlastSeedMissing) {
 		s.outside.Add(1)
+		return
+	}
+	if errors.Is(err, asset.ErrNotFound) || asset.BlastUnwalkableReason(err) != "" {
+		s.structural.Add(1)
 		return
 	}
 	// Forced worker cancellation is expected; timeouts and storage failures
@@ -283,6 +291,7 @@ type soakReport struct {
 	CHConcurrency  int                    `json:"clickhouse_concurrency"`
 	BlastFailures  uint64                 `json:"blast_query_failures"`
 	BlastOutside   uint64                 `json:"blast_seeds_outside_graph"`
+	BlastAnswered  uint64                 `json:"blast_structural_answers"`
 	Passed         bool                   `json:"passed"`
 	Seconds        float64                `json:"seconds"`
 	MinimumSeconds int                    `json:"minimum_seconds"`

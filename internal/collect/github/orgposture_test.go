@@ -429,10 +429,10 @@ func TestCollectOrg_NoOrganizationOwnerMeansNoOrgAsset(t *testing.T) {
 
 func TestOrganizations(t *testing.T) {
 	repos := []repo{
-		{FullName: "b/x", Owner: appAccount{Login: "b", Type: "Organization"}},
-		{FullName: "a/x", Owner: appAccount{Login: "a", Type: "Organization"}},
-		{FullName: "a/y", Owner: appAccount{Login: "a", Type: "Organization"}},
-		{FullName: "me/z", Owner: appAccount{Login: "me", Type: "User"}},
+		{FullName: "b/x", Owner: repoOwner{appAccount: appAccount{Login: "b", Type: "Organization"}}},
+		{FullName: "a/x", Owner: repoOwner{appAccount: appAccount{Login: "a", Type: "Organization"}}},
+		{FullName: "a/y", Owner: repoOwner{appAccount: appAccount{Login: "a", Type: "Organization"}}},
+		{FullName: "me/z", Owner: repoOwner{appAccount: appAccount{Login: "me", Type: "User"}}},
 		{FullName: "n/z"},
 	}
 	require.Equal(t, []string{"a", "b"}, organizations(repos))

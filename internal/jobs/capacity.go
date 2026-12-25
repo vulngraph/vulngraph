@@ -66,10 +66,14 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 			rescueDeadline := job.AttemptedAt.Add(horizon - min(time.Minute, horizon/10))
 			latestStart = rescueDeadline.Add(-execution)
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, rescueDeadline)
+			ctx, cancel = context.WithDeadline(withHardStop(ctx, rescueDeadline), rescueDeadline)
 			defer cancel()
 		}
-		err = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), inner)
+		// The lease context, before River's job timeout: a sync's write window
+		// follows its cancellations (withCancelSource).
+		err = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), func(work context.Context) error {
+			return inner(withCancelSource(work))
+		})
 	} else {
 		err = inner(ctx)
 	}

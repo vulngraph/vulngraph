@@ -23,8 +23,8 @@ const (
 )
 
 var listFindingsArgs = listArgs{
-	strs:  []string{"source", "resource_id", "check_id", "owner", "environment", "must_fix_class", "sort", "cursor"},
-	bools: []string{"must_fix", "safe", "include_resolved"},
+	strs:  []string{"source", "provider", "resource_id", "check_id", "ids", "cluster", "owner", "environment", "must_fix_class", "category", "q", "sort", "cursor"},
+	bools: []string{"must_fix", "safe", "include_resolved", "live_only"},
 	ints:  []string{"limit", "min_score"},
 }
 
@@ -43,17 +43,23 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),
+			"provider":         strProp("filter by provider, as the Findings page provider filter: aws, azure, cloudflare, gcp, github, google, kubernetes, oci, okta or unknown (every provider the inventory carries). A finding belongs to the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else to the provider of the asset it is on, and a package finding to the provider of every image, host or repository that ships it; unknown is the findings that resolve to no provider"),
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),
+			"ids":              strProp("only these exact finding ids, comma-separated (at most 500): a review-queue cluster's finding_ids, the set the UI's cluster link opens"),
+			"cluster":          strProp("only the findings of the review-queue cluster with this cluster_key (from get_review_queue), read again from a queue scan of its action class, whatever its size, as the UI's cluster link opens; it may differ from an earlier get_review_queue answer when decisions changed since or that answer's scan was cut. Not with ids; refused to a credential limited to some accounts. cluster_complete false means the queue scan was cut, so the cluster may hold more"),
+			"live_only":        boolProp("with check_id, only that check's live evidence as get_compliance counts it: no IaC declaration and no verified-gone resource (the UI's compliance 'View findings' link)"),
 			"owner":            strProp("only findings of this resolved owner team, matched across the team's alias group (Settings → Ownership) and without an email domain, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
 			"must_fix":         boolProp("only findings classed must-fix: the UI's Urgent tab (the same as must_fix_class must_fix)"),
 			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Urgent tab), elevated, unproven (a privilege-escalation path whose escalation was not measured, ranked below elevated), contained, controlled, routine, or unknown (no class: never enriched, or its evidence was missing); an empty value is an error"),
+			"category":         strProp("only findings of this type, the Findings page's type filter: privesc, k8s, exposure, dns, cert, vulnerability, network or audit"),
+			"q":                strProp("the Findings page's search: text in the title, check or resource (2-200 characters)"),
 			"safe":             boolProp("only findings classed safe to fix; with min_score 50 it is the UI's Quick wins tab"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
-			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first)"),
+			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first: by first_detected_at, when the finding first appeared, not by the last re-observation)"),
 			"limit":            intProp(fmt.Sprintf("page size (1-%d, default %d)", maxFindingsLimit, defaultFindingsLimit)),
 			"cursor":           strProp("next_cursor of the previous page"),
 		}),
@@ -85,6 +91,10 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			if err != nil {
 				return nil, fmt.Errorf("list_findings: %w: %s", errInvalidParams, err)
 			}
+			complete, err := h.applyCluster(ctx, args, &f)
+			if err != nil {
+				return nil, fmt.Errorf("list_findings: %w", err)
+			}
 			f.ResourceAccountIn = scopeAccounts(ctx)
 			fs, err := findings.List(ctx, f)
 			if errors.Is(err, finding.ErrBadCursor) {
@@ -98,12 +108,52 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 				rows[i].Description, rows[i].Remediation, rows[i].Metadata = "", "", nil
 			}
 			out := map[string]any{"findings": rows, "count": len(fs)}
+			if complete != nil {
+				out["cluster_complete"] = *complete
+			}
 			if next := finding.NextCursor(fs, f); next != "" {
 				out["next_cursor"] = next
 			}
 			return out, nil
 		},
 	})
+}
+
+// WithQueueClusters lets list_findings take cluster, resolved as
+// GET /api/findings?cluster= resolves it.
+func (h *Handler) WithQueueClusters(c finding.QueueClusters) *Handler {
+	h.queueClusters = c
+	return h
+}
+
+// applyCluster narrows f to the queue cluster the cluster argument names and
+// returns whether the queue read all of it (nil without the argument). An
+// unknown cluster is invalid params, never every finding.
+func (h *Handler) applyCluster(ctx context.Context, args map[string]any, f *finding.Filter) (*bool, error) {
+	key, _ := args["cluster"].(string)
+	if key == "" {
+		return nil, nil
+	}
+	switch {
+	case scopeAccounts(ctx) != nil:
+		// The review queue spans every account, as get_review_queue does: a
+		// credential limited to some is refused, never told another account's
+		// cluster through its size or cluster_complete.
+		return nil, fmt.Errorf("%w: cluster reads the estate-wide review queue, which a credential limited to some accounts cannot read", errInvalidParams)
+	case len(f.IDIn) > 0:
+		return nil, fmt.Errorf("%w: pass cluster or ids, not both", errInvalidParams)
+	case h.queueClusters == nil:
+		return nil, fmt.Errorf("%w: cluster is not available on this server", errInvalidParams)
+	}
+	ids, complete, err := h.queueClusters.ClusterFindingIDs(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("queue cluster: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: no pending queue cluster %q", errInvalidParams, key)
+	}
+	f.IDIn = ids
+	return &complete, nil
 }
 
 // findingRows shapes findings for the wire, with their suppression standing

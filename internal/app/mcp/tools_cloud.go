@@ -290,17 +290,31 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				"environment and account_environments are the operator's declaration (prod, staging or dev for the whole connector, and per account id), which the sync stamps on the connector's assets; empty when none. " +
 				"Metadata only: never configuration or credentials. Open to any signed-in role, not just the live-cloud role, and not audited; " +
 				"use it to find the connector_id for live_aws_describe or get_cloudtrail_events. " +
-				"Not available to a credential limited to some accounts.",
-			InputSchema: objSchema(nil),
-			handler: func(ctx context.Context, _ map[string]any) (any, error) {
+				"Not available to a credential limited to some accounts." + connectorDetailDescription,
+			InputSchema: objSchema(map[string]any{
+				"org_connector_id": strProp("optional: an aws_org connector's id, to also return its member accounts"),
+			}),
+			handler: func(ctx context.Context, args map[string]any) (any, error) {
 				if u, ok := auth.UserFromContext(ctx); !ok || !u.Role.Valid() {
 					return nil, errForbidden
+				}
+				orgID, err := optionalString(args, "org_connector_id")
+				if err != nil {
+					return nil, fmt.Errorf("list_connectors: %w", err)
 				}
 				all, err := connectors.List(ctx, false)
 				if err != nil {
 					return nil, fmt.Errorf("list_connectors: %w", err)
 				}
-				return connectorRows(ctx, connectors, all), nil
+				result := connectorRows(ctx, connectors, all)
+				if orgID != "" {
+					accts, err := h.orgAccounts(ctx, orgID)
+					if err != nil {
+						return nil, fmt.Errorf("list_connectors: %w", err)
+					}
+					result["org_accounts"] = accts
+				}
+				return result, nil
 			},
 		})
 	}

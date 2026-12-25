@@ -78,13 +78,18 @@ export function EnvironmentBadge({ env }: { env?: string }) {
 
 // facetOptions turns a facet map into select options, largest first. The
 // not-yet-resolved bucket ("") is counted in the label of "All" rather than
-// offered as a choice: the API has no filter for it, by design.
-function facetOptions(counts: Record<string, number> | undefined, pinned: readonly string[]) {
-  const entries = Object.entries(counts ?? {}).filter(([k]) => k !== "");
+// offered as a choice: the API has no filter for it, by design. A pinned
+// value the loaded facet does not name has 0 findings; while the facet loads,
+// or after it fails, no count is known, so the label shows none rather than a
+// "(0)" that reads as measured.
+function facetOptions(counts: Record<string, number> | undefined, pinned: readonly string[]): [string, number | undefined][] {
+  const entries: [string, number | undefined][] = Object.entries(counts ?? {}).filter(([k]) => k !== "");
   const seen = new Set(entries.map(([k]) => k));
-  for (const p of pinned) if (!seen.has(p)) entries.push([p, 0]);
-  return entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  for (const p of pinned) if (!seen.has(p)) entries.push([p, counts ? 0 : undefined]);
+  return entries.sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0) || a[0].localeCompare(b[0]));
 }
+
+const countSuffix = (n: number | undefined) => (n === undefined ? "" : ` (${n})`);
 
 const selectClass = (active: boolean) =>
   `rounded border px-2 py-1 text-[11px] outline-none focus:border-teal transition-colors ${
@@ -115,7 +120,7 @@ export function OwnerEnvFilters({
         <option value="">All owners{pendingOwners ? ` (${pendingOwners} unresolved)` : ""}</option>
         {facetOptions(data?.by_owner, [UNOWNED]).map(([k, n]) => (
           <option key={k} value={k}>
-            {k === UNOWNED ? "Unowned" : ownerDisplay(k)} ({n})
+            {k === UNOWNED ? "Unowned" : ownerDisplay(k)}{countSuffix(n)}
           </option>
         ))}
       </select>
@@ -128,7 +133,7 @@ export function OwnerEnvFilters({
         <option value="">All environments</option>
         {facetOptions(data?.by_environment, ENVIRONMENTS).map(([k, n]) => (
           <option key={k} value={k}>
-            {k} ({n})
+            {k}{countSuffix(n)}
           </option>
         ))}
       </select>

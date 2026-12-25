@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -202,6 +203,13 @@ func TestIncompleteRepositoryListingRetiresNothing(t *testing.T) {
 	require.True(t, second.Partial)
 	for _, se := range second.CompletedEnumerations {
 		sc, ok := forget.ParseScope(se.Scope)
+		// A listed repository's own workflows rest on its workflow directory
+		// read alone, not on the listing (markWorkflowsComplete): that claim
+		// stands for a repository the listing returned, and only for one.
+		if name, wf := strings.CutSuffix(se.Scope, "/"+repoWorkflowsFamily); wf {
+			require.Contains(t, []string{"org/app", "org/other"}, name, se.Scope)
+			continue
+		}
 		require.False(t, ok && sc.Family.PerRepository, "%s claimed complete under an incomplete repository listing", se.Scope)
 	}
 	require.Empty(t, retiredBy(first.Assets, second))
@@ -287,13 +295,14 @@ func TestDeclaredCountMatchesWhatIsDelivered(t *testing.T) {
 		claimed++
 		delivered := 0
 		for _, a := range res.Assets {
-			if a.Region == sc.Region && a.Type == se.Types[0] {
+			if a.Region == sc.Region && slices.Contains(se.Types, a.Type) {
 				delivered++
 			}
 		}
 		require.Equal(t, delivered, se.Count, se.Scope)
 	}
-	require.Equal(t, 2*len(declaredKinds), claimed)
+	// Each repository claims every declared kind and its own workflows.
+	require.Equal(t, 2*(len(declaredKinds)+1), claimed)
 }
 
 func envTF(key string) string {

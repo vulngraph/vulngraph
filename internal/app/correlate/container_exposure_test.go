@@ -20,7 +20,7 @@ func TestInternetReachability_ContainerWorkloads(t *testing.T) {
 		// assignPublicIp=ENABLED on an awsvpc service: an address, not a proven path.
 		{ID: "ecs/public", Type: "ecs_service", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible, "assign_public_ip": "ENABLED"}},
 		// Private tasks: reachable only through the ALB in front of them, which
-		// the ECS collector links with load_balancer -routes_to-> ecs_service.
+		// LoadBalancerRouting links with load_balancer -routes_to-> ecs_service.
 		{ID: "ecs/private", Type: "ecs_service", Metadata: map[string]string{"public": "false", "assign_public_ip": "DISABLED"}},
 		{ID: "alb", Type: "load_balancer", Metadata: map[string]string{"public": "true", "public_access": asset.PublicAccessPossible}},
 		// ingress=all + allUsers run.invoker: unauthenticated, confirmed.

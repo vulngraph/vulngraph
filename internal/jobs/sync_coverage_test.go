@@ -38,18 +38,35 @@ func unreachableRegionSweep() collect.Result {
 func TestUnreachableGap(t *testing.T) {
 	res := unreachableRegionSweep()
 	res.UnreachableScopes = append(res.UnreachableScopes, "af-south-1", "ap-east-1")
-	assert.Equal(t, []string{"me-south-1"}, unreachableGap(res, gapReads, gapRuns, gapNow),
-		"unreachable on every sweep for over a day and never read: excluded; one read in full before, or unreachable only an hour, is not")
+	assert.Equal(t, []string{"af-south-1", "me-south-1"}, unreachableGap(res, gapRuns, gapNow),
+		"unreachable on every sweep for over a day: excluded, whether or not it was read in full before; unreachable only an hour is not")
 
-	assert.Empty(t, unreachableGap(res, scopeReadTimes{}, gapRuns, gapNow), "unknown read times are not 'never read'")
-	assert.Empty(t, unreachableGap(res, gapReads, unreachableRuns{}, gapNow), "unknown runs exclude nothing")
-	assert.Empty(t, unreachableGap(res, gapReads, unreachableRuns{known: true}, gapNow),
+	assert.Empty(t, unreachableGap(res, unreachableRuns{}, gapNow), "unknown runs exclude nothing")
+	assert.Empty(t, unreachableGap(res, unreachableRuns{known: true}, gapNow),
 		"one transient dial failure starts a run and excludes nothing")
 
 	withAsset := unreachableRegionSweep()
 	withAsset.Assets = []asset.Asset{{ID: "fn", Region: "me-south-1"}}
-	assert.Empty(t, unreachableGap(withAsset, gapReads, gapRuns, gapNow),
-		"a region something was collected from has inventory, so it is not a gap")
+	assert.Empty(t, unreachableGap(withAsset, gapRuns, gapNow),
+		"a region something was collected from this sweep is reachable, so it is not a gap")
+}
+
+// The production case behind a connector partial for dozens of syncs: a
+// region read in full once, then cut off from the collector's network. After
+// a day of sweeps that each found it unreachable it is a named gap the admin
+// can act on, not a partial streak that never ends; and since no scope
+// proves it complete, what was read there is kept as last known.
+func TestObserveCoverageGap_RegionReadOnceThenUnreachableIsANamedGap(t *testing.T) {
+	res := collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"eu-west-1", "global"},
+		UnreadScopes: []string{"af-south-1"}, UnreachableScopes: []string{"af-south-1"},
+		PartialReasons: []string{"1 region not fully read, unreachable from the collector's network: af-south-1 (EC2 endpoint: connection timed out)"}}
+	require.Contains(t, gapReads.at, "af-south-1", "the region was read in full before")
+	gap := observeCoverageGap(context.Background(), &fakeRunStore{since: gapRuns.since}, "conn", res, "", "", gapNow)
+	assert.True(t, gap.only)
+	assert.Equal(t, []string{"af-south-1"}, gap.regions)
+	rec := sweepRecordFor(res, gap, true, "", "", gapReads, gapCreated, gapNow)
+	assert.False(t, rec.partial)
+	assert.Equal(t, []string{"af-south-1"}, rec.gap, "named, never dropped")
 }
 
 func TestReachedScopes(t *testing.T) {
@@ -79,7 +96,7 @@ func (f *fakeRunStore) RecordUnreachableScopes(_ context.Context, _ string, unre
 // is gap-only, records its reach, and records as complete with no note.
 func TestObserveCoverageGap_UnreachableRegionIsANamedGap(t *testing.T) {
 	store := &fakeRunStore{since: gapRuns.since}
-	gap := observeCoverageGap(context.Background(), store, "conn", unreachableRegionSweep(), gapReads, "", "", gapNow)
+	gap := observeCoverageGap(context.Background(), store, "conn", unreachableRegionSweep(), "", "", gapNow)
 	assert.True(t, gap.only)
 	assert.Equal(t, []string{"me-south-1"}, gap.regions, "the region is named, never dropped")
 	assert.Equal(t, []string{"me-south-1"}, store.unreachable)
@@ -93,7 +110,7 @@ func TestObserveCoverageGap_UnreachableRegionIsANamedGap(t *testing.T) {
 	assert.True(t, rec.notClean, "a gap-only sweep never grows the clean no-op backoff")
 
 	unreadable := &fakeRunStore{readErr: errors.New("connection refused")}
-	assert.False(t, observeCoverageGap(context.Background(), unreadable, "conn", unreachableRegionSweep(), gapReads, "", "", gapNow).only,
+	assert.False(t, observeCoverageGap(context.Background(), unreadable, "conn", unreachableRegionSweep(), "", "", gapNow).only,
 		"runs that cannot be read exclude nothing")
 	assert.Equal(t, []string{"me-south-1"}, unreadable.unreachable, "the sweep's reach is still recorded")
 }
@@ -117,7 +134,7 @@ func TestObserveCoverageGap_AnyOtherShortfallStaysPartial(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			gap := observeCoverageGap(context.Background(), &fakeRunStore{since: gapRuns.since}, "conn", tc.res(), gapReads, tc.budgetNote, tc.ciemGap, gapNow)
+			gap := observeCoverageGap(context.Background(), &fakeRunStore{since: gapRuns.since}, "conn", tc.res(), tc.budgetNote, tc.ciemGap, gapNow)
 			assert.False(t, gap.only)
 			rec := sweepRecordFor(tc.res(), gap, true, tc.budgetNote, tc.ciemGap, gapReads, gapCreated, gapNow)
 			assert.True(t, rec.partial)
@@ -137,7 +154,7 @@ func TestGapOnlySweep_RetiresDeletionsInReadRegionsOnly(t *testing.T) {
 	}
 	res := unreachableRegionSweep()
 	res.MarkComplete("eu-west-1/ec2:security-groups", []string{"security_group"}, 0)
-	gap := observeCoverageGap(context.Background(), &fakeRunStore{since: gapRuns.since}, "conn", res, gapReads, "", "", gapNow)
+	gap := observeCoverageGap(context.Background(), &fakeRunStore{since: gapRuns.since}, "conn", res, "", "", gapNow)
 	require.True(t, gap.only)
 	res.Partial = false // as the sync does for a gap-only sweep
 
@@ -156,6 +173,35 @@ type fakeGapStore struct {
 func (f *fakeGapStore) SetExcludedRegions(_ context.Context, _ string, excluded, unreachable []string) error {
 	f.excluded, f.unreachable = excluded, unreachable
 	return f.err
+}
+
+type fakeNotOfferedStore struct {
+	got   []connector.NotOffered
+	calls int
+}
+
+func (f *fakeNotOfferedStore) SetNotOffered(_ context.Context, _ string, notOffered []connector.NotOffered) error {
+	f.got, f.calls = notOffered, f.calls+1
+	return nil
+}
+
+// A read region's N/A set is what the sync found there; a region the sync did
+// not read keeps what was found before; an unchanged set is not rewritten.
+func TestRecordNotOffered(t *testing.T) {
+	c := connector.Connector{ID: "conn", NotOffered: []connector.NotOffered{
+		{Region: "ap-south-2", What: "codebuild service"}, {Region: "me-south-1", What: "sagemaker models"},
+	}}
+	res := collect.Result{ReadScopes: []string{"ap-south-2", "eu-west-1"},
+		NotOffered: []collect.NotOffered{{Scope: "ap-south-2", What: "rds proxies"}}}
+	store := &fakeNotOfferedStore{}
+	recordNotOffered(context.Background(), store, c, res)
+	require.Equal(t, []connector.NotOffered{
+		{Region: "ap-south-2", What: "rds proxies"}, {Region: "me-south-1", What: "sagemaker models"},
+	}, store.got, "codebuild found offered in a read region is gone; the unread region keeps its entry")
+
+	c.NotOffered = store.got
+	recordNotOffered(context.Background(), store, c, res)
+	require.Equal(t, 1, store.calls, "an unchanged set is not written again")
 }
 
 func TestRecordCoverageGaps(t *testing.T) {

@@ -113,14 +113,14 @@ func (m *memAssetRepo) AccountNames(context.Context) (map[string]string, error) 
 func (m *memAssetRepo) FacetDims(context.Context) (asset.FacetDims, error) {
 	return asset.FacetDims{}, nil
 }
-func (m *memAssetRepo) TagKeyFacets(context.Context) ([]asset.FacetCount, bool, error) {
+func (m *memAssetRepo) TagKeyFacets(context.Context) (asset.FacetLists, error) {
+	return nil, nil
+}
+func (m *memAssetRepo) TagValueFacets(context.Context, string, asset.Kind) ([]asset.FacetCount, bool, error) {
 	return nil, false, nil
 }
-func (m *memAssetRepo) TagValueFacets(context.Context, string) ([]asset.FacetCount, bool, error) {
-	return nil, false, nil
-}
-func (m *memAssetRepo) OwnerFacets(context.Context, []string) ([]asset.FacetCount, bool, error) {
-	return nil, false, nil
+func (m *memAssetRepo) OwnerFacets(context.Context, []string) (asset.FacetLists, error) {
+	return nil, nil
 }
 
 func (m *memAssetRepo) OwnerLikeTagKeys(context.Context) ([]asset.FacetCount, bool, error) {
@@ -400,4 +400,39 @@ func TestGetAssetSummary_MatchesREST(t *testing.T) {
 	var rest map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &rest))
 	assert.Equal(t, rest, fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "get_asset_summary", map[string]any{}))))
+}
+
+// facetsByKind serves fixed filter counts and records the kind each read asked.
+type facetsByKind struct{ kinds *[]asset.Kind }
+
+func (f facetsByKind) Facets(_ context.Context, kind asset.Kind) (asset.Facets, error) {
+	*f.kinds = append(*f.kinds, kind)
+	return asset.Facets{Kind: kind, Owners: []asset.FacetCount{{Value: "payments", Count: 2}}, OwnersKnown: true}, nil
+}
+
+func (f facetsByKind) TagValues(_ context.Context, _ string, kind asset.Kind) ([]asset.FacetCount, bool, error) {
+	*f.kinds = append(*f.kinds, kind)
+	return []asset.FacetCount{{Value: "payments", Count: 2}}, false, nil
+}
+
+// get_asset_summary returns the Assets page's filter counts within the kind
+// tab, as GET /api/assets/facets?kind= and /tag-values?kind= do, so an agent
+// reads the numbers a person sees beside the filters.
+func TestGetAssetSummary_FacetsAndTagValuesScopeByKind(t *testing.T) {
+	var kinds []asset.Kind
+	h, _ := assetsHandler(testAssets())
+	h.WithAssetFacets(facetsByKind{kinds: &kinds})
+	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "get_asset_summary",
+		map[string]any{"kind": "resource", "facets": true, "tag_key": "team"})))
+	assert.Equal(t, []asset.Kind{asset.KindResource, asset.KindResource}, kinds)
+	assert.Contains(t, out, "summary")
+	assert.Equal(t, asMap(t, asset.NewFacetsResponse(asset.Facets{Kind: asset.KindResource,
+		Owners: []asset.FacetCount{{Value: "payments", Count: 2}}, OwnersKnown: true})), out["facets"])
+	assert.Equal(t, asMap(t, asset.NewTagValuesResponse("team", []asset.FacetCount{{Value: "payments", Count: 2}}, false)), out["tag_values"])
+
+	for _, args := range []map[string]any{{"kind": "planet", "facets": true}, {"kind": "resource"}} {
+		resp := rpcCtx(t, viewerCtx(), h, toolCall(t, "get_asset_summary", args))
+		require.NotNil(t, resp.Error, "%v", args)
+		assert.Equal(t, codeInvalidParams, resp.Error.Code)
+	}
 }

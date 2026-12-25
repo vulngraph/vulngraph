@@ -74,9 +74,15 @@ type regionalHooks struct {
 
 // regionalServiceTasks builds one task per regionalServices entry for one
 // region. A task whose listing failed only because the service's endpoint
-// does not resolve reports notOffered, and the region decides once all tasks
-// have run whether that means "none here" (regionLedger.settle); any other
-// failure is a skip.
+// does not resolve, or because its collector's first listing answered that
+// the service is not set up there (errServiceNotSetUp), reports notOffered,
+// and the region decides once all tasks have run whether that means "none
+// here" (regionLedger.settle); any other failure is a skip. An operation the
+// service does not implement (unsupportedOperation) never withdraws a whole
+// service here: a later call of a task that already listed something (EMR's
+// security configurations after its clusters) would drop what it listed, so
+// a collector judges it per listing (offeredOrNone) and otherwise it is a
+// named skip.
 func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, accountID string, now time.Time, h regionalHooks) []func() {
 	awsCfg, err := baseConfig(ctx, cfg)
 	overridden := err != nil || endpointsOverridden(awsCfg)
@@ -92,7 +98,12 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 			continue
 		}
 		tasks = append(tasks, func() {
-			more, partial, err := svc.fn(ctx, cfg, region, accountID, now)
+			// A listing the region does not offer (offeredOrNone) holds
+			// nothing there, but it is not read: the family is proven
+			// complete only for the types that were, so what was stored
+			// for the others is kept.
+			taskCtx, unread := withUnreadTypes(ctx)
+			more, partial, err := svc.fn(taskCtx, cfg, region, accountID, now)
 			switch {
 			case errors.Is(err, errCapabilityUnproven):
 				h.unproven()
@@ -103,13 +114,30 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 				h.skip(err, region, svc.name+" service")
 			default:
 				h.add(more, partial, svc.proves)
-				if svc.family != "" && !partial {
-					h.complete(region, svc.family, svc.types, countTypes(more, svc.types))
+				// An account-less sweep builds account-less ids, which another
+				// connector can share: no completeness claim on them.
+				if read := unread.read(svc.types); svc.family != "" && !partial && accountID != "" && len(read) > 0 {
+					// One claim per type, counting only this region's rows,
+					// so the sync checks each type's delivery on its own.
+					for _, t := range read {
+						h.complete(region, svc.family, []string{t}, countTypesIn(more, t, region))
+					}
 				}
 			}
 		})
 	}
 	return tasks
+}
+
+// countTypesIn counts the assets of type typ stored under region.
+func countTypesIn(assets []asset.Asset, typ, region string) int {
+	n := 0
+	for _, a := range assets {
+		if a.Type == typ && a.Region == region {
+			n++
+		}
+	}
+	return n
 }
 
 func countTypes(assets []asset.Asset, types []string) int {

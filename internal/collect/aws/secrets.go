@@ -62,7 +62,12 @@ func collectSecretsManagerSecrets(ctx context.Context, client secretsManagerAPI,
 		}
 		for _, s := range out.SecretList {
 			arn := awssdk.ToString(s.ARN)
-			if arn == "" {
+			// A secret scheduled for deletion is gone: it cannot be read and
+			// is restored only on purpose. ListSecrets leaves it out unless
+			// IncludePlannedDeletion is set; skipping one that carries a
+			// DeletedDate keeps that true whatever the default, so the
+			// secretsmanager:secrets claim retires it and its findings.
+			if arn == "" || s.DeletedDate != nil {
 				continue
 			}
 			rotation := "false"

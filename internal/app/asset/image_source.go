@@ -4,9 +4,11 @@ package asset
 // container image says it was built from, in its OCI
 // org.opencontainers.image.source and .revision annotations (or labels).
 // One row per image (ImageSourceID), written by the image scan. It is
-// unverified lineage, shown but never linked: whoever built the image set it,
-// and a config label is inherited from the base image. It only corroborates a
-// tag commit link (the image_ownership rule's oci_source=agrees).
+// unverified lineage, never linked on its own word: whoever built the image
+// set it, and a config label is inherited from the base image. It corroborates
+// a tag commit link (the image_ownership rule's oci_source=agrees), and a
+// manifest annotation's revision is checked against GitHub like a tag
+// (ImageCommitViaRevision), which links only on a verified commit.
 // A digest is immutable, so the row never changes: each rescan only refreshes
 // it, and it ages out with the table's TTL. An image with no row names no
 // repository, which is unknown, never "built from nothing".

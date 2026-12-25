@@ -47,6 +47,7 @@ func linkFixtureFor(class string) (*Service, *statefulVerdicts, *fakeOutcomes, *
 	s := svc(verdicts, pending, s3Findings("f1", "f2"), outcomes, audit).WithLinkNonces(nonces)
 	claims := LinkClaims{
 		FindingIDs: []string{"f1"}, SetHash: decisionSetHash([]string{"f1"}, map[string]string{"f1": "fp1"}),
+		PlanDigest:  reasoncache.PlanDigest([]reasoncache.PlanShown{pending.entries[0].Shown()}),
 		ActionClass: class, Verdict: VerdictApproved, Nonce: "n1", Recipient: "sec@example.com",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
@@ -286,7 +287,7 @@ func TestEmailNotifier_SendsBoundLinksForParkedDecisions(t *testing.T) {
 	var sent []capturedMail
 	n := testEmailNotifier(t, &sent)
 	f := finding.Finding{ID: "f1", Title: "Public bucket", Score: 60, ScoreBand: "pipeline"}
-	d := respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked, Fingerprint: "fp1",
+	d := respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked, Fingerprint: "fp1", Binding: "b1",
 		Plan: respond.Plan{ActionClass: respond.ClassRemediate, Summary: "block public access"}}
 
 	require.NoError(t, n.Notify(context.Background(), f, d, respond.ContextPack{}))
@@ -303,7 +304,9 @@ func TestEmailNotifier_SendsBoundLinksForParkedDecisions(t *testing.T) {
 	require.Equal(t, approve.Nonce, deny.Nonce, "one email, one nonce")
 	require.Equal(t, []string{"f1"}, approve.FindingIDs)
 	require.Equal(t, "remediate", approve.ActionClass)
-	require.Equal(t, decisionSetHash([]string{"f1"}, map[string]string{"f1": "fp1"}), approve.SetHash)
+	require.Equal(t, decisionSetHash([]string{"f1"}, map[string]string{"f1": "b1"}), approve.SetHash, "the link is signed over the binding")
+	require.Equal(t, reasoncache.PlanDigest([]reasoncache.PlanShown{{FindingID: "f1", Summary: "block public access", Binding: "b1"}}), approve.PlanDigest,
+		"and over the plan the email showed")
 	require.Equal(t, "sec@example.com", approve.Recipient)
 }
 
@@ -312,7 +315,7 @@ func TestEmailNotifier_SendsBoundLinksForParkedDecisions(t *testing.T) {
 func TestEmailNotifier_NoApproveLinkForDestructiveClasses(t *testing.T) {
 	var sent []capturedMail
 	n := testEmailNotifier(t, &sent)
-	d := respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked, Fingerprint: "fp1",
+	d := respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked, Fingerprint: "fp1", Binding: "b1",
 		Plan: respond.Plan{ActionClass: respond.ClassIsolate, Summary: "stop the instance"}}
 	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1", Title: "Compromised host", ScoreBand: "pipeline"}, d, respond.ContextPack{}))
 	require.Len(t, sent, 1)
@@ -329,7 +332,7 @@ func TestEmailNotifier_NoApproveLinkForDestructiveClasses(t *testing.T) {
 func TestEmailNotifier_NoDenyLinkForUrgentFindings(t *testing.T) {
 	var sent []capturedMail
 	n := testEmailNotifier(t, &sent)
-	d := respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked, Fingerprint: "fp1",
+	d := respond.Decision{FindingID: "f1", Outcome: respond.OutcomeParked, Fingerprint: "fp1", Binding: "b1",
 		Plan: respond.Plan{ActionClass: respond.ClassRemediate, Summary: "patch"}}
 	require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1", Title: "KEV", MustFixClass: enrich.MustFix}, d, respond.ContextPack{}))
 	require.Len(t, sent, 1)
@@ -344,7 +347,7 @@ func TestEmailNotifier_IgnoresDecisionsThatNeedNoApproval(t *testing.T) {
 	n := testEmailNotifier(t, &sent)
 	for _, o := range []respond.Outcome{respond.OutcomeObserved, respond.OutcomeEscalated, respond.OutcomeSuppressedByVerdict} {
 		require.NoError(t, n.Notify(context.Background(), finding.Finding{ID: "f1"},
-			respond.Decision{Outcome: o, Fingerprint: "fp1"}, respond.ContextPack{}))
+			respond.Decision{Outcome: o, Fingerprint: "fp1", Binding: "b1"}, respond.ContextPack{}))
 	}
 	require.Empty(t, sent)
 }
@@ -355,7 +358,7 @@ func TestEmailNotifier_CRLFTitleCannotInjectHeaders(t *testing.T) {
 	var sent []capturedMail
 	n := testEmailNotifier(t, &sent)
 	f := finding.Finding{ID: "f1", Title: "bucket\r\nBcc: attacker@evil.example\r\n\r\n<h1>pwned</h1>"}
-	d := respond.Decision{Outcome: respond.OutcomeParked, Fingerprint: "fp1", Plan: respond.Plan{ActionClass: respond.ClassRemediate}}
+	d := respond.Decision{Outcome: respond.OutcomeParked, Fingerprint: "fp1", Binding: "b1", Plan: respond.Plan{ActionClass: respond.ClassRemediate}}
 	require.NoError(t, n.Notify(context.Background(), f, d, respond.ContextPack{}))
 	require.Len(t, sent, 1)
 

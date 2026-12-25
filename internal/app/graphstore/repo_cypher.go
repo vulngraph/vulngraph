@@ -7,6 +7,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
@@ -87,7 +88,7 @@ func (s *Service) runBlastRadiusNamedQuery(ctx context.Context, name string, par
 		return false, nil, nil, false, nil
 	}
 	id, ok := params["id"]
-	if !ok || id == "" || !safeQueryParam(id) {
+	if !ok || id == "" || !graphquery.SafeParamValue(id) {
 		return true, nil, nil, false, fmt.Errorf("graphstore: query %q requires param %q", name, "id")
 	}
 	hops := 1
@@ -172,13 +173,14 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 			seenNodes[id] = true
 			nodeByInternalID[typed.ID] = id
 			n := explore.Node{
-				ID:        id,
-				Name:      strVal(typed.Properties["name"]),
-				Type:      nodeType(typed.Label, typed.Properties),
-				Provider:  strVal(typed.Properties["provider"]),
-				Region:    strVal(typed.Properties["region"]),
-				AccountID: strVal(typed.Properties["account_id"]),
-				Score:     intVal(typed.Properties["score"]),
+				ID:         id,
+				Name:       strVal(typed.Properties["name"]),
+				Type:       nodeType(typed.Label, typed.Properties),
+				Provider:   strVal(typed.Properties["provider"]),
+				Region:     strVal(typed.Properties["region"]),
+				AccountID:  strVal(typed.Properties["account_id"]),
+				Score:      intVal(typed.Properties["score"]),
+				ScoreKnown: graphScoreKnown(typed.Label, typed.Properties, "score"),
 			}
 			readSignals(&n, typed.Properties)
 			nodes = append(nodes, n)

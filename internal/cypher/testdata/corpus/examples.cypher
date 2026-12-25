@@ -141,13 +141,13 @@ LIMIT 50
 
 // vulngraph-corpus: shared-iam-identity
 MATCH (role:IamRole)<-[:ExecutesAs|HasRole]-(w:Asset)
-WITH role, collect(w) AS workloads
-WHERE size(workloads) > 1
-WITH role, workloads
+WITH role, count(DISTINCT w) AS workloads
+WHERE workloads > 1
+WITH role
 ORDER BY role.score DESC
-LIMIT 30
-UNWIND workloads AS w
-RETURN role, w
+LIMIT 10
+MATCH (role)<-[x:ExecutesAs|HasRole]-(w:Asset)
+RETURN role, x, w
 
 // vulngraph-corpus: repo-cloud-access
 MATCH (repo:Repo)-[f:FederatedAccess]->(role:IamRole)
@@ -351,9 +351,9 @@ LIMIT 50
 
 // vulngraph-corpus: exposed-workload-to-secret
 MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)
-MATCH (r)-[:AccessesSecret]->(secret:Asset)
-RETURN w, r, secret
+MATCH (w)-[x:ExecutesAs|HasRole]->(r:IamRole)
+MATCH (r)-[s:AccessesSecret]->(secret:Asset)
+RETURN w, x, r, s, secret
 ORDER BY w.score DESC
 LIMIT 30
 

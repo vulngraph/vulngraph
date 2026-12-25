@@ -142,7 +142,7 @@ components:
           description: insufficient_confidence escalations made in cold start (no outcome history yet for their key).
         hotspots:
           type: array
-          description: Findings with three or more logged escalations in the last 30 days. A finding kept open on unchanged evidence is logged once, so re-confirming it never counts again.
+          description: 'Findings escalated three or more times in the last 30 days, each time on new evidence or a new conclusion (action class, confidence and safety bands, guardrails). count is the number of changes of evidence or conclusion among the finding''s escalations in time order: consecutive rows that repeat one, such as those logged once per sweep before repeats were deduplicated, count once, and a finding that changes back to an earlier footing counts every change.'
           items: { $ref: '#/components/schemas/EscalationHotspot' }
     EscalationHotspot:
       type: object
@@ -187,6 +187,7 @@ components:
             fixes the executor ran (successes), so denials alone move the
             band to low at most. unknown: the details do not say.
         details: { type: string }
+        plan_digest: { type: string, description: "Identifies what this row shows (the plan summary, the blast radius and whether it is a floor, and the conclusion: outcome, action class, confidence and safety bands, guardrails). Set only on the row that is the finding's pending decision now; a historic row, or a row logged before decisions carried their evidence, has none and offers no approval. An approval from the trail sends it as the resolve plan_digest, and is refused with 409 when the pending decision now shows anything else." }
     DecisionRemediation:
       type: object
       description: |

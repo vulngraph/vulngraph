@@ -18,26 +18,61 @@ type PGRepo struct {
 
 func NewPGRepo(pool *pgxpool.Pool) *PGRepo { return &PGRepo{pool: pool} }
 
-// SaveSnapshots upserts a batch of cost snapshots. Conflicts on
-// (connector_id, service, period_date) are overwritten so re-runs are idempotent.
+// SaveSnapshots upserts a batch of cost snapshots on the current basis.
+// Conflicts on (connector_id, account_id, service, period_date) are
+// overwritten so re-runs are idempotent, and a row of an earlier basis under
+// the same key is replaced.
 func (r *PGRepo) SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error {
 	if len(snaps) == 0 {
 		return nil
 	}
 	const q = `
-INSERT INTO cost_snapshots (connector_id, account_id, service, cost_usd, period_date)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (connector_id, service, period_date)
-DO UPDATE SET cost_usd = EXCLUDED.cost_usd, account_id = EXCLUDED.account_id, collected_at = now()`
+INSERT INTO cost_snapshots (connector_id, account_id, service, cost_usd, period_date, metric)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (connector_id, account_id, service, period_date)
+DO UPDATE SET cost_usd = EXCLUDED.cost_usd, metric = EXCLUDED.metric, collected_at = now()`
 
 	for _, s := range snaps {
 		if _, err := r.pool.Exec(ctx, q,
-			s.ConnectorID, s.AccountID, s.Service, s.CostUSD, s.PeriodDate,
+			s.ConnectorID, s.AccountID, s.Service, s.CostUSD, s.PeriodDate, CurrentMetric,
 		); err != nil {
 			return fmt.Errorf("SaveSnapshots: %w", err)
 		}
 	}
 	return nil
+}
+
+// PruneSnapshots deletes a connector's snapshots older than the retention
+// window, so the table stays bounded.
+func (r *PGRepo) PruneSnapshots(ctx context.Context, connectorID string, days int) error {
+	const q = `DELETE FROM cost_snapshots WHERE connector_id = $1 AND period_date < current_date - $2::int`
+	if _, err := r.pool.Exec(ctx, q, connectorID, days); err != nil {
+		return fmt.Errorf("PruneSnapshots: %w", err)
+	}
+	return nil
+}
+
+// AWSConnectors returns every enabled AWS connector: the accounts whose spend
+// the Cost page must account for, collected or not.
+func (r *PGRepo) AWSConnectors(ctx context.Context) ([]ConnectorRef, error) {
+	const q = `SELECT id::text, name FROM connectors WHERE enabled AND type = 'aws' ORDER BY name, id`
+	rows, err := r.pool.Query(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("AWSConnectors: %w", err)
+	}
+	defer rows.Close()
+	var out []ConnectorRef
+	for rows.Next() {
+		var c ConnectorRef
+		if err := rows.Scan(&c.ID, &c.Name); err != nil {
+			return nil, fmt.Errorf("AWSConnectors: scan: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("AWSConnectors: rows: %w", err)
+	}
+	return out, nil
 }
 
 // SnapshotCounts returns, per enabled connector, how many cost snapshots are
@@ -183,16 +218,18 @@ func (r *PGRepo) LoadRun(ctx context.Context) (RunState, error) {
 	return run, nil
 }
 
-// ListRecent returns snapshots for a connector from the last N days, newest first.
+// ListRecent returns a connector's current-basis snapshots from the last N
+// days, one per account, service and day, newest first.
 func (r *PGRepo) ListRecent(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error) {
 	const q = `
 SELECT id, connector_id, account_id, service, cost_usd, period_date, collected_at
 FROM cost_snapshots
 WHERE connector_id = $1
   AND period_date >= (current_date - ($2::int * interval '1 day'))::date
-ORDER BY period_date DESC, service`
+  AND metric = $3
+ORDER BY period_date DESC, service, account_id`
 
-	rows, err := r.pool.Query(ctx, q, connectorID, days)
+	rows, err := r.pool.Query(ctx, q, connectorID, days, CurrentMetric)
 	if err != nil {
 		return nil, fmt.Errorf("ListRecent: %w", err)
 	}
@@ -219,6 +256,51 @@ ORDER BY period_date DESC, service`
 	return out, nil
 }
 
+// listWindowTimeout bounds the summary read, a request path.
+const listWindowTimeout = 10 * time.Second
+
+// ListWindow returns every enabled AWS connector's current-basis snapshots
+// for the `days` days ending at the newest day any of them stored. Anchoring
+// on stored data, not the clock, keeps a stalled collection visible as a stale
+// window end instead of an empty window. Only the retention window is ever
+// scanned (cost_snapshots_period serves the bound), so the read stays small
+// however long the table has been collecting.
+func (r *PGRepo) ListWindow(ctx context.Context, days int) ([]CostSnapshot, error) {
+	const q = `
+WITH enabled AS (
+    SELECT s.connector_id, s.account_id, s.service, s.cost_usd, s.period_date, s.collected_at
+    FROM cost_snapshots AS s
+    JOIN connectors AS c ON c.id::text = s.connector_id
+    WHERE c.enabled AND c.type = 'aws'
+      AND s.metric = $2
+      AND s.period_date >= current_date - $3::int
+)
+SELECT connector_id, account_id, service, cost_usd, period_date, collected_at
+FROM enabled
+WHERE period_date > (SELECT max(period_date) FROM enabled) - $1::int`
+
+	qctx, cancel := context.WithTimeout(ctx, listWindowTimeout)
+	defer cancel()
+	rows, err := r.pool.Query(qctx, q, days, CurrentMetric, SnapshotRetentionDays)
+	if err != nil {
+		return nil, fmt.Errorf("ListWindow: %w", err)
+	}
+	defer rows.Close()
+
+	var out []CostSnapshot
+	for rows.Next() {
+		var s CostSnapshot
+		if err := rows.Scan(&s.ConnectorID, &s.AccountID, &s.Service, &s.CostUSD, &s.PeriodDate, &s.CollectedAt); err != nil {
+			return nil, fmt.Errorf("ListWindow: scan: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ListWindow: rows: %w", err)
+	}
+	return out, nil
+}
+
 // DetectAnomalies returns services where the most recent day's cost is more than
 // 2× the 7-day rolling average AND the absolute delta exceeds $5.
 func (r *PGRepo) DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error) {
@@ -227,10 +309,12 @@ func (r *PGRepo) DetectAnomalies(ctx context.Context, connectorID string) ([]Cos
 	// column comparison in FILTER instead of max(...) OVER (PARTITION BY ...).
 	const q = `
 WITH recent AS (
-    SELECT service, period_date, cost_usd
+    SELECT service, period_date, sum(cost_usd) AS cost_usd
     FROM cost_snapshots
     WHERE connector_id = $1
       AND period_date >= (current_date - interval '8 days')::date
+      AND metric = $2
+    GROUP BY service, period_date
 ),
 max_dates AS (
     SELECT service, max(period_date) AS latest_date
@@ -255,7 +339,7 @@ WHERE rolling_avg > 0
   AND (latest_cost - rolling_avg) > 5
 ORDER BY (latest_cost - rolling_avg) DESC`
 
-	rows, err := r.pool.Query(ctx, q, connectorID)
+	rows, err := r.pool.Query(ctx, q, connectorID, CurrentMetric)
 	if err != nil {
 		return nil, fmt.Errorf("DetectAnomalies: %w", err)
 	}

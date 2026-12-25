@@ -61,7 +61,7 @@ func TestServiceSourceActivityMergesExpected(t *testing.T) {
 	observed, err := time.Parse(time.RFC3339, "2026-08-01T00:00:00Z")
 	require.NoError(t, err)
 	repo := &fakeRepo{stored: []Finding{
-		{ID: "1", Source: "cspm", LastObservedAt: observed},
+		{ID: "1", Source: "cspm", LastRecordedAt: observed},
 	}}
 	svc := NewService(repo)
 
@@ -107,9 +107,9 @@ func TestServiceSourceActivity_WrapsRepoError(t *testing.T) {
 
 func TestSourceActivityOmitsRetiredScanning(t *testing.T) {
 	repo := &fakeRepo{stored: []Finding{
-		{ID: "old", Source: "nuclei", LastObservedAt: time.Now()},
-		{ID: "import", Source: "custom", LastObservedAt: time.Now()},
-		{ID: "new", Source: "new_supported_source", LastObservedAt: time.Now()},
+		{ID: "old", Source: "nuclei", LastRecordedAt: time.Now()},
+		{ID: "import", Source: "custom", LastRecordedAt: time.Now()},
+		{ID: "new", Source: "new_supported_source", LastRecordedAt: time.Now()},
 	}}
 	got, err := NewService(repo).SourceActivity(context.Background())
 	require.NoError(t, err)

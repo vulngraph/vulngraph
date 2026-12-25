@@ -32,6 +32,7 @@ type Repo interface {
 	OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error)
 	OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource, excl []ExcludedScope) (map[ControlCheck]GradeCounts, error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
+	OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
 	AgeIntegrity(ctx context.Context) (AgeIntegrity, error)
@@ -149,7 +150,7 @@ func (s *Service) RecordEnrichment(ctx context.Context, enrichments []Enrichment
 }
 
 // RecordObserved stores freshly-observed findings: a check just fired or a
-// provider/scanner just reported them. Stamps LastObservedAt and clears any
+// provider/scanner just reported them. Stamps LastRecordedAt and clears any
 // prior resolution — a re-observed resolved finding is a regression, reopened
 // automatically because the new full row supersedes the old ReplacingMergeTree
 // version. Observation producers (sync, scanners, feeds) call this;
@@ -184,7 +185,7 @@ func (s *Service) RecordObserved(ctx context.Context, findings []Finding) error 
 func (s *Service) writeObserved(ctx context.Context, findings []Finding) error {
 	now := time.Now()
 	for i := range findings {
-		findings[i].LastObservedAt = now
+		findings[i].LastRecordedAt = now
 		findings[i].ResolvedAt = time.Time{}
 	}
 	return s.repo.Upsert(ctx, findings)
@@ -498,6 +499,16 @@ func (s *Service) OpenResourceSets(ctx context.Context, checkIDs []string) (map[
 		return nil, fmt.Errorf("OpenResourceSets: %w", err)
 	}
 	return out, nil
+}
+
+// OpenCountsByResource counts a resource's open findings (total, critical,
+// KEV) in one read, the set List returns for its ResourceID.
+func (s *Service) OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error) {
+	c, err := s.repo.OpenCountsByResource(ctx, resourceID)
+	if err != nil {
+		return ResourceCounts{}, fmt.Errorf("OpenCountsByResource: %w", err)
+	}
+	return c, nil
 }
 
 // CountByCheckID returns the number of distinct resources with a finding of the

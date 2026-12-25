@@ -3,8 +3,8 @@ import { fireEvent, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
-import { renderWithClient } from "../test/render";
-import { DomainMonitor } from "./DomainMonitor";
+import { renderApp } from "../test/render";
+import { domainTab } from "./DomainMonitor";
 
 const BASE = {
   monitored_domain: "zeta.test",
@@ -38,7 +38,7 @@ test("a heuristic verdict is labelled Heuristic, never AI", async () => {
     }),
   );
 
-  renderWithClient(<DomainMonitor />);
+  renderApp("/investigate/domains");
 
   expect(await screen.findByText("Heuristic: High (98%)")).toBeInTheDocument();
   expect(screen.getByText("AI: High (98%)")).toBeInTheDocument();
@@ -69,7 +69,7 @@ test("an auto-dismissed row is labelled by why it was cleared", async () => {
     }),
   );
 
-  renderWithClient(<DomainMonitor />);
+  renderApp("/investigate/domains");
 
   expect(await screen.findByText("Cleared by AI")).toBeInTheDocument();
   expect(screen.getByText("Cleared by re-score")).toBeInTheDocument();
@@ -83,7 +83,7 @@ test("an empty Cleared tab says no cleared candidates", async () => {
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
     http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
   );
-  renderWithClient(<DomainMonitor />);
+  renderApp("/investigate/domains");
   fireEvent.click(await screen.findByRole("button", { name: /^Cleared/ }));
   expect(await screen.findByText("No cleared candidates.")).toBeInTheDocument();
   expect(screen.queryByText(/auto dismissed/)).not.toBeInTheDocument();
@@ -114,11 +114,67 @@ test("the attack surface counts every exposure tier, as the Assets filter does",
     }),
   );
 
-  renderWithClient(<DomainMonitor />);
+  renderApp("/investigate/domains");
   fireEvent.click(await screen.findByRole("button", { name: /Attack Surface/ }));
 
   expect(await screen.findByText(/2 exposed assets/)).toBeInTheDocument();
   expect(screen.getByText(/confirmed or possible/)).toBeInTheDocument();
   expect(queries[0]).not.toContain("exposed: 1");
   expect(queries[0]).toContain("ExposedToInternet|ExposedToInternetK8sWorkload");
+});
+
+// With no monitored domain the CT-log scan has nothing to look for, so an
+// empty queue is not a clean result.
+test("with no monitored domain the phishing tab says monitoring is not running", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+  );
+  renderApp("/investigate/domains");
+  expect(await screen.findByText(/Phishing monitoring is not running: no domain is monitored/)).toBeInTheDocument();
+  expect(screen.queryByText(/^No pending phishing candidates/)).not.toBeInTheDocument();
+});
+
+test("with monitored domains an empty queue reads as none found", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ domains: [{ id: "d1", domain: "example.com", created_at: "2026-01-01T00:00:00Z" }] })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+  );
+  renderApp("/investigate/domains");
+  expect(await screen.findByText(/^No pending phishing candidates\. Look-alike domains of the domains you monitor/)).toBeInTheDocument();
+});
+
+test("an unreadable monitored-domain list is unknown, not clean", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ type: "/errors/internal", title: "Internal", status: 500 }, { status: 500 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+  );
+  renderApp("/investigate/domains");
+  expect(await screen.findByText(/whether any domain is being scanned is unknown/)).toBeInTheDocument();
+});
+
+// The CT-log explainer showed under the exposure graph, and the tab was local
+// state, so a reload or a shared link always opened Suspected Phishing.
+test("the tab is kept in the URL and the phishing explainer stays off the attack surface", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+  );
+  const { router } = renderApp("/investigate/domains?tab=surface");
+  expect(await screen.findByText(/confirmed or possible/)).toBeInTheDocument();
+  expect(screen.queryByText("How detection works")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /Monitored Domains/ }));
+  expect(await screen.findByText("How detection works")).toBeInTheDocument();
+  expect(router.state.location.search).toEqual({ tab: "domains" });
+});
+
+test("domainTab opens the phishing queue for an unknown tab", () => {
+  expect(domainTab({ tab: "surface" })).toBe("surface");
+  expect(domainTab({ tab: "nope" })).toBe("candidates");
+  expect(domainTab({})).toBe("candidates");
 });

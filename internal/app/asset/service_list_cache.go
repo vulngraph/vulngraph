@@ -15,8 +15,9 @@ const rankCacheTTL = 30 * time.Second
 const rankCacheEntries = 32
 
 type rankKey struct {
-	sel RiskSelect
-	by  RankedSort
+	sel   RiskSelect
+	scope RankScope
+	by    RankedSort
 }
 
 type rankEntry struct {
@@ -31,17 +32,17 @@ type rankCache struct {
 	entries map[rankKey]rankEntry
 }
 
-func (c *rankCache) get(sel RiskSelect, by RankedSort, now time.Time) ([]RankedRisk, bool) {
+func (c *rankCache) get(sel RiskSelect, scope RankScope, by RankedSort, now time.Time) ([]RankedRisk, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries[rankKey{sel, by}]
+	e, ok := c.entries[rankKey{sel, scope, by}]
 	if !ok || now.Sub(e.at) >= rankCacheTTL {
 		return nil, false
 	}
 	return e.ranked, true
 }
 
-func (c *rankCache) put(sel RiskSelect, by RankedSort, ranked []RankedRisk, now time.Time) {
+func (c *rankCache) put(sel RiskSelect, scope RankScope, by RankedSort, ranked []RankedRisk, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
@@ -62,5 +63,5 @@ func (c *rankCache) put(sel RiskSelect, by RankedSort, ranked []RankedRisk, now 
 		}
 		delete(c.entries, oldest)
 	}
-	c.entries[rankKey{sel, by}] = rankEntry{ranked: ranked, at: now}
+	c.entries[rankKey{sel, scope, by}] = rankEntry{ranked: ranked, at: now}
 }

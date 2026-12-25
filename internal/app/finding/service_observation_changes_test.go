@@ -74,7 +74,7 @@ func TestRecordObservedChangesReportsOnlyNewAndChangedFindings(t *testing.T) {
 		"only the comparison's metadata keys and the listing a finding belongs to are read")
 	require.Len(t, repo.stored, len(found), "every observation is still written")
 	for _, row := range repo.stored {
-		require.False(t, row.LastObservedAt.IsZero(), row.ID)
+		require.False(t, row.LastRecordedAt.IsZero(), row.ID)
 		if row.ID == "new" {
 			require.True(t, row.FirstDetectedAt.IsZero(), "a new finding keeps the producer's timestamps")
 			continue
@@ -178,7 +178,7 @@ func TestRecordObservedChangesWritesOnlyWhatTheObservationAdds(t *testing.T) {
 	var written []string
 	for _, row := range repo.stored {
 		written = append(written, row.ID)
-		require.False(t, row.LastObservedAt.IsZero(), row.ID)
+		require.False(t, row.LastRecordedAt.IsZero(), row.ID)
 		require.True(t, row.ResolvedAt.IsZero(), "%s is written open", row.ID)
 	}
 	require.ElementsMatch(t, []string{"due", "never-stamped", "changed", "reopened", "new"}, written,

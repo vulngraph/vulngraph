@@ -140,6 +140,7 @@ const graphQueryDescription = "Answer a natural-language question about the asse
 	"warnings name a filter the question states (internet exposure, world-open ingress, KEV, encryption, admin) that the query does not apply, or an exposure filter kept to the confirmed tier: " +
 	"the result then answers a different question. Internet exposure means every tier; exposed = 1 is confirmed only. " +
 	"On an admin question about AWS roles and users, a warning counts the principals whose policies grant admin while their SCPs were not read (admin_unless_scp): admin unconfirmed, never admin, and not in the answer. " +
+	"The graph holds only the assets its load rule keeps: when the answer is about an asset type of which the graph holds fewer than the inventory, a warning says how many, so a count or list is not read as the estate's. " +
 	"Check spec or cypher before relying on the answer; run_cypher runs a query you wrote."
 
 func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
@@ -166,7 +167,8 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			default:
 				result, runErr := graph.Run(ctx, spec)
 				if runErr == nil {
-					return graphQueryResponse{Result: result, TranslationPath: pathSpec, Spec: &spec, Warnings: specPathWarnings(q, spec)}, nil
+					warnings := append(specPathWarnings(q, spec), h.prunedCoverage(ctx, cypher, spec.Seed.Types)...)
+					return graphQueryResponse{Result: result, TranslationPath: pathSpec, Spec: &spec, Warnings: warnings}, nil
 				}
 				if !errors.Is(runErr, explore.ErrNoSeed) {
 					return nil, fmt.Errorf("graph_query: %w", runErr)
@@ -189,6 +191,7 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			if a := tr.AdminUnconfirmed; a != nil && a.Note() != "" {
 				warnings = append(warnings, a.Note())
 			}
+			warnings = append(warnings, h.prunedCoverage(ctx, cypher, queryTypes(tr.Cypher))...)
 			return graphQueryResponse{
 				Result: result, TranslationPath: pathCypher, Cypher: tr.Cypher, SpecSkipped: skipped,
 				Warnings: warnings,

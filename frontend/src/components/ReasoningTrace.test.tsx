@@ -65,3 +65,15 @@ test("a lower-bound decision blast reads at least, a zero included", () => {
   expect(detail).toContain("a lower bound: data-plane grants are not modelled");
   expect(blastStepDetail({ blast_radius: 3, blast_radius_known: true })).toMatch(/^3 reachable assets/);
 });
+
+// A plan decided under older reasoning logic is never presented as the current
+// rationale: the trace names it superseded, with its version, and says a fresh
+// decision is queued.
+test("a stale plan reads as superseded, with its version, never as the current plan", () => {
+  render(<ReasoningTrace reasoning={{ ...base, summary: "", rationale: "", stale: true, logic_version: "v2",
+    current_logic_version: "v7", stale_summary: "The role is not privileged", requeued: true,
+    stale_reason: "decided under reasoning logic v2; the current logic is v7" }} />);
+  expect(screen.getByText(/^Superseded plan \(reasoning logic v2, current v7\): The role is not privileged/)).toBeInTheDocument();
+  expect(screen.getByText(/^Stale: decided under reasoning logic v2; the current logic is v7\. A fresh decision is queued\./)).toBeInTheDocument();
+  expect(screen.queryByText(/^The role is not privileged/)).not.toBeInTheDocument();
+});

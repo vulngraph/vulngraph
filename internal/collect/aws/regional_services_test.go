@@ -94,7 +94,7 @@ func TestRegionalServiceTasks(t *testing.T) {
 		{name: "denied", host: fixedHost, fn: failing(&smithy.GenericAPIError{Code: "AccessDeniedException"})},
 		{name: "unproven", host: fixedHost, proves: "x:read", fn: failing(fmt.Errorf("gate: %w", errCapabilityUnproven))},
 		{name: "used", host: fixedHost, family: "x:things", types: []string{"x_thing"}, proves: "x:read", fn: whole(func(context.Context, map[string]string, string, string, time.Time) ([]asset.Asset, error) {
-			return []asset.Asset{{ID: "a", Type: "x_thing"}, {ID: "s", Type: "x_settings"}}, nil
+			return []asset.Asset{{ID: "a", Type: "x_thing", Region: "eu-west-1"}, {ID: "s", Type: "x_settings"}}, nil
 		})},
 		{name: "half", host: fixedHost, family: "x:halves", types: []string{"x_half"}, fn: func(context.Context, map[string]string, string, string, time.Time) ([]asset.Asset, bool, error) {
 			return []asset.Asset{{ID: "h", Type: "x_half"}}, true, nil

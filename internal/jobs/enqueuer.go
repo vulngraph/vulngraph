@@ -10,6 +10,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
 // InsertClient builds a River client that can only insert jobs (no queues, no
@@ -31,6 +33,24 @@ func NewEnqueuer(client *river.Client[pgx.Tx]) *Enqueuer { return &Enqueuer{clie
 func (e *Enqueuer) EnqueueSync(ctx context.Context, connectorID string) error {
 	if _, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: connectorID}, nil); err != nil {
 		return fmt.Errorf("EnqueueSync: %w", err)
+	}
+	return nil
+}
+
+// RequeueDecide queues a fresh decision for f, as the enrich worker would,
+// under the same respond queue depth guard: a finding page showing a plan
+// decided under an older reasoning logic version asks for it to be re-decided.
+// A full queue is an error, so the caller does not claim it was queued.
+func (e *Enqueuer) RequeueDecide(ctx context.Context, f finding.Finding) error {
+	depth, err := respondQueueDepth(ctx, e.client)
+	if err != nil {
+		return fmt.Errorf("RequeueDecide: %w", err)
+	}
+	if depth >= respondQueueMax {
+		return fmt.Errorf("RequeueDecide: respond queue at capacity (%d)", respondQueueMax)
+	}
+	if _, err := e.client.Insert(ctx, DecideArgs{Finding: f}, nil); err != nil {
+		return fmt.Errorf("RequeueDecide: %w", err)
 	}
 	return nil
 }

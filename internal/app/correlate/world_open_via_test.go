@@ -16,8 +16,9 @@ import (
 )
 
 // worldOpenVia is the shape of a via an exposure rule writes for a firewall
-// rule open to every address.
-var worldOpenVia = regexp.MustCompile(`^[a-z]+_(sg|nsg|firewall)_(world_)?open$`)
+// rule open to every address: on the asset's own address, or on a load
+// balancer listener the rule admits.
+var worldOpenVia = regexp.MustCompile(`^[a-z]+_(sg|nsg|firewall|lb_listener)_(world_)?open$`)
 
 // The NL translator and graph_query's warnings tell a world-open exposure by
 // its via (graphschema.WorldOpenExposureVias); a producer writing a value the

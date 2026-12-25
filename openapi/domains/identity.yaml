@@ -240,8 +240,10 @@ components:
           description: >
             `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may
             cap the grant were not read), `grant_unresolved` (the grant is
-            conditional or approximate, or a conditional Deny may remove it),
-            `not_evaluated` (no verdict stamped yet).
+            conditional or approximate, or a conditional Deny may remove it).
+            Both read CIEM's stamps on the principal (`admin_unless_scp`,
+            `admin_grant`), never the collector's hint; a principal CIEM has
+            not stamped is in `unknown_by_reason.not_evaluated`.
         summary:
           type: string
           description: >
@@ -277,7 +279,7 @@ components:
             `unknown` partitioned by why: `policies_unread` (the permission set
             was not fully read), `unevaluable` (a policy could not be parsed or
             evaluated, or the verdict is unknown for an unnamed reason),
-            `not_evaluated` (no verdict stamped and no grant hint yet).
+            `not_evaluated` (no verdict stamped yet).
 
     IdentityAdminPrincipal:
       type: object
@@ -287,7 +289,7 @@ components:
         name: { type: string }
         type: { type: string, enum: [iam_role, iam_user] }
         account_id: { type: string }
-        reason: { type: string, enum: [scps_unread, grant_unresolved, not_evaluated] }
+        reason: { type: string, enum: [scps_unread, grant_unresolved] }
 
     IdentityStaleness:
       type: object

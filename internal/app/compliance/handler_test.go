@@ -18,7 +18,9 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 			{Control: Control{ID: "1.2", Title: "No checks yet"}, State: StateNotAssessed, StaleClouds: []string{"gcp"}, DeclaredChecks: []string{"gcp-gce-public-ip"},
 				UnassessedChecks: []UnassessedCheck{{CheckID: "gcp-gce-public-ip", Reason: GapStaleCloud, Cloud: "gcp", ResourceType: "gce_instance"},
 					{CheckID: "gcp-gcs-public-bucket", Reason: GapMissingEvidence, Cloud: "gcp", ResourceType: "gcs_bucket", EvidenceKeys: []string{"public_access"},
-						Assets: 12, AssetIDs: []string{"b-1", "b-2"}}}},
+						Assets: 12, AssetIDs: []string{"b-1", "b-2"}},
+					{CheckID: "gcp-gcs-uniform-access", Reason: GapUnreadRegions, Cloud: "gcp", ResourceType: "gcs_bucket",
+						Assets: 2, AssetIDs: []string{"b-3", "b-4"}, Regions: []string{"europe-west1"}}}},
 			{Control: Control{ID: "1.3", Title: "Public IPs", CheckIDs: []string{"a", "b"}}, State: StateFailing,
 				FailingChecks: []FailingCheck{
 					{CheckID: "a", Title: "A", CatalogSeverity: "high", Remediation: "fix a", Resources: 3, ResourcesKnown: true, Intended: 1,
@@ -45,8 +47,9 @@ func TestCoverageResponse_MapsEveryFieldAndKeepsListsLists(t *testing.T) {
 		"total": 4, "passing": 1, "failing": 1, "partial": 0, "not_assessed": 1, "out_of_scope": 1,
 		"controls": [
 			{"control": {"id": "1.1", "title": "Root MFA", "check_ids": ["aws_root_mfa"], "frameworks": ["CIS"]}, "state": "passing", "passing": true, "stale_clouds": [], "declared_checks": [], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": []},
-			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": [{"check_id": "gcp-gce-public-ip", "reason": "stale_cloud", "cloud": "gcp", "resource_type": "gce_instance", "evidence_keys": [], "assets": 0, "asset_ids": []},
-				{"check_id": "gcp-gcs-public-bucket", "reason": "missing_evidence", "cloud": "gcp", "resource_type": "gcs_bucket", "evidence_keys": ["public_access"], "assets": 12, "asset_ids": ["b-1", "b-2"]}]},
+			{"control": {"id": "1.2", "title": "No checks yet", "check_ids": [], "frameworks": []}, "state": "not_assessed", "passing": false, "stale_clouds": ["gcp"], "declared_checks": ["gcp-gce-public-ip"], "failing_checks": [], "failing_resources": null, "exceptions": [], "intended_resources": 0, "unassessed_checks": [{"check_id": "gcp-gce-public-ip", "reason": "stale_cloud", "cloud": "gcp", "resource_type": "gce_instance", "evidence_keys": [], "assets": 0, "asset_ids": [], "regions": []},
+				{"check_id": "gcp-gcs-public-bucket", "reason": "missing_evidence", "cloud": "gcp", "resource_type": "gcs_bucket", "evidence_keys": ["public_access"], "assets": 12, "asset_ids": ["b-1", "b-2"], "regions": []},
+				{"check_id": "gcp-gcs-uniform-access", "reason": "unread_regions", "cloud": "gcp", "resource_type": "gcs_bucket", "evidence_keys": [], "assets": 2, "asset_ids": ["b-3", "b-4"], "regions": ["europe-west1"]}]},
 			{"control": {"id": "1.3", "title": "Public IPs", "check_ids": ["a", "b"], "frameworks": []}, "state": "failing", "passing": false, "stale_clouds": [], "declared_checks": [],
 				"failing_checks": [
 					{"check_id": "a", "title": "A", "catalog_severity": "high", "severity": "high", "remediation": "fix a", "resources": 3, "intended": 1,

@@ -45,13 +45,16 @@ func ValidateTokenSecret(secret string) error {
 // set, or the same findings after their context changed. Nonce is shared by
 // the approve and deny links of one email and is spent on first use.
 type LinkClaims struct {
-	FindingIDs  []string  `json:"ids"`
-	SetHash     string    `json:"fs"`
-	ActionClass string    `json:"ac"`
-	Verdict     Verdict   `json:"v"`
-	Nonce       string    `json:"n"`
-	Recipient   string    `json:"to,omitempty"`
-	ExpiresAt   time.Time `json:"-"`
+	FindingIDs  []string `json:"ids"`
+	SetHash     string   `json:"fs"`
+	ActionClass string   `json:"ac"`
+	Verdict     Verdict  `json:"v"`
+	Nonce       string   `json:"n"`
+	Recipient   string   `json:"to,omitempty"`
+	// PlanDigest is the summary and blast radius the email showed
+	// (reasoncache.PlanDigest): the link approves that plan and no other.
+	PlanDigest string    `json:"pd,omitempty"`
+	ExpiresAt  time.Time `json:"-"`
 }
 
 type approvalTokenPayload struct {

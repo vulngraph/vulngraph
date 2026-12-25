@@ -25,6 +25,30 @@ func apiRefusalIs(err error, code string, status int, message string) bool {
 		apiErr.ErrorCode() == code && re.HTTPStatusCode() == status && apiErr.ErrorMessage() == message
 }
 
+// unsupportedOperation reports whether err is the service's own answer that
+// the endpoint does not implement the operation: UnknownOperationException
+// (JSON protocols: SageMaker's answer to a listing a region does not run) or
+// InvalidAction (query protocols: RDS's answer to DescribeDBProxies where RDS
+// Proxy is not offered), with a 4xx status. A denied call, throttling and a
+// failure to reach the endpoint carry other codes or no response at all, so
+// they stay real failures. Only an endpoint the SDK resolved itself answers
+// for AWS (skipNotOffered): an emulator or proxy behind a custom endpoint may
+// not implement what AWS does. It is judged per listing, never for a whole
+// service task (regionalServiceTasks).
+func unsupportedOperation(err error) bool {
+	var apiErr smithy.APIError
+	var re *awshttp.ResponseError
+	if !errors.As(err, &apiErr) || !errors.As(err, &re) {
+		return false
+	}
+	switch apiErr.ErrorCode() {
+	case "UnknownOperationException", "InvalidAction":
+		code := re.HTTPStatusCode()
+		return code >= http.StatusBadRequest && code < http.StatusInternalServerError
+	}
+	return false
+}
+
 // classicRetired reports a WAF Classic listing the service itself refused:
 // AWS ended WAF Classic on 2025-09-30, and the exact error a retired API
 // returns is not documented, so any deterministic client-side (4xx) rejection

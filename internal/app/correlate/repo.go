@@ -55,6 +55,10 @@ var correlationTypes = []string{
 	"cloudsql_instance", "cloudrun_service", "cloud_function",
 	// Internet entry points.
 	"gcp_forwarding_rule", "api_gateway", "ecs_service", "lambda_function", "cloudfront_distribution",
+	// A task definition no service runs carries its task role (ExecutesAs).
+	"ecs_task_definition",
+	// lb_target_group: what an AWS load balancer forwards to (LoadBalancerRouting).
+	"lb_target_group",
 	// Azure assets.
 	"azure_vm", "azure_public_ip",
 	"azure_webapp", "azure_app_gateway", "azure_storage_account",
@@ -168,15 +172,17 @@ var metadataProjectedKeys = []string{
 	"account_id", "address", "allowed", "custom_name", "denied", "deny_world", "direction",
 	"destination_ranges", "firewall_rules_complete", "network_interfaces", "nsg_rules_complete", "network_interfaces_complete", "direct_public_ip",
 	"disabled", "drift", "exec_role", "external_ip_configured", "federated_provider", "group_policies", "group_policies_complete",
-	"iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules",
-	"internet_exportable", "ipv6_addresses", "kind", "live_type", "manifest_key", "match", "module_path", "module_ref", "module_source", "namespace",
+	"container_ports", "iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules", "ip_address_type",
+	"internet_exportable", "ipv6_addresses", "kind", "listener_forwarding", "live_type", "load_balancer_arns", "manifest_key", "match", "module_path", "module_ref", "module_source", "namespace",
 	"oci_primary_ipv4_path", "effective_rules", "effective_revision", "network_owner",
 	"network", "network_tags", "nic_nsgs", "nsg_ids", "oidc_issuer", "oidc_provider_arn",
 	"organization_membership", "organization_policies", "open_to_internet", "owner_kind", "owner_name", "path", "permission_boundary_complete", "permissions", "permissions_complete",
 	"physical_name", "policies", "policies_complete", "priority", "project", "provider", "public",
 	"public_access", "publicly_accessible", "repo", "scheme_assumed", "security_groups", "selector",
-	"service_account", "source_ranges", "source_sas", "source_restricted", "source_tags", "target_arn", "target_id", "target_sa",
-	"target_sas", "target_tags", "trust_policy", "type", "value", "values", "workflow_path",
+	"service_account", "source_ranges", "source_sas", "source_restricted", "source_tags", "target_arn", "target_groups", "target_id", "target_sa",
+	"target_sas", "target_tags", "target_type", "targets", "trust_policy", "type", "value", "values", "vpc_id", "workflow_path",
+	asset.MetaGitHubRepositoryID, asset.MetaGitHubOwnerID, "build_evidence", "dockerfile",
+	asset.MetaImageCommitVia, asset.MetaPushedAt,
 }
 
 // projectMetadataExpr wraps an argMax(metadata, synced_at) aggregate with a

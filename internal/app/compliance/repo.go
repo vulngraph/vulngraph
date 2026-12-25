@@ -60,9 +60,18 @@ import (
 // no check evaluated credit. A globally listed row there (an S3 bucket) was
 // read whatever its region, so one the sweep no longer returns is swept.
 //
+// A row in a region an admin excluded from its connector (spec.Excluded, two
+// parallel arrays: each connector's excluded regions, then the connector IDs)
+// is unread too, whichever scope read it and whether or not the connector is
+// swept: compliance leaves that region's findings out, so a fresh, globally
+// listed bucket there must not vouch for a check its findings cannot fail.
+// An unread sample also groups by its region (Sample.Region), so a check that
+// only such rows reach can name the regions.
+//
 // Placeholders bind in text order: value keys, probe providers, probe types,
-// probe key sets, then the type set twice, then the sweep connectors,
-// cutoffs and unread regions.
+// probe key sets, the excluded regions and their connectors, the evidence
+// keys, then the type set twice, then the sweep connectors, cutoffs and
+// unread regions.
 //
 // Not a const: it concatenates asset.InventoryReadCond, a package-level var.
 var inventorySamples = `SELECT provider, type,
@@ -70,9 +79,9 @@ var inventorySamples = `SELECT provider, type,
 		arrayMap(kv -> kv.2, evidence) AS evidence_values,
 		count() AS members,
 		groupArray(` + maxSampleIDsSQL + `)(id) AS member_ids,
-		unread
+		unread, unread_region
 	FROM (
-		SELECT id, provider, type, unread,
+		SELECT id, provider, type, unread, unread_region,
 			arrayMap(kv -> (kv.1, multiIf(
 				kv.1 = 'permissions', if(kv.2 = '', '', 'observed'),
 				has(CAST(? AS Array(String)), kv.1), kv.2,
@@ -82,10 +91,13 @@ var inventorySamples = `SELECT provider, type,
 				provider = 'oci' AND kv.1 IN ('ingress', 'egress'), if(isValidJSON(kv.2) AND JSONType(kv.2) = 'Array', '[]', kv.2),
 				'')), raw) AS evidence
 		FROM (
-			SELECT id, provider, type, unread, raw, arrayMap(kv -> kv.1, raw) AS present
+			SELECT id, provider, type, raw, arrayMap(kv -> kv.1, raw) AS present,
+				toUInt8(unseen OR has(CAST(? AS Array(Array(String)))[indexOf(CAST(? AS Array(String)), connector_id)], region)) AS unread,
+				if(unread = 1, region, '') AS unread_region
 			FROM (
-				SELECT id, provider, type,
-					toUInt8(sweep != 0 AND NOT seen) AS unread,
+				SELECT id, provider, type, region,
+					JSONExtractString(metadata, 'prov_connector_id') AS connector_id,
+					sweep != 0 AND NOT seen AS unseen,
 					arraySort(arrayFilter(kv -> has([%[2]s], kv.1), JSONExtractKeysAndValues(metadata, 'String'))) AS raw
 				FROM (
 					SELECT id, asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata,
@@ -109,7 +121,7 @@ var inventorySamples = `SELECT provider, type,
 			)
 		)
 	)
-	GROUP BY provider, type, evidence, unread`
+	GROUP BY provider, type, evidence, unread, unread_region`
 
 // sgRulesDecodable holds when kv.2 is a rule list checks.decodeSGRules
 // provably accepts: empty, or a JSON array of objects whose keys are distinct
@@ -196,7 +208,11 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample,
 		probeProviders[i], probeTypes[i], probeKeys[i] = p.Provider, p.Type, p.Keys
 	}
 	valueKeys := append([]string{}, spec.ValueKeys...) // never nil: binds as []
-	args := []any{valueKeys, probeProviders, probeTypes, probeKeys}
+	exclRegions, exclIDs := [][]string{}, []string{}   // never nil: binds as []
+	for _, e := range spec.Excluded {
+		exclRegions, exclIDs = append(exclRegions, append([]string{}, e.Regions...)), append(exclIDs, e.ConnectorID)
+	}
+	args := []any{valueKeys, probeProviders, probeTypes, probeKeys, exclRegions, exclIDs}
 	args = append(append(append(args, keyArgs...), typeArgs...), typeArgs...)
 	sweepIDs, sweepCutoffs, sweepUnread := []string{}, []int64{}, [][]string{} // never nil: binds as []
 	for _, sw := range spec.Sweeps {
@@ -207,17 +223,17 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample,
 	var out []Sample
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
-			var provider, typ string
+			var provider, typ, region string
 			var ks, vs, ids []string
 			var members uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
 			var unread uint8
-			if err := rows.Scan(&provider, &typ, &ks, &vs, &members, &ids, &unread); err != nil {
+			if err := rows.Scan(&provider, &typ, &ks, &vs, &members, &ids, &unread, &region); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			if len(ks) != len(vs) {
 				return fmt.Errorf("scan (%s/%s): %d evidence keys, %d values", provider, typ, len(ks), len(vs))
 			}
-			a := asset.Asset{Provider: asset.Provider(provider), Type: typ, Metadata: make(map[string]string, len(ks))}
+			a := asset.Asset{Provider: asset.Provider(provider), Type: typ, Region: region, Metadata: make(map[string]string, len(ks))}
 			for i, k := range ks {
 				a.Metadata[k] = vs[i]
 			}

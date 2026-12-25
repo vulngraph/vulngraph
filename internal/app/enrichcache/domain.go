@@ -149,7 +149,16 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // blast factor is its pods' reach, retried while it has no pod. Findings
 // re-enrich once to drop a mention-borne owner, a safe grade built on an
 // unmeasured zero and an unmeasured workload blast.
-const LogicVersion = "v27"
+// v30: a leaked secret that is the identifier half of a credential pair (an
+// OAuth client ID, an access key ID) is contained and floored into reasoning,
+// not must_fix: it authenticates nothing, and its paired secret is graded on
+// its own finding. In the same version an IaC or code-scanning finding scores
+// no blast radius: its github_repo's CI graph is not what the declared
+// resource or the vulnerable code reaches, so it is scored by severity and its
+// signal floor, as the score breakdown says.
+// v31: v27 and v30 were cut on separate branches; v31 holds both, so a
+// finding enriched under either re-enriches once.
+const LogicVersion = "v31"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

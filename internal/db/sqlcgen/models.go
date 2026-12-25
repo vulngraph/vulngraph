@@ -283,6 +283,7 @@ type Connector struct {
 	UnreachableRegions  []string
 	Environment         string
 	AccountEnvironments []byte
+	NotOffered          []string
 }
 
 type ConnectorAssetHash struct {
@@ -298,6 +299,7 @@ type ConnectorAssetHash struct {
 	ChangeCount   int32
 	AssetType     string
 	Region        string
+	AccountID     string
 }
 
 type ConnectorDeletionCandidate struct {
@@ -347,6 +349,7 @@ type CostSnapshot struct {
 	CostUsd     pgtype.Numeric
 	PeriodDate  pgtype.Date
 	CollectedAt time.Time
+	Metric      string
 }
 
 type DecisionExecution struct {
@@ -835,6 +838,8 @@ type ReasoningCache struct {
 	BlastRadiusKnown      bool
 	ContextFingerprint    string
 	BlastRadiusLowerBound bool
+	LogicVersion          string
+	EvidenceFingerprint   string
 }
 
 type RuntimeAlertDelivery struct {

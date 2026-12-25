@@ -142,6 +142,26 @@ func (s *Service) ExposureClaims(ctx context.Context, ids []string) (map[string]
 	return out, nil
 }
 
+// ExposureClaimsFresh is ExposureClaims and whether the exposure sweep behind
+// them is fresh (SweepFresh over the latest ExposureReachabilityRule sweep),
+// the check the single-asset read applies before it calls a missing claim
+// none. Without a fresh sweep an id with no claim is unknown, not private;
+// the caller must not read it as "not public". An unreadable sweep marker is
+// not fresh. Per-row write times are not read: a row rewritten after the
+// sweep's view reads as covered here, so a caller that must tell that apart
+// uses ExposureAssess.
+func (s *Service) ExposureClaimsFresh(ctx context.Context, ids []string) (map[string]string, bool, error) {
+	claims, err := s.ExposureClaims(ctx, ids)
+	if err != nil {
+		return nil, false, fmt.Errorf("ExposureClaimsFresh: %w", err)
+	}
+	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
+	if err != nil {
+		return claims, false, nil
+	}
+	return claims, SweepFresh(sweep, s.now()), nil
+}
+
 // AllEdges returns the full edge set plus truncation accounting, used by the
 // graph engine bulk sync to decide whether internet_hops may assert ReachNone.
 //

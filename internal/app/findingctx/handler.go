@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -44,7 +45,7 @@ type Response struct {
 	// resolution_reason say whether and why the finding stopped being observed.
 	// Each is absent when never set.
 	FirstDetectedAt  *time.Time               `json:"first_detected_at,omitempty"`
-	LastObservedAt   *time.Time               `json:"last_observed_at,omitempty"`
+	LastRecordedAt   *time.Time               `json:"last_recorded_at,omitempty"`
 	ResolvedAt       *time.Time               `json:"resolved_at,omitempty"`
 	ResolutionReason finding.ResolutionReason `json:"resolution_reason,omitempty"`
 	// FixTarget is enrich's compact "where to fix" hint, e.g. "repo:org/name".
@@ -220,6 +221,18 @@ type reasoningResp struct {
 	CoVeConcerns                []string  `json:"cove_concerns,omitempty"`
 	SafetyBand                  string    `json:"safety_band,omitempty"`
 	DecidedAt                   time.Time `json:"decided_at"`
+	// Stale is true when the plan was decided under an older reasoning logic
+	// version than the current one: summary and rationale are then empty, the
+	// old text is under stale_summary and stale_rationale, and stale_reason
+	// says which versions. requeued says a fresh decision was queued.
+	Stale               bool   `json:"stale"`
+	LogicVersion        string `json:"logic_version,omitempty"`
+	CurrentLogicVersion string `json:"current_logic_version,omitempty"`
+	StaleReason         string `json:"stale_reason,omitempty"`
+	StaleSummary        string `json:"stale_summary,omitempty"`
+	StaleRationale      string `json:"stale_rationale,omitempty"`
+	Requeued            bool   `json:"requeued,omitempty"`
+	NotRequeuedReason   string `json:"not_requeued_reason,omitempty"`
 }
 
 // impactResp is the "safe to fix" context: what depends on the resource, whether
@@ -231,10 +244,13 @@ type impactResp struct {
 	DependentsKnown bool `json:"dependents_known"`
 	// DependentsLowerBound: dependents is a floor ("at least N"), because the
 	// resource type's dependents are only partly modelled or the read was cut.
-	DependentsLowerBound bool             `json:"dependents_lower_bound"`
-	Unused               bool             `json:"unused"`
-	Signals              []string         `json:"signals,omitempty"`
-	FixLocation          *fixLocationResp `json:"fix_location,omitempty"`
+	DependentsLowerBound bool `json:"dependents_lower_bound"`
+	// DependentsUnknownReason, beside dependents_known false, says why when it
+	// is the blast walk's reason (the resource is not in the graph yet).
+	DependentsUnknownReason string           `json:"dependents_unknown_reason,omitempty"`
+	Unused                  bool             `json:"unused"`
+	Signals                 []string         `json:"signals,omitempty"`
+	FixLocation             *fixLocationResp `json:"fix_location,omitempty"`
 }
 
 type fixLocationResp struct {
@@ -445,7 +461,7 @@ func ToResponse(fc FindingContext) Response {
 		ResourceID: f.ResourceID, ResourceName: f.ResourceName, Region: f.Region,
 		CheckID: f.CheckID, Remediation: f.Remediation, Score: f.Score,
 		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited, DetectedAt: f.DetectedAt,
-		FirstDetectedAt: enrichedTime(f.FirstDetectedAt), LastObservedAt: enrichedTime(f.LastObservedAt),
+		FirstDetectedAt: enrichedTime(f.FirstDetectedAt), LastRecordedAt: enrichedTime(f.LastRecordedAt),
 		ResolvedAt: enrichedTime(f.ResolvedAt), ResolutionReason: f.ResolutionReason,
 		FixTarget: f.FixTarget, Metadata: f.Metadata,
 		EnrichmentState: f.EnrichmentStateAt(time.Now()), EnrichedAt: enrichedTime(f.EnrichedAt),
@@ -517,9 +533,10 @@ func ToResponse(fc FindingContext) Response {
 		Impact: impactResp{
 			Dependents:      fc.Impact.Dependents,
 			DependentsKnown: fc.Impact.DependentsKnown, DependentsLowerBound: fc.Impact.DependentsLowerBound,
-			Unused:      fc.Impact.Unused,
-			Signals:     fc.Impact.Signals,
-			FixLocation: fixLocationResponse(fc.Impact.FixLocation),
+			DependentsUnknownReason: fc.Impact.DependentsUnknownReason,
+			Unused:                  fc.Impact.Unused,
+			Signals:                 fc.Impact.Signals,
+			FixLocation:             fixLocationResponse(fc.Impact.FixLocation),
 		},
 	}
 	if sup := fc.Suppression; sup.Suppressed || sup.Expired {
@@ -541,6 +558,10 @@ func ToResponse(fc FindingContext) Response {
 			BlastRadiusLowerBoundReason: fc.Reasoning.BlastRadiusLowerBoundReason,
 			CoVeConcerns:                fc.Reasoning.CoVeConcerns,
 			SafetyBand:                  fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
+			Stale: fc.Reasoning.Stale, LogicVersion: fc.Reasoning.LogicVersion,
+			CurrentLogicVersion: fc.Reasoning.CurrentLogicVersion, StaleReason: fc.Reasoning.StaleReason,
+			StaleSummary: fc.Reasoning.StaleSummary, StaleRationale: fc.Reasoning.StaleRationale,
+			Requeued: fc.Reasoning.Requeued, NotRequeuedReason: fc.Reasoning.NotRequeuedReason,
 		}
 	}
 	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)
@@ -643,4 +664,19 @@ func codeLinkResponses(links []CodeLink) []codeLinkResp {
 		out = append(out, codeLinkResp(l))
 	}
 	return out
+}
+
+// requeueAllowed reports whether a read may queue a fresh decision for a
+// stale plan, an LLM call: an admin's read, or a signed-in session's. An API
+// key, an agent token or the synthetic BYPASS_AUTH user never spends one.
+func requeueAllowed(ctx context.Context) bool {
+	u, ok := auth.UserFromContext(ctx)
+	if !ok || auth.BypassFromContext(ctx) {
+		return false
+	}
+	if u.Role == auth.RoleAdmin {
+		return true
+	}
+	_, key := auth.APIKeyFromContext(ctx)
+	return !key
 }

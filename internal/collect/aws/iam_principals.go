@@ -83,8 +83,17 @@ func (p *principalPolicies) addManaged(ctx context.Context, cache *managedPolicy
 			"account_id":  accountID,
 			"managed_by":  "customer",
 		}
+		// An AWS-managed policy (arn:aws:iam::aws:policy/...) is one global
+		// resource every account attaches, not one account's: owned by no
+		// account, so its account and connector no longer flip to whichever
+		// connector wrote it last, and an account purge never deletes it from
+		// under the other accounts. Each account's link to it is its has_policy
+		// edges.
+		owner := accountID
 		if isAWSManagedPolicyARN(r.arn) {
 			meta["managed_by"] = "aws"
+			delete(meta, "account_id")
+			owner = ""
 			p.cloudShell = p.cloudShell || strings.HasSuffix(r.arn, ":policy/AWSCloudShellFullAccess")
 		}
 		if facts, parsed := awspolicy.IdentityGrants(doc); ok && parsed {
@@ -103,7 +112,7 @@ func (p *principalPolicies) addManaged(ctx context.Context, cache *managedPolicy
 			Type:         "iam_policy",
 			Provider:     asset.ProviderAWS,
 			Region:       "global",
-			AccountID:    accountID,
+			AccountID:    owner,
 			Metadata:     meta,
 			DiscoveredAt: now,
 			LastSeen:     now,

@@ -115,14 +115,22 @@ func (p *SupplyChainPath) noteModeledReach() {
 }
 
 // fingerprintParts are the lineage inputs that change the evidence presented to
-// the reasoner: repository identities, distinct workload witnesses, read
-// coverage, SBOM coverage and deploy state.
+// the reasoner: repository identities, read coverage, SBOM coverage and deploy
+// state. The workloads are fingerprintMembers.
 func (p *SupplyChainPath) fingerprintParts() []string {
 	parts := []string{"sc:repo_read=" + string(p.fingerprintRepoRead()), "sc:workload_read=" + string(p.WorkloadRead),
 		fmt.Sprintf("sc:sbom_not_enabled=%t", p.SBOMKnown && p.SBOM.NotEnabled > 0), "sc:deploy=" + string(p.DeployState)}
 	for _, id := range p.RepoIDs {
 		parts = append(parts, fmt.Sprintf("sc:repo=%q", id))
 	}
+	return parts
+}
+
+// fingerprintMembers are the workloads running the package, by id: the plan is
+// reasoned again when they change, but a rollout replaces its pods and tasks,
+// so they are no evidence of a new decision (reasoncache Members).
+func (p *SupplyChainPath) fingerprintMembers() []string {
+	parts := make([]string, 0, len(p.Workloads))
 	for _, w := range p.Workloads {
 		parts = append(parts, fmt.Sprintf("sc:workload=%q %q", w.ID, w.Type))
 	}

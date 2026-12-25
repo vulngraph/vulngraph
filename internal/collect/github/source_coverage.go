@@ -190,13 +190,44 @@ func markIaCScanComplete(result *collect.Result, repos []repo, coverage map[stri
 	}
 }
 
-// markDepartedComplete claims every declared kind of a repository that left
-// the installation fully enumerated, at nothing: a complete listing that no
-// longer holds the repository proves none of its declarations remain.
+// markDepartedComplete claims every declared kind, and the workflows, of a
+// repository that left the installation fully enumerated, at nothing: a
+// complete listing that no longer holds the repository proves none of its
+// declarations or workflows remain.
 func markDepartedComplete(result *collect.Result, departed []string) {
 	for _, name := range departed {
 		for _, kind := range declaredKinds {
 			result.MarkComplete(name+"/"+declaredFamilies[kind], []string{kind}, 0)
+		}
+		result.MarkComplete(name+"/"+repoWorkflowsFamily, repoWorkflowTypes, 0)
+	}
+}
+
+// repoWorkflowsFamily is the per-repository workflow retirement scope: the
+// prefix is the repository's full name, which its workflow rows carry as
+// region (repositoryScoped).
+const repoWorkflowsFamily = "github:repo-workflows"
+
+var repoWorkflowTypes = []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}
+
+// markWorkflowsComplete claims the installation's workflows fully enumerated
+// when every repository's were, and each repository's on its own when its
+// workflow directory was read so that every stored workflow it no longer
+// holds is gone (workflowInventory.Retirable). The per-repository claim is
+// what retires an edited or deleted workflow, and closes its findings, on a
+// sweep that read the repository in full while others were left unread; a
+// repository that was not read claims nothing.
+func markWorkflowsComplete(result *collect.Result, installationID string, repos []repo, reposPartial bool, workflows workflowInventory) {
+	if !reposPartial && workflows.Complete {
+		result.MarkComplete(installationID+"/github:workflows", repoWorkflowTypes, len(workflows.Assets))
+	}
+	counts := map[string]int{}
+	for _, a := range workflows.Assets {
+		counts[a.Region]++
+	}
+	for _, r := range repos {
+		if workflows.Retirable[r.FullName] {
+			result.MarkComplete(r.FullName+"/"+repoWorkflowsFamily, repoWorkflowTypes, counts[r.FullName])
 		}
 	}
 }

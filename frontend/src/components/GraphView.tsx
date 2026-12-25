@@ -17,7 +17,7 @@ import { computeAttackPaths, type AttackPath } from "./graph/attackPaths";
 import { edgeLabel, edgeType, isSentinelNode, shortenLabel, typeLabel } from "./graph/labels";
 import { AttackPathPanel } from "./graph/AttackPathPanel";
 import { NodeContextMenu, type MenuAction } from "./graph/NodeContextMenu";
-import { NodePeekPanel } from "./graph/NodePeekPanel";
+import { NodePeekPanel, nodeFacts } from "./graph/NodePeekPanel";
 import { AssetNode } from "./graph/AssetNode";
 import { RelationshipEdge } from "./graph/RelationshipEdge";
 import { SUPER_PREFIX, degreeMap, pathToTarget, flatLayout, groupedLayout } from "./graph/layout";
@@ -97,6 +97,7 @@ export function GraphView({
   view: viewProp,
   onViewChange,
   graphUnavailable,
+  knownSignals,
 }: {
   nodes: GraphViewNode[];
   edges: GraphViewEdge[];
@@ -121,6 +122,12 @@ export function GraphView({
   // graphUnavailable replaces the canvas (not the table) when the caller knows
   // the result is too large to draw.
   graphUnavailable?: ReactNode;
+  // knownSignals names the node signals the caller's nodes carry. A caller
+  // whose nodes cannot say whether they are KEV, exploitable or a toxic combo
+  // (the asset page's blast walk) leaves those chips out: filtering on a
+  // signal no node was given matched nothing and read as clean. Omitted, every
+  // signal is known (graph engine results).
+  knownSignals?: ReadonlyArray<"exposed" | "exploitable" | "kev" | "toxic">;
 }) {
   const palette = useEdgePalette();
   const [peek, setPeek] = useState<GraphViewNode | null>(null);
@@ -531,7 +538,7 @@ export function GraphView({
     if (node) setMenu({ x: e.clientX, y: e.clientY, node });
   }
 
-  const signalFilters: { value: typeof signalFilter; label: string }[] = [
+  const allSignalFilters: { value: typeof signalFilter; label: string }[] = [
     { value: "all", label: "All" },
     { value: "exposed", label: "Exposed" },
     { value: "exploitable", label: "Exploitable" },
@@ -539,6 +546,7 @@ export function GraphView({
     { value: "toxic", label: "Toxic" },
     { value: "findings", label: "Has findings" },
   ];
+  const signalFilters = allSignalFilters.filter((f) => f.value === "all" || f.value === "findings" || !knownSignals || knownSignals.includes(f.value as "exposed"));
 
   const isFullscreen = fullscreen && view === "graph";
   const viewToggle = (
@@ -700,16 +708,9 @@ export function GraphView({
               label: "✦ Ask AI about this node",
               onClick: () => {
                 const n = menu.node;
-                const facts = [`Type: ${n.sub ?? "unknown"}`];
-                if (n.risk != null && n.risk > 0) facts.push(`Risk score: ${n.risk}`);
-                if (n.exposed) facts.push("internet-exposed");
-                if (n.hasKev) facts.push("KEV vulnerability");
-                if (n.exploitable) facts.push("exploitable");
-                if (n.toxicCombo) facts.push("toxic combo");
-                if (n.findings != null && n.findings > 0) facts.push(`${n.findings} findings`);
                 openAssistant({
                   subject: `Asset: ${n.label}`,
-                  facts,
+                  facts: nodeFacts(n),
                   question: "What is the risk and what attack paths lead from or to this asset?",
                 });
               },

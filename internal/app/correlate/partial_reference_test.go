@@ -237,7 +237,7 @@ func TestStagedPartialResolvesDNSForChangedTargetValuesOnly(t *testing.T) {
 	plain := partialReferenceFixture()
 	crowded := append(partialReferenceFixture(), sharedDomainBuckets()...)
 	records := countTypes(plain, "dns_record")
-	sharedIP := countTypes(plain, "ec2_instance") - 2 // every instance but vm-narrow and vm-near
+	sharedIP := countTypes(plain, "ec2_instance") - 3 // every instance but vm-narrow, vm-near and i-lb-target (no public IP)
 	for _, tt := range []struct {
 		name    string
 		rows    []asset.Asset

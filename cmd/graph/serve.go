@@ -54,7 +54,9 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/httpsrv"
+	"github.com/vulngraph/vulngraph/internal/intel/osv"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 	"github.com/vulngraph/vulngraph/internal/migrate"
 	"github.com/vulngraph/vulngraph/internal/obs"
@@ -331,7 +333,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
-	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc)
+	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).
+		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
 	// Risk score is the graph-engine-served post-BFS one where a graph engine tier holds the asset.
@@ -344,7 +347,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
 	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc)
-	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
+	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithFindingCounts(findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
 		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc).WithRisk(assetRisk)
 	var riskTiers []explore.Repo
@@ -477,7 +480,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 
 	// Cost data — snapshots from AWS Cost Explorer + anomaly detection. The
 	// worker collects (jobs.CostCollectWorker); serve only reads.
-	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool))
+	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool)).WithIdleSource(assetSvc)
 	governSvc.WithPolicy(&governPolicyAdapter{svc: policySvc})
 
 	// liveAWS is shared between MCP and chat — both can make real-time cloud
@@ -561,7 +564,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
 	})
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
-		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide))
+		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)).
+		WithCurrentPlans(reasonCacheSvc) // a trail row offers an approval only while it is the pending plan
 	samlDirectories, err := identity.ParseSAMLDirectories(getenv("IDENTITY_SAML_DIRECTORIES"))
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
@@ -570,16 +574,29 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch))
+	// Whether a package, or a repository's SBOM packages, were checked against
+	// advisories yet: the same reader for the asset page and get_asset_context.
+	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)
+	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool))
+	exploreHandler := func() *explore.Handler {
+		h := explore.NewHandler(exploreSvc, cypherRunner)
+		qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))
+		for i, q := range graphstore.NamedQueries {
+			qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory}
+		}
+		return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
+	}()
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
-		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
+		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).WithQueueClusters(governSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
-		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetAdvisoryChecks(advisoryChecks).WithAssetPage(assetSvc).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
+		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc, costdataSvc, costdataSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
-		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)
+		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
+		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -590,10 +607,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	srv := httpsrv.New(addr, httpsrv.Handlers{
 		Security: security,
 		Auth:     authHandler,
-		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).WithPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).
+		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).WithPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAdvisoryChecks(advisoryChecks).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithLister(assetList),
 		Connector:       connector.NewHandler(connectorSvc, enqueuer),
-		Finding:         finding.NewHandler(findingSvc, suppressSvc),
+		Finding:         finding.NewHandler(findingSvc, suppressSvc).WithQueueClusters(governSvc),
 		PackageFindings: finding.NewPackageRollupHandler(packageRollupSvc),
 		FindingCtx:      findingctx.NewHandler(findingCtxSvc),
 		Belief:          belief.NewHandler(beliefSvc),
@@ -614,14 +631,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		RuntimeEvents: runtimeevent.NewHandler(runtimeEventSvc, runtimeEventReader.WithImpact(assetCtxSvc)).WithExpectations(runtimeExpectSvc),
 		DiskScan:      newDiskScanHandler(diskScanSvc, connectorSvc, assetSvc),
 		AlertCtx:      alertctx.NewHandler(alertCtxSvc),
-		Explore: func() *explore.Handler {
-			h := explore.NewHandler(exploreSvc, cypherRunner)
-			qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))
-			for i, q := range graphstore.NamedQueries {
-				qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory}
-			}
-			return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
-		}(),
+		Explore:       exploreHandler,
 		ChangeWebhook: webhook.NewChangeHandler(connectorSvc, enqueuer),
 		Webhook:       webhook.NewHandler(connectorSvc, enqueuer),
 		Executor:      executor.NewHandler(executorSvc),
@@ -638,7 +648,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		SavedQuery:    savedquery.NewHandler(savedQuerySvc),
 		LLMUsage:      llmusage.NewHandler(llmUsage),
 		OwnerConfig:   ownerconfig.NewHandler(ownerCfgSvc),
-		KEV:           kevwatch.NewHandler(kevwatch.NewService(kevwatch.NewPGRepo(pool))),
+		KEV:           kevwatch.NewHandler(kevSvc),
 		// Readiness: DB reachable. (Graph readiness is deliberately excluded — the
 		// serve pod stays ready and falls back to ClickHouse BFS when the graph engine is down.)
 		Ready: ready.Check,

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
 	"github.com/vulngraph/vulngraph/internal/graphquery"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
 
@@ -152,7 +153,8 @@ func TestValidateCypherTool(t *testing.T) {
 	first := issues[0].(map[string]any)
 	require.Equal(t, cypherlint.CodeReservedLabel, first["code"])
 	require.Contains(t, first["hint"], "`Group`")
-	require.Equal(t, "did you mean name?", issues[1].(map[string]any)["hint"])
+	require.Contains(t, issues[1].(map[string]any)["hint"], "did you mean name?")
+	require.Contains(t, issues[1].(map[string]any)["hint"], "Group properties: id, name", "the valid properties come with the guess")
 
 	resp := rpc(t, h, toolCall(t, toolValidateCypher, map[string]any{}))
 	require.NotNil(t, resp.Error)
@@ -181,4 +183,128 @@ func TestRunCypher_MissingParametersAreNamed(t *testing.T) {
 	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"query": "MATCH (a:Asset) WHERE a.name = '$id' RETURN a // $x"}))
 	require.Nil(t, resp.Error)
 	require.Equal(t, 1, runner.calls)
+}
+
+// queryCypher keeps the last query it ran.
+type queryCypher struct{ last string }
+
+func (c *queryCypher) RunCypher(_ context.Context, q string, _, _ int) (explore.Result, error) {
+	c.last = q
+	return explore.Result{}, nil
+}
+
+// A worked example runs by id with its params bound as literals, through the
+// same guard; every caller mistake is invalid params saying what to pass.
+func TestRunCypher_ExampleIDBindsParams(t *testing.T) {
+	path := graphschema.Example{ID: "attack_path_check", Title: "attack_path_check", Category: "Named queries",
+		Cypher: "MATCH p = (s {id: $src_id})-[:CanAssume*1..3]->(d {id: $dst_id}) RETURN p", Params: []string{"src_id", "dst_id"},
+		Source: graphschema.ExampleSourceNamedQuery}
+	write := graphschema.Example{ID: "bad", Cypher: "MATCH (n) DETACH DELETE n"}
+	runner := &queryCypher{}
+	h := cypherHandler(runner).WithGraphExamples([]graphschema.Example{path, write})
+
+	out := toolResult(t, h, "run_cypher", map[string]any{"example_id": "attack_path_check",
+		"params": map[string]any{"src_id": "arn:aws:iam::111111111111:role/a", "dst_id": "arn:aws:iam::111111111111:role/b"}})
+	want := "MATCH p = (s {id: 'arn:aws:iam::111111111111:role/a'})-[:CanAssume*1..3]->(d {id: 'arn:aws:iam::111111111111:role/b'}) RETURN p"
+	require.Equal(t, want, runner.last)
+	require.Equal(t, want, out["cypher"], "the result says what ran")
+	require.Equal(t, "attack_path_check", out["example_id"])
+
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"missing param":    {map[string]any{"example_id": "attack_path_check", "params": map[string]any{"src_id": "a"}}, `missing parameter "dst_id"`},
+		"unsafe param":     {map[string]any{"example_id": "attack_path_check", "params": map[string]any{"src_id": "a'}) DETACH DELETE s //", "dst_id": "b"}}, "has a character"},
+		"unknown example":  {map[string]any{"example_id": "nope"}, `unknown example_id "nope"`},
+		"both":             {map[string]any{"example_id": "attack_path_check", "query": "MATCH (a) RETURN a"}, "not both"},
+		"params alone":     {map[string]any{"query": "MATCH (a) RETURN a", "params": map[string]any{"id": "x"}}, "params go with example_id"},
+		"non-string param": {map[string]any{"example_id": "attack_path_check", "params": map[string]any{"src_id": 5}}, "params.src_id must be a string"},
+	} {
+		runner.last = ""
+		resp := rpc(t, h, toolCall(t, "run_cypher", tc.args))
+		require.NotNil(t, resp.Error, name)
+		require.Equal(t, codeInvalidParams, resp.Error.Code, name)
+		require.Contains(t, resp.Error.Message, tc.want, name)
+		require.Empty(t, runner.last, "%s reached the engine", name)
+	}
+
+	resp := rpc(t, h, toolCall(t, "run_cypher", map[string]any{"example_id": "bad"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Empty(t, runner.last, "an example is held to the read-only guard too")
+}
+
+// Every word of text must appear, wherever it is, so a natural phrase finds
+// an example that uses the words apart.
+func TestListGraphExamples_TextMatchesEveryWord(t *testing.T) {
+	ex := graphschema.Example{ID: "db_path", Title: "Attack chain to a database", Description: "internet entry to rds", Cypher: "MATCH (a:Asset) RETURN a LIMIT 1"}
+	other := graphschema.Example{ID: "roles", Title: "Roles", Cypher: "MATCH (r:IamRole) RETURN r LIMIT 1"}
+	h := newHandler().WithGraphExamples([]graphschema.Example{ex, other})
+
+	out := toolResult(t, h, toolListGraphExample, map[string]any{"text": "RDS attack internet"})
+	require.EqualValues(t, 1, out["count"])
+	require.Equal(t, "db_path", out["examples"].([]any)[0].(map[string]any)["id"])
+	out = toolResult(t, h, toolListGraphExample, map[string]any{"text": "rds roles"})
+	require.EqualValues(t, 0, out["count"], "a word no example holds matches nothing")
+	out = toolResult(t, h, toolListGraphExample, map[string]any{"text": "db_path"})
+	require.EqualValues(t, 1, out["count"], "the id is searched too")
+}
+
+// An empty answer over a relationship declared for other endpoints names the
+// siblings, so the guess is corrected on the next call.
+func TestRunCypher_EmptyResultNamesSiblingRelationships(t *testing.T) {
+	h := cypherHandler(&queryCypher{})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (w)-[:RunsImage]->(i:Asset) RETURN w LIMIT 5"})
+	hints, _ := out["empty_result_hints"].([]any)
+	require.Len(t, hints, 1)
+	require.Contains(t, hints[0], "RunsImageAsset (Asset→Asset)")
+
+	out = toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (r:IamRole) RETURN r LIMIT 5"})
+	require.NotContains(t, out, "empty_result_hints")
+}
+
+// resultCypher answers every query with res.
+type resultCypher struct{ res explore.Result }
+
+func (f resultCypher) RunCypher(context.Context, string, int, int) (explore.Result, error) {
+	return f.res, nil
+}
+
+// A node comes back under the schema's names and types, so an agent can copy
+// a value straight into a query: flags are INT32 0/1, encrypted is 0/1/2, and
+// a zero flag is present rather than omitted.
+func TestRunCypher_NodesUseSchemaNamesAndTypes(t *testing.T) {
+	ec2 := explore.Node{ID: "i-0example", Type: "ec2_instance", Name: "web", Provider: "aws", AccountID: "111111111111",
+		Score: 80, ScoreKnown: true, Exposed: true, ToxicCombo: true, Public: true, Encryption: explore.EncryptionUnknown, MaxScore: 64,
+		InternetHops: explore.NewReachDistance(0)}
+	role := explore.Node{ID: "arn:aws:iam::111111111111:role/app", Type: "iam_role", Name: "app", Provider: "aws", TrustEntry: "service"}
+	repo := explore.Node{ID: "example-org/repo", Type: "github_repo", Name: "repo", Provider: "github"}
+	h := cypherHandler(resultCypher{explore.Result{Nodes: []explore.Node{ec2, role, repo}}})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (a) RETURN a LIMIT 3"})
+	nodes := out["nodes"].([]any)
+	require.Len(t, nodes, 3)
+
+	a := nodes[0].(map[string]any)
+	for k, want := range map[string]float64{"exposed": 1, "toxic_combo": 1, "public": 1, "has_kev": 0, "exploitable": 0,
+		"encrypted": 2, "score": 80, "max_score": 64, "privesc_count": 0, "public_tier": 0, "internet_hops": 0} {
+		require.Equal(t, want, a[k], k)
+	}
+	require.NotContains(t, a, "encryption", "the column is named encrypted")
+
+	r := nodes[1].(map[string]any)
+	require.Equal(t, "service", r["trust_entry"])
+	require.Equal(t, float64(0), r["exposed"])
+	require.Equal(t, float64(-2), r["internet_hops"], "unmeasured reach stays -2")
+	require.NotContains(t, r, "encrypted", "IamRole declares no encrypted column")
+
+	g := nodes[2].(map[string]any)
+	require.Equal(t, "example-org/repo", g["id"])
+	require.Equal(t, "github", g["provider"])
+	require.NotContains(t, g, "exposed", "Repo declares no signal columns")
+	require.NotContains(t, g, "score")
+	// score_known as the REST node carries it: a measured score on the
+	// instance, unknown on the repo (its label has no score column).
+	require.Equal(t, true, a["score_known"])
+	require.Equal(t, false, g["score_known"])
 }

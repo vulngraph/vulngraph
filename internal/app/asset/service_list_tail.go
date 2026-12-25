@@ -64,7 +64,7 @@ func (l *Lister) tailOr(ctx context.Context, req ListRequest, f Filter, page Pag
 // tail reads a page of a ranked order's tail: the assets matching f that the
 // ranking did not include, in tailSort order, resuming after inner.
 func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner string) (Page, error) {
-	ranked, err := l.rank(ctx, req.Risk, req.Rank)
+	ranked, err := l.rank(ctx, req.Risk, rankScopeOf(f), req.Rank)
 	if err != nil {
 		return Page{}, err
 	}

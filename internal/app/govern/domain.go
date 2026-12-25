@@ -65,10 +65,19 @@ type QueueItem struct {
 	// UnusedCount is how many of the cluster's findings sit on a resource that
 	// looks decommissioned (finding.Unused: stale / inactive / orphaned). "17 of
 	// 23 targets unused" is the evidence a governor bulk-approves on.
-	UnusedCount   int
-	Count         int      // findings in this cluster
-	Resources     int      // distinct resources affected
-	FindingIDs    []string // the decisions a resolve applies to
+	UnusedCount int
+	// StaleCount is how many of the cluster's decisions were made under an
+	// older reasoning logic version (reasoncache.Entry.Stale). Their plan text
+	// is never the card's Summary, and the cluster cannot be approved until
+	// they are decided again (ErrStalePlan).
+	StaleCount int
+	Count      int      // findings in this cluster
+	Resources  int      // distinct resources affected
+	FindingIDs []string // the decisions a resolve applies to
+	// PlanDigest identifies the summary and blast radius the card shows
+	// (reasoncache.PlanDigest); an approval sends it back and is refused when
+	// the plan changed since (ErrPlanChanged).
+	PlanDigest    string
 	SampleTargets []string // a few resource ids, for display
 	// DecidedAt is the MOST RECENT fresh-reasoning timestamp across every
 	// finding in this cluster (clusterQueue takes the max) — not when this
@@ -151,6 +160,11 @@ type ResolveInput struct {
 	Verdict     Verdict
 	Actor       string
 	Note        string
+	// PlanDigest is the digest of the plan the approver was shown
+	// (QueueItem.PlanDigest, or a decision's on the trail). Required for an
+	// approval or a risk acceptance, which are refused with ErrPlanChanged
+	// when it does not match what the decisions show now.
+	PlanDigest string
 }
 
 // ExecutedFix is a decision's fix the executor actually carried out. The asset
@@ -178,6 +192,15 @@ var (
 	// decisions: mixed action classes, an action class that differs from the
 	// queue's, or an email link whose decisions have since changed.
 	ErrTargetMismatch = errors.New("govern: targets do not match the pending decisions")
+	// ErrStalePlan means an approval targets a decision made under an older
+	// reasoning logic version: its plan may say what the current logic
+	// forbids, so a person must not approve it as if it were current. Deny
+	// and risk-accept still resolve it.
+	ErrStalePlan = errors.New("govern: a decision was made under older reasoning logic and must be decided again before it is approved")
+	// ErrPlanChanged means an approval names a plan (summary and blast
+	// radius) the decisions no longer show: the person must review the
+	// current one.
+	ErrPlanChanged = errors.New("govern: the plan changed since it was shown")
 	// ErrLinkCannotApprove means an email link tried to approve an action
 	// class that needs a signed-in approver (see LinkCanApprove).
 	ErrLinkCannotApprove = errors.New("govern: this action class cannot be approved from an email link")

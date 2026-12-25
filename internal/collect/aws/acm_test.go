@@ -50,9 +50,12 @@ func TestACMDetailAsset_NoExpiryDateOmitsTheKey(t *testing.T) {
 type acmFake struct {
 	arns      []string
 	described map[string]time.Time
+	// failed are FAILED certificates: no key usage yet, so ACM leaves them out
+	// of a listing filtered on any KeyUsage value.
+	failed []string
 }
 
-func (f acmFake) ListCertificates(context.Context, *acm.ListCertificatesInput, ...func(*acm.Options)) (*acm.ListCertificatesOutput, error) {
+func (f acmFake) ListCertificates(_ context.Context, in *acm.ListCertificatesInput, _ ...func(*acm.Options)) (*acm.ListCertificatesOutput, error) {
 	out := &acm.ListCertificatesOutput{}
 	for _, arn := range f.arns {
 		out.CertificateSummaryList = append(out.CertificateSummaryList, acmtypes.CertificateSummary{
@@ -60,6 +63,15 @@ func (f acmFake) ListCertificates(context.Context, *acm.ListCertificatesInput, .
 			DomainName:     awssdk.String(arn + ".example.com"),
 			Status:         acmtypes.CertificateStatusIssued,
 		})
+	}
+	if in.Includes == nil || len(in.Includes.KeyUsage) == 0 {
+		for _, arn := range f.failed {
+			out.CertificateSummaryList = append(out.CertificateSummaryList, acmtypes.CertificateSummary{
+				CertificateArn: awssdk.String(arn),
+				DomainName:     awssdk.String(arn + ".example.com"),
+				Status:         acmtypes.CertificateStatusFailed,
+			})
+		}
 	}
 	return out, nil
 }
@@ -98,4 +110,36 @@ func TestCollectACMCerts_UndescribedCertificateCarriesNoExpiry(t *testing.T) {
 	require.Equal(t, "false", byID["arn:ok"]["expiring_soon"])
 	require.NotContains(t, byID["arn:denied"], "expiring_soon",
 		"a certificate the collector could not describe must not read as 'not expiring soon'")
+}
+
+// A FAILED certificate has no key usage, so a KeyUsage filter drops it from the
+// listing. "Every status" means the listing carries no KeyUsage filter.
+func TestCollectACMCerts_ListsFailedCertificates(t *testing.T) {
+	now := time.Now()
+	assets, err := collectACMCerts(context.Background(), acmFake{
+		arns:      []string{"arn:ok"},
+		described: map[string]time.Time{"arn:ok": now.Add(200 * 24 * time.Hour)},
+		failed:    []string{"arn:failed"},
+	}, "eu-west-1", "111111111111", now)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(assets))
+	for _, a := range assets {
+		ids = append(ids, a.ID)
+	}
+	require.ElementsMatch(t, []string{"arn:ok", "arn:failed"}, ids)
+}
+
+// in_use is an observation on both outcomes, so the expiry check can tell an
+// unattached certificate from one whose attachments were never read.
+func TestACMDetailAsset_InUseIsRecordedOnBothOutcomes(t *testing.T) {
+	now := time.Now()
+	unused := acmDetailAsset("arn:unused", &acmtypes.CertificateDetail{DomainName: awssdk.String("a.example.com")}, "eu-west-1", "111111111111", now)
+	require.Equal(t, "false", unused.Metadata["in_use"])
+	used := acmDetailAsset("arn:used", &acmtypes.CertificateDetail{
+		DomainName: awssdk.String("b.example.com"),
+		InUseBy:    []string{"arn:aws:elasticloadbalancing:eu-west-1:111111111111:loadbalancer/app/x/1"},
+	}, "eu-west-1", "111111111111", now)
+	require.Equal(t, "true", used.Metadata["in_use"])
+	summary := acmSummaryAsset("arn:summary", acmtypes.CertificateSummary{}, "eu-west-1", "111111111111", now)
+	require.NotContains(t, summary.Metadata, "in_use")
 }

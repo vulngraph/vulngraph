@@ -70,7 +70,7 @@ func TestResolve_NonPendingFindingIsRejected(t *testing.T) {
 	patterns := &fakePatternVerdicts{}
 	s := svc(verdicts, pendingOf("remediate", "f1"), s3Findings("f1", "f2"), outcomes, &fakeAudit{}).WithPatterns(patterns)
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1", "f2"}, Verdict: VerdictDenied, Actor: "admin@x.example",
 	})
 	require.ErrorIs(t, err, ErrNotPending)
@@ -85,13 +85,13 @@ func TestResolve_ActionClassComesFromThePendingDecision(t *testing.T) {
 	outcomes := &fakeOutcomes{}
 	s := svc(&fakeVerdicts{}, pendingOf("remediate", "f1"), s3Findings("f1"), outcomes, &fakeAudit{})
 
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, ActionClass: "observe", Verdict: VerdictApproved, Actor: "admin@x.example",
 	})
 	require.ErrorIs(t, err, ErrTargetMismatch, "a request naming a different class is refused")
 	require.Empty(t, outcomes.recorded)
 
-	require.NoError(t, s.Resolve(context.Background(), ResolveInput{
+	require.NoError(t, resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1"}, Verdict: VerdictDenied, Actor: "admin@x.example",
 	}))
 	require.Len(t, outcomes.recorded, 1)
@@ -104,7 +104,7 @@ func TestResolve_MixedActionClassesAreRejected(t *testing.T) {
 		{FindingID: "f2", ActionClass: "destroy"},
 	}}
 	s := svc(&fakeVerdicts{}, pending, s3Findings("f1", "f2"), &fakeOutcomes{}, &fakeAudit{})
-	err := s.Resolve(context.Background(), ResolveInput{
+	err := resolveShown(s, ResolveInput{
 		FindingIDs: []string{"f1", "f2"}, Verdict: VerdictApproved, Actor: "admin@x.example",
 	})
 	require.ErrorIs(t, err, ErrTargetMismatch)

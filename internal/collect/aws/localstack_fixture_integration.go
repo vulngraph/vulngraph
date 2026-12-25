@@ -55,7 +55,7 @@ func (LocalStackSyncFixture) Collect(ctx context.Context, _ map[string]string) (
 	}
 	result.Assets = append(result.Assets, volumes...)
 	cfg.BaseEndpoint = sdk.String("http://vg-sync-ecs:5000")
-	services, links, ecsPartial, err := collectECSResources(ctx, ecs.NewFromConfig(cfg), nil, cfg.Region, account, now)
+	services, links, ecsPartial, err := collectECSResources(ctx, ecs.NewFromConfig(cfg), cfg.Region, account, now)
 	if err != nil {
 		return collect.Result{}, err
 	}

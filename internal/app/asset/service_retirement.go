@@ -72,6 +72,18 @@ func observedBeforeDeletion(observed, cutoff time.Time) bool {
 	return observed.Before(cutoff)
 }
 
+// RetireSupersededEdges deletes the stored versions of edges a complete edge
+// set (collect.Result.CompleteEdgeSets) no longer holds, older than before.
+func (s *Service) RetireSupersededEdges(ctx context.Context, edges []Edge, before time.Time) error {
+	for start := 0; start < len(edges); start += maxSupersededEdges {
+		batch := edges[start:min(start+maxSupersededEdges, len(edges))]
+		if err := s.markedDelete(ctx, func() error { return s.repo.RetireSupersededEdges(ctx, batch, before) }); err != nil {
+			return fmt.Errorf("RetireSupersededEdges: %w", err)
+		}
+	}
+	return nil
+}
+
 func (s *Service) RetireAssets(ctx context.Context, deletions map[string]time.Time) ([]string, error) {
 	var ids []string
 	err := s.markedDelete(ctx, func() error {

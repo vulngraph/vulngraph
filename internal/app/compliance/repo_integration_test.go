@@ -4,6 +4,7 @@ package compliance
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -241,7 +242,10 @@ func TestCHInventory_SamplesNameMembersAndDropUnseenRows(t *testing.T) {
 // A row in a region its connector's sync leaves out is kept only when its
 // region's scope read it (asset.MetaReadScope), and then as an unread sample
 // of its own, never as current evidence; a globally listed row there (an S3
-// bucket the global scope lists) the sweep no longer returns is dropped.
+// bucket the global scope lists) the sweep no longer returns is dropped. A
+// fresh row in a region an admin excluded is unread too, whichever scope read
+// it, and even for a connector with no sweep. Unread samples carry their
+// region.
 func TestCHInventory_UnreadRegionRowsAreUnreadSamples(t *testing.T) {
 	ctx := context.Background()
 	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
@@ -250,31 +254,44 @@ func TestCHInventory_UnreadRegionRowsAreUnreadSamples(t *testing.T) {
 
 	suffix := time.Now().Format("150405.000000")
 	marker := "compliance_it_u_" + suffix
-	swept := "conn-unread-" + suffix
-	ids := []string{"cmp-it-u1-" + suffix, "cmp-it-u2-" + suffix, "cmp-it-u3-" + suffix}
-	t.Cleanup(func() { _ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN (?, ?, ?)", ids[0], ids[1], ids[2]) })
+	swept, unswept := "conn-unread-"+suffix, "conn-unswept-"+suffix
+	ids := []string{"cmp-it-u1-" + suffix, "cmp-it-u2-" + suffix, "cmp-it-u3-" + suffix, "cmp-it-u4-" + suffix, "cmp-it-u5-" + suffix}
+	t.Cleanup(func() {
+		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN (?, ?, ?, ?, ?)", ids[0], ids[1], ids[2], ids[3], ids[4])
+	})
 	now := time.Now().Truncate(time.Second)
 	old := now.Add(-72 * time.Hour)
-	bucket := func(id, region, scope string, seen time.Time) asset.Asset {
-		md := map[string]string{marker: "1", "prov_connector_id": swept, asset.MetaReadScope: scope}
+	bucket := func(id, conn, region, scope string, seen time.Time) asset.Asset {
+		md := map[string]string{marker: "1", "prov_connector_id": conn, asset.MetaReadScope: scope}
 		return asset.Asset{ID: id, Provider: asset.ProviderAWS, Type: "s3_bucket", Name: id, Region: region, LastSeen: seen, Metadata: md}
 	}
 	require.NoError(t, asset.NewService(asset.NewCHRepo(ch)).IngestAssets(ctx, []asset.Asset{
-		bucket(ids[0], "us-east-1", asset.ReadScopeRegion, now),
-		bucket(ids[1], "eu-west-1", asset.ReadScopeRegion, old),
-		bucket(ids[2], "eu-west-1", asset.ReadScopeGlobal, old),
+		bucket(ids[0], swept, "us-east-1", asset.ReadScopeRegion, now),
+		bucket(ids[1], swept, "eu-west-1", asset.ReadScopeRegion, old),
+		bucket(ids[2], swept, "eu-west-1", asset.ReadScopeGlobal, old),
+		bucket(ids[3], swept, "eu-west-1", asset.ReadScopeGlobal, now),
+		bucket(ids[4], unswept, "ap-south-1", asset.ReadScopeGlobal, now),
 	}))
 
 	samples, err := NewCHInventory(ch).Samples(ctx, EvidenceSpec{Types: []string{"s3_bucket"}, Keys: []string{marker},
-		Sweeps: []ConnectorSweep{{ConnectorID: swept, Before: now.Add(-time.Hour), Unread: []string{"eu-west-1"}}}})
+		Sweeps:   []ConnectorSweep{{ConnectorID: swept, Before: now.Add(-time.Hour), Unread: []string{"eu-west-1"}}},
+		Excluded: []ConnectorRegions{{ConnectorID: swept, Regions: []string{"eu-west-1"}}, {ConnectorID: unswept, Regions: []string{"ap-south-1"}}}})
 	require.NoError(t, err)
 	byUnread := map[bool][]string{}
+	region := map[string]string{}
 	for _, sm := range samples {
 		if _, ok := sm.Metadata[marker]; ok {
 			byUnread[sm.Unread] = append(byUnread[sm.Unread], sm.MemberIDs...)
+			for _, id := range sm.MemberIDs {
+				region[id] = sm.Region
+			}
 		}
 	}
+	slices.Sort(byUnread[true])
 	require.Equal(t, []string{ids[0]}, byUnread[false], "the row the sync read is current evidence")
-	require.Equal(t, []string{ids[1]}, byUnread[true], "a regionally read row in an unread region is kept, as unread")
+	require.Equal(t, []string{ids[1], ids[3], ids[4]}, byUnread[true],
+		"a regionally read row in an unread region is kept as unread, and so is any row in an admin-excluded region")
 	require.NotContains(t, append(byUnread[false], byUnread[true]...), ids[2], "a globally listed bucket the sweep no longer returns is gone")
+	require.Equal(t, map[string]string{ids[0]: "", ids[1]: "eu-west-1", ids[3]: "eu-west-1", ids[4]: "ap-south-1"}, region,
+		"an unread sample names its region; a read one none")
 }

@@ -52,11 +52,14 @@ type Sample struct {
 	asset.Asset
 	Members   int
 	MemberIDs []string
-	// Unread: the shape's rows sit in a region their connector's latest sync
-	// left out (excluded or unreachable), kept as unread, not current. They
-	// may name missing evidence but never give a check evaluated credit: that
-	// region's findings are excluded too, so a check evaluated on them alone
-	// would read passing on evidence nothing read.
+	// Unread: the shape's rows sit in a region an admin excluded from their
+	// connector, or in one their connector's latest sync left out and were
+	// kept unseen (EvidenceSpec). They may name missing evidence but never
+	// give a check evaluated credit: an excluded region's findings are left
+	// out, and an unseen row was read by nothing current, so a check
+	// evaluated on them would read passing on evidence that could not fail
+	// it. An unread sample carries its rows' region (Asset.Region); a read
+	// one carries none.
 	Unread bool
 }
 
@@ -333,7 +336,8 @@ type assessment struct {
 	// why is, for a check that evaluated nothing, the Gap* reason.
 	why map[string]string
 	// missing is, for a GapMissingEvidence check, the live assets that lack
-	// what it reads.
+	// what it reads, and for a GapUnreadRegions check the unread assets it
+	// grades and their regions.
 	missing    map[string]missingAssets
 	outOfScope map[string]bool
 	stale      map[string]bool
@@ -425,18 +429,57 @@ func (s *Service) assessedChecks(ctx context.Context) (assessment, error) {
 			ev.provider[id], ev.stale[id] = string(p), ce.Stale
 		}
 		ev.evaluated[id], ev.why[id] = s.checkEvaluated(id, assets)
-		if ev.why[id] == GapMissingEvidence {
+		switch ev.why[id] {
+		case GapMissingEvidence:
 			ev.missing[id] = s.missingEvidence(id, samples)
+		case GapNoAssets:
+			if unread := s.unreadAssets(id, samples); unread.n > 0 {
+				ev.why[id], ev.missing[id] = GapUnreadRegions, unread
+			}
 		}
 	}
 	return ev, nil
 }
 
 // missingAssets is how many live assets lack what a check reads, and up to
-// MaxUnassessedAssetIDs of their IDs, sorted.
+// MaxUnassessedAssetIDs of their IDs, sorted; for unread assets, also their
+// regions.
 type missingAssets struct {
-	n   int
-	ids []string
+	n       int
+	ids     []string
+	regions []string
+}
+
+// unreadAssets is the unread assets a check grades (Sample.Unread) and the
+// regions they sit in. Nonzero only matters for a check no read asset
+// reaches: it is unassessed because its regions went unread, not because the
+// estate holds nothing it grades.
+func (s *Service) unreadAssets(id string, samples []Sample) missingAssets {
+	var out missingAssets
+	for _, sm := range samples {
+		if sm.Unread && s.appliesTo(id, sm.Asset) {
+			out.n, out.ids = out.n+sm.Members, append(out.ids, sm.MemberIDs...)
+			out.regions = append(out.regions, sm.Region)
+		}
+	}
+	slices.Sort(out.ids)
+	out.ids = slices.Compact(out.ids)
+	if len(out.ids) > MaxUnassessedAssetIDs {
+		out.ids = out.ids[:MaxUnassessedAssetIDs]
+	}
+	slices.Sort(out.regions)
+	out.regions = slices.Compact(out.regions)
+	return out
+}
+
+// appliesTo is whether check id grades a: a registry check by AppliesTo, a
+// CIEM rule by its scope's provider and types.
+func (s *Service) appliesTo(id string, a asset.Asset) bool {
+	if chk, ok := s.registry.ByID(id); ok {
+		return chk.AppliesTo(a)
+	}
+	sc, ok := ciemScopeFor(id)
+	return ok && a.Provider == sc.provider && slices.Contains(sc.types, a.Type)
 }
 
 // missingEvidence is the live assets a check applies to but cannot evaluate:
@@ -467,6 +510,7 @@ func (s *Service) missingEvidence(id string, samples []Sample) missingAssets {
 func (s *Service) inventorySpec(conns []connector.Connector, ids []string) EvidenceSpec {
 	spec := s.evidenceSpec(ids)
 	spec.Sweeps = connectorSweeps(conns, s.now())
+	spec.Excluded = connectorExclusions(conns)
 	return spec
 }
 
@@ -609,8 +653,11 @@ func (s *Service) unassessedChecks(c Control, ev assessment) []UnassessedCheck {
 				u.EvidenceKeys = []string{ciem.MetaPrivilegeTier}
 			}
 		}
-		if u.Reason == GapMissingEvidence {
+		switch u.Reason {
+		case GapMissingEvidence:
 			u.Assets, u.AssetIDs = ev.missing[id].n, ev.missing[id].ids
+		case GapUnreadRegions:
+			u.Assets, u.AssetIDs, u.Regions = ev.missing[id].n, ev.missing[id].ids, ev.missing[id].regions
 		}
 		out = append(out, u)
 	}

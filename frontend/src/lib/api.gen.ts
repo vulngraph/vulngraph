@@ -156,7 +156,7 @@ export interface paths {
         };
         /**
          * The Assets page list, searched, filtered, sorted and paginated
-         * @description The inventory filters apply in every order. The risk and findings orders and the finding filters (kev, must_fix, risk_band, min_risk) are cut from the finding store's estate-wide ranking, its top 2000 resources with open findings, and the filters narrow within those (rank_window, rank_truncated). Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
+         * @description The inventory filters apply in every order. The risk and findings orders and the finding filters (kev, must_fix, risk_band, min_risk) are cut from the finding store's ranking within the type, else the kind, filtered (estate-wide with neither), its top 2000 resources with open findings, and the filters narrow within those (rank_window, rank_truncated). Live inventory only (dead ephemeral resources and IaC declarations are excluded). Each row explains itself: its worst finding (why), owner, environment, account name, exposure claim and, for a package or container image, where it is installed (footprint). Binary packages of one source package and version on the same page are one row (group, members).
          */
         get: operations["listAssets"];
         put?: never;
@@ -216,7 +216,7 @@ export interface paths {
         };
         /**
          * Counts beside the Assets page filter chips
-         * @description Estate-wide counts of the live inventory by distinct id, not narrowed by the page's other filters. A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
+         * @description Counts of the live inventory by distinct id, within the kind asked for (estate-wide without one), not narrowed by the page's other filters. The kinds list, the tabs' counts, is always estate-wide. A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
          */
         get: operations["getAssetFacets"];
         put?: never;
@@ -2799,6 +2799,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cost/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * AWS spend (actual) over the last 30 stored days
+         * @description Actual spend from AWS Cost Explorer on the basis `basis` states: daily AmortizedCost (usage at on-demand rates, Savings Plan and Reserved Instance covered usage at its effective rate with commitment fees spread over the term, Support and other fees; credits, refunds and tax excluded), USD, grouped by service and linked AWS account. Spend is keyed by the AWS account it belongs to, so an account read by two connectors (an organization's management account and the member's own) counts once. The window is the 30 days ending at the newest stored day; a `daily` row with `provisional` true is some connector's newest day, which Cost Explorer may still revise. `total_usd` is absent when `collected` is false (unknown, never $0). `connectors` lists every enabled AWS connector: one with no stored row in the window has `priced` false and is counted in `connectors_not_priced`. A `daily` row with `accounts_reporting` 0 holds no data, not $0 spend. MCP get_cost_summary returns this same body as `spend`.
+         */
+        get: operations["getCostSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cost/opportunities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Idle resources priced as estimated monthly savings
+         * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this same body as `savings`.
+         */
+        get: operations["listCostOpportunities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2919,6 +2959,23 @@ export interface components {
             };
             /** Format: date-time */
             last_seen: string;
+            /** @description Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many of the repository's packages, have been checked against advisories (refresh_osv) yet. Only a checked package has a measured risk: any other state sets risk_known false (its finding_count of 0 is not a clean result), and a repository with any package that is not checked has risk_known false too. Absent for other types. */
+            advisory_check?: {
+                /**
+                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
+                 * @enum {string}
+                 */
+                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "unknown";
+                /** Format: date-time */
+                checked_at?: string;
+                reason?: string;
+                /** @description On a repository, the packages its SBOM lists that were judged (at most 2000). */
+                packages?: number;
+                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed. */
+                not_checked?: number;
+                /** @description The repository lists more packages than were judged, so not_checked is a floor. */
+                not_checked_lower_bound?: boolean;
+            };
             /**
              * @description Deployment environment, classified from env/environment/stage/tier tags (incl. namespaced keys), then metadata, then the Kubernetes namespace, then a named account/project id. "unknown" is a real state (nothing matched, or the evidence conflicted) and is treated as production wherever it guards a change.
              * @enum {string}
@@ -2940,6 +2997,8 @@ export interface components {
             admin_denies?: string;
             /** @description Present (true) only beside admin_known false, when the principal's identity and boundary policies grant administrator authority and only its organization's service control policies, which were not read, keep the verdict unknown: admin policies, admin unconfirmed. Never admin. */
             admin_unless_scp?: boolean;
+            /** @description Present (true) only beside admin_known false, when the principal's own policies hold an admin-wide grant (every action on every resource, exact or approximate): an unconfirmed admin. admin_unless_scp beside it means only the unread SCPs keep it unknown; without it, a Condition, a boundary or a Deny may still narrow the grant. The identity summary counts unconfirmed admins by these same two fields. Never admin. */
+            admin_grant?: boolean;
         };
         /** @description The asset's worst open finding (by score, a KEV breaking ties) and the signals across all its open findings. max_score on the row is this finding's score. */
         AssetWhy: {
@@ -3022,9 +3081,9 @@ export interface components {
             next_cursor?: string;
             /** @enum {string} */
             sort: "last_seen" | "name" | "risk" | "findings";
-            /** @description For sort=risk or findings, or a finding filter: how many ranked resources the estate-wide ranking covered. 0 for an account-limited MCP caller, who is not told it. */
+            /** @description For sort=risk or findings, or a finding filter: how many ranked resources the ranking covered (read within the type filter, else the kind, else estate-wide). 0 for an account-limited MCP caller, who is not told it. */
             rank_window?: number;
-            /** @description The ranking stopped at its window, the estate-wide top 2000: lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
+            /** @description The ranking stopped at its window, the top 2000 of the type, else the kind, filtered (estate-wide with neither): lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
             /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
             rank_unranked_types?: string[];
@@ -3070,8 +3129,13 @@ export interface components {
             items: components["schemas"]["AssetFacetValue"][];
         };
         AssetFacets: {
+            /**
+             * @description The kind every count but kinds is within; empty is estate-wide.
+             * @enum {string}
+             */
+            kind: "" | "resource" | "code" | "software" | "identity";
             total: number;
-            /** @description Every kind, in page order, with its one-line definition. */
+            /** @description Every kind, in page order, with its one-line definition and its estate-wide count (the tabs). */
             kinds: {
                 /** @enum {string} */
                 id: "resource" | "code" | "software" | "identity";
@@ -3143,7 +3207,7 @@ export interface components {
         ImageOwner: {
             id: string;
             name: string;
-            /** @description How the link was derived (the defined_in edge's provenance), e.g. image_ref (a repository file names the image path) or tag_commit (the image tag is a commit of the repository). An OCI source label alone never links: it is unverified (owner_reason names it). */
+            /** @description How the link was derived (the defined_in edge's provenance): build_push (a repository workflow pushes the image), compose_build (a repository compose file builds it), tag_commit (the image tag is a commit of the repository) or oci_revision (the commit the image's own OCI revision annotation names, found by GitHub in the repository the annotation names). A file that only names the image (image_ref, on links drawn before this) is no lineage, and neither is an OCI source label alone: it is unverified (owner_reason names it). */
             provenance: string;
             /** @description The link's grade. A tag_commit link is low from a 7-9 character commit prefix and medium from 10 characters, or when the image's own OCI source annotation names the same repository and commit (oci_source agrees). */
             confidence?: string;
@@ -3900,7 +3964,7 @@ export interface components {
             type: "iam_role" | "iam_user";
             account_id: string;
             /** @enum {string} */
-            reason: "scps_unread" | "grant_unresolved" | "not_evaluated";
+            reason: "scps_unread" | "grant_unresolved";
         };
         /** @description Administrator authority over AWS IAM roles and users. A principal whose own fully read policies allow every action on every resource, but whose admin verdict could not be confirmed (most often because the organization's SCPs were not read), is counted in `unconfirmed` — never as an admin and never as not-admin. */
         IdentityAdmins: {
@@ -3908,7 +3972,7 @@ export interface components {
             confirmed: number;
             /** @description Principals with an admin-wide grant (possibly approximate, or beside a Deny) whose verdict is unknown. The whole population, not the listed page. */
             unconfirmed: number;
-            /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it), `not_evaluated` (no verdict stamped yet). */
+            /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it). Both read CIEM's stamps on the principal (`admin_unless_scp`, `admin_grant`), never the collector's hint; a principal CIEM has not stamped is in `unknown_by_reason.not_evaluated`. */
             unconfirmed_by_reason: {
                 [key: string]: number;
             };
@@ -3924,7 +3988,7 @@ export interface components {
             principals_truncated: boolean;
             /** @description Principals with no admin grant seen whose admin status is still unknown, so zero confirmed and zero unconfirmed with a nonzero `unknown` means admin is not established, never "no admins". Account roots are not counted here. */
             unknown: number;
-            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped and no grant hint yet). */
+            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped yet). */
             unknown_by_reason: {
                 [key: string]: number;
             };
@@ -4033,9 +4097,9 @@ export interface components {
             must_fix_reason?: string;
             /**
              * Format: date-time
-             * @description When the emitting check/collector last re-observed this finding. Absent until first stamped.
+             * @description When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent until first written.
              */
-            last_observed_at?: string;
+            last_recorded_at?: string;
             /**
              * Format: date-time
              * @description When the finding stopped being observed (fixed, or resource deleted). Absent while open; resolved findings appear only with include_resolved=true.
@@ -4065,6 +4129,8 @@ export interface components {
             next_cursor?: string;
             /** @description Only with `source_groups=true`. False when the source groups could not be read: no row then carries `source_group`, and findings of one source package may stand as separate rows. */
             source_groups_known?: boolean;
+            /** @description Only with `cluster`. False when the review queue's scan did not read every pending decision, so the cluster may hold more findings than these. */
+            cluster_complete?: boolean;
         };
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
@@ -4256,9 +4322,9 @@ export interface components {
             first_detected_at?: string;
             /**
              * Format: date-time
-             * @description When the emitting check last re-observed this finding. Absent when never set.
+             * @description When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent when never set.
              */
-            last_observed_at?: string;
+            last_recorded_at?: string;
             /**
              * Format: date-time
              * @description When the finding stopped being observed. Absent while it is open.
@@ -4376,6 +4442,22 @@ export interface components {
                 safety_band?: string;
                 /** Format: date-time */
                 decided_at?: string;
+                /** @description True when the plan was decided under an older reasoning logic version than the current one, which may read the evidence differently. summary and rationale are then empty: the plan is not the current rationale, and its text is under stale_summary and stale_rationale. A fresh decision is queued (requeued). */
+                stale?: boolean;
+                /** @description The reasoning logic version a stale plan was decided under; absent when none was recorded. */
+                logic_version?: string;
+                /** @description The current reasoning logic version, beside a stale plan. */
+                current_logic_version?: string;
+                /** @description Why the plan is stale, naming both versions. */
+                stale_reason?: string;
+                /** @description A stale plan's summary, kept for reference, never the current rationale. */
+                stale_summary?: string;
+                /** @description A stale plan's rationale, kept for reference, never the current rationale. */
+                stale_rationale?: string;
+                /** @description True when this read queued a fresh decision for a stale plan. Only an admin's or a signed-in session's read queues one; an API key or agent read never spends an LLM call. */
+                requeued?: boolean;
+                /** @description Beside a stale plan that was not queued, why: the finding is resolved, suppressed, alert-only or below the reasoning threshold, no LLM is configured, the read may not spend an LLM call, or the queue refused it. */
+                not_requeued_reason?: string;
             };
             exposure: {
                 /** @description Current finding evidence of a public grant or endpoint. */
@@ -4508,10 +4590,12 @@ export interface components {
             impact: {
                 /** @description Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false. */
                 dependents: number;
-                /** @description False when the dependents lookup failed, the collector could not read who relies on the resource, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. */
+                /** @description False when the dependents lookup failed, the collector could not read who relies on the resource, the resource is not in the inventory or graph, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. */
                 dependents_known: boolean;
                 /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001). */
                 dependents_lower_bound: boolean;
+                /** @description Beside dependents_known false, why, when it is the blast walk's own reason (for example "the resource is not in the graph yet"). */
+                dependents_unknown_reason?: string;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;
                 /** @description Evidence lines — what to look for before actioning. */
@@ -5165,6 +5249,8 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
             details?: string;
+            /** @description Identifies what this row shows (the plan summary, the blast radius and whether it is a floor, and the conclusion: outcome, action class, confidence and safety bands, guardrails). Set only on the row that is the finding's pending decision now; a historic row, or a row logged before decisions carried their evidence, has none and offers no approval. An approval from the trail sends it as the resolve plan_digest, and is refused with 409 when the pending decision now shows anything else. */
+            plan_digest?: string;
         };
         DecisionPage: {
             items: components["schemas"]["Decision"][];
@@ -5221,7 +5307,7 @@ export interface components {
             };
             /** @description insufficient_confidence escalations made in cold start (no outcome history yet for their key). */
             cold_start_escalations: number;
-            /** @description Findings with three or more logged escalations in the last 30 days. A finding kept open on unchanged evidence is logged once, so re-confirming it never counts again. */
+            /** @description Findings escalated three or more times in the last 30 days, each time on new evidence or a new conclusion (action class, confidence and safety bands, guardrails). count is the number of changes of evidence or conclusion among the finding's escalations in time order: consecutive rows that repeat one, such as those logged once per sweep before repeats were deduplicated, count once, and a finding that changes back to an earlier footing counts every change. */
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
         /** @description A follow-up question about the decision named in the path. */
@@ -5490,8 +5576,12 @@ export interface components {
             /** @description Findings in the cluster whose resource looks decommissioned (stale / inactive / orphaned) — the evidence for confident bulk approval. */
             unused_count?: number;
             count: number;
+            /** @description Decisions in the cluster made under an older reasoning logic version. Their plan is never the summary, and approving the cluster is refused (409) until they are decided again; deny and risk_accepted still resolve them. */
+            stale_count?: number;
             resources: number;
             finding_ids: string[];
+            /** @description Identifies what this card shows: the plan summary (case and whitespace aside), the blast radius and whether it is a floor, and the conclusion (outcome, action class, confidence and safety bands, guardrails). An approval or risk acceptance of the card sends it back as plan_digest, and is refused with 409 when any of it changed since. */
+            plan_digest: string;
             sample_targets?: string[];
             /** Format: date-time */
             decided_at: string;
@@ -5546,21 +5636,25 @@ export interface components {
             /** @enum {string} */
             verdict: "approved" | "risk_accepted" | "denied";
             note?: string;
+            /** @description Required to approve or accept risk: the plan_digest of the queue card or decision row the governor read. 409 when the decisions now show another plan summary, blast radius or conclusion (a person approves the plan they saw). Not needed to deny. */
+            plan_digest?: string;
         };
         UnassessedCheck: {
             check_id: string;
             /**
-             * @description no_assets: no live asset of the type the check grades. missing_evidence: some live asset lacks the evidence_keys the check reads (the collector did not read them). stale_cloud: the check read the estate but its cloud is stale (see the cloud's stale_connectors). unknown_check: nothing is known to evaluate the check ID.
+             * @description no_assets: no live asset of the type the check grades. missing_evidence: some live asset lacks the evidence_keys the check reads (the collector did not read them). stale_cloud: the check read the estate but its cloud is stale (see the cloud's stale_connectors). unknown_check: nothing is known to evaluate the check ID. unread_regions: every asset the check grades sits in a region its connector leaves out (excluded by an admin, or unreachable), so nothing current was read there (see regions).
              * @enum {string}
              */
-            reason: "no_assets" | "missing_evidence" | "stale_cloud" | "unknown_check";
+            reason: "no_assets" | "missing_evidence" | "stale_cloud" | "unknown_check" | "unread_regions";
             cloud: string;
             resource_type: string;
             evidence_keys: string[];
-            /** @description For missing_evidence, how many live assets lack the evidence_keys; 0 for any other reason. An asset row its connector's latest successful sync did not see is not a live asset. */
+            /** @description For missing_evidence, how many live assets lack the evidence_keys; for unread_regions, how many unread assets the check grades; 0 for any other reason. An asset row its connector's latest successful sync did not see is not a live asset. */
             assets: number;
-            /** @description For missing_evidence, up to 10 of those assets, sorted; empty for any other reason. */
+            /** @description For missing_evidence or unread_regions, up to 10 of those assets, sorted; empty for any other reason. */
             asset_ids: string[];
+            /** @description For unread_regions, the unread regions those assets sit in, sorted; empty for any other reason. */
+            regions: string[];
         };
         ComplianceException: {
             control_id: string;
@@ -5672,7 +5766,10 @@ export interface components {
                 reason: "partial_streak" | "no_recent_success" | "never_synced";
                 /** @description Consecutive partial syncs. */
                 partial_streak: number;
-                /** Format: date-time */
+                /**
+                 * Format: date-time
+                 * @description When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one.
+                 */
                 last_success_at: string | null;
                 /** @description The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none. */
                 note: string;
@@ -5688,7 +5785,7 @@ export interface components {
                 connector_name: string;
                 region: string;
                 /**
-                 * @description `unreachable`: never read in full, and unreachable from the collector's network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector's excluded_regions setting).
+                 * @description `unreachable`: unreachable from the collector's network on every sync for more than 24 hours, whether or not it was read in full before; `excluded`: an admin excluded it (the connector's excluded_regions setting).
                  * @enum {string}
                  */
                 reason: "unreachable" | "excluded";
@@ -5857,6 +5954,8 @@ export interface components {
             toxic_combo?: boolean;
             /** @description Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows. */
             score?: number;
+            /** @description True when score is the graph risk read from the node's own score column. Absent is unknown: a label with no score column, a Package (whose score is a finding score), or a read that does not carry the graph score. Show unknown, never 0. */
+            score_known?: boolean;
             /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. */
             max_score?: number;
             /** @description Count of privilege-escalation (ciem_privesc) findings on the asset. */
@@ -6028,6 +6127,10 @@ export interface components {
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */
             stale_seconds?: number;
+            /** @description How often a current graph's build time advances: one correlate sweep, which rebuilds the graph or stamps it current. Absent when the worker does not report it, or with last_built_at. */
+            refresh_interval_seconds?: number;
+            /** @description stale_seconds is more than two refresh intervals, so at least one sweep did not land and the graph lags the latest observations. Absent with refresh_interval_seconds: an unknown lag is never false. */
+            behind?: boolean;
             /** @description Migration sets still behind the binary, as "<db> <applied><<target>" (for example "clickhouse 34<35"). Present only while the state is waiting_for_migrations. */
             pending_migrations?: string[];
         };
@@ -6197,6 +6300,11 @@ export interface components {
              */
             read_at: string;
         };
+        NotOffered: {
+            region: string;
+            /** @description The service or listing, e.g. "sagemaker models". */
+            what: string;
+        };
         /** @enum {string} */
         ConnectorMode: "read_only" | "read_write";
         /**
@@ -6238,8 +6346,10 @@ export interface components {
             scope_reads_unknown?: boolean;
             /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
             excluded_regions?: string[];
-            /** @description AWS regions excluded as unreachable: never read in full, and unreachable from the collector's network on every sync for more than 24 hours. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. */
+            /** @description AWS regions excluded as unreachable: unreachable from the collector's network on every sync for more than 24 hours, and nothing collected from them, whether or not they were read in full before. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. Inventory read there before stays as last known and is not retired. An admin fixes the egress, or adds the region to excluded_regions to leave it out for good. */
             unreachable_regions?: string[];
+            /** @description Reads the collector found not offered where it looked: an AWS service, or one listing of one, that a region does not run (its endpoint does not exist, or the service answers that it does not implement the operation there). Not applicable: neither a coverage gap nor a clean read, so they do not make a sync partial and nothing in them counts as read. A denied read is never here; it stays a named gap in the sync note. */
+            not_offered?: components["schemas"]["NotOffered"][];
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).
@@ -6790,6 +6900,149 @@ export interface components {
              */
             last_run_at?: string;
         };
+        CostSpendSummary: {
+            /** @enum {string} */
+            kind: "actual";
+            source: string;
+            /** @description What the figure is: the Cost Explorer metric and which charges it includes. */
+            basis: string;
+            currency: string;
+            /** @description False: no spend is stored for any account, so every figure is unknown. */
+            collected: boolean;
+            window_days: number;
+            /** Format: date */
+            window_start?: string;
+            /** Format: date */
+            window_end?: string;
+            /** Format: date-time */
+            last_collected_at?: string;
+            /**
+             * Format: double
+             * @description Absent when collected is false.
+             */
+            total_usd?: number;
+            /** @description Distinct AWS accounts with spend in the window. */
+            accounts_billed: number;
+            /** @description Enabled AWS connectors. */
+            connectors_total: number;
+            connectors_reporting: number;
+            /** @description Enabled AWS connectors with no stored spend in the window. */
+            connectors_not_priced: number;
+            daily: {
+                /** Format: date */
+                date: string;
+                /** Format: double */
+                cost_usd: number;
+                /** @description 0 means no data for that day, not $0. */
+                accounts_reporting: number;
+                /** @description Some connector's newest stored day; Cost Explorer may still revise it. */
+                provisional: boolean;
+            }[];
+            services: {
+                service: string;
+                /** Format: double */
+                cost_usd: number;
+                /** Format: double */
+                last_7d_usd: number;
+                /** Format: double */
+                prior_7d_usd: number;
+            }[];
+            accounts: {
+                /** @description The AWS account; the connector id when account_known is false. */
+                account_id: string;
+                account_known: boolean;
+                /** Format: double */
+                cost_usd: number;
+                days_reported: number;
+                /** Format: date */
+                latest_date: string;
+                /** @description The connectors that read this account. */
+                connector_ids: string[];
+            }[];
+            connectors: {
+                connector_id: string;
+                name: string;
+                account_id?: string;
+                account_known: boolean;
+                /** @description The last collection outcome, as in GET /api/cost/status; empty when never attempted. */
+                outcome: string;
+                /** @description False: no stored spend in the window. */
+                priced: boolean;
+                /** @description AWS accounts this connector stored spend for. */
+                accounts: number;
+                /** Format: date */
+                latest_date?: string;
+            }[];
+            /** @description The last 7 complete days against the 7 before. Compare only when known is true. */
+            week: {
+                known: boolean;
+                reason?: string;
+                /** Format: date */
+                last_7d_start?: string;
+                /** Format: date */
+                last_7d_end?: string;
+                /** Format: date */
+                prior_7d_start?: string;
+                /** Format: date */
+                prior_7d_end?: string;
+                /** Format: double */
+                last_7d_usd: number;
+                /** Format: double */
+                prior_7d_usd: number;
+            };
+        };
+        CostOpportunity: {
+            asset_id: string;
+            /** @description The asset page in the UI, relative to the Vulngraph origin. */
+            asset_path: string;
+            name: string;
+            type: string;
+            region: string;
+            account_id: string;
+            /** @enum {string} */
+            reason: "unattached_volume" | "unassociated_ip";
+            evidence: string;
+            action: string;
+            priced: boolean;
+            /**
+             * Format: double
+             * @description Estimated; absent when priced is false.
+             */
+            monthly_usd?: number;
+            price_basis?: string;
+            not_priced_reason?: string;
+            owner?: string;
+            owner_known: boolean;
+            /** @enum {string} */
+            environment: "prod" | "staging" | "dev" | "unknown";
+            /** Format: date-time */
+            last_seen?: string;
+        };
+        CostOpportunities: {
+            /** @enum {string} */
+            kind: "estimated";
+            source: string;
+            pricing_basis: string;
+            currency: string;
+            /** @enum {string} */
+            period: "month";
+            /**
+             * Format: double
+             * @description Sum over priced items; absent when no figure can be given.
+             */
+            monthly_usd?: number;
+            /** @description True when unpriced, stale, truncated or unread idle resources mean the real figure can only be higher. */
+            monthly_is_floor: boolean;
+            priced: number;
+            not_priced: number;
+            /** @description Idle resources last seen over 48 hours ago; not listed or priced. */
+            stale: number;
+            /** @description More idle resources exist than were read. */
+            truncated: boolean;
+            /** @description Idle asset types with no inventory seen in the last 48 hours. */
+            unread_types: string[];
+            items: components["schemas"]["CostOpportunity"][];
+        };
     };
     responses: {
         /** @description Invalid input. */
@@ -7287,7 +7540,9 @@ export interface operations {
     };
     getAssetFacets: {
         parameters: {
-            query?: never;
+            query?: {
+                kind?: "resource" | "code" | "software" | "identity";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7303,6 +7558,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetFacets"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -7311,6 +7567,8 @@ export interface operations {
         parameters: {
             query: {
                 key: string;
+                /** @description Count only assets of this kind (the tab the filter is in); absent counts every kind. */
+                kind?: "resource" | "code" | "software" | "identity";
             };
             header?: never;
             path?: never;
@@ -7361,8 +7619,8 @@ export interface operations {
             query?: {
                 /** @description Max traversal hops. Default is the seed's own blast depth, 2, or 3 for a Kubernetes workload. */
                 depth?: number;
-                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a 422 that says why: its blast radius is unmeasured, not empty. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out and attack are the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. No direction follows an edge that records only that a file names the asset (an identifier mention). */
-                direction?: "out" | "in" | "both" | "attack";
+                /** @description Traversal direction: out (what this asset can reach, default), in (the stored incoming edges), both, attack (each edge the way an attacker moves along it, as the blast radius tools walk), or reached_by (the attack walk backwards: what can reach this asset, the internet sentinel included for an exposed asset and the security groups an ingress rule admits; lower_bound is always set, with why: no provider's inbound access is modelled in full, such as identities granted access by policy, Kubernetes RBAC subjects or repository collaborators). An attack walk from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a 422 that says why: its blast radius is unmeasured, not empty. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out and attack are the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. No direction follows an edge that records only that a file names the asset (an identifier mention). */
+                direction?: "out" | "in" | "both" | "attack" | "reached_by";
             };
             header?: never;
             path: {
@@ -8005,7 +8263,7 @@ export interface operations {
                 resource_id?: string;
                 /** @description only findings from this check (drill-down from a cluster). */
                 check_id?: string;
-                /** @description `detected` for newest-first; otherwise sorted by score. */
+                /** @description `detected` for newest-first by first_detected_at (when the finding first appeared, not its last re-observation); otherwise sorted by score. */
                 sort?: "detected";
                 limit?: number;
                 min_score?: number;
@@ -8023,12 +8281,18 @@ export interface operations {
                 environment?: "prod" | "staging" | "dev" | "unknown";
                 /** @description Only findings whose check id names this type (the server holds each rule). */
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
-                /** @description Only findings whose check id (or, for github, source) names this provider. */
-                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on, or for a package the provider of every image, host or repository that ships it; a resource that resolves to no provider falls back to its check id prefix. unknown selects the findings that resolve to none. */
+                provider?: "aws" | "azure" | "cloudflare" | "gcp" | "github" | "google" | "kubernetes" | "oci" | "okta" | "unknown";
                 /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
                 checks?: string;
+                /** @description Only these exact finding ids, comma-separated (at most 500); a queue cluster or escalation hotspot links its own findings. */
+                ids?: string;
+                /** @description Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), read again from a queue scan of its action class, whatever its size; it may differ from the card that linked here when decisions were resolved or added since, or when the card's unfiltered queue was cut. Not with `ids`; 404 when no pending cluster has the key. */
+                cluster?: string;
+                /** @description `true` keeps only live evidence, as a compliance control counts it: no IaC declaration and no verified-gone resource. Needs exactly one check (`check_id`, or `checks` naming one); otherwise a 400. */
+                live_only?: "true";
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
                 cursor?: string;
                 /** @description `true` adds each supply-chain package finding's `source_group` and the page's `source_groups_known`, so a list can fold binary siblings of one source package. */
@@ -8051,6 +8315,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getFindingsSummary: {
@@ -8082,8 +8347,8 @@ export interface operations {
                 source?: string;
                 /** @description Only findings whose check id names this type (the server holds each rule). */
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
-                /** @description Only findings whose check id (or, for github, source) names this provider. */
-                provider?: "aws" | "gcp" | "github" | "kubernetes";
+                /** @description Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on, or for a package the provider of every image, host or repository that ships it; a resource that resolves to no provider falls back to its check id prefix. unknown selects the findings that resolve to none. */
+                provider?: "aws" | "azure" | "cloudflare" | "gcp" | "github" | "google" | "kubernetes" | "oci" | "okta" | "unknown";
                 /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
@@ -8113,7 +8378,7 @@ export interface operations {
     getCostAtRisk: {
         parameters: {
             query?: {
-                /** @description Minimum worst finding score per resource (default 60). */
+                /** @description Minimum worst finding score per resource (default 61, the floor of the high band). */
                 min_score?: number;
                 /** @description Maximum ranked rows to return (default 200). Does not affect `total`. */
                 limit?: number;
@@ -11549,6 +11814,49 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getCostSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Spend summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostSpendSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listCostOpportunities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Savings opportunities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostOpportunities"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
 }

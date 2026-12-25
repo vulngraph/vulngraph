@@ -1958,7 +1958,7 @@ var derivedHookKeys = map[string][]string{
 // package-level func, const and var it reaches. Registry.Fingerprint includes
 // it, so editing a check's logic forces one full-asset re-check per connector.
 var derivedLogicDigests = map[string]string{
-	"acm-cert-expiring-soon":                                          "67f6b5a7b772ba5c",
+	"acm-cert-expiring-soon":                                          "7e7afcb724d9253b",
 	"acm-cert-non-pqc":                                                "f2761855cdd14e0c",
 	"aws-access-analyzer-disabled":                                    "a0fe7ec5fcddec05",
 	"aws-account-no-security-contact":                                 "52a0c7df9c0a25b4",

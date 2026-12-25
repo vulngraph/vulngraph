@@ -8,12 +8,14 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// Facets are the counts beside the Assets page's filter chips, estate-wide.
-// The dimension counts are required; the tag keys, the tag owners and the
-// account names each say whether they were read, so an unread list shows as
-// unknown rather than as "no tags".
+// Facets are the counts beside the Assets page's filter chips: within Kind
+// when one is asked for, else estate-wide. ByKind, the tabs' own counts, is
+// always estate-wide. The dimension counts are required; the tag keys, the
+// tag owners and the account names each say whether they were read, so an
+// unread list shows as unknown rather than as "no tags".
 type Facets struct {
 	FacetDims
+	Kind             Kind
 	TagKeys          []FacetCount
 	TagKeysKnown     bool
 	TagKeysTruncated bool
@@ -23,19 +25,27 @@ type Facets struct {
 	AccountNames     map[string]string
 }
 
-// Facets reads the filter counts.
-func (l *Lister) Facets(ctx context.Context) (Facets, error) {
+// Facets reads the filter counts within kind ("" for the whole estate). A
+// kind tab showed estate-wide counts (an account larger than the whole tab,
+// GitHub's assets on the cloud tab), which selecting them there never
+// returned.
+func (l *Lister) Facets(ctx context.Context, kind Kind) (Facets, error) {
 	dims, err := l.repo.FacetDims(ctx)
 	if err != nil {
 		return Facets{}, fmt.Errorf("Facets: %w", err)
 	}
-	out := Facets{FacetDims: dims}
-	if out.TagKeys, out.TagKeysTruncated, err = l.repo.TagKeyFacets(ctx); err != nil {
+	out := Facets{FacetDims: dims, Kind: kind}
+	if kind != "" {
+		scoped := dims.Kinds[kind]
+		scoped.ByKind = dims.ByKind
+		out.FacetDims = scoped
+	}
+	if tags, err := l.repo.TagKeyFacets(ctx); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("asset facets: tag keys unreadable")
 	} else {
-		out.TagKeysKnown = true
+		out.TagKeys, out.TagKeysTruncated, out.TagKeysKnown = tags[kind].Items, tags[kind].Truncated, true
 	}
-	if out.Owners, out.OwnersTruncated, err = l.ownerFacets(ctx); err != nil {
+	if out.Owners, out.OwnersTruncated, err = l.ownerFacets(ctx, kind); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("asset facets: owners unreadable")
 	} else {
 		out.OwnersKnown = true
@@ -46,21 +56,22 @@ func (l *Lister) Facets(ctx context.Context) (Facets, error) {
 	return out, nil
 }
 
-// ownerFacets counts the owner tags (configured and stored keys) folded into
-// their alias groups, most used first. An asset holds one tag owner, so the
-// counts of a group's labels add up without counting an asset twice. Owners
-// named only by CODEOWNERS or a declaring repository are resolved per asset
-// and not counted here; the owner filter still matches them.
-func (l *Lister) ownerFacets(ctx context.Context) ([]FacetCount, bool, error) {
+// ownerFacets counts the owner tags (configured and stored keys) within kind,
+// folded into their alias groups, most used first. An asset holds one tag
+// owner, so the counts of a group's labels add up without counting an asset
+// twice. Owners named only by CODEOWNERS or a declaring repository are
+// resolved per asset and not counted here; the owner filter still matches
+// them, and the page's owner menu takes any team typed into it.
+func (l *Lister) ownerFacets(ctx context.Context, kind Kind) ([]FacetCount, bool, error) {
 	cfg, err := l.svc.OwnerConfig(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("ownerFacets: %w", err)
 	}
-	raw, truncated, err := l.repo.OwnerFacets(ctx, cfg.Keys(l.ownerKeys))
+	raw, err := l.repo.OwnerFacets(ctx, cfg.Keys(l.ownerKeys))
 	if err != nil {
 		return nil, false, fmt.Errorf("ownerFacets: %w", err)
 	}
-	return foldOwnerFacets(raw, cfg.Aliases), truncated, nil
+	return foldOwnerFacets(raw[kind].Items, cfg.Aliases), raw[kind].Truncated, nil
 }
 
 // foldOwnerFacets keys every count by its owner's NormalizeOwner form, then
@@ -110,9 +121,9 @@ func (l *Lister) OwnerKeySuggestions(ctx context.Context) ([]FacetCount, bool, e
 }
 
 // TagValues reads the most used values of one tag key, for the tag filter's
-// autocomplete.
-func (l *Lister) TagValues(ctx context.Context, key string) ([]FacetCount, bool, error) {
-	vals, truncated, err := l.repo.TagValueFacets(ctx, key)
+// autocomplete, within kind when it is set (the tab the filter is in).
+func (l *Lister) TagValues(ctx context.Context, key string, kind Kind) ([]FacetCount, bool, error) {
+	vals, truncated, err := l.repo.TagValueFacets(ctx, key, kind)
 	if err != nil {
 		return nil, false, fmt.Errorf("TagValues: %w", err)
 	}

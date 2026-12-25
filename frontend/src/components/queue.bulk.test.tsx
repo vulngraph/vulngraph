@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { renderWithClient, testClient } from "../test/render";
@@ -24,6 +25,12 @@ function item(key: string): QueueItem {
 }
 
 const group = [item("a"), item("b"), item("c")];
+
+// A single card links its cluster's findings, so it renders inside a router.
+function renderCard(q: QueueItem) {
+  const root = createRootRoute({ component: () => <QueueCard item={q} isAdmin /> });
+  renderWithClient(<RouterProvider router={createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) })} />);
+}
 
 function confirmBulk(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
@@ -105,9 +112,24 @@ test("a failed single verdict shows an error instead of failing silently", async
     http.post("/api/queue/resolve", () => HttpResponse.json({ detail: "insufficient role" }, { status: 403 })),
   );
 
-  renderWithClient(<QueueCard item={item("solo")} isAdmin />);
-  fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+  renderCard(item("solo"));
+  fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't record the verdict: You don't have permission/);
   expect(screen.getByRole("button", { name: /Approve/ })).toBeEnabled();
+});
+
+test("an approval sends back the digest of the plan its card showed", async () => {
+  const bodies: { plan_digest?: string }[] = [];
+  server.use(
+    http.post("/api/queue/resolve", async ({ request }) => {
+      bodies.push((await request.json()) as { plan_digest?: string });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  renderCard({ ...item("solo"), plan_digest: "digest-of-the-card" });
+  fireEvent.click(await screen.findByRole("button", { name: /Approve/ }));
+
+  await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ plan_digest: "digest-of-the-card" })]));
 });

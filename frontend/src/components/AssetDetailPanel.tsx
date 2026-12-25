@@ -16,6 +16,7 @@ import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
 import { useAssetClassification, ClassificationBadges } from "./DataClassification";
 import { AssetChangeRows } from "./AssetChangeRows";
+import { changeCountLabel } from "../lib/assetMetadata";
 import { GraphRetrying, graphRetryText } from "./GraphRetrying";
 
 // AssetDetailPanel — slide-in drawer from the right showing key asset facts,
@@ -572,7 +573,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
             {changeItems.length > 0 && (
               <Disclosure
                 label="Change history"
-                summary={`${changeItems.length} recent change${changeItems.length !== 1 ? "s" : ""}`}
+                summary={changeCountLabel(changeItems)}
               >
                 <AssetChangeRows changes={changeItems} />
               </Disclosure>

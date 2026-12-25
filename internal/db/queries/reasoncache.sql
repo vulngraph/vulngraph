@@ -39,12 +39,13 @@ INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,
     confidence_band, confidence_score, effective_n, sample_count, blast_radius, blast_radius_known,
     cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint,
-    blast_radius_lower_bound
+    blast_radius_lower_bound, logic_version, evidence_fingerprint
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint        = EXCLUDED.fingerprint,
     context_fingerprint = EXCLUDED.context_fingerprint,
+    evidence_fingerprint = EXCLUDED.evidence_fingerprint,
     plan_action_class  = EXCLUDED.plan_action_class,
     plan_summary       = EXCLUDED.plan_summary,
     plan_rationale     = EXCLUDED.plan_rationale,
@@ -59,4 +60,14 @@ ON CONFLICT (finding_id) DO UPDATE SET
     cove_concerns      = EXCLUDED.cove_concerns,
     decided_at         = EXCLUDED.decided_at,
     safety_band        = EXCLUDED.safety_band,
-    escalation_reason  = EXCLUDED.escalation_reason;
+    escalation_reason  = EXCLUDED.escalation_reason,
+    logic_version      = EXCLUDED.logic_version;
+
+-- name: ListStaleReasoning :many
+-- Findings whose cached plan was decided under another reasoning logic
+-- version than the current one, oldest decision first: what the stale-reason
+-- sweep re-decides, a bounded window per run.
+SELECT finding_id FROM reasoning_cache
+WHERE logic_version <> $1
+ORDER BY decided_at
+LIMIT $2;

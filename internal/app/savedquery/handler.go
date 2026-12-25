@@ -213,14 +213,20 @@ func (h *Handler) Runs(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list runs failed"))
 		return
 	}
-	out := make([]runResponse, len(runs))
+	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"runs": NewRunsResponse(runs)})
+}
+
+// NewRunsResponse is the runs of GET /api/saved-queries/{id}/runs.
+func NewRunsResponse(runs []Run) []RunResponse {
+	out := make([]RunResponse, len(runs))
 	for i, run := range runs {
 		out[i] = toRunResponse(run)
 	}
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"runs": out})
+	return out
 }
 
-type runResponse struct {
+// RunResponse is one saved-query run on the wire.
+type RunResponse struct {
 	RanAt     string `json:"ran_at"`
 	NodeCount int    `json:"node_count"`
 	EdgeCount int    `json:"edge_count"`
@@ -232,8 +238,8 @@ type runResponse struct {
 // toRunResponse is one history row. Its error is absent when the run is ok,
 // as last_attempt_error is: a run the former engine recorded with its
 // multi-hop warning returned its rows.
-func toRunResponse(run Run) runResponse {
-	out := runResponse{
+func toRunResponse(run Run) RunResponse {
+	out := RunResponse{
 		RanAt: run.RanAt.Format("2006-01-02T15:04:05Z"), NodeCount: run.NodeCount,
 		EdgeCount: run.EdgeCount, Trigger: run.Trigger, Status: run.Status(),
 	}

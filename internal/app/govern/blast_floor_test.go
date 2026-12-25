@@ -1,7 +1,6 @@
 package govern
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -23,7 +22,7 @@ func TestResolve_ApprovalPayloadCarriesBlastRadiusLowerBound(t *testing.T) {
 			"f2": {ID: "f2", CheckID: "aws-privesc-16", ResourceID: "u2"},
 		}}
 		s := svc(&fakeVerdicts{}, fakePending{entries: entries}, finds, &fakeOutcomes{}, &fakeAudit{}).WithApprovalNotifier(notifier)
-		require.NoError(t, s.Resolve(context.Background(), ResolveInput{
+		require.NoError(t, resolveShown(s, ResolveInput{
 			FindingIDs: []string{"f1", "f2"}, ActionClass: "modify", Verdict: VerdictApproved, Actor: "gov@x.example",
 		}))
 		return notifier

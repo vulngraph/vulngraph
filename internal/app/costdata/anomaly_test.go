@@ -80,7 +80,7 @@ func TestAnomaliesHandler_MergesWithoutZeroFields(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 
 	var body struct {
-		Items []anomalyResponse `json:"items"`
+		Items []AnomalyResponse `json:"items"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Items, 2)

@@ -62,6 +62,38 @@ func (s *Service) SetExcludedRegions(ctx context.Context, id string, excluded, u
 	return nil
 }
 
+// SetNotOffered stores the reads the connector's collector found not offered
+// where it looked (Connector.NotOffered).
+func (s *Service) SetNotOffered(ctx context.Context, id string, notOffered []NotOffered) error {
+	if err := s.repo.SetNotOffered(ctx, id, notOffered); err != nil {
+		return fmt.Errorf("SetNotOffered: %w", err)
+	}
+	return nil
+}
+
+// encodeNotOffered is the stored form of notOffered, "<region>/<what>" each
+// (a region name holds no "/"), sorted and deduplicated.
+func encodeNotOffered(notOffered []NotOffered) []string {
+	out := make([]string, 0, len(notOffered))
+	for _, n := range notOffered {
+		out = append(out, n.Region+"/"+n.What)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// decodeNotOffered reads encodeNotOffered's form back; an entry with no
+// region is dropped, as nothing can be said about where it applies.
+func decodeNotOffered(stored []string) []NotOffered {
+	var out []NotOffered
+	for _, s := range stored {
+		if region, what, ok := strings.Cut(s, "/"); ok && region != "" && what != "" {
+			out = append(out, NotOffered{Region: region, What: what})
+		}
+	}
+	return out
+}
+
 // UnreachableScopes returns since when each of connectorID's scopes has been
 // unreachable on every sweep; a scope reached since is absent.
 func (s *Service) UnreachableScopes(ctx context.Context, connectorID string) (map[string]time.Time, error) {

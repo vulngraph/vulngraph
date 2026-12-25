@@ -234,6 +234,13 @@ type Family struct {
 	// repository's handful of rows is below MinScopePopulation, so every one
 	// of those records would be the same refusal.
 	PerRepository bool
+	// PartialSweepSafe says the collector claims this family per scope, next
+	// to that scope's own error handling, and the claim depends on nothing
+	// else the sweep read. Such a scope may retire what it no longer lists even
+	// when a sibling scope made the sweep partial (a budget cut, one denied
+	// service): only scopes read in full retire. Every other family retires
+	// only on a sweep with no partial scope at all.
+	PartialSweepSafe bool
 }
 
 // enforceableFamilies is the audited allow-list: a family here has had its
@@ -258,12 +265,81 @@ type Family struct {
 // selectable exactly by its scope key — prefix-matching an AZ onto a region is
 // precisely the kind of guess this mechanism must not make.
 var enforceableFamilies = map[string]Family{
-	"ec2:instances":       {Types: []string{"ec2_instance"}, RegionScoped: true},
-	"ec2:security-groups": {Types: []string{"security_group"}, RegionScoped: true},
-	"ec2:vpcs":            {Types: []string{"vpc"}, RegionScoped: true},
-	"ec2:addresses":       {Types: []string{"elastic_ip"}, RegionScoped: true},
-	"ec2:subnets":         {Types: []string{"subnet"}, RegionScoped: true},
-	"compute.instances":   {Types: []string{"gce_instance"}, RegionScoped: false},
+	"ec2:instances":       awsRegional("ec2_instance"),
+	"ec2:security-groups": awsRegional("security_group"),
+	"ec2:vpcs":            awsRegional("vpc"),
+	"ec2:addresses":       awsRegional("elastic_ip"),
+	"ec2:subnets":         awsRegional("subnet"),
+	// AWS regional listings audited end to end: every page read, any page
+	// error fails the call, and a failed per-resource read leaves keys absent
+	// rather than dropping the resource. Each type has one emitter per region
+	// (internal/collect/aws/regional_catalogue.go declares the catalogue ones;
+	// TestCatalogueFamiliesMatchForget pins the types). Not here: KMS (a key
+	// whose DescribeKey fails is dropped), SQS, REST and v2 API Gateway and
+	// classic/v2 load balancers (shared types), WAF, SSM documents, EKS node
+	// groups, ECS, AMIs, S3 access points, ECR images (content-addressed ids
+	// shared across accounts and regions, and a capped window), and every
+	// global service (AWS-managed IAM policies are shared by every account).
+	"ec2:volumes":                        awsRegional("ebs_volume"),
+	"ec2:snapshots":                      awsRegional("ebs_snapshot"),
+	"lambda:functions":                   awsRegional("lambda_function"),
+	"eks:clusters":                       awsRegional("eks_cluster"),
+	"acm:certificates":                   awsRegional("acm_certificate"),
+	"secretsmanager:secrets":             awsRegional("secretsmanager_secret"),
+	"ssm:parameters":                     awsRegional("ssm_parameter"),
+	"ecr:repositories":                   awsRegional("ecr_repository"),
+	"sns:topics":                         awsRegional("sns_topic"),
+	"rds:databases":                      awsRegional("rds_instance", "rds_snapshot", "rds_cluster", "docdb_cluster", "neptune_cluster", "rds_proxy", "aws_rds_settings"),
+	"redshift:clusters":                  awsRegional("redshift_cluster"),
+	"redshift-serverless:workgroups":     awsRegional("redshift_serverless_workgroup"),
+	"es:domains":                         awsRegional("opensearch_domain"),
+	"dms:resources":                      awsRegional("dms_replication_instance", "dms_replication_task", "dms_endpoint"),
+	"elasticache:clusters":               awsRegional("elasticache_replication_group", "elasticache_cluster"),
+	"kafka:clusters":                     awsRegional("msk_cluster"),
+	"kafkaconnect:connectors":            awsRegional("msk_connector"),
+	"elasticfilesystem:file-systems":     awsRegional("efs_file_system", "efs_access_point"),
+	"fsx:file-systems":                   awsRegional("fsx_file_system"),
+	"backup:vaults":                      awsRegional("backup_vault"),
+	"dynamodb:tables":                    awsRegional("dynamodb_table"),
+	"dax:clusters":                       awsRegional("dax_cluster"),
+	"kinesis:streams":                    awsRegional("kinesis_stream"),
+	"firehose:delivery-streams":          awsRegional("firehose_delivery_stream"),
+	"glue:jobs":                          awsRegional("glue_job"),
+	"glue:ml-transforms":                 awsRegional("glue_ml_transform"),
+	"athena:workgroups":                  awsRegional("athena_workgroup"),
+	"s3express:directory-buckets":        awsRegional("s3_directory_bucket"),
+	"ec2:network-acls":                   awsRegional("network_acl"),
+	"ec2:transit-gateways":               awsRegional("transit_gateway"),
+	"ec2:vpn-connections":                awsRegional("vpn_connection"),
+	"ec2:client-vpn-endpoints":           awsRegional("client_vpn_endpoint"),
+	"ec2:launch-templates":               awsRegional("launch_template"),
+	"ec2:spot-fleet-requests":            awsRegional("spot_fleet_request"),
+	"autoscaling:groups":                 awsRegional("autoscaling_group", "autoscaling_launch_configuration"),
+	"elasticloadbalancing:target-groups": awsRegional("lb_target_group"),
+	"apigateway:stages":                  awsRegional("api_gateway_stage"),
+	"apigateway:domain-names":            awsRegional("api_gateway_domain"),
+	"network-firewall:resources":         awsRegional("network_firewall", "network_firewall_policy", "network_firewall_rule_group"),
+	"sagemaker:inference":                awsRegional("sagemaker_notebook", "sagemaker_model", "sagemaker_endpoint_config"),
+	"sagemaker:monitoring":               awsRegional("sagemaker_monitoring_job_definition", "sagemaker_monitoring_schedule", "sagemaker_feature_group"),
+	"bedrock-agentcore:resources":        awsRegional("agentcore_runtime", "agentcore_gateway", "agentcore_browser"),
+	"workspaces:workspaces":              awsRegional("workspaces_workspace"),
+	"transfer:servers-connectors":        awsRegional("transfer_server", "transfer_connector"),
+	"cloudformation:stacks":              awsRegional("cloudformation_stack"),
+	"states:state-machines":              awsRegional("stepfunctions_state_machine"),
+	"mq:brokers":                         awsRegional("mq_broker"),
+	"ses:configuration-sets":             awsRegional("ses_configuration_set"),
+	"servicecatalog:portfolios":          awsRegional("servicecatalog_portfolio"),
+	"connect:instances":                  awsRegional("connect_instance"),
+	"datasync:tasks":                     awsRegional("datasync_task"),
+	"acm-pca:certificate-authorities":    awsRegional("acmpca_certificate_authority"),
+	"codebuild:projects":                 awsRegional("codebuild_project"),
+	"codebuild:report-groups":            awsRegional("codebuild_report_group"),
+	"cognito-idp:user-pools":             awsRegional("cognito_user_pool"),
+	"cognito-identity:identity-pools":    awsRegional("cognito_identity_pool"),
+	"emr:clusters":                       awsRegional("emr_cluster", "emr_security_configuration"),
+	"appsync:graphql-apis":               awsRegional("appsync_graphql_api"),
+	"elasticbeanstalk:environments":      awsRegional("elasticbeanstalk_environment"),
+	"compute.instances":                  {Types: []string{"gce_instance"}, RegionScoped: false},
 	// Subscription/installation-wide pagers fail closed on truncated or
 	// malformed inventory. NIC or repository enrichment cannot omit these rows.
 	"compute:vms":          {Types: []string{"azure_vm"}, RegionScoped: false},
@@ -287,6 +363,18 @@ var enforceableFamilies = map[string]Family{
 	"github:declared-tf":         {Types: []string{"declared_tf_resource"}, RegionScoped: true, PerRepository: true},
 	"github:declared-images":     {Types: []string{"declared_image_build"}, RegionScoped: true, PerRepository: true},
 	"github:declared-identities": {Types: []string{"declared_cloud_identity"}, RegionScoped: true, PerRepository: true},
+	// A repository's workflow rows, which carry the repository as region.
+	// Claimed when its workflow directory was listed in full and every listed
+	// file was either parsed or carried from its stored snapshot, so a stored
+	// workflow it no longer holds was deleted or replaced by an edit.
+	"github:repo-workflows": {Types: []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}, RegionScoped: true, PerRepository: true},
+}
+
+// awsRegional is an AWS family claimed per region by the regional fan-out:
+// region-scoped, and safe on a partial sweep because each region's claim sits
+// beside that region's own error handling.
+func awsRegional(types ...string) Family {
+	return Family{Types: types, RegionScoped: true, PartialSweepSafe: true}
 }
 
 // ScopeKey identifies one evaluated unit: a declared scope narrowed to one of

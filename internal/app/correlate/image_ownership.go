@@ -32,12 +32,16 @@ import (
 // already fetched by the repo harvest, so this edge costs no additional GitHub
 // API call.
 //
-// The harvest records that a repo's file MENTIONS the image path (repo, path,
-// image) and nothing about whether that file builds it: a gitops repo's values
-// file and the service repo's CI config harvest alike. So the edge is never
-// high: "medium" when exactly one repo in the whole graph names that image
-// path, "low" with declaring_repos=<n> when several do (a shared deploy-config
-// repo alongside the service repo).
+// A mention is not lineage. A README, a gitops values file or a release
+// script names an upstream image (ghcr.io/<vendor>/<tool>) or another team's
+// as readily as its own, so a row whose build_evidence is a reference links
+// nothing. Only a build site links: a workflow step that pushes the image
+// (build_evidence build_push, provenance build_push) or a compose service that
+// builds it (compose_build). The grade counts only the repos that build the
+// image path: "high" for the one repository whose workflow pushes it,
+// "medium" for one compose build, "low" with declaring_repos=<n> when several
+// build it. A row with no build_evidence (collected before it existed) is no
+// evidence either.
 //
 // The second join is by commit: a declared_image_commit row whose verdict is a
 // match says the image's tag is a commit of exactly one repository the GitHub
@@ -53,10 +57,15 @@ import (
 // sets none, so as a defined_in edge it would make the base image's repository
 // the derived image's owner (ResolveOwnership's declaring-repository tier) and
 // take the derived image's hop count (defined_in is Inherit). It is shown as
-// unverified lineage instead (asset.Service's owner reason). It counts only
-// as corroboration: a manifest annotation naming the same repository and a
+// unverified lineage instead (asset.Service's owner reason). It counts as
+// corroboration: a manifest annotation naming the same repository and a
 // revision that agrees with a lone tag commit match grades that commit link
-// medium, with oci_source=agrees.
+// medium, with oci_source=agrees. And a manifest annotation's revision (never
+// a label's) is checked against GitHub like a tag: the row it leaves (via
+// oci_revision) matches only when that commit is in exactly the repository
+// the annotation names, before the push, and links with provenance
+// oci_revision; that is how an image a workflow builds with a plain version
+// tag is linked, on evidence rather than on the annotation's word.
 type ImageOwnership struct{}
 
 func (ImageOwnership) Name() string { return "image_ownership" }
@@ -83,13 +92,13 @@ func (r ImageOwnership) Correlate(g Graph) []asset.Edge {
 }
 func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
-		// declarers[image] = repo asset IDs declaring it, deduped and sorted so the
-		// confidence verdict and the edge order are the same on every rebuild.
+		// declarers[image] = repo asset IDs building it, deduped so the
+		// confidence verdict is the same on every rebuild.
 		declarers := map[string]map[string]bool{}
 		for _, d := range g.DeclaredImageBuilds() {
 			img := asset.NormalizeImageRef(d.Metadata["image"])
 			repoID := d.Metadata["repo"]
-			if img == "" || repoID == "" {
+			if img == "" || repoID == "" || !imageBuildSites[d.Metadata["build_evidence"]] {
 				continue
 			}
 			if declarers[img] == nil {
@@ -100,7 +109,8 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 
 		for _, d := range g.DeclaredImageBuilds() {
 			img := asset.NormalizeImageRef(d.Metadata["image"])
-			if img == "" {
+			evidence := d.Metadata["build_evidence"]
+			if img == "" || !imageBuildSites[evidence] {
 				continue
 			}
 			images := g.ContainerImagesByPath(img)
@@ -116,9 +126,15 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				"origin":     edgeOrigin,
 				"rule":       "image_ownership",
 				"confidence": confidenceMedium,
-				"provenance": "image_ref",
+				"provenance": evidence,
 				"path":       d.Metadata["path"],
 				"image":      img,
+			}
+			if evidence == imageBuildPush {
+				props["confidence"] = confidenceHigh
+			}
+			if df := d.Metadata["dockerfile"]; df != "" {
+				props["dockerfile"] = df
 			}
 			if n := len(declarers[img]); n > 1 {
 				props["confidence"] = confidenceLow
@@ -139,6 +155,16 @@ func (ImageOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 	}
 }
 
+// The build_evidence values of a declared_image_build row that are build
+// sites (internal/collect/github image_evidence.go); "reference", a mention,
+// is not.
+const (
+	imageBuildPush    = "build_push"
+	imageComposeBuild = "compose_build"
+)
+
+var imageBuildSites = map[string]bool{imageBuildPush: true, imageComposeBuild: true}
+
 // imageCommitEdges links each image whose tag was found to be a commit to that
 // commit's repository, when exactly one GitHub connector matched it and no
 // connector found the tag ambiguous: two installations disagreeing, or one
@@ -150,6 +176,12 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
 	sources := map[string]asset.Asset{}
 	for _, d := range g.DeclaredImageSources() {
 		sources[d.Metadata["target_id"]] = d
+	}
+	builds := map[string]bool{}
+	for _, d := range g.DeclaredImageBuilds() {
+		if img := asset.NormalizeImageRef(d.Metadata["image"]); img != "" {
+			builds[strings.ToLower(d.Metadata["repo"])+"\x00"+img] = true
+		}
 	}
 	byImage := map[string][]asset.Asset{}
 	var images []string
@@ -195,11 +227,26 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
 			"tag":            tag,
 			"searched_repos": match.Metadata["searched_repos"],
 		}
-		if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
-			props["confidence"] = confidenceMedium
-		}
-		if ociSourceAgrees(sources[id], match.Metadata["repo"], sha) {
-			props["confidence"], props["oci_source"] = confidenceMedium, "agrees"
+		if match.Metadata[asset.MetaImageCommitVia] == asset.ImageCommitViaRevision {
+			// The commit came from the image's own revision annotation, found
+			// in the repository its source annotation names. That is one
+			// signal, so it cannot corroborate itself: low, unless the tag is
+			// the same commit or a file of the same repository names the image
+			// it pushes; and it needs the push time the commit was compared to.
+			if match.Metadata[asset.MetaPushedAt] == "" {
+				continue
+			}
+			props["provenance"] = asset.ImageCommitViaRevision
+			if by := revisionCorroboration(tag, sha, match.Metadata["image"], match.Metadata["repo"], builds); by != "" {
+				props["confidence"], props["corroborated_by"] = confidenceMedium, by
+			}
+		} else {
+			if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
+				props["confidence"] = confidenceMedium
+			}
+			if ociSourceAgrees(sources[id], match.Metadata["repo"], sha) {
+				props["confidence"], props["oci_source"] = confidenceMedium, "agrees"
+			}
 		}
 		if !yield(asset.Edge{
 			SrcID: img.ID, SrcType: "container_image",
@@ -221,4 +268,18 @@ func ociSourceAgrees(src asset.Asset, repo, sha string) bool {
 	return src.Metadata["source_origin"] == asset.ImageSourceAnnotation &&
 		strings.EqualFold(src.Metadata["repo"], repo) &&
 		len(rev) >= asset.StrongCommitPrefix && strings.HasPrefix(strings.ToLower(sha), rev)
+}
+
+// revisionCorroboration is what independently backs an OCI revision link:
+// "tag" when the image's tag is a commit prefix of the same commit, "image_ref"
+// when a file of the same repository names the image path (the repository
+// pushes it), "" when nothing does.
+func revisionCorroboration(tag, sha, image, repo string, builds map[string]bool) string {
+	if prefix, ok := asset.CommitPrefix(tag); ok && strings.HasPrefix(strings.ToLower(sha), prefix) {
+		return "tag"
+	}
+	if img := asset.NormalizeImageRef(image); img != "" && builds[strings.ToLower(repo)+"\x00"+img] {
+		return "image_ref"
+	}
+	return ""
 }

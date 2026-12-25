@@ -34,6 +34,7 @@ var allRules = []Rule{
 	GCPFirewallReachability{},
 	K8sServiceTargets{},
 	InternetReachability{},
+	LoadBalancerRouting{},
 	FederationTrust{},
 	GCPWorkloadIdentity{},
 	IRSATrust{},

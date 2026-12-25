@@ -21,6 +21,8 @@ type lambdaAPI interface {
 	ListFunctions(context.Context, *lambda.ListFunctionsInput, ...func(*lambda.Options)) (*lambda.ListFunctionsOutput, error)
 	ListFunctionUrlConfigs(context.Context, *lambda.ListFunctionUrlConfigsInput, ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error)
 	GetPolicy(context.Context, *lambda.GetPolicyInput, ...func(*lambda.Options)) (*lambda.GetPolicyOutput, error)
+	// Every alias has its own resource policy, URL or not (lambda:ListAliases).
+	ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error)
 }
 
 // collectLambda lists the region's Lambda functions and enriches each with its
@@ -49,10 +51,14 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 		for _, fn := range out.Functions {
 			name := awssdk.ToString(fn.FunctionName)
 
-			vpcID, subnetIDs := "", ""
+			// security_groups is the function's ENI membership: SharedSecurityGroup
+			// joins it to the groups (connected_via_sg), the same key EC2 and RDS
+			// write. ListFunctions returns VpcConfig whole, so empty is observed.
+			vpcID, subnetIDs, sgIDs := "", "", ""
 			if fn.VpcConfig != nil {
 				vpcID = awssdk.ToString(fn.VpcConfig.VpcId)
 				subnetIDs = strings.Join(fn.VpcConfig.SubnetIds, ",")
+				sgIDs = strings.Join(fn.VpcConfig.SecurityGroupIds, ",")
 			}
 
 			a := asset.Asset{
@@ -73,7 +79,8 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 					"timeout":   strconv.Itoa(int(awssdk.ToInt32(fn.Timeout))),
 					"vpc_id":    vpcID,
 					// Joined to the subnets' zones after collection (stampLambdaAZCount).
-					"subnet_ids": subnetIDs,
+					"subnet_ids":      subnetIDs,
+					"security_groups": sgIDs,
 				},
 				DiscoveredAt: now,
 				LastSeen:     now,
@@ -94,19 +101,29 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 				a.Metadata["plaintext_secret_env"] = strings.Join(names, ",")
 			}
 
-			applyLambdaURLs(ctx, client, name, &a)
+			qualifiers, urlsRead := applyLambdaURLs(ctx, client, name, &a)
+			aliases, aliasesRead := listLambdaAliases(ctx, client, name)
+			for _, al := range aliases {
+				if !slices.Contains(qualifiers, al) {
+					qualifiers = append(qualifiers, al)
+				}
+			}
 
-			// Check the resource-based policy for an open-ended principal set. An
+			// Check the resource-based policies for an open-ended principal set. An
 			// Allow with Principal "*" or a NotPrincipal, under no condition that
 			// pins the caller, means any unauthenticated caller can invoke — the
-			// confirmed tier of the shared public_access vocabulary.
+			// confirmed tier of the shared public_access vocabulary. An alias is
+			// authorised by its own policy, which an unqualified GetPolicy never
+			// returns, so every alias and every URL qualifier is read as well:
+			// an alias with a public InvokeFunction grant is public with or
+			// without a URL.
 			//
 			// The NEGATIVE result is recorded too. Writing the key only on a hit
 			// would make "we read the policy and it grants nothing" identical to "we
 			// never got an answer", and aws-lambda-public-access reads exactly this
 			// key: its silence would score as a pass in both cases, and a role
 			// without lambda:GetPolicy would look exactly like a clean account.
-			switch lambdaPublicAccess(ctx, client, name) {
+			switch lambdaPublicAccessAll(ctx, client, name, qualifiers, urlsRead && aliasesRead) {
 			case lambdaPolicyPublic:
 				a.Metadata["public_access"] = asset.PublicAccessConfirmed
 			case lambdaPolicyNotPublic:
@@ -143,8 +160,10 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 // is NONE, else AWS_IAM, else empty (no URL: a read answer, so a finding for a
 // since-removed URL can close). url_qualifiers names where the URLs live. A list
 // error leaves both keys absent (unknown) unless a NONE URL was already seen:
-// that much is a confirmed exposure.
-func applyLambdaURLs(ctx context.Context, client lambdaAPI, name string, a *asset.Asset) {
+// that much is a confirmed exposure. It returns the qualifiers of the URLs it
+// saw and whether the listing was read whole: an unread listing leaves the
+// policy of every alias it would have named unread too.
+func applyLambdaURLs(ctx context.Context, client lambdaAPI, name string, a *asset.Asset) (qualifiers []string, read bool) {
 	urls, err := listLambdaURLs(ctx, client, name)
 	var noFn *lambdatypes.ResourceNotFoundException
 	if errors.As(err, &noFn) {
@@ -157,13 +176,13 @@ func applyLambdaURLs(ctx context.Context, client lambdaAPI, name string, a *asse
 			break
 		}
 	}
-	if err != nil && open == nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("lambda: function URLs unreadable; url_auth_type omitted")
-		return
-	}
-	qualifiers := make([]string, 0, len(urls))
+	qualifiers = make([]string, 0, len(urls))
 	for _, u := range urls {
 		qualifiers = append(qualifiers, lambdaURLQualifier(awssdk.ToString(u.FunctionArn)))
+	}
+	if err != nil && open == nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("lambda: function URLs unreadable; url_auth_type omitted")
+		return qualifiers, false
 	}
 	authType := ""
 	switch {
@@ -185,6 +204,7 @@ func applyLambdaURLs(ctx context.Context, client lambdaAPI, name string, a *asse
 			a.Domain = urlDomain(fnURL)
 		}
 	}
+	return qualifiers, err == nil
 }
 
 func listLambdaURLs(ctx context.Context, client lambdaAPI, name string) ([]lambdatypes.FunctionUrlConfig, error) {
@@ -203,6 +223,31 @@ func listLambdaURLs(ctx context.Context, client lambdaAPI, name string) ([]lambd
 		}
 		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
 			return urls, fmt.Errorf("ListFunctionUrlConfigs: %w", err)
+		}
+		marker = out.NextMarker
+	}
+}
+
+// listLambdaAliases names the function's aliases. read is false when the
+// listing failed, which leaves their policies unread.
+func listLambdaAliases(ctx context.Context, client lambdaAPI, name string) (aliases []string, read bool) {
+	var marker *string
+	for {
+		out, err := client.ListAliases(ctx, &lambda.ListAliasesInput{FunctionName: &name, Marker: marker})
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("lambda: aliases unreadable (check lambda:ListAliases); their policies are unread")
+			return aliases, false
+		}
+		for _, al := range out.Aliases {
+			if n := awssdk.ToString(al.Name); n != "" {
+				aliases = append(aliases, n)
+			}
+		}
+		if lastPage(out.NextMarker) {
+			return aliases, true
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return aliases, false
 		}
 		marker = out.NextMarker
 	}
@@ -236,15 +281,47 @@ const (
 	lambdaPolicyPublic
 )
 
-// lambdaPublicAccess reads a function's resource-based policy and grades it.
+// lambdaPublicAccessAll grades a function on its unqualified policy together
+// with the policy of every alias a function URL lives on. Any public policy is
+// public. Otherwise any unread policy, or a URL listing that was not read whole
+// (so an alias policy was never asked for), is unreadable: the function grades
+// not public only when every policy that could open it was read.
+func lambdaPublicAccessAll(ctx context.Context, client lambdaAPI, name string, qualifiers []string, urlsRead bool) lambdaPolicyVerdict {
+	verdict := lambdaPublicAccess(ctx, client, name, "")
+	if verdict == lambdaPolicyPublic {
+		return verdict
+	}
+	if !urlsRead {
+		verdict = lambdaPolicyUnreadable
+	}
+	for _, q := range qualifiers {
+		if q == "$LATEST" {
+			continue // the unqualified read above
+		}
+		switch lambdaPublicAccess(ctx, client, name, q) {
+		case lambdaPolicyPublic:
+			return lambdaPolicyPublic
+		case lambdaPolicyUnreadable:
+			verdict = lambdaPolicyUnreadable
+		}
+	}
+	return verdict
+}
+
+// lambdaPublicAccess reads one resource-based policy — the function's own when
+// qualifier is empty, else the alias's — and grades it.
 //
 // A missing policy is ResourceNotFoundException and is a real observation: the
 // function has no resource policy, so nothing is granted to anyone. Any OTHER
 // error is a failed read. Collapsing the two — returning "" for every error —
 // would make a collector role missing lambda:GetPolicy report the entire
 // estate as not-public, in exactly the shape a healthy estate has.
-func lambdaPublicAccess(ctx context.Context, client lambdaAPI, functionName string) lambdaPolicyVerdict {
-	out, err := client.GetPolicy(ctx, &lambda.GetPolicyInput{FunctionName: &functionName})
+func lambdaPublicAccess(ctx context.Context, client lambdaAPI, functionName, qualifier string) lambdaPolicyVerdict {
+	in := &lambda.GetPolicyInput{FunctionName: &functionName}
+	if qualifier != "" {
+		in.Qualifier = &qualifier
+	}
+	out, err := client.GetPolicy(ctx, in)
 	if err != nil {
 		var notFound *lambdatypes.ResourceNotFoundException
 		if errors.As(err, &notFound) {

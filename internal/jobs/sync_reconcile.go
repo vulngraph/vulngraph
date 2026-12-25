@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -25,17 +26,20 @@ type deletionOutcome struct {
 }
 
 // reconcileDeletions retires the stored assets this sweep proved gone, and
-// resolves their findings. A partial collection (res.Partial) retires nothing:
-// an absent asset may simply not have been read. OCI is the one exception, see
-// ociTerminalDecision. work carries in a pending deletion the caller already
-// knows about.
+// resolves their findings. On a partial collection (res.Partial) only scopes
+// read in full whose family is forget.Family.PartialSweepSafe (an AWS
+// region's own listing, whatever a sibling region or service did) or
+// forget.Family.PerRepository (one repository read in full) retire: any other
+// absent asset may simply not have been read. OCI is the one other exception,
+// see ociTerminalDecision. work carries in a pending deletion the caller
+// already knows about.
 func reconcileDeletions(ctx context.Context, conns deletionStore, findings findingLifecycler, connectorID string, connectorType connector.Type, res collect.Result, currentHashes map[string]connector.StoredAssetHash, start time.Time, work bool) deletionOutcome {
 	logger := log.FromContext(ctx)
 	out := deletionOutcome{work: work}
-	covered := coveredScopes(res.CompletedEnumerations)
+	covered := coveredScopes(reconcilableScopes(ctx, connectorID, res))
 	decision := findDeletedAssets(currentHashes, res.Assets, covered)
 	absentCount := decision.Considered
-	canReconcile := !res.Partial
+	canReconcile := !res.Partial || covered != nil
 	if connectorType == connector.TypeOCI {
 		decision = ociTerminalDecision(currentHashes, res)
 		// An explicit terminal state remains evidence when a sibling scope fails.
@@ -63,10 +67,11 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 	if canReconcile {
 		out.candidates = len(deletedIDs)
 		if res.Partial {
-			// Partial-sweep telemetry counts refused absences. OCI terminal proofs
-			// are positive observations and handled separately from those absences.
+			// Partial-sweep telemetry counts refused absences: what neither a
+			// scope read in full (an AWS region's listing, one repository) nor
+			// an OCI terminal proof accounted for.
 			out.candidates = absentCount - len(deletedIDs)
-			logger.Info().Int("terminal_proofs", len(deletedIDs)).Msg("sync: OCI reported terminal resources during partial collection")
+			logger.Info().Int("retired", len(deletedIDs)).Msg("sync: partial collection — retired only what scopes read in full (an AWS region's listing, one repository) or OCI terminal proofs showed gone")
 		}
 		for offset := 0; offset < len(deletedIDs); offset += deletionCap {
 			applyDeletions(ctx, conns, findings, connectorID, deletedIDs[offset:min(offset+deletionCap, len(deletedIDs))], start)
@@ -105,4 +110,48 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 			Msg("sync: partial collection — skipping deletion reconciliation (absent≠deleted)")
 	}
 	return out
+}
+
+// reconcilableScopes is the completed scopes this sweep may retire against.
+// A scope whose declared count did not reach res.Assets (a collector that
+// claimed and then lost its payload) is dropped, so its absences never read
+// as deletions. On a partial sweep only forget.Family.PartialSweepSafe and
+// forget.Family.PerRepository scopes remain: their claim stands on its own
+// error handling or on one repository's own full read, while another
+// family's claim may lean on the whole sweep having been read.
+func reconcilableScopes(ctx context.Context, connectorID string, res collect.Result) []collect.ScopeEnumeration {
+	if len(res.CompletedEnumerations) == 0 {
+		return nil
+	}
+	delivered := deliveredCounts(res.Assets)
+	var out []collect.ScopeEnumeration
+	for _, se := range res.CompletedEnumerations {
+		sc, ok := forget.ParseScope(se.Scope)
+		if !ok {
+			continue
+		}
+		if res.Partial && !sc.Family.PartialSweepSafe && !sc.Family.PerRepository {
+			continue
+		}
+		if !scopeDelivered(sc, se, delivered) {
+			log.FromContext(ctx).Warn().Str("connector_id", connectorID).Str("scope", se.Scope).Int("declared", se.Count).
+				Msg("sync: scope declared complete but its assets did not all reach the result; it retires nothing this sweep")
+			continue
+		}
+		out = append(out, se)
+	}
+	return out
+}
+
+// scopeDelivered reports whether a claimed scope's rows reached res.Assets at
+// least its declared count. Count is the claim's rows across all its types
+// (a repository's workflows claim three), so the types are summed; the AWS
+// catalogue claims each type of a family separately, so there a short type
+// cannot hide behind a sibling's surplus.
+func scopeDelivered(sc forget.Scope, se collect.ScopeEnumeration, delivered map[deliveredKey]int) bool {
+	n := 0
+	for _, t := range se.Types {
+		n += delivered[deliveredKey{region: sc.Region, typ: t}]
+	}
+	return n >= se.Count
 }

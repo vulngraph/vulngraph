@@ -22,7 +22,7 @@ const digestRelDocMax = 140
 // filterEngineAssets applies it; TestFilterEngineAssetsFollowsTheLoadRule
 // keeps the two together.
 const LoadRule = "The graph loads an asset only when it is an endpoint of a query-traversed edge, has a graph base score above 0, " +
-	"is a world-open security group, or is of an always-kept type (IAM principals, buckets, databases, certificates, secrets, repositories, container images). " +
+	"is a world-open security group, is a load balancer target group whose registrations were not read, or is of an always-kept type (IAM principals, buckets, databases, certificates, secrets, repositories, container images). " +
 	"Any other asset, such as a zero-score elastic_ip or security_group with no such edge, is in the inventory (list_assets) but not in the graph: " +
 	"a Cypher count of 0 is not a count of 0 in the estate (get_graph_stats by_type compares the two)"
 

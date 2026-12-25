@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { findingsLinkNote } from "./Compliance";
 
 type Ctl = {
   control: { id: string; title: string; check_ids: string[]; frameworks: string[] };
@@ -176,8 +177,13 @@ test("expanding a failing control lists each failing check with its fix and a li
   expect(cards[1]).toHaveTextContent("fails on resources unknown");
   const links = cards.map((c) => within(c).getByRole("link", { name: "View findings →" }));
   const qs = links.map((l) => new URL(l.getAttribute("href") ?? "", "http://localhost").searchParams);
-  expect(qs.map((s) => s.get("q"))).toEqual(["aws-privesc-18", "aws-privesc-02"]);
+  // The exact check's live evidence, as "fails on N resources" counts it:
+  // a text search also listed IaC declarations of the same check.
+  expect(qs.map((s) => s.get("checks"))).toEqual(["aws-privesc-18", "aws-privesc-02"]);
+  expect(qs.every((s) => s.get("live") === "true" && !s.has("q"))).toBe(true);
   expect(qs.every((s) => s.get("view") === "all")).toBe(true);
+  // The list counts findings, not the resources beside it: the card says so.
+  expect(cards[0]).toHaveTextContent("View findings lists every live finding of the check, one or more per resource");
   // The cluster's 997 instances never appear as a control-level count that
   // links to a single check's findings.
   expect(screen.queryByText(/997/)).not.toBeInTheDocument();
@@ -188,7 +194,11 @@ test("a control held back by stale evidence names the connector, the reason and 
   renderApp("/compliance");
 
   const scope = await screen.findByTestId("scope-aws");
-  expect(scope).toHaveTextContent("aws-sandbox finished partial 5 syncs in a row (last success 2h ago)");
+  // A partial sync moves last_success_at, so under a partial streak it is the
+  // newest partial sync: "last success" beside "5 partial in a row" contradicted
+  // itself.
+  expect(scope).toHaveTextContent("aws-sandbox finished partial 5 syncs in a row (the latest 2h ago)");
+  expect(scope).not.toHaveTextContent("last success");
   expect(scope).toHaveTextContent("a failing finding still fails it");
   expect(screen.getByTestId("scope-github")).toHaveTextContent("assessed");
 
@@ -310,6 +320,27 @@ test("expanding a failing check lists each resource with account, evidence, fix,
   expect(screen.queryByRole("button", { name: "Load more resources" })).not.toBeInTheDocument();
 });
 
+// A control with many failing checks (privilege escalation has 23) fired one
+// resource read per check on expand, all at once; they queued behind each
+// other for 4s. Each check now loads its own list when asked.
+test("expanding a multi-check control reads no resources until a check asks", async () => {
+  mockCompliance();
+  const reads: string[] = [];
+  server.use(http.get("/api/compliance/controls/:id/resources", ({ request }) => {
+    reads.push(new URL(request.url).searchParams.get("check_id") ?? "");
+    return HttpResponse.json({ control_id: "SOC2-CC6.3-AWS", check: {}, items: [] });
+  }));
+  renderApp("/compliance");
+
+  fireEvent.click(await screen.findByText("IAM principals hold no privesc"));
+  const cards = await screen.findAllByTestId("failing-check");
+  expect(cards).toHaveLength(2);
+  expect(reads).toEqual([]);
+
+  fireEvent.click(within(cards[0]).getByRole("button", { name: "Show failing resources" }));
+  await waitFor(() => expect(reads).toEqual(["aws-privesc-18"]));
+});
+
 test("an admin marks a failing resource intended through a form with a reason and an expiry", async () => {
   mockCompliance();
   let posted: Record<string, string> | undefined;
@@ -384,6 +415,25 @@ test("a not-assessed control's reason comes from its checks: missing evidence on
   expect(gaps[0]).not.toContain("give the connector read access");
 });
 
+test("an unread-regions gap names the regions and the resources nothing read, not an empty estate", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "CIS-AWS-2.1" ? {
+      ...c,
+      unassessed_checks: [{ check_id: "aws-s3-public-bucket", reason: "unread_regions", cloud: "aws", resource_type: "s3_bucket",
+        evidence_keys: [], assets: 3, asset_ids: ["b-1", "b-2"], regions: ["eu-west-1"] }],
+    } : c)),
+  });
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
+  expect(reasons[0]).toContain("regions the connector does not read");
+  expect(reasons[0]).not.toContain("found no live resource");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[0]).toContain("aws-s3-public-bucket: every s3_bucket it grades is in eu-west-1, which the connector does not read: b-1, b-2 and 1 more.");
+});
+
 test("a missing-evidence gap counts the assets it does not name", async () => {
   mockCompliance({
     ...COMPLIANCE,
@@ -444,4 +494,11 @@ test("a cloud with an excluded region reads assessed, and the scope statement na
     "coverage gap: not assessed in me-south-1 (unreachable from the collector's network, never read; aws-staging)");
   expect(scope).toHaveTextContent("a pass does not cover these");
   expect(within(scope).queryByTestId("stale-clouds")).not.toBeInTheDocument();
+});
+
+// An exception sets a resource aside from the control, not its findings from
+// the list, so the note names the intended resources the list still holds.
+test("the findings link note names the intended resources it includes", () => {
+  expect(findingsLinkNote({ intended: 2 })).toMatch(/the 2 marked intended included/);
+  expect(findingsLinkNote({ intended: 0 })).not.toMatch(/intended/);
 });

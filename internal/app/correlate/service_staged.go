@@ -365,7 +365,8 @@ func stagedContextRefs(rule Rule) map[string][]stagedContextRef {
 		return map[string][]stagedContextRef{
 			// An Azure VM names its NSGs inside the nic_nsgs JSON and matches
 			// them case-insensitively, which no exact condition here mirrors.
-			"security_group": {{pages: []string{"ec2_instance"}, kind: refList, keys: []string{"security_groups"}}, {pages: []string{"azure_vm"}}},
+			// A load balancer's listeners are graded against its groups (lb_exposure.go).
+			"security_group": {{pages: []string{"ec2_instance", "ecs_service", "load_balancer"}, kind: refList, keys: []string{"security_groups"}}, {pages: []string{"azure_vm"}}},
 			// A firewall governs instances of its own project only.
 			"gcp_effective_firewalls": {{pages: []string{"gce_instance"}, kind: refAccount}},
 			"gcp_firewall":            {{pages: []string{"gce_instance"}, kind: refAccount}},
@@ -415,6 +416,10 @@ func (s *Service) runStagedRule(ctx context.Context, snapshot stagedView, rule R
 		return s.runStagedDNS(ctx, snapshot, narrow.dnsTargets)
 	case IAMCanAssume:
 		return s.runStagedCanAssume(ctx, snapshot, runner)
+	case SecurityGroupAllows:
+		return s.runStagedSGAllows(ctx, snapshot, rule, runner)
+	case LoadBalancerRouting:
+		return s.runStagedLBRouting(ctx, snapshot, rule, runner)
 	case GCPFirewallApplies, GCPFirewallReachability:
 		for _, account := range snapshot.Accounts([]string{"gcp_firewall"}) {
 			if narrow.firewallAccounts != nil && !narrow.firewallAccounts[account] {

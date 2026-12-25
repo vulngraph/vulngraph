@@ -571,6 +571,9 @@ func originLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	if kind == WhereKindPackage || kind == WhereKindImage {
 		return packageOriginLine(fc, scoped)
 	}
+	if l := fc.OwnerLink; l != nil {
+		return ownerLinkOrigin(*l)
+	}
 	return unknown("no repository is linked to it: no IaC state or deploy link names one")
 }
 
@@ -638,6 +641,10 @@ func packageOriginLine(fc FindingContext, scoped bool) WhereLine {
 // from the edge's own provenance; it never claims a build it did not see.
 func ownerProvenanceWords(provenance, repo string) string {
 	switch provenance {
+	case "build_push":
+		return "a workflow in " + repo + " pushes this image"
+	case "compose_build":
+		return "a compose file in " + repo + " builds this image"
 	case "image_ref":
 		return "a file in " + repo + " names this image"
 	case "iac_manifest":
@@ -648,49 +655,12 @@ func ownerProvenanceWords(provenance, repo string) string {
 		return "a workflow in " + repo + " references it"
 	case "tag_commit":
 		return "the image tag is a commit of " + repo
+	case "oci_revision":
+		return "the image's OCI revision annotation names a commit of " + repo
+	case "identifier_harvest":
+		return "a file in " + repo + " names it"
 	}
 	return "a link whose derivation is not recorded"
-}
-
-func ownerLine(fc FindingContext) WhereLine {
-	f := fc.Finding
-	switch {
-	case f.OwnerSource == "none":
-		return unknown("unowned: no owner tag, CODEOWNERS rule or declaring repository names one")
-	case f.OwnerTeam != "":
-		text := ownerDisplay(f.OwnerTeam) + " (from " + ownerSourceWords(f.OwnerSource)
-		if f.OwnerConfidence != "" {
-			text += ", " + f.OwnerConfidence + " confidence"
-		}
-		return line(WhereKnown, text+")")
-	case fc.Provenance.Owner != "" && fc.Provenance.Owner != "unknown":
-		return line(WhereKnown, fc.Provenance.Owner+" (the resource's owner tag; not routed yet)")
-	}
-	return unknown("enrichment has not routed this finding to an owner yet")
-}
-
-func ownerDisplay(team string) string {
-	if repo, ok := strings.CutPrefix(team, "repo:"); ok {
-		return "repository " + repo
-	}
-	if strings.Contains(team, "@") {
-		return team
-	}
-	return "@" + team
-}
-
-func ownerSourceWords(source string) string {
-	switch source {
-	case "tag":
-		return "an owner tag on the resource"
-	case "codeowners":
-		return "CODEOWNERS of the declaring repository"
-	case "iac":
-		return "the repository that declares it"
-	case "":
-		return "an unrecorded source"
-	}
-	return source
 }
 
 func fixLine(fc FindingContext) WhereLine {

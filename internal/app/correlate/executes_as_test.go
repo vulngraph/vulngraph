@@ -398,3 +398,17 @@ func TestExecutesAs_StagedRefusedClaimMatchesLegacy(t *testing.T) {
 	}
 	require.ElementsMatch(t, admitted, staged(admittedRows, prodAdminRole))
 }
+
+// A task definition no service runs is run as a standalone or scheduled task,
+// so its task role is a workload identity like a service's.
+func TestExecutesAs_StandaloneECSTaskDefinition(t *testing.T) {
+	role := asset.Asset{ID: "arn:aws:iam::111111111111:role/batch", Type: "iam_role"}
+	td := asset.Asset{ID: "arn:aws:ecs:eu-west-1:111111111111:task-definition/batch", Type: "ecs_task_definition",
+		Metadata: map[string]string{"exec_role": role.ID}}
+	edges := ExecutesAs{}.Correlate(NewGraph([]asset.Asset{role, td}))
+	require.Len(t, edges, 1)
+	require.Equal(t, td.ID, edges[0].SrcID)
+	require.Equal(t, "ecs_task_definition", edges[0].SrcType)
+	require.Equal(t, role.ID, edges[0].DstID)
+	require.Contains(t, ExecutesAs{}.InterestedIn(), "ecs_task_definition")
+}

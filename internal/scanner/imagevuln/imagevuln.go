@@ -318,6 +318,12 @@ func osCoverageFinding(imgID, ref, ecosystem, gap, detail string, now time.Time)
 	desc := fmt.Sprintf("The image runs %s, and its OS packages cannot be matched against an advisory "+
 		"source in full (package_cve_gap=%s). Its absence of OS-package CVE findings is absence of "+
 		"matching, not absence of vulnerabilities.", release, gap)
+	if gap == asset.CVEGapEOLDistro {
+		desc = fmt.Sprintf("The image runs %s, which is past end of life: its vendor publishes no further "+
+			"advisories. Its OS packages are matched only against the advisories published before then, so a "+
+			"vulnerability disclosed since is never found (package_cve_gap=%s). The OS CVEs it lists are real; "+
+			"their absence is not evidence of a patched image.", release, gap)
+	}
 	meta := map[string]string{
 		asset.MetaPackageCVEGap:    gap,
 		asset.MetaPackageEcosystem: ecosystem,
@@ -332,7 +338,7 @@ func osCoverageFinding(imgID, ref, ecosystem, gap, detail string, now time.Time)
 		Source:       "supply_chain",
 		Type:         "coverage",
 		Severity:     finding.SeverityLow,
-		Title:        fmt.Sprintf("OS packages of %s are not CVE-matched (%s)", ref, gap),
+		Title:        osCoverageTitle(ref, release, gap),
 		Description:  desc,
 		Remediation:  osCoverageRemediation[gap],
 		ResourceType: "container_image",
@@ -343,6 +349,18 @@ func osCoverageFinding(imgID, ref, ecosystem, gap, detail string, now time.Time)
 		DetectedAt:   now,
 		Metadata:     meta,
 	}
+}
+
+// osCoverageTitle names the gap. An end-of-life release's packages are still
+// matched against every advisory published before its end (Amazon Linux 2's
+// ALAS2 errata), so its image lists real OS CVEs: "not CVE-matched" beside
+// them contradicted the page. What it lacks is advisories for anything
+// disclosed after the end.
+func osCoverageTitle(ref, release, gap string) string {
+	if gap == asset.CVEGapEOLDistro {
+		return fmt.Sprintf("OS packages of %s get no new advisories: %s is past end of life (%s)", ref, release, gap)
+	}
+	return fmt.Sprintf("OS packages of %s are not CVE-matched (%s)", ref, gap)
 }
 
 // osCoverageRemediation is what closes each gap for an image.

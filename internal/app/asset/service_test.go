@@ -346,6 +346,8 @@ func (f *fakeRepo) RetireAssets(context.Context, map[string]time.Time) ([]string
 	return nil, nil
 }
 
+func (f *fakeRepo) RetireSupersededEdges(context.Context, []Edge, time.Time) error { return nil }
+
 func (f *fakeRepo) PurgeAccount(_ context.Context, provider, accountID string) (int, error) {
 	n := 0
 	for id, a := range f.assets {
@@ -455,6 +457,10 @@ func (f *fakeRepo) PackageRunners(_ context.Context, _ []string) ([]PackageRunne
 	return nil, nil
 }
 
+func (f *fakeRepo) DependencyPackageIDs(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeRepo) LivePackageIDs(_ context.Context) (map[string]bool, error) {
 	return f.livePackages, nil
 }
@@ -508,6 +514,29 @@ func (f *fakeRepo) EdgesForAttack(ctx context.Context, ids []string) ([]Edge, er
 		}
 	}
 	for _, e := range incoming {
+		if attackFollowsIn(e.EdgeType) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) EdgesForReachedBy(ctx context.Context, ids []string) ([]Edge, error) {
+	incoming, err := f.EdgesTo(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	outgoing, err := f.EdgesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []Edge
+	for _, e := range incoming {
+		if attackFollowsOut(e.EdgeType) {
+			out = append(out, e)
+		}
+	}
+	for _, e := range outgoing {
 		if attackFollowsIn(e.EdgeType) {
 			out = append(out, e)
 		}

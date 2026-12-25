@@ -29,8 +29,18 @@ const SORTS: { id: AssetSort; label: string; desc: string }[] = [
 
 export const KIND_PANEL_ID = "asset-kind-panel";
 
-export function KindTabs({ view, facets, onChange }: Props) {
-  const kinds = facets?.kinds ?? [];
+// FALLBACK_KINDS names the kinds (asset.KindInfos) when the facets read
+// failed, so the tabs still switch the list; their counts are then unknown.
+const FALLBACK_KINDS: { id: AssetKind; label: string }[] = [
+  { id: "resource", label: "Cloud & infrastructure" },
+  { id: "code", label: "Code" },
+  { id: "software", label: "Software" },
+  { id: "identity", label: "Identities" },
+];
+
+export function KindTabs({ view, facets, failed = false, onChange }: Props & { failed?: boolean }) {
+  const kinds: { id: string; label: string; count?: number; definition?: string }[] =
+    facets?.kinds ?? (failed ? FALLBACK_KINDS : []);
   const current = kinds.find((k) => k.id === view.kind);
   const order: (AssetKind | "")[] = [...kinds.map((k) => k.id as AssetKind), ""];
   const select = (id: AssetKind | "") => onChange({ ...view, kind: id, type: "", running: id === "software" ? view.running : "" });
@@ -61,15 +71,31 @@ export function KindTabs({ view, facets, onChange }: Props) {
       {count != null && <span className="ml-1 tabular-nums text-text-3">{count.toLocaleString()}</span>}
     </button>
   );
+  // Until the kinds arrive, the tabs are a placeholder: drawing only "All
+  // kinds" and its definition misstated a page already listing one kind.
+  if (!facets && !failed) {
+    return (
+      <div className="mb-3" aria-busy="true">
+        <div role="tablist" aria-label="Asset kind" className="flex flex-wrap items-center gap-1">
+          {[0, 1, 2, 3, 4].map((i) => <span key={i} className="h-6 w-24 animate-pulse rounded bg-surface-2" />)}
+        </div>
+        <p className="mt-1 text-[11px] text-text-3">Loading kinds…</p>
+      </div>
+    );
+  }
   return (
     <div className="mb-3">
       <div role="tablist" aria-label="Asset kind" className="flex flex-wrap items-center gap-1" onKeyDown={onKey}>
         {kinds.map((k) => tab(k.id as AssetKind, k.label, k.count))}
-        {tab("", "All kinds", facets?.total)}
+        {tab("", "All kinds", facets ? facets.kinds.reduce((n, k) => n + k.count, 0) : undefined)}
       </div>
-      <p className="mt-1 text-[11px] text-text-3">
-        {current ? current.definition : "Every kind of asset together: resources, code, software and identities."}
-      </p>
+      {failed && !facets ? (
+        <p role="alert" className="mt-1 text-[11px] text-amber">The kind counts could not be read; the tabs still switch the list.</p>
+      ) : (
+        <p className="mt-1 text-[11px] text-text-3">
+          {current?.definition ?? "Every kind of asset together: resources, code, software and identities."}
+        </p>
+      )}
     </div>
   );
 }
@@ -126,9 +152,10 @@ export function FilterBar({ view, facets, onChange }: Props) {
   const regions = Object.entries(facets?.by_region ?? {}).filter(([r]) => r).sort((a, b) => b[1] - a[1]);
   const accounts = facets?.accounts ?? [];
   const [tagKey, setTagKey] = useState("");
-  const tagValues = useAssetTagValues(tagKey);
+  const tagValues = useAssetTagValues(tagKey, view.kind);
 
-  const menu = (items: MenuItem[], label: string, active: boolean, onSelect: (id: string) => void, opts: { searchable?: boolean; width?: string } = {}) => (
+  const menu = (items: MenuItem[], label: string, active: boolean, onSelect: (id: string) => void,
+    opts: { searchable?: boolean; width?: string; freeEntry?: (q: string) => MenuItem } = {}) => (
     <DropdownMenu
       items={items}
       label={label}
@@ -137,6 +164,7 @@ export function FilterBar({ view, facets, onChange }: Props) {
       onSelect={onSelect}
       searchable={opts.searchable}
       panelWidth={opts.width ?? "w-64"}
+      freeEntry={opts.freeEntry}
     />
   );
   const single = <T extends string>(current: T, options: { id: T; label: string; desc?: string; meta?: string }[]): MenuItem[] =>
@@ -194,7 +222,7 @@ export function FilterBar({ view, facets, onChange }: Props) {
       )}
       {menu(
         [{ id: "", label: "Any owner", checked: !view.owner,
-           desc: "Counts are owner tags; picking a team also matches what its CODEOWNERS and declaring repositories own, under any of its aliases" },
+           desc: "Counts are owner tags; picking a team also matches what its CODEOWNERS and declaring repositories own, under any of its aliases. Type any team, CODEOWNERS or repo:org/name owner to filter by it" },
           ...(view.owner && !(facets?.owners.items ?? []).some((o) => o.value === view.owner)
             ? [{ id: view.owner, label: view.owner, checked: true }]
             : []),
@@ -202,7 +230,10 @@ export function FilterBar({ view, facets, onChange }: Props) {
         `Owner: ${view.owner || "any"}`,
         !!view.owner,
         (id) => set({ owner: id === view.owner ? "" : id }),
-        { searchable: true },
+        // CODEOWNERS and declaring-repository owners are resolved per asset
+        // and never counted, so the list cannot offer them: a typed team is
+        // matched by the same resolution.
+        { searchable: true, freeEntry: (q) => ({ id: q, label: `Owner: ${q}`, desc: "Any resolved owner: tag, CODEOWNERS or declaring repo (not counted)" }) },
       )}
       {menu(
         single(view.exposure, [

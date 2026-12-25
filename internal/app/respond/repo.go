@@ -60,19 +60,56 @@ const (
 		)
 		GROUP BY outcome, safe, action_class, confidence_band, escalation_reason, samples_known, any_samples`
 
-	// selectEscalationHotspots finds findings escalated >= 3 times within the
-	// hotspot window. Each counted row is a logged decision, and Decide logs
-	// one only when the evidence or the conclusion changed (sameEvidence), so
-	// an unchanged finding kept open across sweeps is never counted again.
-	// The window keeps the panel a live signal: a finding that stopped
-	// coming back drops off it rather than staying there for the life of
-	// the trail.
-	selectEscalationHotspots = `SELECT target_id, count() AS n, max(ts) AS latest
-		FROM audit_events
-		WHERE action = 'decision'
-		  AND target_id != ''
-		  AND ts >= now() - toIntervalDay(?)
-		  AND JSONExtractString(details, 'outcome') = 'escalated'
+	// selectEscalationHotspots finds findings escalated three or more times
+	// within the hotspot window, each time on a new footing. It walks every
+	// decision of a finding in time order, whatever its outcome, and counts
+	// each escalation whose footing differs from the decision before it (the
+	// first decision counts when it is one). A footing is the outcome, the
+	// evidence a decision rests on (auditFor's "evidence",
+	// reasoncache.EvidenceFingerprint) and the conclusion (action class,
+	// confidence and safety bands, and the CoVe guardrails with their numbers
+	// stripped, as concernDigest compares them).
+	//
+	// Consecutive rows that repeat a footing count once: Decide logs a
+	// re-reason only on new evidence or a new conclusion, but the trail still
+	// holds the rows logged before it did, one per sweep, and those must not
+	// make a finding read as one that keeps changing. A finding that flaps
+	// counts every change, through a parked decision too (escalated, parked,
+	// escalated is two escalations on new footings), where counting distinct
+	// footings would hide it. The evidence leaves the reasoning LogicVersion
+	// out, so a bump is no change. A row written before "evidence" existed
+	// reads '' there and is told apart by its outcome and conclusion.
+	//
+	// Memory is bounded to the findings that escalated in the window: only
+	// their decisions are read and ordered. The window keeps the panel a live
+	// signal: a finding that stopped coming back drops off it. The REST
+	// summary and MCP read it through the same EscalationHotspots.
+	selectEscalationHotspots = `SELECT target_id, countIf(outcome = 'escalated' AND (rn = 1 OR footing != prev)) AS n, max(ts) AS latest
+		FROM (
+			SELECT target_id, ts, outcome, footing,
+				lagInFrame(footing, 1) OVER w AS prev,
+				row_number() OVER w AS rn
+			FROM (
+				SELECT target_id, ts, id, d.outcome AS outcome,
+					cityHash64(d.outcome, d.evidence, d.action_class, d.confidence_band, d.safety_band,
+						arraySort(arrayMap(c -> replaceRegexpAll(c, '[0-9]+([.][0-9]+)?', ''), d.cove_concerns))) AS footing
+				FROM (
+					SELECT target_id, ts, id, JSONExtract(details, 'Tuple(outcome String, evidence String, action_class String,
+						confidence_band String, safety_band String, cove_concerns Array(String))') AS d
+					FROM audit_events
+					WHERE action = 'decision'
+					  AND ts >= now() - toIntervalDay(?)
+					  AND target_id IN (
+						SELECT DISTINCT target_id FROM audit_events
+						WHERE action = 'decision'
+						  AND target_id != ''
+						  AND ts >= now() - toIntervalDay(?)
+						  AND JSONExtractString(details, 'outcome') = 'escalated'
+					  )
+				)
+			)
+			WINDOW w AS (PARTITION BY target_id ORDER BY ts, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+		)
 		GROUP BY target_id
 		HAVING n >= 3
 		ORDER BY n DESC
@@ -291,7 +328,7 @@ func (r *CHRepo) EscalationHotspots(ctx context.Context) ([]EscalationHotspot, e
 			out = append(out, h)
 		}
 		return rows.Err()
-	}, selectEscalationHotspots, hotspotWindowDays, hotspotLimit)
+	}, selectEscalationHotspots, hotspotWindowDays, hotspotWindowDays, hotspotLimit)
 	if err != nil {
 		return nil, fmt.Errorf("EscalationHotspots: %w", err)
 	}

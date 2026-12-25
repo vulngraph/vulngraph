@@ -52,7 +52,7 @@ type packageGraph struct {
 	embedPkg map[string][]string        // embedded file → the packages embedding it
 	deps     map[string]map[string]bool // import path → itself and everything it imports
 	testDeps map[string]map[string]bool // import path → everything its test binary is built from
-		// pathRefs holds, per guard package directory, the repository paths its
+	// pathRefs holds, per guard package directory, the repository paths its
 	// test sources name as string literals ("deploy/helm-chart/graph",
 	// "../../docs/roles.md" from cmd/graph as docs/roles.md, a bare "docs").
 	pathRefs map[string][]string

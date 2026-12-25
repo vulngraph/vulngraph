@@ -38,7 +38,7 @@ func (s *Service) RecordExecution(ctx context.Context, fix ExecutedFix) error {
 	fingerprint := ""
 	for _, e := range pending {
 		if e.FindingID == fix.FindingID && e.ActionClass == fix.ActionClass {
-			fingerprint = e.Fingerprint
+			fingerprint = e.Binding()
 		}
 	}
 

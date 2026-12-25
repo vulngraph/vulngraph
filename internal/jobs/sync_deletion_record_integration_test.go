@@ -19,7 +19,11 @@ import (
 )
 
 // scriptedCollector returns its sweeps in order: the instances each lists, and
-// whether the region's ec2 enumeration completed and the sweep was partial.
+// whether the ec2 enumeration completed and the sweep was partial. A partial
+// sweep is partial in the instances' own region: its listing there was not
+// read in full, so it claims only a sibling region it did read (an AWS
+// region's claim is PartialSweepSafe and retires on a partial sweep, so a
+// claim on the unread region would be a false one).
 type scriptedCollector struct {
 	sweeps []scriptedSweep
 	n      *int
@@ -39,7 +43,10 @@ func (s scriptedCollector) Collect(context.Context, map[string]string) (collect.
 		res.Assets = append(res.Assets, asset.Asset{ID: id, Name: id, Type: "ec2_instance", Provider: asset.ProviderAWS,
 			Region: "eu-west-1", AccountID: "111", DiscoveredAt: now, LastSeen: now})
 	}
-	if sw.complete {
+	switch {
+	case sw.complete && sw.partial:
+		res.MarkComplete("us-east-1/ec2:instances", []string{"ec2_instance"}, 0)
+	case sw.complete:
 		res.MarkComplete("eu-west-1/ec2:instances", []string{"ec2_instance"}, len(sw.ids))
 	}
 	res.Partial = sw.partial

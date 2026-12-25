@@ -210,11 +210,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	var phases syncPhases
 	defer phases.log(logger, c.ID, start)
 	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
-	// A failed collection reports nothing about what it read; every scope
-	// keeps its previous read time.
-	if runErr == nil {
-		recordScopeReads(ctx, w.connectors, c.ID, res.ReadScopes, start)
+	if deferral := syncDeferral(ctx, runErr); deferral != nil {
+		return deferredSync(ctx, c.ID, deferral)
 	}
+	// What was read is written in a window of its own (sync_window.go).
+	ctx, window := openWriteWindow(ctx, time.Now())
+	defer window.close()
 	// A sync a probe asked for measures the change only once it has read
 	// every changed scope; one that did not cannot say the change reached
 	// its findings. Measured, its offered findings carry the change.
@@ -321,7 +322,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	if runErr == nil {
 		// A sweep whose only shortfall is regions excluded as unreachable read
 		// everything it can, so it reconciles like a complete one (gapOnly).
-		if gap = observeCoverageGap(ctx, w.connectors, c.ID, res, reads, partialNote, ciemUnread, start); gap.only {
+		if gap = observeCoverageGap(ctx, w.connectors, c.ID, res, partialNote, ciemUnread, start); gap.only {
 			res.Partial, partial = false, false
 		}
 	}
@@ -410,6 +411,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		}
 	}
 
+	// Retire the stored edges a complete edge set no longer holds (an ECS
+	// service's images of earlier deployments).
+	if runErr == nil && w.assets != nil {
+		if n, err := retireSupersededEdges(ctx, w.assets, res, start); err != nil {
+			logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: superseded edges not retired; the next sweep retries")
+		} else if n > 0 {
+			logger.Info().Str("connector_id", c.ID).Int("edges", n).Msg("sync: retired edges a complete edge set no longer holds")
+		}
+	}
 	// Persist the CIEM analysis (run above, before the fingerprint).
 	// Scores were applied to the current observation before its fingerprint and
 	// write. Never re-insert the pre-restamp analysis rows over inventory.
@@ -583,39 +593,23 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: lifecycle hash read failed; reconciliation will retry")
 			}
 		}
-		// Update per-asset hashes in Postgres for changed assets. Best-effort.
-		if len(toIngest) > 0 {
-			entries := make([]connector.AssetHashEntry, len(toIngest))
-			for i, a := range toIngest {
-				entries[i] = connector.AssetHashEntry{
-					AssetID:     a.ID,
-					Hash:        asset.ContentHash(a),
-					PubIP:       a.PublicIP,
-					PubIPUnread: asset.PublicIPUnread(a),
-					AssetName:   a.Name,
-					AssetType:   a.Type,
-					Region:      a.Region,
-				}
-			}
+		// Update per-asset hashes in Postgres for changed assets, and for
+		// unchanged ones whose stored account is stale (hashEntries). Best-effort.
+		if entries := hashEntries(toIngest, res.Assets, currentHashes); len(entries) > 0 {
 			if err := w.connectors.UpsertAssetHashEntries(ctx, c.ID, entries); err != nil {
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: hash upsert failed")
 			}
 		}
 
 		// Remove hashes for assets no longer returned by the collector (deleted in
-		// cloud) and resolve their findings. ONLY on a COMPLETE collection: a
-		// best-effort skip or partial listing (res.Partial) means an absent asset
-		// may just be un-fetched this sweep, not deleted — pruning/resolving on
-		// that would wrongly churn hashes and auto-resolve live findings.
+		// cloud) and resolve their findings, only for the (region, type) pairs a
+		// scope this sweep read in full (collect.Result.CompletedEnumerations,
+		// findDeletedAssets). On a partial collection (res.Partial) an absent
+		// asset may just be un-fetched, so only forget.Family.PartialSweepSafe
+		// scopes retire (reconcilableScopes): an AWS region's own listing.
 		// OCI is the exception in both directions: absence is never evidence
 		// there, and a resource the provider explicitly reports as terminated
 		// is retired even when a sibling scope made the sweep partial.
-		//
-		// res.Partial is the outer guard; scope-awareness
-		// (findDeletedAssets narrowing to (region, type) pairs a completed scope
-		// this sweep proved it fully enumerated, collect.Result.
-		// CompletedEnumerations) is an ADDITIONAL narrowing on top of it, not a
-		// replacement — see findDeletedAssets' doc comment.
 		if c.Type == connector.TypeKubernetes && !res.Partial && currentHashes != nil {
 			if err := w.addQuarantinedPods(ctx, c, res, currentHashes); err != nil {
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: quarantined pod recovery deferred until the next complete enumeration")
@@ -631,7 +625,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				ids = append(ids, id)
 			}
 			enqueuePartialCorrelate(ids)
-
+			enqueueAdvisoryMatch(ctx, res.Assets, changedAssetIDs, currentHashes)
 		}
 	}
 
@@ -646,7 +640,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		evaluateForget(ctx, w.forget, w.metrics, c.ID, res, start, stamped)
 	}
 
-	runErr = syncOutcome(ctx, runErr)
+	runErr = window.name(ctx, syncOutcome(ctx, runErr))
+	if deferral := syncDeferral(ctx, runErr); deferral != nil {
+		return deferredSync(ctx, c.ID, deferral)
+	}
+	// Only a sync whose writes all landed moves its scopes' read times: one
+	// that failed reads the same scopes first again (sweepOrder).
+	if runErr == nil {
+		recordScopeReads(ctx, w.connectors, c.ID, res.ReadScopes, start)
+	}
 	rec := sweepRecordFor(res, gap, partial, partialNote, ciemUnread, reads, c.CreatedAt, time.Now())
 	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, rec.note,
 		cleanNoOp(runErr, skipped, rec.notClean, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {
@@ -657,6 +659,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 	if runErr == nil {
 		recordCoverageGaps(ctx, w.connectors, c.ID, cfg, rec.gap)
+		recordNotOffered(ctx, w.connectors, c, res)
 	}
 	if runErr != nil {
 		// A permanent failure (e.g. the hub can't assume this account's role)

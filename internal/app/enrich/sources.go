@@ -271,6 +271,18 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
+	if isCodeFinding(f) && !isCIDefinitionFinding(f) {
+		// A finding declared in code (an IaC manifest, a code-scanning hit)
+		// sits on the github_repo, whose only edges are its CI graph: its
+		// workflows, App token scopes and OIDC roles. That graph is not the
+		// blast radius of a DaemonSet manifest or a vulnerable dependency, so
+		// the family is scored by severity and its signal floor (SignalFloor),
+		// as that factor says; the deployed resource it declares carries its
+		// own finding and blast radius. A finding in the CI itself (a
+		// workflow's code injection or untrusted checkout) does reach that
+		// graph, and is scored on it.
+		return Factor{Source: sourceBlastRadius, Detail: codeFindingBlastDetail(f.Source)}, true, nil
+	}
 	c, err := b.measure(ctx, f.ResourceID)
 	if errors.Is(err, asset.ErrBlastStale) {
 		// Not structural: it clears when a sweep covers the resource, so the

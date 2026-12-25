@@ -228,6 +228,23 @@ func TestRedirectsToHTTPS(t *testing.T) {
 type fakeTargetGroupPages struct {
 	pages [][]elbv2types.TargetGroup
 	err   error
+	// targets[arn] are a group's registered target IDs; healthErr fails its read.
+	targets   map[string][]string
+	healthErr map[string]error
+}
+
+func (f fakeTargetGroupPages) DescribeTargetHealth(_ context.Context, in *elasticloadbalancingv2.DescribeTargetHealthInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetHealthOutput, error) {
+	arn := awssdk.ToString(in.TargetGroupArn)
+	if err := f.healthErr[arn]; err != nil {
+		return nil, err
+	}
+	out := &elasticloadbalancingv2.DescribeTargetHealthOutput{}
+	for _, id := range f.targets[arn] {
+		out.TargetHealthDescriptions = append(out.TargetHealthDescriptions, elbv2types.TargetHealthDescription{
+			Target: &elbv2types.TargetDescription{Id: awssdk.String(id), Port: awssdk.Int32(8080)},
+		})
+	}
+	return out, nil
 }
 
 func (f fakeTargetGroupPages) DescribeTargetGroups(_ context.Context, in *elasticloadbalancingv2.DescribeTargetGroupsInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetGroupsOutput, error) {

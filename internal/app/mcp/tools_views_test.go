@@ -227,9 +227,15 @@ func TestGetFindingBelief_RefusedToAccountLimitedCallers(t *testing.T) {
 // ── list_saved_queries ───────────────────────────────────────────────────────
 
 type fakeSavedQueries struct {
-	qs  []savedquery.SavedQuery
-	err error
-	log *reads
+	qs   []savedquery.SavedQuery
+	runs []savedquery.Run
+	err  error
+	log  *reads
+}
+
+func (f fakeSavedQueries) ListRuns(_ context.Context, id string, limit int) ([]savedquery.Run, error) {
+	f.log.add(fmt.Sprintf("ListRuns %s %d", id, limit))
+	return f.runs, nil
 }
 
 func (f fakeSavedQueries) List(context.Context) ([]savedquery.SavedQuery, error) {

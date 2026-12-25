@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,7 +47,7 @@ func DiffFields(old, next Asset) []FieldChange {
 		add("tag:"+k, ov[0], ov[1])
 	}
 	for k, ov := range diffMaps(old.Metadata, next.Metadata) {
-		if carriedUnknown(k, next) || !loggedMetadataKey(k) || ObservationOnlyChange("meta:"+k, ov[0], ov[1]) {
+		if carriedUnknown(k, next) || !loggedMetadataKey(k) || NotAChange("meta:"+k, ov[0], ov[1]) {
 			continue
 		}
 		add("meta:"+k, ov[0], ov[1])
@@ -55,6 +56,39 @@ func DiffFields(old, next Asset) []FieldChange {
 	// Stable order so a multi-field change always logs the same way.
 	sort.Slice(out, func(i, j int) bool { return out[i].Field < out[j].Field })
 	return out
+}
+
+// NotAChange reports whether a change-log row records no change to the
+// resource: a re-stamped observation (ObservationOnlyChange) or a clock
+// counter that only ticked (ClockTickChange). The change log neither writes
+// nor serves such a row.
+func NotAChange(field, oldValue, newValue string) bool {
+	return ObservationOnlyChange(field, oldValue, newValue) || ClockTickChange(field, oldValue, newValue)
+}
+
+// clockCounterKeys are metadata keys a collector derives from the clock at
+// read time ("days since"): an unchanged resource's value rises by a day every
+// day. Configured periods (retention, rotation, expiry) are not among them.
+var clockCounterKeys = []string{
+	"aa_last_used_days", "access_key_age_days", "access_key_last_used_days", "access_key_max_idle_days",
+	"age_days", "created_days", "current_version_age_days", "key_age_days", "key_last_used_days",
+	"key_last_used_observed_days", "last_used_days", "observed_days", "password_last_used_days",
+	"sa_last_auth_days", "sa_last_auth_observed_days",
+}
+
+// ClockTickChange reports whether a change-log field is a clock counter
+// (clockCounterKeys) that only rose: "Created (days ago) 454 -> 455" is the
+// day passing, not a change. A counter that fell (a key used again, rotated,
+// a resource recreated), or moved from the -1 never sentinel or from no value,
+// is an event and stays.
+func ClockTickChange(field, oldValue, newValue string) bool {
+	key, ok := strings.CutPrefix(field, "meta:")
+	if !ok || !slices.Contains(clockCounterKeys, key) {
+		return false
+	}
+	ov, errOld := strconv.Atoi(oldValue)
+	nv, errNew := strconv.Atoi(newValue)
+	return errOld == nil && errNew == nil && ov >= 0 && nv > ov
 }
 
 // ObservationOnlyChange reports whether a change-log field's old and new

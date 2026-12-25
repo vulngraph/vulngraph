@@ -239,8 +239,17 @@ func TestAnalyzeIAM_ObservedOrganizationAndServiceLinkedControls(t *testing.T) {
 			require.True(t, ciem.Graded(swept[0]))
 			require.Equal(t, tc.admin, swept[0].Metadata[ciem.MetaPrivilegeTier] == ciem.TierAdmin)
 			isAdmin, known := asset.AdminVerdict(swept[0])
-			require.True(t, known, "read SCPs decide the admin signal")
-			require.Equal(t, tc.admin, isAdmin, "the persisted admin signal is the admin tier")
+			require.NotContains(t, swept[0].Metadata, asset.MetaAdminUnlessSCP, "read SCPs are never what leaves the admin signal unknown")
+			if tc.admin {
+				require.True(t, known, "read SCPs decide the admin signal")
+				require.True(t, isAdmin, "the persisted admin signal is the admin tier")
+			} else {
+				// A Deny of iam:PassRole leaves policy writes and assume routes
+				// to admin (ciem.PrivilegeRelevantActions): an unconfirmed admin
+				// grant, never "not admin".
+				require.False(t, known, "a PassRole Deny does not prove the principal short of admin")
+				require.Equal(t, "true", swept[0].Metadata[asset.MetaAdminGrant])
+			}
 			found := false
 			for _, path := range result.Paths {
 				if path.Rule.ID == "aws-privesc-11" {

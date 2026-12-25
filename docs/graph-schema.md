@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `9a88a0b42a15d1db`.
+Schema fingerprint: `40f722f05aa0b246`.
 
 ## Query rules
 
@@ -244,7 +244,7 @@ Only loaded relationships can be traversed; a query over any other returns nothi
 | `ExposedToInternetK8sWorkload` | K8sWorkload → Asset | yes | `via` | internet-reachable k8s workload — src is :K8sWorkload, not :Asset. Split of `exposed_to_internet`, which defaults to ExposedToInternet (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. A missing split shows up as label_mismatch on graph_engine_edge_type_rows{edge_type="exposed_to_internet"}; neither the reach-rel WARN (exposed_to_internet is the BFS SEED, not a Reach movement edge) nor the loaded=0 alert (Asset-labelled rows keep the table non-empty) would catch it. |
 | `DnsPointsTo` | Asset → Asset | yes | `matched` | DNS record resolves to this asset |
 | `ConnectedViaSG` | Asset → Asset | yes | `via` | SG membership, asset→security_group. Sharing an SG is NOT a network path; for SG reachability walk AllowsFrom between memberships: (a)-[:ConnectedViaSG]->(s:Asset), (t:Asset)-[:AllowsFrom]->(s), (b)-[:ConnectedViaSG]->(t) — a reaches b (t = s when the SG admits its own members) |
-| `AllowsFrom` | Asset → Asset | yes | `via` | firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members; GCP: gce_instance→gce_instance |
+| `AllowsFrom` | Asset → Asset | yes | `via` | firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members, or security_group→ec2_instance when a /32 rule names that instance's public IP; GCP: gce_instance→gce_instance |
 | `PeeredWith` | Asset → Asset | no: bfs_only: VPC peering is context topology — kept in the Go edge slice for BFS risk propagation, not query-traversable | `via` | VPC peering connection |
 | `ProtectedBy` | Asset → Asset | yes | `via` | (instance\|load_balancer)-[:ProtectedBy]->(security_group) — the protected resource is the source node |
 | `HasRole` | Asset → IamRole | yes | `via` | IAM role attached to asset |
@@ -268,7 +268,7 @@ Only loaded relationships can be traversed; a query over any other returns nothi
 | `MemberOfGroup` | Group → Group | yes | `via` | Okta group maps to the AWS Identity Center group of the same name (SCIM display-name match) — the join that connects a person to a permission set |
 | `RunsPackage` | Asset → Package | no: on_demand: runtime package inventory is queried from ClickHouse | `via` | asset runs this package; available through bounded inventory exploration |
 | `RunsIn` | Package → Asset | no: bfs_only: package→asset placement from scanner feeds — no named query traverses it; kept for BFS | `via` | package runs in this asset |
-| `Accesses` | Asset → Asset | yes | `via` | generic containment/topology (runs_in, targets, routes_to). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (its only emitter, k8s ingress collection, always targets a k8s_service, which stays generic Asset) so it never needs the reroute. |
+| `Accesses` | Asset → Asset | yes | `via` | generic containment/topology (runs_in, targets, routes_to, injects_secret). targets reroutes to AccessesK8sWorkload when its dst is K8sWorkload-labeled — routes_to never has a K8sWorkload dst (k8s ingress collection always targets a k8s_service, and LoadBalancerRouting an ECS service, EC2 instance, Lambda function or ALB, all generic Asset) so it never needs the reroute. |
 | `RunsImage` | K8sWorkload → Asset | yes | `image_ref` | k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package) |
 | `HoldsSecret` | Asset → Asset | yes | `via` | workload (Lambda function, VM instance) carries a plaintext credential in its configuration; dst is an exposed_secret asset (rule, fingerprint, location — never the value) |
 | `KeyExposedIn` | IamRole → Repo | yes | `confidence`, `provenance` | iam_user whose live access key is committed in this repository (IamRole→Repo; the default DefinedInAsset is Asset→Repo) |
@@ -489,17 +489,17 @@ ORDER BY r.score DESC
 LIMIT 50
 ```
 
-**Shared IAM identity** (`shared-iam-identity`). IAM roles used by more than one workload — compromise one, you own everything sharing it
+**Shared IAM identity** (`shared-iam-identity`). The ten IAM roles with the highest graph risk score that more than one workload runs as, each drawn with the workloads that share it — compromise one, you own everything sharing it. A role shared by hundreds of workloads can fill the result; the result then says it is capped.
 
 ```cypher
 MATCH (role:IamRole)<-[:ExecutesAs|HasRole]-(w:Asset)
-WITH role, collect(w) AS workloads
-WHERE size(workloads) > 1
-WITH role, workloads
+WITH role, count(DISTINCT w) AS workloads
+WHERE workloads > 1
+WITH role
 ORDER BY role.score DESC
-LIMIT 30
-UNWIND workloads AS w
-RETURN role, w
+LIMIT 10
+MATCH (role)<-[x:ExecutesAs|HasRole]-(w:Asset)
+RETURN role, x, w
 ```
 
 ### OIDC / CI-CD
@@ -799,9 +799,9 @@ LIMIT 50
 
 ```cypher
 MATCH (w:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (w)-[:ExecutesAs|HasRole]->(r:IamRole)
-MATCH (r)-[:AccessesSecret]->(secret:Asset)
-RETURN w, r, secret
+MATCH (w)-[x:ExecutesAs|HasRole]->(r:IamRole)
+MATCH (r)-[s:AccessesSecret]->(secret:Asset)
+RETURN w, x, r, s, secret
 ORDER BY w.score DESC
 LIMIT 30
 ```

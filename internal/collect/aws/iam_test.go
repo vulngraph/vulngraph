@@ -141,7 +141,11 @@ func TestCollectRoles_PoliciesAndTrust(t *testing.T) {
 	// Verify the iam_policy asset metadata fields.
 	require.Equal(t, "AdministratorAccess", policyAsset.Metadata["policy_name"])
 	require.Equal(t, "arn:aws:iam::aws:policy/AdministratorAccess", policyAsset.Metadata["policy_arn"])
-	require.Equal(t, "1", policyAsset.Metadata["account_id"])
+	// AdministratorAccess is AWS-managed: one global resource every account
+	// attaches, owned by no account (TestAddManaged_AWSManagedPolicyIsNotAccountOwned).
+	require.NotContains(t, policyAsset.Metadata, "account_id")
+	require.Empty(t, policyAsset.AccountID)
+	require.Equal(t, "aws", policyAsset.Metadata["managed_by"])
 
 	// Verify has_policy edge from role to policy.
 	require.Len(t, edges, 1)

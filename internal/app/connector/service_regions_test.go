@@ -19,6 +19,28 @@ func (f *fakeRepo) SetExcludedRegions(_ context.Context, id string, excluded, un
 	return nil
 }
 
+func (f *fakeRepo) SetNotOffered(_ context.Context, id string, notOffered []NotOffered) error {
+	sc, ok := f.rows[id]
+	if !ok {
+		return ErrNotFound
+	}
+	sc.NotOffered = decodeNotOffered(encodeNotOffered(notOffered))
+	f.rows[id] = sc
+	return nil
+}
+
+// The stored form round-trips, sorted and deduplicated, and drops an entry
+// that names no region.
+func TestNotOfferedEncoding(t *testing.T) {
+	stored := encodeNotOffered([]NotOffered{
+		{Region: "ap-south-2", What: "sagemaker models"}, {Region: "af-south-1", What: "rds proxies"},
+		{Region: "ap-south-2", What: "sagemaker models"},
+	})
+	require.Equal(t, []string{"af-south-1/rds proxies", "ap-south-2/sagemaker models"}, stored)
+	require.Equal(t, []NotOffered{{Region: "af-south-1", What: "rds proxies"}, {Region: "ap-south-2", What: "sagemaker models"}},
+		decodeNotOffered(append(stored, "/orphan", "no-separator")))
+}
+
 func (f *fakeRepo) UnreachableScopes(_ context.Context, connectorID string) (map[string]time.Time, error) {
 	return maps.Clone(f.unreachable[connectorID]), nil
 }

@@ -533,6 +533,8 @@ components:
         node_count: { type: integer, description: 'Asset nodes in the loaded graph. Absent when the state is not_configured, unknown or waiting_for_migrations.' }
         last_built_at: { type: string, format: date-time, description: 'When the loaded graph was built. Absent when the graph was never built or its state is unknown, never a substitute "now".' }
         stale_seconds: { type: integer, description: Seconds since last_built_at; absent with it. }
+        refresh_interval_seconds: { type: integer, description: 'How often a current graph''s build time advances: one correlate sweep, which rebuilds the graph or stamps it current. Absent when the worker does not report it, or with last_built_at.' }
+        behind: { type: boolean, description: 'stale_seconds is more than two refresh intervals, so at least one sweep did not land and the graph lags the latest observations. Absent with refresh_interval_seconds: an unknown lag is never false.' }
         pending_migrations:
           type: array
           items: { type: string }
@@ -610,6 +612,7 @@ components:
         exploitable: { type: boolean, description: "Historical active-scan evidence recorded a high/critical exposure on the asset." }
         toxic_combo: { type: boolean, description: "Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach." }
         score: { type: integer, description: "Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows." }
+        score_known: { type: boolean, description: "True when score is the graph risk read from the node's own score column. Absent is unknown: a label with no score column, a Package (whose score is a finding score), or a read that does not carry the graph score. Show unknown, never 0." }
         max_score: { type: integer, description: "Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live." }
         privesc_count: { type: integer, description: "Count of privilege-escalation (ciem_privesc) findings on the asset." }
         encryption:

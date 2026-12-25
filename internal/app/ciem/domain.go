@@ -43,7 +43,9 @@ import "time"
 // v8: a path whose grant holds only under an Allow Condition (an iam:PolicyARN
 // pin, aws:CalledVia, a request tag) is an unknown escalation at most medium,
 // never proven; a PassRole grant pinned by iam:PassedToService to other
-// services raises no path for a technique that passes the role elsewhere.
+// services raises no path for a technique that passes the role elsewhere;
+// and a role only control-plane services can assume (an EKS cluster role)
+// raises none.
 const LogicVersion = "v8"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture

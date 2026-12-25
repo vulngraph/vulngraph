@@ -307,9 +307,9 @@ func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies m
 			continue
 		}
 
-		if isServiceOnlyLinkedRole(a) {
+		if unassumableInScope(a) {
 			logger.Debug().Str("asset_id", a.ID).
-				Msg("ciem: AWS service-linked role assumable only by its service; no attacker can hold its credentials, skipping privesc paths")
+				Msg("ciem: role assumable only by an AWS service's control plane; no attacker can hold its credentials, skipping privesc paths")
 			continue
 		}
 
@@ -450,11 +450,12 @@ func isServiceOnlyLinkedRole(a asset.Asset) bool {
 
 // PrivescNotApplicable reports a principal AnalyzeIAMAssets never raises a
 // path for, whatever its permissions and whatever else the sweep read: the
-// verdict rests on the principal's own ARN and trust entry alone. Its absence
-// of findings is a definite "not applicable", so the lifecycle may resolve its
-// old findings even on a partial sweep.
+// verdict rests on the principal's own ARN and trust policy alone
+// (unassumableInScope). Its absence of findings is a definite "not
+// applicable", so the lifecycle may resolve its old findings even on a
+// partial sweep.
 func PrivescNotApplicable(a asset.Asset) bool {
-	return isServiceOnlyLinkedRole(a)
+	return unassumableInScope(a)
 }
 
 // severityRank orders the bands so a cap can be applied by comparison.

@@ -25,7 +25,9 @@ func (s *Service) assetFindings(ctx context.Context, a asset.Asset) (list []find
 	if err != nil {
 		return nil, findingTally{}, fmt.Errorf("by name: %w", err)
 	}
-	all := append(byID, byName...)
+	// A new slice: sorting in byID's backing array would move the row the
+	// tally's cursor resumes after.
+	all := slices.Concat(byID, byName)
 	// The name-keyed rows are appended after the ID-keyed ones; a high-score
 	// threat detection must not land behind lower-scoring findings.
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Score > all[j].Score })

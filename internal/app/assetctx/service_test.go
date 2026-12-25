@@ -238,6 +238,26 @@ func TestInvestigate_MergesNameKeyedGuardDutyFinding(t *testing.T) {
 	require.Contains(t, out["investigation_summary"], "2 findings")
 }
 
+// The tally resumes after the last ID-keyed row read. Merging the name-keyed
+// rows and sorting must not do so in that page's backing array, or the
+// cursor names another row and the tally counts some findings twice.
+func TestInvestigate_TallyResumesAfterTheReadPageWhenNameKeyedRowsSortFirst(t *testing.T) {
+	const roleName = "app-role"
+	roleARN := "arn:aws:iam::111111111111:role/" + roleName
+	byID := make([]finding.Finding, 150)
+	for i := range byID {
+		byID[i] = finding.Finding{ID: fmt.Sprintf("f%03d", i), Score: uint8(150 - i/2), ResourceID: roleARN}
+	}
+	findings := &fakeFindings{byKey: map[string][]finding.Finding{
+		roleARN + "|": byID,
+		roleName + "|aws_guardduty": {{ID: "gd-1", Score: 255, Source: "aws_guardduty", ResourceType: "iam_user", ResourceID: roleName}},
+	}}
+	a := asset.Asset{ID: roleARN, Name: roleName, Type: "iam_role"}
+	out := NewService(fakeBlast{a: a}, findings).Investigate(context.Background(), a, match, 20)
+	require.Equal(t, 151, out["findings_count"], "every finding once: 150 by id and one by name")
+	require.Equal(t, "gd-1", out["findings"].([]FindingView)[0].ID)
+}
+
 // Asset names are not unique — every VPC has a security group called
 // "default". Only the verified name-keyed types may take the name path.
 func TestInvestigate_DoesNotJoinByNameForNonIAMAssets(t *testing.T) {

@@ -32,7 +32,7 @@ func TestRapidFindingUpdatesReadBack(t *testing.T) {
 	repo := NewCHRepo(ch, WithClock(func() time.Time { return now }))
 	f := Finding{ID: id, Source: "cspm", Type: "exposure", Severity: SeverityHigh,
 		Title: "original", ResourceID: id, ResourceType: "ec2_instance", CheckID: "rapid",
-		DetectedAt: base, FirstDetectedAt: base.Add(-24 * time.Hour), LastObservedAt: base}
+		DetectedAt: base, FirstDetectedAt: base.Add(-24 * time.Hour), LastRecordedAt: base}
 	for _, title := range []string{"original", "changed", "resolved", "reopened"} {
 		f.Title = title
 		f.Metadata = map[string]string{"state": title}

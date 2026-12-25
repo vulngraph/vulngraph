@@ -578,7 +578,7 @@ components:
             misconfiguration does not have. Distinguish a weighed `routine` from
             "never looked" via enrichment_state.
         must_fix_reason: { type: string, description: 'Compact "why you must fix this now" evidence, e.g. "internet-reachable (2 hops) · KEV · blast 42".' }
-        last_observed_at: { type: string, format: date-time, description: 'When the emitting check/collector last re-observed this finding. Absent until first stamped.' }
+        last_recorded_at: { type: string, format: date-time, description: "When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent until first written." }
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed (fixed, or resource deleted). Absent while open; resolved findings appear only with include_resolved=true.' }
         resolution_reason:
           type: string
@@ -714,7 +714,7 @@ components:
         known_exploited: { type: boolean }
         detected_at: { type: string, format: date-time, description: 'The latest evaluation of the check that emitted this finding, re-stamped each time it runs again on a changed resource; it can be later than enriched_at without the score being stale. first_detected_at is the first detection.' }
         first_detected_at: { type: string, format: date-time, description: 'The first observation of this finding (detected_at is the latest). Absent when never established.' }
-        last_observed_at: { type: string, format: date-time, description: 'When the emitting check last re-observed this finding. Absent when never set.' }
+        last_recorded_at: { type: string, format: date-time, description: "When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent when never set." }
         resolved_at: { type: string, format: date-time, description: 'When the finding stopped being observed. Absent while it is open.' }
         resolution_reason: { type: string, enum: [fixed, resource_gone, manual, provider_closed, withdrawn], description: 'Why the finding was resolved, as on the findings list. Absent while it is open.' }
         fix_target: { type: string, description: 'Compact "where to fix" hint from enrichment, e.g. "repo:org/name".' }

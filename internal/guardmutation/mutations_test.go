@@ -7452,7 +7452,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResolveDepartures_AgedOutFallback", Pkg: "./internal/jobs",
 		File: "internal/jobs/package_departure.go",
-		Old:  "	return f.LastObservedAt.Year() > 2000 && now.Sub(f.LastObservedAt) > absenceFallback\n",
+		Old:  "	return f.LastRecordedAt.Year() > 2000 && now.Sub(f.LastRecordedAt) > absenceFallback\n",
 		New:  "	return false\n",
 		Why:  "a package whose runner evidence aged out of the edge TTL is never judged again: its findings stay open forever",
 	},

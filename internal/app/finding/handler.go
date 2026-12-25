@@ -80,13 +80,15 @@ type findingResponse struct {
 	MustFixClass  string `json:"must_fix_class"`
 	MustFixReason string `json:"must_fix_reason,omitempty"`
 
-	// Lifecycle. last_observed_at is when the emitting check/collector
-	// last re-observed this finding; resolved_at is set once it stopped being
+	// Lifecycle. last_recorded_at is when the finding's observation was last
+	// written (finding.Finding.LastRecordedAt): it can trail the latest sync that
+	// re-confirmed the finding by about a day, so it is not a freshness
+	// heartbeat. resolved_at is set once it stopped being
 	// observed, and resolution_reason says WHY — "fixed" (the control was
 	// corrected) reads very differently to "resource_gone" (it evaporated on its
 	// own), and conflating them is what made check quality unmeasurable. Resolved
 	// findings appear only with ?include_resolved=true.
-	LastObservedAt   *time.Time       `json:"last_observed_at,omitempty"`
+	LastRecordedAt   *time.Time       `json:"last_recorded_at,omitempty"`
 	ResolvedAt       *time.Time       `json:"resolved_at,omitempty"`
 	ResolutionReason ResolutionReason `json:"resolution_reason,omitempty"`
 
@@ -167,7 +169,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			EnrichmentState: f.EnrichmentStateAt(now), EnrichedAt: lifecycleTime(f.EnrichedAt),
 			SafetyClass: f.SafetyClass, Dependents: f.Dependents, Unused: f.Unused, FixTarget: f.FixTarget,
 			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(),
-			LastObservedAt: lifecycleTime(f.LastObservedAt), ResolvedAt: lifecycleTime(f.ResolvedAt),
+			LastRecordedAt: lifecycleTime(f.LastRecordedAt), ResolvedAt: lifecycleTime(f.ResolvedAt),
 			ResolutionReason: f.ResolutionReason,
 			OwnerTeam:        f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,
 			Environment: f.Environment,

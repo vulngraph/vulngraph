@@ -144,7 +144,7 @@ func (s *Service) storedObservations(ctx context.Context, ids, metadataKeys []st
 	for _, row := range existing {
 		stored[row.ID] = StoredObservation{Source: row.Source, Type: row.Type, ResourceID: row.ResourceID, CheckID: row.CheckID,
 			Severity: row.Severity, FirstSeen: earliest(row.FirstDetectedAt, row.DetectedAt), Resolved: row.Resolved(), Metadata: row.Metadata,
-			LastObserved: row.LastObservedAt, Region: row.Region, ResourceType: row.ResourceType}
+			LastObserved: row.LastRecordedAt, Region: row.Region, ResourceType: row.ResourceType}
 	}
 	return stored, nil
 }

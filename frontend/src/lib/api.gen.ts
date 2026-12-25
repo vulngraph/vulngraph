@@ -4027,9 +4027,9 @@ export interface components {
             must_fix_reason?: string;
             /**
              * Format: date-time
-             * @description When the emitting check/collector last re-observed this finding. Absent until first stamped.
+             * @description When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent until first written.
              */
-            last_observed_at?: string;
+            last_recorded_at?: string;
             /**
              * Format: date-time
              * @description When the finding stopped being observed (fixed, or resource deleted). Absent while open; resolved findings appear only with include_resolved=true.
@@ -4250,9 +4250,9 @@ export interface components {
             first_detected_at?: string;
             /**
              * Format: date-time
-             * @description When the emitting check last re-observed this finding. Absent when never set.
+             * @description When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent when never set.
              */
-            last_observed_at?: string;
+            last_recorded_at?: string;
             /**
              * Format: date-time
              * @description When the finding stopped being observed. Absent while it is open.

@@ -430,7 +430,7 @@ func realisticFindings(n int) *memFindingRepo {
 			Score: uint8(90 - i%50), ScoreBand: "high", SafetyClass: "caution", FixTarget: "repo:acme/platform-images",
 			MustFixClass: "elevated", MustFixReason: "internet-reachable (2 hops) · blast 42",
 			OwnerTeam: "platform", OwnerSource: "codeowners", OwnerConfidence: "high", Environment: "prod",
-			LastObservedAt: findingsT0,
+			LastRecordedAt: findingsT0,
 		})
 	}
 	return repo

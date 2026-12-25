@@ -135,12 +135,16 @@ type Finding struct {
 	OwnerConfidence string // high | medium | low | ""
 	Environment     string // prod | staging | dev | unknown | ""
 
-	// Lifecycle. LastObservedAt is stamped each time the emitting
-	// check/collector re-observes the finding at sync. ResolvedAt is set by the
+	// Lifecycle. LastRecordedAt is when the observation was last written
+	// (column last_observed_at): on first detection, on any change, and
+	// otherwise at most once every observationRestampAfter while
+	// re-observations change nothing. It is not a per-sync heartbeat: a finding
+	// re-confirmed by the latest sync can read up to about a day older, and
+	// checks on an unchanged resource re-run daily, not every sync. ResolvedAt is set by the
 	// sync-time reconcile when the checks ran on this finding's resource and did
 	// NOT re-emit it (fixed), or the resource was deleted; cleared on reappearance
 	// (regression). Zero ResolvedAt = open. Readers exclude resolved by default.
-	LastObservedAt time.Time
+	LastRecordedAt time.Time
 	ResolvedAt     time.Time
 	// ResolutionReason records WHY it resolved (see resolution.go). Empty on an
 	// open finding, and on rows resolved before the column existed.

@@ -113,7 +113,7 @@ func joinWriteBatch(wave int, stamp int64) ([]finding.Finding, []finding.Enrichm
 	for i := 0; i < 100; i++ {
 		f := finding.Finding{ID: fmt.Sprintf("large-f-%d", i), Source: "noise", Type: "vulnerability", Severity: finding.SeverityHigh,
 			Title: "Large finding", Description: marker + strings.Repeat("x", 256), ResourceID: fmt.Sprintf("resource-%d", i),
-			CheckID: fmt.Sprintf("large-check-%d", i), Remediation: "fix", DetectedAt: time.Unix(stamp-int64(i), 0).UTC(), LastObservedAt: time.Now().UTC()}
+			CheckID: fmt.Sprintf("large-check-%d", i), Remediation: "fix", DetectedAt: time.Unix(stamp-int64(i), 0).UTC(), LastRecordedAt: time.Now().UTC()}
 		if i == 0 {
 			f.Description = marker + strings.Repeat("x", 16384)
 		}
@@ -329,7 +329,7 @@ func runConcurrentJoins(t *testing.T, ctx context.Context, admin, app *db.CH, p 
 			findings, enrichments := joinWriteBatch(wave, stamp)
 			if report.IngestMode == "common_flush" {
 				findings, enrichments = joinObservationWindow(wave, stamp, start)
-				oldest := findings[0].LastObservedAt
+				oldest := findings[0].LastRecordedAt
 				op.OldestObservation = &oldest
 			}
 			callCtx := tag(groupCtx, "ingest")
@@ -353,7 +353,7 @@ func runConcurrentJoins(t *testing.T, ctx context.Context, admin, app *db.CH, p 
 						if byID[f.ID].Description != f.Description {
 							e = fmt.Errorf("finding readback mismatch %s", f.ID)
 						}
-						if report.IngestMode == "common_flush" && !byID[f.ID].LastObservedAt.Equal(f.LastObservedAt) {
+						if report.IngestMode == "common_flush" && !byID[f.ID].LastRecordedAt.Equal(f.LastRecordedAt) {
 							e = fmt.Errorf("finding source time mismatch %s", f.ID)
 						}
 					}

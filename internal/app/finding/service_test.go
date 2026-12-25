@@ -291,8 +291,8 @@ func (f *fakeRepo) SourceActivity(_ context.Context) ([]SourceActivity, error) {
 	bySource := map[string]int64{}
 	for _, fnd := range f.stored {
 		var u int64
-		if !fnd.LastObservedAt.IsZero() { // Go's zero time.Time isn't the Unix epoch; CH's zero DateTime is
-			u = fnd.LastObservedAt.Unix()
+		if !fnd.LastRecordedAt.IsZero() { // Go's zero time.Time isn't the Unix epoch; CH's zero DateTime is
+			u = fnd.LastRecordedAt.Unix()
 		}
 		if u > bySource[fnd.Source] {
 			bySource[fnd.Source] = u
@@ -499,7 +499,7 @@ func TestRecordObserved_StampsObservationAndClearsResolution(t *testing.T) {
 
 	require.Len(t, repo.stored, 1)
 	got := repo.stored[0]
-	require.False(t, got.LastObservedAt.IsZero(), "observation stamped")
+	require.False(t, got.LastRecordedAt.IsZero(), "observation stamped")
 	require.True(t, got.ResolvedAt.IsZero(), "re-observed resolved finding is reopened (regression)")
 	require.False(t, got.Resolved())
 }
@@ -514,7 +514,7 @@ func TestRecord_DoesNotTouchLifecycle(t *testing.T) {
 
 	got := repo.stored[0]
 	require.Equal(t, resolvedAt, got.ResolvedAt, "a score write is not an observation — resolution preserved")
-	require.True(t, got.LastObservedAt.IsZero())
+	require.True(t, got.LastRecordedAt.IsZero())
 }
 
 func TestResolve_SetsResolvedAtAndReason(t *testing.T) {
@@ -538,14 +538,14 @@ func TestResolve_SetsResolvedAtAndReason(t *testing.T) {
 // caller. A finding the re-read cannot find is not created by resolving it.
 func TestResolve_RereadsBeforeWriting(t *testing.T) {
 	observed := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	repo := &fakeRepo{stored: []Finding{{ID: "f1", Title: "fresh", LastObservedAt: observed, Metadata: map[string]string{"affected_instances": "12"}}}}
+	repo := &fakeRepo{stored: []Finding{{ID: "f1", Title: "fresh", LastRecordedAt: observed, Metadata: map[string]string{"affected_instances": "12"}}}}
 	stale := Finding{ID: "f1", Title: "stale", Metadata: map[string]string{"affected_instances": "3", "resolved_by": "alice"}}
 
 	require.NoError(t, NewService(repo).Resolve(context.Background(), []Finding{stale, {ID: "gone"}}, ReasonManual))
 	require.Len(t, repo.stored, 2, "only the finding that still exists is written")
 	got := repo.stored[1]
 	require.Equal(t, "fresh", got.Title)
-	require.Equal(t, observed, got.LastObservedAt)
+	require.Equal(t, observed, got.LastRecordedAt)
 	require.Equal(t, "12", got.Metadata["affected_instances"])
 	require.Equal(t, "alice", got.Metadata["resolved_by"])
 	require.True(t, got.Resolved())

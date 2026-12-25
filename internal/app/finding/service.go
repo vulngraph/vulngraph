@@ -149,7 +149,7 @@ func (s *Service) RecordEnrichment(ctx context.Context, enrichments []Enrichment
 }
 
 // RecordObserved stores freshly-observed findings: a check just fired or a
-// provider/scanner just reported them. Stamps LastObservedAt and clears any
+// provider/scanner just reported them. Stamps LastRecordedAt and clears any
 // prior resolution — a re-observed resolved finding is a regression, reopened
 // automatically because the new full row supersedes the old ReplacingMergeTree
 // version. Observation producers (sync, scanners, feeds) call this;
@@ -184,7 +184,7 @@ func (s *Service) RecordObserved(ctx context.Context, findings []Finding) error 
 func (s *Service) writeObserved(ctx context.Context, findings []Finding) error {
 	now := time.Now()
 	for i := range findings {
-		findings[i].LastObservedAt = now
+		findings[i].LastRecordedAt = now
 		findings[i].ResolvedAt = time.Time{}
 	}
 	return s.repo.Upsert(ctx, findings)

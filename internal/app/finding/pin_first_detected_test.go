@@ -138,7 +138,7 @@ func TestRecordObserved_PinsFirstDetectedAtViaPublicPath(t *testing.T) {
 	require.NoError(t, svc.RecordObserved(context.Background(), found))
 
 	require.Equal(t, firstSeen, found[0].FirstDetectedAt, "RecordObserved must pin the age forward before writing")
-	require.False(t, found[0].LastObservedAt.IsZero(), "RecordObserved must still stamp LastObservedAt")
+	require.False(t, found[0].LastRecordedAt.IsZero(), "RecordObserved must still stamp LastRecordedAt")
 }
 
 // The pin must NOT be gated on prior enrichment state -- an unenriched

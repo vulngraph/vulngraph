@@ -172,7 +172,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Finding.FixTarget":                      "$.fix_target",
 	"$.Finding.ID":                             "$.id",
 	"$.Finding.KnownExploited":                 "$.known_exploited",
-	"$.Finding.LastObservedAt":                 "$.last_observed_at",
+	"$.Finding.LastRecordedAt":                 "$.last_recorded_at",
 	"$.Finding.Metadata.x":                     "$.metadata.x",
 	"$.Finding.MustFixClass":                   "$.must_fix_class",
 	"$.Finding.MustFixReason":                  "$.must_fix_reason",

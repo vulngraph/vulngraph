@@ -491,7 +491,7 @@ func (inv packageInventory) gone(f finding.Finding) bool {
 	return len(inv.ids) > 0 &&
 		f.ResourceType == "package" &&
 		!inv.ids[f.ResourceID] &&
-		f.LastObservedAt.Before(inv.listedAt)
+		f.LastRecordedAt.Before(inv.listedAt)
 }
 
 // OSVScanStaleness reads the Postgres half of the OSV scan-staleness gauge

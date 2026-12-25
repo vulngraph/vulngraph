@@ -193,7 +193,7 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 					f.ResourceType, f.ResourceID, f.ResourceName, f.Region, f.CheckID,
 					"", metaOrEmpty(f.Metadata), f.Remediation, f.DetectedAt,
 					firstDetectedAt(f), now,
-					f.LastObservedAt, f.ResolvedAt, string(f.ResolutionReason),
+					f.LastRecordedAt, f.ResolvedAt, string(f.ResolutionReason),
 				); err != nil {
 					return fmt.Errorf("append finding %s: %w", f.ID, err)
 				}

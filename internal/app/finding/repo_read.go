@@ -383,7 +383,7 @@ func scanFinding(rows driver.Rows) (Finding, error) {
 		&fnd.Score, &fnd.ScoreBand, &fnd.EnrichedAt, &knownExploited, &fnd.Metadata,
 		&fnd.Dependents, &unused, &fnd.SafetyClass, &fnd.FixTarget,
 		&fnd.MustFixClass, &fnd.MustFixReason,
-		&fnd.LastObservedAt, &fnd.ResolvedAt, &resolution,
+		&fnd.LastRecordedAt, &fnd.ResolvedAt, &resolution,
 		&fnd.OwnerTeam, &fnd.OwnerSource, &fnd.OwnerConfidence, &fnd.Environment,
 	); err != nil {
 		return Finding{}, fmt.Errorf("scan: %w", err)

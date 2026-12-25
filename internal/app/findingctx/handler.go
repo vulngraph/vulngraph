@@ -44,7 +44,7 @@ type Response struct {
 	// resolution_reason say whether and why the finding stopped being observed.
 	// Each is absent when never set.
 	FirstDetectedAt  *time.Time               `json:"first_detected_at,omitempty"`
-	LastObservedAt   *time.Time               `json:"last_observed_at,omitempty"`
+	LastRecordedAt   *time.Time               `json:"last_recorded_at,omitempty"`
 	ResolvedAt       *time.Time               `json:"resolved_at,omitempty"`
 	ResolutionReason finding.ResolutionReason `json:"resolution_reason,omitempty"`
 	// FixTarget is enrich's compact "where to fix" hint, e.g. "repo:org/name".
@@ -438,7 +438,7 @@ func ToResponse(fc FindingContext) Response {
 		ResourceID: f.ResourceID, ResourceName: f.ResourceName, Region: f.Region,
 		CheckID: f.CheckID, Remediation: f.Remediation, Score: f.Score,
 		ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited, DetectedAt: f.DetectedAt,
-		FirstDetectedAt: enrichedTime(f.FirstDetectedAt), LastObservedAt: enrichedTime(f.LastObservedAt),
+		FirstDetectedAt: enrichedTime(f.FirstDetectedAt), LastRecordedAt: enrichedTime(f.LastRecordedAt),
 		ResolvedAt: enrichedTime(f.ResolvedAt), ResolutionReason: f.ResolutionReason,
 		FixTarget: f.FixTarget, Metadata: f.Metadata,
 		EnrichmentState: f.EnrichmentStateAt(time.Now()), EnrichedAt: enrichedTime(f.EnrichedAt),

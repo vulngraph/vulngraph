@@ -135,6 +135,19 @@ func TestPipelineSoak(t *testing.T) {
 	client := newClient()
 	plainCtx := ctx
 	comment := "pipeline-soak-" + uuid.NewString()
+	// A failed soak still reports where ClickHouse time went: without it a
+	// slow run says only that it was slow. A defer, not a cleanup, so ch is
+	// still open; the report is written by the cleanup after it.
+	defer func() {
+		if r.Queries != 0 {
+			return
+		}
+		cctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stop()
+		if err := soakQueryTelemetry(cctx, ch, comment, r); err != nil {
+			t.Logf("soak query telemetry: %v", err)
+		}
+	}()
 	ctx = ch.WithQuerySettings(ctx, map[string]any{"log_comment": comment, "log_queries": 1, "log_queries_probability": 1})
 	riverCtx, cancelRiver := soakRiverContext(ctx)
 	defer cancelRiver()
@@ -249,28 +262,10 @@ func TestPipelineSoak(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT COALESCE(sum(attempt+COALESCE((metadata->>'snoozes')::int,0)),0) FROM river_job WHERE kind='enrich_sweep' AND args->>'backfill_only'='true'`).Scan(&r.BackfillTicks))
 	stopReads()
 	require.NoError(t, readers.Wait())
-	r.BlastFailures, r.BlastOutside = blast.failures.Load(), blast.outside.Load()
-	require.Zero(t, r.BlastFailures, "a faster fallback after failed blast queries is not a throughput improvement")
-	require.NoError(t, ch.Exec(plainCtx, "SYSTEM FLUSH LOGS"))
-	require.NoError(t, ch.Select(plainCtx, func(rows driver.Rows) error {
-		if !rows.Next() {
-			return fmt.Errorf("missing soak query telemetry")
-		}
-		return rows.Scan(&r.Queries, &r.ReadRows, &r.ReadBytes, &r.MaxQueryMemory)
-	}, `SELECT count(),sum(read_rows),sum(read_bytes),max(memory_usage) FROM system.query_log WHERE type='QueryFinish' AND log_comment=?`, comment))
+	r.BlastFailures, r.BlastOutside, r.BlastAnswered = blast.failures.Load(), blast.outside.Load(), blast.structural.Load()
+	require.NoError(t, soakQueryTelemetry(plainCtx, ch, comment, r))
 	require.Positive(t, r.Queries)
-	require.NoError(t, ch.Select(plainCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			var cost soakQueryCost
-			if err := rows.Scan(&cost.Query, &cost.Calls, &cost.Milliseconds, &cost.ReadRows, &cost.ReadBytes, &cost.MaxMemory); err != nil {
-				return err
-			}
-			r.QueryCosts = append(r.QueryCosts, cost)
-		}
-		return rows.Err()
-	}, `SELECT any(normalizeQuery(query)),count(),sum(query_duration_ms),sum(read_rows),sum(read_bytes),max(memory_usage)
-		FROM system.query_log WHERE type='QueryFinish' AND log_comment=?
-		GROUP BY normalized_query_hash ORDER BY sum(query_duration_ms) DESC LIMIT 25`, comment))
+	require.Zero(t, r.BlastFailures, "a faster fallback after failed blast queries is not a throughput improvement")
 	r.Reads = reads.report()
 	for name, latency := range r.Reads {
 		require.Positive(t, latency.Count, name)
@@ -307,6 +302,38 @@ func TestPipelineSoak(t *testing.T) {
 	require.Equal(t, graph.NodeCount(), fresh.NodeCount())
 	r.GraphEdges, r.UnloadedEdges, r.MissingEdges = fresh.EdgeLoadStats()
 	r.GraphRebuilt, r.Passed = true, true
+}
+
+// soakQueryTelemetry reads the soak's ClickHouse totals and its 25 costliest
+// query shapes from system.query_log into r.
+func soakQueryTelemetry(ctx context.Context, ch *db.CH, comment string, r *soakReport) error {
+	if err := ch.Exec(ctx, "SYSTEM FLUSH LOGS"); err != nil {
+		return fmt.Errorf("flush logs: %w", err)
+	}
+	if err := ch.Select(ctx, func(rows driver.Rows) error {
+		if !rows.Next() {
+			return fmt.Errorf("missing soak query telemetry")
+		}
+		return rows.Scan(&r.Queries, &r.ReadRows, &r.ReadBytes, &r.MaxQueryMemory)
+	}, `SELECT count(),sum(read_rows),sum(read_bytes),max(memory_usage) FROM system.query_log WHERE type='QueryFinish' AND log_comment=?`, comment); err != nil {
+		return fmt.Errorf("query totals: %w", err)
+	}
+	r.QueryCosts = nil
+	if err := ch.Select(ctx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var cost soakQueryCost
+			if err := rows.Scan(&cost.Query, &cost.Calls, &cost.Milliseconds, &cost.ReadRows, &cost.ReadBytes, &cost.MaxMemory); err != nil {
+				return err
+			}
+			r.QueryCosts = append(r.QueryCosts, cost)
+		}
+		return rows.Err()
+	}, `SELECT any(normalizeQuery(query)),count(),sum(query_duration_ms),sum(read_rows),sum(read_bytes),max(memory_usage)
+		FROM system.query_log WHERE type='QueryFinish' AND log_comment=?
+		GROUP BY normalized_query_hash ORDER BY sum(query_duration_ms) DESC LIMIT 25`, comment); err != nil {
+		return fmt.Errorf("query costs: %w", err)
+	}
+	return nil
 }
 
 func verifySoakEnrichment(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, findings *finding.Service, observed *soakEnricher, report *soakReport) {

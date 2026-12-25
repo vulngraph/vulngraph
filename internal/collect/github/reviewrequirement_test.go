@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -145,6 +146,7 @@ type reviewFake struct {
 	refs     map[string]any // by full name: the defaultBranchRef value (nil = null)
 	forbid   map[string]bool
 	rejected bool
+	mu       sync.Mutex // the collector's requests run concurrently
 	requests int
 }
 
@@ -154,7 +156,9 @@ func (f *reviewFake) handler(t *testing.T) http.HandlerFunc {
 			Query string `json:"query"`
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&in))
+		f.mu.Lock()
 		f.requests++
+		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if f.rejected {
 			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": nil, "errors": []map[string]any{{"message": "rejected"}}}))

@@ -132,7 +132,7 @@ func NewSpendResponse(s SpendSummary) SpendResponse {
 		out.Daily[i] = dailySpendResponse{Date: date(d.Date), CostUSD: d.CostUSD, Accounts: d.Accounts}
 	}
 	for i, v := range s.Services {
-		out.Services[i] = serviceSpendResponse{Service: v.Service, CostUSD: v.CostUSD, Last7USD: v.Last7USD, Prior7USD: v.Prior7USD}
+		out.Services[i] = serviceSpendResponse(v)
 	}
 	for i, a := range s.Accounts {
 		row := accountSpendResponse{

@@ -42,8 +42,9 @@ var dependentEdgeTypes = graphschema.DependentEdgeTypes
 type ImpactAssessment struct {
 	Dependents int // count of distinct assets that depend on this one (inbound edges)
 	// DependentsKnown is false when the dependents read failed or could not run
-	// (no lineage seam, no resource), or the collector could not read the
-	// resource's inbound edges (asset.DependentsUnread). Dependents is then NOT a
+	// (no lineage seam, no resource), the collector could not read the
+	// resource's inbound edges (asset.DependentsUnread), or no dependent edge
+	// models the resource's type (graphschema.DependentsModelled). Dependents is then NOT a
 	// measurement: nothing may read it as "nothing relies on this".
 	DependentsKnown bool
 	Unused          bool
@@ -73,7 +74,7 @@ type FixLocation struct {
 func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, dependentsKnown bool) ImpactAssessment {
 	imp := ImpactAssessment{
 		FixLocation:     fixLocationOf(pack.Provenance),
-		DependentsKnown: dependentsKnown && !asset.DependentsUnread(seed),
+		DependentsKnown: dependentsKnown && graphschema.DependentsModelled(seed.Type) && !asset.DependentsUnread(seed),
 	}
 
 	// Dependents: distinct source assets across the inbound dependent edges.
@@ -149,6 +150,8 @@ var dependentReason = map[string]string{
 	"runs_package":     "an image ships it",
 	"runs_image":       "a workload runs it",
 	"runs_container":   "a workload runs it",
+	"protected_by":     "an instance or load balancer sits behind it",
+	"connected_via_sg": "a workload is a member of it",
 }
 
 // dependentReasons names, in DependentEdgeTypes order, how the dependents rely

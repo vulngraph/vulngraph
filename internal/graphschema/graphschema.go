@@ -1035,49 +1035,6 @@ var IdentityAssetTypes = []string{
 	"sso_permission_set",
 }
 
-// DependentEdgeTypes are the inbound edges that mean "something relies on this
-// asset" and could break if it changed — the inverse of the attack blast radius:
-// not "what can this reach if popped" but "what would break if a fix changed it".
-// EdgesIntoTypes(resourceID, DependentEdgeTypes) is the one question, and the
-// count of DISTINCT source assets it returns is the one answer.
-//
-// Declared here, not in a domain, because two domains ask it (enrich's
-// safety_class worklist, respond's impact assessment fed to the remediation
-// reasoner) and must not disagree — the layering rules forbid them importing
-// each other, so a shared fact has to live under them. Same shape as
-// IdentityAssetTypes below, for the same reason.
-//
-// Each entry, with what it means when it points AT the judged resource:
-//
-//   - dns_points_to    a DNS record resolves here
-//   - executes_as      a workload runs as this identity
-//   - federated_access an external IdP federates into this identity
-//   - can_assume       a principal assumes this role
-//   - has_role         an instance profile grants it to a workload
-//   - binds            a RoleBinding references this Role
-//   - targets          a Service routes here — the Kubernetes analogue of
-//     dns_points_to
-//   - routes_to        a k8s ingress or an AWS load balancer forwards traffic
-//     here (the LB to ecs_service hop)
-//   - accesses_secret an iam_role or service account reads this secret; deleting
-//     or rotating it breaks that workload
-//   - depends_on / runs_package  the SBOM and image edges into a package
-//   - runs_image / runs_container  a workload (ECS service, pod) runs this image
-//     or container; the blast walk reaches those workloads along the same edges,
-//     so leaving them out read "0 dependents" beside a radius that holds them
-//
-// Deliberately excluded: deploys_to (the deploying repo is the fix OWNER, not a
-// runtime dependent), owns (account ownership, not dependency — counting it
-// would make every AWS resource permanently "risky") and holds_image (a disk
-// holding an image does not run it). See enrich/safety.go for
-// the measured per-type evidence and for the resource types whose dependents
-// count is not answerable at all.
-var DependentEdgeTypes = []string{
-	"dns_points_to", "executes_as", "federated_access",
-	"can_assume", "has_role", "binds", "targets", "routes_to", "accesses_secret",
-	"depends_on", "runs_package", "runs_image", "runs_container",
-}
-
 // K8sRBACBindingTypes are the Kubernetes RBAC GRANT objects — the ones that
 // name subjects. Split from K8sRBACRoleTypes because the two answer "who holds
 // this?" differently: a binding carries its subjects directly, a role only via

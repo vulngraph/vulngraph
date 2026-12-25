@@ -75,7 +75,7 @@ func TestIsPresent(t *testing.T) {
 // conflicting resource is unknown, and unknown is never "not production".
 func TestAssessSafety_Environment(t *testing.T) {
 	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
-	fnd := finding.Finding{ResourceID: "i-idle", ResourceType: "ec2_instance"}
+	fnd := finding.Finding{ResourceID: "i-idle", ResourceType: "k8s_deployment"}
 	for _, tc := range []struct {
 		name string
 		seed asset.Asset
@@ -103,7 +103,7 @@ func TestAssessSafety_Environment(t *testing.T) {
 func TestAssessSafety_ReachMustBeMeasuredUnreachable(t *testing.T) {
 	now := time.Date(2026, 7, 7, 0, 0, 0, 0, time.UTC)
 	dev := asset.Asset{LastSeen: now.Add(-time.Hour), Tags: map[string]string{"env": "dev"}}
-	vm := finding.Finding{ResourceID: "i-1", ResourceType: "ec2_instance"}
+	vm := finding.Finding{ResourceID: "i-1", ResourceType: "k8s_deployment"}
 	for _, tc := range []struct {
 		name  string
 		reach ReachProvider
@@ -380,9 +380,23 @@ func TestAssessSafety_UnreferencedResourceStaysSafe(t *testing.T) {
 	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Tags: map[string]string{"env": "dev"}}
 	p := fakeSafetyProvider{seed: present}
 
-	f := finding.Finding{ResourceID: "i-abandoned", ResourceType: "ec2_instance"}
+	f := finding.Finding{ResourceID: "i-abandoned", ResourceType: "k8s_deployment"}
 	if got := assessSafety(context.Background(), p, noPath, f, present, now); got.Class != SafetySafe {
 		t.Fatalf("Class = %q, want safe", got.Class)
+	}
+}
+
+// A type no dependent edge lands on reads zero dependents because nothing was
+// measured: an instance behind a load balancer target group or a bucket an
+// application reads. The same evidence that grades a modelled type safe leaves
+// it at caution.
+func TestAssessSafety_UnmodelledDependentsAreNeverSafe(t *testing.T) {
+	now := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
+	present := asset.Asset{LastSeen: now.Add(-1 * time.Hour), Tags: map[string]string{"env": "dev"}}
+	p := fakeSafetyProvider{seed: present}
+	for _, typ := range []string{"ec2_instance", "s3_bucket", "rds_instance"} {
+		f := finding.Finding{ResourceID: "r-0example", ResourceType: typ}
+		require.Equal(t, SafetyCaution, assessSafety(context.Background(), p, noPath, f, present, now).Class, typ)
 	}
 }
 

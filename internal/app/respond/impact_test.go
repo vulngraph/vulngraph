@@ -36,7 +36,7 @@ func TestAssessImpact_Dependents(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			imp := assessImpact(ContextPack{}, asset.Asset{}, tt.deps, true)
+			imp := assessImpact(ContextPack{}, modelledSeed, tt.deps, true)
 			require.Equal(t, tt.wantN, imp.Dependents)
 			require.Contains(t, joinSignals(imp.Signals), tt.wantWord)
 		})
@@ -47,7 +47,7 @@ func TestAssessImpact_Dependents(t *testing.T) {
 // the measurement and never claims what "removing it" would do: a root MFA or
 // package-upgrade fix removes nothing.
 func TestAssessImpact_ZeroDependentsMakesNoActionClaim(t *testing.T) {
-	imp := assessImpact(ContextPack{}, asset.Asset{}, nil, true)
+	imp := assessImpact(ContextPack{}, modelledSeed, nil, true)
 	signals := joinSignals(imp.Signals)
 	require.Contains(t, signals, "(0 dependents)")
 	require.NotContains(t, signals, "remov")
@@ -124,7 +124,44 @@ func TestDependentsOf_CountsRoutesTo(t *testing.T) {
 	}}}
 	edges, known := svc.dependentsOf(context.Background(), "svc")
 	require.True(t, known)
-	require.Equal(t, 1, assessImpact(ContextPack{}, asset.Asset{}, edges, known).Dependents)
+	require.Equal(t, 1, assessImpact(ContextPack{}, asset.Asset{Type: "ecs_service"}, edges, known).Dependents)
+}
+
+// modelledSeed is a resource whose dependents the graph models, so a zero
+// count read for it is a measurement.
+var modelledSeed = asset.Asset{Type: "ecs_service"}
+
+// A world-open security group with a running instance behind it: the instance
+// is protected_by the group and a member of it (connected_via_sg). Tightening
+// the rules can cut that instance off, so it is a dependent, counted once.
+func TestDependentsOf_SecurityGroupMembersAreDependents(t *testing.T) {
+	svc := &Service{lineage: fakeTypedLineage{byType: map[string][]asset.Edge{
+		"protected_by":     {{SrcID: "i-0example", DstID: "sg-0example", EdgeType: "protected_by"}},
+		"connected_via_sg": {{SrcID: "i-0example", DstID: "sg-0example", EdgeType: "connected_via_sg"}},
+	}}}
+	edges, known := svc.dependentsOf(context.Background(), "sg-0example")
+	require.True(t, known)
+	imp := assessImpact(ContextPack{}, asset.Asset{ID: "sg-0example", Type: "security_group"}, edges, known)
+	require.True(t, imp.DependentsKnown)
+	require.Equal(t, 1, imp.Dependents)
+	require.NotContains(t, joinSignals(imp.Signals), "(0 dependents)")
+	require.Equal(t, SafetyRisky, safetyBand(ClassDestroy, imp, ExposureFlags{PeersKnown: true, EdgeKnown: true}, Provenance{}))
+}
+
+// A type no dependent edge lands on (an instance behind a target group, a
+// bucket an application reads) read zero edges because none are modelled: its
+// dependents are unknown, never 0, and a fix on it is never banded safe.
+func TestAssessImpact_UnmodelledTypeDependentsUnknown(t *testing.T) {
+	for _, typ := range []string{"ec2_instance", "s3_bucket", "iam_user", ""} {
+		t.Run(typ, func(t *testing.T) {
+			imp := assessImpact(ContextPack{}, asset.Asset{ID: "r-0example", Type: typ}, nil, true)
+			require.False(t, imp.DependentsKnown)
+			require.Contains(t, joinSignals(imp.Signals), "dependents unknown")
+			require.NotContains(t, joinSignals(imp.Signals), "(0 dependents)")
+			require.Contains(t, imp.PromptLines()[0], "dependents=unknown")
+			require.NotEqual(t, SafetySafe, safetyBand(ClassModify, imp, ExposureFlags{PeersKnown: true, EdgeKnown: true}, Provenance{}))
+		})
+	}
 }
 
 func TestAssessImpact_UnusedSignals(t *testing.T) {
@@ -468,7 +505,7 @@ func TestAssessImpact_DependentReasonsFollowEdgeTypes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			imp := assessImpact(ContextPack{}, asset.Asset{}, tt.deps, true)
+			imp := assessImpact(ContextPack{}, modelledSeed, tt.deps, true)
 			require.Contains(t, joinSignals(imp.Signals), tt.want)
 		})
 	}

@@ -3070,9 +3070,30 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAssessImpact_UnreadSeedDependents", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/impact.go",
-		Old:  "\t\tDependentsKnown: dependentsKnown && !asset.DependentsUnread(seed),\n",
-		New:  "\t\tDependentsKnown: dependentsKnown,\n",
+		Old:  "\t\tDependentsKnown: dependentsKnown && graphschema.DependentsModelled(seed.Type) && !asset.DependentsUnread(seed),\n",
+		New:  "\t\tDependentsKnown: dependentsKnown && graphschema.DependentsModelled(seed.Type),\n",
 		Why:  "a secret whose IAM policy was unreadable reads as measured to have no dependents, and a fix on it is banded safe",
+	},
+	{
+		Guard: "TestAssessImpact_UnmodelledTypeDependentsUnknown", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/impact.go",
+		Old:  "\t\tDependentsKnown: dependentsKnown && graphschema.DependentsModelled(seed.Type) && !asset.DependentsUnread(seed),\n",
+		New:  "\t\tDependentsKnown: dependentsKnown && !asset.DependentsUnread(seed),\n",
+		Why:  "an instance behind a load balancer target group, which no dependent edge models, reads as measured to have 0 dependents and a fix on it is banded safe",
+	},
+	{
+		Guard: "TestDependentsOf_SecurityGroupMembersAreDependents", Pkg: "./internal/app/respond",
+		File: "internal/graphschema/dependents.go",
+		Old:  "\t\"depends_on\", \"runs_package\", \"protected_by\", \"connected_via_sg\",\n",
+		New:  "\t\"depends_on\", \"runs_package\",\n",
+		Why:  "a world-open security group with a running instance behind it reads 0 dependents, known, and the reasoner says tightening it breaks nothing",
+	},
+	{
+		Guard: "TestAssessSafety_UnmodelledDependentsAreNeverSafe", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/safety.go",
+		Old:  "\tif sig.Class == SafetySafe && !graphschema.DependentsModelled(f.ResourceType) {\n",
+		New:  "\tif sig.Class == SafetySafe && f.ResourceType == \"\" {\n",
+		Why:  "a dev bucket or instance whose dependents no edge models grades safe on a zero that measured nothing, and lands in the Start-here worklist",
 	},
 	{
 		Guard: "TestCollectSecrets_UnreadPolicyIsUnknownAccess", Pkg: "./internal/collect/gcp",

@@ -189,6 +189,12 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider,
 	if safetyUnassessableTypes[f.ResourceType] || asset.DependentsUnread(seed) {
 		sig.Class = ""
 	}
+	// A type no dependent edge models (graphschema.DependentsModelled) has a
+	// count of 0 that measured nothing: unknown dependents are what caution
+	// means, never safe.
+	if sig.Class == SafetySafe && !graphschema.DependentsModelled(f.ResourceType) {
+		sig.Class = SafetyCaution
+	}
 	sig.Class = roleUsageGate(f.ResourceType, seed, sig.Class)
 	return sig
 }

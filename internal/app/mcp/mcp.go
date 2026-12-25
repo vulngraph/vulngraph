@@ -63,6 +63,8 @@ func runCypherDescription() string {
 		"Every node has an id; get_graph_schema lists every property, with types and meanings. " +
 		"A returned node carries its label's columns under their schema names and types (flags 0/1, encrypted 0/1/2, zeros included); " +
 		"RETURN a property (a.expires_at, r.is_admin) for a column the node payload leaves out. " +
+		"The graph holds only the assets its load rule keeps; when the query filters on an asset type (type = 'x') of which the graph holds fewer than the inventory, " +
+		"warnings say how many, so a count or list is not read as the estate's. " +
 		"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
 		"Check a query first with validate_cypher; a refused query comes back as invalid params with schema hints. " +
 		"It takes no parameter values: write each value into the query as a literal; a query that references $name is refused as invalid params naming it. " +
@@ -354,6 +356,9 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 				if len(res.Rows) > 0 {
 					out["columns"] = res.Columns
 					out["rows"] = res.Rows
+				}
+				if w := h.prunedCoverage(ctx, cypher, queryTypes(q)); len(w) > 0 {
+					out["warnings"] = w
 				}
 				return out, nil
 			},

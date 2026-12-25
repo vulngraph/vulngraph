@@ -186,7 +186,7 @@ func TestGraphQuery_ReturnsWhatRan(t *testing.T) {
 	call := func(g GraphExplorer) map[string]any {
 		t.Helper()
 		h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, g, noopCypher{}, nil, &fakeSuppress{}, nil, nil, nil).
-			WithLimits(unlimited{}, unlimited{})
+			WithLimits(unlimited{}, unlimited{}).WithAssetSummary(typeSummary{})
 		return fencedBody(t, callTool(t, viewerCtx(), h, "graph_query", map[string]any{"question": exposed}))
 	}
 

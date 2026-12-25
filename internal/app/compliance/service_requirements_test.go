@@ -34,6 +34,7 @@ func rollupMatrices() []benchmarks.Benchmark {
 			{ID: "manual", Status: benchmarks.StatusManual},
 			{ID: "blind", Status: benchmarks.StatusCovered, CheckIDs: []string{"c-blind"}},
 			{ID: "absent", Status: benchmarks.StatusCovered, CheckIDs: []string{"c-absent"}},
+			{ID: "unread", Status: benchmarks.StatusCovered, CheckIDs: []string{"c-unread"}},
 		}},
 		{ID: "az-b", Providers: []string{"azure"}, Controls: []benchmarks.Control{
 			{ID: "missing", Status: benchmarks.StatusMissing},
@@ -47,7 +48,7 @@ func rollupEstate() estate {
 		failing: map[string]bool{"c-fail": true},
 		evidence: map[string]checkEvidence{
 			"c-ok": evEvaluated, "c-ok2": evEvaluated, "c-fail": evEvaluated,
-			"c-blind": evUnevaluated, "c-absent": evAbsent,
+			"c-blind": evUnevaluated, "c-absent": evAbsent, "c-unread": evUnread,
 		},
 		clouds: map[string]CloudEvidence{"aws": {Provider: "aws", Connectors: 1, HasInventory: true, EvidenceAsOf: syncedAt}},
 	}
@@ -75,6 +76,7 @@ func TestRollupRequirement(t *testing.T) {
 		{"an unevaluable check is unknown", []string{"aws-b/covered", "aws-b/blind"}, RequirementUnknown, nil},
 		{"nothing evaluated is unknown, not passing", []string{"aws-b/absent"}, RequirementUnknown, nil},
 		{"a check with no resources does not block a pass", []string{"aws-b/covered", "aws-b/absent"}, RequirementPassing, nil},
+		{"a check whose resources all sit in unread regions is unevaluated, not absent", []string{"aws-b/covered", "aws-b/unread"}, RequirementUnknown, nil},
 		{"a removed matrix row is a gap", []string{"aws-b/covered", "aws-b/gone"}, RequirementUnknown, []string{"aws-b/gone"}},
 		{"another provider's gap is out of scope", []string{"aws-b/covered", "az-b/missing"}, RequirementPassing, nil},
 		{"only out-of-scope controls is unknown", []string{"az-b/missing"}, RequirementUnknown, nil},

@@ -70,6 +70,9 @@ const (
 	evAbsent
 	// evEvaluated: every applicable asset carries the evidence.
 	evEvaluated
+	// evUnread: every asset the check applies to sits in an unread region
+	// (Sample.Unread) — it was not evaluated, so it is never neutral.
+	evUnread
 )
 
 // estate is the evidence a rollup reads. failing holds the checks with an
@@ -224,6 +227,9 @@ func (s *Service) checkEvidence(ctx context.Context, conns []connector.Connector
 	out := make(map[string]checkEvidence, len(ids))
 	for _, id := range ids {
 		out[id] = s.classify(id, assets)
+		if out[id] == evAbsent && s.unreadAssets(id, samples).n > 0 {
+			out[id] = evUnread
+		}
 	}
 	return out, nil
 }
@@ -315,7 +321,7 @@ func rollupRequirement(r frameworks.Requirement, ix frameworks.Index, est estate
 				st.FailingChecks = append(st.FailingChecks, id)
 			case est.evidence[id] == evEvaluated:
 				evaluated++
-			case est.evidence[id] == evUnevaluated:
+			case est.evidence[id] == evUnevaluated, est.evidence[id] == evUnread:
 				st.UnevaluatedChecks = append(st.UnevaluatedChecks, id)
 			}
 		}

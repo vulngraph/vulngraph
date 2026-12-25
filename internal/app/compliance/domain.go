@@ -87,13 +87,24 @@ func ParseFrameworkOptIn(v string) ([]string, error) {
 // grouping on it would return about one sample per asset.
 //
 // Sweeps leaves out the asset rows a connector's latest successful sync did
-// not see (ConnectorSweep).
+// not see (ConnectorSweep). Excluded marks the rows in a region an admin
+// excluded from their connector as unread, whichever scope read them.
 type EvidenceSpec struct {
 	Types     []string
 	Keys      []string
 	ValueKeys []string
 	Probes    []ProbeSet
 	Sweeps    []ConnectorSweep
+	Excluded  []ConnectorRegions
+}
+
+// ConnectorRegions is the regions an admin excluded from one enabled
+// connector (connector.ExcludedRegions): the same scopes whose findings
+// compliance leaves out (finding.ExcludedScope), so a row there gives no
+// check evaluated credit while its findings could not fail one.
+type ConnectorRegions struct {
+	ConnectorID string
+	Regions     []string
 }
 
 // ConnectorSweep says an asset row whose latest prov_connector_id is
@@ -321,10 +332,14 @@ type UnassessedCheck struct {
 	// EvidenceKeys, for GapMissingEvidence, are what the check reads and
 	// some live asset lacks.
 	EvidenceKeys []string `json:"evidence_keys"`
-	// Assets, for GapMissingEvidence, counts the live assets that lack it;
-	// AssetIDs names up to MaxUnassessedAssetIDs of them, sorted.
+	// Assets, for GapMissingEvidence, counts the live assets that lack it,
+	// and for GapUnreadRegions the unread assets the check grades; AssetIDs
+	// names up to MaxUnassessedAssetIDs of them, sorted.
 	Assets   int      `json:"assets"`
 	AssetIDs []string `json:"asset_ids"`
+	// Regions, for GapUnreadRegions, are the unread regions those assets sit
+	// in, sorted.
+	Regions []string `json:"regions"`
 }
 
 // MaxUnassessedAssetIDs bounds the assets an unassessed check names.
@@ -340,6 +355,10 @@ const (
 	GapStaleCloud = "stale_cloud"
 	// GapUnknownCheck: nothing is known to evaluate the check ID.
 	GapUnknownCheck = "unknown_check"
+	// GapUnreadRegions: every asset the check grades sits in a region its
+	// connector leaves out (excluded by an admin, or unreachable), so nothing
+	// current was read and that region's findings may not count.
+	GapUnreadRegions = "unread_regions"
 )
 
 // Exception is a person's decision that one resource is intentionally out of

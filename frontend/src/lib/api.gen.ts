@@ -5537,17 +5537,19 @@ export interface components {
         UnassessedCheck: {
             check_id: string;
             /**
-             * @description no_assets: no live asset of the type the check grades. missing_evidence: some live asset lacks the evidence_keys the check reads (the collector did not read them). stale_cloud: the check read the estate but its cloud is stale (see the cloud's stale_connectors). unknown_check: nothing is known to evaluate the check ID.
+             * @description no_assets: no live asset of the type the check grades. missing_evidence: some live asset lacks the evidence_keys the check reads (the collector did not read them). stale_cloud: the check read the estate but its cloud is stale (see the cloud's stale_connectors). unknown_check: nothing is known to evaluate the check ID. unread_regions: every asset the check grades sits in a region its connector leaves out (excluded by an admin, or unreachable), so nothing current was read there (see regions).
              * @enum {string}
              */
-            reason: "no_assets" | "missing_evidence" | "stale_cloud" | "unknown_check";
+            reason: "no_assets" | "missing_evidence" | "stale_cloud" | "unknown_check" | "unread_regions";
             cloud: string;
             resource_type: string;
             evidence_keys: string[];
-            /** @description For missing_evidence, how many live assets lack the evidence_keys; 0 for any other reason. An asset row its connector's latest successful sync did not see is not a live asset. */
+            /** @description For missing_evidence, how many live assets lack the evidence_keys; for unread_regions, how many unread assets the check grades; 0 for any other reason. An asset row its connector's latest successful sync did not see is not a live asset. */
             assets: number;
-            /** @description For missing_evidence, up to 10 of those assets, sorted; empty for any other reason. */
+            /** @description For missing_evidence or unread_regions, up to 10 of those assets, sorted; empty for any other reason. */
             asset_ids: string[];
+            /** @description For unread_regions, the unread regions those assets sit in, sorted; empty for any other reason. */
+            regions: string[];
         };
         ComplianceException: {
             control_id: string;

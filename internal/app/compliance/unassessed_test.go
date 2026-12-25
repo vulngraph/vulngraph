@@ -11,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
@@ -131,7 +132,9 @@ func TestCompute_AssetsTheLatestSyncDidNotSeeAreNotInventory(t *testing.T) {
 // region's buckets, so the check was evaluated on them alone while the
 // region's findings were excluded, and the control read passing. And a
 // globally listed bucket there (S3 is listed whatever its region) is read
-// every sweep, so one the sweep no longer returns is gone, not unread.
+// every sweep, so one the sweep no longer returns is gone, not unread; one it
+// still returns sits in an admin-excluded region, whose findings are left
+// out, so it is unread too: a public bucket there must not read passing.
 func TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit(t *testing.T) {
 	bucket := func(id, scope string, seen time.Time, md map[string]string) asset.Asset {
 		m := map[string]string{"prov_connector_id": "c-aws", asset.MetaReadScope: scope}
@@ -145,15 +148,23 @@ func TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit(t *testing.T) {
 	excluding := conn(connector.TypeAWS, &syncedAt)
 	excluding.ID, excluding.ExcludedRegions = "c-aws", []string{"eu-west-1"}
 	gone := syncedAt.Add(-SweepAllowance - time.Hour)
-	state := func(samples ...asset.Asset) Status {
+	// The public bucket's finding sits in the excluded region, so the finding
+	// reads leave it out.
+	findings := fakeFindings{findings: []finding.Finding{{CheckID: "aws-s3-public-bucket", ResourceID: "public"}},
+		excludedScope: map[string]bool{"public": true}}
+	stateWith := func(c connector.Connector, samples ...asset.Asset) Status {
 		t.Helper()
-		cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, checks.Default(), &fakeConnectors{conns: []connector.Connector{excluding}}).Compute(context.Background())
+		cov, err := NewService(findings, &fakeInventory{samples: samples}, checks.Default(), &fakeConnectors{conns: []connector.Connector{c}}).Compute(context.Background())
 		require.NoError(t, err)
 		return statusOf(t, cov, "CIS-AWS-2.1")
 	}
+	state := func(samples ...asset.Asset) Status { t.Helper(); return stateWith(excluding, samples...) }
 
 	st := state(bucket("unread", asset.ReadScopeRegion, gone, evidence))
 	require.Equal(t, StateNotAssessed, st.State, "a check whose only assets sit in an unread region is not evaluated")
+	require.Equal(t, GapUnreadRegions, st.UnassessedChecks[0].Reason, "nothing was read, which is not an estate without buckets")
+	require.Equal(t, []string{"eu-west-1"}, st.UnassessedChecks[0].Regions)
+	require.Equal(t, []string{"unread"}, st.UnassessedChecks[0].AssetIDs)
 
 	read := func(a asset.Asset) asset.Asset { a.Region = "us-east-1"; return a }
 	st = state(read(bucket("live", asset.ReadScopeRegion, syncedAt, evidence)), bucket("unread-blind", asset.ReadScopeRegion, gone, blind))
@@ -163,8 +174,44 @@ func TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit(t *testing.T) {
 	require.Equal(t, StatePartial, st.State)
 	require.Equal(t, []string{"live-blind", "unread-blind"}, st.UnassessedChecks[0].AssetIDs, "an unread row may name missing evidence")
 
-	st = state(bucket("live", asset.ReadScopeGlobal, syncedAt, evidence), bucket("deleted", asset.ReadScopeGlobal, gone, blind))
-	require.Equal(t, StatePassing, st.State, "a globally listed bucket the sweep no longer returns is gone, not unread")
+	public := map[string]string{"public": "true", "bpa_all_enabled": "false", "public_read": "true", "public_write": "false"}
+	st = state(bucket("public", asset.ReadScopeGlobal, syncedAt, public), bucket("deleted", asset.ReadScopeGlobal, gone, blind))
+	require.Equal(t, StateNotAssessed, st.State, "a fresh bucket in an admin-excluded region gives no credit: its finding is left out")
+	require.Equal(t, GapUnreadRegions, st.UnassessedChecks[0].Reason)
+	require.Equal(t, []string{"public"}, st.UnassessedChecks[0].AssetIDs, "a globally listed bucket the sweep no longer returns is gone, not unread")
+
+	// The same bucket in a region that is only unreachable was read by the
+	// global scope, and its findings count: it fails the control.
+	unreachable := conn(connector.TypeAWS, &syncedAt)
+	unreachable.ID, unreachable.UnreachableRegions = "c-aws", []string{"eu-west-1"}
+	findings.excludedScope = nil
+	st = stateWith(unreachable, bucket("public", asset.ReadScopeGlobal, syncedAt, public))
+	require.Equal(t, StateFailing, st.State, "an unreachable region's globally read bucket is evidence, and so is its finding")
+}
+
+// A check whose only assets sit in unread regions is evUnread for the
+// requirements rollup, never evAbsent, which the rollup reads as neutral: a
+// requirement would pass while one of its checks was never assessed. The
+// connector is partial, so it has no sweep: an admin-excluded region is
+// unread whatever the connector's health.
+func TestCheckEvidence_UnreadOnlyIsNeverAbsent(t *testing.T) {
+	excluding := conn(connector.TypeAWS, &syncedAt)
+	excluding.ID, excluding.ExcludedRegions, excluding.PartialStreak = "c-aws", []string{"eu-west-1"}, 1
+	conns := []connector.Connector{excluding}
+	bucket := asset.Asset{ID: "b", Provider: asset.ProviderAWS, Type: "s3_bucket", Region: "eu-west-1", LastSeen: syncedAt,
+		Metadata: map[string]string{"prov_connector_id": "c-aws", asset.MetaReadScope: asset.ReadScopeGlobal,
+			"public": "false", "bpa_all_enabled": "true", "public_read": "false", "public_write": "false"}}
+	svc := NewService(fakeFindings{}, &fakeInventory{samples: []asset.Asset{bucket}}, checks.Default(), &fakeConnectors{conns: conns})
+	got, err := svc.checkEvidence(context.Background(), conns, []string{"aws-s3-public-bucket"})
+	require.NoError(t, err)
+	require.Equal(t, evUnread, got["aws-s3-public-bucket"])
+	require.Equal(t, []ConnectorRegions{{ConnectorID: "c-aws", Regions: []string{"eu-west-1"}}}, connectorExclusions(conns))
+
+	bucket.Region = "us-east-1"
+	svc = NewService(fakeFindings{}, &fakeInventory{samples: []asset.Asset{bucket}}, checks.Default(), &fakeConnectors{conns: conns})
+	got, err = svc.checkEvidence(context.Background(), conns, []string{"aws-s3-public-bucket"})
+	require.NoError(t, err)
+	require.Equal(t, evEvaluated, got["aws-s3-public-bucket"], "a read region's bucket is evidence")
 }
 
 // TestConnectorSweeps: only a healthy, enabled connector that has succeeded

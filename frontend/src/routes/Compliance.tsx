@@ -616,6 +616,7 @@ function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; sta
     parts.push("some resources lack the evidence a check reads (named below): the collector did not read it, or the resource no longer exists");
   }
   if (reasons.has("no_assets")) parts.push("a check found no live resource it grades");
+  if (reasons.has("unread_regions")) parts.push("a check grades only resources in regions the connector does not read (named below)");
   if (reasons.has("unknown_check")) parts.push("nothing evaluates a check");
   if (parts.length === 0) {
     return { stale: false, why: c.state === "partial"
@@ -638,6 +639,12 @@ function gapLine(u: ControlStatus["unassessed_checks"][number]): string {
       return `${u.check_id}: read ${cloud}, but its evidence is stale (above).`;
     case "no_assets":
       return `${u.check_id}: no ${what} in the ${cloud} inventory. If you run them, the connector is not reading them: check its permissions for that service.`;
+    case "unread_regions": {
+      const ids = u.asset_ids ?? [];
+      const more = u.assets > ids.length ? ` and ${u.assets - ids.length} more` : "";
+      const named = ids.length > 0 ? `: ${ids.join(", ")}${more}` : "";
+      return `${u.check_id}: every ${what} it grades is in ${(u.regions ?? []).join(", ") || "a region"}, which the connector does not read${named}. Read the region to assess it.`;
+    }
     case "missing_evidence": {
       const ids = u.asset_ids ?? [];
       const more = u.assets > ids.length ? ` and ${u.assets - ids.length} more` : "";

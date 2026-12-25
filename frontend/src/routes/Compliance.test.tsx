@@ -384,6 +384,25 @@ test("a not-assessed control's reason comes from its checks: missing evidence on
   expect(gaps[0]).not.toContain("give the connector read access");
 });
 
+test("an unread-regions gap names the regions and the resources nothing read, not an empty estate", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    controls: CONTROLS.map((c) => (c.control.id === "CIS-AWS-2.1" ? {
+      ...c,
+      unassessed_checks: [{ check_id: "aws-s3-public-bucket", reason: "unread_regions", cloud: "aws", resource_type: "s3_bucket",
+        evidence_keys: [], assets: 3, asset_ids: ["b-1", "b-2"], regions: ["eu-west-1"] }],
+    } : c)),
+  });
+  renderApp("/compliance");
+
+  const section = await screen.findByTestId("unassessed-section");
+  const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
+  expect(reasons[0]).toContain("regions the connector does not read");
+  expect(reasons[0]).not.toContain("found no live resource");
+  const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
+  expect(gaps[0]).toContain("aws-s3-public-bucket: every s3_bucket it grades is in eu-west-1, which the connector does not read: b-1, b-2 and 1 more.");
+});
+
 test("a missing-evidence gap counts the assets it does not name", async () => {
   mockCompliance({
     ...COMPLIANCE,

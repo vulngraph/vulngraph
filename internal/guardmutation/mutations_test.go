@@ -15056,6 +15056,49 @@ var mutations = []Mutation{
 		New:  "\t_ = stampRegionScope // what the global services scope did not return\n",
 		Why:  "region-read rows go unstamped, so a left-out region's rows are swept as unseen and the region reads clean",
 	},
+	// ── Admin-excluded regions: no credit whatever the read scope; unread is never absent ──
+	{
+		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/repo.go",
+		Old:  "toUInt8(unseen OR has(CAST(? AS Array(Array(String)))[indexOf(CAST(? AS Array(String)), connector_id)], region)) AS unread,",
+		New:  "toUInt8(unseen OR (has(CAST(? AS Array(Array(String)))[indexOf(CAST(? AS Array(String)), connector_id)], region) AND 0)) AS unread,",
+		Why:  "a fresh, globally listed bucket in an admin-excluded region gives the check evaluated credit while its finding is left out, so the control reads passing",
+	},
+	{
+		Guard: "TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "\tspec.Excluded = connectorExclusions(conns)\n",
+		New:  "\t_ = connectorExclusions\n",
+		Why:  "the sample read is never told which regions an admin excluded, so a public bucket there whose finding is left out reads passing",
+	},
+	{
+		Guard: "TestCheckEvidence_UnreadOnlyIsNeverAbsent", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "\t\tif c.ID != \"\" && c.Enabled && len(c.ExcludedRegions) > 0 {\n",
+		New:  "\t\tif c.ID != \"\" && c.Enabled && len(c.ExcludedRegions) > 0 && c.PartialStreak == 0 {\n",
+		Why:  "an unhealthy connector's excluded regions are not marked unread, though their findings are still left out",
+	},
+	{
+		Guard: "TestCompute_UnreadRegionRowsGiveNoEvaluatedCredit", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service.go",
+		Old:  "\t\t\t\tev.why[id], ev.missing[id] = GapUnreadRegions, unread\n",
+		New:  "\t\t\t\t_ = unread\n",
+		Why:  "a check that only unread regions reach says the estate holds nothing it grades, not that its regions went unread",
+	},
+	{
+		Guard: "TestCheckEvidence_UnreadOnlyIsNeverAbsent", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_requirements.go",
+		Old:  "\t\t\tout[id] = evUnread\n",
+		New:  "\t\t\tout[id] = evAbsent\n",
+		Why:  "a check that only unread regions reach is absent to the rollup, which reads it as neutral, so its requirement can pass",
+	},
+	{
+		Guard: "TestRollupRequirement", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_requirements.go",
+		Old:  "case est.evidence[id] == evUnevaluated, est.evidence[id] == evUnread:",
+		New:  "case est.evidence[id] == evUnevaluated:",
+		Why:  "the rollup treats a check never assessed in its unread regions as neutral, so its requirement reads passing",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

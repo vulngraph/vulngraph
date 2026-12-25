@@ -143,6 +143,20 @@ func connectorSweeps(conns []connector.Connector, now time.Time) []ConnectorSwee
 	return out
 }
 
+// connectorExclusions is, per enabled connector, the regions its admin
+// excluded: the set whose findings compliance leaves out (cmd/graph's
+// excludedFindingScopes reads the same field of the same list), whatever the
+// connector's health, so a row there never gives a check evaluated credit.
+func connectorExclusions(conns []connector.Connector) []ConnectorRegions {
+	var out []ConnectorRegions
+	for _, c := range conns {
+		if c.ID != "" && c.Enabled && len(c.ExcludedRegions) > 0 {
+			out = append(out, ConnectorRegions{ConnectorID: c.ID, Regions: c.ExcludedRegions})
+		}
+	}
+	return out
+}
+
 // connectorStaleReason is why an enabled connector cannot vouch for its
 // cloud's inventory, or "" when it can. A never-synced connector is stale from
 // the start (cloudEvidence has always read it so), before Stale's 24h grace.

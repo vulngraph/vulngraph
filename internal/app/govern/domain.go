@@ -65,7 +65,12 @@ type QueueItem struct {
 	// UnusedCount is how many of the cluster's findings sit on a resource that
 	// looks decommissioned (finding.Unused: stale / inactive / orphaned). "17 of
 	// 23 targets unused" is the evidence a governor bulk-approves on.
-	UnusedCount   int
+	UnusedCount int
+	// StaleCount is how many of the cluster's decisions were made under an
+	// older reasoning logic version (reasoncache.Entry.Stale). Their plan text
+	// is never the card's Summary, and the cluster cannot be approved until
+	// they are decided again (ErrStalePlan).
+	StaleCount    int
 	Count         int      // findings in this cluster
 	Resources     int      // distinct resources affected
 	FindingIDs    []string // the decisions a resolve applies to
@@ -178,6 +183,11 @@ var (
 	// decisions: mixed action classes, an action class that differs from the
 	// queue's, or an email link whose decisions have since changed.
 	ErrTargetMismatch = errors.New("govern: targets do not match the pending decisions")
+	// ErrStalePlan means an approval targets a decision made under an older
+	// reasoning logic version: its plan may say what the current logic
+	// forbids, so a person must not approve it as if it were current. Deny
+	// and risk-accept still resolve it.
+	ErrStalePlan = errors.New("govern: a decision was made under older reasoning logic and must be decided again before it is approved")
 	// ErrLinkCannotApprove means an email link tried to approve an action
 	// class that needs a signed-in approver (see LinkCanApprove).
 	ErrLinkCannotApprove = errors.New("govern: this action class cannot be approved from an email link")

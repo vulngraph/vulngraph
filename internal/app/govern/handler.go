@@ -53,15 +53,19 @@ type QueueItemResponse struct {
 	// BlastRadiusLowerBound is true when any finding's walk was a floor: the
 	// cluster reaches at least BlastRadius assets, maybe more (an AWS role's
 	// data-plane and out-of-inventory assume grants are not modelled).
-	BlastRadiusLowerBound bool      `json:"blast_radius_lower_bound"`
-	CoVeConcerns          []string  `json:"cove_concerns,omitempty"`
-	SafetyBand            string    `json:"safety_band,omitempty"`
-	UnusedCount           int       `json:"unused_count"`
-	Count                 int       `json:"count"`
-	Resources             int       `json:"resources"`
-	FindingIDs            []string  `json:"finding_ids"`
-	SampleTargets         []string  `json:"sample_targets,omitempty"`
-	DecidedAt             time.Time `json:"decided_at"`
+	BlastRadiusLowerBound bool     `json:"blast_radius_lower_bound"`
+	CoVeConcerns          []string `json:"cove_concerns,omitempty"`
+	SafetyBand            string   `json:"safety_band,omitempty"`
+	UnusedCount           int      `json:"unused_count"`
+	// StaleCount counts the cluster's decisions made under an older reasoning
+	// logic version: their plan is not the summary, and the card cannot be
+	// approved until they are decided again.
+	StaleCount    int       `json:"stale_count"`
+	Count         int       `json:"count"`
+	Resources     int       `json:"resources"`
+	FindingIDs    []string  `json:"finding_ids"`
+	SampleTargets []string  `json:"sample_targets,omitempty"`
+	DecidedAt     time.Time `json:"decided_at"`
 	// ConfidenceEffectiveN, ConfidenceGap, and Unlocks are the teaching-value
 	// annotation (empty/zero when no confidence reader is wired).
 	ConfidenceEffectiveN float64 `json:"confidence_effective_n"`
@@ -193,6 +197,7 @@ func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) 
 			SafetyBand:            it.SafetyBand,
 			UnusedCount:           it.UnusedCount,
 			Count:                 it.Count,
+			StaleCount:            it.StaleCount,
 			Resources:             it.Resources,
 			FindingIDs:            it.FindingIDs,
 			SampleTargets:         it.SampleTargets,
@@ -246,6 +251,8 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("no decisions to resolve"))
 	case errors.Is(err, ErrNotPending), errors.Is(err, ErrAlreadyResolved), errors.Is(err, ErrTargetMismatch):
 		errs.WriteHTTPError(w, errs.Conflict("the queue has changed since this card was loaded — refresh and try again"))
+	case errors.Is(err, ErrStalePlan):
+		errs.WriteHTTPError(w, errs.Conflict("a decision in this card was made under older reasoning logic; it must be decided again before it can be approved"))
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("resolve decision failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to resolve the decision"))
@@ -342,6 +349,8 @@ func (h *Handler) writeLinkError(w http.ResponseWriter, r *http.Request, err err
 		msg = "This link was already used, or the decision was already resolved."
 	case errors.Is(err, ErrNotPending), errors.Is(err, ErrTargetMismatch):
 		msg = "This decision has changed since the email was sent. Review it in the decision queue instead."
+	case errors.Is(err, ErrStalePlan):
+		msg = "This decision was made under older reasoning logic and must be decided again before it can be approved. Review it in the decision queue."
 	case errors.Is(err, ErrLinkCannotApprove):
 		msg = "This kind of change can only be approved by signing in to Vulngraph. Review it in the decision queue."
 	case errors.Is(err, ErrLinkCannotDeny):

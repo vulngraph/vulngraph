@@ -70,10 +70,20 @@ func (f fakePending) PendingFor(_ context.Context, ids []string) ([]reasoncache.
 	var out []reasoncache.Entry
 	for _, e := range f.entries {
 		if want[e.FindingID] {
-			out = append(out, e)
+			out = append(out, versioned(e))
 		}
 	}
 	return out, nil
+}
+
+// versioned is e as the store returns it: an entry a test left unversioned
+// was decided under the current reasoning logic. A stale one names its
+// older version.
+func versioned(e reasoncache.Entry) reasoncache.Entry {
+	if e.LogicVersion == "" {
+		e.LogicVersion = reasoncache.LogicVersion
+	}
+	return e
 }
 
 // queueItemsOf is Queue's clusters, for tests that read only those.
@@ -96,13 +106,10 @@ func (f fakePending) ListPending(_ context.Context, _ int, actionClass string) (
 	if f.scan < 0 {
 		return nil, nil
 	}
-	if actionClass == "" {
-		return f.entries, nil
-	}
 	var out []reasoncache.Entry
 	for _, e := range f.entries {
-		if e.ActionClass == actionClass {
-			out = append(out, e)
+		if actionClass == "" || e.ActionClass == actionClass {
+			out = append(out, versioned(e))
 		}
 	}
 	return out, nil

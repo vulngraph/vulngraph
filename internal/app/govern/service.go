@@ -402,15 +402,21 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		f := byID[e.FindingID]
 		key := f.CheckID + "|" + e.ActionClass
 		g := groups[key]
+		// A stale decision's plan is never the card's text: it may say what
+		// the current reasoning logic forbids.
+		summary := e.Summary
+		if e.Stale() {
+			summary = ""
+		}
 		if g == nil {
 			title := f.Title
 			if title == "" {
-				title = e.Summary
+				title = summary
 			}
 			g = &agg{
 				item: &QueueItem{
 					ClusterKey: key, Title: title, CheckID: f.CheckID, ActionClass: e.ActionClass,
-					Summary: e.Summary, Outcome: e.Outcome, ConfidenceBand: e.ConfidenceBand,
+					Summary: summary, Outcome: e.Outcome, ConfidenceBand: e.ConfidenceBand,
 					ConfidenceScore: e.ConfidenceScore,
 					SafetyBand:      e.SafetyBand,
 					DecidedAt:       e.DecidedAt,
@@ -427,6 +433,11 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 			order = append(order, key)
 		}
 		it := g.item
+		if e.Stale() {
+			it.StaleCount++
+		} else if it.Summary == "" {
+			it.Summary = summary
+		}
 		if f.ResourceType != "" {
 			g.resourceTypes[f.ResourceType]++
 		}
@@ -528,6 +539,13 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) error {
 			ErrTargetMismatch, in.ActionClass, targets.actionClass)
 	}
 	ids, actionClass, fps := targets.ids, targets.actionClass, targets.fingerprints
+	if in.Verdict == VerdictApproved {
+		for _, e := range targets.entries {
+			if e.Stale() {
+				return fmt.Errorf("Resolve: %w: %s", ErrStalePlan, e.FindingID)
+			}
+		}
+	}
 
 	// resourceType keys the memory outcome. patternCheckID keys the pattern
 	// verdict and the cluster key, and is derived from the resolved findings,

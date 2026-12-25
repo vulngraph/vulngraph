@@ -5495,6 +5495,8 @@ export interface components {
             /** @description Findings in the cluster whose resource looks decommissioned (stale / inactive / orphaned) — the evidence for confident bulk approval. */
             unused_count?: number;
             count: number;
+            /** @description Decisions in the cluster made under an older reasoning logic version. Their plan is never the summary, and approving the cluster is refused (409) until they are decided again; deny and risk_accepted still resolve them. */
+            stale_count?: number;
             resources: number;
             finding_ids: string[];
             sample_targets?: string[];

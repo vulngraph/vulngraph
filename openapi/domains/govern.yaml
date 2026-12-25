@@ -270,6 +270,7 @@ components:
         safety_band: { type: string, description: "Most cautious safe-to-fix band across the cluster — safe | caution | risky." }
         unused_count: { type: integer, description: "Findings in the cluster whose resource looks decommissioned (stale / inactive / orphaned) — the evidence for confident bulk approval." }
         count: { type: integer }
+        stale_count: { type: integer, description: "Decisions in the cluster made under an older reasoning logic version. Their plan is never the summary, and approving the cluster is refused (409) until they are decided again; deny and risk_accepted still resolve them." }
         resources: { type: integer }
         finding_ids: { type: array, items: { type: string } }
         sample_targets: { type: array, items: { type: string } }

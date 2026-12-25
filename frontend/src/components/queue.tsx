@@ -421,6 +421,12 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
             {q.confidence_band && (
               <span>confidence: <span className="text-text-2" title={CONFIDENCE_REASON_META[q.confidence_reason]?.title ?? CONFIDENCE_BAND_TITLE[q.confidence_band]}>{confidenceText(q.confidence_band, q.confidence_reason)}</span></span>
             )}
+            {(q.stale_count ?? 0) > 0 && (
+              <span className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 font-medium text-amber"
+                title="Decided under older reasoning logic: its plan is not shown, and the card cannot be approved until it is decided again. Deny or accept the risk still work.">
+                {q.stale_count} of {q.count} decided under older logic — re-decide before approving
+              </span>
+            )}
             {(q.unused_count ?? 0) > 0 && (
               <span className="rounded border border-emerald/30 bg-emerald/10 px-1.5 py-0.5 font-medium text-emerald">
                 {q.unused_count} of {q.count} targets unused

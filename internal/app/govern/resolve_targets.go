@@ -98,7 +98,12 @@ func approvalPayload(in ResolveInput, clusterKey, actionClass string, entries []
 	concerns := map[string]bool{}
 	for i, e := range entries {
 		if i == 0 {
-			p.Summary, p.ConfidenceBand = e.Summary, e.ConfidenceBand
+			p.ConfidenceBand = e.ConfidenceBand
+		}
+		// Resolve refuses to approve a stale decision; a stale plan's text is
+		// never the payload's summary either way.
+		if p.Summary == "" && !e.Stale() {
+			p.Summary = e.Summary
 		}
 		p.Count++
 		p.FindingIDs = append(p.FindingIDs, e.FindingID)

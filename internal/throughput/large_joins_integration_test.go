@@ -161,7 +161,8 @@ func boundedLargeJoinCounts(ctx context.Context, ch *db.CH) (rowCounts, error) {
 }
 
 // The oracle is row-wise Go, independent of either database's latest-row joins.
-// A cluster's top finding is its highest-scored instance, the smallest id on a tie.
+// A cluster's top finding is its highest-scored instance, the smallest id on a
+// tie, and its title, severity, fix and band come from that instance.
 func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []finding.Cluster) {
 	summary := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}, ByMustFixClass: map[string]int{}}
 	clusters := map[string]*finding.Cluster{}
@@ -204,7 +205,7 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 		key := fmt.Sprintf("large-check-%d", i%100)
 		c := clusters[key]
 		if c == nil {
-			c = &finding.Cluster{CheckID: key, Title: "Large finding", Severity: severity, Source: src, Remediation: "fix"}
+			c = &finding.Cluster{CheckID: key, Source: src}
 			clusters[key] = c
 			resources[key] = map[string]bool{}
 			fixes[key] = map[string]bool{}
@@ -215,12 +216,9 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 		id := fmt.Sprintf("large-f-%d", i)
 		if best, seen := topScore[key]; !seen || score > best || score == best && id < c.TopFindingID {
 			topScore[key] = score
-			c.TopFindingID = id
+			c.TopFindingID, c.Title, c.Severity, c.Remediation, c.WorstBand = id, "Large finding", severity, "fix", band
 		}
-		if score > c.MaxScore {
-			c.MaxScore = score
-			c.WorstBand = band
-		}
+		c.MaxScore = max(c.MaxScore, score)
 		c.KnownExploited = c.KnownExploited || kev
 		at := time.Unix(stamp-int64(i%1000), 0).UTC()
 		if at.After(c.LastDetected) {

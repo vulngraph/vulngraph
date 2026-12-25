@@ -21,13 +21,13 @@ type Cluster struct {
 	Title       string
 	Severity    Severity
 	Source      string
-	Remediation string // how to fix it, from the highest-scored instance
+	Remediation string // how to fix it, from the top instance (TopFindingID)
 	// Remediations is how many distinct remediation texts the instances carry.
 	// Above 1 the representative text is one instance's fix, not the cluster's.
 	Remediations   int
 	TopFindingID   string // the highest-scored instance (smallest id on a tie), for a link to it
 	MaxScore       uint8  // highest enriched score across the cluster's instances
-	WorstBand      string // score band of the highest-scoring instance
+	WorstBand      string // score band of the top instance
 	Instances      int    // total findings in the cluster
 	Resources      int    // distinct resources affected
 	KnownExploited bool   // any instance is CISA-KEV
@@ -45,10 +45,14 @@ type Cluster struct {
 	EscalationUnknown int
 }
 
-// topFindingIDExpr picks a cluster's highest-scored instance. Instances often
-// tie on score, and argMax alone returns whichever tied row the aggregation met
-// first, so the smallest id breaks the tie and the link is the same every read.
-const topFindingIDExpr = `argMin(id, (-toInt16(score), id))`
+// topInstanceKey orders a cluster's instances for argMin: highest score first,
+// then smallest id. Instances often tie on score, and argMax(_, score) returns
+// whichever tied row the aggregation met first, so every representative column
+// takes this one key: the top finding and its title, severity, fix and band are
+// one instance, the same on every read.
+const topInstanceKey = `(-toInt16(score), id)`
+
+const topFindingIDExpr = `argMin(id, ` + topInstanceKey + `)`
 
 // clustersByCheck groups deduplicated open findings by check into clusters.
 // The inner GROUP BY (source, id) collapses ReplacingMergeTree versions via
@@ -62,19 +66,19 @@ const topFindingIDExpr = `argMin(id, (-toInt16(score), id))`
 //
 // score/score_band/known_exploited come from finding_enrichment via a LEFT
 // JOIN — `findings` carries no enrichment columns. The inner subquery (aliased
-// legacy) exposes id so the join can key on it; the outer aggregation picks
-// the representative title/severity/remediation by the highest score in the
-// cluster via argMax(_, score).
+// legacy) exposes id so the join can key on it; the outer aggregation takes
+// the representative title/severity/remediation/band from the top instance
+// (topInstanceKey).
 const clustersByCheck = `SELECT
 		check_id,
-		argMax(title, score)       AS title,
-		argMax(severity, score)    AS severity,
+		argMin(title, ` + topInstanceKey + `)    AS title,
+		argMin(severity, ` + topInstanceKey + `) AS severity,
 		source,
-		argMax(fix, score)         AS remediation,
+		argMin(fix, ` + topInstanceKey + `)      AS remediation,
 		uniqExact(fix)             AS remediations,
 		` + topFindingIDExpr + `   AS top_finding_id,
 		max(score)                 AS max_score,
-		argMax(score_band, score)  AS worst_band,
+		argMin(score_band, ` + topInstanceKey + `) AS worst_band,
 		count()                    AS instances,
 		uniqExact(resource_id)     AS resources,
 		max(known_exploited)       AS kev,

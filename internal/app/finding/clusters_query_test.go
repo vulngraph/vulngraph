@@ -27,7 +27,8 @@ func TestClustersQuery_GroupsBySourceAndCheck(t *testing.T) {
 			require.NotContains(t, compact, "any(source)")
 			require.NotContains(t, compact, "uniq(resource_id)")
 			require.Contains(t, q, topFindingIDExpr, "a score tie picks the same top finding on every read")
-			require.NotContains(t, compact, "argMax(id,score)")
+			require.Equal(t, 5, strings.Count(q, topInstanceKey), "the top finding and its title, severity, fix and band are one instance")
+			require.NotContains(t, compact, ",score)", "argMax(_, score) picks an arbitrary instance on a score tie")
 		})
 	}
 }

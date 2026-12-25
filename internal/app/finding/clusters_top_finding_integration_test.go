@@ -14,7 +14,8 @@ import (
 
 // Instances that tie on the top score resolve to the smallest id in both query
 // forms, whatever order their rows were written in; a lower-scored instance
-// never wins on its id alone.
+// never wins on its id alone. The cluster's title, severity and fix come from
+// that same instance.
 func TestCHRepo_ClustersTopFindingTieBreak(t *testing.T) {
 	ctx := context.Background()
 	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
@@ -31,9 +32,10 @@ func TestCHRepo_ClustersTopFindingTieBreak(t *testing.T) {
 	})
 
 	now := time.Now().Truncate(time.Second)
+	severity := map[string]Severity{"0": SeverityLow, "a": SeverityCritical, "b": SeverityMedium, "c": SeverityHigh}
 	mk := func(name string) Finding {
-		return Finding{ID: "tie-" + name + "-" + sfx, Source: src, Type: "posture", Severity: SeverityHigh,
-			Title: "Tied finding", ResourceID: "res-" + name + "-" + sfx, CheckID: check, Remediation: "fix", DetectedAt: now}
+		return Finding{ID: "tie-" + name + "-" + sfx, Source: src, Type: "posture", Severity: severity[name],
+			Title: "Tied finding " + name, ResourceID: "res-" + name + "-" + sfx, CheckID: check, Remediation: "fix " + name, DetectedAt: now}
 	}
 	// Written one row per insert, largest tied id first, so the smallest tied id
 	// is neither the first nor the last row the aggregation can meet.
@@ -46,7 +48,7 @@ func TestCHRepo_ClustersTopFindingTieBreak(t *testing.T) {
 		}
 		require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{{ID: f.ID, Score: score, ScoreBand: "page", EnrichedAt: now}}))
 	}
-	want := mk("a").ID
+	want := mk("a")
 
 	for name, f := range map[string]Filter{
 		"unfiltered (full-table read)": {},
@@ -65,7 +67,11 @@ func TestCHRepo_ClustersTopFindingTieBreak(t *testing.T) {
 				require.NotNil(t, got, "the seeded cluster is on the first page")
 				require.Equal(t, uint8(100), got.MaxScore)
 				require.Equal(t, 4, got.Instances)
-				require.Equal(t, want, got.TopFindingID)
+				require.Equal(t, 4, got.Remediations)
+				require.Equal(t, want.ID, got.TopFindingID)
+				require.Equal(t, want.Title, got.Title)
+				require.Equal(t, want.Severity, got.Severity)
+				require.Equal(t, want.Remediation, got.Remediation)
 			}
 		})
 	}

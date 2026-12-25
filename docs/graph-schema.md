@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `6f1338dcd855c80f`.
+Schema fingerprint: `0556abc150d1d355`.
 
 ## Query rules
 
@@ -244,7 +244,7 @@ Only loaded relationships can be traversed; a query over any other returns nothi
 | `ExposedToInternetK8sWorkload` | K8sWorkload → Asset | yes | `via` | internet-reachable k8s workload — src is :K8sWorkload, not :Asset. Split of `exposed_to_internet`, which defaults to ExposedToInternet (Asset→Asset); buildEdgeRows reroutes here when the source is K8sWorkload-labeled. A missing split shows up as label_mismatch on graph_engine_edge_type_rows{edge_type="exposed_to_internet"}; neither the reach-rel WARN (exposed_to_internet is the BFS SEED, not a Reach movement edge) nor the loaded=0 alert (Asset-labelled rows keep the table non-empty) would catch it. |
 | `DnsPointsTo` | Asset → Asset | yes | `matched` | DNS record resolves to this asset |
 | `ConnectedViaSG` | Asset → Asset | yes | `via` | SG membership, asset→security_group. Sharing an SG is NOT a network path; for SG reachability walk AllowsFrom between memberships: (a)-[:ConnectedViaSG]->(s:Asset), (t:Asset)-[:AllowsFrom]->(s), (b)-[:ConnectedViaSG]->(t) — a reaches b (t = s when the SG admits its own members) |
-| `AllowsFrom` | Asset → Asset | yes | `via` | firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members; GCP: gce_instance→gce_instance |
+| `AllowsFrom` | Asset → Asset | yes | `via` | firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members, or security_group→ec2_instance when a /32 rule names that instance's public IP; GCP: gce_instance→gce_instance |
 | `PeeredWith` | Asset → Asset | no: bfs_only: VPC peering is context topology — kept in the Go edge slice for BFS risk propagation, not query-traversable | `via` | VPC peering connection |
 | `ProtectedBy` | Asset → Asset | yes | `via` | (instance\|load_balancer)-[:ProtectedBy]->(security_group) — the protected resource is the source node |
 | `HasRole` | Asset → IamRole | yes | `via` | IAM role attached to asset |

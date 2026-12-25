@@ -352,7 +352,7 @@ func TestPartialScope(t *testing.T) {
 			full: []string{"declared_tf_resource"}, changedOnly: tfOwnershipPages(),
 			referenced: []partialReference{{context: "declared_tf_resource", types: tfOwnershipPages(), kind: refDeclaredTarget}}},
 		{name: "a rule without context loads all its types", rules: []Rule{SecurityGroupAllows{}}, changed: changed("security_group"),
-			full: []string{"security_group"}},
+			full: []string{"ec2_instance", "security_group"}},
 		{name: "DNS targets load in full only when a record changed and records exist", rules: []Rule{DNSPointsTo{}}, changed: changed("ec2_instance", "dns_record"),
 			full: []string{"dns_record"}, changedOnly: []string{"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"},
 			anchored: map[string][]string{"dns_record": {"azure_public_ip", "azure_vm", "ec2_instance", "elastic_ip", "gce_instance", "gcp_forwarding_rule", "load_balancer"}}},

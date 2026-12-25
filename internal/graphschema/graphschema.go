@@ -639,7 +639,7 @@ var Rels = []Rel{
 	{Name: "ConnectedViaSG", From: NodeAsset, To: NodeAsset, Loaded: true,
 		Doc: "SG membership, asset→security_group. Sharing an SG is NOT a network path; for SG reachability walk AllowsFrom between memberships: (a)-[:ConnectedViaSG]->(s:Asset), (t:Asset)-[:AllowsFrom]->(s), (b)-[:ConnectedViaSG]->(t) — a reaches b (t = s when the SG admits its own members)", Props: relPropsVia},
 	{Name: "AllowsFrom", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members; GCP: gce_instance→gce_instance", Props: relPropsVia},
+		Doc: "firewall/SG rule: A allows ingress from B, so B can reach A (attacker movement runs dst→src). AWS: security_group→security_group, a self-loop when an SG admits its own members, or security_group→ec2_instance when a /32 rule names that instance's public IP; GCP: gce_instance→gce_instance", Props: relPropsVia},
 	{Name: "PeeredWith", From: NodeAsset, To: NodeAsset,
 		DropReason: "bfs_only: VPC peering is context topology — kept in the Go edge slice for BFS risk propagation, not query-traversable",
 		Doc:        "VPC peering connection", Props: relPropsVia},

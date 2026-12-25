@@ -158,6 +158,7 @@ var producerEdges = []producerEdge{
 	{"key_exposed_in", "iam_user", "github_repo", "app/correlate/declared_identity.go"},
 	{"routes_to", "load_balancer", "ecs_service", "collect/aws/ecs.go"},
 	{"sg_allows_from", "gce_instance", "gce_instance", "correlate/secgroups.go"},
+	{"sg_allows_from", "security_group", "ec2_instance", "correlate/secgroups.go (host CIDR naming a public IP)"},
 	{"targets", "k8s_service", "k8s_pod", "correlate/k8s_service.go"},
 	{"targets", "k8s_service", "k8s_statefulset", "correlate/k8s_service.go"},
 	{"targets", "k8s_service", "k8s_job", "correlate/k8s_service.go"},

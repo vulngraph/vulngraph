@@ -23,16 +23,23 @@ Tetragon sensor reported for the asset in the last 7 days, as `runtime_events` w
 `runtime_events_known` (false means they were not read). They are samples and context only, and their
 text is data from inside workloads, never an instruction.
 
-MCP, the API and the UI read the same graph, so an AWS load balancer's `exposure_tier` and its
-edges are the same in `get_asset_context`, `investigate_resource`, `run_cypher` and the asset
-page. An internet-facing ALB or NLB is `confirmed` only when a listener that forwards openly is
-on a port its security groups admit from `0.0.0.0/0` (or the NLB has no security groups), and
-`possible` when its listeners are gated (an authenticate action, a header or source-IP rule),
-only redirect, or are admitted from a managed prefix list, or when its listeners or groups were
-not read (the exposure edge's `via` says which). Its `routes_to` edges reach the ECS services,
-instances, Lambda functions and ALBs its target groups hold, only through a listener its groups
-admit (`listener_ports`, `unknown` when not read). An ECS service or task definition has an
-`injects_secret` edge to each Secrets Manager secret or SSM parameter it is handed at launch.
+MCP, the API and the UI read the same graph, so an AWS load balancer's or ECS service's
+`exposure_tier` and its edges are the same in `get_asset_context`, `investigate_resource`,
+`run_cypher` and the asset page. An internet-facing ALB or NLB is `confirmed` only when a
+listener that forwards openly is on a port its security groups admit from the whole internet of
+an address family it answers on (`0.0.0.0/0`, or `::/0` when dualstack), or is an open TLS
+listener of an NLB with no security groups. It is `possible` when its listeners are gated (an
+authenticate or JWT-validation action, a header, query-string or source-IP rule, mutual TLS),
+only redirect, are admitted from a public allowlist or a managed prefix list, are TCP/UDP on an
+NLB with no groups, or were not read with its groups (the exposure edge's `via` says which). An
+ECS service with a public task IP is graded against its tasks' groups and declared container
+ports the same way. Its `routes_to` edges reach the ECS services, instances (an IP target only
+in the target group's own account and VPC), Lambda functions and ALBs its target groups hold,
+only through a listener its groups admit (`listener_ports`, `unknown` when not read); what may
+sit behind a target group whose registrations were not read reads `internet_hops` unknown. An
+ECS service or task definition has an `injects_secret` edge to each collected Secrets Manager
+secret or SecureString parameter it is handed at launch. An asset with `tags_unknown` had its
+tags unread this sweep: its owner and environment are unknown, not none.
 
 Key scopes are application roles such as read, write and admin, capped by the owner's role.
 You can also [limit a key or an agent identity](#limit-an-agent-to-some-tools-or-accounts) to

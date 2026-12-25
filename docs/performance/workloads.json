@@ -6228,6 +6228,7 @@
         "module:internal/app/asset/repo_blast_accounts.go",
         "module:internal/app/asset/repo_carried.go",
         "module:internal/app/asset/repo_derivations.go",
+        "module:internal/app/asset/repo_derived_ids.go",
         "module:internal/app/asset/repo_exposure.go",
         "module:internal/app/asset/repo_facets.go",
         "module:internal/app/asset/repo_footprint.go",

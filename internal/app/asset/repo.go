@@ -36,7 +36,7 @@ const (
 	selectChangeLog = `SELECT asset_id, field, old_value, new_value, connector_id, changed_at
 		FROM asset_change_log WHERE asset_id = ? AND field NOT IN (%s) ORDER BY changed_at DESC LIMIT ?`
 
-	// assetArgMaxSelect is the id-lookup form of the asset row select. assets is
+	// assetArgMaxColumns is the select list of the asset row lookups. assets is
 	// ORDER BY (type, id), so id-only lookups can't use the
 	// primary key; the idx_id bloom index prunes to the few granules holding the id
 	// instead of a full-table scan. argMax(col, synced_at) GROUP BY id collapses
@@ -61,16 +61,16 @@ const (
 	// guarantee otherwise.
 	firstDiscoveredAtAgg = `minIf(first_discovered_at, first_discovered_at > toDateTime(0))`
 
-	assetArgMaxSelect = `SELECT id,
+	assetArgMaxColumns = `SELECT id,
 		argMax(name, synced_at), argMax(type, synced_at), argMax(provider, synced_at),
 		argMax(region, synced_at), argMax(account_id, synced_at), argMax(endpoint, synced_at),
 		argMax(public_ip, synced_at), argMax(private_ip, synced_at), argMax(domain, synced_at),
 		argMax(tags, synced_at), argMax(metadata, synced_at), argMax(risk_score, synced_at),
-		min(discovered_at), ` + firstDiscoveredAtAgg + `, max(last_seen)
-		FROM asset_versions_with_derivations`
+		min(discovered_at), ` + firstDiscoveredAtAgg + `, max(last_seen)`
 
-	// selectAsset reads the current row for one id.
-	selectAsset = assetArgMaxSelect + ` WHERE id = ? GROUP BY id`
+	// assetArgMaxSelect reads the view for lookups not keyed by id. Lookups by id
+	// use selectAssetsByIDs, which also narrows the derivation tables.
+	assetArgMaxSelect = assetArgMaxColumns + ` FROM asset_versions_with_derivations`
 
 	// selectAssetByName reads every current row with an exact name match,
 	// newest first — an equality predicate, never a substring scan. See
@@ -136,7 +136,7 @@ const (
 	// existingAssetIDs returns the subset of the given ids that currently have an
 	// asset row. GROUP BY id (no FINAL, no argMax of other columns — presence is
 	// all the caller needs) collapses ReplacingMergeTree versions the same way
-	// ByIDs/selectAsset do, so it shares their idx_id bloom-index-pruned shape
+	// ByIDs/GetAsset do, so it shares their idx_id bloom-index-pruned shape
 	// instead of an ad hoc DISTINCT form that would defeat that pruning. Used by
 	// the dangling-finding sweep to tell a finding whose resource still
 	// exists from one whose resource is gone. %s is filled by db.CHIn — never
@@ -678,7 +678,7 @@ func (r *CHRepo) GetAsset(ctx context.Context, id string) (Asset, error) {
 			a, found = scanned, true
 		}
 		return nil
-	}, selectAsset, id)
+	}, fmt.Sprintf(selectAssetsByIDs, "?"), derivedIDArgs([]any{id})...)
 	if err != nil {
 		return Asset{}, fmt.Errorf("GetAsset: %w", err)
 	}
@@ -914,7 +914,8 @@ func (r *CHRepo) byIDsBatch(ctx context.Context, ids []string) ([]Asset, error) 
 		return nil, nil
 	}
 	placeholders, args := dbutil.CHIn(ids)
-	query := assetArgMaxSelect + " WHERE id IN (" + placeholders + ") GROUP BY id"
+	query := fmt.Sprintf(selectAssetsByIDs, placeholders)
+	args = derivedIDArgs(args)
 
 	var assets []Asset
 	err := r.ch.Select(ctx, func(rows driver.Rows) error {

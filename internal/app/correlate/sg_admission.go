@@ -18,10 +18,6 @@ type sgAdmission struct {
 	public  bool // some admitted range holds public addresses
 }
 
-// closed reports that only private ranges, or security groups, are admitted:
-// nothing on the internet reaches the port.
-func (a sgAdmission) closed() bool { return !a.v4World && !a.v6World && !a.prefix && !a.public }
-
 // admissionFor folds the rules of sgs that covers accepts.
 func admissionFor(sgs []asset.Asset, covers func(ingressRule) bool) sgAdmission {
 	var cidrs []string

@@ -4293,6 +4293,7 @@
         "module:internal/app/correlate/service_staged.go",
         "module:internal/app/correlate/service_staged_dns.go",
         "module:internal/app/correlate/service_staged_iam.go",
+        "module:internal/app/correlate/sg_admission.go",
         "module:internal/app/correlate/shared_sg.go",
         "module:internal/app/correlate/staged_config.go",
         "module:internal/app/correlate/staged_context.go",

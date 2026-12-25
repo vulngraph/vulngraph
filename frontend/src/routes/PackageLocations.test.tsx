@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
-import { blastHeading, emptyBlastNotice, imageLabel, installProbe, installedSummary, runningLabel } from "../lib/locations";
+import { blastHeading, blastWalkDirection, emptyBlastNotice, imageLabel, installProbe, installedSummary, reachers, runningLabel } from "../lib/locations";
 import { provenanceLabel } from "../components/InstalledIn";
 
 const PKG = "pkg:pypi/example-lib@1.2.0";
@@ -364,6 +364,24 @@ test("an asset page's walk is named for what it counts, never a package's blast 
   expect(blastHeading("out", true, 0)).toEqual({ title: "Blast radius", count: "0 reachable" });
   expect(blastHeading("out", false, 3)).toEqual({ title: "Blast radius", count: "3 reachable" });
   expect(blastHeading("both", false, 2)).toEqual({ title: "Connections", count: "2 connected" });
+});
+
+// An exposed Lambda read "Isolated — nothing can reach this asset": the
+// internet reaching it is a sentinel, and a floor is never isolation.
+test("Reached by names the internet, walks the attack backwards and never calls a floor isolated", () => {
+  expect(blastHeading("in", false, 0, true)).toEqual({ title: "Reached by", count: "the internet reaches it" });
+  expect(blastHeading("in", false, 2, true)).toEqual({ title: "Reached by", count: "the internet and 2 assets reach it" });
+  expect(blastWalkDirection("in", false)).toBe("reached_by");
+  expect(blastWalkDirection("in", true)).toBe("in");
+  expect(blastWalkDirection("out", false)).toBe("out");
+  expect(reachers({ assets: [{}, {}], sentinels: [{ type: "internet" }] })).toEqual({ assets: 1, internet: true });
+  const floor = "identities whose policies grant access to it are not modelled";
+  for (const dir of ["in", "out"] as const) {
+    const n = emptyBlastNotice(dir, { status: "ready", count: 0, floor });
+    expect(n.kind).toBe("unknown");
+    expect(n.message).toContain(floor);
+    expect(n.message).not.toMatch(/Isolated/);
+  }
 });
 
 test("a tag_commit link names the tag and how many repositories the search covered", () => {

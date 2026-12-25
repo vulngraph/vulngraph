@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -496,6 +496,33 @@ test("an asset the admin signal does not apply to shows no administrator row", a
   renderApp("/investigate/assets/i-1");
   expect(await screen.findByRole("heading", { name: "web-server" })).toBeInTheDocument();
   expect(screen.queryByText("Administrator")).not.toBeInTheDocument();
+});
+
+// "Reached by" on an internet-exposed Lambda read "Isolated — nothing can
+// reach this asset". The page asks for the attack walk backwards, which
+// returns the internet as a sentinel, and draws it.
+test("Reached by an exposed function asks for reached_by and names the internet", async () => {
+  const fn = { ...asset, id: "fn-1", name: "approval-webhook", type: "lambda_function" };
+  const directions: (string | null)[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/fn-1", () => HttpResponse.json(fn)),
+    http.get("/api/assets/fn-1/blast-radius", ({ request }) => {
+      const dir = new URL(request.url).searchParams.get("direction");
+      directions.push(dir);
+      return HttpResponse.json(dir === "reached_by"
+        ? { seed_id: "fn-1", max_depth: 2, truncated: false, assets: [fn], sentinels: [{ id: "internet", type: "internet" }],
+            edges: [{ src_id: "fn-1", dst_id: "internet", edge_type: "exposed_to_internet" }],
+            lower_bound: true, lower_bound_reason: "identities whose policies grant access to it are not modelled" }
+        : { seed_id: "fn-1", max_depth: 2, truncated: false, assets: [fn], sentinels: [], edges: [] });
+    }),
+  );
+  renderApp("/investigate/assets/fn-1");
+  fireEvent.click(await screen.findByRole("button", { name: "Reached by" }));
+  expect(await screen.findByText("at least the internet reaches it")).toBeInTheDocument();
+  expect(directions).toContain("reached_by");
+  expect(directions).not.toContain("in");
+  expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
 // A walk cut at its budget read "500 reachable" beside "Results truncated":

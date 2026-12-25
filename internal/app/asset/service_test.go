@@ -515,6 +515,29 @@ func (f *fakeRepo) EdgesForAttack(ctx context.Context, ids []string) ([]Edge, er
 	return out, nil
 }
 
+func (f *fakeRepo) EdgesForReachedBy(ctx context.Context, ids []string) ([]Edge, error) {
+	incoming, err := f.EdgesTo(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	outgoing, err := f.EdgesFrom(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []Edge
+	for _, e := range incoming {
+		if attackFollowsOut(e.EdgeType) {
+			out = append(out, e)
+		}
+	}
+	for _, e := range outgoing {
+		if attackFollowsIn(e.EdgeType) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) EdgesTo(_ context.Context, dstIDs []string) ([]Edge, error) {
 	want := map[string]bool{}
 	for _, id := range dstIDs {

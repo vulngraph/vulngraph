@@ -35,6 +35,7 @@ type Repo interface {
 	EdgesFrom(ctx context.Context, srcIDs []string) ([]Edge, error)
 	EdgesTo(ctx context.Context, dstIDs []string) ([]Edge, error)
 	EdgesForAttack(ctx context.Context, ids []string) ([]Edge, error)
+	EdgesForReachedBy(ctx context.Context, ids []string) ([]Edge, error)
 	EdgesInto(ctx context.Context, dstID, edgeType string) ([]Edge, error)
 	EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []string) ([]Edge, error)
 	EdgesOut(ctx context.Context, srcID, edgeType string) ([]Edge, error)
@@ -610,13 +611,19 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 //   - DirAttack follows each edge type the way an attacker moves along it
 //     (graphschema.AttackDirection) — the blast-radius default, matching the
 //     The graph engine walk so the ClickHouse fallback reports the same reach.
+//   - DirReachedBy walks DirAttack backwards ("what can reach this asset?"):
+//     from the frontier to every node an attacker moves from onto it. An
+//     exposed asset is reached by the internet (exposed_to_internet points at
+//     it), and a resource behind a security group by what an ingress rule
+//     admits (sg_allows_from), though both edges are stored pointing away.
 type Direction string
 
 const (
-	DirOut    Direction = "out"
-	DirIn     Direction = "in"
-	DirBoth   Direction = "both"
-	DirAttack Direction = "attack"
+	DirOut       Direction = "out"
+	DirIn        Direction = "in"
+	DirBoth      Direction = "both"
+	DirAttack    Direction = "attack"
+	DirReachedBy Direction = "reached_by"
 )
 
 // ParseDirection maps a query-string value to a Direction (default: out).
@@ -628,6 +635,8 @@ func ParseDirection(s string) Direction {
 		return DirBoth
 	case "attack":
 		return DirAttack
+	case "reached_by":
+		return DirReachedBy
 	default:
 		return DirOut
 	}
@@ -646,6 +655,17 @@ func (s *Service) BlastRadius(ctx context.Context, seedID string, maxDepth int) 
 func (s *Service) hopEdges(ctx context.Context, frontier []string, dir Direction) ([]Edge, error) {
 	if dir == DirAttack {
 		return s.repo.EdgesForAttack(ctx, frontier)
+	}
+	if dir == DirReachedBy {
+		edges, err := s.repo.EdgesForReachedBy(ctx, frontier)
+		if err != nil {
+			return nil, err
+		}
+		// An exposure edge the collector observed closed is not the internet
+		// reaching the asset.
+		return slices.DeleteFunc(edges, func(e Edge) bool {
+			return e.EdgeType == "exposed_to_internet" && ExposureEdgeTier(e.Properties) == PublicAccessNone
+		}), nil
 	}
 	var edges []Edge
 	if dir == DirOut || dir == DirBoth {
@@ -710,6 +730,15 @@ func farEndpoints(e Edge, frontier []string, dir Direction, seen map[string]bool
 		}
 		if inFrontier(e.DstID) && attackFollowsIn(e.EdgeType) {
 			consider(e.SrcID, e.SrcType)
+		}
+	case DirReachedBy:
+		// The attack walk backwards: to whoever an attacker moves from onto
+		// the frontier.
+		if inFrontier(e.DstID) && attackFollowsOut(e.EdgeType) {
+			consider(e.SrcID, e.SrcType)
+		}
+		if inFrontier(e.SrcID) && attackFollowsIn(e.EdgeType) {
+			consider(e.DstID, e.DstType)
 		}
 	case DirIn:
 		consider(e.SrcID, e.SrcType)

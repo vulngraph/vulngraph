@@ -83,8 +83,29 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 // AWS identity's unmodelled grants are reach the walk misses; inward they are
 // not what is asked.
 func blastLowerBoundFor(dir Direction, assets []Asset) string {
-	if dir == DirAttack || dir == DirOut {
+	switch dir {
+	case DirAttack, DirOut:
 		return BlastLowerBoundOf(assets)
+	case DirReachedBy:
+		return ReachedByLowerBound(assets[0])
+	}
+	return ""
+}
+
+// ReachedByCloudIAMNote is why what reaches a cloud resource is a floor: the
+// graph records who reads a secret and who assumes a role, not the other
+// grants identity policies hold on it.
+const ReachedByCloudIAMNote = "identities whose policies grant access to it (S3, DynamoDB, KMS, invoke and the like) " +
+	"are not modelled, only secret reads and role assumption, so more may reach it"
+
+// ReachedByLowerBound is why a reached-by walk from seed counts only a floor
+// of what reaches it, or "". A bucket whose walk found no one was read as
+// "Isolated — nothing can reach this asset" while any role granted s3:* on it
+// reaches it without an edge.
+func ReachedByLowerBound(seed Asset) string {
+	switch seed.Provider {
+	case ProviderAWS, ProviderGCP, ProviderAzure, ProviderOCI:
+		return ReachedByCloudIAMNote
 	}
 	return ""
 }

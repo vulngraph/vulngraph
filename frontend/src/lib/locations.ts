@@ -108,6 +108,24 @@ export type ProbeStatus = "loading" | "error" | "ready";
 export interface Probe {
   status: ProbeStatus;
   count: number;
+  // floor: why a ready count is only a lower bound of what reaches the asset
+  // (the walk's lower_bound_reason). An empty floor is not absence.
+  floor?: string;
+}
+
+// blastWalkDirection is the walk a page direction asks the server for. A
+// package's incoming walk is its dependents along the stored edges; every
+// other asset's "Reached by" is the attack walk backwards (reached_by), which
+// finds the internet behind an exposed asset and the security groups an
+// ingress rule admits, both stored pointing away from it.
+export function blastWalkDirection(dir: BlastDir, isPackage: boolean): "out" | "in" | "both" | "reached_by" {
+  return dir === "in" && !isPackage ? "reached_by" : dir;
+}
+
+// reachers counts what reaches the asset in a reached-by walk: the assets
+// besides the seed, and the internet when it is among the sentinels.
+export function reachers(d: { assets: unknown[]; sentinels: { type: string }[] }): { assets: number; internet: boolean } {
+  return { assets: d.assets.length - 1, internet: d.sentinels.some((s) => s.type === "internet") };
 }
 // InstallProbe is a package's install locations as evidence: container images
 // and other runners (VMs) are counted apart.
@@ -134,11 +152,13 @@ export function installProbe(q: { isError: boolean; data?: AssetLocations }): In
 // A package's incoming walk is its dependents (the images and repositories
 // that run or declare it), which is not a blast radius: the graph does not
 // walk out of a package.
-export function blastHeading(dir: BlastDir, isPackage: boolean, connected: number): { title: string; count: string } {
+export function blastHeading(dir: BlastDir, isPackage: boolean, connected: number, internet = false): { title: string; count: string } {
   if (dir === "in") {
-    return isPackage
-      ? { title: "Dependents", count: `${plural(connected, "dependent")}` }
-      : { title: "Reached by", count: `${plural(connected, "asset")} reach${connected === 1 ? "es" : ""} it` };
+    if (isPackage) return { title: "Dependents", count: `${plural(connected, "dependent")}` };
+    if (internet) {
+      return { title: "Reached by", count: connected === 0 ? "the internet reaches it" : `the internet and ${plural(connected, "asset")} reach it` };
+    }
+    return { title: "Reached by", count: `${plural(connected, "asset")} reach${connected === 1 ? "es" : ""} it` };
   }
   if (dir === "both") return { title: "Connections", count: `${connected} connected` };
   return { title: "Blast radius", count: `${connected} reachable` };
@@ -177,6 +197,16 @@ export function emptyBlastNotice(dir: BlastDir, incoming: Probe, installs?: Inst
   }
   if (probes.some((p) => p.status === "loading")) {
     return { kind: "pending", message: "Checking what reaches this asset…" };
+  }
+  if (incoming.floor) {
+    // Nothing modelled reaches it, but the walk is a floor (identities granted
+    // access by policy have no edge): not isolation.
+    return {
+      kind: "unknown",
+      message: dir === "out"
+        ? `Nothing is reachable from this asset. What reaches it is not known to be nothing: ${incoming.floor}.`
+        : `No modelled path reaches this asset, which is not isolation: ${incoming.floor}.`,
+    };
   }
   return {
     kind: "isolated",

@@ -20,7 +20,7 @@ import { InstalledIn } from "../components/InstalledIn";
 import { PackageFindings } from "../components/PackageFindings";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
 import { identityRiskNote } from "../lib/findingSignals";
-import { blastHeading, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, type BlastDir, type Probe } from "../lib/locations";
+import { blastHeading, blastWalkDirection, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
 import { GraphRetrying } from "../components/GraphRetrying";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
@@ -49,12 +49,23 @@ export function AssetDetail() {
       return () => clearTimeout(timer);
     }
   }, [id]);
-  const blast = useBlastRadius(id, blastDir);
+  const blast = useBlastRadius(id, blastWalkDirection(blastDir, isPackage));
   const locations = useAssetLocations(id, isPackage);
   // An empty outgoing walk says nothing about what reaches the asset, so
   // "Isolated" waits for the incoming walk.
   const outboundEmpty = blastDir === "out" && blast.data !== undefined && blast.data.assets.length <= 1;
-  const incomingWalk = useBlastRadius(id, "in", outboundEmpty);
+  const incomingWalk = useBlastRadius(id, blastWalkDirection("in", isPackage), outboundEmpty);
+  // What reaches the asset: the assets besides it, and the internet, which a
+  // reached-by walk returns as a sentinel. Only a reached-by walk counts it.
+  const reach = blast.data ? reachers(blast.data) : { assets: 0, internet: false };
+  const reachedByInternet = blastDir === "in" && !isPackage && reach.internet;
+  const reachedProbe = (q: typeof blast): Probe => {
+    const p = probeOf(q, (d) => {
+      const r = reachers(d);
+      return r.assets + (r.internet && !isPackage ? 1 : 0);
+    });
+    return q.data?.lower_bound ? { ...p, floor: q.data.lower_bound_reason } : p;
+  };
   const findings = useFindings({ resource_id: id });
   const findingItems = findings.data?.pages.flatMap((p) => p.items) ?? [];
   // findingItems is a single ~200-row page of an infinite query never advanced
@@ -262,7 +273,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               {blastHeading(blastDir, isPackage, 0).title}
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound || blast.data.truncated ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.assets.length - 1).count}` : "—"}</span>
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound || blast.data.truncated ? "at least " : ""}${blastHeading(blastDir, isPackage, reach.assets, reachedByInternet).count}` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -287,7 +298,7 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
-          {blast.data && blast.data.assets.length <= 1 && (
+          {blast.data && blast.data.assets.length <= 1 && !reachedByInternet && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
@@ -298,12 +309,12 @@ export function AssetDetail() {
             ) : (
               <Empty message={emptyBlastNotice(
                 blastDir,
-                blastDir === "out" ? probeOf(incomingWalk, (d) => d.assets.length - 1) : probeOf(blast, (d) => d.assets.length - 1),
+                blastDir === "out" ? reachedProbe(incomingWalk) : reachedProbe(blast),
                 isPackage ? installProbe(locations) : undefined,
               ).message} />
             )
           )}
-          {blast.data && blast.data.assets.length > 1 && (
+          {blast.data && (blast.data.assets.length > 1 || reachedByInternet) && (
             <GraphView
               viewKey="asset-reach"
               centerId={id}

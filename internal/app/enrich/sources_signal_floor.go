@@ -55,6 +55,27 @@ func isCodeFinding(f finding.Finding) bool {
 	return f.Source == "iac" || f.Source == "ghas_code_scanning"
 }
 
+// isCIDefinitionFinding reports whether a code finding is about the
+// repository's CI itself: a GitHub Actions rule (CodeQL's actions/* queries:
+// code injection, untrusted checkout, artifact or cache poisoning) or any
+// finding in a workflow or action definition. Its blast radius IS the
+// repository's CI graph (the workflows, their App token scopes and OIDC
+// roles), so it is scored on it like any graph resource.
+func isCIDefinitionFinding(f finding.Finding) bool {
+	if !isCodeFinding(f) {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(f.CheckID), "actions/") {
+		return true
+	}
+	for _, p := range []string{f.Metadata[finding.CodeScanPathKey], f.Metadata["iac_file"]} {
+		if strings.HasPrefix(p, ".github/workflows/") || strings.HasPrefix(p, ".github/actions/") {
+			return true
+		}
+	}
+	return false
+}
+
 // k8sRBACResourceTypes are the Kubernetes RBAC objects whose findings describe a
 // privilege grant rather than a running workload.
 var k8sRBACResourceTypes = map[string]bool{

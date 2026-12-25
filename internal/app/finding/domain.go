@@ -163,6 +163,10 @@ const ProvenanceConnectorKey = "prov_connector_id"
 // unknown, never "not live".
 const SecretValidityKey = "secret_validity"
 
+// CodeScanPathKey is the Metadata key on a ghas_code_scanning finding naming
+// the repository file its latest alert instance is in.
+const CodeScanPathKey = "path"
+
 // EscalationKey is the Metadata key on a ciem_privesc finding giving the
 // engine's escalation verdict: EscalationProven, or EscalationUnknown for an
 // assume-chain path (sts:AssumeRole, a trust-policy rewrite) that reaches no

@@ -79,7 +79,11 @@ func BindParams(query string, declared []string, provided map[string]string) (st
 	}
 	if len(extra) > 0 {
 		sort.Strings(extra)
-		return "", fmt.Errorf("unknown parameter %s (the query takes: %s)", strings.Join(extra, ", "), paramList(declared))
+		quoted := make([]string, len(extra))
+		for i, name := range extra {
+			quoted[i] = fmt.Sprintf("%q", name)
+		}
+		return "", fmt.Errorf("unknown parameter %s (the query takes: %s)", strings.Join(quoted, ", "), paramList(declared))
 	}
 	return query, nil
 }

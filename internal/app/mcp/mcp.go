@@ -60,7 +60,8 @@ func runCypherDescription() string {
 		"Flag properties (" + strings.Join(graphschema.QueryableFlagProps(), ", ") + ") are INT32: compare with = 1, not = true. " +
 		"Every node has an id; get_graph_schema lists every property, with types and meanings. " +
 		"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
-		"Check a query first with validate_cypher; a refused query comes back as invalid params with schema hints. " +
+		"Check a query first with validate_cypher; a refused query comes back as invalid params with schema hints (an unknown relationship or property lists the valid ones for its labels). " +
+		"An empty result whose relationship is also declared for other endpoint labels (RunsImage for a Kubernetes pod, RunsImageAsset for an ECS service) carries empty_result_hints naming them. " +
 		"A query you write takes no parameter values: write each value into the query as a literal; a query that references $name is refused as invalid params naming it. " +
 		"To run a worked example instead, pass example_id (an id from list_graph_examples, whose text search matches every word) and, for one that lists params, " +
 		"params with a value for each, e.g. example_id attack_path_check with params {src_id, dst_id}. " +

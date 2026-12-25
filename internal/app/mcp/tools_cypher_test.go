@@ -153,7 +153,8 @@ func TestValidateCypherTool(t *testing.T) {
 	first := issues[0].(map[string]any)
 	require.Equal(t, cypherlint.CodeReservedLabel, first["code"])
 	require.Contains(t, first["hint"], "`Group`")
-	require.Equal(t, "did you mean name?", issues[1].(map[string]any)["hint"])
+	require.Contains(t, issues[1].(map[string]any)["hint"], "did you mean name?")
+	require.Contains(t, issues[1].(map[string]any)["hint"], "Group properties: id, name", "the valid properties come with the guess")
 
 	resp := rpc(t, h, toolCall(t, toolValidateCypher, map[string]any{}))
 	require.NotNil(t, resp.Error)
@@ -248,4 +249,17 @@ func TestListGraphExamples_TextMatchesEveryWord(t *testing.T) {
 	require.EqualValues(t, 0, out["count"], "a word no example holds matches nothing")
 	out = toolResult(t, h, toolListGraphExample, map[string]any{"text": "db_path"})
 	require.EqualValues(t, 1, out["count"], "the id is searched too")
+}
+
+// An empty answer over a relationship declared for other endpoints names the
+// siblings, so the guess is corrected on the next call.
+func TestRunCypher_EmptyResultNamesSiblingRelationships(t *testing.T) {
+	h := cypherHandler(&queryCypher{})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (w)-[:RunsImage]->(i:Asset) RETURN w LIMIT 5"})
+	hints, _ := out["empty_result_hints"].([]any)
+	require.Len(t, hints, 1)
+	require.Contains(t, hints[0], "RunsImageAsset (Asset→Asset)")
+
+	out = toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (r:IamRole) RETURN r LIMIT 5"})
+	require.NotContains(t, out, "empty_result_hints")
 }

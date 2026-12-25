@@ -72,6 +72,7 @@ func (h *Handler) registerSchemaTools() {
 			"each with id, title, description, category, the query and params (the $names it takes). Filter by category or by text: " +
 			"every word of text must appear in the id, title, description or query (\"admin escalate\", \"attack path\", \"secret workload\"). " +
 			"Run one as it is with run_cypher example_id, passing params with a value for each it lists. " +
+			"A blast radius is not an example: get_asset_context (with direction) and investigate_resource walk it from a seed of any label. " +
 			"Examples are validated against the schema; whether one returns rows depends on your data.",
 		InputSchema: objSchema(map[string]any{
 			"category": strProp("optional category, e.g. \"IAM / Privilege escalation\" or \"Named queries\""),

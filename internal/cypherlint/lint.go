@@ -156,9 +156,13 @@ func (l *linter) chain(c chain, b bindings) {
 		l.mapKeys(n.props, nodeProps(b.nodeLabel(n)), b.nodeLabel(n))
 	}
 	for i, r := range c.rels {
+		src, dst := b.nodeLabel(c.nodes[i]), b.nodeLabel(c.nodes[i+1])
+		if r.left && !r.right {
+			src, dst = dst, src
+		}
 		known := true
 		for _, t := range r.types {
-			if !l.relType(t) {
+			if !l.relType(t, src, dst) {
 				known = false
 			}
 		}
@@ -191,14 +195,20 @@ func (l *linter) label(lb name) {
 }
 
 // relType checks one rel type and reports whether it is known and loaded.
-func (l *linter) relType(t name) bool {
+// src and dst are the pattern's endpoint labels in arrow order ("" when not
+// pinned): an unknown type is answered with the closest name and the loaded
+// relationships between those endpoints.
+func (l *linter) relType(t name, src, dst string) bool {
 	if isOnDemand(t.text) {
 		return false
 	}
 	canon, ok := canonRel(t.text)
 	if !ok {
-		l.add(t.pos, CodeUnknownRel, fmt.Sprintf("relationship type %q does not exist", t.text),
-			didYouMean(t.text, loadedRelNames(), "see the graph schema for the traversable relationships"))
+		hint := relsBetweenHint(src, dst)
+		if close := didYouMean(t.text, loadedRelNames(), ""); close != "" {
+			hint = close + " " + hint
+		}
+		l.add(t.pos, CodeUnknownRel, fmt.Sprintf("relationship type %q does not exist", t.text), hint)
 		return false
 	}
 	r, _ := graphschema.RelByName(canon)
@@ -286,8 +296,12 @@ func (l *linter) property(p name, props []graphschema.Prop, owner string, boolCo
 	for _, prop := range props {
 		names = append(names, prop.Name)
 	}
-	l.add(p.pos, CodeUnknownProperty, fmt.Sprintf("%s has no property %q", owner, p.text),
-		didYouMean(p.text, names, owner+" properties: "+strings.Join(names, ", ")))
+	all := owner + " properties: " + strings.Join(names, ", ")
+	hint := all
+	if close := didYouMean(p.text, names, ""); close != "" {
+		hint = close + " " + all
+	}
+	l.add(p.pos, CodeUnknownProperty, fmt.Sprintf("%s has no property %q", owner, p.text), hint)
 }
 
 // propertyReads checks every v.prop where v is bound to one label or to known

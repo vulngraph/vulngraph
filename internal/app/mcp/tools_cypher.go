@@ -118,6 +118,13 @@ func (h *Handler) registerRunCypher(runner GraphCypher) {
 				out["columns"] = res.Columns
 				out["rows"] = res.Rows
 			}
+			if len(res.Nodes) == 0 && len(res.Rows) == 0 {
+				// An empty result the schema can explain says so: a relationship
+				// asked for that is declared for other endpoints too.
+				if hints := cypherlint.EmptyResultHints(q); len(hints) > 0 {
+					out["empty_result_hints"] = hints
+				}
+			}
 			if id, _ := args["example_id"].(string); id != "" {
 				out["example_id"], out["cypher"] = id, q
 			}

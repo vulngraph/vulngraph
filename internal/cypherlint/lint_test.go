@@ -63,7 +63,11 @@ func TestLint(t *testing.T) {
 
 		// Rels.
 		{"unknown rel with suggestion", "MATCH (a:Asset)-[:ExposedToInternt]->(b:Asset) RETURN a LIMIT 1", []string{CodeUnknownRel}, "did you mean ExposedToInternet?"},
-		{"unknown rel no suggestion", "MATCH (a:Asset)-[:Zzz]->(b:Asset) RETURN a LIMIT 1", []string{CodeUnknownRel}, "see the graph schema"},
+		{"unknown rel no suggestion", "MATCH (a:Asset)-[:Zzz]->(b:Asset) RETURN a LIMIT 1", []string{CodeUnknownRel}, "relationships Asset→Asset: "},
+		{"unknown rel lists the endpoints' rels", "MATCH (w:Asset)-[:RUNS]->(i:Asset) RETURN w LIMIT 1", []string{CodeUnknownRel}, "RunsImageAsset (Asset→Asset)"},
+		{"unknown rel against the arrow", "MATCH (r:Repo)<-[:Zzz]-(w:K8sWorkload) RETURN r LIMIT 1", []string{CodeUnknownRel}, "DefinedInK8sWorkload (K8sWorkload→Repo)"},
+		{"unknown rel with no pinned endpoint", "MATCH (a)-[:Zzz]->(b) RETURN a LIMIT 1", []string{CodeUnknownRel}, "loaded relationships: "},
+		{"close rel names the endpoints' rels too", "MATCH (a:Asset)-[:ExposedToInternt]->(b:Asset) RETURN a LIMIT 1", []string{CodeUnknownRel}, "relationships Asset→Asset: "},
 		{"unloaded rel names its reason", "MATCH (a:Asset)-[:PeeredWith]->(b:Asset) RETURN a LIMIT 1", []string{CodeUnloadedRel}, "bfs_only"},
 		{"wrong direction", "MATCH (r:IamRole)-[:ExecutesAs]->(a:Asset) RETURN a LIMIT 1", []string{CodeWrongDirection}, "reverse the arrow"},
 		{"wrong direction via binding", "MATCH (r:IamRole), (a:Asset) MATCH (r)<-[:HasRole]-(a), (r)-[:HasRole]->(a) RETURN a LIMIT 1", []string{CodeWrongDirection}, ""},
@@ -74,6 +78,7 @@ func TestLint(t *testing.T) {
 		// Properties.
 		{"unknown node property", "MATCH (a:Asset) WHERE a.risk > 50 RETURN a LIMIT 1", []string{CodeUnknownProperty}, "Asset properties:"},
 		{"unknown property with suggestion", "MATCH (a:Asset) RETURN a.scor LIMIT 1", []string{CodeUnknownProperty}, "did you mean score?"},
+		{"unknown property lists the label's", "MATCH (a:Asset) RETURN a.scor LIMIT 1", []string{CodeUnknownProperty}, "Asset properties: id, name, type"},
 		{"unknown map key", "MATCH (r:Repo {visibility: 'public'}) RETURN r LIMIT 1", []string{CodeUnknownProperty}, ""},
 		{"map key via binding", "MATCH (r:IamRole) MATCH (r {exposd: 1}) RETURN r LIMIT 1", []string{CodeUnknownProperty}, "did you mean exposed?"},
 		{"unknown rel property", "MATCH (r:Repo)-[f:FederatedAccess]->(i:IamRole) RETURN f.nope LIMIT 1", []string{CodeUnknownProperty}, "FederatedAccess properties:"},
@@ -160,6 +165,41 @@ func TestEditDistance(t *testing.T) {
 		d    int
 	}{{"", "", 0}, {"a", "", 1}, {"", "abc", 3}, {"kitten", "sitting", 3}, {"asset", "asset", 0}, {"assett", "asset", 1}, {"flaw", "lawn", 2}} {
 		assert.Equal(t, tt.d, editDistance(tt.a, tt.b), tt.a+"/"+tt.b)
+	}
+}
+
+// An empty result over a relationship declared for other endpoints too names
+// the siblings, so a guessed RunsImage on an ECS service is right next call.
+func TestEmptyResultHints(t *testing.T) {
+	hints := EmptyResultHints("MATCH (w)-[:RunsImage]->(i:Asset) RETURN w LIMIT 5")
+	require.Len(t, hints, 1)
+	assert.Contains(t, hints[0], "RunsImage runs K8sWorkload→Asset")
+	assert.Contains(t, hints[0], "RunsImageAsset (Asset→Asset)")
+
+	hints = EmptyResultHints("MATCH (a:Asset)-[:DefinedInAsset]->(r:Repo) RETURN a LIMIT 5")
+	require.Len(t, hints, 1)
+	assert.Contains(t, hints[0], "DefinedInK8sWorkload (K8sWorkload→Repo)")
+	assert.Contains(t, hints[0], "DefinedInIamRole (IamRole→Repo)")
+
+	assert.Empty(t, EmptyResultHints("MATCH (w)-[:RunsImage|RunsImageAsset]->(i) RETURN w LIMIT 5"), "both already asked for")
+	assert.Empty(t, EmptyResultHints("MATCH (r:IamRole)-[:CanAssume]->(b:IamRole) RETURN r LIMIT 5"), "no sibling")
+	assert.Empty(t, EmptyResultHints("MATCH (a) RETURN a LIMIT 5"))
+}
+
+func TestSameFamily(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"RunsImage", "RunsImageAsset", true},
+		{"ExecutesAs", "ExecutesAsK8sServiceAccount", true},
+		{"DeploysTo", "DeploysToService", true},
+		{"DefinedInAsset", "DefinedInIamRole", true},
+		{"HoldsImage", "HoldsSecret", false},
+		{"CanAssume", "CanEscalateTo", false},
+		{"Accesses", "AccessesSecret", true},
+	} {
+		assert.Equal(t, tc.want, sameFamily(tc.a, tc.b), tc.a+"/"+tc.b)
 	}
 }
 

@@ -46,7 +46,7 @@ func TestBindParams(t *testing.T) {
 	}{
 		{"missing", map[string]string{"src_id": "a"}, `missing parameter "dst_id" (the query takes: src_id, dst_id)`},
 		{"unsafe", map[string]string{"src_id": "a'", "dst_id": "b"}, `parameter "src_id" has a character`},
-		{"unknown", map[string]string{"src_id": "a", "dst_id": "b", "id": "c"}, "unknown parameter id (the query takes: src_id, dst_id)"},
+		{"unknown", map[string]string{"src_id": "a", "dst_id": "b", "id": "c"}, `unknown parameter "id" (the query takes: src_id, dst_id)`},
 	} {
 		_, err := BindParams(q, []string{"src_id", "dst_id"}, tc.provided)
 		require.Error(t, err, tc.name)

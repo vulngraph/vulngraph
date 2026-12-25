@@ -79,8 +79,8 @@ func TestAgentExamplesIncludeExecutableNamedQueries(t *testing.T) {
 	}
 	for _, q := range NamedQueries {
 		ex, ok := byID[q.Name]
-		if q.Inventory {
-			require.False(t, ok, "inventory query %q must not be offered as Cypher", q.Name)
+		if q.Inventory || q.GoWalk {
+			require.False(t, ok, "%q does not run its Query text and must not be offered as Cypher", q.Name)
 			continue
 		}
 		require.True(t, ok, "named query %q missing", q.Name)

@@ -97,6 +97,31 @@ func snakeCase(s string) string {
 	return b.String()
 }
 
+// relsBetweenHint names the loaded relationships that run src→dst, either
+// end "" for any label, so a wrong guess is corrected by the next call.
+func relsBetweenHint(src, dst string) string {
+	var fits []string
+	for _, r := range graphschema.LoadedRels() {
+		if (src == "" || r.From == src) && (dst == "" || r.To == dst) {
+			fits = append(fits, fmt.Sprintf("%s (%s→%s)", r.Name, r.From, r.To))
+		}
+	}
+	switch {
+	case len(fits) == 0:
+		return fmt.Sprintf("no loaded relationship runs %s→%s; see get_graph_schema", labelOrAny(src), labelOrAny(dst))
+	case src == "" && dst == "":
+		return "loaded relationships: " + strings.Join(fits, ", ")
+	}
+	return fmt.Sprintf("relationships %s→%s: %s", labelOrAny(src), labelOrAny(dst), strings.Join(fits, ", "))
+}
+
+func labelOrAny(l string) string {
+	if l == "" {
+		return "any"
+	}
+	return l
+}
+
 // didYouMean suggests the closest candidate within a small edit distance, or
 // returns fallback when none is close.
 func didYouMean(s string, candidates []string, fallback string) string {

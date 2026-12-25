@@ -564,7 +564,6 @@ function AdminsNote({ admins }: { admins?: IdentityCensus["admins"] }) {
 const ADMIN_REASON_LABEL: Record<string, string> = {
   scps_unread: "SCPs unread",
   grant_unresolved: "grant conditional or approximate",
-  not_evaluated: "not evaluated yet",
 };
 
 // A single account that stopped being collected keeps contributing its whole

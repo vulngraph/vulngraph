@@ -6231,8 +6231,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildCensus_AdminWithADenyAndSCPsUnreadIsUnconfirmed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
-		Old:  "\tcase a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:\n\t\treturn AdminReasonSCPsUnread\n\tcase !a.Grant:\n",
-		New:  "\tcase !a.Grant:\n",
+		Old:  "\tcase a.Stamped && a.UnlessSCP:\n\t\treturn AdminReasonSCPsUnread\n",
+		New:  "",
 		Why:  "an AdministratorAccess role beside a Deny, with SCPs unread, is counted as neither admin, unconfirmed nor unknown",
 	},
 	{
@@ -11442,13 +11442,13 @@ var mutations = []Mutation{
 		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
 		Old:  "\t\tif s.Known && s.IsAdmin {\n",
-		New:  "\t\tif s.Grant {\n",
+		New:  "\t\tif s.AdminGrant {\n",
 		Why:  "an admin grant the SCPs may cap is counted as a confirmed admin, so an unread organization reads as proven admin authority",
 	},
 	{
 		Guard: "TestBuildCensus_AdminGrantsUnconfirmedBySCPsAreListed", Pkg: "./internal/app/identity",
 		File: "internal/app/identity/admins.go",
-		Old:  "\tcase a.Stamped && a.TierSource == tierSourceOrgPolicyUnread:\n",
+		Old:  "\tcase a.Stamped && a.UnlessSCP:\n",
 		New:  "\tcase false:\n",
 		Why:  "grants left unconfirmed by unread SCPs lose their reason, so the summary never says SCPs are unread and names no remedy",
 	},

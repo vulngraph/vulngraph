@@ -3896,7 +3896,7 @@ export interface components {
             type: "iam_role" | "iam_user";
             account_id: string;
             /** @enum {string} */
-            reason: "scps_unread" | "grant_unresolved" | "not_evaluated";
+            reason: "scps_unread" | "grant_unresolved";
         };
         /** @description Administrator authority over AWS IAM roles and users. A principal whose own fully read policies allow every action on every resource, but whose admin verdict could not be confirmed (most often because the organization's SCPs were not read), is counted in `unconfirmed` — never as an admin and never as not-admin. */
         IdentityAdmins: {
@@ -3904,7 +3904,7 @@ export interface components {
             confirmed: number;
             /** @description Principals with an admin-wide grant (possibly approximate, or beside a Deny) whose verdict is unknown. The whole population, not the listed page. */
             unconfirmed: number;
-            /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it), `not_evaluated` (no verdict stamped yet). */
+            /** @description `unconfirmed` partitioned by why: `scps_unread` (the SCPs that may cap the grant were not read), `grant_unresolved` (the grant is conditional or approximate, or a conditional Deny may remove it). Both read CIEM's stamps on the principal (`admin_unless_scp`, `admin_grant`), never the collector's hint; a principal CIEM has not stamped is in `unknown_by_reason.not_evaluated`. */
             unconfirmed_by_reason: {
                 [key: string]: number;
             };
@@ -3920,7 +3920,7 @@ export interface components {
             principals_truncated: boolean;
             /** @description Principals with no admin grant seen whose admin status is still unknown, so zero confirmed and zero unconfirmed with a nonzero `unknown` means admin is not established, never "no admins". Account roots are not counted here. */
             unknown: number;
-            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped and no grant hint yet). */
+            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped yet). */
             unknown_by_reason: {
                 [key: string]: number;
             };

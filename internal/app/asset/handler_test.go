@@ -181,11 +181,11 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Equal(t, graphschema.BlastDepthK8sWorkload, pods.gotDepth)
 	})
 
-	t.Run("a workload with no pods says it walked none", func(t *testing.T) {
-		none := &fakeWorkloadReach{ok: true, br: BlastRadius{SeedID: "deploy", Assets: []Asset{{ID: "deploy"}}}}
-		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(none), "deploy", "")
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.Contains(t, rec.Body.String(), `"via_pods":0`)
+	t.Run("a workload with no pods is unmeasured with the reason", func(t *testing.T) {
+		none := &fakeWorkloadReach{ok: true, err: &BlastUnwalkableError{Type: "k8s_deployment", Why: "none of its pods is in the inventory"}}
+		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(none), "deploy", "?direction=attack")
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "none of its pods is in the inventory")
 	})
 
 	t.Run("a failure is unmeasured, not an empty success, and says which part failed", func(t *testing.T) {

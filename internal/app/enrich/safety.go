@@ -334,7 +334,7 @@ func fixTargetOf(ctx context.Context, p FixSafetyProvider, f finding.Finding, se
 	// The same defined_in pick ownership resolution makes (asset.ResolveOwnership),
 	// so the fix hint and the finding's owner never name different repos.
 	if edges, err := p.EdgesOut(ctx, f.ResourceID, asset.EdgeTypeDefinedIn); err == nil {
-		e, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.DstID })
+		e, repos := asset.StrongestEdge(edges, asset.DefiningRepo) // a mention declares nothing
 		if namesOneRepo(e, repos) {
 			return "repo:" + e.DstID
 		}

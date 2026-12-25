@@ -678,7 +678,7 @@ func TestFixTargetOf_ByConfidenceRank(t *testing.T) {
 		},
 		{name: "deploys_to tie at medium: unknown", deploysTo: []asset.Edge{edge("org/b", "medium"), edge("org/a", "medium")}},
 		{name: "defined_in high", definedIn: []asset.Edge{edge("org/tf", "high")}, want: "repo:org/tf"},
-		{name: "defined_in lone low mention: unknown", definedIn: []asset.Edge{edge("org/mentions", "low", "match", "identifier_mention", "referencing_repos", "1")}},
+		{name: "a lone identifier mention is no repo link: the console", definedIn: []asset.Edge{edge("org/mentions", "low", "match", "identifier_mention", "referencing_repos", "1")}, want: console},
 		{
 			name:      "defined_in equal low mentions: unknown, not the alphabetically first",
 			definedIn: []asset.Edge{edge("org/b", "low"), edge("org/a", "low")},

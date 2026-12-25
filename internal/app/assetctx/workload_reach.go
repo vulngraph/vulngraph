@@ -7,6 +7,10 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
+// noPodsWhy is why a workload with no pod in the inventory has an unmeasured
+// blast radius.
+const noPodsWhy = "a workload's reach is that of its pods, and none of its pods is in the inventory"
+
 // podEdgeType labels the derived edge from a workload to each of its pods in a
 // WorkloadReach result. The graph holds no such edge: the link is the pod's
 // owner metadata.
@@ -36,6 +40,11 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 	list, total, err := w.reader.pods(ctx, seed)
 	if err != nil {
 		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w: %w", asset.ErrWorkloadPods, err)
+	}
+	if len(list) == 0 {
+		// No pod to walk: what the workload reaches is not recorded, which
+		// is unmeasured, never a reach of 0.
+		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w", &asset.BlastUnwalkableError{Type: seed.Type, Why: noPodsWhy})
 	}
 	reach, truncated, edges, err := w.reader.reach(ctx, list, func(ctx context.Context, id string) (asset.BlastRadius, error) {
 		return w.reader.graph.BlastRadiusDir(ctx, id, depth, dir)

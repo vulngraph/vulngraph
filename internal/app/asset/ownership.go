@@ -178,7 +178,7 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 			}
 		}
 	}
-	e, repos := StrongestEdge(ev.DefinedIn, definingRepo)
+	e, repos := StrongestEdge(ev.DefinedIn, DefiningRepo)
 	if repos == 0 {
 		return Ownership{Source: OwnerSourceNone}
 	}
@@ -217,13 +217,13 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 // false when no repo is named or when several hold the strongest claim
 // equally — a mention shared by three repos identifies none of them.
 func BestDefiningEdge(edges []Edge) (Edge, bool) {
-	e, repos := StrongestEdge(edges, definingRepo)
+	e, repos := StrongestEdge(edges, DefiningRepo)
 	return e, repos == 1
 }
 
-// definingRepo is the repo a defined_in edge names as declaring the resource,
+// DefiningRepo is the repo a defined_in edge names as declaring the resource,
 // or "" for an identifier mention, which declares nothing (IsIdentifierMention).
-func definingRepo(e Edge) string {
+func DefiningRepo(e Edge) string {
 	if IsIdentifierMention(e) {
 		return ""
 	}

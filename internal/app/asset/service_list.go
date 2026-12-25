@@ -422,8 +422,8 @@ func (l *Lister) inventoryGap(ctx context.Context) string {
 func nextCursor(f Filter, consumed int, last Asset) string {
 	if f.Sort == SortStoredRisk {
 		offset, err := decodeOffsetCursor(f.Cursor)
-		if err != nil {
-			return ""
+		if err != nil || offset+consumed > MaxStoredRiskOffset {
+			return "" // the tail ends at its depth bound: no cursor that would be refused
 		}
 		return strconv.Itoa(offset + consumed)
 	}

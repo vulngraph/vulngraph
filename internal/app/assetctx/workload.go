@@ -80,6 +80,10 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 		ids[i] = p.ID
 	}
 	info["pods"], info["pods_total"], info["pods_truncated"] = ids, total, podsCut
+	if len(pods) == 0 {
+		out["blast_radius_known"], out["blast_radius_reason"] = false, noPodsWhy
+		return "blast radius unmeasured (" + noPodsWhy + "), " + exposureClause(info)
+	}
 
 	reach, truncated, edges, err := w.reach(ctx, pods, func(ctx context.Context, id string) (asset.BlastRadius, error) {
 		return w.graph.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)

@@ -488,6 +488,7 @@ var criticalEdgesQ = fmt.Sprintf(
 	`SELECT src_id, src_type, dst_id, dst_type, edge_type, argMax(properties, synced_at)
 		FROM graph_edges WHERE edge_type IN (%s)
 		  AND `+graphschema.EdgeFreshnessCond+`
+		  AND `+graphschema.LegacyMentionCond+`
 		  AND (edge_type != 'connected_via_sg'
 		       OR dst_id IN (SELECT id FROM assets WHERE type = 'security_group'))
 		GROUP BY src_id, src_type, dst_id, dst_type, edge_type
@@ -808,7 +809,8 @@ const assetKeysWhere = `SELECT id, max(synced_at) AS latest_synced_at,
  argMax(region, synced_at) AS region, argMax(account_id, synced_at) AS account_id,
  argMax(private_ip, synced_at) AS private_ip, argMax(public_ip, synced_at) AS public_ip,
  argMax(domain, synced_at) AS domain, argMax(endpoint, synced_at) AS endpoint,
- argMax(tags, synced_at) AS tags, argMax(last_seen, synced_at) AS last_seen
+ argMax(tags, synced_at) AS tags, argMax(last_seen, synced_at) AS last_seen,
+ argMax(risk_score, synced_at) AS risk_score
  FROM assets AS raw WHERE %s GROUP BY id`
 
 // List returns assets matching the filter in its order (newest first, or by
@@ -1372,13 +1374,7 @@ func (r *CHRepo) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType st
 
 	placeholders, args := dbutil.CHIn(srcIDs)
 	args = append(args, edgeType)
-	query := fmt.Sprintf(
-		`SELECT src_id, src_type, dst_id, dst_type, edge_type, argMax(properties, synced_at)
-		FROM graph_edges WHERE src_id IN (%s) AND edge_type = ? AND `+graphschema.EdgeFreshnessCond+`
-		GROUP BY src_id, src_type, dst_id, dst_type, edge_type
-		ORDER BY src_id, edge_type LIMIT %d`,
-		placeholders, graphschema.MaxDependentEdges+1,
-	)
+	query := edgesOutBatchQuery(placeholders)
 
 	var edges []Edge
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
@@ -1445,12 +1441,7 @@ func (r *CHRepo) EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []s
 
 	placeholders, args := dbutil.CHIn(edgeTypes)
 	args = append([]any{dstID}, args...)
-	query := fmt.Sprintf(
-		`SELECT src_id, src_type, dst_id, dst_type, edge_type, argMax(properties, synced_at)
-		FROM graph_edges WHERE dst_id = ? AND edge_type IN (%s) AND `+graphschema.EdgeFreshnessCond+`
-		GROUP BY src_id, src_type, dst_id, dst_type, edge_type`,
-		placeholders,
-	)
+	query := edgesIntoTypesQuery(placeholders)
 
 	var edges []Edge
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {

@@ -8,10 +8,14 @@ import (
 )
 
 // The stored-risk order (SortStoredRisk) is the tail of the risk ranking: the
-// assets past its window, ordered by the finding risk the last correlation
-// sweep published (asset_finding_risk, its pinned generation), highest first,
-// and an asset with no published risk last, so an unknown score never sits
-// among the measured ones. It pages by offset, like the ranking it continues.
+// assets past its window, ordered by the risk score the page shows
+// (graph_base_score: the greater of the asset's own stored score and the
+// finding risk the last correlation sweep published, asset_finding_risk's
+// pinned generation), highest first, then id. An asset with neither a
+// published risk nor a score of its own is unknown and sorts last, so an
+// unknown never sits among the measured zeros. It pages by offset, like the
+// ranking it continues; the id tie-break keeps that offset stable while
+// last_seen moves under it.
 
 // storedRiskOf is the pinned generation's finding risk per asset, under
 // column names the key select's own columns do not share, so its unqualified
@@ -21,10 +25,10 @@ const storedRiskOf = `SELECT id AS risk_id, max(risk_score) AS stored_risk FROM 
  GROUP BY id`
 
 // storedRiskOrder orders the key select; selectAssetPageByStoredRisk orders
-// the hydrated page the same way.
-const storedRiskOrder = " ORDER BY stored_risk DESC, (risk_id = '') ASC, last_seen DESC, id ASC"
+// the hydrated page the same way (a.current.11 is the asset's own score).
+const storedRiskOrder = " ORDER BY greatest(k.risk_score, r.stored_risk) DESC, (r.risk_id = '' AND k.risk_score = 0) ASC, k.id ASC"
 
-const selectAssetPageByStoredRisk = selectHydratedAssets + ` ORDER BY r.risk_score DESC,(r.id='') ASC,last_seen DESC,a.id ASC`
+const selectAssetPageByStoredRisk = selectHydratedAssets + ` ORDER BY greatest(a.current.11,r.risk_score) DESC,(r.id='' AND a.current.11=0) ASC,a.id ASC`
 
 // storedRiskKeys is the key select over from (its version column named
 // version) joined to the published risk.

@@ -31,13 +31,11 @@ func TestWorkloadReach(t *testing.T) {
 		require.Contains(t, br.Edges, asset.Edge{SrcID: podID, DstID: role.ID, EdgeType: "can_access"})
 	})
 
-	t.Run("a workload with no pods reaches nothing and says it walked none", func(t *testing.T) {
-		br, pods, ok, err := reach(fakeGraph{}, deployment)
-		require.NoError(t, err)
+	t.Run("a workload with no pods is unmeasured, never a reach of 0", func(t *testing.T) {
+		_, pods, ok, err := reach(fakeGraph{}, deployment)
 		require.True(t, ok)
 		require.Zero(t, pods)
-		require.Len(t, br.Assets, 1)
-		require.False(t, br.Truncated)
+		require.Equal(t, noPodsWhy, asset.BlastUnwalkableReason(err))
 	})
 
 	t.Run("an asset that is not a workload is not handled", func(t *testing.T) {

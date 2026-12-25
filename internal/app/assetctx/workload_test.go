@@ -322,12 +322,13 @@ func TestInvestigateWorkload(t *testing.T) {
 		require.Equal(t, true, out["blast_radius_known"])
 		require.Equal(t, 3, out["blast_radius_count"])
 	})
-	t.Run("a workload with no pods has a known empty reach", func(t *testing.T) {
+	t.Run("a workload with no pods has an unmeasured reach, never 0", func(t *testing.T) {
 		g := g
 		g.pods = nil
 		out := investigateWorkload(g, &fakeImageFindings{})
-		require.Equal(t, true, out["blast_radius_known"])
-		require.Equal(t, 0, out["blast_radius_count"])
+		require.Equal(t, false, out["blast_radius_known"])
+		require.Equal(t, noPodsWhy, out["blast_radius_reason"])
+		require.NotContains(t, out, "blast_radius_count")
 		require.Equal(t, 0, out["workload"].(map[string]any)["pods_total"])
 	})
 	t.Run("a workload without the wiring is investigated as a bare asset", func(t *testing.T) {

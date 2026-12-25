@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,7 +98,18 @@ func TestToolsCall_GetAssetContext_WorkloadIsItsPodsReach(t *testing.T) {
 	text := resultText(t, resp)
 	require.Contains(t, text, `"blast_radius_known":true`)
 	require.Contains(t, text, `"blast_radius":1`)
+	require.Contains(t, text, "role-1")
+	require.NotContains(t, text, "pod-1", "the reachable list is what the pods reach, never the pods")
 	require.Equal(t, asset.DirAttack, dir)
+
+	// A seed row that cannot be read is unmeasured with that reason, never
+	// walked as if it were no workload.
+	unread := NewHandler(fakeAssets{err: errors.New("ch down")}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).WithWorkloadReach(reach)
+	out := map[string]any{}
+	_, measured := unread.blastSection(context.Background(), "i-1", out)
+	require.False(t, measured)
+	require.Equal(t, false, out["blast_radius_known"])
+	require.Equal(t, errBlastSeedUnread.Error(), out["blast_radius_reason"])
 
 	reach.ok = false
 	h = NewHandler(sink, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).WithWorkloadReach(reach)

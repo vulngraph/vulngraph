@@ -2,7 +2,9 @@ package asset
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -71,6 +73,9 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 		if digest, err = l.repo.ActiveFindingRiskDigest(ctx); err != nil {
 			return Page{}, fmt.Errorf("Page: %w", err)
 		}
+		// The tail excludes the ranking window (IDNotIn), so a window that
+		// changed shifts every offset as much as a new risk generation does.
+		digest += "." + windowDigest(f.IDNotIn)
 		if f.Cursor, err = resumeStoredRisk(inner, digest); err != nil {
 			return Page{}, fmt.Errorf("Page: %w", err)
 		}
@@ -90,6 +95,15 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 	}
 	page.RankWindow, page.RankTruncated = len(ranked), truncated
 	return page, nil
+}
+
+// windowDigest names a ranking window by the ids it holds, in order.
+func windowDigest(ids []string) string {
+	h := sha256.New()
+	for _, id := range ids {
+		_, _ = fmt.Fprintf(h, "%d:%s\n", len(id), id)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // tailSort is the order of a ranked order's tail.

@@ -214,6 +214,17 @@ type BlastRadius struct {
 	// not loaded, or the engine count may be short: a pruned neighbour or a
 	// zero to confirm) or BlastFallbackEngineError.
 	Fallback func(reason string)
+	// Workloads, when set, answers a workload controller's blast radius as
+	// its pods' reach, as the asset page and MCP count it; nil walks the
+	// controller row itself, which is unmeasured.
+	Workloads WorkloadBlaster
+}
+
+// WorkloadBlaster is a workload controller's blast radius through its pods
+// (assetctx.WorkloadBlast). ok is false for any other asset. assetType is
+// the seed's type when known ("" reads it).
+type WorkloadBlaster interface {
+	WorkloadBlastRadius(ctx context.Context, id, assetType string) (br asset.BlastRadius, ok bool, err error)
 }
 
 // BlastSweepGate says whether a current correlation sweep stands behind a
@@ -416,6 +427,16 @@ func knownUnwalkable(ctx context.Context, resourceID string) error {
 
 // walkCount is countWithBreakdown without the per-finding memo.
 func (b BlastRadius) walkCount(ctx context.Context, resourceID string) (blastCount, error) {
+	if b.Workloads != nil {
+		at, _ := asset.KnownAccountType(ctx, resourceID)
+		br, ok, err := b.Workloads.WorkloadBlastRadius(ctx, resourceID, at.Type)
+		if err != nil {
+			return blastCount{}, fmt.Errorf("blast radius: workload: %w", err)
+		}
+		if ok {
+			return blastCount{n: br.ReachableCount(), lowerBound: br.LowerBound}, nil
+		}
+	}
 	askEngine := b.Counter != nil && b.Sweep != nil
 	if askEngine {
 		switch err := b.Sweep.BlastCorrelated(ctx, resourceID); {

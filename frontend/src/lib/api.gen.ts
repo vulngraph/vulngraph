@@ -3122,7 +3122,7 @@ export interface components {
                 id: string;
                 type: string;
             }[];
-            /** @description Present only for a Kubernetes workload's outward or attack walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach; 0 means the workload has no pods in the inventory. */
+            /** @description Present only for a Kubernetes workload's outward or attack walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach. A workload with no pod in the inventory is a 422 that says so: its reach is unmeasured, never 0. */
             via_pods?: number;
             assets: components["schemas"]["Asset"][];
             edges: components["schemas"]["Edge"][];
@@ -4506,7 +4506,7 @@ export interface components {
                 dependents: number;
                 /** @description False when the dependents lookup failed, the collector could not read who relies on the resource, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. */
                 dependents_known: boolean;
-                /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the read stopped at 1000 edges. */
+                /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001). */
                 dependents_lower_bound: boolean;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;
@@ -7194,7 +7194,7 @@ export interface operations {
                 seen_within?: string;
                 /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account. */
                 running?: "yes" | "no" | "unknown";
-                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset with its risk read per row: for risk ordered by the stored finding risk the last correlation sweep published, highest first, with the assets that have none last; for findings newest first. rank_truncated says the ranking stopped there (the assets after it follow in that tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
+                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset with its risk read per row: for risk ordered by the risk score each row shows (graph_base_score: the asset's own stored score or the finding risk the last correlation sweep published, whichever is higher), highest first, then by id, with the assets that have neither last; for findings newest first. The risk tail ends at 10,000 assets past the ranking (no next_cursor). rank_truncated says the ranking stopped there (the assets after it follow in that tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
                 sort?: "last_seen" | "name" | "risk" | "findings";
                 /** @description Rows per page (default and maximum 100). */
                 limit?: number;
@@ -7218,7 +7218,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation sweep has since replaced, so resuming it would skip or repeat assets. Restart from the first page. */
+            /** @description cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation sweep has since replaced, or under a ranking window that has since changed, so resuming it would skip or repeat assets. Restart from the first page. */
             409: {
                 headers: {
                     [name: string]: unknown;

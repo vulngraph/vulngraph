@@ -107,7 +107,7 @@ func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 	require.Equal(t, SortStoredRisk, lf.listCalls[len(lf.listCalls)-1].Sort)
 	inner, ok := decodeTailCursor(RankByRisk, first.NextCursor)
 	require.True(t, ok)
-	require.Equal(t, "gen-1@1", inner, "one tail row listed under gen-1: the next tail page starts after it")
+	require.Equal(t, "gen-1."+windowDigest([]string{"db", "vm"})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
 
 	_, second, _ := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
 	last := lf.listCalls[len(lf.listCalls)-1]
@@ -134,10 +134,21 @@ func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code, body)
 	require.Contains(t, body, "cursor_stale")
 
-	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor("gen-2", "10001"))
+	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor("gen-2."+windowDigest([]string{"db", "vm"}), "10001"))
 	code, _, body = getList(t, h, "sort=risk&limit=3&cursor="+deep)
 	require.Equal(t, http.StatusBadRequest, code, body)
 	require.Contains(t, body, "cursor too deep")
+
+	// The tail excludes the ranking window, so a window that changed between
+	// pages shifts the offset just as a new generation does.
+	lf.riskDigest = "gen-1"
+	narrower := listHandler(lf, riskStub{}, &fakeRanker{ranked: ranker.ranked[:1]})
+	code, _, body = getList(t, narrower, "sort=risk&limit=3&cursor="+first.NextCursor)
+	require.Equal(t, http.StatusConflict, code, body)
+
+	// At its depth bound the tail ends: no cursor a next request would refuse.
+	require.Empty(t, nextCursor(Filter{Sort: SortStoredRisk, Cursor: "9990"}, 20, Asset{}))
+	require.Equal(t, "10000", nextCursor(Filter{Sort: SortStoredRisk, Cursor: "9980"}, 20, Asset{}))
 }
 
 // The stored-risk key select joins the published risk under its own column
@@ -161,14 +172,14 @@ func TestListKeys_StoredRiskTail(t *testing.T) {
 			require.Contains(t, query, "AS r ON r.risk_id = k.id")
 			require.Contains(t, query, "pinned=1")
 			require.Contains(t, query, inventoryReadCond)
-			require.Contains(t, query, "ORDER BY stored_risk DESC, (risk_id = '') ASC, last_seen DESC, id ASC LIMIT ? OFFSET ?")
+			require.Contains(t, query, "ORDER BY greatest(k.risk_score, r.stored_risk) DESC, (r.risk_id = '' AND k.risk_score = 0) ASC, k.id ASC LIMIT ? OFFSET ?")
 			require.Equal(t, []any{20, 40}, args[len(args)-2:])
 			if tc.name == "filtered page" {
 				require.NotContains(t, query, "FINAL", "a filter off the sort key reads keys by argMax, never a filtered FINAL")
 			}
 			page, _, err := listQuery(tc.f)
 			require.NoError(t, err)
-			require.Contains(t, page, "ORDER BY r.risk_score DESC,(r.id='') ASC,last_seen DESC,a.id ASC")
+			require.Contains(t, page, "ORDER BY greatest(a.current.11,r.risk_score) DESC,(r.id='' AND a.current.11=0) ASC,a.id ASC")
 		})
 	}
 	_, _, err := listKeys(Filter{Sort: SortStoredRisk, Cursor: "-1"}, 20, false)

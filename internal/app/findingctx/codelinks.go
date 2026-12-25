@@ -64,7 +64,7 @@ func (s *Service) codeLinks(ctx context.Context, f finding.Finding) (links []Cod
 		addrs := map[string]map[string]bool{} // repo → addresses
 		var repos []string
 		for _, e := range edges {
-			if e.DstType != "github_repo" || e.Properties["address"] == "" {
+			if e.DstType != "github_repo" || e.Properties["address"] == "" || asset.IsIdentifierMention(e) {
 				continue
 			}
 			if addrs[e.DstID] == nil {
@@ -100,7 +100,7 @@ func (s *Service) codeLinks(ctx context.Context, f finding.Finding) (links []Cod
 	}
 	var live []string
 	for _, e := range edges {
-		if e.Properties["address"] == addr {
+		if e.Properties["address"] == addr && !asset.IsIdentifierMention(e) {
 			live = append(live, e.SrcID)
 		}
 	}

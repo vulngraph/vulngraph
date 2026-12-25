@@ -23,6 +23,8 @@ test("an empty blast radius is isolated only when measured and nothing points at
     [{ known: true, dependents: 1, installs: 1 }, "Nothing reachable from it, but not isolated: 1 dependent, installed in 1 image"],
     [{ known: true, dependents: 0, installs: 10 }, "Nothing reachable from it, but not isolated: installed in 10 images"],
     [{ known: true, dependents: 3 }, "Nothing reachable from it, but not isolated: 3 dependents"],
+    // A security group's members are a floor: "at least", never an exact count.
+    [{ known: true, dependents: 3, dependentsLowerBound: true }, "Nothing reachable from it, but not isolated: at least 3 dependents"],
     [{ known: true, dependentsKnown: false }, "Nothing reachable from it; what depends on it is unknown"],
     [{ known: true, dependents: 0, dependentsKnown: true }, "Isolated — no reachable assets"],
     // An AWS identity's walk is a floor: its zero is never "isolated".

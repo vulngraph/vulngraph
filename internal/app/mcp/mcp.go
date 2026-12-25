@@ -249,7 +249,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			if !measured {
 				return out, nil
 			}
-			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, assetctx.ReachableFrom(br, id), maxContextReachable)
+			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, br.Reachable(), maxContextReachable)
 			out["reachable"], out["reachable_risk_known"], out["reachable_truncated"] = shown, riskKnown, cut
 			if cut {
 				out["reachable_rest"] = reachableRestHint

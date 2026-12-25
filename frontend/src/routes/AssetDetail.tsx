@@ -4,6 +4,7 @@ import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, u
 import type { Finding } from "../lib/api";
 import { BackLink, Card, DetailSkeleton, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
+import { assetNodeRisk } from "../components/graph/nodeRisk";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase } from "../lib/format";
 import { presentMetadata } from "../lib/assetMetadata";
@@ -307,7 +308,7 @@ export function AssetDetail() {
               viewKey="asset-reach"
               centerId={id}
               nodes={[
-                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: a.max_score ?? 0 })),
+                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: assetNodeRisk(a) })),
                 // Sentinels are drawn so the edges ending at them have an end; they are not counted.
                 ...blast.data.sentinels.map((s) => ({ id: s.id, label: s.id, sub: s.type, risk: 0, synthetic: true })),
               ]}

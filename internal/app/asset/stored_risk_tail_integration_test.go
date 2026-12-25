@@ -41,9 +41,10 @@ func TestStoredRiskTailOrder(t *testing.T) {
 		require.NoError(t, ch.Exec(context.Background(), "DELETE FROM assets WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
 	}()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	// Newest first by last_seen would list them unknown-new, low, high, zero,
-	// unscored-old. zero's published risk is 0, older than unknown-new: only
-	// the unknown-last term puts the measured 0 ahead of the unknown.
+	// By id alone they would list high, low, unknown-new, unscored-old, zero:
+	// zero's published risk is 0, so only the unknown-last term puts the
+	// measured 0 ahead of the two with nothing published, which then follow
+	// in id order whatever their last_seen.
 	ids := map[string]time.Duration{"unknown-new": 0, "low": time.Second, "high": 2 * time.Second, "zero": 3 * time.Second, "unscored-old": 4 * time.Second}
 	var assets []asset.Asset
 	for name, age := range ids {
@@ -76,7 +77,7 @@ func TestStoredRiskTailOrder(t *testing.T) {
 				}
 			}
 			require.Equal(t, []string{"high", "low", "zero", "unknown-new", "unscored-old"}, got,
-				"published risk highest first, a published 0 before no published risk, newest first among the unknown")
+				"published risk highest first, a published 0 before no published risk, then id")
 		})
 	}
 }

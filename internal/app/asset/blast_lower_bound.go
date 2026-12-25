@@ -40,16 +40,19 @@ func BlastAtLeast(n int, why string) string {
 // the walk holds other than its seed and, for a workload, the pods its reach
 // was taken through (Via): what those pods reach. Sentinels are never among
 // them.
-func (br BlastRadius) ReachableCount() int {
+func (br BlastRadius) ReachableCount() int { return len(br.Reachable()) }
+
+// Reachable are the assets ReachableCount counts, in walk order.
+func (br BlastRadius) Reachable() []Asset {
 	via := make(map[string]bool, len(br.Via))
 	for _, id := range br.Via {
 		via[id] = true
 	}
-	n := 0
+	out := make([]Asset, 0, len(br.Assets))
 	for _, a := range br.Assets {
 		if a.ID != br.SeedID && !via[a.ID] {
-			n++
+			out = append(out, a)
 		}
 	}
-	return n
+	return out
 }

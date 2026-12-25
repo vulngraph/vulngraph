@@ -47,6 +47,8 @@ export interface EmptyBlastInput {
   lowerBoundReason?: string;
   dependents?: number;
   dependentsKnown?: boolean;
+  // dependents is a floor (impact.dependents_lower_bound): "at least N".
+  dependentsLowerBound?: boolean;
   installs?: number;
 }
 
@@ -62,7 +64,7 @@ export function emptyBlastText(b: EmptyBlastInput): { tone: "amber" | "muted"; t
     return { tone: "amber", text: `Nothing modelled is reachable from it, but that is a lower bound: ${b.lowerBoundReason}` };
   }
   const inbound: string[] = [];
-  if ((b.dependents ?? 0) > 0) inbound.push(`${b.dependents} dependent${b.dependents === 1 ? "" : "s"}`);
+  if ((b.dependents ?? 0) > 0) inbound.push(`${b.dependentsLowerBound ? "at least " : ""}${b.dependents} dependent${b.dependents === 1 ? "" : "s"}`);
   if ((b.installs ?? 0) > 0) inbound.push(`installed in ${b.installs} image${b.installs === 1 ? "" : "s"}`);
   if (inbound.length > 0) {
     return { tone: "muted", text: `Nothing reachable from it, but not isolated: ${inbound.join(", ")}` };

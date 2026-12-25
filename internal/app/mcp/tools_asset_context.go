@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -44,6 +45,11 @@ func (h *Handler) blastSection(ctx context.Context, id string, out map[string]an
 		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
 		return asset.BlastRadius{}, false
 	}
+	if errors.Is(err, errBlastSeedUnread) {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: blast seed unread")
+		out["blast_radius_known"], out["blast_radius_reason"] = false, errBlastSeedUnread.Error()
+		return asset.BlastRadius{}, false
+	}
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: blast radius unavailable")
 		out["blast_radius_known"], out["blast_radius_reason"] = false, "the blast-radius walk failed"
@@ -57,12 +63,22 @@ func (h *Handler) blastSection(ctx context.Context, id string, out map[string]an
 	return br, true
 }
 
+// errBlastSeedUnread: the seed's row could not be read, so whether it is a
+// workload walked through its pods is unknown, and so is its blast radius.
+var errBlastSeedUnread = errors.New("the asset's inventory row could not be read, so its blast radius is unmeasured")
+
 // walkBlast is the attack walk from id. A workload controller's is the reach
 // of its pods, as the asset page and investigate_resource take it: the
 // controller row has no identity of its own, so walked as itself it is a sink.
 func (h *Handler) walkBlast(ctx context.Context, id string) (asset.BlastRadius, error) {
 	if h.workloads != nil {
-		if seed, err := h.assets.GetInventory(ctx, id); err == nil {
+		seed, err := h.assets.GetInventory(ctx, id)
+		switch {
+		case errors.Is(err, asset.ErrNotFound):
+			// Not in the inventory: the walk below says so.
+		case err != nil:
+			return asset.BlastRadius{}, fmt.Errorf("walkBlast: %w: %w", errBlastSeedUnread, err)
+		default:
 			br, _, ok, err := h.workloads.WorkloadReach(ctx, seed, graphschema.BlastDepthFor("k8s_pod"), asset.DirAttack)
 			if err != nil {
 				return asset.BlastRadius{}, fmt.Errorf("walkBlast: %w", err)

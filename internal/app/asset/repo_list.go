@@ -263,7 +263,7 @@ func tagPred(t TagFilter) pred {
 // edges): the only untagged assets other than repositories that a tier below
 // the owner tag can give an owner.
 var ownerDeclaredIDs = `id IN (SELECT src_id FROM graph_edges WHERE edge_type = '` + EdgeTypeDefinedIn +
-	`' AND ` + graphschema.EdgeFreshnessCond + `)`
+	`' AND ` + graphschema.EdgeFreshnessCond + ` AND ` + graphschema.LegacyMentionCond + `)`
 
 // ownerCandidateCond selects the candidates of an owner filter: an owner tag
 // whose NormalizeOwner key is one of matchKeys (a tag owner IS the resolved

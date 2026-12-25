@@ -258,7 +258,7 @@ func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
 	}
 	var repoIDs []string
 	for _, e := range edges {
-		if e.DstType == "github_repo" {
+		if e.DstType == "github_repo" && !IsIdentifierMention(e) {
 			repoIDs = append(repoIDs, e.DstID)
 		}
 	}
@@ -269,7 +269,7 @@ func (s *Service) attachOwners(ctx context.Context, out *Locations) error {
 	owners := map[string][]ImageOwner{}
 	for _, e := range edges {
 		repo, ok := repos[e.DstID]
-		if e.DstType != "github_repo" || !ok {
+		if e.DstType != "github_repo" || !ok || IsIdentifierMention(e) {
 			continue
 		}
 		provenance := e.Properties["provenance"]

@@ -3189,8 +3189,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDependentsOf_SecurityGroupMembersAreDependents", Pkg: "./internal/app/respond",
 		File: "internal/graphschema/dependents.go",
-		Old:  "\t\"depends_on\", \"runs_package\", \"protected_by\", \"connected_via_sg\",\n",
-		New:  "\t\"depends_on\", \"runs_package\",\n",
+		Old:  "\"runs_container\", \"protected_by\", \"connected_via_sg\",\n",
+		New:  "\"runs_container\",\n",
 		Why:  "a world-open security group with a running instance behind it reads 0 dependents, known, and the reasoner says tightening it breaks nothing",
 	},
 	{
@@ -14948,16 +14948,16 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAssessSafety_DependencyClassesAreNotSafe", Pkg: "./internal/app/enrich",
-		File: "internal/graphschema/graphschema.go",
-		Old:  "\"depends_on\", \"runs_package\", \"runs_image\", \"runs_container\",",
-		New:  "\"depends_on\", \"runs_package\",",
+		File: "internal/graphschema/dependents.go",
+		Old:  "\"runs_package\", \"runs_image\", \"runs_container\", \"protected_by\",",
+		New:  "\"runs_package\", \"protected_by\",",
 		Why:  "an image two ECS services run scores 0 dependents beside a blast radius that holds both services",
 	},
 	{
 		Guard: "TestAssessImpact_DependentReasonsFollowEdgeTypes", Pkg: "./internal/app/respond",
-		File: "internal/graphschema/graphschema.go",
-		Old:  "\"depends_on\", \"runs_package\", \"runs_image\", \"runs_container\",",
-		New:  "\"depends_on\", \"runs_package\",",
+		File: "internal/graphschema/dependents.go",
+		Old:  "\"runs_package\", \"runs_image\", \"runs_container\", \"protected_by\",",
+		New:  "\"runs_package\", \"protected_by\",",
 		Why:  "the impact block's dependents line drops the workloads that run the image",
 	},
 	{

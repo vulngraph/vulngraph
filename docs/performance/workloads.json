@@ -949,6 +949,7 @@
         "module:internal/collect/aws/ecs.go",
         "module:internal/collect/aws/ecs_images.go",
         "module:internal/collect/aws/ecs_registry.go",
+        "module:internal/collect/aws/ecs_secrets.go",
         "module:internal/collect/aws/ecs_taskdef.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -1046,6 +1047,7 @@
         "module:internal/collect/aws/elb.go",
         "module:internal/collect/aws/elb_classic.go",
         "module:internal/collect/aws/elb_detail.go",
+        "module:internal/collect/aws/elb_forwarding.go",
         "module:internal/collect/aws/elb_target_groups.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -1472,6 +1474,23 @@
         "collection:internal/collect/aws:collectRedshiftServerlessResources",
         "module:internal/collect/aws/redshift.go",
         "module:internal/collect/aws/redshift_serverless.go"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
+      "id": "collect.aws.resource_tags",
+      "title": "collect / aws / resource tags",
+      "owner": "performance-assurance (#19)",
+      "weight": 3,
+      "rationale": "Frequent user work or substantial estate-wide query, API or processing cost.",
+      "budget": "connector",
+      "scenarios": [
+        "connector"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "collection:internal/collect/aws:collectResourceTags",
+        "module:internal/collect/aws/resource_tags.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -3277,6 +3296,22 @@
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
     {
+      "id": "correlation.lb_routing",
+      "title": "correlation / lb routing",
+      "owner": "performance-assurance (#19)",
+      "weight": 5,
+      "rationale": "Availability, ingestion completeness, freshness or recovery depends on this path.",
+      "budget": "pipeline",
+      "scenarios": [
+        "pipeline"
+      ],
+      "status": "unmeasured",
+      "entries": [
+        "correlation:lb_routing"
+      ],
+      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+    },
+    {
       "id": "correlation.secret_access",
       "title": "correlation / secret access",
       "owner": "performance-assurance (#19)",
@@ -4235,6 +4270,8 @@
         "module:internal/app/correlate/k8s_manifest_ownership.go",
         "module:internal/app/correlate/k8s_selector_index.go",
         "module:internal/app/correlate/k8s_service_account.go",
+        "module:internal/app/correlate/lb_exposure.go",
+        "module:internal/app/correlate/lb_routing.go",
         "module:internal/app/correlate/network_match.go",
         "module:internal/app/correlate/network_ports.go",
         "module:internal/app/correlate/partial_source.go",

@@ -158,7 +158,8 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // signal floor, as the score breakdown says.
 // v31: v27 and v30 were cut on separate branches; v31 holds both, so a
 // finding enriched under either re-enriches once.
-const LogicVersion = "v31"
+// v32: a contained belief cites its must-fix reason rather than a static "no internet path", and a page floor a root-cause cap overrode no longer confirms the belief at critical, so beliefs re-form once.
+const LogicVersion = "v32"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

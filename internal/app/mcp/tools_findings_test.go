@@ -526,4 +526,13 @@ func TestListFindings_ClusterIsTheQueueCardsSet(t *testing.T) {
 	bare := NewHandler(fakeAssets{}, recordingFindings{got: &got}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 		WithLimits(unlimited{}, unlimited{})
 	requireRPCError(t, callTool(t, viewerCtx(), bare, "list_findings", map[string]any{"cluster": "CVE-1|remediate"}), codeInvalidParams)
+
+	// The queue spans every account: a credential limited to some is refused
+	// before the queue is read.
+	got = finding.Filter{}
+	scoped := limitedCtx(auth.CredentialLimits{Accounts: []string{"111"}})
+	resp := callTool(t, scoped, h, "list_findings", map[string]any{"cluster": "CVE-1|remediate"})
+	requireRPCError(t, resp, codeInvalidParams)
+	assert.Contains(t, resp.Error.Message, "limited to some accounts")
+	assert.Empty(t, got.IDIn, "no finding was read")
 }

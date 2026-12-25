@@ -133,6 +133,11 @@ func (h *Handler) applyCluster(ctx context.Context, args map[string]any, f *find
 		return nil, nil
 	}
 	switch {
+	case scopeAccounts(ctx) != nil:
+		// The review queue spans every account, as get_review_queue does: a
+		// credential limited to some is refused, never told another account's
+		// cluster through its size or cluster_complete.
+		return nil, fmt.Errorf("%w: cluster reads the estate-wide review queue, which a credential limited to some accounts cannot read", errInvalidParams)
 	case len(f.IDIn) > 0:
 		return nil, fmt.Errorf("%w: pass cluster or ids, not both", errInvalidParams)
 	case h.queueClusters == nil:

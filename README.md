@@ -14,29 +14,29 @@
 
 </div>
 
-A self-hosted security graph of how your servers, accounts, permissions, repositories and software
-connect, with their findings and change history. It shows which problems an attacker could actually
-reach, so you fix those first.
+Vulngraph is a self-hosted security graph for your cloud: a map of how your servers, accounts,
+permissions, code repositories and software connect, with their findings and change history. It shows
+which problems an attacker could actually reach, so you fix those first.
 
-![Demo estate: a plain-English question becomes a Cypher query, a summary and a graph; Attack paths traces the internet to a web server to its role; the assistant explains the path on to an administrator role. Sped up](docs/images/hero-dark.gif)
+![Demo estate: a plain-English question becomes a Cypher query, a summary and a graph; Attack paths traces the internet to a web server to its role; the assistant explains the path to an administrator role](docs/images/hero-dark.gif)
 
-- **Fix what is reachable.** Findings ranked by modeled exposure, exploitability and blast radius, with the evidence behind each score.
-- **Investigate across systems.** Which exposed workload reaches an admin role? Where does a vulnerable package run, and which repo ships it?
-- **Find any asset from what you hold:** name, ARN, IP or CIDR, DNS name, image digest or package version. Each row says what it is, where it runs, who owns it and why it is risky.
-- **Unknown is never clean.** Coverage and observation times back every finding. Without a current correlation sweep a blast radius is unmeasured, not 0; an AWS role's is "at least N"; internet reach without a fresh exposure sweep is unknown, not "contained"; a partial sync names what it did not read.
-- **Agents get the context, not the keys:** the same evidence over MCP ([below](#connect-an-agent)).
-- **AI on the evidence.** Built-in investigation chat and natural-language graph queries answer from the rows returned and say what the graph could not apply. Admins can verify uncertain evidence with audited, read-only cloud calls.
-- **Works without an LLM.** Inventory, queries, checks and deterministic scoring incur no inference charges; hosted or local models are optional ([cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)).
-- **For each team.** People use the web UI and read-only Cypher. Product security traces software and repos to exposed workloads; cloud security, posture, identities and access paths; detection and response runs scheduled graph detections, investigates changes and reviews proposed actions with evidence.
-- **Yours to run.** Apache-2.0, self-hosted, embedded web UI. ClickHouse with in-memory graph traversal, at a predictable self-hosting cost ([query measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
+Apache-2.0, with an embedded web UI, built on ClickHouse with graph traversal in memory, at a predictable
+self-hosting cost ([query measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
+People work in the web UI and with read-only Cypher: product security teams trace software and repositories
+to exposed workloads, cloud security teams investigate posture, identities and access paths, and detection
+and response teams run scheduled graph detections, investigate changes and review proposed actions with evidence.
 
-Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace,
-kept current by scheduled collection and provider event triggers. [See it in action](https://docs.vulngraph.ai/examples/).
+- **See why a finding matters.** Findings are ranked by modeled exposure, exploitability and blast radius, with the evidence and relationships behind each score.
+- **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a vulnerable package running, and which repository ships it?
+- **Find any asset from what you hold:** a name, ARN, IP or CIDR range, DNS name, image digest or package version. Each row says what it is, where it runs, who owns it and why it is risky.
+- **Unknown is never clean.** Coverage and observation times show what each finding is based on. A blast radius no current correlation sweep stands behind is unmeasured, not 0; an AWS role's is "at least N"; internet reach without a fresh exposure sweep is unknown, not "contained"; a partial sync names what it did not read.
+- **AI is optional.** Inventory, graph queries, checks and deterministic scoring incur no inference charges; hosted or local models are optional ([cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)). Built-in investigation chat and natural-language graph queries answer from the rows returned and say what part of the question the graph could not apply. Admins can verify uncertain evidence with audited, read-only cloud calls.
+
+[See it in action](https://docs.vulngraph.ai/examples/), or [run the bundled demo](#quickstart) locally.
 
 ## Quickstart
 
-Docker with Compose v2.24+ and about 6 GB of memory. AMD64 and ARM64 share one release image tag;
-Compose builds natively on either ([CPU architectures](deploy/README.md#cpu-architectures)).
+Docker with Compose v2.24+ and about 6 GB of memory; AMD64 and ARM64 share one release image tag, and Compose builds natively on either ([CPU architectures](deploy/README.md#cpu-architectures)).
 
 ```sh
 git clone https://github.com/vulngraph/vulngraph
@@ -45,110 +45,133 @@ docker compose up -d
 docker compose exec serve /graph user create --email you@example.com --role admin
 ```
 
-Open http://localhost:8080, sign in with the printed password, and add the bundled **demo** connector to
-explore a fictional AWS account in a few minutes. Every step, including your own cloud, an LLM and production:
-[getting started](https://docs.vulngraph.ai/getting-started/), [sizing and measured limits](https://docs.vulngraph.ai/performance/sizing/),
-[pipeline benchmarks](https://docs.vulngraph.ai/pipeline-benchmarks/).
+Open http://localhost:8080, sign in with the password it prints, and add the bundled **demo** connector to
+explore a fictional AWS account in a few minutes. The [getting started guide](https://docs.vulngraph.ai/getting-started/)
+has every step, including your own cloud, an LLM and production. Read [sizing and measured limits](https://docs.vulngraph.ai/performance/sizing/)
+before choosing production resources, and the [pipeline benchmarks](https://docs.vulngraph.ai/pipeline-benchmarks/) for validation.
 
-**Quick scan, no database.** Check one account from the CLI with `vulngraph scan demo` or
-`vulngraph scan aws --region eu-west-1` ([quick scan](https://docs.vulngraph.ai/quick-scan/)):
+**Quick scan, no database.** Install the CLI, then check one account from the command line ([quick scan](https://docs.vulngraph.ai/quick-scan/)):
 
 ```sh
 curl -fsSL https://github.com/vulngraph/vulngraph/releases/latest/download/install.sh | sh
+vulngraph scan demo  # or: vulngraph scan aws --region eu-west-1
 ```
 
-![scan demo runs in the Vulngraph container image with networking disabled, on the bundled fictional Acme AWS account: the three most serious findings in about half a second, then a JSON count of 36 assets, 21 findings and a complete scan](docs/images/quick-scan-dark.gif)
+![scan demo runs in the Vulngraph container image with networking disabled, on the fictional Acme account: the three most serious findings in about half a second, then 36 assets and 21 findings](docs/images/quick-scan-dark.gif)
 
 ## Connect an agent
 
-Claude, Cursor, Codex or your own agent connect over MCP with OAuth or an API key, never your cloud
-credentials. Set `MCP_OAUTH_ISSUER` to the URL people reach Vulngraph at, and a client needs only the
-endpoint; you approve it in the browser and choose its role:
+Agents get the same evidence over MCP. Claude, Cursor, Codex or your own agent connect with OAuth or an API key,
+never with your cloud credentials. With `MCP_OAUTH_ISSUER` set to the URL people reach Vulngraph at, a client
+needs only the endpoint, and you approve it in the browser and choose its role:
 
 ```sh
 claude mcp add --transport http vulngraph https://vulngraph.example/api/mcp
 ```
 
-Otherwise mint a key under Settings → API Keys and pass it as a bearer token. Settings → MCP has configs
-for Claude Desktop and Cursor ([agent access](https://docs.vulngraph.ai/agent-access/)).
+Without it, mint an API key under Settings → API Keys and pass it as a bearer token. Settings → MCP has
+ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vulngraph.ai/agent-access/)).
 
-- **Tools:** estate overview, one-call investigations, read-only Cypher, finding lists and admin-installed investigation [skills](https://docs.vulngraph.ai/skills/). Deterministic tools need no second model inside Vulngraph.
-- **Scoped:** limit each agent to some tools and cloud accounts; the graph engine hides the rest, Cypher included.
-- **Teamwork:** agents investigate, ask another agent for a second opinion and work a queue your team hands them. Their notes stay proposed until a person confirms them.
-- **A person decides every fix.** The agent proposes the executor's own plan; a person approves, denies or asks for changes; other agents can review. An approved fix runs once, on AWS in a session limited to that action on that resource for 15 minutes. Every step is audited.
-- **What no sync sees:** declare the repo that deploys an account, the runbook, the tracker and ground rules ("never fix in the console"). Agents get them on the resources they read, marked `answer` only while evidence still agrees ([notes](https://docs.vulngraph.ai/notes/)).
+- **Scoped.** Limit each agent to some tools and some cloud accounts; the graph engine hides everything else, Cypher included.
+- **A person decides every fix.** An agent proposes a fix as the executor's own plan; a person approves, denies or asks for changes, and other agents can review it. An approved fix runs once, on AWS in a session limited to that action on that resource, for 15 minutes. Every step is audited.
 
-![Claude Code asks Vulngraph where to fix a public S3 bucket in a LocalStack-emulated AWS account: no repo declares it, so a ground rule declared for this demo sends the fix through a second admin's approval, and it names the S3 runbook. Sped up](docs/images/mcp-where-to-fix-dark.gif)
+<details>
+<summary>Tools, teamwork and team knowledge</summary>
 
-![On the Decisions page Sam, a second admin, approves the agent's proposal to block public access on the bucket; the agent runs it through a per-action execution role (LocalStack does not enforce IAM, so this shows the call path, not the scoping) and after a sync the finding is gone. Sped up](docs/images/mcp-approve-and-fix-dark.gif)
+- **Tools:** an estate overview, one-call investigations, read-only Cypher, finding lists and investigation [skills](https://docs.vulngraph.ai/skills/) an admin installed. External agents can use the deterministic tools without invoking a second model inside Vulngraph.
+- **Teamwork:** an agent can investigate, ask another agent for a second opinion and work a queue your team hands it. Notes it leaves stay proposed until a person confirms them.
+- **What no sync can observe:** teams declare which repo deploys an account, the runbook, the tracker and ground rules such as "never fix in the console". Agents get them on the resources they read, marked `answer` only while the evidence still agrees ([notes and knowledge](https://docs.vulngraph.ai/notes/)).
+
+</details>
+
+![Claude Code asks Vulngraph where to fix a public S3 bucket in LocalStack-emulated AWS; a demo ground rule routes the fix through a second admin, then the asset page shows the critical finding](docs/images/mcp-where-to-fix-dark.gif)
+
+![Sam, a second admin, approves the agent's proposal; the agent assumes a dedicated execution role with a per-action session policy (LocalStack does not enforce IAM: call path, not scoping), and the finding clears](docs/images/mcp-approve-and-fix-dark.gif)
 
 ## What it covers
 
+Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace, and stays
+current through scheduled collection and event triggers from your providers. About 950 posture checks,
+66 privilege-escalation techniques, infrastructure as code, package CVEs, runtime context, evidence-backed
+prioritisation and scheduled detections. Evaluating an infrastructure graph such as Cartography or a commercial
+CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.ai/capabilities/); next is the [roadmap](ROADMAP.md).
+
+<details>
+<summary>Coverage by area</summary>
+
 | Area | Coverage |
 |---|---|
-| **Sources** | AWS, GCP, Azure, GitHub, Kubernetes; Okta and Google Workspace identity; Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM); Cloudflare (DNS records, Access apps and policies, Tunnels). [Per source](https://docs.vulngraph.ai/connecting/) |
+| **Sources** | AWS, GCP, Azure, GitHub, Kubernetes; Okta and Google Workspace identity; Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM); Cloudflare (DNS records, Access applications and policies, Tunnels). [Connecting](https://docs.vulngraph.ai/connecting/) |
 | **Posture** | About 950 checks across AWS, GCP, Azure, Oracle Cloud, Cloudflare, Kubernetes and GitHub, mapped control by control to CIS Benchmarks and AWS FSBP. [Coverage](https://docs.vulngraph.ai/cspm-coverage/) |
-| **Posture page** | Failing controls first, with resources and fix. Unconnected clouds out of scope; per-resource exceptions with reason and expiry; PCI-DSS and HIPAA opt-in. [Posture](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
+| **Posture page** | Leads with the failing controls, the resources each fails on and the fix. Clouds you have not connected are out of scope; an admin can mark a resource intended for one check, with a reason and an expiry; PCI-DSS and HIPAA are reported only when you opt in. [Posture](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
 | **Identity** | 66 privilege-escalation techniques across AWS, GCP and Azure. [CIEM](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
-| **IaC** | Terraform, Kubernetes manifests and Dockerfiles judged by the deployed resource's checks (hundreds settle a Terraform declaration); a CI endpoint for plans. [IaC](https://docs.vulngraph.ai/capabilities/#iac) · [CI](https://docs.vulngraph.ai/iac-plan/) |
-| **Vulnerabilities** | CVEs from VM inventories, SBOMs, images and unrun registry images (ECR, Artifact Registry, ACR) via OSV, CISA KEV and EPSS. [Vulns](https://docs.vulngraph.ai/capabilities/#vulnerabilities-and-supply-chain) |
-| **KEV noise** | A KEV CVE the distribution rates unimportant or negligible for the source package is held below the page band; its reason names the package. [Why](https://docs.vulngraph.ai/capabilities/#prioritisation) |
-| **Disk scans** | Opt-in image and VM disk scans for credentials, known malware and your file rules. [Disk scanning](https://docs.vulngraph.ai/capabilities/#vm-disk-scanning) |
-| **Runtime** | Events from your Falco, Tetragon, Sysdig Secure or GuardDuty sensors on the workload hit, with drift, image findings and exposure, on the asset page and to the assistant and MCP. [Runtime](https://docs.vulngraph.ai/runtime-events/) |
-| **Detections** | GuardDuty, GCP SCC and Defender for Cloud findings imported. Mark rules expected; opt-in alert-only findings for critical events. [Runtime](https://docs.vulngraph.ai/runtime-events/) |
-| **Prioritisation** | 0-100 from blast radius, exploitability and graph context; a "safe to fix" class; evidence-backed classes `must_fix`, `elevated`, `contained`, `controlled`, `routine`. Asset risk = worst open finding. [Scoring](https://docs.vulngraph.ai/capabilities/#prioritisation) |
-| **Class evidence** | `must_fix`: an internet-reachable exploitable path with real blast radius, an observed active compromise, or a public-repo credential leak not known revoked. `contained`: positive evidence of no internet reach (for a vulnerable package, also of every place it runs). [Classes](https://docs.vulngraph.ai/capabilities/#prioritisation) |
-| **Findings** | Tabs: **Urgent** (`must_fix`), **Quick wins** (low-risk fixes, evidenced not internet-facing or production), **All**. [Findings](https://docs.vulngraph.ai/capabilities/#prioritisation) |
-| **Operations** | Scheduled Cypher detections, Slack and webhook alerts, an audit trail. [Detections](https://docs.vulngraph.ai/capabilities/#detections-alerting-mcp) |
-| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours). AWS CloudTrail writes since the last read, GitHub webhooks, [signed notifications](https://docs.vulngraph.ai/connector-change-events/) and API calls enqueue earlier syncs; EC2 security-group changes can refresh one group from a queue. [Freshness](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh) |
-| **Large estates** | AWS accounts or GitHub installations too big for one sync's budget are read least recently read first, covered in full over successive syncs; an unmoved default branch is served from its last read at no rate-limit cost. [Coverage](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
-| **Health** | `ok`, `in_progress`, `partial`, `stale`, `pending` or `error` names unread scopes: amber `in_progress` only if a budget or unreachable region cut a sync short and every skipped part was read in full within 24 hours, else red `partial`. [Health](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
+| **IaC** | Terraform, Kubernetes manifests and Dockerfiles in connected repositories, judged by the same posture checks as the deployed resource (hundreds settle a Terraform declaration), plus a CI endpoint for Terraform plans. [IaC](https://docs.vulngraph.ai/capabilities/#iac) · [Plans in CI](https://docs.vulngraph.ai/iac-plan/) |
+| **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, including registry images no workload runs yet (ECR, Artifact Registry, Azure Container Registry), matched against OSV, CISA KEV and EPSS. [Vulnerabilities](https://docs.vulngraph.ai/capabilities/#vulnerabilities-and-supply-chain) |
+| **KEV noise** | A KEV CVE the distribution rates unimportant or negligible for the source package is held below the page band, and its reason names the package. [Prioritisation](https://docs.vulngraph.ai/capabilities/#prioritisation) |
+| **Disk scans** | Opt-in scans of images and VM disks also look for credentials, known malware and your own file rules. [Disk scanning](https://docs.vulngraph.ai/capabilities/#vm-disk-scanning) |
+| **Runtime** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, on the asset page and given to the assistant and MCP. [Runtime events](https://docs.vulngraph.ai/runtime-events/) |
+| **Detections** | GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected; critical events can raise alert-only findings if you opt in. [Runtime](https://docs.vulngraph.ai/capabilities/#runtime) |
+| **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, a "safe to fix" class and an evidence-backed class (`must_fix`, `elevated`, `contained`, `controlled`, `routine`). An asset's risk is the worst score of its open findings. [Prioritisation](https://docs.vulngraph.ai/capabilities/#prioritisation) |
+| **Class evidence** | `must_fix` needs an internet-reachable, exploitable path with a real blast radius, an observed active compromise, or a credential leaked in a public repository that is not known to be revoked. `contained` needs positive evidence of no internet reach (for a vulnerable package, also proof of every place it runs). [Classes](https://docs.vulngraph.ai/capabilities/#prioritisation) |
+| **Findings** | Opens on three tabs: **Urgent** (`must_fix`), **Quick wins** (low-risk fixes with evidence they are not internet-facing or production) and **All**. [Findings](https://docs.vulngraph.ai/capabilities/#prioritisation) |
+| **Operations** | Scheduled Cypher detections, Slack and webhook alerts, and an audit trail. [Detections](https://docs.vulngraph.ai/capabilities/#detections-alerting-mcp) |
+| **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours). AWS accounts with CloudTrail writes since their last read, GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) from your cloud providers and API calls enqueue earlier syncs; EC2 security-group rule changes can refresh one group from a queue. [Freshness](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh) |
+| **Large estates** | An AWS account or GitHub installation that does not fit one sync's time budget is read least recently read first, so successive syncs cover it in full; a repository whose default branch has not moved is served from its last read at no rate-limit cost. [Sync coverage](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
+| **Health** | `ok`, `in_progress`, `partial`, `stale`, `pending` or `error` says which syncs left scopes unread: `in_progress` (amber) when only a budget or an unreachable region cut a sync short and every skipped part was read in full within 24 hours, `partial` (red) for anything else. [Health](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
 
-Comparing with Cartography or a commercial CNAPP? See [capabilities](https://docs.vulngraph.ai/capabilities/) (with limits) and the [roadmap](ROADMAP.md).
+</details>
 
 ## What it is not
 
-- **Not a host agent.** It reads cloud APIs. It does not watch syscalls or protect a running workload, and reads VM disks only where you opt in. It can [show events](https://docs.vulngraph.ai/runtime-events/) from the Falco, Tetragon, Sysdig Secure or GuardDuty Runtime Monitoring you already run.
-- **Not a SIEM or event pipeline.** It tracks inventory, configuration and exposure.
-- **Not an auto-remediator.** It proposes fixes and never remediates on its own: only read-only `observe` actions run without a person, and every state-changing action waits for approval ([ADR 087](docs/adr/087-no-autonomous-remediation.md)). Writes without per-action approval: opt-in disk scanning creates and deletes tagged snapshots (on Azure, also grants and revokes a short read SAS on each), and the security-group queue reader deletes messages it read ([threat model](https://docs.vulngraph.ai/threat-model/)).
+Not an agent on your hosts, a SIEM, an auto-remediator or a replacement for your other controls.
+
+<details>
+<summary>Details</summary>
+
+- **Not an agent on your hosts.** It reads cloud APIs. It does not watch syscalls or protect a running workload, and it reads VM disks only where you opt in. If you already run Falco, Tetragon, Sysdig Secure or GuardDuty Runtime Monitoring, it can [show their events](https://docs.vulngraph.ai/runtime-events/) on the workloads in the graph.
+- **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
+- **Not an auto-remediator.** It proposes fixes and never remediates on its own: only read-only `observe` actions run without a person, and every state-changing action waits for a person's approval ([ADR 087](docs/adr/087-no-autonomous-remediation.md)). A few writes need no per-action approval: opt-in disk scanning creates and deletes tagged snapshots (and on Azure grants and revokes a short read SAS on each snapshot), and the security-group queue reader deletes the messages it has read ([threat model](https://docs.vulngraph.ai/threat-model/)).
 - **Not a replacement for your other controls.** It complements them.
+
+</details>
 
 ## Security
 
-It holds read access to your cloud, so it is built to be safe to run.
+Vulngraph holds read access to your cloud, so it is built to be a safe thing to run.
 
-- **Read-only by default.** Collectors use the read-only grants in [`docs/iam/`](docs/iam). Live cloud reads and state-changing actions are admin-gated; only a person's approval runs a fix.
-- **Credential isolation.** Connector secrets are encrypted at rest; the Helm chart runs opt-in disk reads in a pod with no application encryption key, LLM key or ambient cloud identity ([details](https://docs.vulngraph.ai/security-hardening/#credential-isolation)).
-- **Transparent egress.** All outbound calls are [listed](https://docs.vulngraph.ai/configuration/#network-egress). By default the worker sends **each inventoried package's ecosystem, name and version to `api.osv.dev`** and **each monitored domain to `crt.sh`**. No usage telemetry.
-- **A [threat model](https://docs.vulngraph.ai/threat-model/)** of what it defends and its trust boundaries.
-- **Checkable supply chain.** Pinned dependencies and actions; CodeQL, gitleaks and govulncheck on every change; a public OpenSSF Scorecard on `main`; signed release images with provenance and an SBOM ([verify](deploy/README.md#verifying-a-release-image)).
-- **Report privately** via [security advisories](https://github.com/vulngraph/vulngraph/security/advisories/new) or [`SECURITY.md`](SECURITY.md). [Evaluating it](https://docs.vulngraph.ai/evaluating/) has a five-minute audit.
+- **Read-only by default:** collectors use the read-only grants in [`docs/iam/`](docs/iam); live cloud reads and state-changing actions are admin-gated, and only a person's approval runs a fix.
+- **Credential isolation:** connector secrets are encrypted at rest, and the Helm chart isolates opt-in disk reads in a pod with no application encryption key, LLM key or ambient cloud identity ([details](https://docs.vulngraph.ai/security-hardening/#credential-isolation)).
+- **Transparent egress:** every outbound connection is [listed](https://docs.vulngraph.ai/configuration/#network-egress); by default the worker sends **each inventoried package's ecosystem, name and version to `api.osv.dev`** and **each monitored domain to `crt.sh`**, and no usage telemetry.
+- **A written [threat model](https://docs.vulngraph.ai/threat-model/)** sets out what it defends and the trust boundaries.
+- **A checkable supply chain:** pinned dependencies and actions, CodeQL, gitleaks and govulncheck on every change, a public OpenSSF Scorecard on `main`, and signed release images with provenance and an SBOM ([verify one](deploy/README.md#verifying-a-release-image)).
+- **Report privately** through [GitHub security advisories](https://github.com/vulngraph/vulngraph/security/advisories/new) or [`SECURITY.md`](SECURITY.md). Weighing it up? [Evaluating Vulngraph](https://docs.vulngraph.ai/evaluating/) has a five-minute audit.
 
-## Status
+## Status and community
 
-Pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)). The graph,
-checks, MCP tools and optional model features ship today; the [roadmap](ROADMAP.md) shows what is next.
+Pre-1.0: APIs, the graph schema and config keys may change ([`CHANGELOG.md`](CHANGELOG.md)). The graph, checks,
+MCP tools and optional model features ship today; the [roadmap](ROADMAP.md) shows what is next. Contributions are
+welcome: [`CONTRIBUTING.md`](CONTRIBUTING.md) covers building from source, the tests and the conventions, and
+[`docs/architecture.md`](https://docs.vulngraph.ai/architecture/) the architecture. Questions and ideas go to
+[Discussions](https://github.com/vulngraph/vulngraph/discussions), bugs to [issues](https://github.com/vulngraph/vulngraph/issues)
+and help requests to [`SUPPORT.md`](SUPPORT.md). See also [`GOVERNANCE.md`](GOVERNANCE.md) and the [code of conduct](CODE_OF_CONDUCT.md).
 
-## Community
-
-Contributions welcome: [`CONTRIBUTING.md`](CONTRIBUTING.md) (building from source, tests, conventions) and the
-[architecture](https://docs.vulngraph.ai/architecture/). Questions and ideas in
-[Discussions](https://github.com/vulngraph/vulngraph/discussions), bugs in [issues](https://github.com/vulngraph/vulngraph/issues),
-help in [`SUPPORT.md`](SUPPORT.md). See also [`GOVERNANCE.md`](GOVERNANCE.md) and the [code of conduct](CODE_OF_CONDUCT.md).
-
-## Acknowledgements
+<details>
+<summary>Acknowledgements</summary>
 
 Vulngraph builds on ideas from projects whose maintainers did the hard work first:
 [Cartography](https://github.com/cartography-cncf/cartography) for the inventory graph,
-[Prowler](https://github.com/prowler-cloud/prowler) and [ScoutSuite](https://github.com/nccgroup/ScoutSuite)
-for open source cloud posture checks (Prowler's compliance mappings are one of the sources behind ours,
-see [NOTICE](NOTICE)), and [Steampipe](https://github.com/turbot/steampipe) and
-[CloudQuery](https://github.com/cloudquery/cloudquery) for querying cloud APIs as SQL. Vulngraph's code
-is its own; the inspiration is theirs.
+[Prowler](https://github.com/prowler-cloud/prowler) and
+[ScoutSuite](https://github.com/nccgroup/ScoutSuite) for open source cloud posture checks (Prowler's
+compliance mappings are one of the sources behind ours, see [NOTICE](NOTICE)), and
+[Steampipe](https://github.com/turbot/steampipe) and [CloudQuery](https://github.com/cloudquery/cloudquery)
+for querying cloud APIs as SQL. Vulngraph's code is its own; the inspiration is theirs.
+
+</details>
 
 ## License and trademarks
 
 Apache License 2.0 ([`LICENSE`](LICENSE)). Vulngraph is an independent project, not affiliated with or
-endorsed by any vendor named here. AWS, Google Cloud, Azure, Oracle Cloud, Cloudflare, GitHub, Kubernetes,
-Okta, CIS Benchmarks and other names are trademarks of their owners, used only to describe integrations.
-Check IDs prefixed `CIS-` are Vulngraph's own labels, not official CIS recommendation numbers. See [`NOTICE`](NOTICE).
+endorsed by any vendor named here. AWS, Google Cloud, Azure, Oracle Cloud, Cloudflare, GitHub, Kubernetes, Okta, CIS
+Benchmarks and other names are trademarks of their owners, used only to describe
+integrations. Check IDs prefixed `CIS-` are Vulngraph's own labels, not official CIS
+recommendation numbers. See [`NOTICE`](NOTICE).

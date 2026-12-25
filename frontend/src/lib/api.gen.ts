@@ -5659,7 +5659,10 @@ export interface components {
                 reason: "partial_streak" | "no_recent_success" | "never_synced";
                 /** @description Consecutive partial syncs. */
                 partial_streak: number;
-                /** Format: date-time */
+                /**
+                 * Format: date-time
+                 * @description When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one.
+                 */
                 last_success_at: string | null;
                 /** @description The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none. */
                 note: string;

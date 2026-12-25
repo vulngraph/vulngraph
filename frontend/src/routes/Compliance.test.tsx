@@ -191,7 +191,11 @@ test("a control held back by stale evidence names the connector, the reason and 
   renderApp("/compliance");
 
   const scope = await screen.findByTestId("scope-aws");
-  expect(scope).toHaveTextContent("aws-sandbox finished partial 5 syncs in a row (last success 2h ago)");
+  // A partial sync moves last_success_at, so under a partial streak it is the
+  // newest partial sync: "last success" beside "5 partial in a row" contradicted
+  // itself.
+  expect(scope).toHaveTextContent("aws-sandbox finished partial 5 syncs in a row (the latest 2h ago)");
+  expect(scope).not.toHaveTextContent("last success");
   expect(scope).toHaveTextContent("a failing finding still fails it");
   expect(screen.getByTestId("scope-github")).toHaveTextContent("assessed");
 

@@ -397,7 +397,7 @@ components:
                 enum: [partial_streak, no_recent_success, never_synced]
                 description: '`partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.'
               partial_streak: { type: integer, description: Consecutive partial syncs. }
-              last_success_at: { type: [string, 'null'], format: date-time }
+              last_success_at: { type: [string, 'null'], format: date-time, description: 'When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one.' }
               note:
                 type: string
                 description: The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none.

@@ -67,7 +67,8 @@ const (
 	scpDenyIAM = `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},{"Effect":"Deny","Action":"iam:*","Resource":"*"}]}`
 	// The same allow-list written two ways: an unconditional "Deny every
 	// action but these" and an Allow of only these. Both cap the principal
-	// to IAM, STS and Organizations, so neither leaves it admin.
+	// to IAM, STS and Organizations, which keeps iam:*: it can attach
+	// AdministratorAccess to itself, so both leave admin unknown.
 	scpAllowListByDeny = `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"},` +
 		`{"Effect":"Deny","NotAction":["iam:*","sts:*","organizations:*"],"Resource":"*"}]}`
 	scpAllowListByAllow  = `{"Statement":[{"Effect":"Allow","Action":["iam:*","sts:*","organizations:*"],"Resource":"*"}]}`
@@ -121,7 +122,9 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 			return policySet(t, policyEntry(t, "identity", allowStatement([]string{"*"}, []string{"*"})))
 		}, org: &standalone, want: admin},
 		{name: "iam user with *:*", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, org: &standalone, want: admin},
-		{name: "iam:* only is one step from admin, not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowIAM)) }, org: &standalone, want: notAdmin},
+		{name: "iam:* can attach AdministratorAccess to itself, so it is never not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowIAM)) }, org: &standalone, want: grant},
+		{name: "a policy write on itself is admin-equivalent", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowStatement("iam:AttachRolePolicy", "*"))) }, org: &standalone, want: grant},
+		{name: "a policy write only on other roles is not", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowStatement("iam:AttachRolePolicy", "arn:aws:iam::111:role/other"))) }, org: &standalone, want: notAdmin},
 		{name: "NotAction allow widens to * but is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowNotIAM)) }, org: &standalone, want: grant},
 		{name: "conditional *:* is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAllMFA)) }, org: &standalone, want: grant},
 		// Denies: a narrow one leaves admin and is noted; one covering a
@@ -149,8 +152,8 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		}, org: &standalone, want: grant},
 		{name: "allow-list SCP written as a NotAction Deny that keeps iam:* leaves admin unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
 			org: ptr(memberCapped(scpAllowListByDeny)), want: grant},
-		{name: "the same allow-list SCP written as an Allow is not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
-			org: ptr(memberCapped(scpAllowListByAllow)), want: notAdmin},
+		{name: "the same allow-list SCP written as an Allow leaves admin unknown, as the Deny form does", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
+			org: ptr(memberCapped(scpAllowListByAllow)), want: grant},
 		{name: "organizations:* deny alone is unknown", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) },
 			org: ptr(memberCapped(scpDenyOrganizations)), want: grant},
 		{name: "sts:AssumeRole deny alone is unknown", pol: func(t *testing.T) string {

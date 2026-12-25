@@ -63,6 +63,25 @@ func awsAdminVerdict(a asset.Asset, p Principal, organizationComplete bool) Admi
 	return v
 }
 
+// selfWriteActions are the policy writes a role or user can turn on itself to
+// grant itself anything.
+var selfWriteActions = map[string][]string{
+	"iam_role": {"iam:AttachRolePolicy", "iam:PutRolePolicy"},
+	"iam_user": {"iam:AttachUserPolicy", "iam:PutUserPolicy"},
+}
+
+// grantsItself reports whether perms let principal a write a policy onto
+// itself (an Allow that covers its own ARN, which no Deny takes back there):
+// it can grant itself AdministratorAccess, so it is never known not admin.
+func grantsItself(a asset.Asset, perms []EffectivePermission) bool {
+	for _, action := range selfWriteActions[a.Type] {
+		if allowedOnResource(perms, action, a.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 // withoutUnreadSCPs is p without the marker an unread SCP set leaves
 // (awsOrganizationPolicies). Every SCP level that was read stays, so its
 // Denies and its allow-list still apply. ok is false when there is no marker
@@ -111,6 +130,12 @@ func awsAdminVerdictOf(a asset.Asset, p Principal, organizationComplete bool) Ad
 	}
 	switch {
 	case !exact && doubtful:
+		return AdminVerdict{Grant: true}
+	case !exact && grantsItself(a, perms):
+		// iam:* (or a policy write on itself) is admin-equivalent: the
+		// principal can attach AdministratorAccess to itself, a proven
+		// self-attach escalation. Unknown with an admin-wide grant, as the
+		// same cap written as a "Deny every action but iam:*" reads.
 		return AdminVerdict{Grant: true}
 	case !exact:
 		return AdminVerdict{Known: true}

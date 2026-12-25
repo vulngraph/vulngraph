@@ -27,25 +27,63 @@ func TestImageOwnership_OCISourceAloneLinksNothing(t *testing.T) {
 	}
 }
 
-// An image a workflow built with a plain version tag is linked by the commit
-// its own revision annotation names, once GitHub found that commit in the
-// annotated repository: provenance oci_revision, medium, never high.
-func TestImageOwnership_VerifiedRevisionLinks(t *testing.T) {
-	const img, repo = "image/sha256:aaa", "example-corp/payments-api"
-	check := imageCommitCheck("conn-a", img, asset.ImageCommitMatch, repo, "1.4.0")
-	check.Metadata[asset.MetaImageCommitVia] = asset.ImageCommitViaRevision
-	g := NewGraph([]asset.Asset{
-		liveImage(img, "ghcr.io/example-corp/payments-api:1.4.0"),
-		check,
-		collect.ImageSourceAsset(img, repo, testImageSHA, asset.ImageSourceAnnotation, time.Now()),
-		repoAsset(repo),
-	})
-	edges := ImageOwnership{}.Correlate(g)
-	require.Len(t, edges, 1)
-	require.Equal(t, repo, edges[0].DstID)
-	require.Equal(t, asset.ImageCommitViaRevision, edges[0].Properties["provenance"])
-	require.Equal(t, "medium", edges[0].Properties["confidence"])
-	require.Equal(t, "agrees", edges[0].Properties["oci_source"])
+// An image built with a plain version tag is linked by the commit its own
+// revision annotation names, once GitHub found that commit in the annotated
+// repository before the push. That is one signal and cannot corroborate itself:
+// alone it links low, with no oci_source=agrees; a tag that is the same commit,
+// or a file of the same repository naming the image, raises it to medium. A
+// check with no push time to compare the commit to links nothing.
+func TestImageOwnership_RevisionLinkNeedsIndependentCorroboration(t *testing.T) {
+	const img, repo, path = "image/sha256:aaa", "example-corp/payments-api", "ghcr.io/example-corp/payments-api"
+	revisionCheck := func(tag, pushed string) asset.Asset {
+		check := imageCommitCheck("conn-a", img, asset.ImageCommitMatch, repo, tag)
+		check.Metadata[asset.MetaImageCommitVia] = asset.ImageCommitViaRevision
+		check.Metadata["image"] = path
+		if pushed != "" {
+			check.Metadata[asset.MetaPushedAt] = pushed
+		}
+		return check
+	}
+	const pushed = "2026-06-01T00:00:00Z"
+	for _, tc := range []struct {
+		name, tag, pushed       string
+		build                   bool
+		links                   bool
+		confidence, corroborate string
+	}{
+		{"the revision alone", "1.4.0", pushed, false, true, "low", ""},
+		{"a tag that is the same commit", testImageSHA[:12], pushed, false, true, "medium", "tag"},
+		{"the repository names the image", "1.4.0", pushed, true, true, "medium", "image_ref"},
+		{"no push time to compare the commit to", "1.4.0", "", false, false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assets := []asset.Asset{
+				liveImage(img, path+":"+tc.tag),
+				revisionCheck(tc.tag, tc.pushed),
+				collect.ImageSourceAsset(img, repo, testImageSHA, asset.ImageSourceAnnotation, time.Now()),
+				repoAsset(repo),
+			}
+			if tc.build {
+				assets = append(assets, declaredImage(repo, path, ".github/workflows/release.yml"))
+			}
+			var revision []asset.Edge
+			for _, e := range (ImageOwnership{}).Correlate(NewGraph(assets)) {
+				if e.Properties["provenance"] == asset.ImageCommitViaRevision {
+					revision = append(revision, e)
+				}
+			}
+			if !tc.links {
+				require.Empty(t, revision)
+				return
+			}
+			require.Len(t, revision, 1)
+			e := revision[0]
+			require.Equal(t, repo, e.DstID)
+			require.Equal(t, tc.confidence, e.Properties["confidence"])
+			require.Equal(t, tc.corroborate, e.Properties["corroborated_by"])
+			require.Empty(t, e.Properties["oci_source"], "the annotation does not corroborate itself")
+		})
+	}
 }
 
 // A lone tag commit match is corroborated only by the image's own annotation

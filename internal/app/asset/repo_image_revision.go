@@ -36,7 +36,7 @@ INNER JOIN (
 		SELECT JSONExtractString(metadata, 'target_id') FROM assets WHERE type = '` + TypeDeclaredImageSource + `')
 	GROUP BY id
 ) AS i ON i.id = s.target
-WHERE i.id NOT IN (` + currentImageCommitChecks + `)
+WHERE i.pushed != '' AND i.id NOT IN (` + currentImageCommitChecks + `)
 ORDER BY sipHash64(i.id, intDiv(toUnixTimestamp(now()), ` + strconv.Itoa(int(imageCommitRotation.Seconds())) + `))
 LIMIT ?`
 

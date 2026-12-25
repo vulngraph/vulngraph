@@ -119,7 +119,7 @@ func (r *CHRepo) ImageTagCandidates(ctx context.Context, connectorID string, lim
 		return nil, fmt.Errorf("ImageTagCandidates: %w", err)
 	}
 	// What is left of the budget goes to images whose own OCI annotations name
-	// their commit: a plain version tag ("0.21.0") names none.
+	// their commit: a plain version tag ("2.0.0") names none.
 	if len(out) < limit {
 		seen := make(map[string]bool, len(out))
 		for _, c := range out {

@@ -156,6 +156,12 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
 	for _, d := range g.DeclaredImageSources() {
 		sources[d.Metadata["target_id"]] = d
 	}
+	builds := map[string]bool{}
+	for _, d := range g.DeclaredImageBuilds() {
+		if img := asset.NormalizeImageRef(d.Metadata["image"]); img != "" {
+			builds[strings.ToLower(d.Metadata["repo"])+"\x00"+img] = true
+		}
+	}
 	byImage := map[string][]asset.Asset{}
 	var images []string
 	for _, d := range g.DeclaredImageCommits() {
@@ -200,17 +206,26 @@ func imageCommitEdges(g Graph, yield func(asset.Edge) bool) {
 			"tag":            tag,
 			"searched_repos": match.Metadata["searched_repos"],
 		}
-		if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
-			props["confidence"] = confidenceMedium
-		}
-		// The commit came from the image's own revision annotation, found in
-		// the repository its source annotation names: still the source, not
-		// the builder, so never high.
 		if match.Metadata[asset.MetaImageCommitVia] == asset.ImageCommitViaRevision {
+			// The commit came from the image's own revision annotation, found
+			// in the repository its source annotation names. That is one
+			// signal, so it cannot corroborate itself: low, unless the tag is
+			// the same commit or a file of the same repository names the image
+			// it pushes; and it needs the push time the commit was compared to.
+			if match.Metadata[asset.MetaPushedAt] == "" {
+				continue
+			}
 			props["provenance"] = asset.ImageCommitViaRevision
-		}
-		if ociSourceAgrees(sources[id], match.Metadata["repo"], sha) {
-			props["confidence"], props["oci_source"] = confidenceMedium, "agrees"
+			if by := revisionCorroboration(tag, sha, match.Metadata["image"], match.Metadata["repo"], builds); by != "" {
+				props["confidence"], props["corroborated_by"] = confidenceMedium, by
+			}
+		} else {
+			if prefix, ok := asset.CommitPrefix(tag); ok && len(prefix) >= asset.StrongCommitPrefix {
+				props["confidence"] = confidenceMedium
+			}
+			if ociSourceAgrees(sources[id], match.Metadata["repo"], sha) {
+				props["confidence"], props["oci_source"] = confidenceMedium, "agrees"
+			}
 		}
 		if !yield(asset.Edge{
 			SrcID: img.ID, SrcType: "container_image",
@@ -232,4 +247,18 @@ func ociSourceAgrees(src asset.Asset, repo, sha string) bool {
 	return src.Metadata["source_origin"] == asset.ImageSourceAnnotation &&
 		strings.EqualFold(src.Metadata["repo"], repo) &&
 		len(rev) >= asset.StrongCommitPrefix && strings.HasPrefix(strings.ToLower(sha), rev)
+}
+
+// revisionCorroboration is what independently backs an OCI revision link:
+// "tag" when the image's tag is a commit prefix of the same commit, "image_ref"
+// when a file of the same repository names the image path (the repository
+// pushes it), "" when nothing does.
+func revisionCorroboration(tag, sha, image, repo string, builds map[string]bool) string {
+	if prefix, ok := asset.CommitPrefix(tag); ok && strings.HasPrefix(strings.ToLower(sha), prefix) {
+		return "tag"
+	}
+	if img := asset.NormalizeImageRef(image); img != "" && builds[strings.ToLower(repo)+"\x00"+img] {
+		return "image_ref"
+	}
+	return ""
 }

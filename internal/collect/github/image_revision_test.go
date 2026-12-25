@@ -22,19 +22,19 @@ func TestCollectImageCommits_CIBuildTagsAndRevisions(t *testing.T) {
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	pushed := now.Add(-30 * 24 * time.Hour)
 	before := pushed.Add(-48 * time.Hour)
-	rev := sha("e726b8a97b43")
+	rev := sha("abc1234def56")
 	other := sha("0dd0dd0dd0")
 	var calls atomic.Int32
 	srv := commitSearchServer(t, map[string]searchReply{
-		"e726b8a": {items: []searchItem{{"example-corp/collector", sha("e726b8a"), before}}},
+		"c0ffee1": {items: []searchItem{{"example-corp/collector", sha("c0ffee1"), before}}},
 		rev:       {items: []searchItem{{"example-corp/collector", rev, before}}},
 		other:     {items: []searchItem{{"example-corp/infra-tools", other, before}}},
 	}, &calls)
 	c := newTestCollector(srv)
 	const path = "111111111111.dkr.ecr.us-east-1.amazonaws.com/collector"
 	c.SetImageTagCandidates(commitCandidates(
-		asset.ImageTagCandidate{ImageID: "image/sha256:semver", Path: path, Tag: "0.21.0-e726b8a", PushedAt: pushed},
-		asset.ImageTagCandidate{ImageID: "image/sha256:annotated", Path: path, Tag: "0.21.0", PushedAt: pushed,
+		asset.ImageTagCandidate{ImageID: "image/sha256:semver", Path: path, Tag: "2.0.0-c0ffee1", PushedAt: pushed},
+		asset.ImageTagCandidate{ImageID: "image/sha256:annotated", Path: path, Tag: "2.0.0", PushedAt: pushed,
 			Revision: rev, SourceRepo: "example-corp/collector"},
 		// The annotations name one repository and the commit is another's.
 		asset.ImageTagCandidate{ImageID: "image/sha256:disagrees", Path: path, Tag: "0.20.0", PushedAt: pushed,
@@ -62,7 +62,7 @@ func TestCollectImageCommits_CIBuildTagsAndRevisions(t *testing.T) {
 	require.Equal(t, asset.ImageCommitMatch, annotated.Metadata[asset.MetaImageCommitVerdict])
 	require.Equal(t, asset.ImageCommitViaRevision, annotated.Metadata[asset.MetaImageCommitVia])
 	require.Equal(t, rev, annotated.Metadata[asset.MetaImageCommitSHA])
-	require.Equal(t, "0.21.0", annotated.Metadata[asset.MetaImageCommitTag])
+	require.Equal(t, "2.0.0", annotated.Metadata[asset.MetaImageCommitTag])
 
 	disagrees := byImage["image/sha256:disagrees"]
 	require.Equal(t, asset.ImageCommitAmbiguous, disagrees.Metadata[asset.MetaImageCommitVerdict])
@@ -70,15 +70,18 @@ func TestCollectImageCommits_CIBuildTagsAndRevisions(t *testing.T) {
 }
 
 func TestCommitToCheck(t *testing.T) {
+	pushedAt := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		cand asset.ImageTagCandidate
 		want string
 	}{
-		{asset.ImageTagCandidate{Tag: "0.21.0", Revision: sha("e726b8a")}, sha("e726b8a")},
-		{asset.ImageTagCandidate{Tag: "0.21.0", Revision: "E726B8A97B43"}, "e726b8a97b43"},
-		{asset.ImageTagCandidate{Tag: "abc1234", Revision: "not-a-sha"}, "abc1234"},
-		{asset.ImageTagCandidate{Tag: "0.21.0", Revision: "1234567"}, ""},
-		{asset.ImageTagCandidate{Tag: "0.21.0"}, ""},
+		{asset.ImageTagCandidate{Tag: "2.0.0", Revision: sha("abc1234"), PushedAt: pushedAt}, sha("abc1234")},
+		{asset.ImageTagCandidate{Tag: "2.0.0", Revision: "ABC1234DEF56", PushedAt: pushedAt}, "abc1234def56"},
+		{asset.ImageTagCandidate{Tag: "abc1234", Revision: "not-a-sha", PushedAt: pushedAt}, "abc1234"},
+		{asset.ImageTagCandidate{Tag: "2.0.0", Revision: "1234567", PushedAt: pushedAt}, ""},
+		{asset.ImageTagCandidate{Tag: "2.0.0"}, ""},
+		// No push time: the commit cannot be placed before the push.
+		{asset.ImageTagCandidate{Tag: "2.0.0", Revision: sha("abc1234")}, ""},
 	} {
 		got, ok := commitToCheck(tc.cand)
 		require.Equal(t, tc.want, got, tc.cand)

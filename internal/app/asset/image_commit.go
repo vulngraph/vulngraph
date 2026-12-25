@@ -67,7 +67,7 @@ func ImageCommitID(connectorID, imageID string) string {
 
 // commitShapedRE is an abbreviated or full git SHA-1 ending a tag: bare, in
 // docker/metadata-action's "sha-<short>" form, after a version
-// ("0.21.0-e726b8a", git describe's "v1.2.3-4-gabc1234") or after a branch
+// ("2.0.0-c0ffee1", git describe's "v1.2.3-4-gabc1234") or after a branch
 // or channel name ("main-abc1234"), the shapes a CI build that pushes to a
 // registry stamps. Its ClickHouse spelling is commitTagRE.
 var commitShapedRE = regexp.MustCompile(`^(?:(?:v?[0-9]+(?:[.][0-9]+)+(?:[-+.][0-9A-Za-z]+)*|[A-Za-z][0-9A-Za-z._-]*)[-_+.])?(?:sha-|g)?([0-9a-f]{7,40})$`)

@@ -171,7 +171,8 @@ func imageCommitRow(cand asset.ImageTagCandidate, connectorID string, answer com
 	if !cand.PushedAt.IsZero() {
 		meta[asset.MetaPushedAt] = cand.PushedAt.UTC().Format(time.RFC3339)
 	}
-	if cand.Revision != "" {
+	byRevision := viaRevision(cand)
+	if byRevision {
 		meta[asset.MetaImageCommitVia] = asset.ImageCommitViaRevision
 	}
 	commits := map[string]commitHit{}
@@ -193,7 +194,7 @@ func imageCommitRow(cand asset.ImageTagCandidate, connectorID string, answer com
 		}
 		// A revision links only to the repository the same annotations name:
 		// a commit found elsewhere says the two disagree.
-		if cand.Revision != "" && !strings.EqualFold(h.repo, cand.SourceRepo) {
+		if byRevision && !strings.EqualFold(h.repo, cand.SourceRepo) {
 			meta[asset.MetaImageCommitVerdict] = asset.ImageCommitAmbiguous
 			break
 		}
@@ -303,10 +304,17 @@ var revisionRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // commitToCheck is the commit prefix an image's check searches for: its OCI
 // revision annotation when its own manifest names one (the commit the build
-// that pushed it recorded), else its tag when the tag is commit-shaped.
+// that pushed it recorded) and its push time is known, so the commit can be
+// placed before the push; else its tag when the tag is commit-shaped.
 func commitToCheck(cand asset.ImageTagCandidate) (string, bool) {
-	if rev := strings.ToLower(cand.Revision); revisionRE.MatchString(rev) && strings.ContainsAny(rev, "abcdef") {
-		return rev, true
+	if viaRevision(cand) {
+		return strings.ToLower(cand.Revision), true
 	}
 	return asset.CommitPrefix(cand.Tag)
+}
+
+// viaRevision reports whether an image is checked by its OCI revision.
+func viaRevision(cand asset.ImageTagCandidate) bool {
+	rev := strings.ToLower(cand.Revision)
+	return !cand.PushedAt.IsZero() && revisionRE.MatchString(rev) && strings.ContainsAny(rev, "abcdef")
 }

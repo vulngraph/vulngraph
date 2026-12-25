@@ -37,17 +37,19 @@ type alertRead struct {
 	transient bool
 }
 
-// readFromSkip is the coverage a repository's alert read left. Both paths, the
-// org listing and the per-repo fallback, give the same answer for the same
-// repository: a listing that answered is read, whether or not the feature is on
-// for it (the org listing cannot tell, and a repository with it off has nothing
-// to list), and the repository's own setting says when secret scanning is off
-// (repoCoverage). Advanced Security unlicensed is not_enabled on either path;
+// readFromSkip is the coverage a repository's alert read left. A listing that
+// answered is read; the org listing cannot tell whether the feature is on for
+// each repository (one with it off has nothing to list), so the repository's
+// own setting then says when it is off (metadata). A repository GitHub itself
+// answered for with the feature off (a 404, or a 403 saying it is disabled or
+// must be enabled) is not_enabled, as is Advanced Security unlicensed;
 // anything else leaves the alerts unknown.
 func readFromSkip(skip ghasSkip, kind ghasKind) alertRead {
 	switch skip {
-	case skipNone, skipNotEnabled:
+	case skipNone:
 		return alertRead{state: alertsRead}
+	case skipNotEnabled:
+		return alertRead{state: alertsNotEnabled, reason: "GitHub reports " + kind.name + " is not enabled for this repository"}
 	case skipUnlicensed:
 		return alertRead{state: alertsNotEnabled, reason: "GitHub Advanced Security is not licensed for this repository"}
 	case skipPermission:
@@ -160,10 +162,10 @@ func (c *alertCoverage) metadata(r repo, settings, prior map[string]string, now 
 		got                     map[string]alertRead
 		stateKey, whyKey, atKey string
 		archived                bool
-		off                     bool
+		off                     alertRead
 	}{
-		{c.code, metaCodeScanningAlerts, metaCodeScanningAlertsReason, metaCodeScanningAlertsReadAt, r.Archived, false},
-		{c.secr, metaSecretScanningAlerts, metaSecretScanningAlertsReason, metaSecretScanningAlertsReadAt, false, settings[metaSecretScanning] == settingDisabled},
+		{c.code, metaCodeScanningAlerts, metaCodeScanningAlertsReason, metaCodeScanningAlertsReadAt, r.Archived, codeScanningOff(r, settings)},
+		{c.secr, metaSecretScanningAlerts, metaSecretScanningAlertsReason, metaSecretScanningAlertsReadAt, false, secretScanningOff(settings)},
 	} {
 		read, ok := f.got[r.FullName]
 		switch {
@@ -173,8 +175,8 @@ func (c *alertCoverage) metadata(r repo, settings, prior map[string]string, now 
 		default:
 			read = notRead
 		}
-		if read.state == alertsRead && f.off {
-			read = alertRead{state: alertsNotEnabled, reason: "secret scanning is disabled for this repository"}
+		if read.state == alertsRead && f.off.state != "" {
+			read = f.off
 		}
 		if read.transient && prior[f.stateKey] != "" {
 			maps.Copy(out, carryRead(prior, f.stateKey, f.whyKey, f.atKey, now))
@@ -189,4 +191,32 @@ func (c *alertCoverage) metadata(r repo, settings, prior map[string]string, now 
 		}
 	}
 	return out
+}
+
+// secretScanningOff is what replaces an answered listing of a repository whose
+// own setting says secret scanning is off; the zero value when it does not.
+func secretScanningOff(settings map[string]string) alertRead {
+	if settings[metaSecretScanning] == settingDisabled {
+		return alertRead{state: alertsNotEnabled, reason: "secret scanning is disabled for this repository"}
+	}
+	return alertRead{}
+}
+
+// codeScanningOff is what replaces an answered code-scanning listing of a
+// private or internal repository, whose code is scanned only with GitHub Code
+// Security on: not_enabled when its setting says off, and unknown when the
+// setting was not read, since an org listing with nothing for the repository
+// says no more than that nothing was scanned. A public repository needs no
+// license to be scanned, so its listing stands.
+func codeScanningOff(r repo, settings map[string]string) alertRead {
+	if r.Visibility == "public" {
+		return alertRead{}
+	}
+	switch settings[metaCodeSecurity] {
+	case settingEnabled:
+		return alertRead{}
+	case settingDisabled:
+		return alertRead{state: alertsNotEnabled, reason: "GitHub Code Security is disabled for this repository, so nothing scanned its code"}
+	}
+	return alertRead{state: alertsUnknown, reason: "whether GitHub Code Security is enabled for this repository was not read, so an empty alert list is not a clean result"}
 }

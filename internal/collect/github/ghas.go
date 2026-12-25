@@ -94,7 +94,8 @@ func classifyGHASErr(err error) ghasSkip {
 		return skipPermission
 	case strings.Contains(msg, "advanced security"):
 		return skipUnlicensed
-	case strings.Contains(msg, "scanning is disabled") || strings.Contains(msg, "scanning is not enabled"):
+	case strings.Contains(msg, "scanning is disabled") || strings.Contains(msg, "scanning is not enabled") ||
+		strings.Contains(msg, "code security must be enabled"):
 		return skipNotEnabled
 	}
 	return skipOther

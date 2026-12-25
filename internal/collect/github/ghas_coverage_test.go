@@ -19,7 +19,7 @@ func TestReadFromSkip(t *testing.T) {
 		transient bool
 	}{
 		{skipNone, alertsRead, "", false},
-		{skipNotEnabled, alertsRead, "", false},
+		{skipNotEnabled, alertsNotEnabled, "reports secret scanning is not enabled", false},
 		{skipUnlicensed, alertsNotEnabled, "not licensed", false},
 		{skipPermission, alertsUnknown, "lacks Secret scanning alerts: read", false},
 		{skipRateLimit, alertsUnknown, "rate limits", true},
@@ -60,13 +60,14 @@ func TestAlertCoverage_MissingPermissionIsUnknownPerRepo(t *testing.T) {
 		"a missing permission is the repository's standing now, not a sweep's budget: it replaces a stored read")
 }
 
-// The org listing and the per-repo fallback give the same answer for the same
-// repository: a listing that answered is read whether or not the feature is on,
-// and the repository's own setting says when secret scanning is off.
-func TestAlertCoverage_BothPathsAgree(t *testing.T) {
+// A repository with the feature off never reads clean on either path. The
+// per-repo fallback hears it from GitHub (a 404); the org listing cannot tell,
+// so the repository's own setting decides, and a private repository whose
+// Code Security setting was not read is unknown, not read.
+func TestAlertCoverage_FeatureOffNeverReadsClean(t *testing.T) {
 	repos := ghasTestRepos()
-	off := map[string]string{metaSecretScanning: settingDisabled}
-	on := map[string]string{metaSecretScanning: settingEnabled}
+	off := map[string]string{metaSecretScanning: settingDisabled, metaCodeSecurity: settingDisabled}
+	on := map[string]string{metaSecretScanning: settingEnabled, metaCodeSecurity: settingEnabled}
 
 	orgSrv, _ := ghasAPI(t, http.StatusOK, `[]`, "")
 	_, _, _, orgCov := newTestCollector(orgSrv).collectGHASCovered(t.Context(), orgSrv.URL, "tok-coverage-org", repos)
@@ -78,14 +79,42 @@ func TestAlertCoverage_BothPathsAgree(t *testing.T) {
 	t.Cleanup(repoSrv.Close)
 	_, _, _, repoCov := newTestCollector(repoSrv).collectGHASCovered(t.Context(), repoSrv.URL, "tok-coverage-repo", repos)
 
-	for _, settings := range []map[string]string{off, on, nil} {
-		for _, r := range repos {
-			require.Equal(t, orgCov.metadata(r, settings, nil, coverageNow), repoCov.metadata(r, settings, nil, coverageNow), r.FullName)
-		}
+	for _, cov := range []*alertCoverage{orgCov, repoCov} {
+		got := cov.metadata(repos[0], off, nil, coverageNow)
+		require.Equal(t, alertsNotEnabled, got[metaCodeScanningAlerts])
+		require.Equal(t, alertsNotEnabled, got[metaSecretScanningAlerts])
+		require.NotContains(t, got, metaCodeScanningAlertsReadAt, "nothing was scanned, so nothing was read")
 	}
+	require.Equal(t, alertsRead, orgCov.metadata(repos[0], on, nil, coverageNow)[metaCodeScanningAlerts])
 	require.Equal(t, alertsRead, orgCov.metadata(repos[0], on, nil, coverageNow)[metaSecretScanningAlerts])
-	require.Equal(t, alertsNotEnabled, orgCov.metadata(repos[0], off, nil, coverageNow)[metaSecretScanningAlerts])
-	require.Equal(t, alertsRead, orgCov.metadata(repos[0], nil, nil, coverageNow)[metaCodeScanningAlerts])
+	require.Equal(t, alertsNotEnabled, repoCov.metadata(repos[0], nil, nil, coverageNow)[metaCodeScanningAlerts], "GitHub said it is off")
+	unset := orgCov.metadata(repos[0], nil, nil, coverageNow)
+	require.Equal(t, alertsUnknown, unset[metaCodeScanningAlerts], "an org listing alone is not a clean result for a private repository")
+	require.Contains(t, unset[metaCodeScanningAlertsReason], "Code Security")
+	public := repo{Name: "pub", FullName: "org/pub", Visibility: "public", DefaultBranch: "main"}
+	orgCov.set(public.FullName, kindCodeScanning, readFromSkip(skipNone, kindCodeScanning))
+	require.Equal(t, alertsRead, orgCov.metadata(public, nil, nil, coverageNow)[metaCodeScanningAlerts], "a public repository is scanned without a license")
+}
+
+// The private and internal repositories GitHub Code Security is disabled on
+// read "read" with no reason: the org listing answered, so zero alerts looked
+// like a clean scan. Their own setting says nothing scanned them.
+func TestAlertCoverage_CodeSecurityDisabledIsNotEnabled(t *testing.T) {
+	for _, visibility := range []string{"private", "internal"} {
+		r := repo{FullName: "example-org/" + visibility, Visibility: visibility}
+		cov := newAlertCoverage()
+		cov.set(r.FullName, kindCodeScanning, readFromSkip(skipNone, kindCodeScanning))
+		got := cov.metadata(r, map[string]string{metaCodeSecurity: settingDisabled}, nil, coverageNow)
+		require.Equal(t, alertsNotEnabled, got[metaCodeScanningAlerts], visibility)
+		require.Contains(t, got[metaCodeScanningAlertsReason], "GitHub Code Security is disabled", visibility)
+	}
+}
+
+// GitHub's 403 for a repository without Code Security is its answer, not a
+// failed read.
+func TestClassifyGHASErr_CodeSecurityMustBeEnabled(t *testing.T) {
+	err := &apiError{status: http.StatusForbidden, message: "Code Security must be enabled for this repository to use code scanning."}
+	require.Equal(t, skipNotEnabled, classifyGHASErr(err))
 }
 
 // Where the org listings are not served, each repository's own answer is
@@ -120,7 +149,7 @@ func TestAlertCoverage_AnsweredListingIsRead(t *testing.T) {
 	repos := ghasTestRepos()
 	_, _, _, cov := newTestCollector(srv).collectGHASCovered(t.Context(), srv.URL, "tok-coverage-read", repos)
 
-	live := cov.metadata(repos[0], nil, nil, coverageNow)
+	live := cov.metadata(repos[0], map[string]string{metaCodeSecurity: settingEnabled}, nil, coverageNow)
 	require.Equal(t, alertsRead, live[metaCodeScanningAlerts])
 	require.NotContains(t, live, metaCodeScanningAlertsReason)
 	require.Equal(t, alertsRead, live[metaSecretScanningAlerts])
@@ -135,7 +164,7 @@ var coverageNow = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 // the sweep never reached) keeps the stored coverage and its day unchanged, so a
 // repository read every sweep rewrites its asset once a day, not every sweep.
 func TestAlertCoverage_TransientAnswerKeepsTheStoredCoverage(t *testing.T) {
-	r := repo{FullName: "org/r"}
+	r := repo{FullName: "org/r", Visibility: "public"}
 	read := newAlertCoverage()
 	read.set(r.FullName, kindCodeScanning, readFromSkip(skipNone, kindCodeScanning))
 	require.Equal(t, "2026-12-23", read.metadata(r, nil, nil, coverageNow)[metaCodeScanningAlertsReadAt])

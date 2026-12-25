@@ -34,7 +34,7 @@ var assetFacetDims = `SELECT provider, type, kind, account_id, region, uniqExact
 		(kind, provider), (kind, account_id), (kind, region))`
 
 // assetTagKeyFacets counts the assets carrying each tag key, most used first,
-// estate-wide (kind '') and per kind, each list bounded by the limit.
+// estate-wide (the empty kind) and per kind, each list bounded by the limit.
 var assetTagKeyFacets = `SELECT kind, k, uniqExact(id) AS n
 	FROM (SELECT id, ` + kindExpr + ` AS kind, tags FROM assets FINAL WHERE ` + inventoryReadCond + `)
 	ARRAY JOIN mapKeys(tags) AS k
@@ -55,8 +55,8 @@ var assetTagValueFacets = `SELECT v, uniqExact(id) AS n FROM (
 	WHERE ` + inventoryReadCond + ` AND mapContains(cur_tags, ?)
 	GROUP BY v ORDER BY n DESC, v LIMIT ?`
 
-// assetOwnerFacets counts assets by normalised tag owner, estate-wide (kind
-// '') and per kind; %s is ownerTagExpr.
+// assetOwnerFacets counts assets by normalised tag owner, estate-wide (as
+// the empty kind) and per kind; %s is ownerTagExpr.
 var assetOwnerFacets = `SELECT kind, o, uniqExact(id) AS n FROM (
 		SELECT id, ` + kindExpr + ` AS kind, %s AS o FROM assets FINAL WHERE ` + inventoryReadCond + `)
 	WHERE o != '' GROUP BY GROUPING SETS ((kind, o), (o)) ORDER BY n DESC, o LIMIT ? BY kind`

@@ -236,10 +236,13 @@ type impactResp struct {
 	Dependents int `json:"dependents"`
 	// DependentsKnown is false when dependents could not be read in full:
 	// dependents is then unmeasured, and must render as unknown, never as "none".
-	DependentsKnown bool             `json:"dependents_known"`
-	Unused          bool             `json:"unused"`
-	Signals         []string         `json:"signals,omitempty"`
-	FixLocation     *fixLocationResp `json:"fix_location,omitempty"`
+	DependentsKnown bool `json:"dependents_known"`
+	// DependentsUnknownReason, beside dependents_known false, says why when it
+	// is the blast walk's reason (the resource is not in the graph yet).
+	DependentsUnknownReason string           `json:"dependents_unknown_reason,omitempty"`
+	Unused                  bool             `json:"unused"`
+	Signals                 []string         `json:"signals,omitempty"`
+	FixLocation             *fixLocationResp `json:"fix_location,omitempty"`
 }
 
 type fixLocationResp struct {
@@ -519,10 +522,10 @@ func ToResponse(fc FindingContext) Response {
 		},
 		Impact: impactResp{
 			Dependents:      fc.Impact.Dependents,
-			DependentsKnown: fc.Impact.DependentsKnown,
-			Unused:          fc.Impact.Unused,
-			Signals:         fc.Impact.Signals,
-			FixLocation:     fixLocationResponse(fc.Impact.FixLocation),
+			DependentsKnown: fc.Impact.DependentsKnown, DependentsUnknownReason: fc.Impact.DependentsUnknownReason,
+			Unused:      fc.Impact.Unused,
+			Signals:     fc.Impact.Signals,
+			FixLocation: fixLocationResponse(fc.Impact.FixLocation),
 		},
 	}
 	if sup := fc.Suppression; sup.Suppressed || sup.Expired {

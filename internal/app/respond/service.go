@@ -233,7 +233,7 @@ func (s *Service) blastRadiusFor(ctx context.Context, resourceID string) (radius
 	if errors.Is(err, asset.ErrNotFound) && errors.Is(walkErr, asset.ErrNotFound) {
 		// Neither its id nor its name names an asset: the resource is not
 		// collected or correlated yet, which is no failed walk.
-		return asset.BlastRadius{UnmeasuredReason: "the resource is not in the graph yet"}, false
+		return asset.BlastRadius{UnmeasuredReason: blastNotInGraph}, false
 	}
 	if err != nil || resolved == resourceID {
 		// Not fatal, but not a measurement either: the action is sized by a human.

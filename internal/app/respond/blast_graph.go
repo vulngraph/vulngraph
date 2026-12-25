@@ -18,6 +18,11 @@ const (
 	maxGraphEdges = 100
 )
 
+// blastNotInGraph is the unmeasured reason of a resource neither its id nor
+// its name names an asset for: it is not collected or correlated yet. Its
+// dependents are unknown for the same reason (assessImpact).
+const blastNotInGraph = "the resource is not in the graph yet"
+
 // RiskReader reads the finding rollup of resources. The asset API's risk
 // provider implements it.
 type RiskReader interface {

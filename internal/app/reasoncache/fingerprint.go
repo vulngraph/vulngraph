@@ -119,7 +119,15 @@ type FingerprintInput struct {
 // sit on its packages). Plans cached under v4 could call a floor-of-0 role's
 // damage limited, or rank a reachable image with KEV packages as clean; they
 // re-reason on their next Decide, at the same bounded cost as v2.
-const LogicVersion = "v5"
+//
+// v7: the decide prompt reads the dependents of a resource the graph does not
+// hold as unknown (the resource is not in the graph yet), never "nothing
+// routes to it (0 dependents)", and an owner routed through a weak repository
+// link is not called the declaring repository's CODEOWNERS. A stored plan now
+// records the version it was decided under (migration 00058), so a read shows
+// an older one stale and queues it for a fresh decision rather than waiting
+// for a Decide that a finding whose inputs never change never gets.
+const LogicVersion = "v7"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

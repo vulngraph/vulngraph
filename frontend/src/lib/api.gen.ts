@@ -4513,8 +4513,10 @@ export interface components {
             impact: {
                 /** @description Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false. */
                 dependents: number;
-                /** @description False when the dependents lookup failed or the collector could not read who relies on the resource — dependents is then unknown, not zero. */
+                /** @description False when the dependents lookup failed, the collector could not read who relies on the resource, or the resource is not in the inventory or graph — dependents is then unknown, not zero. */
                 dependents_known: boolean;
+                /** @description Beside dependents_known false, why, when it is the blast walk's own reason (for example "the resource is not in the graph yet"). */
+                dependents_unknown_reason?: string;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;
                 /** @description Evidence lines — what to look for before actioning. */

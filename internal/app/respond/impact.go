@@ -46,7 +46,11 @@ type ImpactAssessment struct {
 	// resource's inbound edges (asset.DependentsUnread). Dependents is then NOT a
 	// measurement: nothing may read it as "nothing relies on this".
 	DependentsKnown bool
-	Unused          bool
+	// DependentsUnknownReason, beside DependentsKnown false, says why when it
+	// is the blast walk's own reason: the resource is not in the inventory or
+	// graph, so there is nothing to read who relies on it from.
+	DependentsUnknownReason string
+	Unused                  bool
 	// Signals are human-readable evidence lines — the "what to look for before you
 	// action this" shown in the UI and injected into the reasoner prompt.
 	Signals     []string
@@ -74,6 +78,12 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 	imp := ImpactAssessment{
 		FixLocation:     fixLocationOf(pack.Provenance),
 		DependentsKnown: dependentsKnown && !asset.DependentsUnread(seed),
+	}
+	// An empty inbound-edge read of a resource the graph does not hold is no
+	// measurement: nothing could have pointed at it. Its dependents are
+	// unknown for the reason its blast radius is.
+	if seed.ID == "" && pack.Finding.ResourceID != "" && pack.Blast.UnmeasuredReason == blastNotInGraph {
+		imp.DependentsKnown, imp.DependentsUnknownReason = false, blastNotInGraph
 	}
 
 	// Dependents: distinct source assets across the inbound dependent edges.
@@ -106,6 +116,8 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 
 	// Dependents evidence — the core "will this break anything" line.
 	switch {
+	case imp.DependentsUnknownReason != "":
+		imp.Signals = append(imp.Signals, "dependents unknown — "+imp.DependentsUnknownReason+", so what relies on it cannot be read; verify before changing it")
 	case !imp.DependentsKnown:
 		imp.Signals = append(imp.Signals, "dependents unknown — what relies on this resource could not be read in full; verify before changing it")
 	case imp.Dependents == 0:

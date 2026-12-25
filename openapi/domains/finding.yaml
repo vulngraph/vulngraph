@@ -1004,7 +1004,8 @@ components:
           required: [dependents, dependents_known, unused]
           properties:
             dependents: { type: integer, description: "Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false." }
-            dependents_known: { type: boolean, description: "False when the dependents lookup failed or the collector could not read who relies on the resource — dependents is then unknown, not zero." }
+            dependents_known: { type: boolean, description: "False when the dependents lookup failed, the collector could not read who relies on the resource, or the resource is not in the inventory or graph — dependents is then unknown, not zero." }
+            dependents_unknown_reason: { type: string, description: "Beside dependents_known false, why, when it is the blast walk's own reason (for example \"the resource is not in the graph yet\")." }
             unused: { type: boolean, description: "Heuristic: the resource looks unused (stale / orphaned / inactive)." }
             signals: { type: array, items: { type: string }, description: "Evidence lines — what to look for before actioning." }
             fix_location:

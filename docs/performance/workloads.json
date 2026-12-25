@@ -6236,6 +6236,7 @@
         "module:internal/app/asset/repo_image_source.go",
         "module:internal/app/asset/repo_lineage.go",
         "module:internal/app/asset/repo_list.go",
+        "module:internal/app/asset/repo_list_stored_risk.go",
         "module:internal/app/asset/repo_locations.go",
         "module:internal/app/asset/repo_runtime.go",
         "module:internal/app/asset/repo_observation.go",

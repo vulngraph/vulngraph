@@ -124,7 +124,9 @@ func cypherRPCError(err error, args map[string]any) *rpcError {
 // id, type and name always lead; public_ip and domain are inventory
 // addresses attached after the query, not graph columns.
 func cypherNode(n explore.Node) map[string]any {
-	out := map[string]any{"id": n.ID, "type": n.Type, "name": n.Name}
+	// score_known as POST /api/graph/cypher serves it: false is unknown (a
+	// label with no score column, a package), so a missing score is never 0.
+	out := map[string]any{"id": n.ID, "type": n.Type, "name": n.Name, "score_known": n.ScoreKnown}
 	if n.PublicIP != "" {
 		out["public_ip"] = n.PublicIP
 	}

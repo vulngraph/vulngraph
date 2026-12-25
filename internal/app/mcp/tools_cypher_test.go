@@ -195,7 +195,7 @@ func (f resultCypher) RunCypher(context.Context, string, int, int) (explore.Resu
 // a zero flag is present rather than omitted.
 func TestRunCypher_NodesUseSchemaNamesAndTypes(t *testing.T) {
 	ec2 := explore.Node{ID: "i-0example", Type: "ec2_instance", Name: "web", Provider: "aws", AccountID: "111111111111",
-		Score: 80, Exposed: true, ToxicCombo: true, Public: true, Encryption: explore.EncryptionUnknown, MaxScore: 64,
+		Score: 80, ScoreKnown: true, Exposed: true, ToxicCombo: true, Public: true, Encryption: explore.EncryptionUnknown, MaxScore: 64,
 		InternetHops: explore.NewReachDistance(0)}
 	role := explore.Node{ID: "arn:aws:iam::111111111111:role/app", Type: "iam_role", Name: "app", Provider: "aws", TrustEntry: "service"}
 	repo := explore.Node{ID: "example-org/repo", Type: "github_repo", Name: "repo", Provider: "github"}
@@ -222,4 +222,8 @@ func TestRunCypher_NodesUseSchemaNamesAndTypes(t *testing.T) {
 	require.Equal(t, "github", g["provider"])
 	require.NotContains(t, g, "exposed", "Repo declares no signal columns")
 	require.NotContains(t, g, "score")
+	// score_known as the REST node carries it: a measured score on the
+	// instance, unknown on the repo (its label has no score column).
+	require.Equal(t, true, a["score_known"])
+	require.Equal(t, false, g["score_known"])
 }

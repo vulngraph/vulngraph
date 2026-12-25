@@ -10673,7 +10673,7 @@ var mutations = []Mutation{
 		Guard: "TestUnreachableGap", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_coverage.go",
 		Old:  "if !running || now.Sub(since) <= connector.DefaultStaleAfter || hasAssetIn(res, s) {",
-		New:  "if !running || hasAssetIn(res, s) {",
+		New:  "if !running || now.Sub(since) < 0 || hasAssetIn(res, s) {",
 		Why:  "one transient dial failure excludes a region, so its controls pass without it after a single bad sweep",
 	},
 	{

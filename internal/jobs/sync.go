@@ -632,7 +632,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				ids = append(ids, id)
 			}
 			enqueuePartialCorrelate(ids)
-
+			enqueueAdvisoryMatch(ctx, res.Assets, changedAssetIDs, currentHashes)
 		}
 	}
 

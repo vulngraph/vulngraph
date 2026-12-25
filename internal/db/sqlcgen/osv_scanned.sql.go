@@ -91,6 +91,55 @@ func (q *Queries) GetOSVScanStaleness(ctx context.Context) (GetOSVScanStalenessR
 	return i, err
 }
 
+const getPackagesScannedAt = `-- name: GetPackagesScannedAt :many
+SELECT o.ecosystem, o.name, o.version, o.scanned_at
+FROM osv_scanned_packages o
+JOIN (
+    SELECT
+        unnest($1::text[]) AS ecosystem,
+        unnest($2::text[])      AS name,
+        unnest($3::text[])   AS version
+) AS asked
+  ON asked.ecosystem = o.ecosystem
+ AND asked.name = o.name
+ AND asked.version = o.version
+`
+
+type GetPackagesScannedAtParams struct {
+	Ecosystems []string
+	Names      []string
+	Versions   []string
+}
+
+// Returns when each of the given packages was last scanned in full, for the
+// ones that have been. A package absent from the answer has never been checked
+// against advisories, which an asset read must show as not yet checked, never
+// as a clean zero.
+func (q *Queries) GetPackagesScannedAt(ctx context.Context, arg GetPackagesScannedAtParams) ([]OsvScannedPackage, error) {
+	rows, err := q.db.Query(ctx, getPackagesScannedAt, arg.Ecosystems, arg.Names, arg.Versions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OsvScannedPackage
+	for rows.Next() {
+		var i OsvScannedPackage
+		if err := rows.Scan(
+			&i.Ecosystem,
+			&i.Name,
+			&i.Version,
+			&i.ScannedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getScannedPackagesSince = `-- name: GetScannedPackagesSince :many
 SELECT ecosystem, name, version, scanned_at
 FROM osv_scanned_packages

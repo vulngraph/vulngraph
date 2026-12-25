@@ -2919,6 +2919,23 @@ export interface components {
             };
             /** Format: date-time */
             last_seen: string;
+            /** @description Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many of the repository's packages, have been checked against advisories (refresh_osv) yet. A package that is not_checked, or whose check could not be read (unknown), has risk_known false: its finding_count of 0 is not a clean result. Absent for other types. */
+            advisory_check?: {
+                /**
+                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). On a repository: not_checked when any package is, checked when every checkable one is.
+                 * @enum {string}
+                 */
+                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "unknown";
+                /** Format: date-time */
+                checked_at?: string;
+                reason?: string;
+                /** @description On a repository */
+                packages?: number;
+                /** @description On a repository */
+                not_checked?: number;
+                /** @description The repository lists more packages than were judged */
+                not_checked_lower_bound?: boolean;
+            };
             /**
              * @description Deployment environment, classified from env/environment/stage/tier tags (incl. namespaced keys), then metadata, then the Kubernetes namespace, then a named account/project id. "unknown" is a real state (nothing matched, or the evidence conflicted) and is treated as production wherever it guards a change.
              * @enum {string}

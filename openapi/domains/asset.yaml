@@ -475,6 +475,28 @@ components:
           description: Type-specific context (e.g. k8s namespace/cluster_ip/selector, dns target).
           additionalProperties: { type: string }
         last_seen: { type: string, format: date-time }
+        advisory_check:
+          type: object
+          description: >-
+            Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many
+            of the repository's packages, have been checked against advisories (refresh_osv) yet. A package that
+            is not_checked, or whose check could not be read (unknown), has risk_known false: its finding_count
+            of 0 is not a clean result. Absent for other types.
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum: [checked, not_checked, not_checkable, other_feed, unknown]
+              description: >-
+                checked: advisories were read in full after the package appeared (checked_at). not_checked: the
+                advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency).
+                other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does).
+                On a repository: not_checked when any package is, checked when every checkable one is.
+            checked_at: { type: string, format: date-time }
+            reason: { type: string }
+            packages: { type: integer, description: On a repository, the packages its SBOM lists that were judged (at most 2000). }
+            not_checked: { type: integer, description: On a repository, how many of those are not yet checked. }
+            not_checked_lower_bound: { type: boolean, description: The repository lists more packages than were judged, so not_checked is a floor. }
         environment:
           type: string
           enum: [prod, staging, dev, unknown]

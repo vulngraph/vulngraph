@@ -85,6 +85,14 @@ func (h *Handler) WithAssetPackageRisk(p asset.PackageRiskReader) *Handler {
 	return h
 }
 
+// WithAssetAdvisoryChecks says in the asset block whether a package, or a
+// repository's packages, were checked against advisories yet, as GET
+// /api/assets/{id} does. Without it advisory_check is absent.
+func (h *Handler) WithAssetAdvisoryChecks(r asset.AdvisoryCheckReader) *Handler {
+	h.assetAdvisories = r
+	return h
+}
+
 // assetDetail is the asset block of get_asset_context: GET /api/assets/{id}
 // (asset.NewDetailResponse, whose risk_known says whether its finding risk was
 // read), plus its first observation (null when unknown).
@@ -127,5 +135,6 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 		first = &a.FirstDiscoveredAt
 	}
 	risk = asset.FoldPackageRisk(ctx, h.assetPackageRisk, a, risk, riskKnown)
-	return assetDetail{AssetResponse: asset.NewDetailResponse(a, risk, riskKnown, owner, tier), FirstDiscoveredAt: first}
+	resp := asset.ApplyAdvisoryCheck(ctx, h.assetAdvisories, a, asset.NewDetailResponse(a, risk, riskKnown, owner, tier))
+	return assetDetail{AssetResponse: resp, FirstDiscoveredAt: first}
 }

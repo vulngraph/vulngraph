@@ -52,7 +52,13 @@ type Handler struct {
 	ownerTagKeys []string // nil = DefaultOwnerTagKeys
 	workloads    WorkloadReacher
 	packageRisk  PackageRiskReader
+	advisories   AdvisoryCheckReader
 }
+
+// WithAdvisoryChecks says on the single-asset read whether a package, or a
+// repository's packages, were checked against advisories yet. Without it
+// advisory_check is absent.
+func (h *Handler) WithAdvisoryChecks(r AdvisoryCheckReader) *Handler { h.advisories = r; return h }
 
 // WithPackageRisk rolls an image's package findings into its risk on the
 // single-asset read. Without it an image's risk is served unmeasured.
@@ -115,6 +121,9 @@ type AssetResponse struct {
 	Tags                 map[string]string `json:"tags,omitempty"`
 	Metadata             map[string]string `json:"metadata,omitempty"`
 	LastSeen             time.Time         `json:"last_seen"`
+	// AdvisoryCheck says whether a package, or a repository's SBOM packages,
+	// were checked against advisories yet (single-asset read only).
+	AdvisoryCheck *AdvisoryCheckResponse `json:"advisory_check,omitempty"`
 	// Environment is ClassifyEnvironment's verdict: prod|staging|dev|unknown,
 	// never omitted — "unknown" is a real answer. EnvironmentSource names the
 	// evidence ("tag:env", "account_id", "conflict:tag", …); empty when unknown.
@@ -237,7 +246,8 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	risk, riskKnown := h.riskFor(r.Context(), []string{id})
 	own := FoldPackageRisk(r.Context(), h.packageRisk, a, risk[id], riskKnown)
-	writeJSON(r.Context(), w, http.StatusOK, NewDetailResponse(a, own, riskKnown, owner, tier))
+	resp := ApplyAdvisoryCheck(r.Context(), h.advisories, a, NewDetailResponse(a, own, riskKnown, owner, tier))
+	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 
 // NewDetailResponse is the single-asset read, GET /api/assets/{id}, shared

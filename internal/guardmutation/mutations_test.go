@@ -5918,9 +5918,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestOSVWorker_DebianQueriesSourceNameAndVersion", Pkg: "./internal/jobs",
-		File: "internal/jobs/osv.go",
-		Old:  "				a.Metadata[pkginventory.MetaSourcePackage], a.Metadata[pkginventory.MetaSourceVersion])\n",
-		New:  "				a.Metadata[pkginventory.MetaSourcePackage], \"\")\n",
+		File: "internal/intel/osv/check.go",
+		Old:  "\t\tmeta[pkginventory.MetaSourcePackage], meta[pkginventory.MetaSourceVersion])\n",
+		New:  "\t\tmeta[pkginventory.MetaSourcePackage], \"\")\n",
 		Why:  "a binNMU is asked at its binary version, which Debian's source-versioned records do not describe",
 	},
 	{

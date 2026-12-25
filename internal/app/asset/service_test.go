@@ -455,6 +455,10 @@ func (f *fakeRepo) PackageRunners(_ context.Context, _ []string) ([]PackageRunne
 	return nil, nil
 }
 
+func (f *fakeRepo) DependencyPackageIDs(context.Context, string, int) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeRepo) LivePackageIDs(_ context.Context) (map[string]bool, error) {
 	return f.livePackages, nil
 }

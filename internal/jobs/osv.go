@@ -82,7 +82,7 @@ type OSVWorker struct {
 	departures departureReaders
 }
 
-func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) error {
+func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
 	// Nil querier: the feed is switched off (INTEL_OSV_DISABLED / OFFLINE_MODE)
 	// and the periodic is not scheduled; a stray job completes as a no-op.
 	if w.querier == nil {
@@ -152,16 +152,14 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	scan, err := w.assets.ScanLivePackages(ctx, func(coords []asset.PackageCoord) error {
 		for _, a := range coords {
 			eco := a.Metadata["ecosystem"]
-			name, version := distro.AdvisoryQuery(eco, a.Metadata["package"], a.Metadata["version"],
-				a.Metadata[pkginventory.MetaSourcePackage], a.Metadata[pkginventory.MetaSourceVersion])
-			p := osv.Package{Ecosystem: eco, Name: name, Version: version}
-			if p.Ecosystem == "" || p.Name == "" || p.Version == "" || p.Version == "0.0.0" {
+			p, state := osv.QueryFor(a.Metadata)
+			if state == asset.AdvisoryNotCheckable {
 				// 0.0.0 is GitHub's placeholder for indirect deps with no pinned version —
 				// OSV can't match without a real version, so skip rather than burn quota.
 				unverified[a.ID] = true
 				continue
 			}
-			if !osv.Supported(eco) {
+			if state == asset.AdvisoryOtherFeed {
 				// Amazon Linux / Oracle Linux are matched by the distro advisory
 				// feeds (distro_advisories.go); CentOS by nothing. Counted, never
 				// sent: one such query fails OSV's whole batch.
@@ -264,6 +262,9 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 	if err != nil {
 		return fmt.Errorf("Work: query osv: %w", err)
 	}
+	// What the querier itself could not read (a failed or deferred advisory
+	// hydrate) is retried soon, not at the next daily run (osvRetryIncomplete).
+	hydrateIncomplete := len(incomplete)
 	// An unsourced kernel asked by the source its version names
 	// (distro.UbuntuKernelSource) that OSV answers with nothing has not been
 	// shown clean: the inferred name may be one OSV does not know. It is
@@ -362,7 +363,7 @@ func (w *OSVWorker) Work(ctx context.Context, _ *river.Job[RefreshOSVArgs]) erro
 		Msg("osv inventory refreshed")
 	enqueueVMVuln(ctx)
 	enqueueBaseImages(ctx)
-	return nil
+	return osvRetryIncomplete(ctx, job, hydrateIncomplete)
 }
 
 // reconcile runs reconcileSupplyChain and logs its outcome. Best-effort: a

@@ -64,3 +64,20 @@ WHERE o.scanned_at < @cutoff
       AND live.name = o.name
       AND live.version = o.version
   );
+
+-- name: GetPackagesScannedAt :many
+-- Returns when each of the given packages was last scanned in full, for the
+-- ones that have been. A package absent from the answer has never been checked
+-- against advisories, which an asset read must show as not yet checked, never
+-- as a clean zero.
+SELECT o.ecosystem, o.name, o.version, o.scanned_at
+FROM osv_scanned_packages o
+JOIN (
+    SELECT
+        unnest(@ecosystems::text[]) AS ecosystem,
+        unnest(@names::text[])      AS name,
+        unnest(@versions::text[])   AS version
+) AS asked
+  ON asked.ecosystem = o.ecosystem
+ AND asked.name = o.name
+ AND asked.version = o.version;

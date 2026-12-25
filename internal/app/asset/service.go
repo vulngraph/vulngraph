@@ -47,6 +47,7 @@ type Repo interface {
 	LivePackageIDs(ctx context.Context) (map[string]bool, error)
 	PackageCoordsAfter(ctx context.Context, after string) ([]PackageCoord, string, error)
 	PackageRunners(ctx context.Context, packageIDs []string) ([]PackageRunner, error)
+	DependencyPackageIDs(ctx context.Context, repoID string, limit int) ([]string, error)
 	CountPackages(ctx context.Context) (int64, error)
 	ByIDs(ctx context.Context, ids []string) ([]Asset, error)
 	AccountTypesByIDs(ctx context.Context, ids []string) (map[string]AccountType, error)

@@ -203,7 +203,10 @@ type Handler struct {
 	// assetPackageRisk rolls an image's package findings into that risk; nil
 	// => an image's risk_known=false.
 	assetPackageRisk asset.PackageRiskReader
-	assetSummary     AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
+	// assetAdvisories says whether a package or a repository's packages were
+	// checked against advisories yet; nil => advisory_check is left out.
+	assetAdvisories asset.AdvisoryCheckReader
+	assetSummary    AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -220,6 +223,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed, " +
 			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED (risk_unknown_reason says why when it is not a failed read). " +
 			"On a container image, finding_count and max_score include the findings on the packages it ships (risk_includes_packages true); when those could not be read, risk_known is false. " +
+			"On a package, advisory_check.state not_checked means the advisory match has NOT REACHED it yet (risk_known is then false: 0 findings is not clean); on a github_repo, advisory_check counts its SBOM packages not yet checked (not_checked of packages). " +
 			"On an AWS IAM role or user, admin_known false means its admin signal is UNKNOWN (a policy, boundary or SCP was not fully read), never 'not admin'; is_admin is present only beside admin_known true, and admin_denies names the narrow Denies an admin holds (a region lock, a guardrail); admin_unless_scp true (beside admin_known false) means its own and boundary policies grant admin and only the unread SCPs keep it unknown: admin unconfirmed, never admin. " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{"asset_id": strProp("the asset id")}, "asset_id"),

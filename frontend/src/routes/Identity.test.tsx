@@ -237,6 +237,48 @@ test("Machine roles tab badge does not double-count overlapping populations", as
   expect(screen.queryByText(/11,?700/)).not.toBeInTheDocument();
 });
 
+// The admin chip and count read the server's admin verdict, never a policy
+// name: a role holding only AmazonEC2ContainerRegistryFullAccess was labelled
+// admin while the server said it is not.
+test("Machine roles admin chips and count come from the server admin verdict", async () => {
+  const role = (id: string, verdict: Record<string, boolean>, policies: string) => ({
+    id, type: "iam_role", name: id, provider: "aws", account_id: "111111111111",
+    metadata: { policies }, ...verdict,
+  });
+  server.use(
+    meHandler("viewer"),
+    censusHandler({ roles: { total: 4, by_class: { workload: 4 }, stale_by_class: {} } }),
+    http.get("/api/assets", ({ request }) => {
+      if (new URL(request.url).searchParams.get("type") !== "iam_role") {
+        return HttpResponse.json({ items: [], next_cursor: "" });
+      }
+      return HttpResponse.json({
+        items: [
+          role("ecr-pusher", { admin_known: true, is_admin: false }, '[{"name":"AmazonEC2ContainerRegistryFullAccess"}]'),
+          role("break-glass", { admin_known: true, is_admin: true }, '[{"name":"custom-all"}]'),
+          role("scp-gated", { admin_known: false, admin_grant: true, admin_unless_scp: true }, '[{"name":"AdministratorAccess"}]'),
+          role("unread", { admin_known: false }, ""),
+        ],
+        next_cursor: "",
+      });
+    }),
+  );
+
+  renderApp("/investigate/identity");
+  fireEvent.click(await screen.findByRole("button", { name: /Machine/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /IAM Roles/ }));
+
+  const row = async (name: string) => (await screen.findByText(name)).closest("button") as HTMLElement;
+  expect(await row("ecr-pusher")).not.toHaveTextContent(/admin/i);
+  expect(await row("break-glass")).toHaveTextContent(/admin/i);
+  expect(await row("break-glass")).not.toHaveTextContent(/admin (unconfirmed|unknown)/i);
+  expect(await row("scp-gated")).toHaveTextContent(/admin unconfirmed/i);
+  expect(await row("unread")).toHaveTextContent(/admin unknown/i);
+  expect(screen.getByText("1 admin")).toBeInTheDocument();
+  expect(screen.getByText("1 admin unconfirmed")).toBeInTheDocument();
+  expect(screen.queryByText(/admin policy/)).not.toBeInTheDocument();
+});
+
 // sort=risk ranks the whole estate and the API answers 400 when it is combined
 // with a type filter, so the machine-identity lists must use the inventory path.
 test("Machine identity lists never combine type with sort=risk", async () => {

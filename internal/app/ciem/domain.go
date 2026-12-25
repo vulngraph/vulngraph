@@ -52,7 +52,10 @@ import "time"
 // grant is stamped admin_grant, the census counts unconfirmed admins by
 // admin_grant and admin_unless_scp alone, and a Deny that takes admin away
 // is not admin even while the SCPs are unread.
-const LogicVersion = "v8"
+// v9: a grant held only under a service-prefixed resource tag Condition
+// (ec2:ResourceTag/*, s3:ExistingObjectTag/*) is an unknown escalation at
+// most medium, as one under aws:ResourceTag already was, never proven.
+const LogicVersion = "v9"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged

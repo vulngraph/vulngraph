@@ -37,6 +37,8 @@ func TestAnalyze_OnlyRestrictingConditionKeysLeaveAPathUnproven(t *testing.T) {
 		{"source ip", cond("IpAddress", "aws:SourceIp", "203.0.113.0/24"), nil, EscalationUnknown},
 		{"source vpc", cond("StringEquals", "aws:SourceVpc", "vpc-0example"), nil, EscalationUnknown},
 		{"resource tag", cond("StringEquals", "aws:ResourceTag/team", "ops"), nil, EscalationUnknown},
+		{"service resource tag", cond("StringEquals", "iam:ResourceTag/team", "ops"), nil, EscalationUnknown},
+		{"existing object tag", cond("StringEquals", "s3:ExistingObjectTag/team", "ops"), nil, EscalationUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			role := conditionRole(t, "holder", condAllow("iam:AttachRolePolicy", "*", tc.condition))
@@ -50,5 +52,39 @@ func TestAnalyze_OnlyRestrictingConditionKeysLeaveAPathUnproven(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, tc.want, f.Escalation)
 		})
+	}
+}
+
+// The live shape: a role may change attributes only of the instance tagged
+// with its own name (ec2:ResourceTag/Name), the instance it already runs on,
+// and holds no ec2:CreateTags to tag another. That grant was read as
+// unconditional and graded a proven escalation. A service-prefixed resource
+// tag restricts the holder as aws:ResourceTag does, so the path is unknown,
+// at most medium.
+func TestAnalyze_ServiceResourceTagConditionLeavesThePathUnknown(t *testing.T) {
+	role := conditionRole(t, "exit-node-role", condAllow("ec2:ModifyInstanceAttribute",
+		"arn:aws:ec2:us-east-2:111111111111:instance/*",
+		map[string]any{"StringEquals": map[string]any{"ec2:ResourceTag/Name": "exit-node-a"}}))
+	f, ok := findingsByRule(AnalyzeIAMAssets(t.Context(), []asset.Asset{role}), role.ID)["aws-privesc-18"]
+	require.True(t, ok)
+	require.Equal(t, EscalationUnknown, f.Escalation)
+	require.Contains(t, f.EscalationDetail, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)")
+	require.Equal(t, SeverityMedium, f.Severity)
+}
+
+func TestResourceTagKey(t *testing.T) {
+	for key, want := range map[string]bool{
+		"aws:resourcetag/team":         true,
+		"ec2:resourcetag/name":         true,
+		"secretsmanager:resourcetag/x": true,
+		"s3:existingobjecttag/env":     true,
+		"aws:requesttag/team":          false,
+		"aws:principaltag/team":        false,
+		"ec2:resourcetag":              false,
+		":resourcetag/team":            false,
+		"resourcetag/team":             false,
+		"aws:tagkeys":                  false,
+	} {
+		require.Equal(t, want, resourceTagKey(key), key)
 	}
 }

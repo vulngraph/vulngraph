@@ -740,7 +740,10 @@ export function iamLastUsedDays(meta: Record<string, string>, now: number): numb
 
 function PersonRow({ asset, isIamUser, onOpen }: { asset: Asset; isIamUser?: boolean; onOpen: (id: string) => void }) {
   const ps = dirProviderStyle(asset.provider);
-  const isAdmin = asset.metadata?.["is_admin"] === "true" || asset.tags?.["is_admin"] === "true";
+  // An AWS principal carries the server's admin verdict; a directory identity
+  // (Google Workspace) its own is_admin.
+  const admin: AdminStatus = asset.admin_known !== undefined ? adminStatus(asset)
+    : asset.metadata?.["is_admin"] === "true" || asset.tags?.["is_admin"] === "true" ? "admin" : null;
   const consoleAccess = asset.metadata?.["console_access"];
   const mfaEnabled = asset.metadata?.["mfa_enabled"];
   const noMfa = consoleAccess === "true" && mfaEnabled === "false";
@@ -777,7 +780,7 @@ function PersonRow({ asset, isIamUser, onOpen }: { asset: Asset; isIamUser?: boo
           <span className="truncate text-[13px] font-medium text-text">{displayName}</span>
           {inactive && <Chip cls="text-text-3 border-border-subtle bg-surface">inactive</Chip>}
           {suspended && <Chip cls="text-amber border-amber/30 bg-amber/10">suspended</Chip>}
-          {isAdmin && <Chip cls="text-red border-red/30 bg-red/10">admin</Chip>}
+          <AdminChip status={admin} />
           {noMfa && !inactive && <Chip cls="text-red border-red/30 bg-red/10">no MFA</Chip>}
           {mfaUnknown && !inactive && <Chip cls="text-text-3 border-border-subtle bg-surface">MFA unknown</Chip>}
         </div>
@@ -818,10 +821,26 @@ const CLOUD_PROVIDER: Record<string, { label: string; cls: string }> = {
 function cloudTypeStyle(t: string) { return CLOUD_TYPE[t] ?? { label: t, cls: "text-text-3 border-border-subtle bg-surface" }; }
 function cloudProviderStyle(p: string) { return CLOUD_PROVIDER[p] ?? { label: p, cls: "text-text-3 border-border-subtle bg-surface" }; }
 
-function isHighPrivilege(asset: Asset): boolean {
-  const policies = asset.metadata?.["policies"] ?? asset.metadata?.["roles"] ?? "";
-  const perms = asset.metadata?.["permissions"] ?? "";
-  return /AdministratorAccess|FullAccess|roles\/owner|roles\/editor|iam\.serviceAccounts\.actAs/i.test(policies + perms);
+// adminStatus is the server's admin verdict on a principal (admin_known,
+// is_admin, admin_grant, admin_unless_scp), the one definition the census and
+// the asset page use. A policy name is no verdict: a *FullAccess policy on one
+// service is not admin. "unconfirmed" is an admin-wide grant whose verdict is
+// unknown, "unknown" a principal whose policies, boundary or SCPs were not read
+// well enough to tell. null means no admin claim: known not-admin, or a type
+// the verdict is not stated for.
+export type AdminStatus = "admin" | "unconfirmed" | "unknown" | null;
+
+export function adminStatus(asset: Asset): AdminStatus {
+  if (asset.admin_known === undefined) return null;
+  if (asset.admin_known) return asset.is_admin ? "admin" : null;
+  return asset.admin_grant || asset.admin_unless_scp ? "unconfirmed" : "unknown";
+}
+
+function AdminChip({ status }: { status: AdminStatus }) {
+  if (status === "admin") return <Chip cls="text-red border-red/30 bg-red/10">admin</Chip>;
+  if (status === "unconfirmed") return <Chip cls="text-amber border-amber/30 bg-amber/10">admin unconfirmed</Chip>;
+  if (status === "unknown") return <Chip cls="text-text-3 border-border-subtle bg-surface">admin unknown</Chip>;
+  return null;
 }
 function isStale(asset: Asset): boolean {
   const keyAge = parseInt(asset.metadata?.["access_key_age_days"] ?? "0", 10);
@@ -855,7 +874,8 @@ function CloudRow({ asset, onOpen }: { asset: Asset; onOpen: (id: string) => voi
   const typeStyle = cloudTypeStyle(asset.type);
   const provStyle = cloudProviderStyle(asset.provider);
   const stale = isStale(asset);
-  const highPriv = isHighPrivilege(asset);
+  const admin = adminStatus(asset);
+  const highPriv = admin === "admin";
   const disabled = asset.metadata?.["disabled"] === "true";
   return (
     <button type="button" onClick={() => onOpen(asset.id)}
@@ -866,7 +886,7 @@ function CloudRow({ asset, onOpen }: { asset: Asset; onOpen: (id: string) => voi
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-[13px] font-medium text-text">{asset.name}</span>
-          {highPriv && <Chip cls="text-red border-red/30 bg-red/10">admin</Chip>}
+          <AdminChip status={admin} />
           {disabled && <Chip cls="text-text-3 border-border-subtle bg-surface">disabled</Chip>}
         </div>
         <span className="text-[11px] text-text-3 font-mono">{asset.account_id}</span>
@@ -1115,9 +1135,11 @@ function IamRoleSection({ roles, onOpen, byClass, total, staleTotal }: {
   const headingTotal = total ?? roles.length;
   const sampled = roles.length < headingTotal;
   const staleCount    = staleTotal ?? roles.filter(isStale).length;
-  // No server aggregate exists yet for "admin policy" / "score ≥70" roles —
-  // these remain counts over the loaded (risk-sorted) page only.
-  const highPrivCount = roles.filter(isHighPrivilege).length;
+  // The census's admin aggregate spans roles and users, and none exists for
+  // "score ≥70" roles, so these count the loaded (risk-sorted) page only, by
+  // each row's server admin verdict.
+  const adminCount = roles.filter(r => adminStatus(r) === "admin").length;
+  const unconfirmedAdminCount = roles.filter(r => adminStatus(r) === "unconfirmed").length;
   const highScoreCount = roles.filter(r => (r.max_score ?? 0) >= 70).length;
   // "machine roles assumed by workloads" was false for most of this population:
   // the census splits it into workload / SSO-human / AWS-IaC-plumbing /
@@ -1143,12 +1165,20 @@ function IamRoleSection({ roles, onOpen, byClass, total, staleTotal }: {
               {highScoreCount} score ≥70{sampled ? "+" : ""}
             </span>
           )}
-          {highPrivCount > 0 && (
+          {adminCount > 0 && (
             <span
               className="rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium text-red"
               title={sampleNote}
             >
-              {highPrivCount}{sampled ? "+" : ""} admin policy
+              {adminCount}{sampled ? "+" : ""} admin
+            </span>
+          )}
+          {unconfirmedAdminCount > 0 && (
+            <span
+              className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber"
+              title={`Admin-wide grant whose verdict is unconfirmed${sampleNote ? ` — ${sampleNote}` : ""}`}
+            >
+              {unconfirmedAdminCount}{sampled ? "+" : ""} admin unconfirmed
             </span>
           )}
           {staleCount > 0 && <span className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber">{staleCount} stale</span>}

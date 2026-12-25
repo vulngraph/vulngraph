@@ -35,19 +35,33 @@ const (
 // grant under it is as good as unconditional. A key ending in "/" matches the
 // key family. aws:PrincipalTag is evaluated from the holder's own tags when
 // they were read (principalTagVerdict), and restricts only when they were
-// not.
+// not. A tag on the resource is a key family under the global prefix and
+// under each service's own (ec2:ResourceTag/Name, s3:ExistingObjectTag/env),
+// which resourceTagKey matches.
 var restrictingKeys = []string{
 	"iam:policyarn",
 	"aws:calledvia", "aws:calledviafirst", "aws:calledvialast",
 	"aws:sourceip", "aws:sourcevpc", "aws:sourcevpce",
-	"aws:resourcetag/",
 	keyPassedToService,
 }
 
 func restricting(key string) bool {
-	return slices.ContainsFunc(restrictingKeys, func(k string) bool {
+	return resourceTagKey(key) || slices.ContainsFunc(restrictingKeys, func(k string) bool {
 		return key == k || strings.HasSuffix(k, "/") && strings.HasPrefix(key, k)
 	})
+}
+
+// resourceTagKey reports whether a lower-cased condition key reads a tag on
+// the resource acted on: <service>:resourcetag/<key> for any service (aws
+// included), or s3:existingobjecttag/<key>. Retagging a resource takes a
+// grant no rule requires, so such an Allow may cover only resources the
+// holder already controls, such as its own instance.
+func resourceTagKey(key string) bool {
+	service, rest, ok := strings.Cut(key, ":")
+	if !ok || service == "" {
+		return false
+	}
+	return strings.HasPrefix(rest, "resourcetag/") || strings.HasPrefix(key, "s3:existingobjecttag/")
 }
 
 // holderTags is what a Condition on aws:PrincipalTag is judged against: the

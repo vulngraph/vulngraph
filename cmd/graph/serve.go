@@ -331,7 +331,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
 	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).
-		WithRequeuer(enqueuer) // a plan decided under older reasoning logic is re-decided
+		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
 	// Risk score is the graph-engine-served post-BFS one where a graph engine tier holds the asset.

@@ -171,7 +171,9 @@ type Reasoning struct {
 	// (CurrentLogicVersion). Its Summary and Rationale are then withheld, never
 	// served as the live rationale beside evidence that may contradict them:
 	// they are kept in StaleSummary and StaleRationale, under StaleReason.
-	// Requeued says a fresh decision was queued by this read.
+	// Requeued says a fresh decision was queued by this read;
+	// NotRequeuedReason, beside a stale plan that was not, says why.
+	NotRequeuedReason   string
 	Stale               bool
 	LogicVersion        string
 	CurrentLogicVersion string

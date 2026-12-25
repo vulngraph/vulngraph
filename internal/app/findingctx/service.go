@@ -75,6 +75,7 @@ type Service struct {
 	resourceFindings ResourceFindings
 	installs         Installs // nil => install locations unknown
 	requeue          Requeuer // nil => a stale plan is shown stale, not requeued
+	reasoning        bool     // an LLM is configured, so a decision can be made again
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -89,8 +90,12 @@ func (s *Service) WithSuppressions(sp Suppressions) *Service { s.suppressions = 
 // package or container image finding names. Without it they are unknown.
 func (s *Service) WithInstalls(i Installs) *Service { s.installs = i; return s }
 
-// WithRequeuer wires the decision requeue a stale plan triggers.
-func (s *Service) WithRequeuer(r Requeuer) *Service { s.requeue = r; return s }
+// WithRequeuer wires the decision requeue a stale plan triggers; reasoning
+// says whether an LLM is configured to make the decision again.
+func (s *Service) WithRequeuer(r Requeuer, reasoning bool) *Service {
+	s.requeue, s.reasoning = r, reasoning
+	return s
+}
 
 // WithNotes wires the notes read. Without it NotesKnown is false.
 func (s *Service) WithNotes(n Notes) *Service { s.notes = n; return s }
@@ -296,7 +301,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 			DecidedAt:  reasonEntry.DecidedAt,
 		}
 		reconcileBlast(out.Reasoning, pack.Blast)
-		s.markStale(ctx, f, out.Reasoning, reasonEntry)
+		s.markStale(ctx, f, out.Reasoning, reasonEntry, suppressionKnown && suppression.Suppressed, requeueAllowed(ctx))
 	}
 	_, scoped := estatescope.From(ctx)
 	out.Where = buildWhere(out, scoped)

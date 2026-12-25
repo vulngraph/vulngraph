@@ -78,7 +78,7 @@ export function ReasoningTrace({ reasoning, liveBlast }: { reasoning: Reasoning;
         : r.summary || r.rationale || "Plan proposed.",
       sub: r.stale ? (r.stale_summary && r.stale_rationale ? r.stale_rationale : undefined) : r.summary && r.rationale ? r.rationale : undefined,
       caveat: r.stale
-        ? `Stale: ${r.stale_reason ?? "decided under older reasoning logic"}. ${r.requeued ? "A fresh decision is queued." : "A fresh decision is queued on the next read."}`
+        ? `Stale: ${r.stale_reason ?? "decided under older reasoning logic"}. ${r.requeued ? "A fresh decision is queued." : `It is not being decided again: ${r.not_requeued_reason ?? "no fresh decision was queued"}.`}`
         : withdrawn
           ? "This plan was reasoned over a blast radius of 0 that is now unmeasured: anything it says about a zero or empty blast radius does not hold. It is re-reasoned on the next decision."
           : undefined,

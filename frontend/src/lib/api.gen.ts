@@ -4379,8 +4379,10 @@ export interface components {
                 stale_summary?: string;
                 /** @description A stale plan's rationale, kept for reference, never the current rationale. */
                 stale_rationale?: string;
-                /** @description True when this read queued a fresh decision for a stale plan. */
+                /** @description True when this read queued a fresh decision for a stale plan. Only an admin's or a signed-in session's read queues one; an API key or agent read never spends an LLM call. */
                 requeued?: boolean;
+                /** @description Beside a stale plan that was not queued, why: the finding is resolved, suppressed, alert-only or below the reasoning threshold, no LLM is configured, the read may not spend an LLM call, or the queue refused it. */
+                not_requeued_reason?: string;
             };
             exposure: {
                 /** @description Current finding evidence of a public grant or endpoint. */

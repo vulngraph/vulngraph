@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
@@ -228,6 +229,7 @@ type reasoningResp struct {
 	StaleSummary        string `json:"stale_summary,omitempty"`
 	StaleRationale      string `json:"stale_rationale,omitempty"`
 	Requeued            bool   `json:"requeued,omitempty"`
+	NotRequeuedReason   string `json:"not_requeued_reason,omitempty"`
 }
 
 // impactResp is the "safe to fix" context: what depends on the resource, whether
@@ -550,7 +552,7 @@ func ToResponse(fc FindingContext) Response {
 			Stale: fc.Reasoning.Stale, LogicVersion: fc.Reasoning.LogicVersion,
 			CurrentLogicVersion: fc.Reasoning.CurrentLogicVersion, StaleReason: fc.Reasoning.StaleReason,
 			StaleSummary: fc.Reasoning.StaleSummary, StaleRationale: fc.Reasoning.StaleRationale,
-			Requeued: fc.Reasoning.Requeued,
+			Requeued: fc.Reasoning.Requeued, NotRequeuedReason: fc.Reasoning.NotRequeuedReason,
 		}
 	}
 	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)
@@ -653,4 +655,19 @@ func codeLinkResponses(links []CodeLink) []codeLinkResp {
 		out = append(out, codeLinkResp(l))
 	}
 	return out
+}
+
+// requeueAllowed reports whether a read may queue a fresh decision for a
+// stale plan, an LLM call: an admin's read, or a signed-in session's. An API
+// key, an agent token or the synthetic BYPASS_AUTH user never spends one.
+func requeueAllowed(ctx context.Context) bool {
+	u, ok := auth.UserFromContext(ctx)
+	if !ok || auth.BypassFromContext(ctx) {
+		return false
+	}
+	if u.Role == auth.RoleAdmin {
+		return true
+	}
+	_, key := auth.APIKeyFromContext(ctx)
+	return !key
 }

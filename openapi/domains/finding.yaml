@@ -856,7 +856,8 @@ components:
             stale_reason: { type: string, description: "Why the plan is stale, naming both versions." }
             stale_summary: { type: string, description: "A stale plan's summary, kept for reference, never the current rationale." }
             stale_rationale: { type: string, description: "A stale plan's rationale, kept for reference, never the current rationale." }
-            requeued: { type: boolean, description: "True when this read queued a fresh decision for a stale plan." }
+            requeued: { type: boolean, description: "True when this read queued a fresh decision for a stale plan. Only an admin's or a signed-in session's read queues one; an API key or agent read never spends an LLM call." }
+            not_requeued_reason: { type: string, description: "Beside a stale plan that was not queued, why: the finding is resolved, suppressed, alert-only or below the reasoning threshold, no LLM is configured, the read may not spend an LLM call, or the queue refused it." }
         exposure:
           type: object
           properties:

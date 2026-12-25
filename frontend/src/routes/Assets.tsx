@@ -28,7 +28,10 @@ export function Assets() {
   const view = useMemo(() => parseAssetView(location.search as Record<string, unknown>), [location.search]);
   const setView = (v: AssetView) => void navigate({ to: "/investigate/assets", search: assetViewToSearch(v) as Record<string, string> });
 
-  const facets = useAssetFacets();
+  const facets = useAssetFacets(view.kind);
+  // The filter counts are the tab's own: while another tab's are still shown
+  // (kept so the tabs stay up), the filters show none rather than those.
+  const scoped = facets.data?.kind === view.kind ? facets.data : undefined;
   const list = useAssetList(view);
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const first = list.data?.pages[0];
@@ -95,8 +98,8 @@ export function Assets() {
 
       <KindTabs view={view} facets={facets.data} onChange={setView} />
       <div role="tabpanel" id={KIND_PANEL_ID} aria-labelledby={`asset-kind-tab-${view.kind || "all"}`}>
-      <SearchBox view={view} facets={facets.data} onChange={setView} />
-      <FilterBar view={view} facets={facets.data} onChange={setView} />
+      <SearchBox view={view} facets={scoped} onChange={setView} />
+      <FilterBar view={view} facets={scoped} onChange={setView} />
 
       {ranked && (
         <p className="mb-2 text-[11px] text-text-3" role="note">

@@ -27,8 +27,10 @@ type listFake struct {
 	runnersErr error
 	listErr    error
 	listCalls  []Filter
-	// ownerFacets and ownerLikeKeys back OwnerFacets and OwnerLikeTagKeys.
-	ownerFacets   []FacetCount
+	// ownerFacets, tagKeyFacets and ownerLikeKeys back OwnerFacets,
+	// TagKeyFacets (nil: unreadable) and OwnerLikeTagKeys.
+	ownerFacets   FacetLists
+	tagKeyFacets  FacetLists
 	ownerLikeKeys []FacetCount
 }
 
@@ -78,8 +80,9 @@ func (f *listFake) ImageWorkloads(context.Context, []string) (map[string]RunnerC
 func (f *listFake) AccountNames(context.Context) (map[string]string, error) { return f.names, nil }
 
 func (f *listFake) FacetDims(context.Context) (FacetDims, error) {
-	d := FacetDims{ByProvider: map[string]int{}, ByType: map[string]int{}, ByKind: map[string]int{},
-		ByAccount: map[string]int{}, ByRegion: map[string]int{}}
+	d := newFacetDims()
+	d.ByKind = map[string]int{}
+	perKind := map[Kind]FacetDims{}
 	for _, a := range f.assets {
 		d.Total++
 		d.ByProvider[string(a.Provider)]++
@@ -87,23 +90,35 @@ func (f *listFake) FacetDims(context.Context) (FacetDims, error) {
 		d.ByKind[string(KindOf(a.Type))]++
 		d.ByAccount[a.AccountID]++
 		d.ByRegion[a.Region]++
+		k, ok := perKind[KindOf(a.Type)]
+		if !ok {
+			k = newFacetDims()
+			perKind[KindOf(a.Type)] = k
+		}
+		k.ByProvider[string(a.Provider)]++
+		k.ByAccount[a.AccountID]++
+		k.ByRegion[a.Region]++
 	}
+	d.Kinds = splitByKind(d, perKind)
 	return d, nil
 }
 
-func (f *listFake) TagKeyFacets(context.Context) ([]FacetCount, bool, error) {
-	return nil, false, errors.New("tag keys unreadable")
+func (f *listFake) TagKeyFacets(context.Context) (FacetLists, error) {
+	if f.tagKeyFacets != nil {
+		return f.tagKeyFacets, nil
+	}
+	return nil, errors.New("tag keys unreadable")
 }
 
 func (f *listFake) TagValueFacets(context.Context, string) ([]FacetCount, bool, error) {
 	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
 }
 
-func (f *listFake) OwnerFacets(context.Context, []string) ([]FacetCount, bool, error) {
+func (f *listFake) OwnerFacets(context.Context, []string) (FacetLists, error) {
 	if f.ownerFacets != nil {
-		return f.ownerFacets, false, nil
+		return f.ownerFacets, nil
 	}
-	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
+	return FacetLists{"": {Items: []FacetCount{{Value: "payments", Count: 2}}}}, nil
 }
 
 func (f *listFake) OwnerLikeTagKeys(context.Context) ([]FacetCount, bool, error) {
@@ -590,6 +605,60 @@ func TestFacets(t *testing.T) {
 	require.False(t, got.TagKeys.Known, "an unread tag-key list is unknown, not empty")
 	require.True(t, got.Owners.Known)
 	require.Contains(t, got.Unknown, "environment")
+}
+
+// Inside the Cloud & infrastructure tab an account read 20,069 while the tab
+// held 19,806, and GitHub's code assets were offered as a provider: the
+// counts were estate-wide. ?kind= scopes every count and list to the kind;
+// the tabs' own counts stay estate-wide, and a bad kind is refused.
+func TestFacets_ScopedToKind(t *testing.T) {
+	lf := newListFake()
+	lf.assets["img"] = Asset{ID: "img", Type: "container_image", AccountID: "111"}
+	lf.assets["repo"] = Asset{ID: "repo", Type: "github_repo", Provider: ProviderGitHub}
+	lf.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance", Provider: ProviderAWS, AccountID: "111", Region: "eu-west-1"}
+	lf.tagKeyFacets = FacetLists{
+		"":           {Items: []FacetCount{{Value: "team", Count: 3}}},
+		KindResource: {Items: []FacetCount{{Value: "team", Count: 1}}},
+	}
+	lf.ownerFacets = FacetLists{
+		"":           {Items: []FacetCount{{Value: "payments", Count: 3}}, Truncated: true},
+		KindResource: {Items: []FacetCount{{Value: "payments", Count: 1}}},
+	}
+	get := func(query string) (int, FacetsResponse) {
+		rec := httptest.NewRecorder()
+		listHandler(lf, nil, nil).Facets(rec, httptest.NewRequest(http.MethodGet, "/api/assets/facets"+query, nil))
+		var got FacetsResponse
+		if rec.Code == http.StatusOK {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		}
+		return rec.Code, got
+	}
+
+	code, got := get("?kind=resource")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, KindResource, got.Kind)
+	require.Equal(t, 1, got.Total)
+	require.Equal(t, map[string]int{"aws": 1}, got.ByProvider, "the code tab's GitHub assets are not offered on the cloud tab")
+	require.Equal(t, map[string]int{"ec2_instance": 1}, got.ByType)
+	require.Equal(t, map[string]int{"eu-west-1": 1}, got.ByRegion)
+	require.Equal(t, []accountFacet{{ID: "111", Count: 1}}, got.Accounts, "the image in the same account is the software tab's")
+	require.Equal(t, []facetValue{{Value: "team", Count: 1}}, got.TagKeys.Items)
+	require.Equal(t, []facetValue{{Value: "payments", Count: 1}}, got.Owners.Items)
+	require.False(t, got.Owners.Truncated)
+	counts := map[Kind]int{}
+	for _, k := range got.Kinds {
+		counts[k.ID] = k.Count
+	}
+	require.Equal(t, map[Kind]int{KindResource: 1, KindCode: 1, KindSoftware: 1, KindIdentity: 0}, counts, "the tabs stay estate-wide")
+
+	_, all := get("")
+	require.Equal(t, Kind(""), all.Kind)
+	require.Equal(t, 3, all.Total)
+	require.Equal(t, []accountFacet{{ID: "111", Count: 2}}, all.Accounts)
+	require.True(t, all.Owners.Truncated)
+
+	code, _ = get("?kind=planet")
+	require.Equal(t, http.StatusBadRequest, code)
 }
 
 // A list without its reader wired is 503, after the query is validated.

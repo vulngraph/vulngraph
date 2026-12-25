@@ -926,12 +926,16 @@ export async function fetchAssetsForExport(view: AssetView): Promise<AssetExport
   }
 }
 
-// useAssetFacets fetches the counts beside the Assets page's filter chips.
-export function useAssetFacets() {
+// useAssetFacets fetches the counts beside the Assets page's filter chips,
+// within the kind tab ("" is every kind), so a count is what selecting it
+// returns in that tab. Switching tabs keeps the last counts until the new
+// ones arrive, rather than dropping the tabs.
+export function useAssetFacets(kind: string) {
   return useQuery({
-    queryKey: ["asset-facets"],
-    queryFn: () => api.get<AssetFacets>("/api/assets/facets"),
+    queryKey: ["asset-facets", kind],
+    queryFn: () => api.get<AssetFacets>(kind ? `/api/assets/facets?kind=${encodeURIComponent(kind)}` : "/api/assets/facets"),
     staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 }
 

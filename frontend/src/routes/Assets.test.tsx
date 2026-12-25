@@ -22,6 +22,11 @@ const facets = {
   unknown_counts: ["environment", "running"],
 };
 
+// The facets answer within the kind asked for, and say which.
+function facetsFor(request: Request) {
+  return { ...facets, kind: new URL(request.url).searchParams.get("kind") ?? "" };
+}
+
 const base = {
   graph_base_score: 0, risk_known: true, finding_count: 0, max_score: 0, last_seen: "2026-06-14T00:00:00Z",
   environment: "unknown", environment_source: "", owner_known: false, why_known: true, exposure_known: true,
@@ -48,7 +53,7 @@ const openssl = {
 function serve(list: (url: URL) => Record<string, unknown>) {
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/facets", ({ request }) => HttpResponse.json(facetsFor(request))),
     http.get("/api/assets", ({ request }) => HttpResponse.json(list(new URL(request.url)))),
   );
 }
@@ -152,6 +157,67 @@ test("filters and the search live in the URL and reach the request, in every sor
   await waitFor(() => expect(seen.some((s) => s.get("kev") === "true" && s.get("q") === "10.1.0.0/16")).toBe(true));
 });
 
+// The filter counts were estate-wide inside a kind tab (an account larger than
+// the tab). They are asked for within the tab's kind, and a tab's counts are
+// not shown under another tab while its own load.
+test("the filter counts are the kind tab's own", async () => {
+  const asked: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", ({ request }) => {
+      const kind = new URL(request.url).searchParams.get("kind") ?? "";
+      asked.push(kind);
+      return HttpResponse.json({ ...facets, kind, by_provider: kind === "code" ? { github: 1 } : { aws: 3 } });
+    }),
+    http.get("/api/assets", ({ request }) => HttpResponse.json({ items: new URL(request.url).searchParams.get("kind") === "code" ? [repo] : [ec2], sort: "last_seen" })),
+  );
+  renderApp("/investigate/assets");
+  await screen.findByText("web");
+  expect(asked[0]).toBe("resource");
+  fireEvent.click(screen.getByRole("button", { name: /Provider: all/ }));
+  expect(screen.getByRole("menuitemradio", { name: /AWS/ })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitemradio", { name: /GitHub/ })).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.click(within(screen.getByRole("tablist", { name: "Asset kind" })).getByRole("tab", { name: /Code/ }));
+  await screen.findByText("app");
+  await waitFor(() => expect(asked).toContain("code"));
+  fireEvent.click(screen.getByRole("button", { name: /Provider: all/ }));
+  expect(await screen.findByRole("menuitemradio", { name: /GitHub/ })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitemradio", { name: /AWS/ })).not.toBeInTheDocument();
+});
+
+// While the kinds loaded, the page drew only "All kinds" and its definition
+// over a list of one kind. It draws a placeholder instead.
+test("the kind tabs are a placeholder until the kinds arrive", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", async ({ request }) => { await gate; return HttpResponse.json(facetsFor(request)); }),
+    http.get("/api/assets", () => HttpResponse.json({ items: [ec2], sort: "last_seen" })),
+  );
+  renderApp("/investigate/assets");
+  await screen.findByText("web");
+  expect(screen.getByText("Loading kinds…")).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: /All kinds/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Every kind of asset together/)).not.toBeInTheDocument();
+  release();
+  expect(await screen.findByRole("tab", { name: /Cloud & infrastructure/ })).toHaveAttribute("aria-selected", "true");
+});
+
+// The owner menu offered only tag owners: a CODEOWNERS or IaC team the filter
+// matches could not be picked. A typed team is offered as itself.
+test("the owner menu takes a team it does not list", async () => {
+  const owners: (string | null)[] = [];
+  serve((u) => { owners.push(u.searchParams.get("owner")); return { items: [ec2], sort: "last_seen" }; });
+  renderApp("/investigate/assets");
+  await screen.findByText("web");
+  fireEvent.click(screen.getByRole("button", { name: /Owner: any/ }));
+  fireEvent.change(screen.getByLabelText("filter…"), { target: { value: "repo:example-org/infra" } });
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Owner: repo:example-org\/infra/ }));
+  await waitFor(() => expect(owners).toContain("repo:example-org/infra"));
+});
+
 test("the provider menu names assets tied to no cloud account", async () => {
   serve(() => ({ items: [ec2], sort: "last_seen" }));
   renderApp("/investigate/assets");
@@ -165,7 +231,7 @@ test("CSV export reads every page with the view's filters", async () => {
   const exports: URLSearchParams[] = [];
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/facets", ({ request }) => HttpResponse.json(facetsFor(request))),
     http.get("/api/assets", ({ request }) => {
       const u = new URL(request.url);
       if (u.searchParams.get("limit") === "100") exports.push(u.searchParams);
@@ -197,7 +263,7 @@ test("a refused cursor restarts the list instead of resending it", async () => {
   const cursors: string[] = [];
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/facets", ({ request }) => HttpResponse.json(facetsFor(request))),
     http.get("/api/assets", ({ request }) => {
       const c = new URL(request.url).searchParams.get("cursor") ?? "";
       cursors.push(c);
@@ -300,7 +366,7 @@ test("a tag's empty value is a tag of its own, not any value", async () => {
   const tags: string[][] = [];
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/facets", ({ request }) => HttpResponse.json(facetsFor(request))),
     http.get("/api/assets/tag-values", () => HttpResponse.json({ key: "team", truncated: false, values: [{ value: "", count: 1 }, { value: "payments", count: 2 }] })),
     http.get("/api/assets", ({ request }) => {
       tags.push(new URL(request.url).searchParams.getAll("tag"));
@@ -320,7 +386,7 @@ test("a tag's empty value is a tag of its own, not any value", async () => {
 test("an export that hits its request bound says it is incomplete and why", async () => {
   server.use(
     meHandler("viewer"),
-    http.get("/api/assets/facets", () => HttpResponse.json(facets)),
+    http.get("/api/assets/facets", ({ request }) => HttpResponse.json(facetsFor(request))),
     http.get("/api/assets", ({ request }) => {
       const c = new URL(request.url).searchParams.get("cursor") ?? "0";
       // An environment-filtered page can be empty and still continue.

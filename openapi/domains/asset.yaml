@@ -53,14 +53,18 @@ components:
         tags: [assets]
         summary: Counts beside the Assets page filter chips
         description: >-
-          Estate-wide counts of the live inventory by distinct id, not narrowed by the page's other filters.
+          Counts of the live inventory by distinct id, within the kind asked for (estate-wide without one),
+          not narrowed by the page's other filters. The kinds list, the tabs' counts, is always estate-wide.
           A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
+        parameters:
+          - { name: kind, in: query, required: false, schema: { type: string, enum: [resource, code, software, identity] } }
         responses:
           '200':
             description: The filter counts.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/AssetFacets' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
@@ -368,12 +372,16 @@ components:
         issues_at_least: { type: boolean }
     AssetFacets:
       type: object
-      required: [total, kinds, by_provider, by_type, by_region, accounts, tag_keys, owners, unknown_counts]
+      required: [kind, total, kinds, by_provider, by_type, by_region, accounts, tag_keys, owners, unknown_counts]
       properties:
+        kind:
+          type: string
+          enum: ['', resource, code, software, identity]
+          description: The kind every count but kinds is within; empty is estate-wide.
         total: { type: integer }
         kinds:
           type: array
-          description: Every kind, in page order, with its one-line definition.
+          description: Every kind, in page order, with its one-line definition and its estate-wide count (the tabs).
           items:
             type: object
             required: [id, label, definition, count]

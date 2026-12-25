@@ -216,7 +216,7 @@ export interface paths {
         };
         /**
          * Counts beside the Assets page filter chips
-         * @description Estate-wide counts of the live inventory by distinct id, not narrowed by the page's other filters. A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
+         * @description Counts of the live inventory by distinct id, within the kind asked for (estate-wide without one), not narrowed by the page's other filters. The kinds list, the tabs' counts, is always estate-wide. A filter whose count is not computed cheaply is listed in unknown_counts and has no count.
          */
         get: operations["getAssetFacets"];
         put?: never;
@@ -3066,8 +3066,13 @@ export interface components {
             items: components["schemas"]["AssetFacetValue"][];
         };
         AssetFacets: {
+            /**
+             * @description The kind every count but kinds is within; empty is estate-wide.
+             * @enum {string}
+             */
+            kind: "" | "resource" | "code" | "software" | "identity";
             total: number;
-            /** @description Every kind, in page order, with its one-line definition. */
+            /** @description Every kind, in page order, with its one-line definition and its estate-wide count (the tabs). */
             kinds: {
                 /** @enum {string} */
                 id: "resource" | "code" | "software" | "identity";
@@ -7272,7 +7277,9 @@ export interface operations {
     };
     getAssetFacets: {
         parameters: {
-            query?: never;
+            query?: {
+                kind?: "resource" | "code" | "software" | "identity";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7288,6 +7295,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetFacets"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
         };

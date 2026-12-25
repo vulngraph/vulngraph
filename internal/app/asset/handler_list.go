@@ -226,9 +226,11 @@ func footprintFor(it ListedAsset) *FootprintResponse {
 }
 
 // FacetsResponse is GET /api/assets/facets: the counts beside the filter
-// chips, estate-wide. A dimension the counts cannot be read for cheaply is
-// listed in unknown_counts, never shown as zero.
+// chips, within ?kind= when given (Kind says which; "" is estate-wide). The
+// kinds list, the tabs' counts, is always estate-wide. A dimension the counts
+// cannot be read for cheaply is listed in unknown_counts, never shown as zero.
 type FacetsResponse struct {
+	Kind       Kind              `json:"kind"`
 	Total      int               `json:"total"`
 	Kinds      []kindFacet       `json:"kinds"`
 	ByProvider map[string]int    `json:"by_provider"`
@@ -275,7 +277,16 @@ func (h *Handler) Facets(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Unavailable("the asset list is not available"))
 		return
 	}
-	f, err := h.list.Facets(r.Context())
+	var kind Kind
+	if raw := r.URL.Query().Get("kind"); raw != "" {
+		k, ok := ParseKind(raw)
+		if !ok {
+			errs.WriteHTTPError(w, errs.InvalidInput("kind must be one of resource, code, software, identity"))
+			return
+		}
+		kind = k
+	}
+	f, err := h.list.Facets(r.Context(), kind)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("asset facets failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to count assets"))
@@ -288,7 +299,7 @@ func (h *Handler) Facets(w http.ResponseWriter, r *http.Request) {
 // ProviderUnattributed, the value ?provider= filters it by.
 func NewFacetsResponse(f Facets) FacetsResponse {
 	resp := FacetsResponse{
-		Total: f.Total, ByType: f.ByType, ByRegion: f.ByRegion,
+		Kind: f.Kind, Total: f.Total, ByType: f.ByType, ByRegion: f.ByRegion,
 		ByProvider: NewSummaryResponse(Summary{ByProvider: f.ByProvider}).ByProvider,
 		TagKeys:    facetList(f.TagKeys, f.TagKeysKnown, f.TagKeysTruncated),
 		Owners:     facetList(f.Owners, f.OwnersKnown, f.OwnersTruncated),

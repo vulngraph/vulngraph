@@ -88,9 +88,9 @@ type ListRepo interface {
 	ImageWorkloads(ctx context.Context, imageIDs []string) (map[string]RunnerCount, error)
 	AccountNames(ctx context.Context) (map[string]string, error)
 	FacetDims(ctx context.Context) (FacetDims, error)
-	TagKeyFacets(ctx context.Context) ([]FacetCount, bool, error)
+	TagKeyFacets(ctx context.Context) (FacetLists, error)
 	TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error)
-	OwnerFacets(ctx context.Context, keys []string) ([]FacetCount, bool, error)
+	OwnerFacets(ctx context.Context, keys []string) (FacetLists, error)
 	OwnerLikeTagKeys(ctx context.Context) ([]FacetCount, bool, error)
 }
 

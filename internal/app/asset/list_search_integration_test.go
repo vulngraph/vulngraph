@@ -181,15 +181,30 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	vals, _, err := repo.TagValueFacets(ctx, "team")
 	require.NoError(t, err)
 	require.Contains(t, vals, FacetCount{Value: " Payments ", Count: countOf(vals, " Payments ")})
-	owners, _, err := repo.OwnerFacets(ctx, keys)
+	byKind, err := repo.OwnerFacets(ctx, keys)
 	require.NoError(t, err)
+	owners := byKind[""].Items
 	require.Positive(t, countOf(owners, "data"))
 	require.Positive(t, countOf(owners, "jane.doe"), "an email owner tag is counted under its canonical key")
 	require.Zero(t, countOf(owners, "jane.doe@example.com"))
 	require.Positive(t, countOf(owners, "jane"), "the facet folds a handle carrying an email to its local part")
 	require.Zero(t, countOf(owners, "jane@example.com"))
-	_, _, err = repo.TagKeyFacets(ctx)
+	tagKeys, err := repo.TagKeyFacets(ctx)
 	require.NoError(t, err)
+	// Each kind counts only its own assets: a kind's per-kind list and
+	// dimensions never exceed the estate's, and the kinds' totals add up.
+	sum := 0
+	for _, k := range Kinds {
+		sum += dims.Kinds[k].Total
+		for acct, n := range dims.Kinds[k].ByAccount {
+			require.LessOrEqual(t, n, dims.ByAccount[acct])
+		}
+		require.Contains(t, tagKeys, k)
+		require.Equal(t, dims.ByKind[string(k)], dims.Kinds[k].Total)
+	}
+	require.GreaterOrEqual(t, sum, dims.Total, "an asset whose type changed may hold a row in two kinds")
+	require.Positive(t, dims.Kinds[KindSoftware].Total)
+	require.Zero(t, dims.Kinds[KindResource].ByType["package"], "a package is never counted in the resource tab")
 	names2, err := repo.AccountNames(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "payments-prod", names2[acctA])

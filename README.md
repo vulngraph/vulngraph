@@ -45,7 +45,7 @@ Evaluating an infrastructure graph such as Cartography or a commercial CNAPP? St
 Event-driven refresh covers GitHub webhooks, writes in an AWS account's CloudTrail history, EC2
 security-group rule changes and signed change notifications from your cloud providers.
 
-![On the bundled demo estate, a question typed in plain English becomes a Cypher query and a graph. Attack paths highlights the route from the internet through a web server and its role to an administrator role, with each step labelled. Opening the server shows its risk score and relationships, and the assistant then explains the risk and the confirmed path. The recording is sped up and the model's thinking time is cut](docs/images/hero-dark.gif)
+![On the bundled demo estate, a question typed in plain English becomes a Cypher query, a summary of what it found and a graph. Attack paths highlights the route from the internet through a web server to its role, with each step labelled. Opening the server shows its risk score and relationships, and the assistant then explains the risk and the path on to an administrator role. The recording is sped up and the model's thinking time is cut](docs/images/hero-dark.gif)
 
 - **See why a finding matters.** Rank findings using modeled exposure, exploitability and blast radius,
   then inspect the evidence and relationships behind the score.

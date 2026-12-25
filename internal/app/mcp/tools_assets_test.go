@@ -116,7 +116,7 @@ func (m *memAssetRepo) FacetDims(context.Context) (asset.FacetDims, error) {
 func (m *memAssetRepo) TagKeyFacets(context.Context) (asset.FacetLists, error) {
 	return nil, nil
 }
-func (m *memAssetRepo) TagValueFacets(context.Context, string) ([]asset.FacetCount, bool, error) {
+func (m *memAssetRepo) TagValueFacets(context.Context, string, asset.Kind) ([]asset.FacetCount, bool, error) {
 	return nil, false, nil
 }
 func (m *memAssetRepo) OwnerFacets(context.Context, []string) (asset.FacetLists, error) {

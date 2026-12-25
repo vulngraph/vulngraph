@@ -121,9 +121,9 @@ func (l *Lister) OwnerKeySuggestions(ctx context.Context) ([]FacetCount, bool, e
 }
 
 // TagValues reads the most used values of one tag key, for the tag filter's
-// autocomplete.
-func (l *Lister) TagValues(ctx context.Context, key string) ([]FacetCount, bool, error) {
-	vals, truncated, err := l.repo.TagValueFacets(ctx, key)
+// autocomplete, within kind when it is set (the tab the filter is in).
+func (l *Lister) TagValues(ctx context.Context, key string, kind Kind) ([]FacetCount, bool, error) {
+	vals, truncated, err := l.repo.TagValueFacets(ctx, key, kind)
 	if err != nil {
 		return nil, false, fmt.Errorf("TagValues: %w", err)
 	}

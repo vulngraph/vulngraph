@@ -32,6 +32,8 @@ type listFake struct {
 	ownerFacets   FacetLists
 	tagKeyFacets  FacetLists
 	ownerLikeKeys []FacetCount
+	// tagValueKinds records the kind each TagValueFacets read asked for.
+	tagValueKinds []Kind
 }
 
 func newListFake() *listFake {
@@ -110,7 +112,8 @@ func (f *listFake) TagKeyFacets(context.Context) (FacetLists, error) {
 	return nil, errors.New("tag keys unreadable")
 }
 
-func (f *listFake) TagValueFacets(context.Context, string) ([]FacetCount, bool, error) {
+func (f *listFake) TagValueFacets(_ context.Context, _ string, kind Kind) ([]FacetCount, bool, error) {
+	f.tagValueKinds = append(f.tagValueKinds, kind)
 	return []FacetCount{{Value: "payments", Count: 2}}, false, nil
 }
 
@@ -611,6 +614,22 @@ func TestFacets(t *testing.T) {
 // held 19,806, and GitHub's code assets were offered as a provider: the
 // counts were estate-wide. ?kind= scopes every count and list to the kind;
 // the tabs' own counts stay estate-wide, and a bad kind is refused.
+// The tag filter's value counts sit beside the kind tab's other counts, so
+// they are the tab's own: ?kind= reaches the read, and a bad kind is a 400.
+func TestTagValues_ScopedToKind(t *testing.T) {
+	lf := newListFake()
+	get := func(query string) int {
+		rec := httptest.NewRecorder()
+		listHandler(lf, nil, nil).TagValues(rec, httptest.NewRequest(http.MethodGet, "/api/assets/tag-values?key=team"+query, nil))
+		return rec.Code
+	}
+	require.Equal(t, http.StatusOK, get("&kind=resource"))
+	require.Equal(t, http.StatusOK, get(""))
+	require.Equal(t, http.StatusBadRequest, get("&kind=planet"))
+	require.Equal(t, []Kind{KindResource, ""}, lf.tagValueKinds)
+	require.Contains(t, assetTagValueFacets, "(? = '' OR "+kindExpr+" = ?)")
+}
+
 func TestFacets_ScopedToKind(t *testing.T) {
 	lf := newListFake()
 	lf.assets["img"] = Asset{ID: "img", Type: "container_image", AccountID: "111"}

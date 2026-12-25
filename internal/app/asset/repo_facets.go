@@ -45,14 +45,15 @@ var assetTagKeyFacets = `SELECT kind, k, uniqExact(id) AS n
 // The ids carrying the key in any stored version are read through the
 // tag-key index; each one's current version is collapsed by argMax (a
 // filtered read, so never FINAL), gated by inventoryReadCond, and counted only
-// when that version still carries the key. Args: the key three times (the
-// value read, the index probe, the current-version check) and the limit.
+// when that version still carries the key, within one kind when the kind
+// argument is set. Args: the key three times (the value read, the index probe,
+// the current-version check), the kind twice ('' for every kind) and the limit.
 var assetTagValueFacets = `SELECT v, uniqExact(id) AS n FROM (
 		SELECT id, argMax(type, synced_at) AS type, argMax(last_seen, synced_at) AS last_seen,
 			argMax(tags, synced_at) AS cur_tags, cur_tags[?] AS v
 		FROM assets WHERE id IN (SELECT id FROM assets WHERE has(` + tagKeysExpr + `, ?))
 		GROUP BY id)
-	WHERE ` + inventoryReadCond + ` AND mapContains(cur_tags, ?)
+	WHERE ` + inventoryReadCond + ` AND mapContains(cur_tags, ?) AND (? = '' OR ` + kindExpr + ` = ?)
 	GROUP BY v ORDER BY n DESC, v LIMIT ?`
 
 // assetOwnerFacets counts assets by normalised tag owner, estate-wide (as
@@ -242,9 +243,10 @@ func cutFacetLists(raw map[Kind][]FacetCount) FacetLists {
 	return out
 }
 
-// TagValueFacets returns the most used values of one tag key.
-func (r *CHRepo) TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error) {
-	out, err := r.facetCounts(ctx, assetTagValueFacets, key, key, key, facetLimit+1)
+// TagValueFacets returns the most used values of one tag key, within kind
+// when it is set.
+func (r *CHRepo) TagValueFacets(ctx context.Context, key string, kind Kind) ([]FacetCount, bool, error) {
+	out, err := r.facetCounts(ctx, assetTagValueFacets, key, key, key, string(kind), string(kind), facetLimit+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("TagValueFacets: %w", err)
 	}

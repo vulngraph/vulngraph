@@ -941,11 +941,13 @@ export function useAssetFacets(kind: string) {
   });
 }
 
-// useAssetTagValues fetches one tag key's values for the tag filter.
-export function useAssetTagValues(key: string) {
+// useAssetTagValues fetches one tag key's values for the tag filter, counted
+// within the kind tab in view ("" for every kind), as the other filter counts are.
+export function useAssetTagValues(key: string, kind = "") {
   return useQuery({
-    queryKey: ["asset-tag-values", key],
-    queryFn: () => api.get<AssetTagValues>(`/api/assets/tag-values?key=${encodeURIComponent(key)}`),
+    queryKey: ["asset-tag-values", key, kind],
+    queryFn: () => api.get<AssetTagValues>(
+      `/api/assets/tag-values?key=${encodeURIComponent(key)}${kind ? `&kind=${encodeURIComponent(kind)}` : ""}`),
     enabled: key !== "",
     staleTime: 60_000,
   });

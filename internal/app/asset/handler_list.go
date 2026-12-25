@@ -343,18 +343,27 @@ type TagValuesResponse struct {
 }
 
 // TagValues returns one tag key's most used values, for the tag filter's
-// autocomplete. Route: GET /api/assets/tag-values?key=K.
+// autocomplete, within ?kind= when set. Route: GET /api/assets/tag-values?key=K.
 func (h *Handler) TagValues(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")
 	if strings.TrimSpace(key) == "" {
 		errs.WriteHTTPError(w, errs.InvalidInput("key is required"))
 		return
 	}
+	var kind Kind
+	if raw := r.URL.Query().Get("kind"); raw != "" {
+		k, ok := ParseKind(raw)
+		if !ok {
+			errs.WriteHTTPError(w, errs.InvalidInput("kind must be one of resource, code, software, identity"))
+			return
+		}
+		kind = k
+	}
 	if h.list == nil {
 		errs.WriteHTTPError(w, errs.Unavailable("the asset list is not available"))
 		return
 	}
-	vals, truncated, err := h.list.TagValues(r.Context(), key)
+	vals, truncated, err := h.list.TagValues(r.Context(), key, kind)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("asset tag values failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to read tag values"))

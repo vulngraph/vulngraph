@@ -75,6 +75,7 @@ components:
         summary: The most used values of one tag key, for the tag filter
         parameters:
           - { name: key, in: query, required: true, schema: { type: string } }
+          - { name: kind, in: query, required: false, description: 'Count only assets of this kind (the tab the filter is in); absent counts every kind.', schema: { type: string, enum: [resource, code, software, identity] } }
         responses:
           '200':
             description: The key's values, most used first (at most 200).

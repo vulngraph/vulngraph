@@ -152,7 +152,7 @@ export function FilterBar({ view, facets, onChange }: Props) {
   const regions = Object.entries(facets?.by_region ?? {}).filter(([r]) => r).sort((a, b) => b[1] - a[1]);
   const accounts = facets?.accounts ?? [];
   const [tagKey, setTagKey] = useState("");
-  const tagValues = useAssetTagValues(tagKey);
+  const tagValues = useAssetTagValues(tagKey, view.kind);
 
   const menu = (items: MenuItem[], label: string, active: boolean, onSelect: (id: string) => void,
     opts: { searchable?: boolean; width?: string; freeEntry?: (q: string) => MenuItem } = {}) => (

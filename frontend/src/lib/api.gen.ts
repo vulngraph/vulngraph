@@ -7306,6 +7306,8 @@ export interface operations {
         parameters: {
             query: {
                 key: string;
+                /** @description Count only assets of this kind (the tab the filter is in); absent counts every kind. */
+                kind?: "resource" | "code" | "software" | "identity";
             };
             header?: never;
             path?: never;

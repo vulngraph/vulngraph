@@ -178,7 +178,7 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	require.Equal(t, 4, dims.ByAccount[acctA], "web, eip, the service and the anchor")
 	require.Positive(t, dims.ByKind[string(KindSoftware)])
 	require.GreaterOrEqual(t, dims.Total, 8)
-	vals, _, err := repo.TagValueFacets(ctx, "team")
+	vals, _, err := repo.TagValueFacets(ctx, "team", "")
 	require.NoError(t, err)
 	require.Contains(t, vals, FacetCount{Value: " Payments ", Count: countOf(vals, " Payments ")})
 	byKind, err := repo.OwnerFacets(ctx, keys)

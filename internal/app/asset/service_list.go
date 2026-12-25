@@ -89,7 +89,7 @@ type ListRepo interface {
 	AccountNames(ctx context.Context) (map[string]string, error)
 	FacetDims(ctx context.Context) (FacetDims, error)
 	TagKeyFacets(ctx context.Context) (FacetLists, error)
-	TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error)
+	TagValueFacets(ctx context.Context, key string, kind Kind) ([]FacetCount, bool, error)
 	OwnerFacets(ctx context.Context, keys []string) (FacetLists, error)
 	OwnerLikeTagKeys(ctx context.Context) ([]FacetCount, bool, error)
 }

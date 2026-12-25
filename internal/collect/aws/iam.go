@@ -208,8 +208,11 @@ func getUserDetail(ctx context.Context, c iamAPI, userName string) (boundaryARN 
 	return arn, arn != "", tags
 }
 
-// iamTagMap flattens IAM tags into the asset tag map.
+// iamTagMap flattens IAM tags into the asset tag map (nil for none, as tagMap).
 func iamTagMap(tags []iamtypes.Tag) map[string]string {
+	if len(tags) == 0 {
+		return nil
+	}
 	m := make(map[string]string, len(tags))
 	for _, t := range tags {
 		if k := awssdk.ToString(t.Key); k != "" {

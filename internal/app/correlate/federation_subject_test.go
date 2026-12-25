@@ -100,3 +100,24 @@ func TestParseGitHubSubject(t *testing.T) {
 		require.Equal(t, tc.want, parseGitHubSubject(tc.sub), tc.sub)
 	}
 }
+
+// A Deny is credited against the tokens the Allow admits: an Allow and a Deny
+// both in the default form remove the repo, though its ids are known, while a
+// Deny in the default form leaves a repo the Allow admits in the immutable
+// form assumable.
+func TestFederationTrust_DenyCoversTheTokensTheAllowAdmits(t *testing.T) {
+	deployer := githubRepoWithIDs("example-org/deployer", "1001", "2002")
+	trust := func(allow, deny string) asset.Asset {
+		doc := fmt.Sprintf(`{"Statement":[
+			{"Effect":"Allow","Action":"sts:AssumeRoleWithWebIdentity","Principal":{"Federated":"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"},
+			 "Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":%q}}},
+			{"Effect":"Deny","Action":"sts:AssumeRoleWithWebIdentity","Principal":{"Federated":"arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com"},
+			 "Condition":{"StringLike":{"token.actions.githubusercontent.com:sub":%q}}}]}`, allow, deny)
+		return asset.Asset{ID: "arn:aws:iam::111111111111:role/ci", Type: "iam_role", Metadata: map[string]string{"trust_policy": doc}}
+	}
+	edges := FederationTrust{}.Correlate(NewGraph([]asset.Asset{trust("repo:example-org/deployer:*", "repo:example-org/deployer:*"), deployer}))
+	require.Empty(t, edges, "the Deny covers every token the Allow admits")
+
+	edges = FederationTrust{}.Correlate(NewGraph([]asset.Asset{trust("repo:example-org@1001/*", "repo:example-org/deployer:*"), deployer}))
+	require.Len(t, edges, 1, "the Allow admits immutable-form tokens the Deny does not cover")
+}

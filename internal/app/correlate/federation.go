@@ -210,7 +210,7 @@ type githubMatch struct {
 // others able to assume.
 func (gr githubGrant) denied(m githubMatch) bool {
 	for _, d := range gr.denials {
-		if m.exact && d.denies(gr.provider, m.subject) || !m.exact && d.reaches(gr.provider) && deniesEveryRepoToken(d, m.repo) {
+		if m.exact && d.denies(gr.provider, m.subject) || !m.exact && d.reaches(gr.provider) && deniesEveryRepoToken(d, m.repo, m.subject) {
 			return true
 		}
 	}
@@ -218,12 +218,15 @@ func (gr githubGrant) denied(m githubMatch) bool {
 }
 
 // deniesEveryRepoToken reports whether d's sub conditions hold for every token
-// GitHub issues to repo: each required condition has a pattern ending in "*"
-// that matches every sub prefix the repo may be issued
-// (githubSubjectPrefixes), and no excluded condition can match any of the
-// repo's tokens.
-func deniesEveryRepoToken(d webIdentityDenial, repo asset.Asset) bool {
-	prefixes := githubSubjectPrefixes(repo)
+// GitHub issues to repo that the Allow's pattern admits: each required
+// condition has a pattern ending in "*" that matches every sub prefix the repo
+// may be issued and the Allow admits (githubSubjectPrefixes), and no excluded
+// condition can match any of the repo's tokens.
+func deniesEveryRepoToken(d webIdentityDenial, repo asset.Asset, allow string) bool {
+	prefixes := slices.DeleteFunc(githubSubjectPrefixes(repo), func(p string) bool { return !subjectPatternAdmitsPrefix(allow, p) })
+	if len(prefixes) == 0 {
+		return false // which tokens the Allow admits is not known, so no Deny is proven to cover them
+	}
 	for _, c := range d.required {
 		if !slices.ContainsFunc(c.values, func(v string) bool {
 			return c.like && strings.HasSuffix(v, "*") && !slices.ContainsFunc(prefixes, func(p string) bool { return !ciem.WildcardMatch(v, p) })

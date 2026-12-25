@@ -96,7 +96,7 @@ export function Assets() {
       </div>
       {exportNote && <p className="mb-2 text-[11px] text-amber">{exportNote}</p>}
 
-      <KindTabs view={view} facets={facets.data} onChange={setView} />
+      <KindTabs view={view} facets={facets.data} failed={facets.isError} onChange={setView} />
       <div role="tabpanel" id={KIND_PANEL_ID} aria-labelledby={`asset-kind-tab-${view.kind || "all"}`}>
       <SearchBox view={view} facets={scoped} onChange={setView} />
       <FilterBar view={view} facets={scoped} onChange={setView} />

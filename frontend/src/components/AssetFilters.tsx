@@ -29,8 +29,18 @@ const SORTS: { id: AssetSort; label: string; desc: string }[] = [
 
 export const KIND_PANEL_ID = "asset-kind-panel";
 
-export function KindTabs({ view, facets, onChange }: Props) {
-  const kinds = facets?.kinds ?? [];
+// FALLBACK_KINDS names the kinds (asset.KindInfos) when the facets read
+// failed, so the tabs still switch the list; their counts are then unknown.
+const FALLBACK_KINDS: { id: AssetKind; label: string }[] = [
+  { id: "resource", label: "Cloud & infrastructure" },
+  { id: "code", label: "Code" },
+  { id: "software", label: "Software" },
+  { id: "identity", label: "Identities" },
+];
+
+export function KindTabs({ view, facets, failed = false, onChange }: Props & { failed?: boolean }) {
+  const kinds: { id: string; label: string; count?: number; definition?: string }[] =
+    facets?.kinds ?? (failed ? FALLBACK_KINDS : []);
   const current = kinds.find((k) => k.id === view.kind);
   const order: (AssetKind | "")[] = [...kinds.map((k) => k.id as AssetKind), ""];
   const select = (id: AssetKind | "") => onChange({ ...view, kind: id, type: "", running: id === "software" ? view.running : "" });
@@ -63,10 +73,10 @@ export function KindTabs({ view, facets, onChange }: Props) {
   );
   // Until the kinds arrive, the tabs are a placeholder: drawing only "All
   // kinds" and its definition misstated a page already listing one kind.
-  if (!facets) {
+  if (!facets && !failed) {
     return (
       <div className="mb-3" aria-busy="true">
-        <div role="tablist" aria-label="Asset kind" className="flex items-center gap-1">
+        <div role="tablist" aria-label="Asset kind" className="flex flex-wrap items-center gap-1">
           {[0, 1, 2, 3, 4].map((i) => <span key={i} className="h-6 w-24 animate-pulse rounded bg-surface-2" />)}
         </div>
         <p className="mt-1 text-[11px] text-text-3">Loading kinds…</p>
@@ -77,11 +87,15 @@ export function KindTabs({ view, facets, onChange }: Props) {
     <div className="mb-3">
       <div role="tablist" aria-label="Asset kind" className="flex flex-wrap items-center gap-1" onKeyDown={onKey}>
         {kinds.map((k) => tab(k.id as AssetKind, k.label, k.count))}
-        {tab("", "All kinds", facets.kinds.reduce((n, k) => n + k.count, 0))}
+        {tab("", "All kinds", facets ? facets.kinds.reduce((n, k) => n + k.count, 0) : undefined)}
       </div>
-      <p className="mt-1 text-[11px] text-text-3">
-        {current ? current.definition : "Every kind of asset together: resources, code, software and identities."}
-      </p>
+      {failed && !facets ? (
+        <p role="alert" className="mt-1 text-[11px] text-amber">The kind counts could not be read; the tabs still switch the list.</p>
+      ) : (
+        <p className="mt-1 text-[11px] text-text-3">
+          {current?.definition ?? "Every kind of asset together: resources, code, software and identities."}
+        </p>
+      )}
     </div>
   );
 }

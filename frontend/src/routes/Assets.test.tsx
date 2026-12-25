@@ -205,6 +205,22 @@ test("the kind tabs are a placeholder until the kinds arrive", async () => {
   expect(await screen.findByRole("tab", { name: /Cloud & infrastructure/ })).toHaveAttribute("aria-selected", "true");
 });
 
+// A failed facets read is not a load that never ends: the tabs still switch
+// the list, with no counts, and the page says the counts were not read.
+test("a failed facets read keeps the kind tabs, with no counts", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/facets", () => HttpResponse.json({ title: "boom" }, { status: 500 })),
+    http.get("/api/assets", () => HttpResponse.json({ items: [ec2], sort: "last_seen" })),
+  );
+  renderApp("/investigate/assets");
+  await screen.findByText("web");
+  expect(await screen.findByText(/The kind counts could not be read/)).toBeInTheDocument();
+  expect(screen.queryByText("Loading kinds…")).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Cloud & infrastructure" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "All kinds" })).toBeInTheDocument();
+});
+
 // The owner menu offered only tag owners: a CODEOWNERS or IaC team the filter
 // matches could not be picked. A typed team is offered as itself.
 test("the owner menu takes a team it does not list", async () => {

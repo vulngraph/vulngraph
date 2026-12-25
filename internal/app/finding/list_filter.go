@@ -114,8 +114,8 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	return f, nil
 }
 
-// MaxFindingIDs bounds ?ids=: a link names a cluster's findings, and a
-// larger set links by its check instead.
+// MaxFindingIDs bounds ?ids=, a short hand-picked set (an escalation
+// hotspot's finding); a queue cluster links by its key (?cluster=) instead.
 const MaxFindingIDs = 500
 
 // ParseClusterFilter validates the query of GET /api/findings/clusters: the

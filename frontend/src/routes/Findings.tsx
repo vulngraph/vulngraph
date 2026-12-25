@@ -143,6 +143,9 @@ type Filters = {
   // ids is an exact finding id set: a link from a set that counts findings
   // (a queue cluster, an escalation hotspot) lands on exactly those.
   ids: string[];
+  // cluster is a review-queue cluster key: the server resolves it to exactly
+  // the findings the queue card counts, whatever their number.
+  cluster: string;
   // live keeps one check's live evidence (no IaC declaration), as a
   // compliance control counts it.
   live: boolean;
@@ -154,7 +157,7 @@ type Filters = {
 };
 
 // LIST_FILTER_KEYS are the filters a deep link into Findings can name.
-const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q", "checks", "ids", "live", "class"];
+const LIST_FILTER_KEYS = ["band", "source", "provider", "category", "owner", "environment", "q", "checks", "ids", "cluster", "live", "class"];
 
 // parseFilters reads every filter off the router's parsed search object (NOT the
 // raw query string: the router JSON-encodes values, so a literal "0" round-trips
@@ -183,6 +186,7 @@ export function parseFilters(sp: Record<string, unknown>): Filters {
     q: str("q"),
     checks: str("checks").split(",").map((c) => c.trim()).filter(Boolean),
     ids: str("ids").split(",").map((c) => c.trim()).filter(Boolean),
+    cluster: str("cluster"),
     live: str("live") === "true",
     mustFixClass: str("class"),
     sort: sortParam === "detected" ? "detected" : sortParam === "score" ? "score" : alias?.sort ?? "score",
@@ -220,14 +224,14 @@ export function Findings() {
     all: summary.data?.total,
   };
   const view = resolveView(f, counts.urgent);
-  const { band, source, provider, category, owner, environment, q, checks, ids, live, sort, grouped } = f;
+  const { band, source, provider, category, owner, environment, q, checks, ids, cluster, live, sort, grouped } = f;
   // Owner/environment filter server-side on the instance list; the grouped view
   // is built from per-check clusters that carry no owner, so either filter
   // lists instances rather than silently ignoring it.
   const mustFixClass = f.mustFixClass;
   // An exact id set or one check's live evidence lists instances too: a
   // cluster is per check and would widen them back.
-  const routed = !!(owner || environment || mustFixClass || ids.length > 0 || live);
+  const routed = !!(owner || environment || mustFixClass || ids.length > 0 || cluster || live);
 
   // Latest parsed search, so a setParam called from a debounced callback doesn't
   // write from a closure that captured an older location.
@@ -257,7 +261,7 @@ export function Findings() {
   // keeps the tab the reader is on (setParam, not a switch to All).
   // The band pills and an exact check set apply on All only; a worklist tab
   // says so rather than dropping them silently.
-  const exactSet = checks.length > 0 || ids.length > 0 || live;
+  const exactSet = checks.length > 0 || ids.length > 0 || !!cluster || live;
   const allOnly = view !== "all" && (isFilterBand(band) || exactSet);
   const shared = { source, provider, category, owner, environment, q };
 
@@ -414,6 +418,12 @@ export function Findings() {
               <button onClick={() => setParam("live", "")} aria-label="Clear the live evidence filter" className="hover:text-red">✕</button>
             </span>
           )}
+          {cluster && (
+            <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal" title={cluster}>
+              queue cluster
+              <button onClick={() => setParam("cluster", "")} aria-label="Clear the queue cluster" className="hover:text-red">✕</button>
+            </span>
+          )}
           {ids.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal">
               {ids.length === 1 ? "1 finding" : `${ids.length} findings`}
@@ -492,7 +502,7 @@ export function Findings() {
       {view === "all" && (
         grouped && !routed
           ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks} />
-          : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} mustFixClass={mustFixClass} search={q} checks={checks} ids={ids} live={live} sort={sort} />
+          : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} mustFixClass={mustFixClass} search={q} checks={checks} ids={ids} cluster={cluster} live={live} sort={sort} />
       )}
     </div>
   );
@@ -841,7 +851,7 @@ function repoShort(repo: string): string {
 
 // ── Flat (all instances) view ─────────────────────────────────────────────────
 
-function InstanceView({ band, source, provider, category, owner, environment, mustFixClass, search, checks = [], ids = [], live = false, sort }: { band: string; source: string; provider: string; category: string; owner?: string; environment?: string; mustFixClass?: string; search: string; checks?: string[]; ids?: string[]; live?: boolean; sort?: "score" | "detected" }) {
+function InstanceView({ band, source, provider, category, owner, environment, mustFixClass, search, checks = [], ids = [], cluster = "", live = false, sort }: { band: string; source: string; provider: string; category: string; owner?: string; environment?: string; mustFixClass?: string; search: string; checks?: string[]; ids?: string[]; cluster?: string; live?: boolean; sort?: "score" | "detected" }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkReason, setBulkReason] = useState("");
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
@@ -860,6 +870,7 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
   if (environment) filter.environment = environment;
   if (mustFixClass) filter.must_fix_class = mustFixClass;
   if (ids.length > 0) filter.ids = ids;
+  if (cluster) filter.cluster = cluster;
   if (live) filter.live_only = true;
   // Band → minScore mapping. The band pills and search live in the parent
   // toolbar; this view must not carry its own, which would shadow the parent
@@ -874,6 +885,7 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
   const items = data?.pages.flatMap((p) => p.items) ?? [];
   const rows = foldSourceSiblings(items);
   const groupsUnread = data?.pages.some((p) => p.source_groups_known === false) ?? false;
+  const clusterPartial = data?.pages.some((p) => p.cluster_complete === false) ?? false;
 
   // Multi-select bulk suppress (admin) — the team-triage path. Selection is
   // scoped to the rows currently loaded; select-all covers the fetched page.
@@ -962,6 +974,11 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
           <div ref={sentinelRef} className="h-px" />
           {isFetchingNextPage && (
             <div className="mt-3 text-center text-[11px] text-text-3">Loading…</div>
+          )}
+          {clusterPartial && (
+            <div role="note" className="mt-3 text-center text-[11px] text-amber">
+              The review queue read only part of the pending decisions, so this cluster may hold more findings than these.
+            </div>
           )}
           {groupsUnread && (
             <div role="note" className="mt-3 text-center text-[11px] text-amber">

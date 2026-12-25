@@ -157,7 +157,8 @@ export type FindingFilter = {
   environment?: string; // prod | staging | dev | unknown (server-side)
   limit?: number; // page size; the API caps it. Used for cheap probes, not just paging.
   source_groups?: boolean; // each package finding's source_group, to fold binary siblings
-  ids?: string[]; // exact finding ids (a queue cluster, a hotspot)
+  ids?: string[]; // exact finding ids (a hotspot)
+  cluster?: string; // a review-queue cluster key: exactly the findings its card counts
   live_only?: boolean; // one check's live evidence, as a compliance control counts it
 } & FindingCheckFilter;
 
@@ -245,6 +246,7 @@ export function useFindings(filter: FindingFilter = {}, { keepPrevious = false }
       if (filter.limit) params.set("limit", String(filter.limit));
       if (filter.source_groups) params.set("source_groups", "true");
       if (filter.ids && filter.ids.length > 0) params.set("ids", filter.ids.join(","));
+      if (filter.cluster) params.set("cluster", filter.cluster);
       if (filter.live_only) params.set("live_only", "true");
       setCheckParams(params, filter);
       if (pageParam) params.set("cursor", pageParam);

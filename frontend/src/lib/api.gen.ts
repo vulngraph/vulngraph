@@ -4064,6 +4064,8 @@ export interface components {
             next_cursor?: string;
             /** @description Only with `source_groups=true`. False when the source groups could not be read: no row then carries `source_group`, and findings of one source package may stand as separate rows. */
             source_groups_known?: boolean;
+            /** @description Only with `cluster`. False when the review queue's scan did not read every pending decision, so the cluster may hold more findings than these. */
+            cluster_complete?: boolean;
         };
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
@@ -8024,6 +8026,8 @@ export interface operations {
                 checks?: string;
                 /** @description Only these exact finding ids, comma-separated (at most 500); a queue cluster or escalation hotspot links its own findings. */
                 ids?: string;
+                /** @description Only the findings of the review-queue cluster with this `cluster_key` (check_id|action_class), exactly the set its card counts, whatever its size. Not with `ids`; 404 when no pending cluster has the key. */
+                cluster?: string;
                 /** @description `true` keeps only live evidence, as a compliance control counts it: no IaC declaration and no verified-gone resource. Needs exactly one check (`check_id`, or `checks` naming one); otherwise a 400. */
                 live_only?: "true";
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
@@ -8048,6 +8052,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getFindingsSummary: {

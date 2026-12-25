@@ -22,10 +22,21 @@ type Suppressions interface {
 	SuppressionStates(ctx context.Context) (active, expired map[string]struct{}, err error)
 }
 
+// QueueClusters resolves a review-queue cluster key to the findings the
+// cluster counts. govern.Service implements it; nil refuses ?cluster=. No
+// pending cluster with the key returns no ids and no error.
+type QueueClusters interface {
+	ClusterFindingIDs(ctx context.Context, key string) (ids []string, complete bool, err error)
+}
+
 type Handler struct {
 	svc          *Service
 	suppressions Suppressions
+	clusters     QueueClusters
 }
+
+// WithQueueClusters lets ?cluster=<cluster_key> list one queue cluster's findings.
+func (h *Handler) WithQueueClusters(c QueueClusters) *Handler { h.clusters = c; return h }
 
 func NewHandler(svc *Service, suppressions Suppressions) *Handler {
 	return &Handler{svc: svc, suppressions: suppressions}
@@ -127,6 +138,10 @@ type findingPage struct {
 	// source groups could not be read: no row then carries one, and rows of
 	// one source package may stand as separate findings.
 	SourceGroupsKnown *bool `json:"source_groups_known,omitempty"`
+	// ClusterComplete, only with ?cluster=, is false when the review queue's
+	// scan did not read every pending decision, so the cluster may hold more
+	// findings than these.
+	ClusterComplete *bool `json:"cluster_complete,omitempty"`
 }
 
 // List returns a page of findings, filterable by ?source= and ?severity= with
@@ -137,6 +152,10 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	f, err := ParseListFilter(r.URL.Query())
 	if err != nil {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
+	clusterComplete, ok := h.applyCluster(w, r, &f)
+	if !ok {
 		return
 	}
 
@@ -174,7 +193,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	page := findingPage{Items: out, NextCursor: NextCursor(findings, f)}
+	page := findingPage{Items: out, NextCursor: NextCursor(findings, f), ClusterComplete: clusterComplete}
 	if r.URL.Query().Get("source_groups") == "true" {
 		groups, known := h.svc.SourceGroups(r.Context(), findings)
 		for i, f := range findings {
@@ -185,6 +204,37 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		page.SourceGroupsKnown = &known
 	}
 	writeJSON(r.Context(), w, http.StatusOK, page)
+}
+
+// applyCluster narrows f to the queue cluster ?cluster= names, the exact
+// findings its card counts, and reports whether the queue read the whole
+// cluster (nil without ?cluster=). It writes the error and returns false when
+// the key cannot be resolved: an unknown cluster is a 404, never every finding.
+func (h *Handler) applyCluster(w http.ResponseWriter, r *http.Request, f *Filter) (*bool, bool) {
+	key := r.URL.Query().Get("cluster")
+	if key == "" {
+		return nil, true
+	}
+	switch {
+	case len(f.IDIn) > 0:
+		errs.WriteHTTPError(w, errs.InvalidInput("pass cluster or ids, not both"))
+		return nil, false
+	case h.clusters == nil:
+		errs.WriteHTTPError(w, errs.InvalidInput("cluster is not available on this server"))
+		return nil, false
+	}
+	ids, complete, err := h.clusters.ClusterFindingIDs(r.Context(), key)
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("queue cluster lookup failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to read the queue cluster"))
+		return nil, false
+	}
+	if len(ids) == 0 {
+		errs.WriteHTTPError(w, errs.NotFound("no pending queue cluster with this key"))
+		return nil, false
+	}
+	f.IDIn = ids
+	return &complete, true
 }
 
 // suppressionStates fetches the active and expired suppression sets once for the

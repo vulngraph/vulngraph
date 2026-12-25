@@ -858,6 +858,24 @@ test("an exact finding set reaches the server as instances", async () => {
   expect(await screen.findByText("2 findings")).toBeInTheDocument();
 });
 
+test("a queue cluster link asks the server for the cluster, and says when it may be partial", async () => {
+  const seen: URLSearchParams[] = [];
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", ({ request }) => {
+      seen.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ items: [], next_cursor: "", cluster_complete: false });
+    }),
+  );
+
+  renderApp("/investigate/findings?view=all&cluster=CVE-1%7Cremediate");
+  await waitFor(() => expect(seen.some((p) => p.get("cluster") === "CVE-1|remediate")).toBe(true));
+  expect(seen.every((p) => !p.has("ids") && !p.has("checks"))).toBe(true);
+  expect(await screen.findByText("queue cluster")).toBeInTheDocument();
+  expect(await screen.findByText(/this cluster may hold more findings/)).toBeInTheDocument();
+});
+
 test("a compliance link lists one check's live evidence", async () => {
   const seen: URLSearchParams[] = [];
   server.use(

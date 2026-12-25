@@ -592,7 +592,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).WithPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithLister(assetList),
 		Connector:       connector.NewHandler(connectorSvc, enqueuer),
-		Finding:         finding.NewHandler(findingSvc, suppressSvc),
+		Finding:         finding.NewHandler(findingSvc, suppressSvc).WithQueueClusters(governSvc),
 		PackageFindings: finding.NewPackageRollupHandler(packageRollupSvc),
 		FindingCtx:      findingctx.NewHandler(findingCtxSvc),
 		Belief:          belief.NewHandler(beliefSvc),

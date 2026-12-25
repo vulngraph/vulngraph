@@ -136,14 +136,15 @@ test("Decisions fetches the queue once on load", async () => {
 
 // A cluster's "findings →" opens exactly the findings it counts. The check-id
 // text search it used also matched other sources' findings of the same CVE
-// (12 findings on the card, 27 in the list).
-test("a cluster's findings link opens exactly its finding ids", async () => {
+// (12 findings on the card, 27 in the list). The link names the cluster by
+// its key, so a cluster past any URL-sized id list is never widened.
+test("a cluster's findings link opens exactly its findings by cluster key", async () => {
   server.use(
     meHandler("admin"),
     emptySummaryHandler,
     http.get("/api/queue", () =>
       HttpResponse.json({
-        items: [item({ cluster_key: "cve-1", title: "CVE cluster", check_id: "CVE-2026-0001", finding_ids: ["f1", "f2"], count: 2 })],
+        items: [item({ cluster_key: "CVE-2026-0001|remediate", title: "CVE cluster", check_id: "CVE-2026-0001", finding_ids: ["f1", "f2"], count: 2 })],
       }),
     ),
   );
@@ -153,7 +154,9 @@ test("a cluster's findings link opens exactly its finding ids", async () => {
 
   const link = await screen.findByRole("link", { name: "findings →" });
   const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
-  expect(search.get("ids")).toBe("f1,f2");
+  expect(search.get("cluster")).toBe("CVE-2026-0001|remediate");
+  expect(search.get("ids")).toBeNull();
+  expect(search.get("checks")).toBeNull();
   expect(search.get("q")).toBeNull();
   expect(search.get("view")).toBe("all");
 });

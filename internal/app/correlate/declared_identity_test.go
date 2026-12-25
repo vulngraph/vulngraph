@@ -55,7 +55,7 @@ func TestDeclaredIdentityOwnership_JoinsAnyRepoAnyTool(t *testing.T) {
 
 	byDst := map[string]asset.Edge{}
 	for _, e := range edges {
-		require.Equal(t, EdgeDefinedIn, e.EdgeType)
+		require.Equal(t, EdgeMentionedIn, e.EdgeType, "a mention is never a defined_in")
 		require.Equal(t, "low", e.Properties["confidence"], "an exact identifier, but only a mention of it")
 		require.Equal(t, "identifier_mention", e.Properties["match"])
 		require.Equal(t, "1", e.Properties["referencing_repos"])
@@ -159,14 +159,15 @@ func TestDeclaredIdentityOwnership_MentionsAreNotDefinitions(t *testing.T) {
 	edges := DeclaredIdentityOwnership{}.Correlate(NewGraph(assets))
 	require.Len(t, edges, 3)
 	for _, e := range edges {
-		require.Equal(t, EdgeDefinedIn, e.EdgeType)
+		require.Equal(t, EdgeMentionedIn, e.EdgeType)
 		require.Equal(t, "low", e.Properties["confidence"], e.DstID)
 		require.Equal(t, "3", e.Properties["referencing_repos"], e.DstID)
 	}
 }
 
-// A definition Terraform state proves outranks a text mention of the same
-// identity in the same repo: dedupe keeps the TFOwnership edge.
+// A definition Terraform state proves is the only defined_in: the text
+// mention of the same identity in the same repo is a mentioned_in beside it,
+// never a second ownership claim.
 func TestDeclaredIdentityOwnership_TerraformStateDefinitionWins(t *testing.T) {
 	const roleARN = "arn:aws:iam::123456789012:role/deploy"
 	g := NewGraph([]asset.Asset{
@@ -177,9 +178,19 @@ func TestDeclaredIdentityOwnership_TerraformStateDefinitionWins(t *testing.T) {
 			Metadata: map[string]string{"repo": "org/infra", "target_arn": roleARN, "address": "aws_iam_role.deploy"}},
 	})
 	edges := dedupe(append(DeclaredIdentityOwnership{}.Correlate(g), TFOwnership{}.Correlate(g)...))
-	require.Len(t, edges, 1)
-	require.Equal(t, "tf_ownership", edges[0].Properties["rule"])
-	require.Equal(t, "high", edges[0].Properties["confidence"])
+	var defined, mentioned []asset.Edge
+	for _, e := range edges {
+		switch e.EdgeType {
+		case EdgeDefinedIn:
+			defined = append(defined, e)
+		case EdgeMentionedIn:
+			mentioned = append(mentioned, e)
+		}
+	}
+	require.Len(t, defined, 1)
+	require.Equal(t, "tf_ownership", defined[0].Properties["rule"])
+	require.Equal(t, "high", defined[0].Properties["confidence"])
+	require.Len(t, mentioned, 1)
 }
 
 // A repo holding a working key pair for a live user is joined on the key's

@@ -80,3 +80,15 @@ func TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, vm.LowerBound, "a VM that reaches nothing is a measured zero")
 }
+
+// The count the asset page shows is the server's: the internet sentinel and the
+// seed are drawn but never counted, so the page and MCP's blast_radius agree.
+func TestReachableCount(t *testing.T) {
+	br := BlastRadius{
+		SeedID:    "sg-0example",
+		Assets:    []Asset{{ID: "sg-0example"}, {ID: "i-0example"}, {ID: "arn:aws:iam::111111111111:role/example"}},
+		Sentinels: []Asset{{ID: "internet"}},
+	}
+	assert.Equal(t, 2, br.ReachableCount())
+	assert.Zero(t, BlastRadius{SeedID: "x", Assets: []Asset{{ID: "x"}}}.ReachableCount())
+}

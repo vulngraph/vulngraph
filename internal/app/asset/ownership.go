@@ -9,8 +9,13 @@ import (
 )
 
 // EdgeTypeDefinedIn is the IaC ownership edge: resource → the repo declaring it.
-// Emitted by the tf/k8s-manifest/image/declared-identity ownership correlators.
+// Emitted by the tf/k8s-manifest/image ownership correlators.
 const EdgeTypeDefinedIn = "defined_in"
+
+// EdgeTypeMentionedIn records that a repository file names the resource
+// without declaring it (correlate's declared-identity harvest): a weak link,
+// never an owner.
+const EdgeTypeMentionedIn = "mentioned_in"
 
 // OwnerSource names the tier an owner was resolved from. The zero value means
 // resolution has not run (or could not complete) — it is NOT "unowned", which
@@ -178,7 +183,7 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 			}
 		}
 	}
-	e, repos := StrongestEdge(ev.DefinedIn, definingRepo)
+	e, repos := StrongestEdge(ev.DefinedIn, DefiningRepo)
 	if repos == 0 {
 		return Ownership{Source: OwnerSourceNone}
 	}
@@ -217,11 +222,18 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 // false when no repo is named or when several hold the strongest claim
 // equally — a mention shared by three repos identifies none of them.
 func BestDefiningEdge(edges []Edge) (Edge, bool) {
-	e, repos := StrongestEdge(edges, definingRepo)
+	e, repos := StrongestEdge(edges, DefiningRepo)
 	return e, repos == 1
 }
 
-func definingRepo(e Edge) string { return e.DstID }
+// DefiningRepo is the repo a defined_in edge names as declaring the resource,
+// or "" for an identifier mention, which declares nothing (IsIdentifierMention).
+func DefiningRepo(e Edge) string {
+	if IsIdentifierMention(e) {
+		return ""
+	}
+	return e.DstID
+}
 
 // edgeConfidence reads the claim's confidence; an edge that does not say is
 // treated as low — it carries no evidence of being the declaring repo.

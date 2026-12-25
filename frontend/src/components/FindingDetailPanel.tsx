@@ -315,6 +315,7 @@ export function SafeToFixSection({ finding: f, className = "" }: { finding: Find
     actionClass: f.reasoning?.action_class,
     dependents: f.impact?.dependents,
     dependentsKnown: f.impact?.dependents_known ?? false,
+    dependentsLowerBound: f.impact?.dependents_lower_bound,
     environment: f.environment,
     internetFacing: observedPublicAccess(f.exposure),
   });
@@ -330,6 +331,7 @@ export function SafeToFixSection({ finding: f, className = "" }: { finding: Find
           <span className="text-amber">dependents unknown</span>
         ) : (
           <span>
+            {f.impact?.dependents_lower_bound ? "at least " : ""}
             <span className="tabular-nums text-text">{f.impact?.dependents ?? 0}</span> dependent
             {(f.impact?.dependents ?? 0) === 1 ? "" : "s"}
           </span>

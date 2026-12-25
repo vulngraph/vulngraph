@@ -253,6 +253,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Reasoning.SampleCount":                  "$.reasoning.sample_count",
 	"$.Reasoning.Summary":                      "$.reasoning.summary",
 	"$.ReasoningKnown":                         "$.reasoning_known",
+	"$.ReasoningStatus":                        "$.reasoning_status",
 	"$.SupplyChain.DeployState":                "$.repository_lineage.deploy_state",
 	"$.SupplyChain.ExposureKnown":              "$.repository_lineage.exposure_known",
 	"$.SupplyChain.ExposureTier":               "$.repository_lineage.exposure_tier",

@@ -33,7 +33,7 @@ components:
           - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding)., schema: { type: integer, minimum: 0 } }
           - { name: seen_within, in: query, description: 'Last seen within a window: a whole number of days (7d) or a duration (36h), at most 180d.', schema: { type: string } }
           - { name: running, in: query, description: "Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account.", schema: { type: string, enum: ['yes', 'no', unknown] } }
-          - { name: sort, in: query, description: "`last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset newest first with its risk read per row, so unscored assets come last; rank_truncated says the ranking stopped there (the assets after it follow in that newest-first tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail.", schema: { type: string, enum: [last_seen, name, risk, findings] } }
+          - { name: sort, in: query, description: "`last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset with its risk read per row: for risk ordered by the risk score each row shows (graph_base_score: the asset's own stored score or the finding risk the last correlation sweep published, whichever is higher), highest first, then by id, with the assets that have neither last; for findings newest first. The risk tail ends at 10,000 assets past the ranking (no next_cursor). rank_truncated says the ranking stopped there (the assets after it follow in that tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail.", schema: { type: string, enum: [last_seen, name, risk, findings] } }
           - { name: limit, in: query, description: Rows per page (default and maximum 100)., schema: { type: integer, minimum: 0 } }
           - { name: cursor, in: query, description: "Opaque cursor from a prior page's next_cursor. A cursor resumes only the sort it was cut in; another is a 400.", schema: { type: string } }
         responses:
@@ -44,6 +44,14 @@ components:
                 schema: { $ref: '#/components/schemas/AssetPage' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '409':
+            description: >
+              cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation
+              sweep has since replaced, before a connector sync rewrote the assets' own scores, or under a ranking window that has since changed, so resuming it would
+              skip or repeat assets. Restart from the first page.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
           '422': { $ref: '../openapi.yaml#/components/responses/UnprocessableEntity' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
@@ -165,9 +173,10 @@ components:
               attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk
               from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a
               422 that says why: its blast radius is unmeasured, not empty.
-              For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods
-              (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response
-              carries via_pods. truncated is then also set when the workload has more pods than are walked.
+              For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out and attack are the reach of
+              its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the
+              response carries via_pods. truncated is then also set when the workload has more pods than are walked.
+              No direction follows an edge that records only that a file names the asset (an identifier mention).
             schema: { type: string, enum: [out, in, both, attack] }
         responses:
           '200':
@@ -290,6 +299,8 @@ components:
           items: { type: string }
           description: Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry.
         scan_partial: { type: boolean, description: 'An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
+        tail_truncated: { type: boolean, description: 'sort=risk only: the tail past the ranking stopped at its 10,000-asset bound with more assets possibly matching. There is no next_cursor, and the list is not complete; tail_truncated_reason says so.' }
+        tail_truncated_reason: { type: string, description: 'Present when tail_truncated is true: why the list stops.' }
     AssetRow:
       description: An asset as a list row, with what explains it.
       allOf:
@@ -560,9 +571,15 @@ components:
         edge_type: { type: string }
     BlastRadius:
       type: object
-      required: [seed_id, max_depth, truncated, assets, sentinels, edges, lower_bound]
+      required: [seed_id, max_depth, truncated, assets, sentinels, edges, lower_bound, reachable]
       properties:
         seed_id: { type: string }
+        reachable:
+          type: integer
+          description: >
+            The blast radius as every surface states it (get_asset_context's blast_radius on an attack walk):
+            the assets walked, the seed and the sentinels not among them. For a Kubernetes workload
+            controller, what its pods reach: the pods walked through (via_pods) are not counted.
         max_depth: { type: integer, description: "The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account)." }
         truncated: { type: boolean }
         lower_bound:
@@ -587,9 +604,9 @@ components:
         via_pods:
           type: integer
           description: >
-            Present only for a Kubernetes workload's outward walk: the number of its pods the reach was taken
-            through. The assets are the workload, those pods and what they reach; 0 means the workload has no
-            pods in the inventory.
+            Present only for a Kubernetes workload's outward or attack walk: the number of its pods the reach was taken
+            through. The assets are the workload, those pods and what they reach. A workload with no pod in
+            the inventory is, on an out or attack walk, a 422 that says so: its reach is unmeasured, never 0.
         assets:
           type: array
           items: { $ref: '#/components/schemas/Asset' }

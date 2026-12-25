@@ -203,7 +203,8 @@ type Handler struct {
 	// assetPackageRisk rolls an image's package findings into that risk; nil
 	// => an image's risk_known=false.
 	assetPackageRisk asset.PackageRiskReader
-	assetSummary     AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
+	assetSummary     AssetSummarizer       // inventory counts by type for get_graph_stats; nil => by_type known=false
+	workloads        asset.WorkloadReacher // a workload's reach through its pods; nil => a workload's blast radius reads unmeasured
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -213,7 +214,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name:        "get_asset_context",
 		Annotations: annRead,
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
-			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
+			"(never the asset itself; for a Kubernetes workload controller, what its pods reach, the pods not counted). blast_radius_truncated true means the walk hit its node budget, so the count is " +
 			"a lower bound; blast_radius_lower_bound true means the walk holds an AWS role or user whose data-plane and out-of-inventory assume grants are not modelled, or stopped at its 500-asset budget, so the count is a lower bound too, never 'reaches little' (blast_radius_lower_bound_reason says what is missing); blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
 			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked; a row with risk_unknown_reason (a container image, whose findings sit on its packages) has no max_score and ranks first, never as 0. At most " +
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
@@ -248,7 +249,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			if !measured {
 				return out, nil
 			}
-			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, assetctx.ReachableFrom(br, id), maxContextReachable)
+			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, br.Reachable(), maxContextReachable)
 			out["reachable"], out["reachable_risk_known"], out["reachable_truncated"] = shown, riskKnown, cut
 			if cut {
 				out["reachable_rest"] = reachableRestHint
@@ -260,7 +261,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	h.register(tool{
 		Name:        "get_finding_context",
 		Annotations: annRead,
-		Description: "Full context for one finding, in the snake_case shape of GET /api/findings/{id}: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; notes_known false means not read, never 'no notes'), code_links (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; code_links_known false means not read), and peer findings on the same resource, and factors_known and reasoning_known (false means that read failed: absent factors or reasoning is then not 'no breakdown' or 'never reasoned'). " +
+		Description: "Full context for one finding, in the snake_case shape of GET /api/findings/{id}: the reasoning decision (action + rationale), blast radius, provenance (who owns it, where it was deployed from), the score-factor breakdown, its notes (context only; status proposed means no person has confirmed it; notes_known false means not read, never 'no notes'), code_links (the same check's IaC finding in the repository whose Terraform state owns the resource, or for an IaC finding the live findings on the resources it declares; code_links_known false means not read), and peer findings on the same resource, factors_known (false means that read failed: absent factors are then not 'no breakdown'), and reasoning_known, true only when reasoning holds a decision, with reasoning_status saying why it is false (not_yet_reasoned: no decision has been made yet; unread: the read failed, which is not 'never reasoned'). " +
 			"It carries the finding's lifecycle (first_detected_at, last_observed_at, resolved_at, resolution_reason) and metadata (scanner-native context such as a secret's validity). " +
 			"where is the plain-words summary the finding page leads with: what is affected, where it is (images, account, region, repository or file), whether it runs, whether it is internet-exposed, what it reaches, where it came from, its owner, environment and the one-line fix; each line has a state (yes, no, known, not_applicable, possible (text starts 'possibly:'), or unknown, whose text starts 'unknown:' and says why: unknown is NEVER no) and up to 3 links (asset or finding ids). " +
 			"notes holds at most " + fmt.Sprint(maxContextNotes) + " and code_links at most " + fmt.Sprint(maxContextCodeLinks) +

@@ -119,7 +119,14 @@ type FingerprintInput struct {
 // sit on its packages). Plans cached under v4 could call a floor-of-0 role's
 // damage limited, or rank a reachable image with KEV packages as clean; they
 // re-reason on their next Decide, at the same bounded cost as v2.
-const LogicVersion = "v5"
+//
+// v6: the decide prompt counts a security group's members as its dependents,
+// says "at least N" for a type whose dependents are only partly modelled, and
+// states dependents unknown for a type no dependent edge models, where it said
+// "0 dependents". Plans cached under v5 could call tightening a world-open
+// group with a running instance behind it safe; they re-reason on their next
+// Decide, at the same bounded cost as v2.
+const LogicVersion = "v6"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

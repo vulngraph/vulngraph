@@ -234,6 +234,20 @@ func TestResolveFixLocation_WeakerClaimIsNoConflict(t *testing.T) {
 	assert.True(t, fl.Conflict, "the strongest claim disagreeing with the tag is a conflict")
 }
 
+// A detection rule quoting a role's ARN is no place to fix the role: the
+// mention's repo is no candidate, and its CODEOWNERS team never contradicts
+// the tag.
+func TestResolveFixLocation_MentionIsNoCandidateNorConflict(t *testing.T) {
+	rules := Asset{ID: "acme/rules", Type: "github_repo", Metadata: map[string]string{MetaCodeowners: "* @acme/detection\n"}}
+	fl := ResolveFixLocation(Asset{ID: "arn:aws:iam::111111111111:role/example", Tags: map[string]string{"team": "payments"}}, OwnershipEvidence{
+		DefinedIn: []Edge{mention("acme/rules", "rules/example.yaml")},
+		Repos:     map[string]Asset{rules.ID: rules},
+	}, nil)
+	assert.Empty(t, fl.Repos)
+	assert.False(t, fl.Conflict, fl.ConflictReason)
+	assert.Equal(t, OwnerSourceTag, fl.Winner.Source)
+}
+
 // Strings from repo content and tags are bounded.
 func TestResolveFixLocation_ClipsLongFields(t *testing.T) {
 	long := strings.Repeat("p", 5000)

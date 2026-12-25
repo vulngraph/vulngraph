@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -189,6 +190,12 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider,
 	if safetyUnassessableTypes[f.ResourceType] || asset.DependentsUnread(seed) {
 		sig.Class = ""
 	}
+	// A type no dependent edge models (graphschema.DependentsModelled) has a
+	// count of 0 that measured nothing: unknown dependents are what caution
+	// means, never safe.
+	if sig.Class == SafetySafe && !graphschema.DependentsModelled(f.ResourceType) {
+		sig.Class = SafetyCaution
+	}
 	sig.Class = roleUsageGate(f.ResourceType, seed, sig.Class)
 	return sig
 }
@@ -328,11 +335,16 @@ func fixTargetOf(ctx context.Context, p FixSafetyProvider, f finding.Finding, se
 	// The same defined_in pick ownership resolution makes (asset.ResolveOwnership),
 	// so the fix hint and the finding's owner never name different repos.
 	if edges, err := p.EdgesOut(ctx, f.ResourceID, asset.EdgeTypeDefinedIn); err == nil {
-		e, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.DstID })
+		e, repos := asset.StrongestEdge(edges, asset.DefiningRepo) // a mention declares nothing
 		if namesOneRepo(e, repos) {
 			return "repo:" + e.DstID
 		}
-		weakLink = weakLink || repos > 0
+		weakLink = weakLink || repos > 0 || slices.ContainsFunc(edges, asset.IsIdentifierMention)
+	}
+	// A file that mentions the resource is a weak link too: some repository
+	// may own it, so the hint is unknown rather than the console.
+	if edges, err := p.EdgesOut(ctx, f.ResourceID, asset.EdgeTypeMentionedIn); err == nil && len(edges) > 0 {
+		weakLink = true
 	}
 	if edges, err := p.EdgesIntoTypes(ctx, f.ResourceID, []string{"deploys_to"}); err == nil {
 		e, repos := asset.StrongestEdge(edges, func(e asset.Edge) string { return e.SrcID })

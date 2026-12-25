@@ -110,16 +110,19 @@ type Response struct {
 	Evidence   string `json:"evidence,omitempty"`
 	References string `json:"references,omitempty"`
 
-	// reasoning_known / factors_known are false when that read failed: an absent
-	// reasoning or factors list is then not "never reasoned" / "no breakdown".
-	ReasoningKnown bool           `json:"reasoning_known"`
-	FactorsKnown   bool           `json:"factors_known"`
-	Reasoning      *reasoningResp `json:"reasoning,omitempty"`
-	Exposure       exposureResp   `json:"exposure"`
-	Blast          blastResp      `json:"blast"`
-	Provenance     provenanceResp `json:"provenance"`
-	Impact         impactResp     `json:"impact"`
-	Factors        []factorResp   `json:"factors,omitempty"`
+	// reasoning_known is true only when reasoning holds a decision;
+	// reasoning_status says why it is false (not_yet_reasoned or unread).
+	// factors_known is false when that read failed: an absent factors list is
+	// then not "no breakdown".
+	ReasoningKnown  bool           `json:"reasoning_known"`
+	ReasoningStatus string         `json:"reasoning_status"`
+	FactorsKnown    bool           `json:"factors_known"`
+	Reasoning       *reasoningResp `json:"reasoning,omitempty"`
+	Exposure        exposureResp   `json:"exposure"`
+	Blast           blastResp      `json:"blast"`
+	Provenance      provenanceResp `json:"provenance"`
+	Impact          impactResp     `json:"impact"`
+	Factors         []factorResp   `json:"factors,omitempty"`
 	// FactorsAsOf is when the factors were recorded. Their details are a
 	// snapshot from then, while narrative, blast and repository_lineage are live.
 	FactorsAsOf *time.Time `json:"factors_as_of,omitempty"`
@@ -225,10 +228,13 @@ type impactResp struct {
 	Dependents int `json:"dependents"`
 	// DependentsKnown is false when dependents could not be read in full:
 	// dependents is then unmeasured, and must render as unknown, never as "none".
-	DependentsKnown bool             `json:"dependents_known"`
-	Unused          bool             `json:"unused"`
-	Signals         []string         `json:"signals,omitempty"`
-	FixLocation     *fixLocationResp `json:"fix_location,omitempty"`
+	DependentsKnown bool `json:"dependents_known"`
+	// DependentsLowerBound: dependents is a floor ("at least N"), because the
+	// resource type's dependents are only partly modelled or the read was cut.
+	DependentsLowerBound bool             `json:"dependents_lower_bound"`
+	Unused               bool             `json:"unused"`
+	Signals              []string         `json:"signals,omitempty"`
+	FixLocation          *fixLocationResp `json:"fix_location,omitempty"`
 }
 
 type fixLocationResp struct {
@@ -240,8 +246,9 @@ type fixLocationResp struct {
 	Hint       string `json:"hint,omitempty"`
 }
 
-// Counts cover distinct observed endpoints. WorkloadRead applies only to the
-// repositories returned by RepoRead.
+// Counts cover distinct observed endpoints. WorkloadRead covers every
+// lineage (repository deployments, images and hosts), and is partial beside
+// an InventoryGap.
 type repositoryLineageResp struct {
 	RepoRead     respond.LineageRead `json:"repo_read"`
 	WorkloadRead respond.LineageRead `json:"workload_read"`
@@ -453,6 +460,7 @@ func ToResponse(fc FindingContext) Response {
 		IsSuppressed:     fc.Suppression.Suppressed,
 		ExceptionExpired: fc.Suppression.Expired,
 		ReasoningKnown:   fc.ReasoningKnown,
+		ReasoningStatus:  fc.ReasoningStatus,
 		FactorsKnown:     fc.FactorsKnown,
 		NotesKnown:       fc.NotesKnown,
 		Notes:            noteResponses(fc.Notes),
@@ -508,10 +516,10 @@ func ToResponse(fc FindingContext) Response {
 		},
 		Impact: impactResp{
 			Dependents:      fc.Impact.Dependents,
-			DependentsKnown: fc.Impact.DependentsKnown,
-			Unused:          fc.Impact.Unused,
-			Signals:         fc.Impact.Signals,
-			FixLocation:     fixLocationResponse(fc.Impact.FixLocation),
+			DependentsKnown: fc.Impact.DependentsKnown, DependentsLowerBound: fc.Impact.DependentsLowerBound,
+			Unused:      fc.Impact.Unused,
+			Signals:     fc.Impact.Signals,
+			FixLocation: fixLocationResponse(fc.Impact.FixLocation),
 		},
 	}
 	if sup := fc.Suppression; sup.Suppressed || sup.Expired {

@@ -11,6 +11,10 @@ type ListSort string
 const (
 	SortLastSeen ListSort = ""
 	SortName     ListSort = "name"
+	// SortStoredRisk orders the risk ranking's tail by the published finding
+	// risk, unknown last (repo_list_stored_risk.go). Internal: no request
+	// parses to it.
+	SortStoredRisk ListSort = "stored_risk"
 )
 
 // RankedSort is an order the finding store ranks: worst finding first, or

@@ -173,6 +173,40 @@ func TestBlastRadius_DefinedInIsNotFollowed(t *testing.T) {
 	assert.Len(t, br.Assets, 2, "role and its secret, not the secret's repository")
 }
 
+// A detection rule quoting a role's ARN is not a path out of the role: the
+// structural walk the asset page used followed it into the repository and on
+// to its workflows and packages ("at least 12 reachable"). A declaration is
+// still followed there.
+func TestBlastRadiusDir_IdentifierMentionIsNotFollowed(t *testing.T) {
+	const role = "arn:aws:iam::111111111111:role/example"
+	for _, tc := range []struct {
+		name  string
+		props map[string]string
+		want  []string
+	}{
+		{"mention", map[string]string{"confidence": "low", "match": "identifier_mention", "path": "rules/example.yaml"}, []string{role}},
+		{"declaration", map[string]string{"confidence": "high"}, []string{role, "acme/rules", "wf"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeRepo()
+			repo.assets[role] = Asset{ID: role, Type: "iam_role"}
+			repo.assets["acme/rules"] = Asset{ID: "acme/rules", Type: "github_repo"}
+			repo.assets["wf"] = Asset{ID: "wf", Type: "github_workflow"}
+			repo.addEdge(Edge{SrcID: role, SrcType: "iam_role", DstID: "acme/rules", DstType: "github_repo", EdgeType: "defined_in", Properties: tc.props})
+			repo.addEdge(Edge{SrcID: "acme/rules", SrcType: "github_repo", DstID: "wf", DstType: "github_workflow", EdgeType: "has_workflow"})
+			for _, dir := range []Direction{DirOut, DirBoth} {
+				br, err := NewService(repo).BlastRadiusDir(t.Context(), role, 3, dir)
+				require.NoError(t, err)
+				ids := make([]string, 0, len(br.Assets))
+				for _, a := range br.Assets {
+					ids = append(ids, a.ID)
+				}
+				assert.ElementsMatch(t, tc.want, ids, "direction %v", dir)
+			}
+		})
+	}
+}
+
 // The ClickHouse walk follows only the edges the engine walks
 // (graphschema.BlastWalked), so an instance's VPC and subnet, which the engine
 // never loads, are not counted on one page and missing on another.

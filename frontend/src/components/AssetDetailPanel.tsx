@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, X, Sparkles, ExternalLink } from "lucide-react";
 import { useAsset, useAssetChanges, useBlastRadius, useFindings } from "../lib/queries";
 import { REACH_NOT_MEASURED } from "../lib/graphStatus";
+import { APIError } from "../lib/api";
 import { openAssistant } from "../lib/assistant";
 import { ErrorNote, ScoreBadge, SeverityBadge, Skeleton } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
@@ -331,7 +332,7 @@ export function AssetDetailPanel({ assetId, onClose }: Props) {
 
 function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void }) {
   const asset = useAsset(assetId);
-  const blast = useBlastRadius(assetId, "out");
+  const blast = useBlastRadius(assetId, "attack");
   const changes = useAssetChanges(assetId);
   const changeItems = changes.data?.changes ?? [];
   const findings = useFindings({ resource_id: assetId });
@@ -368,14 +369,21 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
       ? "No findings"
       : `${findingTotal} finding${findingTotal !== 1 ? "s" : ""}${worstFinding > 0 ? ` · worst ${worstFinding}` : ""}`;
 
-  const blastOthers = blast.data ? blast.data.assets.filter((x) => x.id !== assetId) : [];
+  // The count is the server's (reachable), the one MCP and the finding page
+  // state; the list below only names the first few.
+  const blastOthers = blast.data ? blast.data.assets.filter((x) => x.id !== blast.data.seed_id) : [];
+  const reach = blast.data?.reachable ?? 0;
+  // A type the attack walk cannot leave (an image, a bucket, a secret) is a
+  // 422 that says why its blast radius is unmeasured: show that reason, not
+  // "the query failed".
+  const blastUnmeasured = blast.error instanceof APIError && blast.error.status === 422 ? blast.error.detail : "";
   const blastSummary = blast.isLoading
     ? "Loading…"
     : !blast.data
-      ? blast.isError ? REACH_NOT_MEASURED : "—"
-      : blastOthers.length === 0
+      ? blast.isError ? (blastUnmeasured ? "Unmeasured" : REACH_NOT_MEASURED) : "—"
+      : reach === 0
         ? blast.data.lower_bound ? "No modelled outbound reach (a lower bound)" : "No outbound reach"
-        : `Reaches ${blastOthers.length}${blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset${blastOthers.length !== 1 ? "s" : ""}`;
+        : `Reaches ${reach}${blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset${reach !== 1 ? "s" : ""}`;
 
   return (
     <>
@@ -523,11 +531,11 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               {blast.isLoading && (
                 <span className="text-[11px] text-text-3">Loading…</span>
               )}
-              {blast.data && blastOthers.length > 0 && (
+              {blast.data && reach > 0 && (
                 <div className="flex flex-col gap-1.5">
                   <span className="text-[12px] text-text-2">
-                    Reaches <strong className="text-text">{blastOthers.length}</strong>
-                    {blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset{blastOthers.length !== 1 ? "s" : ""}
+                    Reaches <strong className="text-text">{reach}</strong>
+                    {blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset{reach !== 1 ? "s" : ""}
                   </span>
                   {blastOthers.slice(0, 5).map((x) => (
                     <Link
@@ -544,12 +552,12 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                   ))}
                   {blastOthers.length > 5 && (
                     <span className="text-[11px] text-text-3">
-                      …and {blastOthers.length - 5}{blast.data.truncated ? "+" : ""} more
+                      …and {reach - 5}{blast.data.truncated ? "+" : ""} more
                     </span>
                   )}
                 </div>
               )}
-              {!blast.isLoading && blast.data && blastOthers.length === 0 && (
+              {!blast.isLoading && blast.data && reach === 0 && (
                 <span className="text-[11px] text-text-3">
                   No outbound reachability recorded.
                 </span>
@@ -557,7 +565,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               {blast.data?.lower_bound && (
                 <span className="text-[11px] text-amber">A lower bound: {blast.data.lower_bound_reason}</span>
               )}
-              {blast.isError && <ErrorNote message={REACH_NOT_MEASURED} />}
+              {blast.isError && <ErrorNote message={blastUnmeasured || REACH_NOT_MEASURED} />}
             </Disclosure>
 
             {/* Change history — collapsed by default, matches AssetDetail.tsx */}

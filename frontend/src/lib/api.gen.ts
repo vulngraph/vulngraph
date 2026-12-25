@@ -3030,6 +3030,10 @@ export interface components {
             rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
+            /** @description sort=risk only: the tail past the ranking stopped at its 10,000-asset bound with more assets possibly matching. There is no next_cursor, and the list is not complete; tail_truncated_reason says so. */
+            tail_truncated?: boolean;
+            /** @description Present when tail_truncated is true: why the list stops. */
+            tail_truncated_reason?: string;
         };
         /** @description Inventory counts total, by provider, and by type (drives the filter UI). */
         AssetSummary: {
@@ -3108,6 +3112,8 @@ export interface components {
         };
         BlastRadius: {
             seed_id: string;
+            /** @description The blast radius as every surface states it (get_asset_context's blast_radius on an attack walk): the assets walked, the seed and the sentinels not among them. For a Kubernetes workload controller, what its pods reach: the pods walked through (via_pods) are not counted. */
+            reachable: number;
             /** @description The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account). */
             max_depth: number;
             truncated: boolean;
@@ -3120,7 +3126,7 @@ export interface components {
                 id: string;
                 type: string;
             }[];
-            /** @description Present only for a Kubernetes workload's outward walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach; 0 means the workload has no pods in the inventory. */
+            /** @description Present only for a Kubernetes workload's outward or attack walk: the number of its pods the reach was taken through. The assets are the workload, those pods and what they reach. A workload with no pod in the inventory is, on an out or attack walk, a 422 that says so: its reach is unmeasured, never 0. */
             via_pods?: number;
             assets: components["schemas"]["Asset"][];
             edges: components["schemas"]["Edge"][];
@@ -4334,8 +4340,13 @@ export interface components {
             evidence?: string;
             /** @description Scanner-native: newline-joined reference links for the check. */
             references?: string;
-            /** @description False when the reasoning read failed. reasoning is then absent, which is not the same as the finding never having been reasoned. */
+            /** @description True only when reasoning holds a decision. reasoning_status says why it is false: the finding is not yet reasoned, or the read failed. */
             reasoning_known: boolean;
+            /**
+             * @description reasoned: reasoning holds the decision. not_yet_reasoned: no decision has been made for this finding yet (the reasoner has not reached it). unread: the decision could not be read, which is not the same as never reasoned.
+             * @enum {string}
+             */
+            reasoning_status: "reasoned" | "not_yet_reasoned" | "unread";
             /** @description False when the score-factor read failed. factors is then absent, which is not the same as there being no breakdown. */
             factors_known: boolean;
             /**
@@ -4497,8 +4508,10 @@ export interface components {
             impact: {
                 /** @description Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false. */
                 dependents: number;
-                /** @description False when the dependents lookup failed or the collector could not read who relies on the resource — dependents is then unknown, not zero. */
+                /** @description False when the dependents lookup failed, the collector could not read who relies on the resource, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. */
                 dependents_known: boolean;
+                /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001). */
+                dependents_lower_bound: boolean;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;
                 /** @description Evidence lines — what to look for before actioning. */
@@ -7187,7 +7200,7 @@ export interface operations {
                 seen_within?: string;
                 /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account. */
                 running?: "yes" | "no" | "unknown";
-                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset newest first with its risk read per row, so unscored assets come last; rank_truncated says the ranking stopped there (the assets after it follow in that newest-first tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
+                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset with its risk read per row: for risk ordered by the risk score each row shows (graph_base_score: the asset's own stored score or the finding risk the last correlation sweep published, whichever is higher), highest first, then by id, with the assets that have neither last; for findings newest first. The risk tail ends at 10,000 assets past the ranking (no next_cursor). rank_truncated says the ranking stopped there (the assets after it follow in that tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
                 sort?: "last_seen" | "name" | "risk" | "findings";
                 /** @description Rows per page (default and maximum 100). */
                 limit?: number;
@@ -7211,6 +7224,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            /** @description cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation sweep has since replaced, before a connector sync rewrote the assets' own scores, or under a ranking window that has since changed, so resuming it would skip or repeat assets. Restart from the first page. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["UnprocessableEntity"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -7341,7 +7363,7 @@ export interface operations {
             query?: {
                 /** @description Max traversal hops. Default is the seed's own blast depth, 2, or 3 for a Kubernetes workload. */
                 depth?: number;
-                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a 422 that says why: its blast radius is unmeasured, not empty. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out is the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. */
+                /** @description Traversal direction: out (what this asset can reach, default), in (what can reach it), both, or attack (each edge the way an attacker moves along it, as the blast radius tools walk). An attack walk from a type the graph does not walk out of (a package, an Elastic IP, a subnet, a cloud account) is a 422 that says why: its blast radius is unmeasured, not empty. For a Kubernetes workload (Deployment, StatefulSet, DaemonSet, Job), out and attack are the reach of its pods (up to 5, found by owner in its namespace), taken through derived has_pod edges, and the response carries via_pods. truncated is then also set when the workload has more pods than are walked. No direction follows an edge that records only that a file names the asset (an identifier mention). */
                 direction?: "out" | "in" | "both" | "attack";
             };
             header?: never;

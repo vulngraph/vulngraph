@@ -102,7 +102,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		packErr error
 
 		reasonEntry  reasoncache.Entry
-		reasonKnown  bool
+		reasonRead   bool
 		factors      []enrich.Factor
 		factorsAsOf  time.Time
 		factorsKnown bool
@@ -146,9 +146,9 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		entry, err := s.reason.Get(ctx, id)
 		switch {
 		case err == nil:
-			reasonEntry, reasonKnown = entry, true
+			reasonEntry, reasonRead = entry, true
 		case errors.Is(err, reasoncache.ErrNotFound):
-			reasonKnown = true // never reasoned: a real answer, not a failed read
+			reasonRead = true // never reasoned: a real answer, not a failed read
 		default:
 			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: reasoning read failed; reasoning unknown")
 		}
@@ -240,14 +240,15 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 
 	out := FindingContext{
 		ContextPack: pack, Factors: factors, FactorsAsOf: factorsAsOf, Narrative: buildNarrative(pack),
-		ReasoningKnown: reasonKnown,
-		Suppression:    suppression, SuppressionKnown: suppressionKnown,
+		Suppression: suppression, SuppressionKnown: suppressionKnown,
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 		Installs: installs, InstallsKnown: installsKnown,
 	}
 	out.FactorsKnown = factorsKnown
-	if reasonEntry.ActionClass != "" {
+	out.ReasoningStatus = reasoningStatus(reasonRead, reasonEntry)
+	out.ReasoningKnown = out.ReasoningStatus == ReasoningReasoned
+	if out.ReasoningKnown {
 		out.Reasoning = &Reasoning{
 			ActionClass: reasonEntry.ActionClass,
 			// A cached plan recorded before plans were cleaned reads clean.
@@ -338,4 +339,16 @@ func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
 // dependents/usage evidence rendered next to it.
 func liveSafetyBand(e reasoncache.Entry, pack respond.ContextPack) string {
 	return respond.SafetyBandFor(respond.ActionClass(e.ActionClass), pack)
+}
+
+// reasoningStatus classifies the reasoning read: read is whether it
+// succeeded. A cache row with no action is no decision either.
+func reasoningStatus(read bool, e reasoncache.Entry) string {
+	switch {
+	case !read:
+		return ReasoningUnread
+	case e.ActionClass == "":
+		return ReasoningNotYet
+	}
+	return ReasoningReasoned
 }

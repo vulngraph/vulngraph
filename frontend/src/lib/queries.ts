@@ -995,8 +995,10 @@ export function prefetchAsset(qc: QueryClient, id: string) {
 }
 
 // useBlastRadius fetches the reachability graph for an asset. direction picks
-// "out" (what this asset can reach — default), "in" (what can reach it), or "both".
-export function useBlastRadius(id: string, direction: "out" | "in" | "both" = "out", enabled = true) {
+// "attack" (the blast radius: what this asset can reach, walked as every other
+// surface walks it — default), "in" (what can reach it), or "both". Count a
+// blast radius with the response's reachable, never the asset list's length.
+export function useBlastRadius(id: string, direction: "attack" | "in" | "both" = "attack", enabled = true) {
   return useQuery({
     queryKey: ["blast-radius", id, direction],
     queryFn: () => api.get<BlastRadius>(`/api/assets/${encodeURIComponent(id)}/blast-radius?direction=${direction}`),

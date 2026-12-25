@@ -40,16 +40,18 @@ const (
 // Terraform resource block, a workflow's role-to-assume and a policy's
 // Principal all harvest alike. So neither edge is asserted at high confidence:
 //
-//   - defined_in (live identity → repo): this repo's text names this identity.
-//     Low confidence, match=identifier_mention, with referencing_repos=<n> —
-//     the number of repos naming it. A definition proven by Terraform state
-//     comes from TFOwnership at high confidence and wins the dedupe.
+//   - mentioned_in (live identity → repo): this repo's text names this
+//     identity. Low confidence, match=identifier_mention, with
+//     referencing_repos=<n> — the number of repos naming it. Its own edge type,
+//     not defined_in: a mention names no owner, is not loaded into the graph
+//     engine and is never walked. A definition proven by Terraform state is
+//     TFOwnership's defined_in.
 //   - federated_access (repo → live identity): a GitHub OIDC subject naming a
 //     repo, in a file that names exactly one role. That the subject sits in
 //     that role's trust policy is inferred from sharing a file, so it is
 //     medium confidence, pairing=inferred_same_file.
 //
-// Both reuse existing rels so this adds no graph schema.
+// federated_access reuses its existing rel; mentioned_in has none.
 //
 // A harvested identity with no live match is skipped, not guessed at: it usually
 // means the account is not collected, or the reference is stale. The count is
@@ -165,7 +167,7 @@ func (DeclaredIdentityOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				if !add(asset.Edge{
 					SrcID: value, SrcType: liveTypeFor(d.Metadata["kind"]),
 					DstID: repoID, DstType: "github_repo",
-					EdgeType: EdgeDefinedIn,
+					EdgeType: EdgeMentionedIn,
 					Properties: map[string]string{
 						"origin":            edgeOrigin,
 						"rule":              "declared_identity_ownership",

@@ -695,7 +695,7 @@ components:
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, factors_known, where]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, reasoning_status, factors_known, where]
       properties:
         id: { type: string }
         source: { type: string }
@@ -791,8 +791,16 @@ components:
         reasoning_known:
           type: boolean
           description: >
-            False when the reasoning read failed. reasoning is then absent,
-            which is not the same as the finding never having been reasoned.
+            True only when reasoning holds a decision. reasoning_status says why
+            it is false: the finding is not yet reasoned, or the read failed.
+        reasoning_status:
+          type: string
+          enum: [reasoned, not_yet_reasoned, unread]
+          description: >
+            reasoned: reasoning holds the decision. not_yet_reasoned: no decision
+            has been made for this finding yet (the reasoner has not reached it).
+            unread: the decision could not be read, which is not the same as
+            never reasoned.
         factors_known:
           type: boolean
           description: >
@@ -985,10 +993,11 @@ components:
         impact:
           type: object
           description: "Safe-to-fix context: what depends on the resource, whether it looks unused, evidence to check, and where a fix lands."
-          required: [dependents, dependents_known, unused]
+          required: [dependents, dependents_known, dependents_lower_bound, unused]
           properties:
             dependents: { type: integer, description: "Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false." }
-            dependents_known: { type: boolean, description: "False when the dependents lookup failed or the collector could not read who relies on the resource — dependents is then unknown, not zero." }
+            dependents_known: { type: boolean, description: "False when the dependents lookup failed, the collector could not read who relies on the resource, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count." }
+            dependents_lower_bound: { type: boolean, description: "True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001)." }
             unused: { type: boolean, description: "Heuristic: the resource looks unused (stale / orphaned / inactive)." }
             signals: { type: array, items: { type: string }, description: "Evidence lines — what to look for before actioning." }
             fix_location:

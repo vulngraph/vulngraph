@@ -1,6 +1,8 @@
 import type { AssetLocations, InstalledImage, PackageFindingsRollup } from "./api";
 
-export type BlastDir = "out" | "in" | "both";
+// attack is the blast radius, the walk every surface counts (MCP's
+// blast_radius included); in and both are the structural walks.
+export type BlastDir = "attack" | "in" | "both";
 
 // A package's id is "pkg:<ecosystem>/<name>@<version>".
 export function isPackageId(id: string): boolean {
@@ -167,7 +169,7 @@ export function emptyBlastNotice(dir: BlastDir, incoming: Probe, installs?: Inst
       : `${plural(incoming.count, "asset")} reach${incoming.count === 1 ? "es" : ""} this asset`;
     return {
       kind: "incoming",
-      message: dir === "out"
+      message: dir === "attack"
         ? `Nothing is reachable from this asset, but it is not isolated: ${what}. Switch to “Reached by”.`
         : `${what}, but the walk drew no graph.`,
     };

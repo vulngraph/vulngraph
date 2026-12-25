@@ -182,6 +182,47 @@ func TestPackageContext_DeployStateAndExposureFromImageLineage(t *testing.T) {
 	}
 }
 
+// A gap is only ever stated for an inventory that was read: the zero value of
+// a read never made is not "no workload inventory source exists", and a read
+// that failed says so. A read beside a stated gap is reported unknown, never
+// complete (ReportedWorkloadRead).
+func TestPackageContext_InventoryGapIsOnlyStatedForAReadInventory(t *testing.T) {
+	ecsRunner := asset.Edge{SrcID: "ecs-api", SrcType: "ecs_service", DstID: "img", EdgeType: "runs_image"}
+	ecsOnly := fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1}}
+	unreadEKS := fakeInventoryReader{inv: asset.WorkloadInventory{Sources: 1, Unread: []asset.UnreadRuntime{{ID: "arn:aws:eks:eu-west-1:111111111111:cluster/example"}}}}
+	for _, tc := range []struct {
+		name      string
+		reads     runtimeReads
+		inventory InventoryReader
+		wantRead  LineageRead
+		wantGap   string
+	}{
+		{"nothing found, an EKS cluster uninventoried", runtimeReads{image: "img"}, unreadEKS, LineageUnknown, "no workload inventory"},
+		{"running, an EKS cluster uninventoried", runtimeReads{image: "img", runners: []asset.Edge{ecsRunner}}, unreadEKS, LineageUnknown, "no workload inventory"},
+		{"running, the inventory read failed", runtimeReads{image: "img", runners: []asset.Edge{ecsRunner}}, fakeInventoryReader{err: errors.New("ch down")}, LineageUnknown, "could not be read"},
+		{"every runtime inventoried", runtimeReads{image: "img"}, ecsOnly, LineageComplete, ""},
+		{"no inventory wired states no gap", runtimeReads{image: "img"}, nil, LineageComplete, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := finding.Finding{ID: "f1", Source: "supply_chain", ResourceType: "package", ResourceID: scPkg}
+			blast := fakeBlastRadius{br: asset.BlastRadius{Assets: []asset.Asset{{ID: scPkg, Type: "package"}}}}
+			s := NewReadService(blast, nil, edgesBySource{}).WithRepositoryLineage(tc.reads)
+			if tc.inventory != nil {
+				s.WithWorkloadInventory(tc.inventory)
+			}
+			pack, err := s.Context(t.Context(), f)
+			require.NoError(t, err)
+			sc := pack.SupplyChain
+			require.Equal(t, tc.wantRead, sc.ReportedWorkloadRead())
+			if tc.wantGap == "" {
+				require.Empty(t, sc.InventoryGap)
+				return
+			}
+			require.Contains(t, sc.InventoryGap, tc.wantGap)
+		})
+	}
+}
+
 // The package's own exposed_to_internet read is skipped: it can never carry
 // that edge, and reading it would report "none" for a package whose workloads
 // are exposed.

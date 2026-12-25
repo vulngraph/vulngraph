@@ -127,6 +127,8 @@ func (m *memAssetRepo) OwnerLikeTagKeys(context.Context) ([]asset.FacetCount, bo
 	return nil, false, nil
 }
 
+func (m *memAssetRepo) ActiveFindingRiskDigest(context.Context) (string, error) { return "", nil }
+
 // memAssetRepoSummary is a summary-only source for tests that need the tool
 // registered.
 type memAssetRepoSummary struct{}

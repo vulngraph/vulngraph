@@ -192,9 +192,11 @@ func TestPipelineThroughput(t *testing.T) {
 			scenario.name, m.Path, m.Seconds, m.Nodes, m.Edges, len(m.Queries), m.ReadRows, m.MaxQueryMemory, m.PeakRSSBytes)
 		require.NoError(t, syncErr)
 		require.NotEmpty(t, m.Queries, "query logging is required; empty telemetry is not success")
-		// One asset read, critical/bulk edge reads, package risk, and findings.
+		// One asset read, critical/bulk edge reads, package risk, findings, and
+		// the internet-reachability sweep's completion time (exposure is unknown,
+		// not "not exposed", without a fresh sweep; a one-row read).
 		// A new read must be reviewed explicitly rather than hiding N+1 growth.
-		require.Len(t, m.Queries, 5, "graph refresh query count changed")
+		require.Len(t, m.Queries, 6, "graph refresh query count changed")
 		// Bound storage work independently of timing. The edge-type index must
 		// keep package rows out of unrelated topology scans.
 		require.LessOrEqual(t, m.ReadRows, 3*(r.Rows.AssetVersions+r.Rows.EdgeVersions), "read amplification exceeded fixture budget")

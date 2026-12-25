@@ -525,6 +525,32 @@ test("Reached by an exposed function asks for reached_by and names the internet"
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+// The blast panel's Exposed, Exploitable, KEV and Toxic filters never matched
+// (its nodes carried no signal) and no attack path appeared. Its nodes now say
+// which the internet reaches, and the signals the walk cannot carry are not
+// offered as filters that would read as clean.
+test("the blast panel marks exposed nodes and offers no filter it cannot answer", async () => {
+  const fn = { ...asset, id: "fn-2", name: "webhook", type: "lambda_function", exposure_tier: "confirmed" };
+  const role = { ...asset, id: "role-2", name: "webhook-admin-role", type: "iam_role", exposure_tier: undefined };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/fn-2", () => HttpResponse.json(fn)),
+    http.get("/api/assets/fn-2/blast-radius", () => HttpResponse.json({
+      seed_id: "fn-2", max_depth: 2, truncated: false, assets: [fn, role], sentinels: [{ id: "internet", type: "internet" }],
+      edges: [{ src_id: "fn-2", dst_id: "internet", edge_type: "exposed_to_internet" }, { src_id: "fn-2", dst_id: "role-2", edge_type: "executes_as" }],
+    })),
+  );
+  renderApp("/investigate/assets/fn-2");
+  expect(await screen.findByText("1 reachable")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Exposed" })).toBeInTheDocument();
+  for (const name of ["KEV", "Exploitable", "Toxic"]) {
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Exposed" }));
+  expect(screen.queryByText("No nodes match the filter.")).not.toBeInTheDocument();
+  expect(screen.getByText(/Attack paths/)).toBeInTheDocument();
+});
+
 // A walk cut at its budget read "500 reachable" beside "Results truncated":
 // a cut walk is a floor, so its heading says "at least".
 test("a truncated walk's heading is a floor", async () => {

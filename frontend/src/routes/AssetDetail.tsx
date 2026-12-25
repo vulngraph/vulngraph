@@ -59,6 +59,9 @@ export function AssetDetail() {
   // reached-by walk returns as a sentinel. Only a reached-by walk counts it.
   const reach = blast.data ? reachers(blast.data) : { assets: 0, internet: false };
   const reachedByInternet = blastDir === "in" && !isPackage && reach.internet;
+  // Nodes the walk shows an exposure edge leaving: the attack-path list's
+  // entries and the Exposed filter's matches.
+  const exposedIDs = new Set((blast.data?.edges ?? []).filter((e) => e.edge_type === "exposed_to_internet").map((e) => e.src_id));
   const reachedProbe = (q: typeof blast): Probe => {
     const p = probeOf(q, (d) => {
       const r = reachers(d);
@@ -319,11 +322,18 @@ export function AssetDetail() {
               viewKey="asset-reach"
               centerId={id}
               nodes={[
-                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: a.max_score ?? 0 })),
+                ...blast.data.assets.map((a) => ({
+                  id: a.id, label: a.name || a.id, sub: a.type, risk: a.max_score ?? 0,
+                  exposed: exposedIDs.has(a.id) || (a.id === id && isExposureClaim(asset.data?.exposure_tier)),
+                })),
                 // Sentinels are drawn so the edges ending at them have an end; they are not counted.
                 ...blast.data.sentinels.map((s) => ({ id: s.id, label: s.id, sub: s.type, risk: 0, synthetic: true })),
               ]}
               edges={blast.data.edges.map((e) => ({ source: e.src_id, target: e.dst_id, label: e.edge_type }))}
+              // The walk says which nodes the internet reaches (its exposure
+              // edges, the asset's own claim); it carries no KEV, exploitable
+              // or toxic-combo signal, so those filters are not offered.
+              knownSignals={["exposed"]}
               onNodeClick={(nid) => nid !== id && navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
               onExpand={(nid) => navigate({ to: "/investigate/assets/$id", params: { id: nid } })}
             />

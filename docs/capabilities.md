@@ -335,11 +335,15 @@ most findings and the finding filters (KEV, must-fix, risk band) are cut from th
   because each is decided per asset.
 - **Sorts**: riskiest (worst finding first), most findings, name and last seen. The ranked sorts
   and the finding filters cover the 2,000 riskiest resources with open findings; when more match,
-  the page shows those 2,000 and says the ranking stopped there.
+  the page shows those 2,000 and says the ranking stopped there. The riskiest sort then lists the other
+  matching assets by the risk score each shows, highest first, the assets with no score at all last,
+  for up to 10,000 more; a page cursor taken before a correlation sweep re-published the scores, or the
+  ranking changed, asks to start again rather than skip or repeat assets.
 - **Each row explains itself**: the risk as the worst finding's score with the open finding count,
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
   "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the
-  declaring repository; owners are lower-cased, a team handle `@org/team` is the team and an email is
+  declaring repository, never one whose file merely mentions the asset, such as a detection rule quoting
+  a role's ARN; owners are lower-cased, a team handle `@org/team` is the team and an email is
   its local part, so a person tagged `owner=jane.doe` and `owner=Jane.Doe@example.com` is one owner), the environment and its source (a tag, the namespace, or the
   [connector's declaration](connecting.md#declare-an-environment)), the account by name where one is known, the region and the
   exposure. A part that could not be read says unknown, never zero or none.
@@ -440,7 +444,13 @@ itself: a key is called live only when GitHub's secret-scanning validity check r
 urgent rather than safe.
 "Safe to fix" (and so the Findings Quick wins tab) needs positive evidence on every axis: the resource
 was seen in the last seven days, nothing in the graph depends on it, its tags classify it as
-non-production, and the reach walk measured no internet path to it. An unknown environment or
+non-production, and the reach walk measured no internet path to it.
+"Nothing depends on it" is a measurement only for a type whose dependents the graph models in full
+(a role, a load balancer, a Kubernetes workload, a secret, a package). A security group's members,
+an instance's DNS records, an ingress's or an image's runners are only partly modelled (a VPC endpoint
+in the group, a load balancer target group, an image-packaged Lambda have no edge), so for those types
+a count of dependents is a floor, shown as "at least N", and 0 is unknown. For a type nothing models
+(a bucket, an IAM user) dependents are unknown. Neither is ever graded safe on a 0: it is "verify first". An unknown environment or
 reach is "verify first", never safe. Exposure checks, and findings on identities (the root
 user, IAM users and roles, service accounts), never qualify; an IAM role used in the last 90
 days is risky. The finding page shows the same class as the list. A routine (not urgent)
@@ -507,6 +517,11 @@ other sinks), when the walk reaches only sentinels, or when no current correlati
 asset: a full sweep must have completed within the 48-hour edge freshness window, after the asset was
 first seen. A privilege escalation whose blast radius is unmeasured for that last reason is `elevated`,
 not `routine`. Reaching nothing at all is still a measured 0.
+A Kubernetes workload controller (a Deployment, StatefulSet, DaemonSet or Job) has no identity of its
+own: on every view its blast radius is what its pods reach, the pods themselves not counted, and a
+workload with no pod in the inventory is unmeasured, never 0. A repository whose file only mentions
+an identity (a `mentioned_in` edge) is never a step in a blast radius or an attack path, and never
+the identity's owner or fix location; only a declaration (`defined_in`) is.
 
 An AWS IAM role's or user's blast radius is a lower bound: the graph draws its secret access,
 `can_assume` onto inventoried roles and `can_escalate_to`, but not the data-plane access its

@@ -33,13 +33,15 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 		Name:        "list_findings",
 		Annotations: annRead,
 		pages:       "findings",
+		pageCount:   "count",
 		Description: "List security findings with the filters of the Findings page, one page at a time: " +
 			"pass next_cursor back as cursor for the next page (absent on the last page). " +
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
 			"suppression_known false means NOT MEASURED, never 'not suppressed'. " +
 			"Resolved findings are left out unless include_resolved is true. " +
-			"To enumerate a whole set (for example every must-fix finding, as the Findings Urgent tab shows), page with cursor until next_cursor is absent; " +
+			"To enumerate a whole set (for example every must-fix finding, as the Findings Urgent tab shows), page with cursor until next_cursor is absent and the result has no response_truncated; " +
 			"count is the rows on this page, never the size of the set. " +
+			"A page over the response cap is shortened: response_truncated says how many rows were kept, count is then those rows, and next_cursor is left out (next_cursor_dropped) because it would skip the dropped rows, so follow its how_to_page rather than stopping. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),
@@ -170,7 +172,7 @@ func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
 	h.register(tool{
 		Name:        "get_findings_summary",
 		Annotations: annRead,
-		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"\" key is findings with no class; must_fix is the Urgent tab's count), quick_wins (the Quick wins tab's count: safe to fix, pipeline band or above), " +
+		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"" + finding.MustFixClassUnknown + "\" key is findings with no class: never enriched, or their evidence was missing, the value list_findings must_fix_class takes for them; must_fix is the Urgent tab's count), quick_wins (the Quick wins tab's count: safe to fix, pipeline band or above), " +
 			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
 			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",

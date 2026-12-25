@@ -1350,7 +1350,8 @@ export function useConnectors() {
 }
 
 // ── Cost ─────────────────────────────────────────────────────────────────────
-// The Cost page's reads. MCP get_cost_summary returns the same four bodies.
+// The Cost page's reads. MCP get_cost_summary returns the same four bodies,
+// with the savings items paged apart.
 
 /** Billed AWS spend (actual, Cost Explorer) over the last 30 stored days. */
 export function useCostSummary() {

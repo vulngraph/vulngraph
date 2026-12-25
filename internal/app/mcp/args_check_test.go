@@ -101,6 +101,56 @@ func TestEveryToolRefusesAnEmptyOptionalString(t *testing.T) {
 	}
 }
 
+// TestEveryToolRefusesAStringArgumentOfAnotherType: a string argument sent as
+// a number is refused by name, never read as "" by the handler.
+func TestEveryToolRefusesAStringArgumentOfAnotherType(t *testing.T) {
+	h := everyToolHandler()
+	for _, name := range h.order {
+		props, _ := h.tools[name].InputSchema["properties"].(map[string]any)
+		for prop, schema := range props {
+			if s, _ := schema.(map[string]any); s["type"] != "string" {
+				continue
+			}
+			t.Run(name+"/"+prop, func(t *testing.T) {
+				resp := rpcCtx(t, adminCtx(), h, toolCall(t, name, map[string]any{prop: 5}))
+				require.NotNil(t, resp.Error)
+				assert.Equal(t, codeInvalidParams, resp.Error.Code)
+				assert.Contains(t, resp.Error.Message, prop+" must be a string")
+			})
+		}
+	}
+}
+
+// get_finding_context names a missing or mistyped finding_id, as
+// get_finding_belief does, never 'no finding ""'.
+func TestGetFindingContext_NamesABadFindingID(t *testing.T) {
+	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	for args, want := range map[string]map[string]any{
+		"finding_id must be a string": {"finding_id": 5},
+		"finding_id is required":      {},
+	} {
+		resp := rpc(t, h, toolCall(t, "get_finding_context", want))
+		require.NotNil(t, resp.Error)
+		assert.Equal(t, codeInvalidParams, resp.Error.Code)
+		assert.Contains(t, resp.Error.Message, args)
+		assert.NotContains(t, resp.Error.Message, `no finding ""`)
+	}
+}
+
+// list_findings ids that name no id once split refuse, as "" does: a caller
+// passing an empty cluster's ids would get the whole estate.
+func TestListFindings_IDsNamingNothingIsRefused(t *testing.T) {
+	got := recordingFindings{got: new(finding.Filter)}
+	h := NewHandler(fakeAssets{}, got, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	for _, args := range []map[string]any{{"ids": ","}, {"ids": " , "}, {"q": "  "}} {
+		resp := rpc(t, h, toolCall(t, "list_findings", args))
+		require.NotNil(t, resp.Error, args)
+		assert.Equal(t, codeInvalidParams, resp.Error.Code)
+	}
+}
+
 // The prod shape: list_findings with asset_id (its filter is resource_id).
 func TestListFindings_AssetIDIsRefusedNotIgnored(t *testing.T) {
 	got := recordingFindings{got: new(finding.Filter)}

@@ -314,6 +314,23 @@ func TestGetFindingsSummary(t *testing.T) {
 	assert.Equal(t, codeInvalidParams, resp.Error.Code)
 }
 
+// The description names the key the no-class bucket is served under: an agent
+// that looked up a key the response never carries would read "every finding
+// is classified".
+func TestGetFindingsSummary_DescriptionNamesTheNoClassKey(t *testing.T) {
+	repo := testFindings()
+	repo.sum.ByMustFixClass = map[string]int{"": 4}
+	h, _ := findingsHandler(repo)
+	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "get_findings_summary", map[string]any{})))
+	classes := out["by_must_fix_class"].(map[string]any)
+	require.Len(t, classes, 1)
+	desc := h.tools["get_findings_summary"].Description
+	for key := range classes {
+		assert.Contains(t, desc, fmt.Sprintf("the %q key is findings with no class", key))
+	}
+	assert.NotContains(t, desc, `the "" key`)
+}
+
 func TestSummaryTools_AreNotOfferedToAccountLimitedCredentials(t *testing.T) {
 	h, _ := findingsHandler(testFindings())
 	h.WithAssetSummary(&memAssetRepoSummary{})

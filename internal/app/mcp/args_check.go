@@ -13,8 +13,12 @@ import (
 //
 // An optional string argument sent as "" is refused too. Its handler reads ""
 // as "no filter", which is not what a caller who sent must_fix_class "" meant
-// (the summary's "" bucket is the unclassified findings). cursor is exempt: an
+// (the unclassified findings are the class "unknown"). cursor is exempt: an
 // empty cursor is the first page, the same as none.
+//
+// A string argument sent as another type is refused here too, before a
+// handler's type assertion reads it as "": get_finding_context answered
+// finding_id 5 with 'no finding ""'.
 func checkArgs(t tool, args map[string]any) error {
 	props, _ := t.InputSchema["properties"].(map[string]any)
 	required := map[string]bool{}
@@ -40,7 +44,11 @@ func checkArgs(t tool, args map[string]any) error {
 		if !ok {
 			return fmt.Errorf("%w: %s takes no argument %q; valid arguments: %s", errInvalidParams, t.Name, k, validArgs(props))
 		}
-		if s, isStr := args[k].(string); isStr && s == "" && prop["type"] == "string" && !required[k] && k != "cursor" {
+		s, isStr := args[k].(string)
+		if prop["type"] == "string" && args[k] != nil && !isStr {
+			return fmt.Errorf("%w: %s must be a string", errInvalidParams, k)
+		}
+		if isStr && s == "" && prop["type"] == "string" && !required[k] && k != "cursor" {
 			return fmt.Errorf("%w: %s is empty; omit it to apply no %s filter", errInvalidParams, k, k)
 		}
 	}

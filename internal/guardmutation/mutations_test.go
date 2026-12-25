@@ -12165,6 +12165,13 @@ var mutations = []Mutation{
 		Why:  "the load rule no longer names the pruned zero-score types, so an agent reads elastic_ip 0 in the graph as none in the estate",
 	},
 	{
+		Guard: "TestFilterEngineAssetsFollowsTheLoadRule", Pkg: "./internal/app/graphstore",
+		File: "internal/graphschema/digest.go",
+		Old:  "\"rds_instance, cloud_sql_instance, cloudsql_instance, ",
+		New:  "\"databases, ",
+		Why:  "the load rule names a kind instead of the always-kept types, so an agent reads an Aurora cluster count of 0 in the graph as none in the estate",
+	},
+	{
 		Guard: "TestGetGraphStats_ComparesLoadedWithInventoryPerType", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_graphstats.go",
 		Old:  "\t\t\tif t == \"\" || graphschema.IsSentinelNodeType(t) {\n",

@@ -15390,6 +15390,7 @@ var exempt = map[string]string{
 	"TestGuardsBite":                    "the driver itself; proven by TestHarnessDetectsANonBitingGuard",
 	"TestHarnessDetectsANonBitingGuard": "the harness's self-test — it IS the proof that the driver distinguishes a biting guard from a toothless one",
 	"TestEveryMutationTargetsRealText":  "read-only catalogue check; its own failure mode (a rotted Old string) is what it reports, and it runs on every commit",
+	"TestPlanGuardRows":                 "CI's row planner, not a guard: it writes which rows a pull request can affect, and anything it cannot place runs every row",
 
 	// Found by the package-wide helper walk, but not structural guards: they
 	// read a testdata fixture or a snapshot, or are this harness's own checks.

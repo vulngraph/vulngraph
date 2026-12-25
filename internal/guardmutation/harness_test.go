@@ -9,7 +9,9 @@
 //
 //	go test -tags=guardmutation ./internal/guardmutation -run TestGuardsBite -v -timeout 40m
 //
-// CI splits the catalogue across parallel jobs with GUARD_SHARD=K/N (see shard_test.go).
+// CI splits the catalogue across parallel jobs with GUARD_SHARD=K/N (see shard_test.go),
+// and on a pull request selects the rows its change can affect with a subtest
+// pattern (see plan_test.go).
 
 package guardmutation
 

@@ -124,6 +124,7 @@ func DetectPrivescPaths(principal Principal, permissions []EffectivePermission) 
 
 	var results []PrivescResult
 	for _, rule := range rules {
+		permissions := techniquePermissions(rule, permissions)
 		if principalHasAllActions(permissions, rule.RequiredActions) {
 			result := PrivescResult{
 				Rule:            rule,
@@ -131,6 +132,7 @@ func DetectPrivescPaths(principal Principal, permissions []EffectivePermission) 
 				Steps:           buildSteps(rule, principal),
 				Resources:       matchedResources(permissions, rule.RequiredActions),
 				GrantedBy:       grantingSources(permissions, rule.RequiredActions),
+				ConditionGated:  conditionGate(rule, permissions),
 			}
 			// Concrete targets are what the graph can hold. Resolve them for every
 			// rule, not only cross-principal ones: aws-privesc-13 (PassRole +

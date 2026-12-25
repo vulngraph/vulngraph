@@ -53,14 +53,14 @@ type PrivescFinding struct {
 	Severity      string // rule severity, capped by inbound assumability
 	Steps         []string
 	Resources     []string
-	// Escalation is EscalationProven or EscalationUnknown. Every technique but
-	// an assume-chain one (assumeChainRules) is proven by construction. An
-	// assume-chain path is proven when a principal it reaches is known to be
-	// more privileged than the holder (and, for sts:AssumeRole, its trust
-	// admits the holder), and unknown otherwise. The finding keeps its
-	// detection and severity in every case.
+	// Escalation is EscalationProven or EscalationUnknown. A path whose grant
+	// holds only under a Condition is unknown and at most medium. Otherwise
+	// every technique but an assume-chain one (assumeChainRules) is proven by
+	// construction. An assume-chain path is proven when a principal it reaches
+	// is known to be more privileged than the holder (and, for sts:AssumeRole,
+	// its trust admits the holder), and unknown otherwise.
 	Escalation       string
-	EscalationDetail string // why an assume-chain verdict was reached; "" otherwise
+	EscalationDetail string // why the verdict is unknown or assume-chain proven; "" otherwise
 	// GrantedBy names the policy statements that grant the path
 	// (PrivescResult.GrantedBy), so one shared policy groups as one grant.
 	GrantedBy []string
@@ -202,21 +202,33 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 				pathTier, pathMax = tierNormal, tierNormal
 			}
 			sev := capToPrivilegeDelta(capSeverity(p.Rule.Severity, a), pathTier, pathMax)
+			escalation, detail := EscalationProven, ""
+			if len(p.ConditionGated) > 0 {
+				// A grant that holds only under an unevaluated Condition proves
+				// nothing: graded unknown, and no higher than medium.
+				escalation, detail = EscalationUnknown, conditionGatedEscalation(p.ConditionGated)
+				if severityRank(sev) > severityRank(SeverityMedium) {
+					sev = SeverityMedium
+				}
+			}
 			if assumeChainRules[p.Rule.ID] != "" {
-				result.pending = append(result.pending, result.proof.pending(len(result.Findings), p.Rule.ID, a, tier, perms))
+				pp := result.proof.pending(len(result.Findings), p.Rule.ID, a, tier, perms)
+				pp.gated = p.ConditionGated
+				result.pending = append(result.pending, pp)
 			}
 			result.Findings = append(result.Findings, PrivescFinding{
-				PrincipalID:   a.ID,
-				PrincipalType: a.Type,
-				PrincipalName: a.Name,
-				RuleID:        p.Rule.ID,
-				Technique:     p.Rule.Technique,
-				Description:   p.Rule.Description,
-				Severity:      sev,
-				Steps:         p.Steps,
-				Resources:     p.Resources,
-				Escalation:    EscalationProven,
-				GrantedBy:     p.GrantedBy,
+				PrincipalID:      a.ID,
+				PrincipalType:    a.Type,
+				PrincipalName:    a.Name,
+				RuleID:           p.Rule.ID,
+				Technique:        p.Rule.Technique,
+				Description:      p.Rule.Description,
+				Severity:         sev,
+				Steps:            p.Steps,
+				Resources:        p.Resources,
+				Escalation:       escalation,
+				EscalationDetail: detail,
+				GrantedBy:        p.GrantedBy,
 			})
 		}
 

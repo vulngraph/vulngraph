@@ -30,7 +30,8 @@ const (
 // (aws-privesc-16). Such a path is proven when a principal it reaches is known
 // to be of a higher tier and, for sts:AssumeRole, its trust admits the holder;
 // every other technique writes or mints authority of its own and is proven by
-// construction.
+// construction. A path whose grant holds only under a Condition
+// (PrivescResult.ConditionGated) is never proven, of either kind.
 //
 // GCP/Azure impersonation rules are not listed: their collectors carry no
 // per-binding resource scope, so a target could never be named.
@@ -70,6 +71,9 @@ type pendingProof struct {
 	// open are the grant scopes that reach principals nobody can enumerate:
 	// a policy variable, or a pattern over accounts this sweep does not hold.
 	open []string
+	// gated is the path's PrivescResult.ConditionGated: non-empty, it is
+	// never proven, whatever its targets hold.
+	gated []string
 }
 
 // proofIndex answers target tiers from one sweep's analysis.
@@ -251,6 +255,9 @@ func allowedOnResource(perms []EffectivePermission, action, arn string) bool {
 // verdict decides a pending proof. external answers targets outside the sweep
 // from what another connector already read (nil: none available).
 func (pp pendingProof) verdict(idx *proofIndex, external func(pendingProof, string) bool) (string, string) {
+	if len(pp.gated) > 0 {
+		return EscalationUnknown, conditionGatedEscalation(pp.gated)
+	}
 	words := proofDetails[pp.rule]
 	for _, t := range pp.targets {
 		a, inSweep := idx.byID[t]

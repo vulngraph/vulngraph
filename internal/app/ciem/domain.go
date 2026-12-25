@@ -40,7 +40,11 @@ import "time"
 // on a rule is an unknown escalation scores at most unprovenScoreCap, below
 // any proven path; one whose targets in other accounts could not be read
 // says so (escalation_target_unread) and is not capped.
-const LogicVersion = "v7"
+// v8: a path whose grant holds only under an Allow Condition (an iam:PolicyARN
+// pin, aws:CalledVia, a request tag) is an unknown escalation at most medium,
+// never proven; a PassRole grant pinned by iam:PassedToService to other
+// services raises no path for a technique that passes the role elsewhere.
+const LogicVersion = "v8"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged
@@ -219,6 +223,10 @@ type PrivescResult struct {
 	// actions (grantingSources): one shared managed policy attached to many
 	// roles is one grant to fix, not one per role.
 	GrantedBy []string
+	// ConditionGated names the required actions only a Condition-gated Allow
+	// grants, with the gating keys (conditionGate). Non-empty: the path is not
+	// proven, whatever the technique.
+	ConditionGated []string
 }
 
 // Principal represents an IAM identity (user, role, or service account).

@@ -413,8 +413,15 @@ var EdgeTypes = []EdgeType{
 	// variable, so whoever controls the workload holds the value. Reach and
 	// DirReverse for the reasons accesses_secret gives. Both ends carry the
 	// Asset label, so it rides the generic Accesses table.
+	//
+	// DanglingBudget 0.25: the collector resolves each reference to a secret
+	// it collected and drops one that names nothing collected where the
+	// listing was read, but keeps a cross-account secret, or one in a region
+	// where nothing of the type was collected, so another connector or a later
+	// sweep can complete it. Those stay dangling until then.
 	{Type: "injects_secret", Rel: "Accesses", Tier: TierCritical, Reach: true, Weight: defaultWeight, Dir: DirReverse,
-		Doc: "ECS service or task definition injects this Secrets Manager secret or SSM parameter into a container (secrets[].valueFrom, read by the execution role at launch)"},
+		DanglingBudget: 0.25,
+		Doc:            "ECS service or task definition injects this Secrets Manager secret or SSM parameter into a container (secrets[].valueFrom, read by the execution role at launch)"},
 	// DirReverse: every producer (collect/aws/elb.go, collect/aws/instances.go,
 	// collect/azure/vms.go) emits src=the protected resource, dst=the control, so
 	// reverse is "a permissive control raises what it guards". The forward reading

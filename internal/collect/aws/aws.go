@@ -709,6 +709,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
+	result.Edges = resolveInjectedSecrets(result.Assets, result.Edges, accountID)
 	tags.stamp(result.Assets)
 	collect.AddExposedSecrets(&result)
 

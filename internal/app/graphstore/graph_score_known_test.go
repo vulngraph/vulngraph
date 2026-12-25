@@ -12,5 +12,6 @@ import (
 func TestGraphScoreKnown(t *testing.T) {
 	require.True(t, graphScoreKnown(NodeAsset, map[string]any{"score": int64(0)}, "score"), "a projected 0 is a measurement")
 	require.False(t, graphScoreKnown(NodeRepo, map[string]any{"m_id": "r"}, "m_score"), "Repo has no score column")
+	require.False(t, graphScoreKnown(NodeAsset, map[string]any{"score": nil}, "score"), "a NULL score is no score")
 	require.False(t, graphScoreKnown(NodePackage, map[string]any{"nscore": int64(40)}, "nscore"), "a package's score is its worst finding's")
 }

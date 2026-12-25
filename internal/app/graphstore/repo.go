@@ -302,11 +302,10 @@ var seedTypeByLabel = map[string]string{
 }
 
 // graphScoreKnown reports whether a row's score column (key) is the graph
-// risk score: the label projected it, and the label is not Package, whose
-// score is its worst finding's.
+// risk score: the label projected it with a value (NULL is no score), and the
+// label is not Package, whose score is its worst finding's.
 func graphScoreKnown(label string, m map[string]any, key string) bool {
-	_, ok := m[key]
-	return ok && label != NodePackage
+	return m[key] != nil && label != NodePackage
 }
 
 // encryptionState maps the Asset-only tri-state `encrypted` column to its wire

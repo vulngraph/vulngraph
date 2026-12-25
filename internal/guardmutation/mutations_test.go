@@ -3180,6 +3180,13 @@ var mutations = []Mutation{
 		Why:  "a deep risk-tail cursor sorts the whole matching set for every page instead of being refused",
 	},
 	{
+		Guard: "TestAssessImpact_ImageDependentsAreAFloor", Pkg: "./internal/app/respond",
+		File: "internal/graphschema/dependents.go",
+		Old:  "\t\"container_image\", \"container\",\n}",
+		New:  "\t\"container\",\n}",
+		Why:  "an image's runners are read as all of them: two ECS services read as exactly two, though an image-packaged Lambda may run it too",
+	},
+	{
 		Guard: "TestAssessImpact_UnmodelledTypeDependentsUnknown", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/impact.go",
 		Old:  "\timp.DependentsKnown = dependentsKnown && measured && !asset.DependentsUnread(seed)\n",

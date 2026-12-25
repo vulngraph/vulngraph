@@ -158,6 +158,22 @@ func TestDependentsOf_SecurityGroupMembersAreDependents(t *testing.T) {
 	require.NotContains(t, joinSignals(empty.Signals), "(0 dependents)")
 }
 
+// An image some workloads run with no edge (an image-packaged Lambda, an EKS
+// cluster with no workload inventory): the workloads it does show are at
+// least that many, and none shown is unknown, never 0 and never safe.
+func TestAssessImpact_ImageDependentsAreAFloor(t *testing.T) {
+	img := asset.Asset{ID: "image/example:v1", Type: "container_image"}
+	runners := []asset.Edge{{SrcID: "svc-a", EdgeType: "runs_image"}, {SrcID: "svc-b", EdgeType: "runs_image"}}
+	imp := assessImpact(ContextPack{}, img, runners, true)
+	require.True(t, imp.DependentsKnown)
+	require.True(t, imp.DependentsLowerBound)
+	require.Contains(t, joinSignals(imp.Signals), "at least 2 asset(s) depend on this")
+
+	none := assessImpact(ContextPack{}, img, nil, true)
+	require.False(t, none.DependentsKnown)
+	require.NotEqual(t, SafetySafe, safetyBand(ClassModify, none, ExposureFlags{PeersKnown: true, EdgeKnown: true}, Provenance{}))
+}
+
 // The dependents read stops at MaxDependentEdges+1 edges: a read that came
 // back full was cut, so its count is a floor.
 func TestAssessImpact_CappedDependentsAreAFloor(t *testing.T) {

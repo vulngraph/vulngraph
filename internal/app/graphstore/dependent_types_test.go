@@ -61,4 +61,10 @@ func TestDependentTypesMatchProducers(t *testing.T) {
 	}
 	assert.True(t, graphschema.DependentsFloor("security_group"))
 	assert.False(t, graphschema.DependentsModelled("security_group"))
+	// An image-packaged Lambda function, or an EKS cluster with no workload
+	// inventory, runs an image with no runs_image edge.
+	for _, typ := range []string{"container_image", "container"} {
+		assert.True(t, graphschema.DependentsFloor(typ), typ)
+		assert.False(t, graphschema.DependentsModelled(typ), typ)
+	}
 }

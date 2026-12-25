@@ -76,9 +76,6 @@ var DependentTargetTypes = []string{
 	"secretsmanager_secret", "ssm_parameter", "gcp_secret",
 	// depends_on (SBOM) and runs_package (image and host inventories).
 	"package",
-	// runs_image and runs_container: the ECS and Kubernetes collectors record
-	// every workload running an image or container.
-	"container_image", "container",
 }
 
 // DependentFloorTypes are the asset types some of whose dependents carry an
@@ -95,6 +92,10 @@ var DependentFloorTypes = []string{
 	// to them have no edge.
 	"ec2_instance", "gce_instance", "azure_vm", "k8s_ingress", "api_gateway", "dns_record",
 	"acm_certificate", "gcp_ssl_certificate",
+	// runs_image and runs_container come from the ECS, Kubernetes and Cloud
+	// Run collectors, but an image-packaged Lambda function or an EKS cluster
+	// with no workload inventory runs an image with no edge.
+	"container_image", "container",
 }
 
 // MaxDependentEdges bounds the dependents read: it returns at most this many

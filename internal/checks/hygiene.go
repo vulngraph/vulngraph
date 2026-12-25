@@ -503,6 +503,15 @@ var acmCertExpiringSoon = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "acm_certificate",
 	Violates:    certExpiryViolates,
+	// Graded on use: a certificate nothing is attached to cannot break a TLS
+	// endpoint when it lapses, so it is a cleanup item. in_use absent means
+	// the attachments were never read, which keeps the full severity.
+	SeverityFor: func(a asset.Asset) finding.Severity {
+		if a.Metadata["in_use"] == "false" {
+			return finding.SeverityLow
+		}
+		return finding.SeverityHigh
+	},
 }
 
 var gcpSSLCertExpiringSoon = Check{

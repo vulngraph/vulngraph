@@ -12,6 +12,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # A pull request audits only the guard rows its change can affect (see
+  # guard-plan); every push to main and this nightly run audit all of them.
+  schedule:
+    - cron: '23 2 * * *'
 
 permissions:
   contents: read
@@ -171,6 +175,20 @@ jobs:
 
       - run: go test ./... -count=1
 
+      # Restored and re-saved on every push, the build cache only grew (6.3 GB,
+      # minutes to restore in every job that uses it). go touches an entry it
+      # uses when the entry is over an hour old, so one untouched for a day was
+      # not used by this run: drop it before saving.
+      - name: Drop build cache entries this run did not use
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: find ~/.cache/go-build -type f -mmin +1440 -delete
+
+      - name: TEMP measure the trim
+        run: |
+          du -sh ~/go/pkg/mod ~/.cache/go-build
+          find ~/.cache/go-build -type f -mmin +1440 -printf '%s\n' | awk '{s+=$1; n++} END {printf "would drop %d files, %.2f GB\n", n, s/1e9}'
+          find ~/.cache/go-build -type f -mmin -1440 -printf '%s\n' | awk '{s+=$1; n++} END {printf "would keep %d files, %.2f GB\n", n, s/1e9}'
+
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -227,6 +245,11 @@ jobs:
           ./internal/llm/toolloop ./internal/app/enrich ./internal/app/webhook
           ./internal/scanner/imagevuln ./internal/obs ./internal/app/graphstore
           ./internal/graphnative ./internal/graphmem
+
+      # As in `unit`: drop the entries this run did not use.
+      - name: Drop build cache entries this run did not use
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        run: find ~/.cache/go-build -type f -mmin +1440 -delete
 
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
@@ -334,23 +357,66 @@ jobs:
   # (never a side effect of `go test ./...`). The catalogue's own consistency
   # checks are untagged and already run in `unit`.
   #
-  # Runs on PRs and on main alike: main is what releases are cut from, so the
-  # gate has to be the same on both. Nothing here is skipped by event.
+  # A push to main, the merge queue and the nightly run audit every row: main is
+  # what releases are cut from. A pull request audits the rows its change can
+  # affect, which guard-plan derives from the catalogue and `go list`: a row
+  # whose mutated file, guard package or anything either imports changed. A
+  # change the plan cannot place (go.mod, a repository-root file, the harness,
+  # this workflow) runs every row. Every selected row must still bite.
+  guard-plan:
+    name: plan structural guard rows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      shards: ${{ steps.plan.outputs.shards }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.12"
+          cache: true
+      - name: List the pull request's changed files
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
+      - id: plan
+        name: Plan the rows and shards
+        env:
+          GUARD_PLAN_CHANGED: ${{ github.event_name == 'pull_request' && format('{0}/changed.txt', runner.temp) || '' }}
+          GUARD_PLAN_OUT: ${{ runner.temp }}/plan.txt
+        run: |
+          go test -tags=guardmutation ./internal/guardmutation -run '^TestPlanGuardRows$' -count=1 -v
+          grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
+          cat "$GUARD_PLAN_OUT" >> "$GITHUB_OUTPUT"
 
   guard-mutation:
-    name: structural guards bite (${{ matrix.shard }}/16)
+    name: structural guards bite (${{ matrix.shard }}/${{ needs.guard-plan.outputs.shards }})
+    needs: guard-plan
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The harness mutates one guard at a time (about 5 seconds each, after a build
     # warm-up), so the catalogue splits cleanly: each shard has its own checkout
-    # and audits every sixteenth mutation. At eight shards each ran 25-40 minutes
-    # and gated every release; sixteen keep each near 15.
+    # and audits every Nth row. guard-plan sizes N to the selection, at most
+    # sixteen (the whole catalogue, about 15 minutes a shard). More would not be
+    # faster: each shard spends about five minutes before its first guard, and
+    # the jobs wait for the account's concurrent-runner limit.
     strategy:
       fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+      matrix: ${{ fromJSON(needs.guard-plan.outputs.matrix) }}
     env:
-      GUARD_SHARD: ${{ matrix.shard }}/16
+      GUARD_SHARD: ${{ matrix.shard }}/${{ needs.guard-plan.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -380,14 +446,23 @@ jobs:
       # "baseline is not green on the unmutated tree" with EMPTY output, which
       # reads as a broken guard rather than a slow build. Compiling every test binary up front (without running
       # a single test) makes the timeout measure the guard, which is what it is
-      # for.
+      # for. Only this shard's guard packages: guard-plan lists them.
       - name: Warm the build cache
-        run: go test -run NONE -count=1 ./cmd/... ./internal/... > /dev/null
+        if: matrix.packages != ''
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          read -ra pkgs <<< "$PACKAGES"
+          go test -run NONE -count=1 "${pkgs[@]}" > /dev/null
 
       # Each mutation runs ONLY the guard under test (`go test -run '^Name$'`);
       # the full suite per mutation would take hours and says nothing extra.
+      # GUARD_RUN selects the planned rows (every row off a pull request).
       - name: Every structural guard fails under its own mutation
-        run: go test -tags=guardmutation ./internal/guardmutation -run TestGuardsBite -v -count=1 -timeout 40m
+        if: matrix.packages != ''
+        env:
+          GUARD_RUN: ${{ needs.guard-plan.outputs.run }}
+        run: go test -tags=guardmutation ./internal/guardmutation -run "$GUARD_RUN" -v -count=1 -timeout 40m
 
       # The harness auditing itself: a fixture module holding one real guard and
       # one deliberately toothless one, which the driver must tell apart. Without
@@ -1160,7 +1235,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
+    needs: [changes, lint, unit, race, generated, govulncheck, guard-plan, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
@@ -1172,7 +1247,7 @@ jobs:
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
+          required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-plan", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
           pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
           skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
           skip_heavy = os.environ.get("SKIP_HEAVY") == "true"

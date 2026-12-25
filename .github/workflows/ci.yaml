@@ -13,7 +13,7 @@ on:
   pull_request:
     branches: [main]
   # A pull request audits only the guard rows its change can affect (see
-  # guard-plan); every push to main and this nightly run audit all of them.
+  # changes); every push to main and this nightly run audit all of them.
   schedule:
     - cron: '23 2 * * *'
 
@@ -29,21 +29,39 @@ concurrency:
 
 jobs:
   # Documentation-only pull requests skip the jobs that cannot see a documentation
-  # change: race, govulncheck, frontend, integration, release stack, helm and the
-  # Docker and performance runs. Everything that reads documentation (lint, unit,
-  # generated files, structural guards, secret scan, docs build) still runs. Any
-  # file outside the list below, including Go, frontend, deploy, migrations,
-  # workflows and JSON under docs/, runs the full gate. A failure to list the
-  # changed files fails the job, so classification never defaults to skipping.
+  # change: lint, race, govulncheck, frontend, integration, release stack, helm
+  # and the Docker and performance runs. Everything that reads documentation
+  # (unit, generated files, structural guards, secret scan, docs build) still
+  # runs. Any file outside the list below, including Go, frontend, deploy,
+  # migrations, workflows and JSON under docs/, runs the full gate. A failure to
+  # list the changed files fails the job, so classification never defaults to
+  # skipping.
+  #
+  # The same job plans the structural-guard audit (see guard-mutation): a push
+  # to main, the merge queue and the nightly run audit every row; a pull
+  # request audits the rows its change can affect, derived from the catalogue
+  # and `go list`: a row whose mutated file, guard package or anything either
+  # imports changed. A change the plan cannot place (go.mod, a repository-root
+  # file, the harness, this workflow) runs every row. It is one job with the
+  # classifier because the account's ~20 concurrent runners, not any one job,
+  # bound how long a run takes.
   changes:
-    name: classify changed files
+    name: classify changed files and plan guard rows
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
     outputs:
       skip_heavy: ${{ steps.classify.outputs.skip_heavy }}
+      guard_run: ${{ steps.plan.outputs.run }}
+      guard_shards: ${{ steps.plan.outputs.shards }}
+      guard_rows: ${{ steps.plan.outputs.rows }}
+      guard_matrix: ${{ steps.plan.outputs.matrix }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: classify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,10 +90,34 @@ jobs:
           fi
           echo "skip_heavy=$skip_heavy" >> "$GITHUB_OUTPUT"
           echo "docs_only=$docs_only skip_heavy=$skip_heavy"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            printf '%s\n' "$files" > "$RUNNER_TEMP/changed.txt"
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.12"
+          cache: true
+      # The harness auditing itself: a fixture module holding one real guard and
+      # one deliberately toothless one, which the driver must tell apart. Without
+      # it, "all guards bite" is indistinguishable from a runner that never
+      # noticed anything — the exact failure mode the audit exists to fix. It
+      # runs here, on every event, so it never depends on a row being selected.
+      - id: plan
+        name: Plan the guard rows and check the harness detects a non-biting guard
+        env:
+          GUARD_PLAN_CHANGED: ${{ github.event_name == 'pull_request' && format('{0}/changed.txt', runner.temp) || '' }}
+          GUARD_PLAN_OUT: ${{ runner.temp }}/plan.txt
+        run: |
+          go test -tags=guardmutation ./internal/guardmutation -count=1 -v \
+            -run '^(TestPlanGuardRows|TestHarnessDetectsANonBitingGuard)$'
+          grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
+          cat "$GUARD_PLAN_OUT" >> "$GITHUB_OUTPUT"
 
   # ── Go lint ────────────────────────────────────────────────────────────
   lint:
     name: golangci-lint (v2)
+    needs: changes
+    if: needs.changes.outputs.skip_heavy != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -352,66 +394,28 @@ jobs:
   # (never a side effect of `go test ./...`). The catalogue's own consistency
   # checks are untagged and already run in `unit`.
   #
-  # A push to main, the merge queue and the nightly run audit every row: main is
-  # what releases are cut from. A pull request audits the rows its change can
-  # affect, which guard-plan derives from the catalogue and `go list`: a row
-  # whose mutated file, guard package or anything either imports changed. A
-  # change the plan cannot place (go.mod, a repository-root file, the harness,
-  # this workflow) runs every row. Every selected row must still bite.
-  guard-plan:
-    name: plan structural guard rows
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      run: ${{ steps.plan.outputs.run }}
-      shards: ${{ steps.plan.outputs.shards }}
-      matrix: ${{ steps.plan.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.26.12"
-          cache: true
-      - name: List the pull request's changed files
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" \
-            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
-      - id: plan
-        name: Plan the rows and shards
-        env:
-          GUARD_PLAN_CHANGED: ${{ github.event_name == 'pull_request' && format('{0}/changed.txt', runner.temp) || '' }}
-          GUARD_PLAN_OUT: ${{ runner.temp }}/plan.txt
-        run: |
-          go test -tags=guardmutation ./internal/guardmutation -run '^TestPlanGuardRows$' -count=1 -v
-          grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
-          cat "$GUARD_PLAN_OUT" >> "$GITHUB_OUTPUT"
-
+  # A pull request audits only the rows `changes` selects (see there); every
+  # push to main, the merge queue and the nightly run audit all of them. Every
+  # selected row must still bite. With no row selected the job does not start
+  # and the aggregate accepts that only when the plan says zero rows.
   guard-mutation:
-    name: structural guards bite (${{ matrix.shard }}/${{ needs.guard-plan.outputs.shards }})
-    needs: guard-plan
+    name: structural guards bite (${{ matrix.shard }}/${{ needs.changes.outputs.guard_shards }})
+    needs: changes
+    if: needs.changes.outputs.guard_rows != '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The harness mutates one guard at a time (about 5 seconds each, after a build
     # warm-up), so the catalogue splits cleanly: each shard has its own checkout
-    # and audits every Nth row. guard-plan sizes N to the selection, at most
-    # sixteen (the whole catalogue, about 15 minutes a shard). More would not be
-    # faster: each shard spends about five minutes before its first guard, and
-    # the jobs wait for the account's concurrent-runner limit.
+    # and audits every Nth row. The plan sizes N to the selection (40 rows a
+    # shard, at most sixteen: the whole catalogue, about 15 minutes a shard) and
+    # starts no job for a shard with no row. More shards would not be faster:
+    # each spends about five minutes before its first guard, and every job waits
+    # for one of the account's ~20 concurrent runners.
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.guard-plan.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.changes.outputs.guard_matrix) }}
     env:
-      GUARD_SHARD: ${{ matrix.shard }}/${{ needs.guard-plan.outputs.shards }}
+      GUARD_SHARD: ${{ matrix.shard }}/${{ needs.changes.outputs.guard_shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -439,11 +443,10 @@ jobs:
       # the first guard that touches cmd/graph spends that entire budget compiling
       # rather than evaluating anything. That timeout then surfaces as
       # "baseline is not green on the unmutated tree" with EMPTY output, which
-      # reads as a broken guard rather than a slow build. Compiling every test binary up front (without running
-      # a single test) makes the timeout measure the guard, which is what it is
-      # for. Only this shard's guard packages: guard-plan lists them.
+      # reads as a broken guard rather than a slow build. Compiling the shard's
+      # guard packages' test binaries up front (without running a single test)
+      # makes the timeout measure the guard, which is what it is for.
       - name: Warm the build cache
-        if: matrix.packages != ''
         env:
           PACKAGES: ${{ matrix.packages }}
         run: |
@@ -452,20 +455,11 @@ jobs:
 
       # Each mutation runs ONLY the guard under test (`go test -run '^Name$'`);
       # the full suite per mutation would take hours and says nothing extra.
-      # GUARD_RUN selects the planned rows (every row off a pull request).
+      # GUARD_RUN selects the planned rows.
       - name: Every structural guard fails under its own mutation
-        if: matrix.packages != ''
         env:
-          GUARD_RUN: ${{ needs.guard-plan.outputs.run }}
+          GUARD_RUN: ${{ needs.changes.outputs.guard_run }}
         run: go test -tags=guardmutation ./internal/guardmutation -run "$GUARD_RUN" -v -count=1 -timeout 40m
-
-      # The harness auditing itself: a fixture module holding one real guard and
-      # one deliberately toothless one, which the driver must tell apart. Without
-      # it, "all guards bite" is indistinguishable from a runner that never
-      # noticed anything — the exact failure mode this job exists to fix.
-      - name: The harness itself detects a non-biting guard
-        if: matrix.shard == 0
-        run: go test -tags=guardmutation ./internal/guardmutation -run TestHarnessDetectsANonBitingGuard -v -count=1
 
   # ── Migration numbering ────────────────────────────────────────────────
   # goose runs in strict order, so a migration numbered below one main already
@@ -1230,7 +1224,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, lint, unit, race, generated, govulncheck, guard-plan, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
+    needs: [changes, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
@@ -1238,13 +1232,14 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
           SKIP_HEAVY: ${{ needs.changes.outputs.skip_heavy }}
+          GUARD_ROWS: ${{ needs.changes.outputs.guard_rows }}
         run: |
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-plan", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
+          required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
           pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
-          skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+          skippable = {"lint", "race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
           skip_heavy = os.environ.get("SKIP_HEAVY") == "true"
           expected = required | pr_only
           if set(results) != expected:
@@ -1255,6 +1250,9 @@ jobs:
               want = {"success"} if job in required or os.environ["EVENT_NAME"] == "pull_request" else {"skipped"}
               if skip_heavy and job in skippable:
                   want = {"success", "skipped"}
+              # The plan selected no guard row, so no audit job started.
+              if job == "guard-mutation" and os.environ.get("GUARD_ROWS") == "0":
+                  want = {"skipped"}
               if result not in want:
                   errors.append(f"{job}: {result} (expected {' or '.join(sorted(want))})")
           if errors:

@@ -268,8 +268,12 @@ func (p guardPlan) outputs() (string, error) {
 	matrix := struct {
 		Include []shard `json:"include"`
 	}{}
+	// A shard with no row gets no job. With no row at all CI skips the audit
+	// job, which still needs a valid matrix to skip.
 	for k, pkgs := range p.packages {
-		matrix.Include = append(matrix.Include, shard{k, pkgs})
+		if pkgs != "" || (p.rows == 0 && k == 0) {
+			matrix.Include = append(matrix.Include, shard{k, pkgs})
+		}
 	}
 	js, err := json.Marshal(matrix)
 	if err != nil {
@@ -415,6 +419,18 @@ func TestGuardPlanOutputs(t *testing.T) {
 	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 		require.Contains(t, line, "=", "every output is one key=value line")
 	}
+
+	// Two rows that both land in shard 0 of 2: shard 1 gets no job, and the
+	// harness still splits by 2.
+	sparse := guardPlan{run: "x", packages: []string{"./a", ""}, rows: 2}
+	out, err = sparse.outputs()
+	require.NoError(t, err)
+	require.Contains(t, out, `matrix={"include":[{"shard":0,"packages":"./a"}]}`+"\n")
+	require.Contains(t, out, "shards=2\n")
+
+	out, err = layout(testRows, rowPlan{}).outputs()
+	require.NoError(t, err)
+	require.Contains(t, out, "rows=0\n")
 }
 
 // The real catalogue's guard names must survive the pattern unchanged, and

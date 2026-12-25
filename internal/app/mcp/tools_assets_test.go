@@ -113,14 +113,14 @@ func (m *memAssetRepo) AccountNames(context.Context) (map[string]string, error) 
 func (m *memAssetRepo) FacetDims(context.Context) (asset.FacetDims, error) {
 	return asset.FacetDims{}, nil
 }
-func (m *memAssetRepo) TagKeyFacets(context.Context) ([]asset.FacetCount, bool, error) {
-	return nil, false, nil
+func (m *memAssetRepo) TagKeyFacets(context.Context) (asset.FacetLists, error) {
+	return nil, nil
 }
 func (m *memAssetRepo) TagValueFacets(context.Context, string) ([]asset.FacetCount, bool, error) {
 	return nil, false, nil
 }
-func (m *memAssetRepo) OwnerFacets(context.Context, []string) ([]asset.FacetCount, bool, error) {
-	return nil, false, nil
+func (m *memAssetRepo) OwnerFacets(context.Context, []string) (asset.FacetLists, error) {
+	return nil, nil
 }
 
 func (m *memAssetRepo) OwnerLikeTagKeys(context.Context) ([]asset.FacetCount, bool, error) {

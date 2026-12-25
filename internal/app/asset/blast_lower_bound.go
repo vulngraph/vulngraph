@@ -35,3 +35,24 @@ func BlastLowerBoundOf(assets []Asset) string {
 func BlastAtLeast(n int, why string) string {
 	return fmt.Sprintf("at least %d (%s)", n, why)
 }
+
+// ReachableCount is the blast radius as every surface states it: the assets
+// the walk holds other than its seed and, for a workload, the pods its reach
+// was taken through (Via): what those pods reach. Sentinels are never among
+// them.
+func (br BlastRadius) ReachableCount() int { return len(br.Reachable()) }
+
+// Reachable are the assets ReachableCount counts, in walk order.
+func (br BlastRadius) Reachable() []Asset {
+	via := make(map[string]bool, len(br.Via))
+	for _, id := range br.Via {
+		via[id] = true
+	}
+	out := make([]Asset, 0, len(br.Assets))
+	for _, a := range br.Assets {
+		if a.ID != br.SeedID && !via[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out
+}

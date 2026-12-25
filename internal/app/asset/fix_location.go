@@ -114,7 +114,7 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 		}
 		fl.Repos = append(fl.Repos, r)
 	}
-	if _, equal := StrongestEdge(ev.DefinedIn, definingRepo); equal > 1 {
+	if _, equal := StrongestEdge(ev.DefinedIn, DefiningRepo); equal > 1 {
 		reasons = append(reasons, fmt.Sprintf("%d repos hold equal-strength defined_in claims", equal))
 	}
 	if len(reasons) > 0 {
@@ -193,7 +193,7 @@ func (s *Service) FixLocation(ctx context.Context, a Asset, tagKeys []string) (F
 // strongest first, at most MaxFixRepoCandidates, and whether any were left out.
 func fixCandidateEdges(all []Edge) (kept []Edge, truncated bool) {
 	for _, e := range all {
-		if e.DstID != "" {
+		if DefiningRepo(e) != "" { // a mention declares nothing: no candidate, no conflict
 			kept = append(kept, e)
 		}
 	}

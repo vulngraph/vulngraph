@@ -212,6 +212,30 @@ func TestDependentEdgeTypesIncludeRoutesTo(t *testing.T) {
 	assert.NotContains(t, DependentEdgeTypes, "deploys_to", "the deploying repo is the fix owner, not a dependent")
 }
 
+// A security group's members rely on it: without these two, a world-open SG
+// with a running instance behind it read "0 dependents, known".
+func TestDependentEdgeTypesIncludeSecurityGroupMembership(t *testing.T) {
+	assert.Contains(t, DependentEdgeTypes, "protected_by")
+	assert.Contains(t, DependentEdgeTypes, "connected_via_sg")
+	assert.False(t, DependentsModelled("security_group"), "some members have no edge: a 0 measures nothing")
+	assert.True(t, DependentsFloor("security_group"), "the members it holds are at least that many")
+}
+
+// Only a type some dependent edge lands on has a measurable count. An
+// instance behind a target group, a bucket or an IAM user has none, so its
+// zero is not a measurement.
+func TestDependentsModelled(t *testing.T) {
+	for _, typ := range []string{"iam_role", "package", "ecs_service", "k8s_role", "gcp_secret"} {
+		assert.True(t, DependentsModelled(typ), typ)
+	}
+	for _, typ := range []string{"", "ec2_instance", "s3_bucket", "iam_user", "rds_instance", "security_group"} {
+		assert.False(t, DependentsModelled(typ), typ)
+	}
+	for _, typ := range DependentFloorTypes {
+		assert.False(t, DependentsModelled(typ), "%s is a floor, not a full measurement", typ)
+	}
+}
+
 // TestReachRelsIncludeRerouteTargets pins that ReachRels includes reroute
 // targets, not just each edge type's default Rel — the K8s reroute targets
 // carry the entire k8s half of the reach graph, and a rel absent from the set

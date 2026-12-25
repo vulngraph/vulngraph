@@ -100,9 +100,11 @@ type fakeWorkloadReach struct {
 	br   BlastRadius
 
 	gotDepth int
+	gotDir   Direction
 }
 
-func (f *fakeWorkloadReach) WorkloadReach(_ context.Context, _ Asset, depth int) (BlastRadius, int, bool, error) {
+func (f *fakeWorkloadReach) WorkloadReach(_ context.Context, _ Asset, depth int, dir Direction) (BlastRadius, int, bool, error) {
+	f.gotDir = dir
 	f.gotDepth = depth
 	return f.br, f.pods, f.ok, f.err
 }
@@ -117,9 +119,11 @@ func blastRequest(h *Handler, id, query string) *httptest.ResponseRecorder {
 
 func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 	repo := newFakeRepo()
-	repo.addAsset("deploy")
+	// A real workload type: the attack walk refuses a controller row as a sink,
+	// so a type-less fixture would never meet that gate.
+	repo.assets["deploy"] = Asset{ID: "deploy", Name: "deploy", Type: "k8s_deployment"}
 	pods := &fakeWorkloadReach{ok: true, pods: 2, br: BlastRadius{
-		SeedID: "deploy", MaxDepth: 4, Truncated: true,
+		SeedID: "deploy", MaxDepth: 4, Truncated: true, Via: []string{"pod-1"},
 		Assets: []Asset{{ID: "deploy"}, {ID: "pod-1"}, {ID: "role-1"}},
 		Edges:  []Edge{{SrcID: "deploy", DstID: "pod-1", EdgeType: "has_pod"}, {SrcID: "pod-1", DstID: "role-1", EdgeType: "can_access"}},
 	}}
@@ -149,17 +153,39 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Equal(t, 2, pods.gotDepth)
 	})
 
+	t.Run("the blast radius walk of a workload is its pods' attack walk", func(t *testing.T) {
+		rec := blastRequest(h, "deploy", "?direction=attack")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, DirAttack, pods.gotDir)
+		require.Contains(t, rec.Body.String(), `"via_pods":2`)
+		require.Contains(t, rec.Body.String(), `"reachable":1`, "what the pods reach: never the seed, nor the pods walked through")
+	})
+
+	t.Run("a workload controller's attack walk never stops at the sink gate", func(t *testing.T) {
+		plain := blastRequest(NewHandler(NewService(repo), nil), "deploy", "?direction=attack")
+		require.Equal(t, http.StatusUnprocessableEntity, plain.Code, "unwired, the controller row is a sink")
+		rec := blastRequest(h, "deploy", "?direction=attack")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+
+	t.Run("an image's attack walk says why it is unmeasured", func(t *testing.T) {
+		repo.assets["img"] = Asset{ID: "img", Name: "img", Type: "container_image"}
+		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(&fakeWorkloadReach{}), "img", "?direction=attack")
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+		require.Contains(t, rec.Body.String(), "its reach is that of the workloads running it")
+	})
+
 	t.Run("the default direction and depth are the page's", func(t *testing.T) {
 		rec := blastRequest(h, "deploy", "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Equal(t, graphschema.BlastDepthK8sWorkload, pods.gotDepth)
 	})
 
-	t.Run("a workload with no pods says it walked none", func(t *testing.T) {
-		none := &fakeWorkloadReach{ok: true, br: BlastRadius{SeedID: "deploy", Assets: []Asset{{ID: "deploy"}}}}
-		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(none), "deploy", "")
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.Contains(t, rec.Body.String(), `"via_pods":0`)
+	t.Run("a workload with no pods is unmeasured with the reason", func(t *testing.T) {
+		none := &fakeWorkloadReach{ok: true, err: &BlastUnwalkableError{Type: "k8s_deployment", Why: "none of its pods is in the inventory"}}
+		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(none), "deploy", "?direction=attack")
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "none of its pods is in the inventory")
 	})
 
 	t.Run("a failure is unmeasured, not an empty success, and says which part failed", func(t *testing.T) {

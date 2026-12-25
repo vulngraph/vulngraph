@@ -18,7 +18,7 @@ type safetyPeers []finding.Finding
 func (p safetyPeers) List(context.Context, finding.Filter) ([]finding.Finding, error) { return p, nil }
 
 func TestDecideDestructiveSafetyUsesExposureCoverage(t *testing.T) {
-	f := finding.Finding{ID: "finding-1", ResourceID: "dev-vm", ResourceType: "gce_instance"}
+	f := finding.Finding{ID: "finding-1", ResourceID: "dev-workload", ResourceType: "k8s_deployment"}
 	seed := asset.Asset{ID: f.ResourceID, Type: f.ResourceType, Tags: map[string]string{"env": "dev"}, DiscoveredAt: provNow.Add(-90 * 24 * time.Hour), LastSeen: provNow.Add(-60 * 24 * time.Hour)}
 	// Without another risk signal this stale dev asset, with measured zero
 	// dependents, would otherwise be eligible for the safe band.

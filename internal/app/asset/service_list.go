@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 )
 
 // RiskRanker ranks resources by their open findings and reads each one's
@@ -50,6 +51,9 @@ type ListRepo interface {
 	TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error)
 	OwnerFacets(ctx context.Context, keys []string) ([]FacetCount, bool, error)
 	OwnerLikeTagKeys(ctx context.Context) ([]FacetCount, bool, error)
+	// ActiveFindingRiskDigest names the risk generation the stored-risk tail
+	// is ordered by, so its cursor can tell a re-published order.
+	ActiveFindingRiskDigest(ctx context.Context) (string, error)
 }
 
 // ListedAsset is one row of the Assets page: the asset and what explains it.
@@ -89,6 +93,10 @@ type Page struct {
 	// the page filled: NextCursor resumes the scan, and a short page is not
 	// the end of the list.
 	ScanPartial bool
+	// TailTruncated: the risk order's tail stopped at MaxStoredRiskOffset
+	// with more assets possibly matching; there is no next page, and the
+	// list is not complete.
+	TailTruncated bool
 	// AccountNames names the accounts on the page; nil when unread.
 	AccountNames map[string]string
 }
@@ -119,6 +127,7 @@ type Lister struct {
 	ownerKeys []string
 	ranks     rankCache
 	excluded  ExcludedRegions
+	scores    ScoreWriteMarker
 }
 
 // NewLister builds the Assets page reader. risk and ranker nil leave the
@@ -244,7 +253,7 @@ func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, e
 		}
 		page := Page{Items: listed(rows)}
 		if len(rows) == limit {
-			page.NextCursor = cursorFor(f.Sort, rows[len(rows)-1])
+			page.NextCursor = nextCursor(f, len(rows), rows[len(rows)-1])
 		}
 		return page, nil
 	}
@@ -257,11 +266,12 @@ func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, e
 		return Page{}, fmt.Errorf("Page: %w", err)
 	}
 	var kept []Asset
-	for _, a := range rows {
+	consumed := 0
+	for i, a := range rows {
 		if !keep(a) {
 			continue
 		}
-		kept = append(kept, a)
+		kept, consumed = append(kept, a), i+1
 		if len(kept) == limit {
 			break
 		}
@@ -269,9 +279,9 @@ func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, e
 	page := Page{Items: listed(kept)}
 	switch {
 	case len(kept) == limit:
-		page.NextCursor = cursorFor(f.Sort, kept[len(kept)-1])
+		page.NextCursor = nextCursor(f, consumed, kept[len(kept)-1])
 	case len(rows) == envScanRows:
-		page.NextCursor, page.ScanPartial = cursorFor(f.Sort, rows[len(rows)-1]), true
+		page.NextCursor, page.ScanPartial = nextCursor(f, len(rows), rows[len(rows)-1]), true
 	}
 	return page, nil
 }
@@ -410,6 +420,19 @@ func (l *Lister) inventoryGap(ctx context.Context) string {
 		return "the workload inventory could not be read"
 	}
 	return inv.Gap()
+}
+
+// nextCursor resumes f after its page: past last, or, for the stored-risk
+// order, which pages by offset, past the consumed rows the read returned.
+func nextCursor(f Filter, consumed int, last Asset) string {
+	if f.Sort == SortStoredRisk {
+		offset, err := decodeOffsetCursor(f.Cursor)
+		if err != nil || offset+consumed > MaxStoredRiskOffset {
+			return "" // the tail ends at its depth bound: no cursor that would be refused
+		}
+		return strconv.Itoa(offset + consumed)
+	}
+	return cursorFor(f.Sort, last)
 }
 
 func cursorFor(sort ListSort, a Asset) string {

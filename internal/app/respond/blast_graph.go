@@ -141,11 +141,24 @@ func boundedGraphEdges(edges []asset.Edge, inGraph map[string]bool, limit int, a
 // a bare len(br.Assets) — seed included — would disagree with enrich's must-fix
 // classification by exactly one on every walk. blastCount feeds
 // reasoncache.Entry.BlastRadius, the reach a person reads before approving.
-func reachableAssets(assets []asset.Asset) []asset.Asset {
-	if len(assets) == 0 {
+//
+// A workload controller's walk goes through its pods (BlastRadius.Via): they
+// are drawn but not counted, as on the asset page and over MCP.
+func reachableAssets(br asset.BlastRadius) []asset.Asset {
+	if len(br.Assets) == 0 {
 		return nil
 	}
-	return assets[1:]
+	via := make(map[string]bool, len(br.Via))
+	for _, id := range br.Via {
+		via[id] = true
+	}
+	out := make([]asset.Asset, 0, len(br.Assets)-1)
+	for _, a := range br.Assets[1:] {
+		if !via[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // lineageReachHint points an unwalkable package's reader at the reach that
@@ -160,7 +173,7 @@ func lineageReachHint(b BlastSummary, sc *SupplyChainPath) string {
 }
 
 func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSummary {
-	reachable := reachableAssets(br.Assets)
+	reachable := reachableAssets(br)
 	s := BlastSummary{Count: len(reachable), Known: known, RiskKnown: risk.known, ByType: map[string]int{}, Truncated: br.Truncated}
 	if !known {
 		// The walk error's reason, carried by blastRadiusFor; a failed walk

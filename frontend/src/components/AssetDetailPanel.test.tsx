@@ -53,7 +53,7 @@ function panelHandlers(blast: () => Response, findings: () => Response) {
 
 const okFindings = () => HttpResponse.json({ items: [], next_cursor: "" });
 const isolatedBlast = () =>
-  HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [panelAsset], edges: [] });
+  HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [panelAsset], edges: [] });
 
 describe("AssetDetailPanel reach and findings states", () => {
   test("a successful empty walk reads as no outbound reach, whatever the graph engine says", async () => {
@@ -62,6 +62,27 @@ describe("AssetDetailPanel reach and findings states", () => {
     renderPanel();
     expect(await screen.findByText("No outbound reach")).toBeInTheDocument();
     expect(screen.queryByText(/not measured/)).not.toBeInTheDocument();
+  });
+
+  test("the reach is the server's count, not the length of the listed assets", async () => {
+    panelHandlers(() => HttpResponse.json({
+      seed_id: "i-1", max_depth: 2, reachable: 60, truncated: false, lower_bound: true, lower_bound_reason: "a floor",
+      sentinels: [{ id: "internet", type: "internet" }], edges: [],
+      assets: [panelAsset, { ...panelAsset, id: "i-2", name: "db" }],
+    }), okFindings);
+    renderPanel();
+    expect(await screen.findByText("Reaches 60+ assets")).toBeInTheDocument();
+    expect(screen.queryByText(/Reaches 1/)).not.toBeInTheDocument();
+  });
+
+  // An image, a bucket or a secret has no attack walk of its own: the server
+  // says why, and the panel shows that reason rather than "the query failed".
+  test("an unwalkable type shows why its blast radius is unmeasured", async () => {
+    const why = "blast radius is unmeasured: an image has no identity of its own; its reach is that of the workloads running it";
+    panelHandlers(() => HttpResponse.json({ detail: why }, { status: 422 }), okFindings);
+    renderPanel();
+    expect(await screen.findByText("Unmeasured")).toBeInTheDocument();
+    expect(screen.queryByText("Reachability not measured: the query failed")).not.toBeInTheDocument();
   });
 
   test("a loading walk is not reported as isolation", async () => {

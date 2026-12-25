@@ -163,3 +163,21 @@ test("switching to the table leaves fullscreen, so the graph comes back inline",
   fireEvent.click(screen.getByRole("button", { name: "Graph" }));
   expect(container.querySelector(".fixed.inset-0")).toBeNull();
 });
+
+// Fullscreen takes the canvas out of the page flow and the browser clamps the
+// scroll; leaving it put the page under the top bar, the breadcrumb drawn over
+// the Cypher editor. The scroll comes back to where it was.
+test("leaving fullscreen restores the page's scroll position", () => {
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  Object.defineProperty(window, "scrollY", { value: 640, configurable: true });
+  try {
+    renderWithClient(<GraphView viewKey="fs-scroll" nodes={roles} edges={escalations} />);
+    fireEvent.click(screen.getByRole("button", { name: /Fullscreen/ }));
+    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+    fireEvent.click(screen.getByRole("button", { name: /Exit/ }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 640 });
+  } finally {
+    scrollTo.mockRestore();
+    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+  }
+});

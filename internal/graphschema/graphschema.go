@@ -145,7 +145,7 @@ type EdgeType struct {
 	OnDemand bool      // inventory traversal is served by bounded ClickHouse reads
 	Reach    bool      // attacker-movement edge for the internet_hops BFS
 	Inherit  bool      // containment edge: dst inherits src's hop count at no extra depth
-	Claim    bool      // a claim the far side refuses: stored to be explained, never followed — see IsClaimEdge
+	Claim    bool      // a claim nothing stands behind (the far side refuses it, or a file merely names it): stored to be explained, never followed — see IsClaimEdge
 	Weight   float64   // BFS risk-propagation weight (bfs.go), keyed on THIS snake value
 	Dir      Direction // direction risk propagates in the BFS — see Direction
 	Doc      string    // one-line meaning; unsynced types must explain why they are unsynced
@@ -356,6 +356,16 @@ var EdgeTypes = []EdgeType{
 	// ClickHouse it reaches none of them. Weight 0 and Dir are therefore latent.
 	{Type: "claims_identity", Tier: TierUnsynced, Claim: true, Dir: DirForward,
 		Doc: "k8s pod/ServiceAccount is annotated with a cloud role whose trust policy does not admit it — a refused claim, not an identity the workload runs as; unsynced ON PURPOSE — it must not count toward reach, blast radius or risk, and stays readable in ClickHouse to explain why the role is not counted"},
+	// A file that names an identity without declaring it: a detection rule or
+	// a runbook quoting a role's ARN (correlate.DeclaredIdentityOwnership).
+	// It was a low-confidence defined_in, so it was loaded with defined_in's
+	// Inherit (the repo took the role's hop count), shown as "defined in" in
+	// the expand view, and read as the owner by the live resolver. Its own
+	// type, a claim like claims_identity, reaches none of them: unsynced, no
+	// rel, never walked, never an owner. It stays in ClickHouse to say which
+	// repos mention the identity.
+	{Type: "mentioned_in", Tier: TierUnsynced, Claim: true, Dir: DirForward,
+		Doc: "a repository file names this identity (an ARN or service-account email) without declaring it; unsynced ON PURPOSE — a mention names no owner and carries no reach or risk, and stays readable in ClickHouse to say which repos mention the identity"},
 	{Type: "federated_access", Rel: "FederatedAccess", Tier: TierCritical, Weight: defaultWeight, Dir: DirForward,
 		Reroutes: []string{"FederatedAccessK8sWorkload", "FederatedAccessAsset"},
 		Doc:      "GitHub OIDC / IRSA / WIF trust into a cloud role (not Reach: gated by the IdP). K8sWorkload-labeled src (k8s_service_account) reroutes to FederatedAccessK8sWorkload in buildEdgeRows — the default table is Repo→IamRole and silently dropped every GKE Workload-Identity edge. Asset-labeled src (human_identity, from the Okta/Google connectors via correlate/human_identity.go) reroutes to FederatedAccessAsset for the same reason."},
@@ -1033,49 +1043,6 @@ var IdentityAssetTypes = []string{
 	// edges), a question this check does not ask — it fires on the grant's
 	// CONTENT (AdministratorAccess / Action "*").
 	"sso_permission_set",
-}
-
-// DependentEdgeTypes are the inbound edges that mean "something relies on this
-// asset" and could break if it changed — the inverse of the attack blast radius:
-// not "what can this reach if popped" but "what would break if a fix changed it".
-// EdgesIntoTypes(resourceID, DependentEdgeTypes) is the one question, and the
-// count of DISTINCT source assets it returns is the one answer.
-//
-// Declared here, not in a domain, because two domains ask it (enrich's
-// safety_class worklist, respond's impact assessment fed to the remediation
-// reasoner) and must not disagree — the layering rules forbid them importing
-// each other, so a shared fact has to live under them. Same shape as
-// IdentityAssetTypes below, for the same reason.
-//
-// Each entry, with what it means when it points AT the judged resource:
-//
-//   - dns_points_to    a DNS record resolves here
-//   - executes_as      a workload runs as this identity
-//   - federated_access an external IdP federates into this identity
-//   - can_assume       a principal assumes this role
-//   - has_role         an instance profile grants it to a workload
-//   - binds            a RoleBinding references this Role
-//   - targets          a Service routes here — the Kubernetes analogue of
-//     dns_points_to
-//   - routes_to        a k8s ingress or an AWS load balancer forwards traffic
-//     here (the LB to ecs_service hop)
-//   - accesses_secret an iam_role or service account reads this secret; deleting
-//     or rotating it breaks that workload
-//   - depends_on / runs_package  the SBOM and image edges into a package
-//   - runs_image / runs_container  a workload (ECS service, pod) runs this image
-//     or container; the blast walk reaches those workloads along the same edges,
-//     so leaving them out read "0 dependents" beside a radius that holds them
-//
-// Deliberately excluded: deploys_to (the deploying repo is the fix OWNER, not a
-// runtime dependent), owns (account ownership, not dependency — counting it
-// would make every AWS resource permanently "risky") and holds_image (a disk
-// holding an image does not run it). See enrich/safety.go for
-// the measured per-type evidence and for the resource types whose dependents
-// count is not answerable at all.
-var DependentEdgeTypes = []string{
-	"dns_points_to", "executes_as", "federated_access",
-	"can_assume", "has_role", "binds", "targets", "routes_to", "accesses_secret",
-	"depends_on", "runs_package", "runs_image", "runs_container",
 }
 
 // K8sRBACBindingTypes are the Kubernetes RBAC GRANT objects — the ones that

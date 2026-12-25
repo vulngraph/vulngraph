@@ -217,7 +217,7 @@ var SchemaVersion = registryFingerprint()
 
 // schemaLoadRevision is bumped for a loading-set change the registry and the
 // DDL do not show.
-const schemaLoadRevision = "9" // 9: a security group's public_tier grades its ingress
+const schemaLoadRevision = "10" // 10: an identifier mention is mentioned_in, never a loaded defined_in
 
 func registryFingerprint() string {
 	h := sha256.New()

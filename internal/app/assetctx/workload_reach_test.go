@@ -16,7 +16,7 @@ func TestWorkloadReach(t *testing.T) {
 	secret := asset.Asset{ID: "prod/secret/shop/db", Type: "k8s_secret"}
 	g := fakeGraph{pods: []asset.Asset{ownedPod, otherPod}, outReach: []asset.Asset{role, secret}}
 	reach := func(g fakeGraph, seed asset.Asset) (asset.BlastRadius, int, bool, error) {
-		return NewWorkloadReach(g).WorkloadReach(context.Background(), seed, 3)
+		return NewWorkloadReach(g).WorkloadReach(context.Background(), seed, 3, asset.DirOut)
 	}
 
 	t.Run("a workload reaches what its own pods reach", func(t *testing.T) {
@@ -31,13 +31,11 @@ func TestWorkloadReach(t *testing.T) {
 		require.Contains(t, br.Edges, asset.Edge{SrcID: podID, DstID: role.ID, EdgeType: "can_access"})
 	})
 
-	t.Run("a workload with no pods reaches nothing and says it walked none", func(t *testing.T) {
-		br, pods, ok, err := reach(fakeGraph{}, deployment)
-		require.NoError(t, err)
+	t.Run("a workload with no pods is unmeasured, never a reach of 0", func(t *testing.T) {
+		_, pods, ok, err := reach(fakeGraph{}, deployment)
 		require.True(t, ok)
 		require.Zero(t, pods)
-		require.Len(t, br.Assets, 1)
-		require.False(t, br.Truncated)
+		require.Equal(t, noPodsWhy, asset.BlastUnwalkableReason(err))
 	})
 
 	t.Run("an asset that is not a workload is not handled", func(t *testing.T) {
@@ -82,4 +80,27 @@ func TestWorkloadReach(t *testing.T) {
 		_, _, _, err := reach(g, deployment)
 		require.ErrorIs(t, err, asset.ErrWorkloadWalk)
 	})
+}
+
+// One definition of a workload's blast radius on every surface: what its pods
+// reach, the pods themselves not counted. investigate_resource counts its
+// reach list; the asset page's reachable and get_asset_context's blast_radius
+// are ReachableCount over this WorkloadReach walk. They were 3, 4 and
+// unmeasured for one workload.
+func TestWorkloadBlastIsOneCountOnEverySurface(t *testing.T) {
+	role := asset.Asset{ID: "prod/clusterrole/payments-secrets-reader", Type: "k8s_cluster_role"}
+	secret := asset.Asset{ID: "prod/secret/shop/db", Type: "k8s_secret"}
+	sa := asset.Asset{ID: "prod/namespace/shop/serviceaccount/payments", Type: "k8s_service_account"}
+	reach := []asset.Asset{sa, role, secret}
+	g := fakeGraph{pods: []asset.Asset{ownedPod, otherPod}, reach: reach, outReach: reach}
+
+	br, pods, ok, err := NewWorkloadReach(g).WorkloadReach(context.Background(), deployment, 3, asset.DirAttack)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 1, pods)
+	require.Equal(t, []string{podID}, br.Via)
+
+	investigated := investigateWorkload(g, &fakeImageFindings{})
+	require.Equal(t, 3, br.ReachableCount(), "the pods' reach, never the pod or the workload")
+	require.Equal(t, br.ReachableCount(), investigated["blast_radius_count"])
 }

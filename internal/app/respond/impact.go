@@ -42,11 +42,18 @@ var dependentEdgeTypes = graphschema.DependentEdgeTypes
 type ImpactAssessment struct {
 	Dependents int // count of distinct assets that depend on this one (inbound edges)
 	// DependentsKnown is false when the dependents read failed or could not run
-	// (no lineage seam, no resource), or the collector could not read the
-	// resource's inbound edges (asset.DependentsUnread). Dependents is then NOT a
-	// measurement: nothing may read it as "nothing relies on this".
+	// (no lineage seam, no resource), the collector could not read the
+	// resource's inbound edges (asset.DependentsUnread), or no dependent edge
+	// models the resource's type (graphschema.DependentsModelled). Dependents is then NOT a
+	// measurement: nothing may read it as "nothing relies on this". A type
+	// whose dependents are only partly modelled (graphschema.DependentsFloor)
+	// is known only with a positive count.
 	DependentsKnown bool
-	Unused          bool
+	// DependentsLowerBound is set on a known count that is a floor: the type's
+	// dependents are only partly modelled, or the read was cut at
+	// graphschema.MaxDependentEdges. It reads "at least N".
+	DependentsLowerBound bool
+	Unused               bool
 	// Signals are human-readable evidence lines — the "what to look for before you
 	// action this" shown in the UI and injected into the reasoner prompt.
 	Signals     []string
@@ -71,10 +78,7 @@ type FixLocation struct {
 // dependentsKnown is whether dependents was actually read (see dependentsOf);
 // a seed whose collector could not read its inbound edges is unknown either way.
 func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, dependentsKnown bool) ImpactAssessment {
-	imp := ImpactAssessment{
-		FixLocation:     fixLocationOf(pack.Provenance),
-		DependentsKnown: dependentsKnown && !asset.DependentsUnread(seed),
-	}
+	imp := ImpactAssessment{FixLocation: fixLocationOf(pack.Provenance)}
 
 	// Dependents: distinct source assets across the inbound dependent edges.
 	seen := map[string]bool{}
@@ -84,6 +88,10 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 		}
 	}
 	imp.Dependents = len(seen)
+	floor := graphschema.DependentsFloor(seed.Type) || len(dependents) > graphschema.MaxDependentEdges
+	measured := graphschema.DependentsModelled(seed.Type) || floor && imp.Dependents > 0
+	imp.DependentsKnown = dependentsKnown && measured && !asset.DependentsUnread(seed)
+	imp.DependentsLowerBound = imp.DependentsKnown && floor
 
 	// Liveness: stale (stopped appearing in syncs) or an inactive IAM principal
 	// are the two "this isn't even used" signals we can read from existing data.
@@ -122,7 +130,7 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 			imp.Signals = append(imp.Signals, "no repo deploys to this workload — no IaC owner correlated (verify it is really unused)")
 		}
 	default:
-		imp.Signals = append(imp.Signals, fmt.Sprintf("%d asset(s) depend on this%s — confirm before changing it", imp.Dependents, dependentReasons(dependents)))
+		imp.Signals = append(imp.Signals, fmt.Sprintf("%s%d asset(s) depend on this%s — confirm before changing it", atLeast(imp.DependentsLowerBound), imp.Dependents, dependentReasons(dependents)))
 	}
 	if p := pack.Provenance; p.SourceCandidates > 1 {
 		imp.Signals = append(imp.Signals, fmt.Sprintf(
@@ -149,6 +157,8 @@ var dependentReason = map[string]string{
 	"runs_package":     "an image ships it",
 	"runs_image":       "a workload runs it",
 	"runs_container":   "a workload runs it",
+	"protected_by":     "an instance or load balancer sits behind it",
+	"connected_via_sg": "a workload is a member of it",
 }
 
 // dependentReasons names, in DependentEdgeTypes order, how the dependents rely
@@ -210,7 +220,7 @@ func fixLocationOf(p Provenance) FixLocation {
 func (imp ImpactAssessment) PromptLines() []string {
 	lines := []string{"dependents=unknown (not read in full — treat it as possibly depended on)"}
 	if imp.DependentsKnown {
-		lines[0] = fmt.Sprintf("dependents=%d (assets that rely on this and could break if it changes)", imp.Dependents)
+		lines[0] = fmt.Sprintf("dependents=%s%d (assets that rely on this and could break if it changes)", atLeast(imp.DependentsLowerBound), imp.Dependents)
 	}
 	if imp.Unused {
 		lines = append(lines, "usage=appears unused (stale / orphaned / inactive)")
@@ -324,7 +334,18 @@ func impactDepsFingerprint(imp ImpactAssessment) string {
 	if !imp.DependentsKnown {
 		return "impact:deps=unknown"
 	}
+	if imp.DependentsLowerBound {
+		return fmt.Sprintf("impact:deps>=%d", imp.Dependents)
+	}
 	return fmt.Sprintf("impact:deps=%d", imp.Dependents)
+}
+
+// atLeast prefixes a count that is a floor.
+func atLeast(lowerBound bool) string {
+	if lowerBound {
+		return "at least "
+	}
+	return ""
 }
 
 // connectorConsoleName is a connector type as its console is named: "aws"

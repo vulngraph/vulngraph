@@ -25,11 +25,13 @@ const (
 	// instance that both has_role and executes_as the same role) are several
 	// edges, as they are in the graph engine — grouping by the pair alone would keep one
 	// arbitrary type and drop the rest.
+	// A legacy identifier-mention defined_in row is no path either
+	// (graphschema.LegacyMentionCond).
 	edgesOut = `SELECT src_id, dst_id, edge_type
-		FROM graph_edges WHERE src_id IN (%s) %s AND ` + graphschema.EdgeFreshnessCond + `
+		FROM graph_edges WHERE src_id IN (%s) %s AND ` + graphschema.EdgeFreshnessCond + ` AND ` + graphschema.LegacyMentionCond + `
 		GROUP BY src_id, dst_id, edge_type`
 	edgesIn = `SELECT src_id, dst_id, edge_type
-		FROM graph_edges WHERE dst_id IN (%s) %s AND ` + graphschema.EdgeFreshnessCond + `
+		FROM graph_edges WHERE dst_id IN (%s) %s AND ` + graphschema.EdgeFreshnessCond + ` AND ` + graphschema.LegacyMentionCond + `
 		GROUP BY src_id, dst_id, edge_type`
 )
 

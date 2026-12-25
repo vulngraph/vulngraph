@@ -342,7 +342,7 @@ func TestEnrich_INV4DemotesSafetyClassOnThePersistedFinding(t *testing.T) {
 	// elevated (an exploited finding is never contained). The same seed is
 	// present, unreferenced, dev and measured unreachable → SafetySafe. The two
 	// claims contradict.
-	seed := asset.Asset{ID: "i-kev", Type: "ec2_instance", LastSeen: time.Now(), Tags: map[string]string{"env": "dev"}}
+	seed := asset.Asset{ID: "i-kev", Type: "k8s_deployment", LastSeen: time.Now(), Tags: map[string]string{"env": "dev"}}
 	fw := &fakeFindingWriter{}
 	var observed []string
 	svc := NewService(fw, &fakeSignalRepo{}, nil,
@@ -368,14 +368,14 @@ func TestEnrich_INV4DemotesSafetyClassOnThePersistedFinding(t *testing.T) {
 func inv4KEVFinding() finding.Finding {
 	return finding.Finding{
 		ID: "f-kev", Source: "vm_vuln", Type: "vulnerability", Severity: finding.SeverityHigh,
-		CheckID: "CVE-2024-0001", ResourceID: "i-kev", ResourceType: "ec2_instance", KnownExploited: true,
+		CheckID: "CVE-2024-0001", ResourceID: "i-kev", ResourceType: "k8s_deployment", KnownExploited: true,
 	}
 }
 
 // Shadow mode observes without repairing — including for the safety class, so a
 // shadow rollout cannot quietly change persisted state.
 func TestEnrich_INV4ShadowModeDoesNotDemoteThePersistedFinding(t *testing.T) {
-	seed := asset.Asset{ID: "i-kev", Type: "ec2_instance", LastSeen: time.Now(), Tags: map[string]string{"env": "dev"}}
+	seed := asset.Asset{ID: "i-kev", Type: "k8s_deployment", LastSeen: time.Now(), Tags: map[string]string{"env": "dev"}}
 	fw := &fakeFindingWriter{}
 	var observed []string
 	svc := NewService(fw, &fakeSignalRepo{}, nil,

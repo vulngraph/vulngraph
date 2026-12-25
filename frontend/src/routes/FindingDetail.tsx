@@ -282,6 +282,7 @@ export function FindingDetail() {
                 lowerBoundReason: f.blast.lower_bound ? f.blast.lower_bound_reason : undefined,
                 dependents: f.impact?.dependents,
                 dependentsKnown: f.impact?.dependents_known,
+                dependentsLowerBound: f.impact?.dependents_lower_bound,
                 installs: isPackage ? locations.data?.image_count : undefined,
               });
               return (

@@ -22,7 +22,7 @@ function handlers(releaseA2: Promise<void>) {
     meHandler("viewer"),
     http.get("/api/assets/:id/changes", () => HttpResponse.json({ changes: [] })),
     http.get("/api/assets/:id/blast-radius", ({ params }) =>
-      HttpResponse.json({ seed_id: params.id, max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] })),
+      HttpResponse.json({ seed_id: params.id, max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] })),
     http.get("/api/assets/a-1", () => HttpResponse.json(assetOf("a-1", "first-host", 1))),
     http.get("/api/assets/a-2", () => HttpResponse.json(assetOf("a-2", "second-host", 0))),
     http.get("/api/findings", async ({ request }) => {

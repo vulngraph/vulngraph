@@ -28,7 +28,7 @@ test("renders an asset and its blast radius", async () => {
     http.get("/api/assets/i-1/blast-radius", () =>
       HttpResponse.json({
         seed_id: "i-1",
-        max_depth: 2,
+        max_depth: 2, reachable: 1,
         truncated: false,
         // The blast radius includes the seed (depth 0) plus reachable assets.
         assets: [asset, { ...asset, id: "i-2", name: "db", graph_base_score: 40, risk_known: true, finding_count: 0, max_score: 0 }],
@@ -66,13 +66,43 @@ test("renders an asset and its blast radius", async () => {
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+// The page states the server's blast radius, the attack walk MCP and the
+// finding page count, not the length of the drawn list: a structural walk
+// once read "Reaches 77+" beside a server count of 60.
+test("the blast radius is the server's attack walk count, with its lower bound", async () => {
+  const seen: string[] = [];
+  server.events.on("request:start", ({ request }) => {
+    if (request.url.includes("blast-radius")) seen.push(new URL(request.url).searchParams.get("direction") ?? "");
+  });
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({
+        seed_id: "i-1", max_depth: 2, truncated: false, reachable: 60,
+        lower_bound: true, lower_bound_reason: "the role's data-plane grants have no edge",
+        assets: [asset, { ...asset, id: "i-2", name: "db" }, { ...asset, id: "i-3", name: "cache" }],
+        sentinels: [{ id: "internet", type: "internet" }],
+        edges: [{ src_id: "i-1", dst_id: "i-2", edge_type: "has_role" }],
+      }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp("/investigate/assets/i-1");
+
+  expect(await screen.findByText("at least 60 reachable")).toBeInTheDocument();
+  expect(screen.queryByText(/2 reachable/)).not.toBeInTheDocument();
+  expect(seen[0]).toBe("attack");
+  expect(seen).not.toContain("out");
+});
+
 test("an unread finding rollup counts the listed findings, not its own 0", async () => {
   const unread = { ...asset, risk_known: false, finding_count: 0, max_score: 0 };
   server.use(
     meHandler("viewer"),
     http.get("/api/assets/i-1", () => HttpResponse.json(unread)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [unread], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [unread], edges: [] }),
     ),
     http.get("/api/findings", () =>
       HttpResponse.json({
@@ -101,7 +131,7 @@ test("a private DNS record is never badged internet-facing", async () => {
     meHandler("viewer"),
     http.get("/api/assets/:id", () => HttpResponse.json(record)),
     http.get("/api/assets/:id/blast-radius", () =>
-      HttpResponse.json({ seed_id: record.id, max_depth: 2, truncated: false, sentinels: [], assets: [record], edges: [] }),
+      HttpResponse.json({ seed_id: record.id, max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [record], edges: [] }),
     ),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
   );
@@ -128,7 +158,7 @@ test("an image page hides the raw registry verdict, which may have expired, but 
     meHandler("viewer"),
     http.get("/api/assets/img-1", () => HttpResponse.json(image)),
     http.get("/api/assets/img-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "img-1", max_depth: 2, truncated: false, sentinels: [], assets: [image], edges: [] }),
+      HttpResponse.json({ seed_id: "img-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [image], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/img-1");
@@ -157,7 +187,7 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
     meHandler("viewer"),
     http.get("/api/assets/role-1", () => HttpResponse.json(role)),
     http.get("/api/assets/role-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "role-1", max_depth: 2, truncated: false, assets: [role], edges: [] }),
+      HttpResponse.json({ seed_id: "role-1", max_depth: 2, reachable: 0, truncated: false, assets: [role], edges: [] }),
     ),
     http.get("/api/assets/role-1/changes", () =>
       HttpResponse.json({ changes: [{ field: "meta:package_type", old_value: "", new_value: "Image", changed_at: "2026-12-23T19:00:37Z" }] }),
@@ -188,7 +218,7 @@ test("the header title can shrink below its content width", async () => {
     meHandler("viewer"),
     http.get("/api/assets/img-2", () => HttpResponse.json(image)),
     http.get("/api/assets/img-2/blast-radius", () =>
-      HttpResponse.json({ seed_id: "img-2", max_depth: 2, truncated: false, assets: [image], edges: [] }),
+      HttpResponse.json({ seed_id: "img-2", max_depth: 2, reachable: 0, truncated: false, assets: [image], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/img-2");
@@ -205,7 +235,7 @@ function diskScanAsset(diskScan: Record<string, unknown>) {
     meHandler("viewer"),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
     http.get("/api/assets/i-1/disk-scan", () => HttpResponse.json(diskScan)),
   );
@@ -266,7 +296,7 @@ function runtimeAsset(type: string) {
     meHandler("viewer"),
     http.get("/api/assets/k-1", () => HttpResponse.json({ ...asset, id: "k-1", name: "web", type, provider: "kubernetes", region: "prod" })),
     http.get("/api/assets/k-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "k-1", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "k-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.get("/api/assets/k-1/runtime-events", () =>
       HttpResponse.json({ asset_id: "k-1", window_days: 7, events: [] }),
@@ -327,7 +357,7 @@ test("a workload's blast radius says it was taken through its pods", async () =>
   workloadBlast(() =>
     HttpResponse.json({
       seed_id: "k-1",
-      max_depth: 4,
+      max_depth: 4, reachable: 2,
       truncated: false,
       via_pods: 2,
       assets: [workload, pod, { ...asset, id: "role-1", name: "reader", type: "k8s_cluster_role" }],
@@ -346,7 +376,7 @@ test("a workload's blast radius says it was taken through its pods", async () =>
 
 test("a workload with more pods than are walked says its reach is a lower bound", async () => {
   workloadBlast(() =>
-    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: true, via_pods: 5, sentinels: [], assets: [workload, pod], edges: [] }),
+    HttpResponse.json({ seed_id: "k-1", max_depth: 4, reachable: 1, truncated: true, via_pods: 5, sentinels: [], assets: [workload, pod], edges: [] }),
   );
   renderApp("/investigate/assets/k-1");
 
@@ -356,7 +386,7 @@ test("a workload with more pods than are walked says its reach is a lower bound"
 
 test("a workload with no pods in the inventory says there is nothing to walk, not that it is isolated", async () => {
   workloadBlast(() =>
-    HttpResponse.json({ seed_id: "k-1", max_depth: 4, truncated: false, via_pods: 0, sentinels: [], assets: [workload], edges: [] }),
+    HttpResponse.json({ seed_id: "k-1", max_depth: 4, reachable: 0, truncated: false, via_pods: 0, sentinels: [], assets: [workload], edges: [] }),
   );
   renderApp("/investigate/assets/k-1");
 
@@ -378,7 +408,7 @@ test("a workload whose pods could not be read shows the failure, not an empty bl
 });
 
 test("an asset without via_pods has no pods line", async () => {
-  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   renderApp("/investigate/assets/k-1");
 
   expect(await screen.findByText(/Isolated/)).toBeInTheDocument();
@@ -386,7 +416,7 @@ test("an asset without via_pods has no pods line", async () => {
 });
 
 test("a successful empty reach is isolated whatever the graph engine's state (the walk does not use it)", async () => {
-  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   server.use(http.get("/api/graph/status", () => HttpResponse.json({ ready: false, state: "not_configured" })));
   renderApp("/investigate/assets/k-1");
 
@@ -415,7 +445,7 @@ test("a reach no current correlation sweep stands behind says why, never isolate
 });
 
 test("a failed findings fetch says findings are unavailable, not that there are none", async () => {
-  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, truncated: false, sentinels: [], assets: [workload], edges: [] }));
+  workloadBlast(() => HttpResponse.json({ seed_id: "k-1", max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [workload], edges: [] }));
   server.use(http.get("/api/findings", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
   renderApp("/investigate/assets/k-1");
 
@@ -434,7 +464,7 @@ test("the list row and the asset page name the same exposure the same way", asyn
     meHandler("viewer"),
     http.get("/api/assets/i-1", () => HttpResponse.json(possible)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, assets: [possible], sentinels: [], edges: [] })),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, assets: [possible], sentinels: [], edges: [] })),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/assets/facets", () => HttpResponse.json({
       total: 1, kinds: [], by_provider: {}, by_type: {}, by_region: {}, accounts: [],
@@ -470,7 +500,7 @@ test("an AWS role states its admin signal, and unknown is never no", async () =>
       meHandler("viewer"),
       http.get("/api/assets/role-a", () => HttpResponse.json(role)),
       http.get("/api/assets/role-a/blast-radius", () =>
-        HttpResponse.json({ seed_id: "role-a", max_depth: 2, truncated: false, sentinels: [], assets: [role], edges: [] }),
+        HttpResponse.json({ seed_id: "role-a", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [role], edges: [] }),
       ),
     );
     const { unmount } = renderApp("/investigate/assets/role-a");
@@ -485,7 +515,7 @@ test("an asset the admin signal does not apply to shows no administrator row", a
     meHandler("viewer"),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/i-1");

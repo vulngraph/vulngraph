@@ -39,6 +39,7 @@ const (
 	EdgeFirewallAppliesTo = "applies_to"          // gcp_firewall → gce_instance
 	EdgeExposedToInternet = "exposed_to_internet" // asset → internet sentinel (computed reachability)
 	EdgeDefinedIn         = "defined_in"          // IaC ownership: asset declared in a repo
+	EdgeMentionedIn       = "mentioned_in"        // a repo file names the identity without declaring it
 )
 
 // Demotion is an exposure a rule withheld because of positive evidence

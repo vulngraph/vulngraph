@@ -29,7 +29,11 @@ type listFake struct {
 	// ownerFacets and ownerLikeKeys back OwnerFacets and OwnerLikeTagKeys.
 	ownerFacets   []FacetCount
 	ownerLikeKeys []FacetCount
+	// riskDigest is the active risk generation the stored-risk tail reads.
+	riskDigest string
 }
+
+func (f *listFake) ActiveFindingRiskDigest(context.Context) (string, error) { return f.riskDigest, nil }
 
 func newListFake() *listFake {
 	return &listFake{fakeRepo: newFakeRepo(), runners: map[string][]RunnerCount{}, running: map[string]int{},

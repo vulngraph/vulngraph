@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -38,9 +40,14 @@ func (h *Handler) blastSection(ctx context.Context, id string, out map[string]an
 			"not measured: the blast-radius walk is not limited to this credential's accounts; use run_cypher, which is"
 		return asset.BlastRadius{}, false
 	}
-	br, err := h.assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
+	br, err := h.walkBlast(ctx, id)
 	if reason := asset.BlastUnmeasuredReason(err); reason != "" {
 		out["blast_radius_known"], out["blast_radius_reason"] = false, reason
+		return asset.BlastRadius{}, false
+	}
+	if errors.Is(err, errBlastSeedUnread) {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", id).Msg("mcp: blast seed unread")
+		out["blast_radius_known"], out["blast_radius_reason"] = false, errBlastSeedUnread.Error()
 		return asset.BlastRadius{}, false
 	}
 	if err != nil {
@@ -49,11 +56,49 @@ func (h *Handler) blastSection(ctx context.Context, id string, out map[string]an
 		return asset.BlastRadius{}, false
 	}
 	out["blast_radius_known"] = true
-	out["blast_radius"] = len(assetctx.ReachableFrom(br, id))
+	out["blast_radius"] = br.ReachableCount()
 	out["blast_radius_truncated"] = br.Truncated
 	out["blast_radius_depth"] = br.MaxDepth
 	assetctx.SetBlastLowerBound(out, br)
 	return br, true
+}
+
+// errBlastSeedUnread: the seed's row could not be read, so whether it is a
+// workload walked through its pods is unknown, and so is its blast radius.
+var errBlastSeedUnread = errors.New("the asset's inventory row could not be read, so its blast radius is unmeasured")
+
+// walkBlast is the attack walk from id. A workload controller's is the reach
+// of its pods, as the asset page and investigate_resource take it: the
+// controller row has no identity of its own, so walked as itself it is a sink.
+func (h *Handler) walkBlast(ctx context.Context, id string) (asset.BlastRadius, error) {
+	if h.workloads != nil {
+		seed, err := h.assets.GetInventory(ctx, id)
+		switch {
+		case errors.Is(err, asset.ErrNotFound):
+			// Not in the inventory: the walk below says so.
+		case err != nil:
+			return asset.BlastRadius{}, fmt.Errorf("walkBlast: %w: %w", errBlastSeedUnread, err)
+		default:
+			br, _, ok, err := h.workloads.WorkloadReach(ctx, seed, graphschema.BlastDepthFor("k8s_pod"), asset.DirAttack)
+			if err != nil {
+				return asset.BlastRadius{}, fmt.Errorf("walkBlast: %w", err)
+			}
+			if ok {
+				return br, nil
+			}
+		}
+	}
+	br, err := h.assets.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
+	if err != nil {
+		return br, fmt.Errorf("walkBlast: %w", err)
+	}
+	return br, nil
+}
+
+// WithWorkloadReach makes a workload's blast radius the reach of its pods.
+func (h *Handler) WithWorkloadReach(w asset.WorkloadReacher) *Handler {
+	h.workloads = w
+	return h
 }
 
 // AssetDetailSource reads what the single-asset read adds to an asset: its

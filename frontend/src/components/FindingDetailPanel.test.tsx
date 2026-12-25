@@ -7,14 +7,14 @@ const withImpact = (impact: FindingContext["impact"], extra: Partial<FindingCont
   ({ safety_class: "caution", impact, ...extra }) as unknown as FindingContext;
 
 test("a failed dependents lookup reads as unknown, never as 0 dependents", () => {
-  render(<SafeToFixSection finding={withImpact({ dependents: 0, dependents_known: false, unused: true })} />);
+  render(<SafeToFixSection finding={withImpact({ dependents: 0, dependents_known: false, dependents_lower_bound: false, unused: true })} />);
   expect(screen.getByText("dependents unknown")).toBeInTheDocument();
   expect(screen.queryByText(/^0$/)).not.toBeInTheDocument();
   expect(screen.getByText(/could not be read in full/)).toBeInTheDocument();
 });
 
 test("a measured zero still shows the count", () => {
-  render(<SafeToFixSection finding={withImpact({ dependents: 0, dependents_known: true, unused: false })} />);
+  render(<SafeToFixSection finding={withImpact({ dependents: 0, dependents_known: true, dependents_lower_bound: false, unused: false })} />);
   expect(screen.getByText("0")).toBeInTheDocument();
   expect(screen.queryByText("dependents unknown")).not.toBeInTheDocument();
 });
@@ -25,7 +25,7 @@ test("the badge follows safety_class, not the decision's band", () => {
   render(
     <SafeToFixSection
       finding={withImpact(
-        { dependents: 0, dependents_known: true, unused: false },
+        { dependents: 0, dependents_known: true, dependents_lower_bound: false, unused: false },
         { safety_class: "safe", reasoning: { action_class: "modify", safety_band: "caution" } } as Partial<FindingContext>,
       )}
     />,
@@ -36,7 +36,7 @@ test("the badge follows safety_class, not the decision's band", () => {
 
 // The heading never reads "Safe to fix" beside a Verify-first or Risky badge.
 test("the heading is neutral beside a caution badge", () => {
-  render(<SafeToFixSection finding={withImpact({ dependents: 0, dependents_known: true, unused: false })} />);
+  render(<SafeToFixSection finding={withImpact({ dependents: 0, dependents_known: true, dependents_lower_bound: false, unused: false })} />);
   expect(screen.getByText("Fix safety")).toBeInTheDocument();
   expect(screen.getByText("Verify first")).toBeInTheDocument();
   expect(screen.queryByText("Safe to fix")).not.toBeInTheDocument();
@@ -48,7 +48,7 @@ test("a configuration fix makes no removal claim", () => {
   render(
     <SafeToFixSection
       finding={withImpact(
-        { dependents: 0, dependents_known: true, unused: false },
+        { dependents: 0, dependents_known: true, dependents_lower_bound: false, unused: false },
         { reasoning: { action_class: "modify" } } as Partial<FindingContext>,
       )}
     />,
@@ -60,7 +60,7 @@ test("a configuration fix makes no removal claim", () => {
 // A package with 24 dependents and no grade is never called safe to fix.
 test("an ungraded resource with dependents is not called safe", () => {
   render(
-    <SafeToFixSection finding={withImpact({ dependents: 24, dependents_known: true, unused: false }, { safety_class: "" })} />,
+    <SafeToFixSection finding={withImpact({ dependents: 24, dependents_known: true, dependents_lower_bound: false, unused: false }, { safety_class: "" })} />,
   );
   expect(screen.queryByText("Safe to fix")).not.toBeInTheDocument();
   expect(screen.getByText(/24 assets depend on it/)).toBeInTheDocument();

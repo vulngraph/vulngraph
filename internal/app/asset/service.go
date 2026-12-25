@@ -663,8 +663,9 @@ func (s *Service) hopEdges(ctx context.Context, frontier []string, dir Direction
 		edges = append(edges, in...)
 	}
 	// A claim the cloud refuses is stored, not a relationship anything reaches
-	// along: no direction of the walk follows it.
-	return slices.DeleteFunc(edges, func(e Edge) bool { return graphschema.IsClaimEdge(e.EdgeType) }), nil
+	// along, and a file that merely names the resource is not one either: no
+	// direction of the walk follows them.
+	return slices.DeleteFunc(edges, func(e Edge) bool { return graphschema.IsClaimEdge(e.EdgeType) || IsIdentifierMention(e) }), nil
 }
 
 // attackFollowsOut / attackFollowsIn report whether an attacker-direction walk

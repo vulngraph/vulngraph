@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeAttackPaths, pathSummary } from "./attackPaths";
+import { edgeType } from "./labels";
 import type { GraphViewNode, GraphViewEdge } from "../GraphView";
 
 const n = (id: string, extra: Partial<GraphViewNode> = {}): GraphViewNode => ({ id, label: id, ...extra });
@@ -92,6 +93,50 @@ describe("computeAttackPaths", () => {
     expect(paths.every((p) => p.hops[p.hops.length - 1].id !== "vm")).toBe(true);
     // The role's own risk is low; the combination floors the path at high.
     expect(paths.find((p) => p.hops[p.hops.length - 1].id === "role")?.severity).toBe("high");
+  });
+
+  // The bundled Acme demo, as the Graph page's query "internet → exposed
+  // instance → its role → any role that role can escalate to" returns it (rel
+  // labels, normalised as GraphView does). The panel listed internet →
+  // acme-web-1 → acme-web and stopped, one hop short of the admin role the
+  // canvas drew.
+  it("follows the Acme web role's escalation on to acme-ec2-admin", () => {
+    const web1 = "i-0acme00000000web1";
+    const webRole = "arn:aws:iam::demo-acme:role/acme-web";
+    const adminRole = "arn:aws:iam::demo-acme:role/acme-ec2-admin";
+    const nodes = [
+      n("internet", { label: "Internet", sub: "external" }),
+      n(web1, { label: "acme-web-1", sub: "ec2_instance", exposed: true, toxicCombo: true, risk: 70 }),
+      n(webRole, { label: "acme-web", sub: "iam_role", risk: 75 }),
+      n(adminRole, { label: "acme-ec2-admin", sub: "iam_role", risk: 60 }),
+    ];
+    const edges: GraphViewEdge[] = [
+      { source: web1, target: "internet", label: edgeType("ExposedToInternet") },
+      { source: web1, target: webRole, label: edgeType("HasRole") },
+      { source: webRole, target: adminRole, label: edgeType("CanEscalateTo") },
+    ];
+    const [path] = computeAttackPaths(nodes, edges);
+    expect(path.hops.map((h) => h.label)).toEqual(["Internet", "acme-web-1", "acme-web", "acme-ec2-admin"]);
+    expect(path.hops[3].via).toBe("can_escalate_to");
+    expect(path.severity).toBe("high");
+    expect([...path.edgeKeys]).toContain(`${webRole}->${adminRole}-2`);
+  });
+
+  // A node the result carries no risk for is unknown, not 0: walking on to an
+  // escalation target with no risk never lowers the path below the fallback.
+  it("reads an unknown target risk as the fallback, never 0", () => {
+    const nodes = [
+      n("vm", { sub: "ec2_instance", exposed: true, toxicCombo: true }),
+      n("role", { sub: "iam_role", risk: 30 }),
+      n("admin", { sub: "iam_role" }),
+    ];
+    const edges: GraphViewEdge[] = [
+      { source: "vm", target: "role", label: "has_role" },
+      { source: "role", target: "admin", label: "can_escalate_to" },
+    ];
+    const [path] = computeAttackPaths(nodes, edges);
+    expect(path.hops.map((h) => h.id)).toEqual(["vm", "role", "admin"]);
+    expect(path.targetRisk).toBe(80);
   });
 
   it("follows a toxic pod through its ServiceAccount to the cloud role", () => {

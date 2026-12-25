@@ -2,6 +2,8 @@ package enrich
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 const testFloor = "data-plane grants are not modelled"
@@ -84,4 +87,45 @@ func TestBlastRadius_LowerBoundScoresWithoutDiscount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)
 	assert.Equal(t, testFloor, lowerBound, "must-fix reads the floor through the scoring walk")
+}
+
+// podWalks is a workload controller's walk through its pods.
+type podWalks struct {
+	br  asset.BlastRadius
+	ok  bool
+	err error
+}
+
+func (p podWalks) WorkloadBlastRadius(context.Context, string, string) (asset.BlastRadius, bool, error) {
+	return p.br, p.ok, p.err
+}
+
+// A workload controller's finding was unmeasured (the controller row is a
+// sink) while its asset page showed its pods' reach. The scoring walk now asks
+// the same pods' walk first, and counts what they reach, never the pods.
+func TestBlastRadius_WorkloadIsItsPodsReach(t *testing.T) {
+	pods := podWalks{ok: true, br: asset.BlastRadius{SeedID: "deploy", Via: []string{"pod-1"},
+		Assets: []asset.Asset{{ID: "deploy"}, {ID: "pod-1"}, {ID: "role-1"}, {ID: "secret-1"}}}}
+	n, _, err := BlastRadius{Provider: floorWalk{n: 12}, Workloads: pods}.BlastRadiusMeasure(t.Context(), "deploy", blastDepth)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+
+	n, _, err = BlastRadius{Provider: floorWalk{n: 12}, Workloads: podWalks{}}.BlastRadiusMeasure(t.Context(), "deploy", blastDepth)
+	require.NoError(t, err)
+	assert.Equal(t, 12, n, "anything else is walked as itself")
+
+	_, _, err = BlastRadius{Provider: floorWalk{n: 12}, Workloads: podWalks{ok: true, err: errors.New("pods unread")}}.BlastRadiusMeasure(t.Context(), "deploy", blastDepth)
+	require.Error(t, err, "an unread pod list is unmeasured, never the controller's own walk")
+
+	// A pods' walk cut at its budget is a floor, like an identity gap.
+	cut := pods
+	cut.br.Truncated = true
+	_, lowerBound, err := BlastRadius{Provider: floorWalk{n: 12}, Workloads: cut}.BlastRadiusMeasure(t.Context(), "deploy", blastDepth)
+	require.NoError(t, err)
+	assert.Equal(t, graphschema.BlastBudgetNote, lowerBound)
+
+	// No pod yet is retryable: the finding is scored again once they arrive.
+	_, _, err = BlastRadius{Provider: floorWalk{n: 12}, Workloads: podWalks{ok: true, err: fmt.Errorf("x: %w", asset.ErrWorkloadNoPods)}}.BlastRadiusMeasure(t.Context(), "deploy", blastDepth)
+	require.ErrorIs(t, err, ErrSourceNotReady)
+	assert.Empty(t, asset.BlastUnwalkableReason(err), "never a permanent unwalkable")
 }

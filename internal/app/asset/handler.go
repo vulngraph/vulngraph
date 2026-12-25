@@ -63,7 +63,7 @@ func (h *Handler) WithPackageRisk(p PackageRiskReader) *Handler { h.packageRisk 
 // ok is false for an asset that is not a workload. A failed read is an error,
 // never an empty reach.
 type WorkloadReacher interface {
-	WorkloadReach(ctx context.Context, seed Asset, depth int) (br BlastRadius, pods int, ok bool, err error)
+	WorkloadReach(ctx context.Context, seed Asset, depth int, dir Direction) (br BlastRadius, pods int, ok bool, err error)
 }
 
 // WithWorkloadReach makes the page's "can reach" walk of a workload go through
@@ -297,6 +297,9 @@ type blastRadiusResponse struct {
 	// by LowerBoundReason. A short list then is not "reaches little".
 	LowerBound       bool   `json:"lower_bound"`
 	LowerBoundReason string `json:"lower_bound_reason,omitempty"`
+	// Reachable is the count every surface states as the blast radius: the
+	// assets walked, the seed and the sentinels not among them.
+	Reachable int `json:"reachable"`
 }
 
 type sentinelResponse struct {
@@ -326,9 +329,14 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir := ParseDirection(r.URL.Query().Get("direction"))
-	br, err := h.svc.BlastRadiusDir(r.Context(), id, depth, dir)
+	br, viaPods, err := h.blast(r.Context(), id, depth, dir)
 	if errors.Is(err, ErrNotFound) {
 		errs.WriteHTTPError(w, errs.NotFound("asset not found"))
+		return
+	}
+	if errors.Is(err, ErrWorkloadPods) || errors.Is(err, ErrWorkloadWalk) {
+		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("workload reach failed")
+		errs.WriteHTTPError(w, errs.Unavailable(workloadReachDetail(err)))
 		return
 	}
 	if reason := BlastUnwalkableReason(err); reason != "" {
@@ -347,17 +355,11 @@ func (h *Handler) BlastRadius(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var viaPods *int
-	if br, viaPods, err = h.throughPods(r.Context(), br, depth, dir); err != nil {
-		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("workload reach failed")
-		errs.WriteHTTPError(w, errs.Unavailable(workloadReachDetail(err)))
-		return
-	}
-
 	resp := blastRadiusResponse{
 		ViaPods: viaPods, SeedID: br.SeedID, MaxDepth: br.MaxDepth, Truncated: br.Truncated,
 		Assets: []AssetResponse{}, Sentinels: []sentinelResponse{}, Edges: []edgeResponse{},
 		LowerBound: br.LowerBound != "", LowerBoundReason: br.LowerBound,
+		Reachable: br.ReachableCount(),
 	}
 	risk, riskKnown := h.riskFor(r.Context(), idsOf(br.Assets))
 	for _, a := range br.Assets {
@@ -383,23 +385,31 @@ func workloadReachDetail(err error) string {
 	return "this workload's reach could not be measured"
 }
 
-// throughPods replaces a workload's own (empty) outgoing walk with the reach of
-// its pods. Every other asset and direction is returned as walked.
-func (h *Handler) throughPods(ctx context.Context, br BlastRadius, depth int, dir Direction) (BlastRadius, *int, error) {
-	if h.workloads == nil || dir != DirOut || len(br.Assets) == 0 {
-		return br, nil, nil
+// blast walks id in dir. A workload controller's outward or attack walk is the
+// reach of its pods, taken BEFORE the attack walk's unwalkable gate: the
+// controller row has no identity of its own, so walked as itself it is a sink
+// and reads unmeasured on the page. Every other asset and direction is walked
+// as itself.
+func (h *Handler) blast(ctx context.Context, id string, depth int, dir Direction) (BlastRadius, *int, error) {
+	if h.workloads != nil && (dir == DirOut || dir == DirAttack) {
+		seed, err := h.svc.Get(ctx, id)
+		if err != nil {
+			return BlastRadius{}, nil, fmt.Errorf("blast: %w", err)
+		}
+		podDepth := depth
+		if podDepth <= 0 {
+			podDepth = graphschema.BlastDepthFor("k8s_pod") // each pod is walked as a pod seed
+		}
+		out, pods, ok, err := h.workloads.WorkloadReach(ctx, seed, podDepth, dir)
+		if err != nil {
+			return BlastRadius{}, nil, fmt.Errorf("blast: %w", err)
+		}
+		if ok {
+			return out, &pods, nil
+		}
 	}
-	if depth <= 0 {
-		depth = graphschema.BlastDepthFor("k8s_pod") // each pod is walked as a pod seed
-	}
-	out, pods, ok, err := h.workloads.WorkloadReach(ctx, br.Assets[0], depth)
-	if err != nil {
-		return BlastRadius{}, nil, fmt.Errorf("throughPods: %w", err)
-	}
-	if !ok {
-		return br, nil, nil
-	}
-	return out, &pods, nil
+	br, err := h.svc.BlastRadiusDir(ctx, id, depth, dir)
+	return br, nil, err
 }
 
 func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {

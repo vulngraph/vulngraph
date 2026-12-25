@@ -74,7 +74,7 @@ func verify(plan Plan, f finding.Finding, br asset.BlastRadius, blastKnown bool,
 	// Check 2 — wide reach on a high-score finding. Excludes the seed asset
 	// itself (reachableAssets) — "reachable assets" means what the
 	// action can reach, not the resource it targets.
-	if reachable := len(reachableAssets(br.Assets)); reachable >= 5 && f.Score >= 80 {
+	if reachable := len(reachableAssets(br)); reachable >= 5 && f.Score >= 80 {
 		concerns = append(concerns, fmt.Sprintf(
 			"%d reachable assets with enriched score %d", reachable, f.Score))
 	}

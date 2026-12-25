@@ -305,7 +305,10 @@ func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev ass
 	if !ev.Running && (path.RepoRead == LineageUnavailable || path.WorkloadRead == LineageUnavailable) {
 		return asset.DeployUnknown, ""
 	}
+	// gap is only ever the coverage of an inventory that was read, or why it
+	// was not: the zero inventory of a read never made is no statement.
 	var inv asset.WorkloadInventory
+	gapOf := func(asset.WorkloadInventory) string { return "" }
 	if asset.NeedsInventory(ev) && s.inventory != nil {
 		var err error
 		if inv, err = s.inventory.WorkloadInventory(ctx); err != nil {
@@ -314,12 +317,15 @@ func (s *Service) deployState(ctx context.Context, path *SupplyChainPath, ev ass
 				return asset.DeployUnknown, ""
 			}
 			inv = asset.WorkloadInventory{}
+			gapOf = func(asset.WorkloadInventory) string { return "the workload inventory could not be read" }
+		} else {
+			gapOf = asset.WorkloadInventory.Gap
 		}
 	}
 	path.runtimeProven = asset.RuntimeProven(ev, inv)
 	state := asset.ClassifyDeploy(ev, inv)
 	if state == asset.DeployUnknown || state == asset.DeployDeployed && ev.ImageLineage && !path.runtimeProven {
-		return state, inv.Gap()
+		return state, gapOf(inv)
 	}
 	return state, ""
 }

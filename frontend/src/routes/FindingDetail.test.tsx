@@ -58,7 +58,7 @@ test("renders a finding's full context", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () =>
       HttpResponse.json({ nodes: [], edges: [], truncated: false }),
@@ -110,7 +110,7 @@ test("identifiers read as labels: source, connector, reachable types and score f
     ),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
   );
@@ -136,7 +136,7 @@ test("the header actions wrap instead of widening the page", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
   );
@@ -158,7 +158,7 @@ test("belief panel is absent when a finding has no belief (404)", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () =>
       HttpResponse.json({ nodes: [], edges: [], truncated: false }),
@@ -177,7 +177,7 @@ test("shows the pull request an agent opened for the finding", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
     http.get("/api/findings/f1/code-fix", () =>
@@ -206,7 +206,7 @@ function withBlast(blast: Record<string, unknown>) {
     http.get("/api/findings/f1", () => HttpResponse.json({ ...context, blast })),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
   );
@@ -266,7 +266,7 @@ test("a workload with no escalation path keeps the clean chip", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json({ ...context, resource_type: "ec2_instance" })),
     http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
     http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
   );
@@ -324,7 +324,7 @@ test("the affected resource links to its asset page", async () => {
     http.get("/api/findings/f1", () => HttpResponse.json(context)),
     http.get("/api/beliefs/f1", () => HttpResponse.json(belief)),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
   );
   renderApp("/investigate/findings/f1");
@@ -350,7 +350,7 @@ test("a belief evidence fact is not repeated, and a chip wraps", async () => {
       ],
     })),
     http.get("/api/assets/i-123/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-123", max_depth: 2, truncated: false, sentinels: [], assets: [], edges: [] }),
+      HttpResponse.json({ seed_id: "i-123", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [], edges: [] }),
     ),
   );
   renderApp("/investigate/findings/f1");

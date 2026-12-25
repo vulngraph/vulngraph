@@ -4,6 +4,7 @@ import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, u
 import type { Finding } from "../lib/api";
 import { BackLink, Card, DetailSkeleton, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
+import { assetNodeRisk } from "../components/graph/nodeRisk";
 import { GlobeIcon, headerTypeLabel, providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase } from "../lib/format";
 import { presentMetadata } from "../lib/assetMetadata";
@@ -26,7 +27,7 @@ import { GraphRetrying } from "../components/GraphRetrying";
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
 const BLAST_DIRS: { value: BlastDir; label: string }[] = [
-  { value: "out", label: "Can reach" },
+  { value: "attack", label: "Can reach" },
   { value: "in", label: "Reached by" },
   { value: "both", label: "Both" },
 ];
@@ -39,7 +40,7 @@ export function AssetDetail() {
   // reaches it: its default walk is incoming. A chosen direction wins.
   const [blastChoice, setBlastChoice] = useState<BlastDir | null>(null);
   const isPackage = asset.data?.type === "package" || isPackageId(id);
-  const blastDir: BlastDir = blastChoice ?? (isPackage ? "in" : "out");
+  const blastDir: BlastDir = blastChoice ?? (isPackage ? "in" : "attack");
   const blastRef = useRef<HTMLDivElement>(null);
 
   // Scroll to blast-radius section when linked from a finding's "N reachable" link
@@ -53,7 +54,7 @@ export function AssetDetail() {
   const locations = useAssetLocations(id, isPackage);
   // An empty outgoing walk says nothing about what reaches the asset, so
   // "Isolated" waits for the incoming walk.
-  const outboundEmpty = blastDir === "out" && blast.data !== undefined && blast.data.assets.length <= 1;
+  const outboundEmpty = blastDir === "attack" && blast.data !== undefined && blast.data.reachable === 0;
   const incomingWalk = useBlastRadius(id, "in", outboundEmpty);
   const findings = useFindings({ resource_id: id });
   const findingItems = findings.data?.pages.flatMap((p) => p.items) ?? [];
@@ -261,7 +262,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               {blastHeading(blastDir, isPackage, 0).title}
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.assets.length - 1).count}` : "—"}</span>
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound || blast.data.truncated ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.reachable).count}` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -286,7 +287,7 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
-          {blast.data && blast.data.assets.length <= 1 && (
+          {blast.data && blast.data.reachable === 0 && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
@@ -297,17 +298,17 @@ export function AssetDetail() {
             ) : (
               <Empty message={emptyBlastNotice(
                 blastDir,
-                blastDir === "out" ? probeOf(incomingWalk, (d) => d.assets.length - 1) : probeOf(blast, (d) => d.assets.length - 1),
+                blastDir === "attack" ? probeOf(incomingWalk, (d) => d.reachable) : probeOf(blast, (d) => d.reachable),
                 isPackage ? installProbe(locations) : undefined,
               ).message} />
             )
           )}
-          {blast.data && blast.data.assets.length > 1 && (
+          {blast.data && blast.data.reachable > 0 && (
             <GraphView
               viewKey="asset-reach"
               centerId={id}
               nodes={[
-                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: a.max_score ?? 0 })),
+                ...blast.data.assets.map((a) => ({ id: a.id, label: a.name || a.id, sub: a.type, risk: assetNodeRisk(a) })),
                 // Sentinels are drawn so the edges ending at them have an end; they are not counted.
                 ...blast.data.sentinels.map((s) => ({ id: s.id, label: s.id, sub: s.type, risk: 0, synthetic: true })),
               ]}

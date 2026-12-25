@@ -249,7 +249,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	//
 	// Blast radius: graph engine (single Cypher traversal) as primary, CH BFS as
 	// fallback when the graph engine is unavailable.
-	blastSource := enrich.BlastRadius{Provider: assetSvc, Sweep: assetSvc, Fallback: metrics.ObserveBlastEngineFallback}
+	// A workload controller's blast radius is its pods' reach, as the asset
+	// page and MCP count it (assetctx.WorkloadBlast).
+	workloadBlast := newWorkloadBlast(assetSvc)
+	blastSource := enrich.BlastRadius{Provider: assetSvc, Sweep: assetSvc, Fallback: metrics.ObserveBlastEngineFallback, Workloads: workloadBlast}
 	// Shared DNS resolver for the takeover-corroboration sources: both
 	// DNSTakeover and TakeoverProbe use it so TakeoverProbe can corroborate its own
 	// HTTP-layer "live and owned" finding against the DNS-layer "target resolves"
@@ -378,7 +381,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 
 	respondSvc := respond.NewService(
 		reason.New(llmUsage.Client(llmClient, llmusage.PurposeReason), getenv("REASON_MODEL")),
-		policy.Gate{}, memorySvc, respondBlast, respondAudit,
+		policy.Gate{}, memorySvc, workloadAwareBlast{BlastRadiusProvider: respondBlast, workloads: workloadBlast}, respondAudit,
 		reasonCache,
 		findingSvc,
 		assetSvc, // lineage: deploys_to / depends_on edges into a resource

@@ -302,7 +302,8 @@ func (w *BaseImageWorker) attachEdges(ctx context.Context, batch []*runningImage
 		return fmt.Errorf("attachEdges: defined_in: %w", err)
 	}
 	for _, e := range owners {
-		if r := byID[e.SrcID]; r != nil {
+		// A legacy identifier mention declares nothing (asset.IsIdentifierMention).
+		if r := byID[e.SrcID]; r != nil && !asset.IsIdentifierMention(e) {
 			r.repos[e.DstID] = e.Properties["path"]
 		}
 	}

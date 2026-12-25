@@ -20,7 +20,7 @@ type gatedBlast struct{ depsRead <-chan struct{} }
 func (g gatedBlast) BlastRadius(context.Context, string, int) (asset.BlastRadius, error) {
 	select {
 	case <-g.depsRead:
-		return asset.BlastRadius{Assets: []asset.Asset{{ID: "i-1", Type: "ec2_instance"}}}, nil
+		return asset.BlastRadius{Assets: []asset.Asset{{ID: "i-1", Type: "k8s_pod"}}}, nil
 	case <-time.After(5 * time.Second):
 		return asset.BlastRadius{}, errors.New("the dependents read waited for the walk")
 	}

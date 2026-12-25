@@ -49,15 +49,18 @@ func TestContext_FactorsKnownFollowsTheRead(t *testing.T) {
 
 func TestContext_ReasoningKnownFollowsTheRead(t *testing.T) {
 	find := fakeFindings{f: finding.Finding{ID: "f1"}}
+	// reasoning_known is true only beside a decision: a top KEV finding the
+	// reasoner had not reached read reasoning_known true with no reasoning.
 	tests := []struct {
-		name      string
-		reason    fakeReason
-		wantKnown bool
-		wantSet   bool
+		name       string
+		reason     fakeReason
+		wantKnown  bool
+		wantStatus string
 	}{
-		{"decision cached", fakeReason{entry: reasoncache.Entry{ActionClass: "remediate"}}, true, true},
-		{"never reasoned", fakeReason{err: reasoncache.ErrNotFound}, true, false},
-		{"read failed", fakeReason{err: errors.New("pg blip")}, false, false},
+		{"decision cached", fakeReason{entry: reasoncache.Entry{ActionClass: "remediate"}}, true, ReasoningReasoned},
+		{"never reasoned", fakeReason{err: reasoncache.ErrNotFound}, false, ReasoningNotYet},
+		{"a cache row with no decision", fakeReason{entry: reasoncache.Entry{FindingID: "f1"}}, false, ReasoningNotYet},
+		{"read failed", fakeReason{err: errors.New("pg blip")}, false, ReasoningUnread},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,8 +68,10 @@ func TestContext_ReasoningKnownFollowsTheRead(t *testing.T) {
 			fc, err := s.Context(context.Background(), "f1")
 			require.NoError(t, err)
 			require.Equal(t, tc.wantKnown, fc.ReasoningKnown)
-			require.Equal(t, tc.wantSet, fc.Reasoning != nil)
-			require.Equal(t, tc.wantKnown, ToResponse(fc).ReasoningKnown)
+			require.Equal(t, tc.wantKnown, fc.Reasoning != nil, "known exactly when a decision is shown")
+			resp := ToResponse(fc)
+			require.Equal(t, tc.wantKnown, resp.ReasoningKnown)
+			require.Equal(t, tc.wantStatus, resp.ReasoningStatus)
 		})
 	}
 }

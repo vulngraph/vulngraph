@@ -31,6 +31,10 @@ type AssetListResponse struct {
 	// ScanPartial: an environment filter read its bound before the page
 	// filled; next_cursor continues, and a short page is not the end.
 	ScanPartial bool `json:"scan_partial,omitempty"`
+	// TailTruncated: the risk order's tail stopped at its depth bound with
+	// more assets possibly matching (TailTruncatedReason says so).
+	TailTruncated       bool   `json:"tail_truncated,omitempty"`
+	TailTruncatedReason string `json:"tail_truncated_reason,omitempty"`
 }
 
 // AssetRowResponse is one row: the asset, and what explains it.
@@ -132,6 +136,10 @@ func ListProblem(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ErrCursorStale):
+		return errs.Conflict("cursor_stale: the risk order was re-published since this cursor was cut; restart from the first page")
+	case errors.Is(err, ErrCursorTooDeep):
+		return errs.InvalidInput(CursorTooDeepDetail)
 	case errors.Is(err, ErrBadCursor):
 		return errs.InvalidInput("invalid cursor")
 	case errors.Is(err, ErrRankUnavailable):
@@ -151,6 +159,9 @@ func ListProblem(err error) error {
 // NewListResponse shapes a page for the wire.
 func NewListResponse(p Page, req ListRequest) AssetListResponse {
 	resp := AssetListResponse{Items: make([]AssetRowResponse, 0, len(p.Items)), NextCursor: p.NextCursor, ScanPartial: p.ScanPartial}
+	if p.TailTruncated {
+		resp.TailTruncated, resp.TailTruncatedReason = true, TailTruncatedDetail
+	}
 	if req.Rank != "" || req.Risk.Any() {
 		window := p.RankWindow
 		resp.RankWindow, resp.RankTruncated = &window, p.RankTruncated

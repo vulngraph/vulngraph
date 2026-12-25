@@ -73,7 +73,7 @@ const locations = {
 };
 
 function blastEmpty() {
-  return HttpResponse.json({ seed_id: PKG, max_depth: 3, truncated: false, sentinels: [], assets: [pkgAsset], edges: [] });
+  return HttpResponse.json({ seed_id: PKG, max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [pkgAsset], edges: [] });
 }
 
 function packagePage(opts: { locations: () => Response | Promise<Response>; blast?: () => Response | Promise<Response> }) {
@@ -134,7 +134,7 @@ test("a package's blast radius defaults to Reached by and is never Isolated whil
   packagePage({
     locations: () => HttpResponse.json(locations),
     blast: () => HttpResponse.json({
-      seed_id: PKG, max_depth: 3, truncated: false, sentinels: [],
+      seed_id: PKG, max_depth: 3, reachable: 1, truncated: false, sentinels: [],
       assets: [pkgAsset, { ...pkgAsset, id: runningImage.id, name: "app", type: "container_image" }],
       edges: [{ src_id: runningImage.id, dst_id: PKG, edge_type: "runs_package" }],
     }),
@@ -149,7 +149,7 @@ test("a package's blast radius defaults to Reached by and is never Isolated whil
   expect(screen.getByRole("heading", { name: /^Dependents/ })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: /^Blast radius/ })).not.toBeInTheDocument();
   expect(seen[0]).toBe("in");
-  expect(seen).not.toContain("out");
+  expect(seen).not.toContain("attack");
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
@@ -191,8 +191,8 @@ test("a non-package asset with an empty outgoing walk is not Isolated when other
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/assets/i-9/blast-radius", ({ request }) =>
       new URL(request.url).searchParams.get("direction") === "in"
-        ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, sentinels: [], assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
-        : HttpResponse.json({ seed_id: "i-9", max_depth: 3, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+        ? HttpResponse.json({ seed_id: "i-9", max_depth: 3, reachable: 1, truncated: false, sentinels: [], assets: [asset, { ...asset, id: "i-8" }], edges: [{ src_id: "i-8", dst_id: "i-9", edge_type: "runs_in" }] })
+        : HttpResponse.json({ seed_id: "i-9", max_depth: 3, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
   );
   renderApp("/investigate/assets/i-9");
@@ -270,7 +270,7 @@ test("emptyBlastNotice is Isolated only when no read found, or failed to find, a
   const ready = (count: number) => ({ status: "ready" as const, count });
   const installs = (count: number, others = 0) => ({ status: "ready" as const, count, others });
   const failed = { status: "error" as const, count: 0 };
-  for (const dir of ["out", "in", "both"] as const) {
+  for (const dir of ["attack", "in", "both"] as const) {
     expect(emptyBlastNotice(dir, ready(0)).kind).toBe("isolated");
     expect(emptyBlastNotice(dir, ready(3)).kind).toBe("incoming");
     expect(emptyBlastNotice(dir, ready(0), installs(5)).kind).toBe("incoming");
@@ -282,7 +282,7 @@ test("emptyBlastNotice is Isolated only when no read found, or failed to find, a
 });
 
 test("VMs that ship a package are counted apart from images and still forbid Isolated", () => {
-  const n = emptyBlastNotice("out", { status: "ready", count: 0 }, { status: "ready", count: 0, others: 3 });
+  const n = emptyBlastNotice("attack", { status: "ready", count: 0 }, { status: "ready", count: 0, others: 3 });
   expect(n.kind).toBe("incoming");
   expect(n.message).toContain("3 other runners (not container images)");
   expect(n.message).not.toMatch(/Installed in \d+ image/);
@@ -348,21 +348,21 @@ test("under truncation the running label and the incoming notice are lower bound
   expect(runningLabel(runningImage, true)).toBe("running: at least 2 workloads");
   expect(runningLabel(runningImage)).toBe("running: 2 workloads");
   const probe = installProbe({ isError: false, data: { ...locations, truncated: true } });
-  expect(emptyBlastNotice("out", { status: "ready", count: 0 }, probe).message).toContain("Installed in at least 2 images");
+  expect(emptyBlastNotice("attack", { status: "ready", count: 0 }, probe).message).toContain("Installed in at least 2 images");
   const vms = installProbe({
     isError: false,
     data: { ...locations, image_count: 0, images: [], accounts: [], other_runner_count: 1000, other_runners_at_least: true },
   });
   expect(emptyBlastNotice("in", { status: "ready", count: 0 }, vms).message).toContain("at least 1000 other runners");
   const exact = installProbe({ isError: false, data: locations });
-  expect(emptyBlastNotice("out", { status: "ready", count: 0 }, exact).message).not.toContain("at least");
+  expect(emptyBlastNotice("attack", { status: "ready", count: 0 }, exact).message).not.toContain("at least");
 });
 
 test("an asset page's walk is named for what it counts, never a package's blast radius", () => {
   expect(blastHeading("in", true, 24)).toEqual({ title: "Dependents", count: "24 dependents" });
   expect(blastHeading("in", false, 1)).toEqual({ title: "Reached by", count: "1 asset reaches it" });
-  expect(blastHeading("out", true, 0)).toEqual({ title: "Blast radius", count: "0 reachable" });
-  expect(blastHeading("out", false, 3)).toEqual({ title: "Blast radius", count: "3 reachable" });
+  expect(blastHeading("attack", true, 0)).toEqual({ title: "Blast radius", count: "0 reachable" });
+  expect(blastHeading("attack", false, 3)).toEqual({ title: "Blast radius", count: "3 reachable" });
   expect(blastHeading("both", false, 2)).toEqual({ title: "Connections", count: "2 connected" });
 });
 

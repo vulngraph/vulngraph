@@ -322,11 +322,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// The finding rollup is the one risk every reachable-asset list ranks by.
 	assetRisk := httpsrv.AssetRiskProvider(findingSvc)
 	assetList := asset.NewLister(assetSvc, assetCHRepo, assetRisk, httpsrv.AssetRiskRanker(findingSvc), ownerTagKeys(getenv)).
-		WithExcludedRegions(excludedRegionsByConnector(connectorSvc))
+		WithExcludedRegions(excludedRegionsByConnector(connectorSvc)).
+		WithScoreWriteMarker(connectorScoreMarker{connectors: connectorSvc})
 	ownerCfgSvc.WithSuggester(assetList)
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,
-		newFindingReadService(findingCtxBlast, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk),
+		newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk),
 		reasonCacheSvc,
 		signalRepo,
 	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
@@ -575,7 +576,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
+		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithIntel(intelSvc).WithNoteReads(noteSvc)

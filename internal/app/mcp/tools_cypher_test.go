@@ -276,7 +276,7 @@ func (f resultCypher) RunCypher(context.Context, string, int, int) (explore.Resu
 // a zero flag is present rather than omitted.
 func TestRunCypher_NodesUseSchemaNamesAndTypes(t *testing.T) {
 	ec2 := explore.Node{ID: "i-0example", Type: "ec2_instance", Name: "web", Provider: "aws", AccountID: "111111111111",
-		Score: 80, ScoreKnown: true, Exposed: true, ToxicCombo: true, Public: true, Encryption: explore.EncryptionUnknown, MaxScore: 64,
+		Score: 80, ScoreKnown: true, Exposed: true, ToxicCombo: true, Public: true, Encryption: explore.EncryptionUnknown, MaxScore: 64, MaxScoreKnown: true,
 		InternetHops: explore.NewReachDistance(0)}
 	role := explore.Node{ID: "arn:aws:iam::111111111111:role/app", Type: "iam_role", Name: "app", Provider: "aws", TrustEntry: "service"}
 	repo := explore.Node{ID: "example-org/repo", Type: "github_repo", Name: "repo", Provider: "github"}
@@ -307,4 +307,16 @@ func TestRunCypher_NodesUseSchemaNamesAndTypes(t *testing.T) {
 	// instance, unknown on the repo (its label has no score column).
 	require.Equal(t, true, a["score_known"])
 	require.Equal(t, false, g["score_known"])
+}
+
+// An image's max_score of 0 read as "no findings" while it ships packages
+// with findings scoring 55: the graph does not roll them in, so the value is
+// unknown (null), never a clean 0.
+func TestRunCypher_ImageMaxScoreIsUnknown(t *testing.T) {
+	img := explore.Node{ID: "image/sha256:0example", Type: "container_image", Name: "web", Provider: "aws"}
+	h := cypherHandler(resultCypher{explore.Result{Nodes: []explore.Node{img}}})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (a) RETURN a LIMIT 1"})
+	n := out["nodes"].([]any)[0].(map[string]any)
+	require.Contains(t, n, "max_score")
+	require.Nil(t, n["max_score"])
 }

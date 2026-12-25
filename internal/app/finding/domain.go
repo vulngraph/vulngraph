@@ -608,3 +608,52 @@ func CurrentMustFixReason(reason string) string {
 	}
 	return reason
 }
+
+// IsCodeFinding reports whether a finding is a pre-deployment code issue: an
+// IaC misconfiguration or a code-scanning hit, both on the github_repo.
+func IsCodeFinding(f Finding) bool {
+	return f.Source == "iac" || f.Source == "ghas_code_scanning"
+}
+
+// IsCIDefinitionFinding reports whether a code finding is about the
+// repository's CI itself: a GitHub Actions rule (CodeQL's actions/* queries:
+// code injection, untrusted checkout, artifact or cache poisoning) or any
+// finding in a workflow or action definition. Its blast radius IS the
+// repository's CI graph (the workflows, their App token scopes and OIDC
+// roles), so it is scored on it like any graph resource.
+func IsCIDefinitionFinding(f Finding) bool {
+	if !IsCodeFinding(f) {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(f.CheckID), "actions/") {
+		return true
+	}
+	for _, p := range []string{f.Metadata[CodeScanPathKey], f.Metadata["iac_file"]} {
+		if strings.HasPrefix(p, ".github/workflows/") || strings.HasPrefix(p, ".github/actions/") {
+			return true
+		}
+	}
+	return false
+}
+
+// LeakedSecretBlastReason is why a leaked secret's blast radius is unmeasured.
+const LeakedSecretBlastReason = "what a leaked credential can access is not modelled, " +
+	"and the repository's CI graph is not its blast radius"
+
+// RepoBlastNotItsOwn returns why the blast radius of the repository a
+// finding sits on is not the finding's own, or "" when it is. A leaked
+// secret reaches whatever the credential grants, and a declaration in code
+// (an IaC manifest, a vulnerable dependency) whatever it deploys as; neither
+// is the repository's workflows and token scopes, so every reader (scoring,
+// the finding's context, the decision) reads the radius as unmeasured
+// rather than walking the repository. A finding in the CI itself does reach
+// that graph.
+func RepoBlastNotItsOwn(f Finding) string {
+	switch {
+	case f.Source == "ghas_secrets":
+		return LeakedSecretBlastReason
+	case IsCodeFinding(f) && !IsCIDefinitionFinding(f):
+		return f.Source + " findings are declared in code; the repository's CI graph is not their blast radius"
+	}
+	return ""
+}

@@ -167,7 +167,7 @@
   "named_queries.cypher github_token_selected_repositories": "ok [\"repo\",\"w\",\"workflow\",\"t\",\"token\",\"r\",\"target\"] rows=50 sha=4bc759f32a4b8109",
   "named_queries.cypher github_workflow_cloud_escalation": "ok [\"repo\",\"w\",\"workflow\",\"f\",\"role\",\"e\",\"target\"] rows=25 sha=57ad580322618560",
   "named_queries.cypher github_workflow_cloud_secrets": "ok [\"repo\",\"w\",\"workflow\",\"f\",\"role\",\"s\",\"secret\"] rows=12 sha=e3df06aa676e35b7",
-  "named_queries.cypher high_blast_radius_exposed": "ok [\"entry\",\"reached\"] rows=30 sha=86528d6dcb9a29fc",
+  "named_queries.cypher high_blast_radius_exposed": "ok [\"entry\",\"reached\"] rows=30 sha=2e7dfa754a66f617",
   "named_queries.cypher high_risk_package_dependents": "ok [\"repo\",\"pkg\",\"app\"] rows=0 sha=e3b0c44298fc1c14",
   "named_queries.cypher high_risk_roles": "ok [\"r\"] rows=18 sha=2598238d060f375c",
   "named_queries.cypher iac_orphan_lbs": "ok [\"lb\"] rows=0 sha=e3b0c44298fc1c14",

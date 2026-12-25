@@ -293,6 +293,11 @@ func cypherNodeProp(n explore.Node, name string) (any, bool) {
 	case "score":
 		return n.Score, true
 	case "max_score":
+		if !n.MaxScoreKnown {
+			// A container image's 0 is not "no findings": its vulnerabilities
+			// sit on its packages, which the graph does not roll in.
+			return nil, true
+		}
 		return n.MaxScore, true
 	case "privesc_count":
 		return n.PrivescCount, true

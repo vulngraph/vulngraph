@@ -488,7 +488,12 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 			}
 			seen[cands[i].id] = true
 			result.nodes = append(result.nodes, cands[i])
-			next = append(next, cands[i].id)
+			// A sentinel is reported but never expanded: every exposed asset
+			// shares the internet node, so a walk through it would reach the
+			// whole internet-facing estate.
+			if !graphschema.IsSentinelNode(cands[i].id, cands[i].typ) {
+				next = append(next, cands[i].id)
+			}
 		}
 		frontier = next
 		if result.truncated {

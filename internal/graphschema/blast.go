@@ -125,8 +125,33 @@ var blastSinkTypes = map[string]string{
 	"azure_public_ip":           "what a public IP address fronts is not recorded, so its reach cannot be measured",
 	"azure_managed_identity":    "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
 	"azure_service_principal":   "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
+	"api_gateway":               "the functions and services an API gateway integrates with are not recorded, so its reach cannot be measured",
 	"cloud_account":             accountReachReason,
 }
+
+// blastExitTypes are the asset types some producer gives a walked edge out
+// of, to something other than a sentinel: the only types whose walk measures
+// a reach. Every other type reads unmeasured (BlastNotModelledReason), so a
+// type no producer connects onward (a cluster whose members are not
+// recorded, a distribution whose origins are not) never reads as reaching
+// nothing. graphstore's TestBlastSinkTypesMatchProducers pins this set to
+// the producer triples.
+var blastExitTypes = sliceToSet([]string{
+	"acm_certificate", "azure_function", "azure_vm", "azure_webapp",
+	"cloud_function", "cloudrun_service", "dns_record", "ec2_instance",
+	"ecs_service", "ecs_task_definition", "gce_instance", "gcp_forwarding_rule",
+	"gcp_service_account", "gcp_ssl_certificate", "github_app", "github_app_grant",
+	"github_app_installation", "github_app_token_scope", "github_pat", "github_repo",
+	"github_workflow", "human_identity", "iam_role", "iam_user",
+	"k8s_cluster_role_binding", "k8s_ingress", "k8s_pod", "k8s_role_binding",
+	"k8s_service", "k8s_service_account", "lambda_function", "load_balancer",
+	"rds_instance", "security_group", "sso_group", "sso_permission_set",
+})
+
+// BlastNotModelledReason is why an asset type no producer gives an onward
+// walked edge has no measurable blast radius.
+const BlastNotModelledReason = "no relationship an attacker could follow out of this kind of asset " +
+	"(its members, workloads, or what it fronts or holds) is modelled, so its reach cannot be measured"
 
 // accountReachReason is why an account-level seed (the account, or its root
 // principal) has no measurable blast radius.
@@ -185,6 +210,9 @@ func BlastUnwalkedReason(assetType string) string {
 	}
 	if !exitLabels[LabelForAssetType(assetType)] {
 		return "none of its relationships is a step an attacker can take, so it has no blast radius of its own"
+	}
+	if !blastExitTypes[assetType] {
+		return BlastNotModelledReason
 	}
 	return ""
 }

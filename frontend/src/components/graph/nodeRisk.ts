@@ -9,11 +9,10 @@ export function assetNodeRisk(a: { risk_known?: boolean; max_score?: number }): 
   return a.risk_known ? a.max_score : undefined;
 }
 
-// graphNodeRisk is a graph query node's risk: max_score when the result
-// carries it, unknown when it does not. The graph result carries no
-// "score known" flag yet, and max_score is sent even when the rollup was not
-// read, so an unread node still reads as its 0 here; use the node's
-// score_known once the graph result carries it.
-export function graphNodeRisk(n: { max_score?: number }): number | undefined {
-  return n.max_score;
+// graphNodeRisk is a graph query node's risk: max_score when the node carries
+// a measured one (max_score_known), unknown otherwise. max_score is omitted at
+// 0, so only the flag tells a measured 0 from a label with no rollup or a
+// container image, whose package findings the graph does not roll in.
+export function graphNodeRisk(n: { max_score_known?: boolean; max_score?: number }): number | undefined {
+  return n.max_score_known ? (n.max_score ?? 0) : undefined;
 }

@@ -164,7 +164,7 @@
   "named_queries.cypher github_token_selected_repositories": "nodes=48 edges=57 rows=0 truncated=false sha=5eb7c14de329b69e",
   "named_queries.cypher github_workflow_cloud_escalation": "nodes=17 edges=18 rows=0 truncated=false sha=ccf665f5306cae12",
   "named_queries.cypher github_workflow_cloud_secrets": "nodes=16 edges=14 rows=0 truncated=false sha=d2ce343b8b630dd7",
-  "named_queries.cypher high_blast_radius_exposed": "nodes=19 edges=0 rows=0 truncated=false sha=905d45c9a8698668",
+  "named_queries.cypher high_blast_radius_exposed": "nodes=16 edges=0 rows=0 truncated=false sha=9a933eaeed501576",
   "named_queries.cypher high_risk_package_dependents": "error: RunForSavedQuery: explore: invalid graph query: package inventory is queried on demand; use a package named query or the structured graph query/expand API",
   "named_queries.cypher high_risk_roles": "nodes=18 edges=0 rows=0 truncated=false sha=fa9f2e85d961526a",
   "named_queries.cypher iac_orphan_lbs": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",

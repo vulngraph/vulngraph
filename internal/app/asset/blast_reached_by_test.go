@@ -90,6 +90,29 @@ func TestBlastRadius_ReachedByACloudResourceIsAFloor(t *testing.T) {
 	require.Equal(t, DirReachedBy, ParseDirection("reached_by"))
 }
 
+// "Both" on a cluster whose only edge is its exposure listed every other
+// internet-exposed asset in the estate as connected: the walk expanded
+// through the internet node. A sentinel is reported, never expanded.
+func TestBlastRadius_WalkNeverExpandsThroughASentinel(t *testing.T) {
+	repo := newFakeRepo()
+	for _, id := range []string{"cluster", "other-lb", "other-fn"} {
+		repo.addAsset(id)
+		repo.edges[id] = append(repo.edges[id], Edge{SrcID: id, DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet",
+			Properties: map[string]string{EdgePropPublicAccess: PublicAccessConfirmed}})
+	}
+	repo.assets["internet"] = Asset{ID: "internet", Type: "internet"}
+	svc := NewService(repo)
+	for _, dir := range []Direction{DirBoth, DirReachedBy} {
+		br, err := svc.BlastRadiusDir(context.Background(), "cluster", 2, dir)
+		require.NoError(t, err, dir)
+		require.Equal(t, []string{"internet"}, sentinelIDs(br), dir)
+		require.Equal(t, []string{"cluster"}, assetIDs(br), "%s: other exposed assets are not connected through the internet", dir)
+		for _, e := range br.Edges {
+			require.Equal(t, "cluster", e.SrcID, "%s: no edge of another exposed asset is served", dir)
+		}
+	}
+}
+
 func sentinelIDs(br BlastRadius) []string {
 	var out []string
 	for _, a := range br.Sentinels {

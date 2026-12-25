@@ -71,7 +71,9 @@ func newFakeRepo() *fakeRepo {
 	return &fakeRepo{assets: map[string]Asset{}, edges: map[string][]Edge{}, sweep: coveringSweep()}
 }
 
-func (f *fakeRepo) addAsset(id string) { f.assets[id] = Asset{ID: id, Name: id} }
+// addAsset adds a walkable asset: a type no producer connects onward reads
+// unmeasured (graphschema.BlastUnwalkedReason).
+func (f *fakeRepo) addAsset(id string) { f.assets[id] = Asset{ID: id, Name: id, Type: "ec2_instance"} }
 func (f *fakeRepo) link(src, dst, kind string) {
 	f.edges[src] = append(f.edges[src], Edge{SrcID: src, DstID: dst, EdgeType: kind})
 }

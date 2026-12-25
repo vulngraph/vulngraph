@@ -62,7 +62,7 @@ func TestBlastSeedTypeLabelsWithoutATypeColumnHoldOneType(t *testing.T) {
 
 // unmodeledExits have attack exits, but none to what they front:
 // graphschema declares them unwalkable with the reason.
-var unmodeledExits = map[string]bool{"elastic_ip": true}
+var unmodeledExits = map[string]bool{"elastic_ip": true, "api_gateway": true}
 
 // TestBlastSinkTypesMatchProducers: every asset type the producers emit is
 // walkable exactly when some walked edge leads an attacker out of it to
@@ -99,6 +99,9 @@ func TestBlastSinkTypesMatchProducers(t *testing.T) {
 			assert.Empty(t, why, "%s has an attack exit but reads unwalkable", typ)
 		} else {
 			assert.NotEmpty(t, why, "%s has no attack exit but reads walkable: declare it in graphschema.blastSinkTypes", typ)
+			// The fallback is for types no producer connects at all; a type a
+			// producer emits says why it has no reach of its own.
+			assert.NotEqual(t, graphschema.BlastNotModelledReason, why, "%s: declare why in graphschema.blastSinkTypes", typ)
 		}
 	}
 }

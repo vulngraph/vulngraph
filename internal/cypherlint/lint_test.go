@@ -73,6 +73,8 @@ func TestLint(t *testing.T) {
 		{"wrong direction via binding", "MATCH (r:IamRole), (a:Asset) MATCH (r)<-[:HasRole]-(a), (r)-[:HasRole]->(a) RETURN a LIMIT 1", []string{CodeWrongDirection}, ""},
 		{"endpoint mismatch suggests the split", "MATCH (w:K8sWorkload)-[:ExecutesAs]->(r:IamRole) RETURN w LIMIT 1", []string{CodeEndpointMismatch}, "ExecutesAsK8sWorkload"},
 		{"endpoint mismatch through a bound var", "MATCH (repo:Repo)-[:DeploysTo]->(app:K8sWorkload) MATCH (app)-[:ExposedToInternet]->(:Asset {id:'internet'}) RETURN repo LIMIT 1", []string{CodeEndpointMismatch}, "ExposedToInternetK8sWorkload"},
+		{"alternation where some members cannot bind", "MATCH (e:Asset)-[:ExecutesAs|HasRole|Accesses]->(r:Asset) RETURN r LIMIT 1", []string{CodeEndpointMismatch, CodeEndpointMismatch}, "relax the IamRole label"},
+		{"variable-length alternation skips the per-member check", "MATCH (e:Asset)-[:ExecutesAs|Accesses*1..3]->(r:Asset) RETURN r LIMIT 1", nil, ""},
 		{"alternation where none fits", "MATCH (g:`Group`)-[:GrantsAdmin|GrantsAccessTo]->(c:CloudAccount) RETURN g LIMIT 1", []string{CodeEndpointMismatch}, "no loaded relationship runs Group→CloudAccount"},
 
 		// Properties.

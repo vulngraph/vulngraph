@@ -5956,8 +5956,10 @@ export interface components {
             score?: number;
             /** @description True when score is the graph risk read from the node's own score column. Absent is unknown: a label with no score column, a Package (whose score is a finding score), or a read that does not carry the graph score. Show unknown, never 0. */
             score_known?: boolean;
-            /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. */
+            /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. Omitted at 0: read it with max_score_known. */
             max_score?: number;
+            /** @description True when max_score is the node's worst finding score, so an omitted max_score is a measured 0. Absent is unknown, never clean: a label with no max_score column, or a container image, whose vulnerabilities are keyed to the packages it ships and are not rolled into the graph. */
+            max_score_known?: boolean;
             /** @description Count of privilege-escalation (ciem_privesc) findings on the asset. */
             privesc_count?: number;
             /**

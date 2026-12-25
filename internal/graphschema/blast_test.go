@@ -26,13 +26,26 @@ func TestBlastUnwalkedReason(t *testing.T) {
 		{"iam_role", true},
 		{"k8s_pod", true},
 		{"github_repo", true},
-		{"some_new_type", true}, // unknown types load as Asset, which is walked
+		// Types no producer connects onward load as Asset, which is walked, but
+		// their walk could only ever read zero: they are unmeasured.
+		{"some_new_type", false},
+		{"eks_cluster", false},
+		{"rds_cluster", false},
+		{"docdb_cluster", false},
+		{"ecs_cluster", false},
+		{"cloudfront_distribution", false},
+		{"api_gateway", false}, // its only exit is back to the DNS record naming it
 	}
 	for _, c := range cases {
 		t.Run(c.assetType, func(t *testing.T) {
 			assert.Equal(t, c.walked, BlastUnwalkedReason(c.assetType) == "")
 		})
 	}
+	// A declared or structural reason is the specific one, not the fallback
+	// for a type no producer connects onward.
+	assert.Contains(t, BlastUnwalkedReason("elastic_ip"), "Elastic IP")
+	assert.Contains(t, BlastUnwalkedReason("subnet"), "none of its relationships is a step an attacker can take")
+	assert.Equal(t, BlastNotModelledReason, BlastUnwalkedReason("eks_cluster"))
 }
 
 // Both walks follow exactly the attacker steps the engine loads: an unsynced,

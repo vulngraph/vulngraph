@@ -224,7 +224,10 @@ func (l *linter) relType(t name, src, dst string) bool {
 }
 
 // direction checks a directed rel against its tables' FROM/TO labels when
-// both endpoint labels are known. An alternation is fine when any type fits.
+// both endpoint labels are known. In an alternation where some types fit, each
+// type that does not is a branch that matches nothing, and is reported on its
+// own; a variable-length alternation is exempt, since a member may fit only
+// an intermediate hop.
 func (l *linter) direction(r relPat, leftLabel, rightLabel string) {
 	if r.left == r.right || leftLabel == "" || rightLabel == "" {
 		return
@@ -234,14 +237,30 @@ func (l *linter) direction(r relPat, leftLabel, rightLabel string) {
 		src, dst = rightLabel, leftLabel
 	}
 	reversed := true
+	var dead []name
 	for _, t := range r.types {
 		rel, _ := graphschema.RelByName(mustCanonRel(t.text))
 		if rel.From == src && rel.To == dst {
-			return
+			continue
 		}
+		dead = append(dead, t)
 		if rel.From != dst || rel.To != src {
 			reversed = false
 		}
+	}
+	if len(dead) == 0 {
+		return
+	}
+	if len(dead) < len(r.types) {
+		if r.varLen {
+			return
+		}
+		for _, t := range dead {
+			rel, _ := graphschema.RelByName(mustCanonRel(t.text))
+			l.add(t.pos, CodeEndpointMismatch, fmt.Sprintf("%s runs %s→%s, not %s→%s, so this branch of the alternation matches nothing",
+				rel.Name, rel.From, rel.To, src, dst), fmt.Sprintf("drop it, or relax the %s label so it can bind", rel.To))
+		}
+		return
 	}
 	pos := r.types[0].pos
 	names := make([]string, 0, len(r.types))

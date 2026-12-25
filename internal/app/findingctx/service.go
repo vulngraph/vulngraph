@@ -134,7 +134,8 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 
 	logger := log.FromContext(ctx)
 
-	wg.Add(7)
+	var ownerLink *OwnerLink
+	wg.Add(8)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -242,6 +243,20 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		installs, installsKnown = loc, loc != nil
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: owner repository read panicked; not named")
+			}
+		}()
+		link, err := s.ownerLink(ctx, f)
+		if err != nil {
+			// The owner line then names no repository, rather than guess one.
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: owner repository read failed; not named")
+		}
+		ownerLink = link
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -255,6 +270,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 		Installs: installs, InstallsKnown: installsKnown,
+		OwnerLink: ownerLink,
 	}
 	out.FactorsKnown = factorsKnown
 	if reasonEntry.ActionClass != "" {

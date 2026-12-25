@@ -55,6 +55,9 @@ type FindingContext struct {
 	// "no link".
 	CodeLinks      []CodeLink
 	CodeLinksKnown bool
+	// OwnerLink is the repository a codeowners or iac owner was routed
+	// through (ownerLink); nil when none, or when it could not be read.
+	OwnerLink *OwnerLink
 	// Installs is where a package or container image finding's resource is
 	// installed, nil for any other finding and when the read failed
 	// (InstallsKnown false: unread, never "installed nowhere"). Not served:

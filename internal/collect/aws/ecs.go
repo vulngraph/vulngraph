@@ -64,6 +64,21 @@ type ecsSweep struct {
 	partial         bool
 }
 
+// ecsRunningImagesComplete is the ecs_service metadata key saying its
+// runs_image edges this sweep are every image its running tasks run.
+const ecsRunningImagesComplete = "running_images_complete"
+
+// ecsImageSetsComplete claims the runs_image edge set complete for every
+// service whose running images were all resolved, so the sync worker retires
+// the images of earlier deployments instead of leaving them linked as running.
+func ecsImageSetsComplete(result *collect.Result, assets []asset.Asset) {
+	for _, a := range assets {
+		if a.Type == "ecs_service" && a.Metadata[ecsRunningImagesComplete] == "true" {
+			result.MarkEdgeSetComplete(a.ID, "runs_image")
+		}
+	}
+}
+
 // unread flags the sweep partial and notes what it did not read and why.
 func (sw *ecsSweep) unread(ctx context.Context, what, class string) {
 	notePartial(ctx, sw.region, what, class)
@@ -326,9 +341,16 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 	var images []collect.RunningImage
 	if tasks != nil {
 		images = tasks.images[serviceName]
-		if n := tasks.unresolved[serviceName]; n > 0 {
+		n := tasks.unresolved[serviceName]
+		if n > 0 {
 			meta["running_images_unresolved"] = strconv.Itoa(n)
 		}
+		// The cluster's running tasks were all listed and described, and each
+		// of this service's containers resolved a digest, so its runs_image
+		// edges are every image it runs: a stored edge outside them is a
+		// previous deployment (ecsImageSetsComplete). Absent when the task
+		// listing failed.
+		meta[ecsRunningImagesComplete] = strconv.FormatBool(n == 0)
 	}
 	if taskDef != nil {
 		// The task role is the role the containers run as — the executes_as edge.

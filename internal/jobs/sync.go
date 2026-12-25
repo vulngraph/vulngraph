@@ -417,6 +417,13 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// full CIEM attack chain, not only the CanAssume edges from trust policies.
 	// Runs on skipped sweeps too: the can_escalate_to edges must keep being
 	// re-stamped (freshness eviction, see above).
+	if runErr == nil && w.assets != nil {
+		if n, err := retireSupersededEdges(ctx, w.assets, res, start); err != nil {
+			logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: superseded edges not retired; the next sweep retries")
+		} else if n > 0 {
+			logger.Info().Str("connector_id", c.ID).Int("edges", n).Msg("sync: retired edges a complete edge set no longer holds")
+		}
+	}
 	if runErr == nil {
 		ciemEdges, dangling := ciem.EscalationEdges(ciemInput, ciemResult.Paths)
 		if dangling > 0 {

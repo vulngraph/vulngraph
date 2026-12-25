@@ -586,6 +586,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					result.Assets = append(result.Assets, more...)
 					result.Edges = append(result.Edges, edges...)
 					result.Partial = result.Partial || partial
+					ecsImageSetsComplete(&result, more)
 				},
 				// GuardDuty threat findings (provider-native). Best-effort: a region
 				// with GuardDuty disabled or a transient error must not fail the whole

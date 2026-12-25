@@ -346,6 +346,8 @@ func (f *fakeRepo) RetireAssets(context.Context, map[string]time.Time) ([]string
 	return nil, nil
 }
 
+func (f *fakeRepo) RetireSupersededEdges(context.Context, []Edge, time.Time) error { return nil }
+
 func (f *fakeRepo) PurgeAccount(_ context.Context, provider, accountID string) (int, error) {
 	n := 0
 	for id, a := range f.assets {

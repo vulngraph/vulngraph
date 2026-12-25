@@ -136,6 +136,14 @@ type Result struct {
 	// authorizes closing that region's unreturned findings.
 	CompletedEnumerations []ScopeEnumeration
 
+	// CompleteEdgeSets names sources whose outgoing edges of one type in Edges
+	// are everything that source has this sweep (MarkEdgeSetComplete). The
+	// sync worker retires any stored edge of that source and type the set
+	// leaves out, so a superseded edge (an ECS service's image from a previous
+	// deployment) stops reading as current instead of lingering for the edge
+	// freshness window.
+	CompleteEdgeSets []EdgeSet
+
 	// ProvenCapabilities lists capabilities THIS sweep proved by a successful
 	// privileged call — e.g. AWS Identity Center's "sso_admin", proven the
 	// moment ListPermissionSets succeeds (internal/collect/aws/identitycenter.go).
@@ -253,6 +261,24 @@ type ScopeEnumeration struct {
 	Scope string
 	Types []string
 	Count int
+}
+
+// EdgeSet is one source's complete set of outgoing edges of one type.
+type EdgeSet struct {
+	SrcID    string
+	EdgeType string
+}
+
+// MarkEdgeSetComplete records that this sweep's Edges hold every edgeType edge
+// srcID has, so any stored one not among them is superseded. Like
+// MarkComplete, call it only next to the error handling that makes it true:
+// the listing behind the edges read every page, and nothing it returned was
+// left out. A claim with no source or type is dropped.
+func (r *Result) MarkEdgeSetComplete(srcID, edgeType string) {
+	if srcID == "" || edgeType == "" {
+		return
+	}
+	r.CompleteEdgeSets = append(r.CompleteEdgeSets, EdgeSet{SrcID: srcID, EdgeType: edgeType})
 }
 
 // GuardDutyFindingsFamily is the scope family ("<region>/guardduty:findings")

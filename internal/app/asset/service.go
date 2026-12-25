@@ -73,6 +73,7 @@ type Repo interface {
 	AssetIDsByAccount(ctx context.Context, provider, accountID string) ([]string, error)
 	PurgeEdgesForAssets(ctx context.Context, ids []string) (int, error)
 	RetireAssets(ctx context.Context, deletions map[string]time.Time) ([]string, error)
+	RetireSupersededEdges(ctx context.Context, edges []Edge, before time.Time) error
 	PackageRiskByRunner(ctx context.Context) (map[string]uint8, error)
 	UpsertImageBases(ctx context.Context, bases []ImageBase) error
 	ImageBases(ctx context.Context) ([]ImageBase, error)

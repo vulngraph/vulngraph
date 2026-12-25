@@ -21,6 +21,61 @@ const retireEdgeVersions = `DELETE FROM graph_edges WHERE
  < parseDateTime64BestEffort(mapFromArrays(?, ?)[dst_id], 9))
  SETTINGS lightweight_deletes_sync = 1`
 
+// retireSupersededEdgeVersions deletes the versions, older than the sweep that
+// proved them superseded, of edges a complete edge set no longer holds. The
+// src_id IN list prunes on the table's sort key; the pair list names the exact
+// edges, so a live edge of another source in the batch is never touched.
+const retireSupersededEdgeVersions = `DELETE FROM graph_edges WHERE src_id IN (%s) AND edge_type = ?
+ AND concat(src_id, '|', dst_id) IN (%s) AND synced_at < ?
+ SETTINGS lightweight_deletes_sync = 1`
+
+// maxSupersededEdges bounds one superseded-edge delete.
+const maxSupersededEdges = 200
+
+// RetireSupersededEdges deletes stored versions older than before of the given
+// edges, one edge type at a time. A version written at or after before (the
+// sweep that proved the edge gone) is a newer sighting and stays.
+func (r *CHRepo) RetireSupersededEdges(ctx context.Context, edges []Edge, before time.Time) error {
+	if len(edges) == 0 {
+		return nil
+	}
+	if len(edges) > maxSupersededEdges {
+		return fmt.Errorf("RetireSupersededEdges: batch exceeds %d edges", maxSupersededEdges)
+	}
+	if before.IsZero() {
+		return fmt.Errorf("RetireSupersededEdges: zero cutoff")
+	}
+	byType := map[string][]Edge{}
+	for _, e := range edges {
+		if e.SrcID == "" || e.DstID == "" || e.EdgeType == "" {
+			return fmt.Errorf("RetireSupersededEdges: edge without identity")
+		}
+		byType[e.EdgeType] = append(byType[e.EdgeType], e)
+	}
+	execCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for edgeType, group := range byType {
+		srcSeen := map[string]bool{}
+		var srcs, pairs []string
+		for _, e := range group {
+			if !srcSeen[e.SrcID] {
+				srcSeen[e.SrcID] = true
+				srcs = append(srcs, e.SrcID)
+			}
+			pairs = append(pairs, e.SrcID+"|"+e.DstID)
+		}
+		srcIn, srcArgs := dbutil.CHIn(srcs)
+		pairIn, pairArgs := dbutil.CHIn(pairs)
+		args := append(srcArgs, edgeType)
+		args = append(args, pairArgs...)
+		args = append(args, before.UTC())
+		if err := r.ch.Exec(execCtx, fmt.Sprintf(retireSupersededEdgeVersions, srcIn, pairIn), args...); err != nil {
+			return fmt.Errorf("RetireSupersededEdges: %s: %w", edgeType, err)
+		}
+	}
+	return nil
+}
+
 // RetireAssets applies complete-enumeration proofs to every stored version,
 // preserving observations at or after the proof's cutoff. A whole-second row
 // may predate the precision migration: treat it as the end of that second so

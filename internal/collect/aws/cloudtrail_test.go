@@ -83,3 +83,26 @@ func TestCollectCloudTrailTrails_ShadowsDedupedHomeRegionStatus(t *testing.T) {
 	_, present := byID[local]["is_logging"]
 	require.False(t, present, "a failed status read is unknown, not 'not logging'")
 }
+
+// An organization trail is listed by every member account; it belongs to the
+// management account its ARN names, so its owner does not flip with the
+// connector that wrote it last.
+func TestCollectCloudTrailTrails_OrgTrailOwnedByManagementAccount(t *testing.T) {
+	const org = "arn:aws:cloudtrail:us-east-1:222222222222:trail/org"
+	const local = "arn:aws:cloudtrail:eu-west-1:111111111111:trail/local"
+	f := &fakeCloudTrail{
+		trails: []cttypes.Trail{
+			{TrailARN: awssdk.String(org), Name: awssdk.String("org"), HomeRegion: awssdk.String("us-east-1"), IsOrganizationTrail: awssdk.Bool(true)},
+			{TrailARN: awssdk.String(local), Name: awssdk.String("local"), HomeRegion: awssdk.String("eu-west-1")},
+		},
+		statusRegions: map[string]string{},
+	}
+	got, err := collectCloudTrailTrails(context.Background(), f, "global", "111111111111", time.Now())
+	require.NoError(t, err)
+	owners := map[string]string{}
+	for _, a := range got {
+		owners[a.ID] = a.AccountID
+	}
+	require.Equal(t, "222222222222", owners[org])
+	require.Equal(t, "111111111111", owners[local])
+}

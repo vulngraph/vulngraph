@@ -96,13 +96,22 @@ func collectCloudTrailTrails(ctx context.Context, client cloudtrailAPI, region, 
 			displayName = name[idx+1:]
 		}
 
+		// The trail belongs to the account its ARN names. An organization
+		// trail is listed by every member account, and attributing it to the
+		// viewing account made its owner flip to whichever connector wrote
+		// last; the management account that created it owns it.
+		owner := arnAccount(arn)
+		if owner == "" {
+			owner = accountID
+		}
+
 		assets = append(assets, asset.Asset{
 			ID:           arn,
 			Name:         displayName,
 			Type:         "aws_cloudtrail",
 			Provider:     asset.ProviderAWS,
 			Region:       region,
-			AccountID:    accountID,
+			AccountID:    owner,
 			Metadata:     meta,
 			DiscoveredAt: now,
 			LastSeen:     now,

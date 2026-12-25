@@ -131,7 +131,7 @@ class CIPolicyTest(unittest.TestCase):
         cls.program = textwrap.dedent(aggregate.split("<<'PYCODE'\n", 1)[1].split("          PYCODE", 1)[0])
         cls.pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
 
-    skippable = {"lint", "race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+    skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
 
     def test_release_reuses_main_ci_instead_of_rerunning_it(self):
         self.assertEqual([], release_verification_errors(self.release))
@@ -152,7 +152,7 @@ class CIPolicyTest(unittest.TestCase):
             self.assertNotEqual(self.release, changed, want)
             self.assertIn(want, release_verification_errors(changed))
 
-    def gate(self, event, change=None, program=None, skip_heavy=False, guard_rows=None):
+    def gate(self, event, change=None, program=None, skip_heavy=False, guard_rows=None, docs_only=False):
         results = {job: {"result": "skipped" if event != "pull_request" and job in self.pr_only else "success"} for job in self.jobs}
         if skip_heavy:
             for job in self.skippable:
@@ -162,6 +162,9 @@ class CIPolicyTest(unittest.TestCase):
         env = {**os.environ, "RESULTS": json.dumps(results), "EVENT_NAME": event}
         env.pop("SKIP_HEAVY", None)
         env.pop("GUARD_ROWS", None)
+        env.pop("DOCS_ONLY", None)
+        if docs_only:
+            env["DOCS_ONLY"] = "true"
         if guard_rows is not None:
             env["GUARD_ROWS"] = guard_rows
         if skip_heavy:
@@ -247,6 +250,18 @@ class CIPolicyTest(unittest.TestCase):
                 result = self.gate("pull_request", lambda results: results["guard-mutation"].update(result=state), guard_rows="0")
                 self.assertNotEqual(0, result.returncode)
         self.assertNotEqual(0, self.gate("pull_request", lambda results: results["unit"].update(result="skipped"), guard_rows="0").returncode)
+
+    def test_only_a_documentation_change_may_skip_lint(self):
+        skipped = lambda results: results["lint"].update(result="skipped")
+        self.assertEqual(0, self.gate("pull_request", skipped, docs_only=True).returncode)
+        self.assertNotEqual(0, self.gate("pull_request", skipped).returncode)
+        self.assertNotEqual(0, self.gate("merge_group", skipped, skip_heavy=True).returncode)
+        failed = lambda results: results["lint"].update(result="failure")
+        self.assertNotEqual(0, self.gate("pull_request", failed, docs_only=True).returncode)
+
+    def test_lint_depends_on_the_classifier(self):
+        block = re.search(r"^  lint:\n(.*?)(?=^  [a-z0-9-]+:\n)", self.ci, re.M | re.S)[1]
+        self.assertIn("needs.changes.outputs.docs_only != 'true'", block)
 
     def test_missing_job_and_unexpected_main_performance_fail(self):
         self.assertNotEqual(0, self.gate("pull_request", lambda results: results.pop("pipeline-throughput")).returncode)

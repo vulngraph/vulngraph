@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -30,9 +32,13 @@ func TestPlanGuardRows(t *testing.T) {
 		raw, err := os.ReadFile(listed)
 		require.NoError(t, err, "the changed-file list")
 		changed := strings.FieldsFunc(string(raw), func(r rune) bool { return r == '\n' || r == '\r' })
-		g, err := loadPackageGraph(t.Context(), moduleRoot(t))
+		root := moduleRoot(t)
+		g, err := loadPackageGraph(t.Context(), root)
+		if err == nil {
+			g.pathRefs, err = loadPathRefs(root, mutations)
+		}
 		if err != nil {
-			plan = rowPlan{all: "the package graph could not be listed: " + err.Error()}
+			plan = rowPlan{all: "the package graph could not be built: " + err.Error()}
 		} else {
 			plan = planRows(mutations, changed, g)
 		}
@@ -72,4 +78,38 @@ func loadPackageGraph(ctx context.Context, root string) (packageGraph, error) {
 		pkgs = append(pkgs, p)
 	}
 	return newPackageGraph(root, pkgs), nil
+}
+
+// loadPathRefs reads, for each guard package in the catalogue, the repository
+// paths its test files name (see pathRefs).
+func loadPathRefs(root string, rows []Mutation) (map[string][]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, fmt.Errorf("listing the repository root: %w", err)
+	}
+	topLevel := map[string]bool{}
+	for _, e := range entries {
+		topLevel[e.Name()] = true
+	}
+	refs := map[string][]string{}
+	for _, m := range rows {
+		dir := path.Clean(m.Pkg)
+		if _, done := refs[dir]; done {
+			continue
+		}
+		var src strings.Builder
+		files, globErr := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*_test.go"))
+		if globErr != nil {
+			return nil, fmt.Errorf("listing %s tests: %w", dir, globErr)
+		}
+		for _, f := range files {
+			b, readErr := os.ReadFile(f)
+			if readErr != nil {
+				return nil, fmt.Errorf("reading %s: %w", f, readErr)
+			}
+			src.Write(b)
+		}
+		refs[dir] = pathRefs(dir, src.String(), topLevel)
+	}
+	return refs, nil
 }

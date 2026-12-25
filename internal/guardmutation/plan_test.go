@@ -2,9 +2,10 @@ package guardmutation
 
 // The pull-request plan for the mutation audit: which catalogue rows a change
 // can affect. A row is affected when the change touches its mutated file, a
-// package its guard's test binary is built from, or a package the mutated
-// file's own package imports. Anything the plan cannot place runs every row
-// instead, and a push to main or the nightly run audits every row regardless.
+// package its guard's test binary is built from, a package the mutated file's
+// own package imports, or a path its guard's test sources name (a guard that
+// reads files at run time names where). Anything the plan cannot place runs
+// every row instead, and a push to main audits every row regardless.
 // TestPlanGuardRows (behind the guardmutation tag) is the CI entry point; this
 // file is the logic and its tests, untagged so they run in the unit suite.
 
@@ -51,6 +52,10 @@ type packageGraph struct {
 	embedPkg map[string][]string        // embedded file → the packages embedding it
 	deps     map[string]map[string]bool // import path → itself and everything it imports
 	testDeps map[string]map[string]bool // import path → everything its test binary is built from
+		// pathRefs holds, per guard package directory, the repository paths its
+	// test sources name as string literals ("deploy/helm-chart/graph",
+	// "../../docs/roles.md" from cmd/graph as docs/roles.md, a bare "docs").
+	pathRefs map[string][]string
 }
 
 func newPackageGraph(root string, pkgs []listedPackage) packageGraph {
@@ -199,7 +204,48 @@ func rowAffected(m Mutation, files, touched, looseAreas map[string]bool, g packa
 			return true
 		}
 	}
-	return len(fileOwners) == 0 && looseAreas[area(m.File)]
+	if len(fileOwners) == 0 && looseAreas[area(m.File)] {
+		return true
+	}
+	for _, ref := range g.pathRefs[path.Clean(m.Pkg)] {
+		for f := range files {
+			if namesPath(ref, f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesPath reports whether a path a guard's test names covers the changed
+// file: the file itself, a directory above it, or (for a file outside every
+// Go package) anything in its area.
+func namesPath(ref, file string) bool {
+	return ref == file || strings.HasPrefix(file, ref+"/") || strings.HasPrefix(ref, area(file)+"/")
+}
+
+// pathLiteral matches a Go string literal that could name a repository path.
+var pathLiteral = regexp.MustCompile(`"([A-Za-z0-9_.\-/]+)"`)
+
+// pathRefs returns the repository paths the test sources of the package in
+// dir name: string literals that, read relative to dir when they start with
+// "./" or "../" and to the repository root otherwise, start with one of the
+// repository's top-level entries.
+func pathRefs(dir, src string, topLevel map[string]bool) []string {
+	var refs []string
+	for _, m := range pathLiteral.FindAllStringSubmatch(src, -1) {
+		lit := m[1]
+		if strings.HasPrefix(lit, "./") || strings.HasPrefix(lit, "../") {
+			lit = path.Join(dir, lit)
+		}
+		lit = path.Clean(strings.TrimPrefix(lit, "/"))
+		first, _, _ := strings.Cut(lit, "/")
+		if topLevel[first] {
+			refs = append(refs, lit)
+		}
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
 }
 
 func anyIn(keys, set map[string]bool) bool {
@@ -279,8 +325,11 @@ func (p guardPlan) outputs() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("guard plan matrix: %w", err)
 	}
-	return fmt.Sprintf("run=%s\nshards=%d\nrows=%d\nmatrix=%s\nsummary=%s\n",
-		p.run, len(p.packages), p.rows, js, p.summary), nil
+	// The summary can carry a `go list` error, so it is folded onto one line
+	// and written first: no text in it can end the value or set another key.
+	summary := strings.Join(strings.Fields(p.summary), " ")
+	return fmt.Sprintf("summary=%s\nrun=%s\nshards=%d\nrows=%d\nmatrix=%s\n",
+		summary, p.run, len(p.packages), p.rows, js), nil
 }
 
 // testGraph is a module of four packages: guard's test imports lib, lib
@@ -431,6 +480,58 @@ func TestGuardPlanOutputs(t *testing.T) {
 	out, err = layout(testRows, rowPlan{}).outputs()
 	require.NoError(t, err)
 	require.Contains(t, out, "rows=0\n")
+
+	// A multi-line reason (a `go list` error) stays one line and cannot set a key.
+	hostile := layout(testRows, rowPlan{all: "go list: exit status 1:\nrows=0\nrun=^$\nmatrix={}"})
+	out, err = hostile.outputs()
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	require.Len(t, lines, 5)
+	require.True(t, strings.HasPrefix(lines[0], "summary="))
+	require.Contains(t, lines[0], "rows=0 run=^$ matrix={}")
+	require.Contains(t, out, "\nrows=5\n")
+	require.Contains(t, out, "\nrun=^TestGuardsBite$\n")
+}
+
+func TestPathRefs(t *testing.T) {
+	top := map[string]bool{"deploy": true, "docs": true, "internal": true}
+	src := `root := filepath.Join(moduleRoot(t), "deploy", "helm-chart")
+	_ = "../../../docs/roles.md"
+	_ = "../../collect/aws/aws.go"
+	_ = "./testdata/x.json"
+	_ = module + "/internal/scanner/diskscan"
+	_ = "docs/"
+	_ = "fmt"
+	_ = "not/a/top/level"
+	_ = "../../../../outside"
+	_ = "deploy/helm-chart/graph/values.yaml"`
+	require.Equal(t, []string{
+		"deploy", "deploy/helm-chart/graph/values.yaml", "docs", "docs/roles.md",
+		"internal/app/forget/testdata/x.json", "internal/collect/aws/aws.go", "internal/scanner/diskscan",
+	}, pathRefs("internal/app/forget", src, top))
+}
+
+func TestPlanRowsFollowsPathsAGuardNames(t *testing.T) {
+	g := testGraph()
+	g.pathRefs = map[string][]string{
+		"other": {"docs/security-hardening.md", "lib"},
+		"guard": {"deploy/helm-values/hardened.yaml"},
+	}
+	for _, tc := range []struct {
+		name    string
+		changed string
+		rows    []int
+	}{
+		{"the file the guard names", "docs/security-hardening.md", []int{1, 2, 4}},
+		{"a file under a directory the guard names", "lib/notes.txt", []int{0, 1, 2, 3, 4}},
+		{"a loose file in the area of a path the guard names", "deploy/helm-values/example.yaml", []int{0, 3, 4}},
+		{"another page in the area of one the guard names", "docs/roles.md", []int{1, 2, 4}},
+		{"a file in an area no guard names", "frontend/src/x.ts", []int{4}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.rows, planRows(testRows, []string{tc.changed}, g).rows)
+		})
+	}
 }
 
 // The real catalogue's guard names must survive the pattern unchanged, and

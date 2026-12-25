@@ -12,10 +12,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # A pull request audits only the guard rows its change can affect (see
-  # changes); every push to main and this nightly run audit all of them.
-  schedule:
-    - cron: '23 2 * * *'
 
 permissions:
   contents: read
@@ -38,13 +34,14 @@ jobs:
   # skipping.
   #
   # The same job plans the structural-guard audit (see guard-mutation): a push
-  # to main, the merge queue and the nightly run audit every row; a pull
+  # to main audits every row, and a release needs that run green. A pull
   # request audits the rows its change can affect, derived from the catalogue
-  # and `go list`: a row whose mutated file, guard package or anything either
-  # imports changed. A change the plan cannot place (go.mod, a repository-root
-  # file, the harness, this workflow) runs every row. It is one job with the
-  # classifier because the account's ~20 concurrent runners, not any one job,
-  # bound how long a run takes.
+  # and `go list`: a row whose mutated file, guard test binary or mutated
+  # file's package imports something changed, or whose guard's test sources
+  # name the changed path. A change the plan cannot place (go.mod, a
+  # repository-root file, the harness, this workflow) runs every row. It is
+  # one job with the classifier because the account's ~20 concurrent runners,
+  # not any one job, bound how long a run takes.
   changes:
     name: classify changed files and plan guard rows
     runs-on: ubuntu-24.04
@@ -54,6 +51,7 @@ jobs:
       pull-requests: read
     outputs:
       skip_heavy: ${{ steps.classify.outputs.skip_heavy }}
+      docs_only: ${{ steps.classify.outputs.docs_only }}
       guard_run: ${{ steps.plan.outputs.run }}
       guard_shards: ${{ steps.plan.outputs.shards }}
       guard_rows: ${{ steps.plan.outputs.rows }}
@@ -89,6 +87,7 @@ jobs:
             skip_heavy=true
           fi
           echo "skip_heavy=$skip_heavy" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "docs_only=$docs_only skip_heavy=$skip_heavy"
           if [ "$EVENT_NAME" = "pull_request" ]; then
             printf '%s\n' "$files" > "$RUNNER_TEMP/changed.txt"
@@ -96,7 +95,21 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.12"
-          cache: true
+          cache: false
+      # Its own cache: setup-go's is keyed on go.sum alone and frozen by whichever
+      # job saves it first, so sharing it would freeze a cache that holds only
+      # what this job builds. Saved on main, like `unit`'s.
+      - name: Restore the Go caches
+        id: gocache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-plan-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-plan-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-plan-${{ runner.os }}-
       # The harness auditing itself: a fixture module holding one real guard and
       # one deliberately toothless one, which the driver must tell apart. Without
       # it, "all guards bite" is indistinguishable from a runner that never
@@ -112,12 +125,20 @@ jobs:
             -run '^(TestPlanGuardRows|TestHarnessDetectsANonBitingGuard)$'
           grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
           cat "$GUARD_PLAN_OUT" >> "$GITHUB_OUTPUT"
+      - name: Save the Go caches
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.cache-primary-key }}
 
   # ── Go lint ────────────────────────────────────────────────────────────
   lint:
     name: golangci-lint (v2)
     needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -395,7 +416,7 @@ jobs:
   # checks are untagged and already run in `unit`.
   #
   # A pull request audits only the rows `changes` selects (see there); every
-  # push to main, the merge queue and the nightly run audit all of them. Every
+  # push to main audits all of them. Every
   # selected row must still bite. With no row selected the job does not start
   # and the aggregate accepts that only when the plan says zero rows.
   guard-mutation:
@@ -1232,6 +1253,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
           SKIP_HEAVY: ${{ needs.changes.outputs.skip_heavy }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           GUARD_ROWS: ${{ needs.changes.outputs.guard_rows }}
         run: |
           python3 - <<'PYCODE'
@@ -1239,7 +1261,7 @@ jobs:
           results = json.loads(os.environ["RESULTS"])
           required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
           pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
-          skippable = {"lint", "race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+          skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
           skip_heavy = os.environ.get("SKIP_HEAVY") == "true"
           expected = required | pr_only
           if set(results) != expected:
@@ -1249,6 +1271,9 @@ jobs:
               result = results[job]["result"]
               want = {"success"} if job in required or os.environ["EVENT_NAME"] == "pull_request" else {"skipped"}
               if skip_heavy and job in skippable:
+                  want = {"success", "skipped"}
+              # golangci-lint reads no documentation file.
+              if job == "lint" and os.environ.get("DOCS_ONLY") == "true":
                   want = {"success", "skipped"}
               # The plan selected no guard row, so no audit job started.
               if job == "guard-mutation" and os.environ.get("GUARD_ROWS") == "0":

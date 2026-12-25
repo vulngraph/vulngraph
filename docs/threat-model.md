@@ -216,8 +216,10 @@ The guard tests to run or read:
 | A disk that was not read is unknown, never clean | `TestDegradedIsUnknown` (`internal/scanner/diskscan`), `TestValidateResult_NeverCleanForUnreadableDisk` (`internal/app/diskscan`) |
 
 A separate harness mutates each structural guard and fails the build if the guard does not fail
-with it (`internal/guardmutation`). A pull request runs it for the guards its change can affect;
-every push to `main` and a nightly run cover every guard. Run `go test ./...` for the unit suite. [Evaluating Vulngraph](evaluating.md)
+with it (`internal/guardmutation`). A pull request runs it for the guards whose mutated file,
+test-binary imports or mutated file's package imports the change touches, or whose test sources
+name a changed path; a file a guard reads at run time outside that graph is audited on the next
+push to `main`, which runs every guard and which a release requires to be green. Run `go test ./...` for the unit suite. [Evaluating Vulngraph](evaluating.md)
 is the entry point if you are deciding whether to try it, and the
 [production checklist](production-checklist.md) is the ordered hardening list with a verify command per step.
 

@@ -45,6 +45,10 @@ func (f *fakeRepo) ListRecent(context.Context, string, int) ([]CostSnapshot, err
 	return f.recent, f.recentErr
 }
 
+func (f *fakeRepo) ListWindow(context.Context, int) ([]CostSnapshot, error) {
+	return f.recent, f.recentErr
+}
+
 func (f *fakeRepo) DetectAnomalies(context.Context, string) ([]CostAnomaly, error) {
 	return f.anomalies, nil
 }

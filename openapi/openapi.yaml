@@ -362,6 +362,10 @@ paths:
     $ref: './domains/costdata.yaml#/components/pathItems/costAnomalies'
   /api/cost/status:
     $ref: './domains/costdata.yaml#/components/pathItems/costStatus'
+  /api/cost/summary:
+    $ref: './domains/costdata.yaml#/components/pathItems/costSummary'
+  /api/cost/opportunities:
+    $ref: './domains/costdata.yaml#/components/pathItems/costOpportunities'
 
 components:
   securitySchemes:

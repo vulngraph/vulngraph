@@ -4664,11 +4664,15 @@
       "status": "unmeasured",
       "entries": [
         "http:GET /api/cost/anomalies",
+        "http:GET /api/cost/opportunities",
         "http:GET /api/cost/snapshots",
         "http:GET /api/cost/status",
+        "http:GET /api/cost/summary",
         "openapi:/api/cost/anomalies",
+        "openapi:/api/cost/opportunities",
         "openapi:/api/cost/snapshots",
-        "openapi:/api/cost/status"
+        "openapi:/api/cost/status",
+        "openapi:/api/cost/summary"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5891,8 +5895,11 @@
       "entries": [
         "module:internal/app/costdata/domain.go",
         "module:internal/app/costdata/handler.go",
+        "module:internal/app/costdata/handler_spend.go",
+        "module:internal/app/costdata/opportunities.go",
         "module:internal/app/costdata/repo.go",
         "module:internal/app/costdata/service.go",
+        "module:internal/app/costdata/spend.go",
         "module:internal/app/costdata/status.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -6209,6 +6216,7 @@
         "module:internal/app/asset/handler_list.go",
         "module:internal/app/asset/handler_locations.go",
         "module:internal/app/asset/hash.go",
+        "module:internal/app/asset/idle.go",
         "module:internal/app/asset/image_commit.go",
         "module:internal/app/asset/image_source.go",
         "module:internal/app/asset/list_parse.go",
@@ -6223,6 +6231,7 @@
         "module:internal/app/asset/packages_of.go",
         "module:internal/app/asset/purge.go",
         "module:internal/app/asset/repo.go",
+        "module:internal/app/asset/repo_idle.go",
         "module:internal/app/asset/repo_account_iac.go",
         "module:internal/app/asset/repo_blast.go",
         "module:internal/app/asset/repo_blast_accounts.go",

@@ -7,6 +7,11 @@ import { assetViewQuery, type AssetSort, type AssetView } from "./assetListParam
 import {
   api,
   APIError,
+  type CostAnomalyPage,
+  type CostAtRiskResponse,
+  type CostOpportunities,
+  type CostSpendSummary,
+  type CostStatusResponse,
   type InstallSkillResponse,
   type OwnerKeySuggestions,
   type OwnerSettings,
@@ -1328,6 +1333,57 @@ export function useAssetChanges(id: string) {
 
 export function useConnectors() {
   return useQuery({ queryKey: ["connectors"], queryFn: () => api.get<Connector[]>("/api/connectors") });
+}
+
+// ── Cost ─────────────────────────────────────────────────────────────────────
+// The Cost page's reads. MCP get_cost_summary returns the same four bodies.
+
+/** Billed AWS spend (actual, Cost Explorer) over the last 30 stored days. */
+export function useCostSummary() {
+  return useQuery({
+    queryKey: ["cost-summary"],
+    queryFn: () => api.get<CostSpendSummary>("/api/cost/summary"),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/** Idle resources priced as estimated monthly savings (list prices). */
+export function useCostOpportunities() {
+  return useQuery({
+    queryKey: ["cost-opportunities"],
+    queryFn: () => api.get<CostOpportunities>("/api/cost/opportunities"),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/** Why the billing panels are (or are not) empty. */
+export function useCostStatus() {
+  return useQuery({
+    queryKey: ["cost-status"],
+    queryFn: () => api.get<CostStatusResponse>("/api/cost/status"),
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+}
+
+/** Billed resource types carrying serious findings, at the server's default floor (the high band). */
+export function useCostAtRisk() {
+  return useQuery({
+    queryKey: ["cost-at-risk"],
+    queryFn: () => api.get<CostAtRiskResponse>("/api/findings/cost-at-risk"),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** One collected connector's spend anomalies. */
+export function costAnomaliesQuery(connectorID: string) {
+  return queryOptions({
+    queryKey: ["cost-anomalies", connectorID],
+    queryFn: () => api.get<CostAnomalyPage>(`/api/cost/anomalies?connector_id=${encodeURIComponent(connectorID)}`),
+    staleTime: 5 * 60 * 1000,
+  });
 }
 
 export function useCreateConnector() {

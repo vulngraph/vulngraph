@@ -66,6 +66,28 @@ AWS cost data (the Cost page) is collected by the worker, as the identity the co
 trust, about 30 minutes after the worker starts and then every 6 hours; each attempt's outcome is
 stored and shown on the Cost page ([Cost Explorer permission](iam/cost-explorer-permission.md)).
 
+### The Cost page
+
+Every dollar on the Cost page says what kind of number it is. MCP `get_cost_summary` returns the
+same figures from the same service calls.
+
+| Section | Kind | Source | What it means |
+|---|---|---|---|
+| Billed spend, 30 days; per day; by service; by account | **actual** | AWS Cost Explorer `GetCostAndUsage`, daily `UnblendedCost` of `RECORD_TYPE=Usage`, USD (`GET /api/cost/summary`) | What AWS billed over the 30 days ending at the newest stored day. Credits, refunds, taxes and other non-usage charges are excluded. The newest day is provisional: AWS revises it for up to a day. |
+| Last 7 days vs prior 7 | **actual** | the same rows | The last 7 complete days against the 7 before. Shown only when every one of the 14 days was reported by the same number of accounts; otherwise "not comparable", with the reason, since more accounts reporting is not more spend. |
+| Idle spend you could save; the opportunity list | **estimated** | the inventory at its last sync, priced at AWS us-east-1 on-demand list prices (`GET /api/cost/opportunities`) | Unattached EBS volumes (GB × the volume type's GB-month price; provisioned IOPS and throughput are extra) and unassociated Elastic IPs ($0.005 an hour × 730), per month. Discounts, credits and other regions' rates are not applied. Each row has the evidence, the action, owner, environment and a link to the asset. Vulngraph never deletes or releases anything itself. |
+| Billed resources at risk | count | findings joined to billed resource types (`GET /api/findings/cost-at-risk`) | Resources of a billed type carrying a finding at or above the high band (61). No dollar figure: Cost Explorer reports spend per service, not per resource. |
+
+Missing data is never $0. An AWS account with no stored spend is listed as **not priced** with its
+collection outcome, and the headline counts it apart ("3 of 4 AWS accounts priced · 1 not priced"). A
+day no account reported is drawn as no data. An idle volume whose size or type was not collected is
+**not priced**, with the reason. A resource last seen over 48 hours ago is **unconfirmed** and left
+out of the total, and a set of more than 500 idle resources is truncated, the total then a floor.
+
+Not shown: spend by owner or environment (Cost Explorer is read per account and service, not per
+cost-allocation tag), and waste shapes beyond the two above (stopped or oversized instances, old
+snapshots, idle load balancers).
+
 ## Network exposure evidence
 
 GCE exposure matches each interface's network, destination address and IP family; omitted

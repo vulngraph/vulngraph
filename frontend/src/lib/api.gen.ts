@@ -2799,6 +2799,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cost/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Billed AWS spend (actual) over the last 30 stored days
+         * @description Actual billed spend from AWS Cost Explorer: daily UnblendedCost of RECORD_TYPE Usage records, USD, for every enabled connector, over the 30 days ending at the newest stored day (`window_end`, which Cost Explorer may still revise: `provisional_date`). `total_usd` is absent when `collected` is false (unknown, never $0). An account with no stored row in the window has `priced` false and no `cost_usd`, and is counted in `accounts_not_priced`, not in `total_usd`. A `daily` row with `accounts_reporting` 0 holds no data, not $0 spend. MCP get_cost_summary returns this same body as `spend`.
+         */
+        get: operations["getCostSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cost/opportunities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Idle resources priced as estimated monthly savings
+         * @description Live inventory that bills while idle (unattached EBS volumes, unassociated Elastic IPs), priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`; a `stale` item (last seen over 48 hours ago) may already be gone. `monthly_usd` at the top sums only priced, current items, and is a floor when `truncated` is true. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this same body as `savings`.
+         */
+        get: operations["listCostOpportunities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -6777,6 +6817,133 @@ export interface components {
              */
             last_run_at?: string;
         };
+        CostSpendSummary: {
+            /** @enum {string} */
+            kind: "actual";
+            source: string;
+            metric: string;
+            currency: string;
+            /** @description False: no spend is stored for any account, so every figure is unknown. */
+            collected: boolean;
+            window_days: number;
+            /** Format: date */
+            window_start?: string;
+            /** Format: date */
+            window_end?: string;
+            /**
+             * Format: date
+             * @description The newest day, which Cost Explorer may still revise.
+             */
+            provisional_date?: string;
+            /** Format: date-time */
+            last_collected_at?: string;
+            /**
+             * Format: double
+             * @description Absent when collected is false.
+             */
+            total_usd?: number;
+            accounts_priced: number;
+            /** @description Accounts with no stored spend in the window; their spend is unknown and not in total_usd. */
+            accounts_not_priced: number;
+            daily: {
+                /** Format: date */
+                date: string;
+                /** Format: double */
+                cost_usd: number;
+                /** @description 0 means no data for that day, not $0. */
+                accounts_reporting: number;
+            }[];
+            services: {
+                service: string;
+                /** Format: double */
+                cost_usd: number;
+                /** Format: double */
+                last_7d_usd: number;
+                /** Format: double */
+                prior_7d_usd: number;
+            }[];
+            accounts: {
+                connector_id: string;
+                account_id?: string;
+                account_known: boolean;
+                /** @description The last collection outcome, as in GET /api/cost/status. */
+                outcome: string;
+                priced: boolean;
+                /**
+                 * Format: double
+                 * @description Absent when priced is false.
+                 */
+                cost_usd?: number;
+                days_reported: number;
+                /** Format: date */
+                latest_date?: string;
+            }[];
+            /** @description The last 7 complete days against the 7 before. Compare only when known is true. */
+            week: {
+                known: boolean;
+                reason?: string;
+                /** Format: date */
+                last_7d_start?: string;
+                /** Format: date */
+                last_7d_end?: string;
+                /** Format: date */
+                prior_7d_start?: string;
+                /** Format: date */
+                prior_7d_end?: string;
+                /** Format: double */
+                last_7d_usd: number;
+                /** Format: double */
+                prior_7d_usd: number;
+            };
+        };
+        CostOpportunity: {
+            asset_id: string;
+            /** @description The asset page in the UI, relative to the Vulngraph origin. */
+            asset_path: string;
+            name: string;
+            type: string;
+            region: string;
+            account_id: string;
+            /** @enum {string} */
+            reason: "unattached_volume" | "unassociated_ip";
+            evidence: string;
+            action: string;
+            priced: boolean;
+            /**
+             * Format: double
+             * @description Estimated; absent when priced is false.
+             */
+            monthly_usd?: number;
+            price_basis?: string;
+            not_priced_reason?: string;
+            owner?: string;
+            owner_known: boolean;
+            /** @enum {string} */
+            environment: "prod" | "staging" | "dev" | "unknown";
+            /** Format: date-time */
+            last_seen?: string;
+            stale: boolean;
+        };
+        CostOpportunities: {
+            /** @enum {string} */
+            kind: "estimated";
+            source: string;
+            pricing_basis: string;
+            currency: string;
+            /** @enum {string} */
+            period: "month";
+            /**
+             * Format: double
+             * @description Sum over priced, non-stale items.
+             */
+            monthly_usd: number;
+            priced: number;
+            not_priced: number;
+            stale: number;
+            /** @description More idle resources exist than were read; monthly_usd is a floor. */
+            truncated: boolean;
+            items: components["schemas"]["CostOpportunity"][];
+        };
     };
     responses: {
         /** @description Invalid input. */
@@ -8091,7 +8258,7 @@ export interface operations {
     getCostAtRisk: {
         parameters: {
             query?: {
-                /** @description Minimum worst finding score per resource (default 60). */
+                /** @description Minimum worst finding score per resource (default 61, the floor of the high band). */
                 min_score?: number;
                 /** @description Maximum ranked rows to return (default 200). Does not affect `total`. */
                 limit?: number;
@@ -11527,6 +11694,49 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getCostSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Billed spend summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostSpendSummary"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listCostOpportunities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Savings opportunities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostOpportunities"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
 }

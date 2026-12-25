@@ -176,8 +176,8 @@ components:
           - name: min_score
             in: query
             required: false
-            description: Minimum worst finding score per resource (default 60).
-            schema: { type: integer, minimum: 0, maximum: 100, default: 60 }
+            description: Minimum worst finding score per resource (default 61, the floor of the high band).
+            schema: { type: integer, minimum: 0, maximum: 100, default: 61 }
           - name: limit
             in: query
             required: false

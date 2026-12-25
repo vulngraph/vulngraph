@@ -659,8 +659,13 @@ type CostAtRiskResponse struct {
 	Items            []CostAtRiskResourceResponse `json:"items"`
 }
 
-// CostAtRiskDefaultMinScore is the score floor GET /api/findings/cost-at-risk applies when min_score is absent.
-const CostAtRiskDefaultMinScore = 60
+// CostAtRiskDefaultMinScore is the score floor GET /api/findings/cost-at-risk
+// applies when min_score is absent: the floor of the high band
+// (enrich.ThresholdHigh). The Cost page and MCP get_cost_summary both read
+// this default, so they count the same population. finding cannot import
+// enrich (enrich imports finding); TestCostAtRiskDefaultIsHighBand in enrich
+// pins the two together.
+const CostAtRiskDefaultMinScore = 61
 
 // CostAtRiskDefaultLimit bounds the ranked page. The total is a COUNT, so the
 // page can stay small without the headline lying about it.
@@ -670,7 +675,7 @@ const CostAtRiskDefaultLimit = 200
 // against the asset table, so an unbounded page is a denial-of-service.
 const costAtRiskMaxLimit = 1000
 
-// CostAtRisk handles GET /api/findings/cost-at-risk?min_score=60&limit=200.
+// CostAtRisk handles GET /api/findings/cost-at-risk?min_score=61&limit=200.
 func (h *Handler) CostAtRisk(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	minScore := CostAtRiskDefaultMinScore

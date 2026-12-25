@@ -1,28 +1,39 @@
 import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { DollarSign, AlertTriangle, Server, Database, Cylinder, Box, TrendingUp, ShieldAlert, Zap } from "lucide-react";
-import { useConnectors } from "../lib/queries";
+import { useQueries } from "@tanstack/react-query";
+import { DollarSign, Server, Database, Cylinder, Box, TrendingUp, ShieldAlert, Zap } from "lucide-react";
 import {
-  api,
-  type CostAnomaly,
-  type CostAnomalyPage,
-  type CostAtRiskItem,
-  type CostAtRiskResponse,
-  type CostStatusResponse,
-} from "../lib/api";
+  costAnomaliesQuery,
+  useConnectors,
+  useCostAtRisk,
+  useCostOpportunities,
+  useCostStatus,
+  useCostSummary,
+} from "../lib/queries";
+import { type CostAnomaly, type CostAtRiskItem, type CostStatusResponse } from "../lib/api";
 import { Loading, PageHeader } from "../components/ui";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { SCORE_THRESHOLDS } from "../lib/format";
+import {
+  AccountBreakdown,
+  CostHeadline,
+  DailySpendChart,
+  KindBadge,
+  OpportunityList,
+  ServiceBreakdown,
+  usd,
+  type SpendAccount,
+} from "../components/cost/CostSpend";
 
-// Everything here is server-computed: cost-bearing resources carrying findings
-// (/api/findings/cost-at-risk, a real COUNT), the state of AWS billing
-// collection (/api/cost/status) and each collected connector's spend anomalies
-// (/api/cost/anomalies). Waste estimates or staleness belong server-side
-// on a signal that exists (Cost Explorer usage rows, an inventory-wide query),
-// never on client-side check_id matching or filtering of this risk page.
+// Everything here is server-computed, and MCP get_cost_summary returns the
+// same four bodies: billed spend (/api/cost/summary, ACTUAL, from Cost
+// Explorer), idle-resource savings (/api/cost/opportunities, ESTIMATED, list
+// prices), the state of billing collection (/api/cost/status) with each
+// collected connector's spend anomalies (/api/cost/anomalies), and billed
+// resources carrying serious findings (/api/findings/cost-at-risk, a COUNT at
+// the server's default floor, the high band). Missing data is "unknown" or
+// "not priced", never $0.
 
-const AT_RISK_MIN_SCORE = SCORE_THRESHOLDS.high;
 // Chips are a sample of the population, never the population: the header count
 // comes from by_provider, this only bounds how many we draw.
 const CHIPS_PER_PROVIDER = 12;
@@ -159,55 +170,51 @@ export function Cost() {
   // rather than navigating away from the cost view.
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
 
-  // The true count of cost-bearing resources at risk, plus a ranked page of it.
-  const atRiskQ = useQuery({
-    queryKey: ["cost-at-risk", AT_RISK_MIN_SCORE],
-    queryFn: () =>
-      api.get<CostAtRiskResponse>(`/api/findings/cost-at-risk?min_score=${AT_RISK_MIN_SCORE}&limit=200`),
-    staleTime: 5 * 60 * 1000,
-  });
-
-  // Why the billing panels are (or are not) empty.
-  const statusQ = useQuery({
-    queryKey: ["cost-status"],
-    queryFn: () => api.get<CostStatusResponse>("/api/cost/status"),
-    staleTime: 60 * 1000,
-    retry: false,
-  });
-
+  const spendQ = useCostSummary();
+  const savingsQ = useCostOpportunities();
+  const statusQ = useCostStatus();
+  const atRiskQ = useCostAtRisk();
   const connectorsQ = useConnectors();
+
   const awsConnectors = useMemo(
     () => (connectorsQ.data ?? []).filter((c) => c.type === "aws"),
     [connectorsQ.data],
   );
-
-  // Anomalies for EVERY AWS connector that has stored billing data — showing
-  // only the first AWS connector would make an anomaly in any other account
-  // invisible by construction.
-  const collectedConnectorIDs = useMemo(() => {
-    const stored = new Map((statusQ.data?.connectors ?? []).map((c) => [c.connector_id, c.snapshots_stored]));
-    return awsConnectors.map((c) => c.id).filter((id) => (stored.get(id) ?? 0) > 0);
-  }, [awsConnectors, statusQ.data]);
-
-  const anomalyQueries = useQueries({
-    queries: collectedConnectorIDs.map((id) => ({
-      queryKey: ["cost-anomalies", id],
-      queryFn: () => api.get<CostAnomalyPage>(`/api/cost/anomalies?connector_id=${encodeURIComponent(id)}`),
-      staleTime: 5 * 60 * 1000,
-    })),
-  });
-  const liveAnomalies: CostAnomaly[] = anomalyQueries.flatMap((q) => q.data?.items ?? []);
-  const anomaliesLoading = anomalyQueries.some((q) => q.isLoading);
-
-  const atRisk = atRiskQ.data;
   const connectorName = useMemo(() => {
     const m = new Map<string, string>();
     for (const c of awsConnectors) m.set(c.id, c.name);
     return m;
   }, [awsConnectors]);
 
-  // Chips per provider, drawn from the ranked page; the count in each header is
-  // the server-side total for that provider, not chips.length.
+  const spend = spendQ.data;
+  const status = statusQ.data;
+  const requiredPermission = status?.required_iam_permission ?? "ce:GetCostAndUsage";
+
+  // Every AWS connector is an account the page must account for: one with no
+  // collection attempt yet is not in the summary at all, and is listed as not
+  // priced rather than silently dropped from the denominator.
+  const accounts: SpendAccount[] = useMemo(() => {
+    const listed = spend?.accounts ?? [];
+    const seen = new Set(listed.map((a) => a.connector_id));
+    const missing = awsConnectors
+      .filter((c) => !seen.has(c.id))
+      .map((c) => ({ connector_id: c.id, account_known: false, outcome: "", priced: false, days_reported: 0 }));
+    return [...listed, ...missing];
+  }, [spend, awsConnectors]);
+
+  // Anomalies for EVERY AWS connector that has stored billing data — showing
+  // only the first AWS connector would make an anomaly in any other account
+  // invisible by construction.
+  const collectedConnectorIDs = useMemo(() => {
+    const stored = new Map((status?.connectors ?? []).map((c) => [c.connector_id, c.snapshots_stored]));
+    return awsConnectors.map((c) => c.id).filter((id) => (stored.get(id) ?? 0) > 0);
+  }, [awsConnectors, status]);
+  const anomalyQueries = useQueries({ queries: collectedConnectorIDs.map((id) => costAnomaliesQuery(id)) });
+  const liveAnomalies: CostAnomaly[] = anomalyQueries.flatMap((q) => q.data?.items ?? []);
+  const anomaliesLoading = anomalyQueries.some((q) => q.isLoading);
+  const anomaliesFailed = anomalyQueries.some((q) => q.isError);
+
+  const atRisk = atRiskQ.data;
   const byProvider = useMemo(() => {
     if (!atRisk) return [];
     const shown = new Map<string, CostAtRiskItem[]>();
@@ -220,81 +227,96 @@ export function Cost() {
       .map(([provider, total]) => ({ provider, total, items: shown.get(provider) ?? [] }))
       .sort((a, b) => b.total - a.total);
   }, [atRisk]);
+  const byType = useMemo(() => (atRisk ? Object.entries(atRisk.by_type).sort((a, b) => b[1] - a[1]) : []), [atRisk]);
 
-  const byType = useMemo(() => {
-    if (!atRisk) return [];
-    return Object.entries(atRisk.by_type).sort((a, b) => b[1] - a[1]);
-  }, [atRisk]);
-
-  const status = statusQ.data;
   const notCollecting = useMemo(
     () => (status?.connectors ?? []).filter((c) => c.outcome !== "" && c.outcome !== "ok"),
     [status],
   );
 
-  if (atRiskQ.isLoading) return <Loading />;
+  if (spendQ.isLoading && savingsQ.isLoading) return <Loading />;
+
+  const accountLabel = (a: SpendAccount) =>
+    connectorName.get(a.connector_id) ?? (a.account_known ? a.account_id : undefined) ?? a.connector_id;
 
   return (
     <div style={{ fontFamily: "var(--font-body)" }}>
       <PageHeader
-        title="Cost signals"
-        subtitle="Billed resources carrying serious findings — where remediation and spend decisions meet — plus the state of AWS billing collection."
+        title="Cost"
+        subtitle="What AWS billed (actual, from Cost Explorer), what idle resources cost (estimated from inventory at list prices), and which billed resources carry serious findings."
       />
 
-      {/* ── Summary bar ─────────────────────────────────────────────────── */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(3, 1fr)",
-          gap: "12px",
-          marginBottom: "28px",
+      <CostHeadline
+        spend={spend}
+        spendError={spendQ.isError}
+        savings={savingsQ.data}
+        savingsError={savingsQ.isError}
+        accountsTotal={accounts.length}
+        atRisk={{
+          value: atRiskQ.isError ? "unknown" : atRisk ? atRisk.total.toLocaleString("en-US") : "…",
+          line: atRiskQ.isError
+            ? "The rollup query failed: an error, not zero"
+            : atRisk
+              ? `Compute, storage, databases and other billed types with a finding scoring ≥ ${atRisk.min_score}`
+              : "Counting…",
         }}
-      >
-        <MetricCard
-          icon={<AlertTriangle style={{ width: 14, height: 14 }} />}
-          label="Cost-bearing at risk"
-          value={atRisk && atRisk.total > 0 ? formatCount(atRisk.total) : atRiskQ.isError ? "?" : "0"}
-          accent="orange"
-          note={
-            atRiskQ.isError
-              ? "count unavailable — the rollup query failed"
-              : atRisk && atRisk.total > 0
-                ? `billed resources at score ≥ ${AT_RISK_MIN_SCORE}, across ${byType.length} resource types`
-                : `no billed resource carries a finding at score ≥ ${AT_RISK_MIN_SCORE}`
-          }
+      />
+
+      {/* ── Where it goes ───────────────────────────────────────────────── */}
+      <SectionLabel>Where the money goes</SectionLabel>
+      <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4 }}>
+        AWS Cost Explorer, daily unblended cost of usage records (credits, refunds and taxes excluded), per account and
+        service. The newest day is provisional: AWS revises it for up to a day.
+      </p>
+      {spendQ.isError ? (
+        <EmptyState
+          icon={<ShieldAlert style={{ width: 14, height: 14, color: "var(--graph-text-3)" }} />}
+          message="The spend summary failed to load. This is an error, not an absence of spend."
         />
-        <MetricCard
-          icon={<DollarSign style={{ width: 14, height: 14 }} />}
-          label="Billing data collected"
-          value={status ? (status.collected ? formatCount(status.snapshots_total) : "none") : "—"}
-          accent={status?.collected ? "teal" : "orange"}
-          note={
-            !status
-              ? "collection status unavailable"
-              : status.collected
-                ? `cost snapshots stored across ${status.connectors.filter((c) => c.snapshots_stored > 0).length} account(s)`
-                : "no cost snapshot has ever been stored — dollar figures are not available"
-          }
+      ) : spend && spend.collected ? (
+        <>
+          <DailySpendChart spend={spend} accountsPriced={spend.accounts_priced} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12, marginBottom: 28 }}>
+            <ServiceBreakdown spend={spend} />
+            <AccountBreakdown
+              accounts={accounts}
+              total={spend.total_usd ?? 0}
+              name={accountLabel}
+              outcomeCopy={(o) => outcomeCopy(o, requiredPermission)}
+            />
+          </div>
+        </>
+      ) : (
+        <EmptyState message="No billed spend is stored for any account, so where it goes is unknown. Billing collection below says why." />
+      )}
+
+      {/* ── What we could save ──────────────────────────────────────────── */}
+      <SectionLabel>What you could save</SectionLabel>
+      <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+        <KindBadge kind="estimated" />
+        <span>
+          Idle resources from the inventory, priced per month at {savingsQ.data?.pricing_basis ?? "AWS us-east-1 list prices"}.
+          Vulngraph never deletes anything itself: each action is guidance for a person.
+          {savingsQ.data && savingsQ.data.monthly_usd > 0 ? ` Total of priced, current items: ${usd(savingsQ.data.monthly_usd)}/mo.` : ""}
+        </span>
+      </p>
+      {savingsQ.isError ? (
+        <EmptyState
+          icon={<ShieldAlert style={{ width: 14, height: 14, color: "var(--graph-text-3)" }} />}
+          message="The savings read failed. This is an error, not a clean bill."
         />
-        <MetricCard
-          icon={<TrendingUp style={{ width: 14, height: 14 }} />}
-          label="Spend anomalies"
-          value={status?.collected ? formatCount(liveAnomalies.length) : "n/a"}
-          accent="amber"
-          note={
-            status?.collected
-              ? "services above 2× their 7-day average"
-              : "requires billing data — see collection status below"
-          }
-        />
-      </div>
+      ) : savingsQ.data ? (
+        <OpportunityList savings={savingsQ.data} onSelect={setSelectedAssetId} />
+      ) : (
+        <div style={{ fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>Loading savings…</div>
+      )}
 
       {/* ── Billing collection status ───────────────────────────────────── */}
       <SectionLabel>AWS billing collection</SectionLabel>
       <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4 }}>
-        Cost figures on this page come from AWS Cost Explorer (<code>{status?.required_iam_permission ?? "ce:GetCostAndUsage"}</code>),
-        collected per connector by the worker about 30 minutes after it starts and then every 6 hours. This panel reports
-        whether that is actually happening.
+        Spend is read from AWS Cost Explorer (<code>{requiredPermission}</code>) per connector by the worker about 30
+        minutes after it starts and then every 6 hours. This panel reports whether that is happening, and lists services
+        whose latest day spiked.
       </p>
 
       {status?.collection_state === "disabled" && (
@@ -311,11 +333,8 @@ export function Cost() {
       {status?.collected && notCollecting.length > 0 && (
         <div style={warningBox}>
           <WarningTitle>Some connectors are not collecting</WarningTitle>
-          <CollectionHeadline
-            outcome={sharedOutcome(notCollecting.map((c) => c.outcome))}
-            requiredPermission={status.required_iam_permission}
-          />
-          <FailureList rows={notCollecting} names={connectorName} requiredPermission={status.required_iam_permission} />
+          <CollectionHeadline outcome={sharedOutcome(notCollecting.map((c) => c.outcome))} requiredPermission={requiredPermission} />
+          <FailureList rows={notCollecting} names={connectorName} requiredPermission={requiredPermission} />
         </div>
       )}
 
@@ -328,13 +347,10 @@ export function Cost() {
         <div style={warningBox}>
           <WarningTitle>No billing data collected</WarningTitle>
           <p style={{ fontSize: 12, color: "var(--graph-text-2)", margin: "0 0 10px" }}>
-            {`Zero cost snapshots are stored, so no dollar amount and no spend anomaly can be shown for any account — this is an absence of data, not an absence of waste.`}
+            {`Zero cost snapshots are stored, so no billed amount and no spend anomaly can be shown for any account — this is an absence of data, not an absence of spend.`}
           </p>
-          <CollectionHeadline
-            outcome={sharedOutcome(notCollecting.map((c) => c.outcome))}
-            requiredPermission={status.required_iam_permission}
-          />
-          <FailureList rows={notCollecting} names={connectorName} requiredPermission={status.required_iam_permission} />
+          <CollectionHeadline outcome={sharedOutcome(notCollecting.map((c) => c.outcome))} requiredPermission={requiredPermission} />
+          <FailureList rows={notCollecting} names={connectorName} requiredPermission={requiredPermission} />
           {notCollecting.length === 0 && status.collection_state !== "disabled" && (
             <div style={{ fontSize: 11, color: "var(--graph-text-3)" }}>
               No collection attempt has been recorded yet. The first run begins about 30 minutes after the worker
@@ -345,8 +361,10 @@ export function Cost() {
         </div>
       ) : anomaliesLoading ? (
         <div style={{ fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>Loading spend anomalies…</div>
+      ) : anomaliesFailed ? (
+        <EmptyState message="Spend anomalies failed to load for at least one account. This is an error, not a quiet week." />
       ) : liveAnomalies.length === 0 ? (
-        <EmptyState message="Billing data is being collected and no service is above 2× its 7-day average right now." />
+        <EmptyState message="Billing data is being collected and no service's latest day is above 2× its 7-day average." />
       ) : (
         <div
           style={{
@@ -369,18 +387,18 @@ export function Cost() {
       )}
 
       {/* ── Cost-bearing resources at risk ──────────────────────────────── */}
-      <SectionLabel>Cost-bearing resources at risk</SectionLabel>
+      <SectionLabel>Billed resources at risk</SectionLabel>
       <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4 }}>
         {atRisk
-          ? `${formatCount(atRisk.total)} billed resources — compute, storage, databases, load balancers and other invoiced types — carry a finding scoring ≥ ${atRisk.min_score}. Packages, identities and IaC declarations are excluded: they carry risk but no bill. Showing the ${formatCount(atRisk.returned)} worst.`
+          ? `${atRisk.total.toLocaleString("en-US")} resources of billed types — compute, storage, databases, load balancers and other invoiced types — carry a finding scoring ≥ ${atRisk.min_score} (the high band). Packages, identities and IaC declarations are excluded: they carry risk but no bill. This is a count: Cost Explorer reports spend per service, not per resource. Showing the ${atRisk.returned.toLocaleString("en-US")} worst.`
           : "Counting billed resources that carry serious findings."}
       </p>
 
       {atRiskQ.isError ? (
         <EmptyState message="The cost-bearing risk rollup failed — this is an error, not a clean result." />
-      ) : byProvider.length === 0 ? (
-        <EmptyState message={`No billed resource currently carries a finding at score ≥ ${AT_RISK_MIN_SCORE}.`} />
-      ) : (
+      ) : atRisk && byProvider.length === 0 ? (
+        <EmptyState message={`No billed resource currently carries a finding at score ≥ ${atRisk.min_score}.`} />
+      ) : atRisk ? (
         <>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, marginBottom: 20 }}>
             {byProvider.map(({ provider, total, items }) => (
@@ -389,14 +407,14 @@ export function Cost() {
                 provider={provider}
                 total={total}
                 assets={items}
-                minScore={AT_RISK_MIN_SCORE}
+                minScore={atRisk.min_score}
                 onSelect={setSelectedAssetId}
               />
             ))}
           </div>
-          <CompositionTable rows={byType} total={atRisk?.total ?? 0} />
+          <CompositionTable rows={byType} total={atRisk.total} />
         </>
-      )}
+      ) : null}
 
       <AssetDetailPanel assetId={selectedAssetId} onClose={() => setSelectedAssetId(null)} />
     </div>
@@ -424,57 +442,6 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-type MetricAccent = "teal" | "orange" | "amber";
-
-const accentMap: Record<MetricAccent, { text: string; bg: string; border: string; glow: string }> = {
-  teal:   { text: "var(--graph-teal)", bg: "rgba(13,148,136,0.08)",  border: "rgba(13,148,136,0.25)", glow: "rgba(13,148,136,0.15)" },
-  orange: { text: "var(--graph-orange)", bg: "rgba(249,115,22,0.08)",  border: "rgba(249,115,22,0.25)", glow: "rgba(249,115,22,0.15)" },
-  amber:  { text: "var(--graph-amber)", bg: "rgba(245,158,11,0.08)",  border: "rgba(245,158,11,0.25)", glow: "rgba(245,158,11,0.15)" },
-};
-
-function MetricCard({
-  icon, label, value, accent, note,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  accent: MetricAccent;
-  note?: string;
-}) {
-  const a = accentMap[accent];
-  return (
-    <div
-      style={{
-        background: a.bg,
-        border: `1px solid ${a.border}`,
-        borderRadius: 12,
-        padding: "16px 18px",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10, color: a.text }}>
-        {icon}
-        <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-          {label}
-        </span>
-      </div>
-      <div
-        style={{
-          fontFamily: "var(--font-display)",
-          fontSize: 26,
-          fontWeight: 700,
-          letterSpacing: "-0.03em",
-          color: value === "—" || value === "n/a" || value === "none" ? "var(--graph-text-3)" : "var(--graph-text)",
-          marginBottom: 4,
-        }}
-      >
-        {value}
-      </div>
-      {note && (
-        <div style={{ fontSize: 11, color: "var(--graph-text-3)" }}>{note}</div>
-      )}
-    </div>
-  );
-}
 
 // CompositionTable publishes what the headline count is made of. The previous
 // version of this page showed a headline of "100" over a list that was 50

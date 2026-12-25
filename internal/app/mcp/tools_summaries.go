@@ -92,14 +92,24 @@ type CostAtRiskReader interface {
 }
 
 // WithCostSummary registers the read-only get_cost_summary tool.
-func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskReader) *Handler {
+//
+// It reads exactly what the Cost page reads, through the same service calls
+// and response builders, so an agent and the page cannot disagree.
+func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskReader, spend costdata.SpendReader, savings costdata.OpportunityReader) *Handler {
 	h.register(tool{
 		Name:        "get_cost_summary",
 		Annotations: annRead,
-		Description: "Cost context, in two parts. collection is GET /api/cost/status: per-connector cost collection outcome and the IAM permission collection needs, " +
-			"so an empty cost view is explained (collected false means no cost data was stored, not that spend is zero). " +
-			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (findings scoring 60 or more on cost-bearing resources): the true total, " +
-			"its composition by type and provider, and a ranked page of returned resources. total is the population; returned is only the page size.",
+		Description: "Everything the Cost page shows, in four parts. " +
+			"spend is GET /api/cost/summary: ACTUAL billed AWS spend from Cost Explorer (kind actual; UnblendedCost of Usage records, USD) over the last 30 stored days, " +
+			"by day, service and account, with window_start/window_end, last_collected_at, and provisional_date (Cost Explorer may still revise that day). " +
+			"total_usd is absent when collected is false: unknown, never $0. accounts_not_priced counts accounts with no stored spend in the window; their spend is unknown and not in total_usd. " +
+			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
+			"savings is GET /api/cost/opportunities: idle resources (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
+			"at the list prices in pricing_basis, each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
+			"monthly_usd at the top sums the priced, current items only; not_priced and stale (last seen over 48h ago) are counted separately; truncated true makes it a floor. " +
+			"collection is GET /api/cost/status: per-connector collection outcome and the IAM permission collection needs. " +
+			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
+			"a count with no dollar figure. total is the population; returned is only the page size.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
 			report, err := status.Report(ctx)
@@ -110,7 +120,17 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
+			billed, err := spend.Spend(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			idle, err := savings.Opportunities(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
 			return map[string]any{
+				"spend":        costdata.NewSpendResponse(billed),
+				"savings":      costdata.NewOpportunitiesResponse(idle),
 				"collection":   costdata.NewStatusResponse(report),
 				"cost_at_risk": finding.NewCostAtRiskResponse(risk),
 			}, nil

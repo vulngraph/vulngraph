@@ -82,11 +82,14 @@ restart: a denied attempt is not billed, so it is not skipped as recent) should 
 
 ## Why this matters beyond the panel
 
-Until this is granted, **no dollar-weighted risk on the Cost page is possible**.
-The page therefore states that its cost data is uncollected rather than implying
-zero spend or zero waste. Its at-risk numbers come from findings joined to
-cost-BEARING asset types (`internal/app/finding/risk.go`), which needs no AWS
-billing permission — that half works regardless of this grant.
+Until this is granted for an account, **its billed spend is unknown**: the Cost
+page lists the account as "not priced" with its collection outcome, counts it
+apart from the priced accounts, and never adds it to the total as $0. Two parts
+of the page need no billing permission and work regardless of this grant: the
+idle-resource savings (`GET /api/cost/opportunities`, an estimate from the
+inventory at list prices) and the billed resources at risk (findings joined to
+cost-bearing asset types, `internal/app/finding/risk.go`). See
+[The Cost page](../capabilities.md#the-cost-page) for what each figure means.
 
 ## Alerting on a denial
 

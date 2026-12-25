@@ -16,6 +16,8 @@ type Svc interface {
 	GetSnapshots(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error)
 	GetAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
 	Report(ctx context.Context) (StatusReport, error)
+	SpendReader
+	OpportunityReader
 }
 
 // Handler serves cost data endpoints.

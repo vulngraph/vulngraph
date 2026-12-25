@@ -1,0 +1,149 @@
+package costdata
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+)
+
+// IdleSource is the inventory read savings opportunities are built from.
+// *asset.Service implements it.
+type IdleSource interface {
+	IdleResources(ctx context.Context) (asset.IdleReport, error)
+}
+
+// WithIdleSource wires the inventory read behind Opportunities. Without it,
+// Opportunities returns ErrOpportunitiesUnavailable.
+func (s *Service) WithIdleSource(src IdleSource) *Service { s.idle = src; return s }
+
+// PricingBasis names where every opportunity price comes from. Prices are
+// on-demand list prices, not the account's bill: discounts, credits and
+// other regions' rates are not applied.
+const PricingBasis = "AWS on-demand list prices for us-east-1 (USD); other regions, discounts and credits are not applied"
+
+// StaleAfter is how long since a resource was last seen before its
+// opportunity is listed as unconfirmed and left out of the total.
+const StaleAfter = 48 * time.Hour
+
+// hoursPerMonth is AWS's own monthly conversion for hourly prices.
+const hoursPerMonth = 730
+
+// publicIPv4HourlyUSD is the AWS charge for an idle Elastic IP, the same in
+// every commercial region.
+const publicIPv4HourlyUSD = 0.005
+
+// ebsGBMonthUSD is the us-east-1 storage price per provisioned GB-month by
+// volume type. io1/io2 provisioned IOPS and gp3 throughput above the baseline
+// are billed on top and are not included.
+var ebsGBMonthUSD = map[string]float64{
+	"gp3":      0.08,
+	"gp2":      0.10,
+	"io1":      0.125,
+	"io2":      0.125,
+	"st1":      0.045,
+	"sc1":      0.015,
+	"standard": 0.05,
+}
+
+// Opportunities returns the idle inventory priced as monthly savings,
+// largest first, then the unpriced and the unconfirmed ones.
+func (s *Service) Opportunities(ctx context.Context) (OpportunityReport, error) {
+	if s.idle == nil {
+		return OpportunityReport{}, ErrOpportunitiesUnavailable
+	}
+	idle, err := s.idle.IdleResources(ctx)
+	if err != nil {
+		return OpportunityReport{}, fmt.Errorf("Opportunities: %w", err)
+	}
+	return priceOpportunities(idle, s.now()), nil
+}
+
+func priceOpportunities(idle asset.IdleReport, now time.Time) OpportunityReport {
+	out := OpportunityReport{Truncated: idle.Truncated, PricingBasis: PricingBasis}
+	for _, r := range idle.Resources {
+		o := priceOne(r)
+		o.Stale = now.Sub(r.LastSeen) > StaleAfter
+		switch {
+		case o.Stale:
+			out.Stale++
+		case o.Priced:
+			out.Priced++
+			out.MonthlyUSD += o.MonthlyUSD
+		default:
+			out.NotPriced++
+		}
+		out.Items = append(out.Items, o)
+	}
+	rank := func(o Opportunity) int {
+		switch {
+		case o.Stale:
+			return 2
+		case o.Priced:
+			return 0
+		}
+		return 1
+	}
+	slices.SortFunc(out.Items, func(a, b Opportunity) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(b.MonthlyUSD, a.MonthlyUSD), strings.Compare(a.AssetID, b.AssetID))
+	})
+	return out
+}
+
+func priceOne(r asset.IdleResource) Opportunity {
+	o := Opportunity{
+		AssetID:     r.ID,
+		Name:        r.Name,
+		Type:        r.Type,
+		Region:      r.Region,
+		AccountID:   r.AccountID,
+		Reason:      r.Reason,
+		OwnerKnown:  r.OwnerKnown,
+		Owner:       r.Owner.Team,
+		Environment: string(r.Environment.Env),
+		LastSeen:    r.LastSeen,
+	}
+	if o.Environment == "" {
+		o.Environment = string(asset.EnvUnknown)
+	}
+	switch r.Reason {
+	case asset.IdleUnattachedVolume:
+		o.Action = "Attach it if it is still needed; otherwise snapshot it if the data matters, then delete the volume."
+		o.Evidence = "EBS volume state is available (attached to no instance)"
+		if r.SizeKnown {
+			o.Evidence += fmt.Sprintf(", %d GB", r.SizeGB)
+		}
+		if r.VolumeType != "" {
+			o.Evidence += " " + r.VolumeType
+		}
+		price, typeKnown := ebsGBMonthUSD[r.VolumeType]
+		switch {
+		case !r.SizeKnown:
+			o.NotPricedReason = "the volume size was not collected"
+		case r.VolumeType == "":
+			o.NotPricedReason = "the volume type was not collected yet (it is read from the next sync)"
+		case !typeKnown:
+			o.NotPricedReason = "no list price is known for volume type " + r.VolumeType
+		default:
+			o.Priced = true
+			o.MonthlyUSD = float64(r.SizeGB) * price
+			o.PriceBasis = fmt.Sprintf("%d GB x $%.3f per GB-month (%s storage)", r.SizeGB, price, r.VolumeType)
+			if r.VolumeType == "io1" || r.VolumeType == "io2" || r.VolumeType == "gp3" {
+				o.PriceBasis += "; provisioned IOPS and throughput are extra, so this is a floor"
+			}
+		}
+	case asset.IdleUnassociatedIP:
+		o.Action = "Release the Elastic IP if nothing depends on the address (check DNS records and allow-lists first)."
+		o.Evidence = "Elastic IP has no association and no network interface"
+		o.Priced = true
+		o.MonthlyUSD = publicIPv4HourlyUSD * hoursPerMonth
+		o.PriceBasis = fmt.Sprintf("$%.3f per hour x %d hours (public IPv4 address)", publicIPv4HourlyUSD, hoursPerMonth)
+	default:
+		o.NotPricedReason = "no price rule for this resource"
+	}
+	return o
+}

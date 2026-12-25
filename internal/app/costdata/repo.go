@@ -219,6 +219,42 @@ ORDER BY period_date DESC, service`
 	return out, nil
 }
 
+// ListWindow returns every enabled connector's snapshots for the `days` days
+// ending at the newest day any of them stored. Anchoring on stored data, not
+// the clock, keeps a stalled collection visible as a stale window end instead
+// of an empty window.
+func (r *PGRepo) ListWindow(ctx context.Context, days int) ([]CostSnapshot, error) {
+	const q = `
+WITH enabled AS (
+    SELECT s.connector_id, s.account_id, s.service, s.cost_usd, s.period_date, s.collected_at
+    FROM cost_snapshots AS s
+    JOIN connectors AS c ON c.id::text = s.connector_id
+    WHERE c.enabled
+)
+SELECT connector_id, account_id, service, cost_usd, period_date, collected_at
+FROM enabled
+WHERE period_date > (SELECT max(period_date) FROM enabled) - $1::int`
+
+	rows, err := r.pool.Query(ctx, q, days)
+	if err != nil {
+		return nil, fmt.Errorf("ListWindow: %w", err)
+	}
+	defer rows.Close()
+
+	var out []CostSnapshot
+	for rows.Next() {
+		var s CostSnapshot
+		if err := rows.Scan(&s.ConnectorID, &s.AccountID, &s.Service, &s.CostUSD, &s.PeriodDate, &s.CollectedAt); err != nil {
+			return nil, fmt.Errorf("ListWindow: scan: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ListWindow: rows: %w", err)
+	}
+	return out, nil
+}
+
 // DetectAnomalies returns services where the most recent day's cost is more than
 // 2× the 7-day rolling average AND the absolute delta exceeds $5.
 func (r *PGRepo) DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error) {

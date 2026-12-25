@@ -45,8 +45,71 @@ const connectorsHandler = http.get("/api/connectors", () =>
   HttpResponse.json([{ id: "c-1", name: "aws-prod", type: "aws", enabled: true }]),
 );
 
+const notCollectedSpend = {
+  kind: "actual",
+  source: "AWS Cost Explorer (GetCostAndUsage)",
+  metric: "UnblendedCost",
+  currency: "USD",
+  collected: false,
+  window_days: 30,
+  accounts_priced: 0,
+  accounts_not_priced: 1,
+  daily: [],
+  services: [],
+  accounts: [{ connector_id: "c-1", account_known: false, outcome: "permission_denied", priced: false, days_reported: 0 }],
+  week: { known: false, reason: "no billed spend is stored", last_7d_usd: 0, prior_7d_usd: 0 },
+};
+
+const noSavings = {
+  kind: "estimated",
+  source: "inventory",
+  pricing_basis: "AWS on-demand list prices for us-east-1 (USD)",
+  currency: "USD",
+  period: "month",
+  monthly_usd: 0,
+  priced: 0,
+  not_priced: 0,
+  stale: 0,
+  truncated: false,
+  items: [],
+};
+
+// useCost registers a test's handlers ahead of the page's other reads, which
+// default to "nothing collected": earlier handlers in one call win.
+function useCost(...handlers: Parameters<typeof server.use>) {
+  server.use(
+    ...handlers,
+    http.get("/api/cost/summary", () => HttpResponse.json(notCollectedSpend)),
+    http.get("/api/cost/opportunities", () => HttpResponse.json(noSavings)),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [] })),
+  );
+}
+
+function day(i: number) {
+  return `2026-12-${String(i + 1).padStart(2, "0")}`;
+}
+
+const collectedSpend = {
+  ...notCollectedSpend,
+  collected: true,
+  window_start: day(0),
+  window_end: day(29),
+  provisional_date: day(29),
+  last_collected_at: "2026-12-30T10:00:00Z",
+  total_usd: 1234.5,
+  accounts_priced: 1,
+  accounts_not_priced: 1,
+  daily: Array.from({ length: 30 }, (_, i) => ({ date: day(i), cost_usd: i === 10 ? 0 : 41.15, accounts_reporting: i === 10 ? 0 : 1 })),
+  services: [{ service: "Amazon Simple Storage Service", cost_usd: 1000, last_7d_usd: 0, prior_7d_usd: 0 }],
+  accounts: [
+    { connector_id: "c-1", account_id: "1234", account_known: true, outcome: "ok", priced: true, cost_usd: 1234.5, days_reported: 29, latest_date: day(29) },
+    { connector_id: "c-2", account_known: false, outcome: "permission_denied", priced: false, days_reported: 0 },
+  ],
+  week: { known: false, reason: "the number of accounts reporting changed", last_7d_usd: 0, prior_7d_usd: 0 },
+};
+
 test("the at-risk headline is the server-side total, not the page size", async () => {
-  server.use(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
+  useCost(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
 
   renderApp("/investigate/cost");
 
@@ -68,7 +131,7 @@ test("the at-risk headline is the server-side total, not the page size", async (
 });
 
 test("a permission denial is reported as a denial, never as 'no anomalies'", async () => {
-  server.use(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
+  useCost(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
 
   renderApp("/investigate/cost");
 
@@ -87,7 +150,7 @@ test("a permission denial is reported as a denial, never as 'no anomalies'", asy
 // The live failure: every connector failed AssumeRole, while the headline
 // blamed a missing IAM permission. The headline names the recorded cause.
 test("a credential failure is headlined as a credential failure, not a missing permission", async () => {
-  server.use(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false, "credential_error"), connectorsHandler);
+  useCost(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false, "credential_error"), connectorsHandler);
 
   renderApp("/investigate/cost");
 
@@ -100,7 +163,7 @@ test("a credential failure is headlined as a credential failure, not a missing p
 // A switched-off worker is named as the cause, instead of promising a run
 // every 6 hours that will never come.
 test("switched-off collection says so", async () => {
-  server.use(
+  useCost(
     meHandler("viewer"),
     costAtRiskHandler(),
     http.get("/api/cost/status", () =>
@@ -123,7 +186,7 @@ test("switched-off collection says so", async () => {
 
 // One connector collecting must not hide another's failure.
 test("a failing connector is shown even when others have billing data", async () => {
-  server.use(
+  useCost(
     meHandler("viewer"),
     costAtRiskHandler(),
     http.get("/api/cost/status", () =>
@@ -149,7 +212,7 @@ test("a failing connector is shown even when others have billing data", async ()
 });
 
 test("the dead waste estimator and the stale-asset tautology are gone", async () => {
-  server.use(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(true), connectorsHandler);
+  useCost(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(true), connectorsHandler);
 
   renderApp("/investigate/cost");
 
@@ -163,7 +226,7 @@ test("the dead waste estimator and the stale-asset tautology are gone", async ()
 });
 
 test("an empty billed-risk population reads as zero, and a failure reads as a failure", async () => {
-  server.use(
+  useCost(
     meHandler("viewer"),
     http.get("/api/findings/cost-at-risk", () =>
       HttpResponse.json({
@@ -183,7 +246,7 @@ test("an empty billed-risk population reads as zero, and a failure reads as a fa
 });
 
 test("a failed rollup says so instead of showing a clean zero", async () => {
-  server.use(
+  useCost(
     meHandler("viewer"),
     http.get("/api/findings/cost-at-risk", () => HttpResponse.json({ error: "boom" }, { status: 500 })),
     costStatusHandler(true),
@@ -192,6 +255,110 @@ test("a failed rollup says so instead of showing a clean zero", async () => {
 
   renderApp("/investigate/cost");
 
-  expect(await screen.findByText(/rollup failed/)).toBeInTheDocument();
-  expect(screen.getByText("?")).toBeInTheDocument();
+  expect((await screen.findAllByText(/rollup (query )?failed/)).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("unknown").length).toBeGreaterThan(0);
+});
+
+test("billed spend is labelled actual, with its source, period and unpriced accounts", async () => {
+  useCost(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    costStatusHandler(true),
+    http.get("/api/cost/summary", () => HttpResponse.json(collectedSpend)),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([
+        { id: "c-1", name: "aws-prod", type: "aws", enabled: true },
+        { id: "c-2", name: "aws-sandbox", type: "aws", enabled: true },
+      ]),
+    ),
+  );
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("$1,235")).toBeInTheDocument();
+  expect(screen.getAllByText("actual").length).toBeGreaterThan(0);
+  expect(screen.getByText(/1 of 2 AWS accounts priced · 1 not priced/)).toBeInTheDocument();
+  expect(screen.getByText(/AWS Cost Explorer · collected/)).toBeInTheDocument();
+  // The account that stored nothing is listed as not priced, never as $0.
+  expect(screen.getByText("aws-sandbox")).toBeInTheDocument();
+  expect(screen.getAllByText("not priced").length).toBeGreaterThan(0);
+  expect(screen.queryByText("$0")).not.toBeInTheDocument();
+  // A week across a coverage change is not compared.
+  expect(screen.getByText(/Not comparable: the number of accounts reporting changed/)).toBeInTheDocument();
+  expect(screen.getByText("Amazon Simple Storage Service")).toBeInTheDocument();
+});
+
+test("no stored spend reads as unknown, never as $0", async () => {
+  useCost(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText(/No billed spend is stored for any account. See billing collection/)).toBeInTheDocument();
+  expect(screen.getAllByText("unknown").length).toBeGreaterThan(0);
+  expect(screen.queryByText("$0")).not.toBeInTheDocument();
+});
+
+test("savings are labelled estimated, ranked with dollars, and an unpriced item says why", async () => {
+  useCost(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    costStatusHandler(true),
+    connectorsHandler,
+    http.get("/api/cost/opportunities", () =>
+      HttpResponse.json({
+        ...noSavings,
+        monthly_usd: 11.65,
+        priced: 2,
+        not_priced: 1,
+        items: [
+          {
+            asset_id: "vol-1", asset_path: "/investigate/assets/vol-1", name: "scratch-disk", type: "ebs_volume", region: "eu-west-1",
+            account_id: "1234", reason: "unattached_volume", evidence: "EBS volume state is available (attached to no instance), 100 GB gp3",
+            action: "Attach it if it is still needed; otherwise snapshot it if the data matters, then delete the volume.",
+            priced: true, monthly_usd: 8, price_basis: "100 GB x $0.080 per GB-month (gp3 storage)",
+            owner: "payments", owner_known: true, environment: "staging", stale: false,
+          },
+          {
+            asset_id: "vol-2", asset_path: "/investigate/assets/vol-2", name: "old-disk", type: "ebs_volume", region: "eu-west-1",
+            account_id: "1234", reason: "unattached_volume", evidence: "EBS volume state is available (attached to no instance), 50 GB",
+            action: "Attach it if it is still needed.", priced: false,
+            not_priced_reason: "the volume type was not collected yet (it is read from the next sync)",
+            owner_known: false, environment: "unknown", stale: false,
+          },
+        ],
+      }),
+    ),
+  );
+
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText("$11.65/mo")).toBeInTheDocument();
+  expect(screen.getAllByText("estimated").length).toBeGreaterThan(0);
+  expect(screen.getByText("2 priced idle resources · 1 not priced")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "scratch-disk" })).toHaveAttribute("href", "/investigate/assets/vol-1");
+  expect(screen.getByText(/the volume type was not collected yet/)).toBeInTheDocument();
+  expect(screen.getByText(/owner payments · env staging/)).toBeInTheDocument();
+});
+
+// The page once filtered at the band (61) while MCP used the endpoint default
+// (60). Both now read the server default, and the page prints what it was given.
+test("the at-risk floor is the server's, as MCP reads it", async () => {
+  let asked = "";
+  useCost(
+    meHandler("viewer"),
+    http.get("/api/findings/cost-at-risk", ({ request }) => {
+      asked = new URL(request.url).search;
+      return HttpResponse.json({
+        min_score: 61, total: 3, returned: 0, by_type: { ec2_instance: 3 }, by_provider: { aws: 3 },
+        cost_bearing_types: ["ec2_instance"], items: [],
+      });
+    }),
+    costStatusHandler(true),
+    connectorsHandler,
+  );
+
+  renderApp("/investigate/cost");
+
+  expect((await screen.findAllByText(/finding scoring ≥ 61/)).length).toBeGreaterThan(0);
+  expect(asked).not.toContain("min_score");
 });

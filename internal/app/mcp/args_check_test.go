@@ -39,7 +39,7 @@ func everyToolHandler() *Handler {
 		WithSkills(nil).
 		WithIdentitySummary(nil).
 		WithDSPMSummary(cypher).
-		WithCostSummary(nil, nil).
+		WithCostSummary(nil, nil, nil, nil).
 		WithLLMUsage(nil).
 		WithFindingClusters(nil).
 		WithBeliefs(nil).

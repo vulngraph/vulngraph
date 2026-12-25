@@ -79,7 +79,157 @@ components:
                 schema: { $ref: '#/components/schemas/CostStatus' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
+    costSummary:
+      get:
+        operationId: getCostSummary
+        tags: [costdata]
+        summary: Billed AWS spend (actual) over the last 30 stored days
+        description: >
+          Actual billed spend from AWS Cost Explorer: daily UnblendedCost of
+          RECORD_TYPE Usage records, USD, for every enabled connector, over the
+          30 days ending at the newest stored day (`window_end`, which Cost
+          Explorer may still revise: `provisional_date`). `total_usd` is absent
+          when `collected` is false (unknown, never $0). An account with no
+          stored row in the window has `priced` false and no `cost_usd`, and is
+          counted in `accounts_not_priced`, not in `total_usd`. A `daily` row
+          with `accounts_reporting` 0 holds no data, not $0 spend. MCP
+          get_cost_summary returns this same body as `spend`.
+        responses:
+          '200':
+            description: Billed spend summary.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CostSpendSummary' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+
+    costOpportunities:
+      get:
+        operationId: listCostOpportunities
+        tags: [costdata]
+        summary: Idle resources priced as estimated monthly savings
+        description: >
+          Live inventory that bills while idle (unattached EBS volumes,
+          unassociated Elastic IPs), priced at the list prices named in
+          `pricing_basis`. Every dollar here is an estimate (`kind` estimated),
+          never billed spend. An item whose price needs a fact that was not
+          collected has `priced` false, a `not_priced_reason` and no
+          `monthly_usd`; a `stale` item (last seen over 48 hours ago) may
+          already be gone. `monthly_usd` at the top sums only priced, current
+          items, and is a floor when `truncated` is true. Vulngraph never acts
+          on these (ADR 087): `action` is guidance for a person. MCP
+          get_cost_summary returns this same body as `savings`.
+        responses:
+          '200':
+            description: Savings opportunities.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CostOpportunities' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
   schemas:
+    CostSpendSummary:
+      type: object
+      required: [kind, source, metric, currency, collected, window_days, accounts_priced, accounts_not_priced, daily, services, accounts, week]
+      properties:
+        kind: { type: string, enum: [actual] }
+        source: { type: string }
+        metric: { type: string }
+        currency: { type: string }
+        collected: { type: boolean, description: 'False: no spend is stored for any account, so every figure is unknown.' }
+        window_days: { type: integer }
+        window_start: { type: string, format: date }
+        window_end: { type: string, format: date }
+        provisional_date: { type: string, format: date, description: 'The newest day, which Cost Explorer may still revise.' }
+        last_collected_at: { type: string, format: date-time }
+        total_usd: { type: number, format: double, description: 'Absent when collected is false.' }
+        accounts_priced: { type: integer }
+        accounts_not_priced: { type: integer, description: 'Accounts with no stored spend in the window; their spend is unknown and not in total_usd.' }
+        daily:
+          type: array
+          items:
+            type: object
+            required: [date, cost_usd, accounts_reporting]
+            properties:
+              date: { type: string, format: date }
+              cost_usd: { type: number, format: double }
+              accounts_reporting: { type: integer, description: '0 means no data for that day, not $0.' }
+        services:
+          type: array
+          items:
+            type: object
+            required: [service, cost_usd, last_7d_usd, prior_7d_usd]
+            properties:
+              service: { type: string }
+              cost_usd: { type: number, format: double }
+              last_7d_usd: { type: number, format: double }
+              prior_7d_usd: { type: number, format: double }
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [connector_id, account_known, outcome, priced, days_reported]
+            properties:
+              connector_id: { type: string }
+              account_id: { type: string }
+              account_known: { type: boolean }
+              outcome: { type: string, description: 'The last collection outcome, as in GET /api/cost/status.' }
+              priced: { type: boolean }
+              cost_usd: { type: number, format: double, description: 'Absent when priced is false.' }
+              days_reported: { type: integer }
+              latest_date: { type: string, format: date }
+        week:
+          type: object
+          required: [known, last_7d_usd, prior_7d_usd]
+          description: 'The last 7 complete days against the 7 before. Compare only when known is true.'
+          properties:
+            known: { type: boolean }
+            reason: { type: string }
+            last_7d_start: { type: string, format: date }
+            last_7d_end: { type: string, format: date }
+            prior_7d_start: { type: string, format: date }
+            prior_7d_end: { type: string, format: date }
+            last_7d_usd: { type: number, format: double }
+            prior_7d_usd: { type: number, format: double }
+    CostOpportunities:
+      type: object
+      required: [kind, source, pricing_basis, currency, period, monthly_usd, priced, not_priced, stale, truncated, items]
+      properties:
+        kind: { type: string, enum: [estimated] }
+        source: { type: string }
+        pricing_basis: { type: string }
+        currency: { type: string }
+        period: { type: string, enum: [month] }
+        monthly_usd: { type: number, format: double, description: 'Sum over priced, non-stale items.' }
+        priced: { type: integer }
+        not_priced: { type: integer }
+        stale: { type: integer }
+        truncated: { type: boolean, description: 'More idle resources exist than were read; monthly_usd is a floor.' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CostOpportunity' }
+    CostOpportunity:
+      type: object
+      required: [asset_id, asset_path, name, type, region, account_id, reason, evidence, action, priced, owner_known, environment, stale]
+      properties:
+        asset_id: { type: string }
+        asset_path: { type: string, description: 'The asset page in the UI, relative to the Vulngraph origin.' }
+        name: { type: string }
+        type: { type: string }
+        region: { type: string }
+        account_id: { type: string }
+        reason: { type: string, enum: [unattached_volume, unassociated_ip] }
+        evidence: { type: string }
+        action: { type: string }
+        priced: { type: boolean }
+        monthly_usd: { type: number, format: double, description: 'Estimated; absent when priced is false.' }
+        price_basis: { type: string }
+        not_priced_reason: { type: string }
+        owner: { type: string }
+        owner_known: { type: boolean }
+        environment: { type: string, enum: [prod, staging, dev, unknown] }
+        last_seen: { type: string, format: date-time }
+        stale: { type: boolean }
     CostStatus:
       type: object
       required: [connectors, snapshots_total, collected, required_iam_permission, collection_state]

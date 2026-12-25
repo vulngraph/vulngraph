@@ -511,6 +511,10 @@ func newMux(h Handlers) *http.ServeMux {
 		// Per-connector collection outcome plus IAM permission needs, so a
 		// permission denial never renders as "no cost anomalies".
 		mux.HandleFunc("GET /api/cost/status", authH.RequireAuth(h.CostData.Status))
+		// Billed spend (actual, Cost Explorer) and idle-resource savings
+		// (estimated, list prices): the Cost page's two dollar sections.
+		mux.HandleFunc("GET /api/cost/summary", authH.RequireAuth(h.CostData.Summary))
+		mux.HandleFunc("GET /api/cost/opportunities", authH.RequireAuth(h.CostData.OpportunitiesList))
 	}
 
 	return mux

@@ -19,6 +19,7 @@ import (
 type Repo interface {
 	SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error
 	ListRecent(ctx context.Context, connectorID string, days int) ([]CostSnapshot, error)
+	ListWindow(ctx context.Context, days int) ([]CostSnapshot, error)
 	DetectAnomalies(ctx context.Context, connectorID string) ([]CostAnomaly, error)
 	SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error)
 	SaveStatus(ctx context.Context, st CollectStatus) error
@@ -37,6 +38,7 @@ const statusWriteTimeout = 10 * time.Second
 // Service provides cost data collection and anomaly detection.
 type Service struct {
 	repo Repo
+	idle IdleSource
 	now  func() time.Time
 }
 

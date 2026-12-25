@@ -45,6 +45,12 @@ const TRAVERSABLE = new Set([
 // that role (the graph's two-hop pod → ServiceAccount → role step).
 const RUNS_AS = new Set(["executes_as", "has_role"]);
 
+// A target that can escalate is not where the attacker stops: the path goes
+// on along its escalation edges to the role it escalates to, rather than
+// ending at the first identity (internet → instance → role, one hop short of
+// the admin role that role can become).
+const ESCALATES = new Set(["can_escalate", "can_escalate_to"]);
+
 function toxicIdentitiesOf(byId: Map<string, GraphViewNode>, edges: GraphViewEdge[]): Set<string> {
   const runsAs = new Map<string, string[]>();
   for (const e of edges) {
@@ -141,6 +147,21 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
     }
     if (!hit) continue;
 
+    // A target continues along its escalation edges, never back onto a node
+    // already on the path.
+    const toxicHit = toxicIdentities.has(hit);
+    let pathRisk = byId.get(hit)?.risk ?? 0;
+    const onPath = new Set([hit]);
+    for (let c = hit; c !== entry.id; c = prev.get(c)!.from) onPath.add(prev.get(c)!.from);
+    for (;;) {
+      const step = (adj.get(hit) ?? []).find((a) => ESCALATES.has(a.via) && !onPath.has(a.target));
+      if (!step) break;
+      prev.set(step.target, { from: hit, key: step.key, via: step.via });
+      onPath.add(step.target);
+      hit = step.target;
+      pathRisk = Math.max(pathRisk, byId.get(hit)?.risk ?? 0);
+    }
+
     // Rebuild the chain entry → hit.
     const chain: { id: string; via?: string }[] = [{ id: hit }];
     const edgeKeys = new Set<string>();
@@ -175,11 +196,11 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
       hops.unshift({ id: e.target, label: n?.label ?? e.target, sub: n?.sub });
       edgeKeys.add(`${e.source}->${e.target}-${exposure}`);
     }
-    const targetRisk = byId.get(hit)?.risk ?? 80;
+    const targetRisk = byId.get(hit)?.risk === undefined && pathRisk === 0 ? 80 : pathRisk;
     let severity = severityFor(targetRisk);
     // The combination is the point: a low-risk role a reachable workload runs as,
     // with a privilege-escalation path, is still at least high.
-    if (toxicIdentities.has(hit) && severity === "medium") severity = "high";
+    if (toxicHit && severity === "medium") severity = "high";
     paths.push({ id: seqKey, hops, edgeKeys, severity, targetRisk });
   }
 

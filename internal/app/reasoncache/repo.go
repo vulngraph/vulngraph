@@ -1,6 +1,7 @@
 package reasoncache
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -108,6 +109,7 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 		SafetyBand:            e.SafetyBand,
 		EscalationReason:      e.EscalationReason,
 		ContextFingerprint:    e.ContextFingerprint,
+		LogicVersion:          cmp.Or(e.LogicVersion, LogicVersion),
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
@@ -164,5 +166,6 @@ func entryFromRow(row sqlcgen.ReasoningCache) Entry {
 		SafetyBand:            row.SafetyBand,
 		DecidedAt:             row.DecidedAt,
 		EscalationReason:      row.EscalationReason,
+		LogicVersion:          row.LogicVersion,
 	}
 }

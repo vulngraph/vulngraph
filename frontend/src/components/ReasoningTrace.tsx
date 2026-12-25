@@ -71,11 +71,17 @@ export function ReasoningTrace({ reasoning, liveBlast }: { reasoning: Reasoning;
     {
       n: 3,
       name: "Reason → plan",
-      detail: r.summary || r.rationale || "Plan proposed.",
-      sub: r.summary && r.rationale ? r.rationale : undefined,
-      caveat: withdrawn
-        ? "This plan was reasoned over a blast radius of 0 that is now unmeasured: anything it says about a zero or empty blast radius does not hold. It is re-reasoned on the next decision."
-        : undefined,
+      // A stale plan was decided under older reasoning logic: it is never shown
+      // as the current rationale, only as the superseded text it is.
+      detail: r.stale
+        ? `Superseded plan (${r.logic_version ? `reasoning logic ${r.logic_version}` : "an unrecorded logic version"}, current ${r.current_logic_version ?? "unknown"}): ${r.stale_summary || r.stale_rationale || "no text recorded"}`
+        : r.summary || r.rationale || "Plan proposed.",
+      sub: r.stale ? (r.stale_summary && r.stale_rationale ? r.stale_rationale : undefined) : r.summary && r.rationale ? r.rationale : undefined,
+      caveat: r.stale
+        ? `Stale: ${r.stale_reason ?? "decided under older reasoning logic"}. ${r.requeued ? "A fresh decision is queued." : "A fresh decision is queued on the next read."}`
+        : withdrawn
+          ? "This plan was reasoned over a blast radius of 0 that is now unmeasured: anything it says about a zero or empty blast radius does not hold. It is re-reasoned on the next decision."
+          : undefined,
       badge: {
         text: labelAction(r.action_class, "plan"),
         tone: "text-teal border-teal/30 bg-teal/10",

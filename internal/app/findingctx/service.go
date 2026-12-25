@@ -50,6 +50,12 @@ type Notes interface {
 	ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 }
 
+// Requeuer queues a fresh decision for a finding. jobs.Enqueuer implements
+// it.
+type Requeuer interface {
+	RequeueDecide(ctx context.Context, f finding.Finding) error
+}
+
 // Installs reads where a package or container image is installed.
 // asset.Service implements it.
 type Installs interface {
@@ -68,6 +74,7 @@ type Service struct {
 	ownership        OwnershipEdges
 	resourceFindings ResourceFindings
 	installs         Installs // nil => install locations unknown
+	requeue          Requeuer // nil => a stale plan is shown stale, not requeued
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -81,6 +88,9 @@ func (s *Service) WithSuppressions(sp Suppressions) *Service { s.suppressions = 
 // WithInstalls wires the install-locations read the Where summary of a
 // package or container image finding names. Without it they are unknown.
 func (s *Service) WithInstalls(i Installs) *Service { s.installs = i; return s }
+
+// WithRequeuer wires the decision requeue a stale plan triggers.
+func (s *Service) WithRequeuer(r Requeuer) *Service { s.requeue = r; return s }
 
 // WithNotes wires the notes read. Without it NotesKnown is false.
 func (s *Service) WithNotes(n Notes) *Service { s.notes = n; return s }
@@ -270,6 +280,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 			DecidedAt:  reasonEntry.DecidedAt,
 		}
 		reconcileBlast(out.Reasoning, pack.Blast)
+		s.markStale(ctx, f, out.Reasoning, reasonEntry)
 	}
 	_, scoped := estatescope.From(ctx)
 	out.Where = buildWhere(out, scoped)

@@ -841,6 +841,22 @@ components:
             cove_concerns: { type: array, items: { type: string } }
             safety_band: { type: string, description: "How risky applying the plan is — safe | caution | risky." }
             decided_at: { type: string, format: date-time }
+            stale:
+              type: boolean
+              description: >-
+                True when the plan was decided under an older reasoning logic
+                version than the current one, which may read the evidence
+                differently. summary and rationale are then empty: the plan is
+                not the current rationale, and its text is under stale_summary
+                and stale_rationale. A fresh decision is queued (requeued).
+            logic_version:
+              type: string
+              description: The reasoning logic version a stale plan was decided under; absent when none was recorded.
+            current_logic_version: { type: string, description: "The current reasoning logic version, beside a stale plan." }
+            stale_reason: { type: string, description: "Why the plan is stale, naming both versions." }
+            stale_summary: { type: string, description: "A stale plan's summary, kept for reference, never the current rationale." }
+            stale_rationale: { type: string, description: "A stale plan's rationale, kept for reference, never the current rationale." }
+            requeued: { type: boolean, description: "True when this read queued a fresh decision for a stale plan." }
         exposure:
           type: object
           properties:

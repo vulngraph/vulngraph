@@ -4367,6 +4367,20 @@ export interface components {
                 safety_band?: string;
                 /** Format: date-time */
                 decided_at?: string;
+                /** @description True when the plan was decided under an older reasoning logic version than the current one, which may read the evidence differently. summary and rationale are then empty: the plan is not the current rationale, and its text is under stale_summary and stale_rationale. A fresh decision is queued (requeued). */
+                stale?: boolean;
+                /** @description The reasoning logic version a stale plan was decided under; absent when none was recorded. */
+                logic_version?: string;
+                /** @description The current reasoning logic version, beside a stale plan. */
+                current_logic_version?: string;
+                /** @description Why the plan is stale, naming both versions. */
+                stale_reason?: string;
+                /** @description A stale plan's summary, kept for reference, never the current rationale. */
+                stale_summary?: string;
+                /** @description A stale plan's rationale, kept for reference, never the current rationale. */
+                stale_rationale?: string;
+                /** @description True when this read queued a fresh decision for a stale plan. */
+                requeued?: boolean;
             };
             exposure: {
                 /** @description Current finding evidence of a public grant or endpoint. */

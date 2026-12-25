@@ -32,10 +32,17 @@ func (f fakeContext) Context(context.Context, finding.Finding) (respond.ContextP
 type fakeReason struct {
 	entry reasoncache.Entry
 	err   error
+	// unversioned serves the entry as a row written before logic versions
+	// were recorded; otherwise an entry with no version is a current one.
+	unversioned bool
 }
 
 func (f fakeReason) Get(context.Context, string) (reasoncache.Entry, error) {
-	return f.entry, f.err
+	e := f.entry
+	if e.LogicVersion == "" && !f.unversioned {
+		e.LogicVersion = reasoncache.LogicVersion
+	}
+	return e, f.err
 }
 
 type fakeFactors struct {

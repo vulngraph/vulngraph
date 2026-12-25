@@ -163,4 +163,17 @@ type Reasoning struct {
 	// safe|caution|risky (respond/impact.go). Empty when not yet reasoned.
 	SafetyBand string
 	DecidedAt  time.Time
+	// Stale says the plan was decided under an older reasoning logic version
+	// (LogicVersion; "" when none was recorded) than the current one
+	// (CurrentLogicVersion). Its Summary and Rationale are then withheld, never
+	// served as the live rationale beside evidence that may contradict them:
+	// they are kept in StaleSummary and StaleRationale, under StaleReason.
+	// Requeued says a fresh decision was queued by this read.
+	Stale               bool
+	LogicVersion        string
+	CurrentLogicVersion string
+	StaleReason         string
+	StaleSummary        string
+	StaleRationale      string
+	Requeued            bool
 }

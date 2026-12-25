@@ -217,6 +217,17 @@ type reasoningResp struct {
 	CoVeConcerns                []string  `json:"cove_concerns,omitempty"`
 	SafetyBand                  string    `json:"safety_band,omitempty"`
 	DecidedAt                   time.Time `json:"decided_at"`
+	// Stale is true when the plan was decided under an older reasoning logic
+	// version than the current one: summary and rationale are then empty, the
+	// old text is under stale_summary and stale_rationale, and stale_reason
+	// says which versions. requeued says a fresh decision was queued.
+	Stale               bool   `json:"stale"`
+	LogicVersion        string `json:"logic_version,omitempty"`
+	CurrentLogicVersion string `json:"current_logic_version,omitempty"`
+	StaleReason         string `json:"stale_reason,omitempty"`
+	StaleSummary        string `json:"stale_summary,omitempty"`
+	StaleRationale      string `json:"stale_rationale,omitempty"`
+	Requeued            bool   `json:"requeued,omitempty"`
 }
 
 // impactResp is the "safe to fix" context: what depends on the resource, whether
@@ -533,6 +544,10 @@ func ToResponse(fc FindingContext) Response {
 			BlastRadiusLowerBoundReason: fc.Reasoning.BlastRadiusLowerBoundReason,
 			CoVeConcerns:                fc.Reasoning.CoVeConcerns,
 			SafetyBand:                  fc.Reasoning.SafetyBand, DecidedAt: fc.Reasoning.DecidedAt,
+			Stale: fc.Reasoning.Stale, LogicVersion: fc.Reasoning.LogicVersion,
+			CurrentLogicVersion: fc.Reasoning.CurrentLogicVersion, StaleReason: fc.Reasoning.StaleReason,
+			StaleSummary: fc.Reasoning.StaleSummary, StaleRationale: fc.Reasoning.StaleRationale,
+			Requeued: fc.Reasoning.Requeued,
 		}
 	}
 	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)

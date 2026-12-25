@@ -54,6 +54,15 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 	// safety_band must survive the round-trip — the Decisions "Safe to Fix" list
 	// reads it from here, and its absence is what made that list always empty.
 	require.Equal(t, "safe", got.SafetyBand)
+	require.Equal(t, LogicVersion, got.LogicVersion, "a fresh decision is recorded under the current logic version")
+	require.False(t, got.Stale())
+
+	// A decision carried forward keeps the version it was decided under.
+	require.NoError(t, svc.Put(ctx, Entry{FindingID: id, Fingerprint: "fp-old", ActionClass: "observe", DecidedAt: now, LogicVersion: "v1"}))
+	got, err = svc.Get(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "v1", got.LogicVersion)
+	require.True(t, got.Stale())
 
 	// Upsert overwrites by finding_id.
 	require.NoError(t, svc.Put(ctx, Entry{FindingID: id, Fingerprint: "fp-2", ActionClass: "observe", DecidedAt: now}))

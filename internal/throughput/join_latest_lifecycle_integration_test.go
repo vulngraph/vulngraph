@@ -17,7 +17,7 @@ import (
 // Unique checks make the expected representative row unambiguous. The oracle
 // uses the current observations below, not either SQL implementation.
 func latestLifecycleOracle(current []finding.Finding, enrichment map[string]finding.Enrichment) (finding.Summary, []finding.Cluster) {
-	s := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}}
+	s := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}, ByMustFixClass: map[string]int{}}
 	var clusters []finding.Cluster
 	for _, f := range current {
 		if !f.ResolvedAt.IsZero() {
@@ -32,6 +32,7 @@ func latestLifecycleOracle(current []finding.Finding, enrichment map[string]find
 		s.BySeverity[f.Severity]++
 		s.ByOwner[owner]++
 		s.ByEnvironment[e.Environment]++
+		s.ByMustFixClass[e.MustFixClass]++
 		if e.ScoreBand != "" {
 			s.ByBand[e.ScoreBand]++
 		} else {

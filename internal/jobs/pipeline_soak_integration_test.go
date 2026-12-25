@@ -58,7 +58,7 @@ func TestPipelineSoak(t *testing.T) {
 	// Reset only before this run; no backlog is removed during the soak.
 	_, err = pool.Exec(ctx, "DELETE FROM river_job")
 	require.NoError(t, err)
-	r := &soakReport{Version: 1, FixtureVersion: 4, Commit: os.Getenv("PERF_COMMIT"), Platform: runtime.GOOS + "/" + runtime.GOARCH,
+	r := &soakReport{Version: 1, FixtureVersion: 5, Commit: os.Getenv("PERF_COMMIT"), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		GoVersion: runtime.Version(), GoMaxProcs: runtime.GOMAXPROCS(0), MinimumSeconds: seconds,
 		CHConcurrency: chConcurrency,
 		MaxPending:    map[string]int{}, Deferred: map[string]int{}}

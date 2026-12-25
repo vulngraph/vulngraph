@@ -30,6 +30,12 @@ import (
 
 // Only the upstream API is substituted. The River workers, database adapters,
 // scorer, correlation rules and native graph execute their production code.
+// soakFirstSeen is when the soak's estate was first seen: before the run, as
+// in steady state. A blast walk stands only behind a sweep whose view was taken
+// asset.FirstSeenInsertMargin after the asset was first seen (asset.SweepCovers);
+// assets recorded or first seen during the run are unmeasured, by design.
+var soakFirstSeen = time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+
 type soakCollector struct {
 	kind      connector.Type
 	data      []byte
@@ -51,6 +57,15 @@ func (c *soakCollector) Collect(ctx context.Context, _ map[string]string) (colle
 	out, err := readRecordedCollection(ctx, c.kind, c.data)
 	if err != nil {
 		return collect.Result{}, err
+	}
+	for i := range out.Assets {
+		a := &out.Assets[i]
+		if a.DiscoveredAt.Unix() <= 0 || a.DiscoveredAt.After(soakFirstSeen) {
+			a.DiscoveredAt = soakFirstSeen
+		}
+		if a.FirstDiscoveredAt.Unix() <= 0 || a.FirstDiscoveredAt.After(soakFirstSeen) {
+			a.FirstDiscoveredAt = soakFirstSeen
+		}
 	}
 	revision := c.revision.Load()
 	for i := 0; i < len(out.Assets); i += 100 {

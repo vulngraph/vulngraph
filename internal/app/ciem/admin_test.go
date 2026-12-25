@@ -123,8 +123,12 @@ func TestAnalyze_AdminVerdict(t *testing.T) {
 		}, org: &standalone, want: admin},
 		{name: "iam user with *:*", typ: "iam_user", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAll)) }, org: &standalone, want: admin},
 		{name: "iam:* can attach AdministratorAccess to itself, so it is never not admin", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowIAM)) }, org: &standalone, want: grant},
-		{name: "a policy write on itself is admin-equivalent", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowStatement("iam:AttachRolePolicy", "*"))) }, org: &standalone, want: grant},
-		{name: "a policy write only on other roles is not", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowStatement("iam:AttachRolePolicy", "arn:aws:iam::111:role/other"))) }, org: &standalone, want: notAdmin},
+		{name: "a policy write on itself is admin-equivalent", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowStatement("iam:AttachRolePolicy", "*")))
+		}, org: &standalone, want: grant},
+		{name: "a policy write only on other roles is not", pol: func(t *testing.T) string {
+			return policySet(t, policyEntry(t, "identity", allowStatement("iam:AttachRolePolicy", "arn:aws:iam::111:role/other")))
+		}, org: &standalone, want: notAdmin},
 		{name: "NotAction allow widens to * but is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowNotIAM)) }, org: &standalone, want: grant},
 		{name: "conditional *:* is not proof", pol: func(t *testing.T) string { return policySet(t, policyEntry(t, "identity", allowAllMFA)) }, org: &standalone, want: grant},
 		// Denies: a narrow one leaves admin and is noted; one covering a

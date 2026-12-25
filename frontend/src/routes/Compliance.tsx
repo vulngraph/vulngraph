@@ -538,6 +538,16 @@ function FailingRow({ status: c, clusters }: { status: ControlStatus; clusters: 
   );
 }
 
+// findingsLinkNote says how View findings differs from the resource count
+// beside it: the list holds the check's live findings, one or more per
+// resource, and an exception sets a resource aside from the control, not its
+// findings from the list.
+export function findingsLinkNote(f: Pick<FailingCheck, "intended">): string {
+  return f.intended > 0
+    ? `View findings lists every live finding of the check, one or more per resource, the ${f.intended} marked intended included`
+    : "View findings lists every live finding of the check, one or more per resource";
+}
+
 // FailingCheckCard is one failing check of an expanded control. Its resource
 // list is one read per check (about 0.8s each), so a control with many checks
 // (privilege escalation has 23) fired them all at once and queued them behind
@@ -562,6 +572,7 @@ function FailingCheckCard({ controlId, check: f, cluster: cl, autoLoad }: { cont
             fails on {resourcesLabel(f.resources)}
             {f.intended > 0 && <>, {f.intended} more marked intended</>}
           </div>
+          <div className="mt-0.5 text-[11px] text-text-3" data-testid="findings-link-note">{findingsLinkNote(f)}</div>
           <div className="mt-0.5 text-[11px] text-text-3" data-testid="graded-findings">
             {gradedLabel(f)}
             {f.catalog_severity && <span> · catalog severity {f.catalog_severity}</span>}
@@ -584,6 +595,7 @@ function FailingCheckCard({ controlId, check: f, cluster: cl, autoLoad }: { cont
           <Link
             to="/investigate/findings"
             search={findingsListSearch({ checks: f.check_id, live: true })}
+            title={findingsLinkNote(f)}
             className="rounded border border-teal/30 bg-teal/10 px-2 py-1 text-[11px] text-teal hover:bg-teal/20"
           >
             View findings →

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
+import { findingsLinkNote } from "./Compliance";
 
 type Ctl = {
   control: { id: string; title: string; check_ids: string[]; frameworks: string[] };
@@ -181,6 +182,8 @@ test("expanding a failing control lists each failing check with its fix and a li
   expect(qs.map((s) => s.get("checks"))).toEqual(["aws-privesc-18", "aws-privesc-02"]);
   expect(qs.every((s) => s.get("live") === "true" && !s.has("q"))).toBe(true);
   expect(qs.every((s) => s.get("view") === "all")).toBe(true);
+  // The list counts findings, not the resources beside it: the card says so.
+  expect(cards[0]).toHaveTextContent("View findings lists every live finding of the check, one or more per resource");
   // The cluster's 997 instances never appear as a control-level count that
   // links to a single check's findings.
   expect(screen.queryByText(/997/)).not.toBeInTheDocument();
@@ -472,4 +475,11 @@ test("a cloud with an excluded region reads assessed, and the scope statement na
     "coverage gap: not assessed in me-south-1 (unreachable from the collector's network, never read; aws-staging)");
   expect(scope).toHaveTextContent("a pass does not cover these");
   expect(within(scope).queryByTestId("stale-clouds")).not.toBeInTheDocument();
+});
+
+// An exception sets a resource aside from the control, not its findings from
+// the list, so the note names the intended resources the list still holds.
+test("the findings link note names the intended resources it includes", () => {
+  expect(findingsLinkNote({ intended: 2 })).toMatch(/the 2 marked intended included/);
+  expect(findingsLinkNote({ intended: 0 })).not.toMatch(/intended/);
 });

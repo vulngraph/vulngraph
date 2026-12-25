@@ -404,7 +404,8 @@ export function Findings() {
           {checks.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded border border-teal/60 bg-teal/5 px-2 py-0.5 text-[11px] text-teal">
               {checks.length === 1 ? checks[0] : `${checks.length} checks`}
-              <button onClick={() => setParam("checks", "")} aria-label="Clear the check filter" className="hover:text-red">✕</button>
+              {/* live evidence narrows one check: without the check it is a 400, so it goes too. */}
+              <button onClick={() => setParams({ checks: "", live: "" })} aria-label="Clear the check filter" className="hover:text-red">✕</button>
             </span>
           )}
           {live && (

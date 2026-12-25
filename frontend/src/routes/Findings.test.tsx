@@ -873,4 +873,9 @@ test("a compliance link lists one check's live evidence", async () => {
   await waitFor(() =>
     expect(seen.some((p) => p.get("live_only") === "true" && p.get("checks") === "aws-sg-open")).toBe(true));
   expect(await screen.findByText("live evidence only")).toBeInTheDocument();
+
+  // live evidence narrows one check: clearing the check clears it too, so the
+  // list never asks for live_only without a check (a 400).
+  fireEvent.click(screen.getByRole("button", { name: "Clear the check filter" }));
+  await waitFor(() => expect(screen.queryByText("live evidence only")).not.toBeInTheDocument());
 });

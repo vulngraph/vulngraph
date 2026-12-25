@@ -366,7 +366,7 @@ func stagedContextRefs(rule Rule) map[string][]stagedContextRef {
 			// An Azure VM names its NSGs inside the nic_nsgs JSON and matches
 			// them case-insensitively, which no exact condition here mirrors.
 			// A load balancer's listeners are graded against its groups (lb_exposure.go).
-			"security_group": {{pages: []string{"ec2_instance", "load_balancer"}, kind: refList, keys: []string{"security_groups"}}, {pages: []string{"azure_vm"}}},
+			"security_group": {{pages: []string{"ec2_instance", "ecs_service", "load_balancer"}, kind: refList, keys: []string{"security_groups"}}, {pages: []string{"azure_vm"}}},
 			// A firewall governs instances of its own project only.
 			"gcp_effective_firewalls": {{pages: []string{"gce_instance"}, kind: refAccount}},
 			"gcp_firewall":            {{pages: []string{"gce_instance"}, kind: refAccount}},

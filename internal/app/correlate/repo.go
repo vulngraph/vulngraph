@@ -172,7 +172,7 @@ var metadataProjectedKeys = []string{
 	"account_id", "address", "allowed", "custom_name", "denied", "deny_world", "direction",
 	"destination_ranges", "firewall_rules_complete", "network_interfaces", "nsg_rules_complete", "network_interfaces_complete", "direct_public_ip",
 	"disabled", "drift", "exec_role", "external_ip_configured", "federated_provider", "group_policies", "group_policies_complete",
-	"iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules",
+	"container_ports", "iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules",
 	"internet_exportable", "ipv6_addresses", "kind", "listener_forwarding", "live_type", "load_balancer_arns", "manifest_key", "match", "module_path", "module_ref", "module_source", "namespace",
 	"oci_primary_ipv4_path", "effective_rules", "effective_revision", "network_owner",
 	"network", "network_tags", "nic_nsgs", "nsg_ids", "oidc_issuer", "oidc_provider_arn",

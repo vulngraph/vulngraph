@@ -152,6 +152,20 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 				continue
 			}
 		}
+		// An ECS service's public task IP is graded against its tasks'
+		// security groups (ecs_exposure.go). Unread, the address-only tier.
+		if a.Type == "ecs_service" {
+			if edge, demotion, handled := ecsServiceExposure(g, a); handled {
+				if demotion != "" {
+					if !emitDemotion(Demotion{AssetID: a.ID, AssetType: a.Type, Reason: demotion}) {
+						return
+					}
+				} else if !emitEdge(edge) {
+					return
+				}
+				continue
+			}
+		}
 		tier := asset.ExposureEdgeTier(a.Metadata)
 		if tier == asset.PublicAccessNone {
 			continue

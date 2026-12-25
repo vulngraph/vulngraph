@@ -11,6 +11,11 @@ const PREFIX = "graph.chat.";
 // writing, so a panel still mounted while the login screen takes over (a
 // stream ending after a 401) cannot put the transcript back.
 let generation = 0;
+// signedOut is set by a clear and lifted by resumeChatStorage when the sign-in
+// screen shows. Between the two the shell can still hold the old user (a
+// failed logout keeps it; a lazy panel can mount before /me answers 401), and
+// a store opened then must not write either.
+let signedOut = false;
 
 export type ChatField = "sessions" | "active";
 
@@ -20,7 +25,7 @@ export interface ChatStore {
 }
 
 export function openChatStore(userId: string): ChatStore {
-  const opened = generation;
+  const opened = signedOut ? -1 : generation;
   const key = (field: ChatField) => `${PREFIX}${userId}.${field}`;
   return {
     load(field) {
@@ -46,6 +51,7 @@ export function openChatStore(userId: string): ChatStore {
 // clearChatStorage removes every user's chat keys and retires every open store.
 export function clearChatStorage() {
   generation++;
+  signedOut = true;
   try {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -56,4 +62,11 @@ export function clearChatStorage() {
   } catch {
     // Unavailable storage holds nothing to clear.
   }
+}
+
+// resumeChatStorage lets stores opened from now on persist again. The sign-in
+// screen calls it: while it shows, no user is on screen, so the next panel to
+// open belongs to a fresh sign-in.
+export function resumeChatStorage() {
+  signedOut = false;
 }

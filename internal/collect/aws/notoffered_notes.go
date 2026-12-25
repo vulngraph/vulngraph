@@ -5,6 +5,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -34,6 +35,31 @@ func noteNotOffered(ctx context.Context, scope, what string) {
 	n.mu.Unlock()
 }
 
+// unreadTypes are the asset types a regional task did not read because a
+// listing that emits them is not offered where it looked (offeredOrNone).
+// The task's other types were read, so its family is still proven complete
+// for them (regionalServiceTasks); these keep their last-known rows.
+type unreadTypes struct {
+	mu    sync.Mutex
+	types map[string]bool
+}
+
+type unreadTypesKey struct{}
+
+// withUnreadTypes returns ctx for one regional task and the set its
+// not-offered listings fill.
+func withUnreadTypes(ctx context.Context) (context.Context, *unreadTypes) {
+	u := &unreadTypes{types: map[string]bool{}}
+	return context.WithValue(ctx, unreadTypesKey{}, u), u
+}
+
+// read is types without those not read.
+func (u *unreadTypes) read(types []string) []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(types), func(t string) bool { return u.types[t] })
+}
+
 // skipNotOffered reports whether a listing's err is the service saying it
 // does not implement the listing in scope (unsupportedOperation), on an
 // endpoint the SDK resolved itself; if so it records the listing as not
@@ -52,14 +78,21 @@ func skipNotOffered(ctx context.Context, scope, what string, err error) bool {
 	return true
 }
 
-// offeredOrNone is one listing of a multi-listing collector: a listing the
-// region does not offer (skipNotOffered) holds nothing there, so the
-// collector goes on with the rest instead of failing them all with it.
-func offeredOrNone[T any](ctx context.Context, region, what string, list []T, err error) ([]T, error) {
-	if err != nil && skipNotOffered(ctx, region, what, err) {
-		return nil, nil
+// offeredOrNone is one listing of a multi-listing collector, which emits
+// assets of assetType: a listing the region does not offer (skipNotOffered)
+// holds nothing there, so the collector goes on with the rest instead of
+// failing them all with it. assetType is then not read in the task, so it is
+// left out of what the task proves complete.
+func offeredOrNone[T any](ctx context.Context, region, what, assetType string, list []T, err error) ([]T, error) {
+	if err == nil || !skipNotOffered(ctx, region, what, err) {
+		return list, err
 	}
-	return list, err
+	if u, _ := ctx.Value(unreadTypesKey{}).(*unreadTypes); u != nil {
+		u.mu.Lock()
+		u.types[assetType] = true
+		u.mu.Unlock()
+	}
+	return nil, nil
 }
 
 // applyNotOffered puts the noted reads in result, sorted. Called with n.mu

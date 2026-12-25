@@ -125,7 +125,7 @@ func readSageMakerMonitoring(ctx context.Context, client sageMakerMonitoringAPI,
 	var out []asset.Asset
 	for _, jt := range monitoringJobTypes(client) {
 		defs, err := listJobDefinitions(ctx, jt)
-		if defs, err = offeredOrNone(ctx, region, "sagemaker "+jt.jobType+" job definitions", defs, err); err != nil {
+		if defs, err = offeredOrNone(ctx, region, "sagemaker "+jt.jobType+" job definitions", "sagemaker_monitoring_job_definition", defs, err); err != nil {
 			return nil, fmt.Errorf("readSageMakerMonitoring: %s: %w", jt.jobType, err)
 		}
 		mds := describeAll(ctx, region, jt.action, defs, func(r listedResource) (map[string]string, error) {
@@ -144,7 +144,7 @@ func readSageMakerMonitoring(ctx context.Context, client sageMakerMonitoringAPI,
 	}
 
 	schedules, err := listMonitoringSchedules(ctx, client)
-	if schedules, err = offeredOrNone(ctx, region, "sagemaker monitoring schedules", schedules, err); err != nil {
+	if schedules, err = offeredOrNone(ctx, region, "sagemaker monitoring schedules", "sagemaker_monitoring_schedule", schedules, err); err != nil {
 		return nil, fmt.Errorf("readSageMakerMonitoring: %w", err)
 	}
 	mds := describeAll(ctx, region, "sagemaker:DescribeMonitoringSchedule", schedules, func(r listedResource) (map[string]string, error) {
@@ -157,7 +157,7 @@ func readSageMakerMonitoring(ctx context.Context, client sageMakerMonitoringAPI,
 	out = append(out, listedAssets(mds, schedules, "sagemaker_monitoring_schedule", region, accountID, now)...)
 
 	groups, err := listFeatureGroups(ctx, client)
-	if groups, err = offeredOrNone(ctx, region, "sagemaker feature groups", groups, err); err != nil {
+	if groups, err = offeredOrNone(ctx, region, "sagemaker feature groups", "sagemaker_feature_group", groups, err); err != nil {
 		return nil, fmt.Errorf("readSageMakerMonitoring: %w", err)
 	}
 	mds = describeAll(ctx, region, "sagemaker:DescribeFeatureGroup", groups, func(r listedResource) (map[string]string, error) {

@@ -1944,15 +1944,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRegionalServiceTasks", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/regional_services.go",
-		Old:  "if svc.family != \"\" && !partial {",
-		New:  "if svc.family != \"\" {",
+		Old:  "svc.family != \"\" && !partial && len(read) > 0 {",
+		New:  "svc.family != \"\" && len(read) > 0 {",
 		Why:  "a run whose sub-listing failed would mark its family complete, so absent resources read as deleted",
 	},
 	{
 		Guard: "TestRegionalServiceTasks", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/regional_services.go",
-		Old:  "case err != nil && svc.regionLimited && !overridden &&\n\t\t\t\t(errors.Is(err, errServiceNotSetUp) || unsupportedOperation(err) || endpointNotFound(err, svc.host(region))):",
-		New:  "case err != nil && !overridden &&\n\t\t\t\t(errors.Is(err, errServiceNotSetUp) || unsupportedOperation(err) || endpointNotFound(err, svc.host(region))):",
+		Old:  "case err != nil && svc.regionLimited && !overridden &&\n\t\t\t\t(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):",
+		New:  "case err != nil && !overridden &&\n\t\t\t\t(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):",
 		Why:  "a DNS firewall's NXDOMAIN on an everywhere-service (KMS, RDS, DynamoDB) would withdraw it as not offered: a clean, empty region instead of a partial sweep",
 	},
 	{
@@ -15057,13 +15057,6 @@ var mutations = []Mutation{
 		Why:  "region-read rows go unstamped, so a left-out region's rows are swept as unseen and the region reads clean",
 	},
 	{
-		Guard: "TestUnsupportedOperationIsWithdrawn", Pkg: "./internal/collect/aws",
-		File: "internal/collect/aws/regional_services.go",
-		Old:  "(errors.Is(err, errServiceNotSetUp) || unsupportedOperation(err) || endpointNotFound(err, svc.host(region))):",
-		New:  "(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):",
-		Why:  "a service a region does not run answers UnknownOperationException, and the connector stays partial on every sync for it",
-	},
-	{
 		Guard: "TestUnsupportedOperation", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/notoffered.go",
 		Old:  "\t\treturn code >= http.StatusBadRequest && code < http.StatusInternalServerError\n",
@@ -15080,14 +15073,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReadSageMaker_ListingNotOfferedIsNA", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/sagemaker.go",
-		Old:  "if models, err = offeredOrNone(ctx, region, \"sagemaker models\", models, err); err != nil {",
+		Old:  "if models, err = offeredOrNone(ctx, region, \"sagemaker models\", \"sagemaker_model\", models, err); err != nil {",
 		New:  "if err != nil {",
 		Why:  "a region without one SageMaker listing fails the whole service, so the listings it does run go unread and the connector partial",
 	},
 	{
 		Guard: "TestCollectRDSPosture_ProxiesNotOfferedIsNA", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/rds_posture.go",
-		Old:  "if proxies, err = offeredOrNone(ctx, region, \"rds proxies\", proxies, err); err == nil {",
+		Old:  "if proxies, err = offeredOrNone(ctx, region, \"rds proxies\", \"rds_proxy\", proxies, err); err == nil {",
 		New:  "if err == nil {",
 		Why:  "a region without RDS Proxy answers InvalidAction, and every sync of the connector is partial for proxies that cannot exist there",
 	},
@@ -15118,6 +15111,27 @@ var mutations = []Mutation{
 		Old:  "\tif slices.Equal(next, c.NotOffered) {\n\t\treturn\n\t}\n",
 		New:  "",
 		Why:  "every sync rewrites an unchanged N/A set",
+	},
+	{
+		Guard: "TestNotOfferedListingLeavesOnlyItsTypesIncomplete", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/regional_services.go",
+		Old:  "if read := unread.read(svc.types); svc.family",
+		New:  "if read := svc.types; svc.family",
+		Why:  "a SageMaker listing a region does not offer marks its type read with 0, so its stored rows are retired as deleted",
+	},
+	{
+		Guard: "TestNotOfferedListingLeavesOnlyItsTypesIncomplete", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/regional_services.go",
+		Old:  "!partial && len(read) > 0 {",
+		New:  "!partial {",
+		Why:  "a task whose every listing is N/A claims an empty enumeration complete",
+	},
+	{
+		Guard: "TestUnsupportedOperationInATaskIsANamedSkip", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/regional_services.go",
+		Old:  "(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):",
+		New:  "(errors.Is(err, errServiceNotSetUp) || unsupportedOperation(err) || endpointNotFound(err, svc.host(region))):",
+		Why:  "an operation a later call of a service does not implement withdraws the whole service as N/A, dropping what it listed",
 	},
 }
 

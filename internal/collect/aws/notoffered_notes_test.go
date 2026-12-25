@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,11 +88,11 @@ func TestCollectRDSPosture_ProxiesNotOfferedIsNA(t *testing.T) {
 	require.True(t, partial, "a denied listing stays a gap")
 }
 
-// A region-limited service whose endpoint answers that it does not implement
-// the listing is withdrawn like one whose endpoint does not resolve; the same
-// answer from a service AWS runs everywhere, and an AccessDenied from a
-// region-limited one, stay skipped reads the connector names.
-func TestUnsupportedOperationIsWithdrawn(t *testing.T) {
+// An operation a service does not implement withdraws no whole service: a
+// task that failed on it (EMR's security configurations after its clusters
+// listed) is a named skip, so the sweep stays partial and nothing it listed
+// is dropped as N/A. The same holds for an AccessDenied.
+func TestUnsupportedOperationInATaskIsANamedSkip(t *testing.T) {
 	saved := regionalServices
 	t.Cleanup(func() { regionalServices = saved })
 	host := func(string) string { return "x.ap-south-2.amazonaws.com" }
@@ -100,10 +101,9 @@ func TestUnsupportedOperationIsWithdrawn(t *testing.T) {
 			return nil, err
 		})
 	}
-	unknownOp := apiResponseErr(400, "UnknownOperationException", "")
+	laterCall := fmt.Errorf("collectEMR: ListSecurityConfigurations: %w", apiResponseErr(400, "UnknownOperationException", ""))
 	regionalServices = []regionalService{
-		{name: "limited", host: host, regionLimited: true, family: "x:things", types: []string{"x_thing"}, fn: failing(unknownOp)},
-		{name: "everywhere", host: host, family: "x:everywhere", types: []string{"x_thing"}, fn: failing(unknownOp)},
+		{name: "limited", host: host, regionLimited: true, family: "x:things", types: []string{"x_thing"}, fn: failing(laterCall)},
 		{name: "denied", host: host, regionLimited: true, family: "x:denied", types: []string{"x_thing"}, fn: failing(apiResponseErr(400, "AccessDeniedException", ""))},
 	}
 	var skipped, withdrawn []string
@@ -111,15 +111,70 @@ func TestUnsupportedOperationIsWithdrawn(t *testing.T) {
 		unproven:   func() {},
 		skip:       func(_ error, _, what string) { skipped = append(skipped, what) },
 		notOffered: func(_ error, what string) { withdrawn = append(withdrawn, what) },
-		complete:   func(string, string, []string, int) { t.Fatal("a withdrawn or failed scope is never complete") },
+		complete:   func(string, string, []string, int) { t.Fatal("a failed scope is never complete") },
 		add:        func([]asset.Asset, bool, string) {},
 	}
+	ctx, _ := standardSweep(t.Context())
 	cfg := map[string]string{"region": "ap-south-2", "aws_access_key_id": "AKIDEXAMPLE", "aws_secret_access_key": "x"}
-	for _, task := range regionalServiceTasks(context.Background(), cfg, "ap-south-2", "1", time.Now(), h) {
+	for _, task := range regionalServiceTasks(ctx, cfg, "ap-south-2", "1", time.Now(), h) {
 		task()
 	}
-	require.Equal(t, []string{"limited service"}, withdrawn)
-	require.ElementsMatch(t, []string{"everywhere service", "denied service"}, skipped)
+	require.Empty(t, withdrawn)
+	require.ElementsMatch(t, []string{"limited service", "denied service"}, skipped)
+}
+
+// A task one of whose listings the region does not offer proves complete
+// exactly the types it read: the N/A listing read nothing, so the rows stored
+// for its type are kept, never retired as deleted, while the sibling types
+// it did read are reconciled as usual. A task whose every listing is N/A
+// proves nothing; one with no N/A listing is complete as before.
+func TestNotOfferedListingLeavesOnlyItsTypesIncomplete(t *testing.T) {
+	saved := regionalServices
+	t.Cleanup(func() { regionalServices = saved })
+	host := func(string) string { return "x.ap-south-2.amazonaws.com" }
+	unknownOp := apiResponseErr(400, "UnknownOperationException", "")
+	regionalServices = []regionalService{
+		{name: "part n/a", host: host, regionLimited: true, family: "x:part", types: []string{"x_a", "x_b"},
+			fn: whole(func(ctx context.Context, _ map[string]string, region, _ string, _ time.Time) ([]asset.Asset, error) {
+				if _, err := offeredOrNone(ctx, region, "x b listing", "x_b", []string(nil), unknownOp); err != nil {
+					return nil, err
+				}
+				return []asset.Asset{{ID: "a1", Type: "x_a"}}, nil
+			})},
+		{name: "all n/a", host: host, regionLimited: true, family: "x:none", types: []string{"x_d"},
+			fn: whole(func(ctx context.Context, _ map[string]string, region, _ string, _ time.Time) ([]asset.Asset, error) {
+				_, err := offeredOrNone(ctx, region, "x d listing", "x_d", []string(nil), unknownOp)
+				return nil, err
+			})},
+		{name: "whole", host: host, family: "x:whole", types: []string{"x_c"},
+			fn: whole(func(context.Context, map[string]string, string, string, time.Time) ([]asset.Asset, error) {
+				return []asset.Asset{{ID: "c1", Type: "x_c"}}, nil
+			})},
+	}
+	type claim struct {
+		types []string
+		n     int
+	}
+	completed := map[string]claim{}
+	added := 0
+	h := regionalHooks{
+		unproven:   func() {},
+		skip:       func(err error, _, what string) { t.Fatalf("%s skipped: %v", what, err) },
+		notOffered: func(error, string) {},
+		complete:   func(_, family string, types []string, n int) { completed[family] = claim{types, n} },
+		add:        func(a []asset.Asset, _ bool, _ string) { added += len(a) },
+	}
+	ctx, _ := standardSweep(t.Context())
+	cfg := map[string]string{"region": "ap-south-2", "aws_access_key_id": "AKIDEXAMPLE", "aws_secret_access_key": "x"}
+	for _, task := range regionalServiceTasks(ctx, cfg, "ap-south-2", "1", time.Now(), h) {
+		task()
+	}
+	require.Equal(t, 2, added, "what was listed is kept")
+	require.Equal(t, map[string]claim{
+		"x:part":  {types: []string{"x_a"}, n: 1},
+		"x:whole": {types: []string{"x_c"}, n: 1},
+	}, completed, "the read sibling type is complete; the N/A type, and a task of N/A types only, are not")
+	require.Equal(t, []string{"x_a", "x_b"}, regionalServices[0].types, "the catalogue entry itself is untouched")
 }
 
 // A service the region ledger withdraws is recorded as not offered there, so

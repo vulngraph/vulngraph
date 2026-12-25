@@ -74,10 +74,15 @@ type regionalHooks struct {
 
 // regionalServiceTasks builds one task per regionalServices entry for one
 // region. A task whose listing failed only because the service's endpoint
-// does not resolve, or because the service answered that it is not set up or
-// does not implement the listing there (unsupportedOperation), reports
-// notOffered, and the region decides once all tasks have run whether that
-// means "none here" (regionLedger.settle); any other failure is a skip.
+// does not resolve, or because its collector's first listing answered that
+// the service is not set up there (errServiceNotSetUp), reports notOffered,
+// and the region decides once all tasks have run whether that means "none
+// here" (regionLedger.settle); any other failure is a skip. An operation the
+// service does not implement (unsupportedOperation) never withdraws a whole
+// service here: a later call of a task that already listed something (EMR's
+// security configurations after its clusters) would drop what it listed, so
+// a collector judges it per listing (offeredOrNone) and otherwise it is a
+// named skip.
 func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, accountID string, now time.Time, h regionalHooks) []func() {
 	awsCfg, err := baseConfig(ctx, cfg)
 	overridden := err != nil || endpointsOverridden(awsCfg)
@@ -93,19 +98,24 @@ func regionalServiceTasks(ctx context.Context, cfg map[string]string, region, ac
 			continue
 		}
 		tasks = append(tasks, func() {
-			more, partial, err := svc.fn(ctx, cfg, region, accountID, now)
+			// A listing the region does not offer (offeredOrNone) holds
+			// nothing there, but it is not read: the family is proven
+			// complete only for the types that were, so what was stored
+			// for the others is kept.
+			taskCtx, unread := withUnreadTypes(ctx)
+			more, partial, err := svc.fn(taskCtx, cfg, region, accountID, now)
 			switch {
 			case errors.Is(err, errCapabilityUnproven):
 				h.unproven()
 			case err != nil && svc.regionLimited && !overridden &&
-				(errors.Is(err, errServiceNotSetUp) || unsupportedOperation(err) || endpointNotFound(err, svc.host(region))):
+				(errors.Is(err, errServiceNotSetUp) || endpointNotFound(err, svc.host(region))):
 				h.notOffered(err, svc.name+" service")
 			case err != nil:
 				h.skip(err, region, svc.name+" service")
 			default:
 				h.add(more, partial, svc.proves)
-				if svc.family != "" && !partial {
-					h.complete(region, svc.family, svc.types, countTypes(more, svc.types))
+				if read := unread.read(svc.types); svc.family != "" && !partial && len(read) > 0 {
+					h.complete(region, svc.family, read, countTypes(more, read))
 				}
 			}
 		})

@@ -47,7 +47,7 @@ func collectRDSPosture(ctx context.Context, client rdsPostureAPI, region, accoun
 	// RDS Proxy and global databases are not offered in every region RDS is:
 	// there the listing is N/A (offeredOrNone), not a failed read.
 	proxies, err := collectRDSProxies(ctx, client, region, accountID, now)
-	if proxies, err = offeredOrNone(ctx, region, "rds proxies", proxies, err); err == nil {
+	if proxies, err = offeredOrNone(ctx, region, "rds proxies", "rds_proxy", proxies, err); err == nil {
 		out = append(out, proxies...)
 	} else {
 		partial = true
@@ -55,7 +55,7 @@ func collectRDSPosture(ctx context.Context, client rdsPostureAPI, region, accoun
 		logger.Warn().Err(err).Str("region", region).Msg("rds proxy listing failed (check rds:DescribeDBProxies); proxies omitted this sweep")
 	}
 	globals, err := collectRDSGlobalClusters(ctx, client, region, accountID, now)
-	if globals, err = offeredOrNone(ctx, region, "rds global clusters", globals, err); err == nil {
+	if globals, err = offeredOrNone(ctx, region, "rds global clusters", "rds_global_cluster", globals, err); err == nil {
 		out = append(out, globals...)
 	} else {
 		partial = true

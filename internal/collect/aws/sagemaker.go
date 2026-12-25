@@ -52,15 +52,15 @@ func readSageMaker(ctx context.Context, client sageMakerAPI, region, accountID s
 	// Regions differ in what SageMaker runs: a listing the region does not
 	// offer is N/A there, and the others are still read.
 	notebooks, err := listNotebooks(ctx, client)
-	if notebooks, err = offeredOrNone(ctx, region, "sagemaker notebook instances", notebooks, err); err != nil {
+	if notebooks, err = offeredOrNone(ctx, region, "sagemaker notebook instances", "sagemaker_notebook", notebooks, err); err != nil {
 		return nil, fmt.Errorf("readSageMaker: %w", err)
 	}
 	models, err := listModels(ctx, client)
-	if models, err = offeredOrNone(ctx, region, "sagemaker models", models, err); err != nil {
+	if models, err = offeredOrNone(ctx, region, "sagemaker models", "sagemaker_model", models, err); err != nil {
 		return nil, fmt.Errorf("readSageMaker: %w", err)
 	}
 	configs, err := listEndpointConfigs(ctx, client)
-	if configs, err = offeredOrNone(ctx, region, "sagemaker endpoint configs", configs, err); err != nil {
+	if configs, err = offeredOrNone(ctx, region, "sagemaker endpoint configs", "sagemaker_endpoint_config", configs, err); err != nil {
 		return nil, fmt.Errorf("readSageMaker: %w", err)
 	}
 	out := describeAll(ctx, region, "sagemaker:DescribeNotebookInstance", notebooks, func(r listedResource) (map[string]string, error) {

@@ -32,8 +32,9 @@ func apiRefusalIs(err error, code string, status int, message string) bool {
 // Proxy is not offered), with a 4xx status. A denied call, throttling and a
 // failure to reach the endpoint carry other codes or no response at all, so
 // they stay real failures. Only an endpoint the SDK resolved itself answers
-// for AWS (skipNotOffered, regionalServiceTasks): an emulator or proxy behind
-// a custom endpoint may not implement what AWS does.
+// for AWS (skipNotOffered): an emulator or proxy behind a custom endpoint may
+// not implement what AWS does. It is judged per listing, never for a whole
+// service task (regionalServiceTasks).
 func unsupportedOperation(err error) bool {
 	var apiErr smithy.APIError
 	var re *awshttp.ResponseError

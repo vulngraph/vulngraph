@@ -322,7 +322,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// The finding rollup is the one risk every reachable-asset list ranks by.
 	assetRisk := httpsrv.AssetRiskProvider(findingSvc)
 	assetList := asset.NewLister(assetSvc, assetCHRepo, assetRisk, httpsrv.AssetRiskRanker(findingSvc), ownerTagKeys(getenv)).
-		WithExcludedRegions(excludedRegionsByConnector(connectorSvc))
+		WithExcludedRegions(excludedRegionsByConnector(connectorSvc)).
+		WithScoreWriteMarker(connectorScoreMarker{connectors: connectorSvc})
 	ownerCfgSvc.WithSuggester(assetList)
 	findingCtxSvc := findingctx.NewService(
 		findingSvc,

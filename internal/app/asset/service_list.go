@@ -127,6 +127,7 @@ type Lister struct {
 	ownerKeys []string
 	ranks     rankCache
 	excluded  ExcludedRegions
+	scores    ScoreWriteMarker
 }
 
 // NewLister builds the Assets page reader. risk and ranker nil leave the

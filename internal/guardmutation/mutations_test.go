@@ -3320,6 +3320,13 @@ var mutations = []Mutation{
 		Why:  "the coverage report counts a repository that only mentions a role among the repos owning an asset",
 	},
 	{
+		Guard: "TestList_RiskTailCursorIsBoundToScoreWrites", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_list_tail.go",
+		Old:  "\t\tdigest = storedRiskGeneration(digest, f.IDNotIn, sweep.CompletedAt) + \".\" + timeMark(written)\n",
+		New:  "\t\tdigest = storedRiskGeneration(digest, f.IDNotIn, sweep.CompletedAt) + \".\" + timeMark(written.Truncate(24*time.Hour))\n",
+		Why:  "a sync that rewrote the assets' own scores (CIEM) re-orders the risk tail under a cursor that still resumes",
+	},
+	{
 		Guard: "TestAssessImpact_UnmodelledTypeDependentsUnknown", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/impact.go",
 		Old:  "\timp.DependentsKnown = dependentsKnown && measured && !asset.DependentsUnread(seed)\n",

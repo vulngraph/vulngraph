@@ -7222,7 +7222,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation sweep has since replaced, or under a ranking window that has since changed, so resuming it would skip or repeat assets. Restart from the first page. */
+            /** @description cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation sweep has since replaced, before a connector sync rewrote the assets' own scores, or under a ranking window that has since changed, so resuming it would skip or repeat assets. Restart from the first page. */
             409: {
                 headers: {
                     [name: string]: unknown;

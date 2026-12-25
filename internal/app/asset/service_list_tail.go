@@ -85,7 +85,12 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 		if err != nil {
 			return Page{}, fmt.Errorf("Page: %w", err)
 		}
-		digest = storedRiskGeneration(digest, f.IDNotIn, sweep.CompletedAt)
+		// A sync rewrites the assets' own scores (CIEM inside the AWS sync).
+		written, err := l.scoresWrittenAt(ctx)
+		if err != nil {
+			return Page{}, fmt.Errorf("Page: score marker: %w", err)
+		}
+		digest = storedRiskGeneration(digest, f.IDNotIn, sweep.CompletedAt) + "." + timeMark(written)
 		if f.Cursor, err = resumeStoredRisk(inner, digest); err != nil {
 			return Page{}, fmt.Errorf("Page: %w", err)
 		}
@@ -117,6 +122,12 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 // correlation sweep.
 func storedRiskGeneration(riskDigest string, window []string, sweep time.Time) string {
 	return riskDigest + "." + windowDigest(window) + "." + strconv.FormatInt(sweep.Unix(), 36) + "-" + strconv.Itoa(sweep.Nanosecond())
+}
+
+// timeMark is a time in a cursor: seconds and nanoseconds, safe for the zero
+// time.
+func timeMark(t time.Time) string {
+	return strconv.FormatInt(t.Unix(), 36) + "-" + strconv.Itoa(t.Nanosecond())
 }
 
 // windowDigest names a ranking window by the ids it holds, whatever their

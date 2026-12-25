@@ -108,7 +108,7 @@ func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 	require.Equal(t, SortStoredRisk, lf.listCalls[len(lf.listCalls)-1].Sort)
 	inner, ok := decodeTailCursor(RankByRisk, first.NextCursor)
 	require.True(t, ok)
-	require.Equal(t, storedRiskGeneration("gen-1", []string{"db", "vm"}, time.Time{})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
+	require.Equal(t, storedRiskGeneration("gen-1", []string{"db", "vm"}, time.Time{})+"."+timeMark(time.Time{})+"@1", inner, "one tail row listed under gen-1 and this window: the next tail page starts after it")
 
 	_, second, _ := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
 	last := lf.listCalls[len(lf.listCalls)-1]
@@ -135,7 +135,7 @@ func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
 	require.Equal(t, http.StatusConflict, code, body)
 	require.Contains(t, body, "cursor_stale")
 
-	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor(storedRiskGeneration("gen-2", []string{"db", "vm"}, time.Time{}), "10001"))
+	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor(storedRiskGeneration("gen-2", []string{"db", "vm"}, time.Time{})+"."+timeMark(time.Time{}), "10001"))
 	code, _, body = getList(t, h, "sort=risk&limit=3&cursor="+deep)
 	require.Equal(t, http.StatusBadRequest, code, body)
 	require.Contains(t, body, "cursor too deep")
@@ -160,6 +160,32 @@ func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
 	fresh.sweep.CompletedAt = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 	code, _, body = getList(t, resweep, "sort=risk&limit=3&cursor="+page.NextCursor)
 	require.Equal(t, http.StatusConflict, code, body)
+}
+
+// fixedMarker is a score-write marker a test moves.
+type fixedMarker struct{ at *time.Time }
+
+func (m fixedMarker) ScoresWrittenAt(context.Context) (time.Time, error) { return *m.at, nil }
+
+// CIEM rewrites the assets' own scores inside the AWS sync, not the
+// correlation sweep: a sync between pages re-orders the tail, so the cursor
+// cut before it reads cursor_stale.
+func TestList_RiskTailCursorIsBoundToScoreWrites(t *testing.T) {
+	lf, ranker := tailFixture()
+	lf.riskDigest = "gen-1"
+	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	svc := NewService(lf)
+	h := NewHandler(svc, riskStub{}).WithLister(NewLister(svc, lf, riskStub{}, ranker, nil).WithScoreWriteMarker(fixedMarker{&at}))
+
+	_, first, _ := getList(t, h, "sort=risk&limit=3")
+	require.NotEmpty(t, first.NextCursor)
+	code, _, body := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
+	require.Equal(t, http.StatusOK, code, body, "no sync between the pages: the cursor resumes")
+
+	at = at.Add(time.Minute)
+	code, _, body = getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "cursor_stale")
 }
 
 // The ranking breaks score ties in no fixed order: the window digest is the

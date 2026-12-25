@@ -60,6 +60,11 @@ type ConnectorResponse struct {
 	// PartialCause is Connector.PartialCause: "budget", "unreachable" or "backlog"
 	// when a budget alone explains the last sync's partial note, else absent.
 	PartialCause string `json:"partial_cause,omitempty"`
+	// ExcludedRegions are the AWS regions an admin excluded, and
+	// UnreachableRegions those excluded as unreachable: the last successful
+	// sync left both out as a known coverage gap (Connector.ExcludedRegions).
+	ExcludedRegions    []string `json:"excluded_regions,omitempty"`
+	UnreachableRegions []string `json:"unreachable_regions,omitempty"`
 	// ScopeReads is when the collection scopes (an AWS region, "global
 	// services", a GitHub repository) read longest ago were last read in
 	// full, oldest first, at most MaxListedScopeReads; ScopeReadsTotal is how
@@ -282,12 +287,14 @@ func ToResponse(c Connector) ConnectorResponse {
 		ID: c.ID, Type: string(c.Type), Name: c.Name, Enabled: c.Enabled,
 		EventSource: c.EventSource, SyncStatus: string(c.SyncStatus),
 		SyncError: c.SyncError, LastSyncedAt: c.LastSyncedAt, LastSuccessAt: c.LastSuccessAt,
-		Stale:          c.Stale(now, DefaultStaleAfter),
-		PartiallyStale: c.PartiallyStale(DefaultPartialStreakThreshold),
-		Health:         string(c.Health(now)),
-		PartialCause:   string(c.PartialCause),
-		Mode:           string(c.Mode),
-		DiskScanMode:   diskScanModeName(c.DiskScanMode),
+		Stale:              c.Stale(now, DefaultStaleAfter),
+		PartiallyStale:     c.PartiallyStale(DefaultPartialStreakThreshold),
+		Health:             string(c.Health(now)),
+		PartialCause:       string(c.PartialCause),
+		ExcludedRegions:    c.ExcludedRegions,
+		UnreachableRegions: c.UnreachableRegions,
+		Mode:               string(c.Mode),
+		DiskScanMode:       diskScanModeName(c.DiskScanMode),
 	}
 }
 

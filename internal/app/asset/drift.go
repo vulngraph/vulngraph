@@ -42,6 +42,10 @@ type DriftEvent struct {
 	// records one (metadata created_at or pod_created_at); nil when none was
 	// collected. It is what lets a first sighting say "created".
 	CreatedAt *time.Time `json:"created_at,omitempty"`
+	// CreatedAtSource names how CreatedAt was inferred when the API gave no
+	// creation time (metadata created_at_source, e.g. inferred:eni_attach for
+	// an EC2 instance); "" when it is the API's own field.
+	CreatedAtSource string `json:"created_at_source,omitempty"`
 	// Enrichment — added at query time. FindingsKnown is false when the
 	// findings lookup failed: FindingsCount and MaxScore are then 0 because
 	// nothing was read, not because the asset has no open findings.
@@ -82,7 +86,8 @@ SELECT
     argMax(endpoint, synced_at)    AS endpoint,
     ` + firstDiscoveredAtAgg + ` AS detected_at,
     argMax(if(JSONHas(metadata, 'created_at'), JSONExtractString(metadata, 'created_at'),
-        JSONExtractString(metadata, 'pod_created_at')), synced_at) AS created_raw
+        JSONExtractString(metadata, 'pod_created_at')), synced_at) AS created_raw,
+    argMax(JSONExtractString(metadata, 'created_at_source'), synced_at) AS created_source
 FROM assets
 WHERE first_discovered_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
@@ -109,7 +114,8 @@ SELECT
     argMax(a.domain, a.synced_at)         AS domain,
     argMax(a.endpoint, a.synced_at)       AS endpoint,
     max(e.synced_at)                      AS detected_at,
-    ''                                    AS created_raw
+    ''                                    AS created_raw,
+    ''                                    AS created_source
 FROM graph_edges e
 JOIN assets a ON e.src_id = a.id
 WHERE e.edge_type = 'exposed_to_internet'
@@ -165,7 +171,7 @@ func (r *CHRepo) ReadDrift(ctx context.Context, since time.Duration, limit int, 
 				&ev.AssetID, &ev.AssetName, &ev.AssetType,
 				&ev.Provider, &ev.AccountID, &ev.Region,
 				&ev.PublicIP, &ev.PrivateIP, &ev.Domain, &ev.Endpoint,
-				&ev.DetectedAt, &createdRaw,
+				&ev.DetectedAt, &createdRaw, &ev.CreatedAtSource,
 			); err != nil {
 				return fmt.Errorf("scan %s: %w", kind, err)
 			}
@@ -326,8 +332,8 @@ var firstSeenAdvice = map[string]string{
 func whyFirstSeen(e DriftEvent) string {
 	var why string
 	if e.CreatedAt != nil {
-		why = fmt.Sprintf("First seen in this sync sweep; created %s, before the connector first read it, so it is newly readable (a region, account or permission read for the first time), not new.",
-			e.CreatedAt.UTC().Format("2006-01-02"))
+		why = fmt.Sprintf("First seen in this sync sweep; created %s%s, before the connector first read it, so it is newly readable (a region, account or permission read for the first time), not new.",
+			e.CreatedAt.UTC().Format("2006-01-02"), inferredFrom(e))
 	} else {
 		why = "First seen in this sync sweep. Its creation time was not collected, so it may be new or newly readable to the connector (a region, account or permission read for the first time)."
 	}
@@ -342,6 +348,21 @@ func whyFirstSeen(e DriftEvent) string {
 // the content did not change: the tag pointing at it did.
 func (e DriftEvent) ImageTagMoved() bool {
 	return e.Kind == DriftKindChanged && e.AssetType == "container_image" && e.Field == "name"
+}
+
+// inferredFrom says how an inferred creation time was inferred, or "" for the
+// API's own creation field.
+func inferredFrom(e DriftEvent) string {
+	switch e.CreatedAtSource {
+	case "":
+		return ""
+	case "inferred:eni_attach":
+		return " (inferred from when its primary network interface was attached)"
+	case "inferred:root_volume_attach":
+		return " (inferred from when its root volume was attached)"
+	default:
+		return " (inferred, not reported by the API)"
+	}
 }
 
 // createdNearSighting is how long before its first sighting a resource's own
@@ -371,10 +392,14 @@ func whyDriftEvent(e DriftEvent) string {
 		case "k8s_pod", "k8s_deployment":
 			return "New Kubernetes workload scheduled — likely from a recent deployment or restart."
 		case "ec2_instance":
-			if e.PublicIP != "" {
-				return "New EC2 instance launched with a public IP — verify this is expected and check security groups."
+			created := "launched"
+			if e.CreatedAtSource != "" {
+				created = "launched (its creation time is inferred" + inferredFrom(e) + ")"
 			}
-			return "New EC2 instance launched — verify it was intentionally provisioned."
+			if e.PublicIP != "" {
+				return "New EC2 instance " + created + " with a public IP — verify this is expected and check security groups."
+			}
+			return "New EC2 instance " + created + " — verify it was intentionally provisioned."
 		case "gce_instance":
 			return "New GCE instance started — verify it was intentionally launched."
 		case "load_balancer":

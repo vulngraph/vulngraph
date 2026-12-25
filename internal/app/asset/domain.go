@@ -603,9 +603,12 @@ type Filter struct {
 	MinScore  int  // only assets with risk_score >= MinScore (0 = no filter)
 	// IDIn restricts to these asset ids. Empty means no filter, so a caller
 	// whose id set came back empty answers with an empty page itself.
-	IDIn   []string
-	Limit  int
-	Cursor string
+	IDIn []string
+	// IDNotIn excludes these asset ids: a ranked order's unranked tail
+	// (Lister.tail) lists what the ranking did not.
+	IDNotIn []string
+	Limit   int
+	Cursor  string
 	// The Assets page filters (domain_list.go). Term is the parsed search;
 	// Search above stays the plain substring search older callers send.
 	Kind       Kind

@@ -32,6 +32,7 @@ type fakeRepo struct {
 	// the same capability twice is naturally idempotent like the real
 	// ON CONFLICT DO NOTHING.
 	provenCapabilities map[string]map[ProvenCapability]time.Time
+	unreachable        map[string]map[string]time.Time
 	collecting         map[string][]string
 	orgAccounts        map[string]map[string]OrgAccount
 	scopeReads         map[string]map[string]time.Time

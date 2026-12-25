@@ -229,9 +229,10 @@ per-source score breakdown. It backs both the finding-detail UI and the MCP
 
 - **Every distinct decision, including `observe`, is an audit event.** A repeat that reaches
   the same outcome, action class, confidence band and verification-concern set as the cached
-  reasoning is not re-audited or re-notified; it increments the reasoning cache's
-  `repeat_count`, which the escalation-hotspot panel reads (`respond/service.go`,
-  `skipRecord`). Notifiers skip a plain `observe` decision that is not waiting for a person
+  reasoning on unchanged evidence (a reuse, or the `maxCacheAge` re-reason over the same
+  fingerprint) is kept, never re-audited or re-notified (`respond/service.go`, `skipRecord`,
+  `sameEvidence`). The escalation-hotspot panel counts logged escalations over the last 30
+  days, so an unchanged open escalation never counts twice. Notifiers skip a plain `observe` decision that is not waiting for a person
   (`Decision.Notifiable`).
 - **Cypher exposed to agents and the API is read-only.** `graphquery.IsReadOnly` allows only
   known read starters and rejects write and IO keywords (ADR 036), and the engine rejects any

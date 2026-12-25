@@ -135,6 +135,9 @@ func childConfig(org Connector, accountID string) map[string]string {
 	if r := org.Config[OrgKeyRegions]; r != "" {
 		cfg["regions"] = r
 	}
+	if r := org.Config[ConfigKeyExcludedRegions]; r != "" {
+		cfg[ConfigKeyExcludedRegions] = r
+	}
 	if ex := org.Config[OrgKeyExecuteRoleName]; ex != "" {
 		cfg["execute_role_arn"] = roleARNIn(org.Config[OrgKeyManagementRoleARN], accountID, ex)
 	}
@@ -175,6 +178,10 @@ func (s *Service) resolveChild(ctx context.Context, child map[string]string) (ma
 		out[OrgKeyHubRoleARN] = hub
 	}
 	out["external_id"] = org.Config[OrgKeyExternalID]
+	// A child created before its org excluded regions still inherits them.
+	if r := org.Config[ConfigKeyExcludedRegions]; r != "" && out[ConfigKeyExcludedRegions] == "" {
+		out[ConfigKeyExcludedRegions] = r
+	}
 	if out["execute_role_arn"] != "" {
 		out["execute_external_id"] = org.Config[OrgKeyExternalID]
 	}

@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { DropdownMenu, type MenuItem } from "./DropdownMenu";
 import { useAssetTagValues } from "../lib/queries";
 import type { AssetFacets } from "../lib/api";
-import { activeFilterCount, clearedFilters, type AssetKind, type AssetSort, type AssetView } from "../lib/assetListParams";
+import { activeFilterCount, clearedFilters, DEFAULT_SORT, type AssetKind, type AssetSort, type AssetView } from "../lib/assetListParams";
 import { assetTypeLabel } from "../lib/labels";
 import { providerLabel } from "../lib/assetMeta";
 import { exposureView } from "../lib/exposure";
@@ -21,7 +21,7 @@ type Props = {
 };
 
 const SORTS: { id: AssetSort; label: string; desc: string }[] = [
-  { id: "risk", label: "Riskiest", desc: "Worst open finding first" },
+  { id: "risk", label: "Riskiest", desc: "Worst open finding first, unscored last" },
   { id: "findings", label: "Most findings", desc: "Most open findings first" },
   { id: "name", label: "Name", desc: "A to Z" },
   { id: "last_seen", label: "Last seen", desc: "Newest first" },
@@ -146,8 +146,8 @@ export function FilterBar({ view, facets, onChange }: Props) {
     <div className="mb-3 flex flex-wrap items-center gap-1.5">
       {menu(
         SORTS.map((s) => ({ id: s.id, label: s.label, desc: s.desc, checked: view.sort === s.id })),
-        `Sort: ${SORTS.find((s) => s.id === view.sort)?.label ?? "Last seen"}`,
-        view.sort !== "last_seen",
+        `Sort: ${SORTS.find((s) => s.id === view.sort)?.label ?? "Riskiest"}`,
+        view.sort !== DEFAULT_SORT,
         (id) => set({ sort: id as AssetSort }),
       )}
       <span className="mx-0.5 h-3 w-px bg-border-subtle" />

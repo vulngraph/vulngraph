@@ -367,3 +367,22 @@ test("a control lists its intended resources with their expiry, and an admin can
   await waitFor(() => expect(revoked).toBe("?control_id=CIS-AWS-4.1&check_id=aws-ec2-public-ip&resource_id=i-bastion"));
   expect(items[1]).not.toHaveTextContent("a@x");
 });
+
+test("a cloud with an excluded region reads assessed, and the scope statement names the region", async () => {
+  mockCompliance({
+    ...COMPLIANCE,
+    clouds: [{
+      provider: "aws", connectors: 1, has_inventory: true, evidence_as_of: new Date(Date.now() - 3600_000).toISOString(), stale: false,
+      stale_connectors: [],
+      excluded_regions: [{ connector_id: "c1", connector_name: "aws-staging", region: "me-south-1", reason: "unreachable" }],
+    } as (typeof COMPLIANCE)["clouds"][number]],
+  });
+  renderApp("/compliance");
+
+  const scope = await screen.findByTestId("scope-aws");
+  expect(scope).toHaveTextContent("assessed");
+  expect(within(scope).getByTestId("excluded-regions")).toHaveTextContent(
+    "coverage gap: not assessed in me-south-1 (unreachable from the collector's network, never read; aws-staging)");
+  expect(scope).toHaveTextContent("a pass does not cover these");
+  expect(within(scope).queryByTestId("stale-clouds")).not.toBeInTheDocument();
+});

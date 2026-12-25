@@ -376,7 +376,9 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
 export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]>> = {
   oci: ["discovery_mode"],
   github: ["webhook_secret", "repo_security_settings"],
-  aws: ["event_queue_name"],
+  // excluded_regions: comma-separated region names left out of the collection on
+  // purpose; Posture names them as a coverage gap.
+  aws: ["event_queue_name", "excluded_regions"],
   // hub_auth defaults to Vulngraph's own ambient identity; access_key (with the two
   // key fields) is the fallback. hub_role_arn is the hub role to assume first when
   // it trusts a principal (TrustType=principal), required with access_key.
@@ -385,6 +387,7 @@ export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]
     "member_role_name",
     "region",
     "regions",
+    "excluded_regions",
     "include_ous",
     "exclude_ous",
     "include_accounts",

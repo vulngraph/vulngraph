@@ -56,15 +56,6 @@ func TestDecisionsSummaryAddGroup(t *testing.T) {
 	}
 }
 
-type fakeRepeats struct {
-	hotspots []RepeatHotspot
-	err      error
-}
-
-func (f fakeRepeats) TopEscalatedRepeats(context.Context, int) ([]RepeatHotspot, error) {
-	return f.hotspots, f.err
-}
-
 func summaryHotspots(t *testing.T, h *Handler) (int, []map[string]any) {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -79,46 +70,22 @@ func summaryHotspots(t *testing.T, h *Handler) (int, []map[string]any) {
 	return rec.Code, got.Hotspots
 }
 
-// The audit-trail hotspot scan is the fallback: it is read only when the
-// repeat counters are not wired or fail, and a failed fallback fails the
-// summary rather than rendering an empty panel as "no hotspots".
-func TestDecisionsSummary_TrailHotspotsAreTheFallback(t *testing.T) {
+// The windowed audit-trail hotspot count is read on every summary, and a
+// failed read fails the summary rather than rendering an empty panel as "no
+// hotspots".
+func TestDecisionsSummary_HotspotsAreReadEveryTime(t *testing.T) {
 	trail := []EscalationHotspot{{TargetID: "trail", Count: 3, Latest: time.Unix(0, 0).UTC()}}
-	live := []RepeatHotspot{{FindingID: "live", Count: 9}, {FindingID: "once", Count: 1}}
 
-	t.Run("counters answer: no trail read", func(t *testing.T) {
-		reads := 0
-		h := NewHandler(&fakeDecisionLister{hotspots: trail, hotspotReads: &reads}, fakeFindings{}).
-			WithRepeatHotspots(fakeRepeats{hotspots: live})
-		code, got := summaryHotspots(t, h)
-		require.Equal(t, http.StatusOK, code)
-		require.Zero(t, reads)
-		require.Len(t, got, 1, "a count of 1 has never repeated")
-		require.Equal(t, "live", got[0]["target_id"])
-	})
-	t.Run("counters fail: trail count", func(t *testing.T) {
-		reads := 0
-		h := NewHandler(&fakeDecisionLister{hotspots: trail, hotspotReads: &reads}, fakeFindings{}).
-			WithRepeatHotspots(fakeRepeats{err: errors.New("pg down")})
-		code, got := summaryHotspots(t, h)
-		require.Equal(t, http.StatusOK, code)
-		require.Equal(t, 1, reads)
-		require.Len(t, got, 1)
-		require.Equal(t, "trail", got[0]["target_id"])
-	})
-	t.Run("no counters: trail count", func(t *testing.T) {
-		reads := 0
-		h := NewHandler(&fakeDecisionLister{hotspots: trail, hotspotReads: &reads}, fakeFindings{})
-		code, got := summaryHotspots(t, h)
-		require.Equal(t, http.StatusOK, code)
-		require.Equal(t, 1, reads)
-		require.Equal(t, "trail", got[0]["target_id"])
-	})
-	t.Run("fallback fails: 500", func(t *testing.T) {
-		h := NewHandler(&failingHotspots{}, fakeFindings{})
-		code, _ := summaryHotspots(t, h)
-		require.Equal(t, http.StatusInternalServerError, code)
-	})
+	reads := 0
+	h := NewHandler(&fakeDecisionLister{hotspots: trail, hotspotReads: &reads}, fakeFindings{})
+	code, got := summaryHotspots(t, h)
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, 1, reads)
+	require.Len(t, got, 1)
+	require.Equal(t, "trail", got[0]["target_id"])
+
+	code, _ = summaryHotspots(t, NewHandler(&failingHotspots{}, fakeFindings{}))
+	require.Equal(t, http.StatusInternalServerError, code)
 }
 
 // failingHotspots serves a summary but fails the trail hotspot read.

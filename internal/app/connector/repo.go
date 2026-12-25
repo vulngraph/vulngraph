@@ -402,6 +402,26 @@ func (r *PGRepo) ListProvenCapabilities(ctx context.Context, connectorID string)
 	return out, nil
 }
 
+// SetExcludedRegions stores the regions the last successful sync left out as
+// a known coverage gap (Connector.ExcludedRegions, UnreachableRegions).
+func (r *PGRepo) SetExcludedRegions(ctx context.Context, id string, excluded, unreachable []string) error {
+	err := r.q.SetConnectorExcludedRegions(ctx, sqlcgen.SetConnectorExcludedRegionsParams{
+		ID: id, ExcludedRegions: nonNil(excluded), UnreachableRegions: nonNil(unreachable),
+	})
+	if err != nil {
+		return fmt.Errorf("SetExcludedRegions: %w", err)
+	}
+	return nil
+}
+
+// nonNil is s, or an empty slice: the columns are NOT NULL.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
 // RecordScopeReads stamps each scope as read in full at at.
 func (r *PGRepo) RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
 	err := r.q.RecordConnectorScopeReads(ctx, sqlcgen.RecordConnectorScopeReadsParams{
@@ -529,20 +549,22 @@ func toStored(row sqlcgen.Connector) storedConnector {
 		mode = ModeReadWrite
 	}
 	c := Connector{
-		ID:              row.ID,
-		Type:            Type(row.Type),
-		Name:            row.Name,
-		Enabled:         row.Enabled,
-		EventSource:     row.EventSource,
-		SyncStatus:      SyncStatus(row.SyncStatus),
-		SyncError:       row.SyncError,
-		SyncFingerprint: row.SyncFingerprint,
-		SyncStreak:      row.SyncStreak,
-		PartialStreak:   row.PartialStreak,
-		PartialCause:    PartialCause(row.PartialCause),
-		Mode:            mode,
-		CreatedAt:       row.CreatedAt,
-		UpdatedAt:       row.UpdatedAt,
+		ID:                 row.ID,
+		Type:               Type(row.Type),
+		Name:               row.Name,
+		Enabled:            row.Enabled,
+		EventSource:        row.EventSource,
+		SyncStatus:         SyncStatus(row.SyncStatus),
+		SyncError:          row.SyncError,
+		SyncFingerprint:    row.SyncFingerprint,
+		SyncStreak:         row.SyncStreak,
+		PartialStreak:      row.PartialStreak,
+		PartialCause:       PartialCause(row.PartialCause),
+		ExcludedRegions:    row.ExcludedRegions,
+		UnreachableRegions: row.UnreachableRegions,
+		Mode:               mode,
+		CreatedAt:          row.CreatedAt,
+		UpdatedAt:          row.UpdatedAt,
 
 		DiskScanMode:      diskScanModeFromColumn(row.DiskScanMode),
 		DiskScanEnabledBy: row.DiskScanEnabledBy,

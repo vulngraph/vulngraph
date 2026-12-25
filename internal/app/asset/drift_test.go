@@ -110,6 +110,10 @@ func TestWhyDriftEvent_NewAssetClaimsCreationOnlyWithEvidence(t *testing.T) {
 			[]string{"First seen", "created 2026-09-21", "not new", "trust relationships"}, []string{"New IAM identity created"}},
 		{"created at the sighting", DriftEvent{AssetType: "iam_role", CreatedAt: ts(-2 * time.Hour)},
 			[]string{"New IAM identity created"}, nil},
+		{"EC2 creation inferred at the sighting", DriftEvent{AssetType: "ec2_instance", CreatedAt: ts(-2 * time.Hour), CreatedAtSource: "inferred:eni_attach"},
+			[]string{"New EC2 instance launched", "inferred from when its primary network interface was attached"}, nil},
+		{"EC2 creation inferred long before", DriftEvent{AssetType: "ec2_instance", CreatedAt: ts(-90 * 24 * time.Hour), CreatedAtSource: "inferred:root_volume_attach"},
+			[]string{"First seen", "created 2026-09-21 (inferred from when its root volume was attached)"}, []string{"launched"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

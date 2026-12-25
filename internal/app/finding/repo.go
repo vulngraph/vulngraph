@@ -559,12 +559,13 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		predicate = " AND "
 	}
 	if f.LiveOnly {
+		cond, condArgs := liveResourceCondFor(f.CheckID, f.ExcludedScopes)
 		if match != "" || len(f.ResourceAccountIn) > 0 {
-			inner += " AND " + liveResourceCond
+			inner += " AND " + cond
 		} else {
-			inner += " HAVING " + liveResourceCond
+			inner += " HAVING " + cond
 		}
-		args = append(args, f.CheckID)
+		args = append(args, condArgs...)
 		predicate = " AND "
 	}
 	needsEnrichment := f.MinScore > 0 || f.SortByScore || f.SafeOnly || f.MustFixOnly || f.MustFixClass != "" ||
@@ -693,7 +694,7 @@ const notVerifiedDead = `resource_id NOT IN (
 
 // OpenCheckIDs returns the check_ids with at least one current finding, split
 // into live and declared (SourceIaC) evidence. source="" means all sources.
-func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, error) {
+func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string, excl []ExcludedScope) (OpenChecks, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
@@ -703,10 +704,13 @@ func (r *CHRepo) OpenCheckIDs(ctx context.Context, source string) (OpenChecks, e
 		innerWhere = "WHERE source = ?"
 		args = append(args, source)
 	}
-	query := fmt.Sprintf(distinctCheckIDs, innerWhere, "check_id != ''")
+	query, args, err := excluding(fmt.Sprintf(distinctCheckIDs, innerWhere, "check_id != ''"), args, excl)
+	if err != nil {
+		return OpenChecks{}, fmt.Errorf("OpenCheckIDs: %w", err)
+	}
 
 	var out OpenChecks
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+	err = r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {
 			var id string
 			var declared bool

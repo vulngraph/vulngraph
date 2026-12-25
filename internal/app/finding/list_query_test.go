@@ -211,7 +211,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
-		"LiveOnly": {true, false},
+		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify every filter's enrichment dependency")
 	q, _, err := listKeysQuery(Filter{})
@@ -248,7 +248,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
-		"LiveOnly": {true, false},
+		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before extending the merge policy")
 	require.True(t, unfilteredScorePage(Filter{SortByScore: true}))
@@ -338,7 +338,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
-		"LiveOnly": {true, false},
+		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before the shortcut serves them")
 	for name, tc := range cases {
@@ -469,6 +469,15 @@ func TestListKeysQueryLiveOnly(t *testing.T) {
 	require.Contains(t, q, asset.EphemeralLivenessCond)
 	require.Equal(t, strings.Count(q, "?"), len(args), "every placeholder is bound")
 	require.Contains(t, args, any("aws-ec2-public-ip"))
+
+	// With excluded scopes the drill-down drops their resources too, as the
+	// compliance counts do, every placeholder still bound.
+	q, args, err = listKeysQuery(Filter{CheckID: "aws-ec2-public-ip", LiveOnly: true, SortByScore: true,
+		ExcludedScopes: []ExcludedScope{{ConnectorID: "c1", Region: "ap-east-1"}}})
+	require.NoError(t, err)
+	require.Contains(t, q, "(asset_connector, asset_region) IN ((?, ?))")
+	require.Equal(t, strings.Count(q, "?"), len(args), "every placeholder is bound")
+	require.Contains(t, args, any("ap-east-1"))
 
 	_, _, err = listKeysQuery(Filter{LiveOnly: true})
 	require.ErrorIs(t, err, ErrLiveOnlyNeedsCheck)

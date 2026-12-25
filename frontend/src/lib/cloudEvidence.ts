@@ -30,6 +30,21 @@ export function staleCloudReason(c: ComplianceCloud): string {
   return parts.length > 0 ? parts.join("; ") : "its connectors cannot vouch for the inventory";
 }
 
+// excludedRegionsText names the regions a cloud's connectors leave out as a
+// known coverage gap, or "" when there are none. A cloud that passes controls
+// over the rest must never read as wholly assessed.
+export function excludedRegionsText(c: ComplianceCloud): string {
+  const regions = c.excluded_regions ?? [];
+  if (regions.length === 0) return "";
+  const parts = regions.map((r) => {
+    const why = r.reason === "unreachable"
+      ? "unreachable from the collector's network, never read"
+      : "excluded by an admin; inventory read there before is last known and fails no control";
+    return `${r.region} (${why}; ${r.connector_name || r.connector_id})`;
+  });
+  return `not assessed in ${parts.join(", ")}`;
+}
+
 // staleCloudsNotice is the banner for stale clouds. Staleness only withholds a
 // pass: a control with a failing live finding still reads failing, so the
 // notice never says such controls are not assessed.

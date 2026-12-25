@@ -219,6 +219,14 @@ const SourceIaC = "iac"
 // OpenChecks is the check IDs with an open finding, split by what the
 // finding observed. Live: a finding from any source but SourceIaC. Declared: a
 // SourceIaC finding. A check can be in both.
+// ExcludedScope is a region a connector does not read because an admin
+// excluded it. Inventory read there before is last known, so compliance does
+// not count its findings as failing evidence.
+type ExcludedScope struct {
+	ConnectorID string
+	Region      string
+}
+
 type OpenChecks struct {
 	Live     []string
 	Declared []string
@@ -440,7 +448,11 @@ type Filter struct {
 	// no IaC declaration, and no finding whose resource is verified gone (a
 	// finding that names no resource stays). It needs CheckID, which scopes the
 	// asset read; List refuses it without one (ErrLiveOnlyNeedsCheck).
-	LiveOnly       bool
+	LiveOnly bool
+	// ExcludedScopes, with LiveOnly, also drops findings on resources in
+	// admin-excluded regions, as the compliance counts do. Service.List
+	// fills it for a LiveOnly read.
+	ExcludedScopes []ExcludedScope
 	DetectedAfter  time.Time // for scan run findings: only findings after this time
 	DetectedBefore time.Time // for scan run findings: only findings before this time
 	Limit          int

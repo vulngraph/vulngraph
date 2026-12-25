@@ -62,6 +62,9 @@ type Repo interface {
 	RecordProvenCapability(ctx context.Context, connectorID string, capability ProvenCapability, at time.Time) error
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
 	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
+	SetExcludedRegions(ctx context.Context, id string, excluded, unreachable []string) error
+	UnreachableScopes(ctx context.Context, connectorID string) (map[string]time.Time, error)
+	RecordUnreachableScopes(ctx context.Context, connectorID string, unreachable, reached []string, at time.Time) error
 	ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error)
 	// AllScopeReads is every connector's oldest perConnector scope reads,
 	// oldest first, and its total, keyed by connector id.
@@ -182,6 +185,9 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 		if err := validateOrgConfig(config); err != nil {
 			return Connector{}, fmt.Errorf("Create: %w", err)
 		}
+	}
+	if err := validateExcludedRegions(typ, config); err != nil {
+		return Connector{}, fmt.Errorf("Create: %w", err)
 	}
 
 	var scope string

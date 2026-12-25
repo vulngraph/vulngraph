@@ -279,6 +279,8 @@ type Connector struct {
 	DiskScanEnabledAt  pgtype.Timestamptz
 	DeletionObservedAt pgtype.Timestamptz
 	PartialCause       string
+	ExcludedRegions    []string
+	UnreachableRegions []string
 }
 
 type ConnectorAssetHash struct {
@@ -313,6 +315,12 @@ type ConnectorScopeRead struct {
 	ConnectorID string
 	Scope       string
 	ReadAt      time.Time
+}
+
+type ConnectorUnreachableScope struct {
+	ConnectorID string
+	Scope       string
+	Since       time.Time
 }
 
 type CostCollectRun struct {

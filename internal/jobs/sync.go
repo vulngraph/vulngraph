@@ -316,6 +316,15 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, res.Assets)
 		partial = partial || ciemUnread != ""
 	}
+	reads := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}
+	var gap coverageGap
+	if runErr == nil {
+		// A sweep whose only shortfall is regions excluded as unreachable read
+		// everything it can, so it reconciles like a complete one (gapOnly).
+		if gap = observeCoverageGap(ctx, w.connectors, c.ID, res, reads, partialNote, ciemUnread, start); gap.only {
+			res.Partial, partial = false, false
+		}
+	}
 	if runErr == nil {
 		needBackfill = stored.checksFP != checksFP
 
@@ -638,15 +647,16 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
-	reads, now := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}, time.Now()
-	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr,
-		syncNote(partialNote, res.PartialReasons, ciemUnread, unreachableSince(res, reads, c.CreatedAt, now), stuckNote(res, reads, c.CreatedAt, now)),
-		cleanNoOp(runErr, skipped, partial, needBackfill) && !deletionWork, partial,
-		syncPartialCause(res, partial && ciemUnread == "", reads, c.CreatedAt, now)); recErr != nil {
+	rec := sweepRecordFor(res, gap, partial, partialNote, ciemUnread, reads, c.CreatedAt, time.Now())
+	if recErr := recordSyncNoted(ctx, w.connectors, c.ID, runErr, rec.note,
+		cleanNoOp(runErr, skipped, rec.notClean, needBackfill) && !deletionWork, rec.partial, rec.cause); recErr != nil {
 		logger.Error().Err(recErr).Msg("record sync failed")
 		if job.Args.ConnectorReceipt {
 			return errors.Join(runErr, recErr)
 		}
+	}
+	if runErr == nil {
+		recordCoverageGaps(ctx, w.connectors, c.ID, cfg, rec.gap)
 	}
 	if runErr != nil {
 		// A permanent failure (e.g. the hub can't assume this account's role)

@@ -273,6 +273,25 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           <FullReads connector={c} />
         </div>
       )}
+      {((c.unreachable_regions?.length ?? 0) > 0 || (c.excluded_regions?.length ?? 0) > 0) && (
+        <div className="mt-2 rounded border border-[var(--st-med-bd)] bg-[var(--st-med-bg)] px-2.5 py-1.5 text-[11px]" data-testid="coverage-gap">
+          <span className="font-medium text-[var(--st-med-fg)]">Coverage gap: </span>
+          {(c.unreachable_regions?.length ?? 0) > 0 && (
+            <span>
+              excluded as unreachable: {c.unreachable_regions?.join(", ")} (never read in full, and unreachable
+              from the collector&apos;s network on every sync for over 24 hours; check its egress).{" "}
+            </span>
+          )}
+          {(c.excluded_regions?.length ?? 0) > 0 && (
+            <span>excluded by an admin: {c.excluded_regions?.join(", ")}. </span>
+          )}
+          <p className="mt-1 text-text-3">
+            Syncs do not read these regions, so nothing in them is collected now and no control passes over them;
+            inventory read there before stays as last known and is not retired. Posture names them beside every result
+            for this cloud. The rest of the account is read and reconciled as usual.
+          </p>
+        </div>
+      )}
       {/* A streak recorded before partial syncs carried a note: never an empty explanation. */}
       {!c.sync_error && c.partially_stale && (
         <p className="mt-2 text-[11px] text-[var(--st-crit-fg)]">

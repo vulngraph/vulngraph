@@ -51,6 +51,11 @@ func TestAssessMustFix_LowerBoundBlastIsNeverSmall(t *testing.T) {
 	assert.Contains(t, reason, "blast radius unmeasured beyond a floor of 1")
 	assert.Contains(t, reason, testFloor)
 
+	class, reason = assessMustFix(t.Context(), f, seed, nil, floorCounter(0), nil, nil, nil, now)
+	assert.Equal(t, MustFixElevated, class, "a floor of 0 is no measurement either")
+	assert.Contains(t, reason, "blast radius unmeasured: "+testFloor, "the reason says why it is unmeasured")
+	assert.NotContains(t, reason, "floor of 0", "a floor of 0 bounds nothing, so it is not named")
+
 	class, _ = assessMustFix(t.Context(), f, seed, nil, fixedBlast(1), nil, nil, nil, now)
 	assert.Equal(t, MustFixRoutine, class, "a full count of 1 is an answer")
 

@@ -489,3 +489,19 @@ test("a long sync note can be expanded", async () => {
   expect(screen.getByRole("button", { name: "show less" })).toBeInTheDocument();
   expect(screen.getByText(note)).not.toHaveClass("line-clamp-3");
 });
+
+test("a connector names the regions it leaves out as a coverage gap", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () =>
+      HttpResponse.json([{ ...conn, unreachable_regions: ["me-south-1"], excluded_regions: ["ap-east-1"] }]),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  const gap = await screen.findByTestId("coverage-gap");
+  expect(gap).toHaveTextContent("excluded as unreachable: me-south-1");
+  expect(gap).toHaveTextContent("excluded by an admin: ap-east-1");
+  expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
+});

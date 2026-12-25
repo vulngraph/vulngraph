@@ -65,6 +65,7 @@ func cloudEvidence(conns []connector.Connector, inventory map[string]bool, now t
 				}
 				ce.StaleConnectors = append(ce.StaleConnectors, sc)
 			}
+			ce.ExcludedRegions = append(ce.ExcludedRegions, excludedRegions(c)...)
 			switch {
 			case c.LastSuccessAt == nil:
 				never[p] = true
@@ -91,7 +92,23 @@ func cloudEvidence(conns []connector.Connector, inventory map[string]bool, now t
 			ce.Stale, ce.StaleReason = true, StaleNoInventory
 		}
 		slices.SortFunc(ce.StaleConnectors, func(a, b StaleConnector) int { return strings.Compare(a.Name+a.ID, b.Name+b.ID) })
+		slices.SortFunc(ce.ExcludedRegions, func(a, b ExcludedRegion) int {
+			return strings.Compare(a.Region+a.ConnectorName+a.ConnectorID, b.Region+b.ConnectorName+b.ConnectorID)
+		})
 		out[p] = ce
+	}
+	return out
+}
+
+// excludedRegions is the regions an enabled connector's last successful sync
+// left out as a known coverage gap.
+func excludedRegions(c connector.Connector) []ExcludedRegion {
+	out := make([]ExcludedRegion, 0, len(c.UnreachableRegions)+len(c.ExcludedRegions))
+	for _, r := range c.UnreachableRegions {
+		out = append(out, ExcludedRegion{ConnectorID: c.ID, ConnectorName: c.Name, Region: r, Reason: ExcludedUnreachable})
+	}
+	for _, r := range c.ExcludedRegions {
+		out = append(out, ExcludedRegion{ConnectorID: c.ID, ConnectorName: c.Name, Region: r, Reason: ExcludedByAdmin})
 	}
 	return out
 }

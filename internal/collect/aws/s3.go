@@ -196,6 +196,9 @@ func collectS3Buckets(ctx context.Context, client s3API, acct accountBPA, accoun
 			acl := readBucketACL(ctx, client, name, opt)
 			exp := bucketPublicAccess(ctx, client, name, opt, acct, own, policy, acl)
 			publicAccess := exp.tier
+			// No created_at: ListBuckets' CreationDate can move to a later date
+			// when the bucket's configuration is edited, which drift would
+			// read as a newly created bucket.
 			meta := map[string]string{
 				"public_access": publicAccess,
 			}

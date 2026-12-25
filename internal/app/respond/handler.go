@@ -22,8 +22,8 @@ import (
 type DecisionLister interface {
 	ListDecisions(ctx context.Context, cursorTS time.Time, cursorID string, limit int, filter DecisionFilter) ([]AuditEvent, error)
 	DecisionsSummary(ctx context.Context) (DecisionsSummary, error)
-	// EscalationHotspots is the audit-trail count of repeatedly escalated
-	// findings: the fallback when the repeat counters are not wired or fail.
+	// EscalationHotspots is the audit-trail count of findings escalated
+	// repeatedly in the hotspot window, read on every summary.
 	EscalationHotspots(ctx context.Context) ([]EscalationHotspot, error)
 }
 
@@ -31,37 +31,6 @@ type DecisionLister interface {
 // finding.Service implements it.
 type Findings interface {
 	ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
-}
-
-// RepeatHotspots reads the repeat counters on the reasoning cache. It takes
-// precedence over the audit-trail COUNT for the escalation-hotspot panel: a
-// byte-identical repeat skips the audit write, so a COUNT over audit_events
-// cannot see repeats, while this counter is incremented on exactly that skip
-// path. Optional: without it the handler falls back to the trail count, which
-// misses repeats.
-//
-// No concrete type in this tree returns []RepeatHotspot directly —
-// reasoncache.Service.TopEscalatedRepeats returns []reasoncache.Entry, and
-// this interface deliberately doesn't name that type (respond's seams never
-// carry another package's types). Wire it with RepeatHotspotsFunc.
-type RepeatHotspots interface {
-	TopEscalatedRepeats(ctx context.Context, limit int) ([]RepeatHotspot, error)
-}
-
-// RepeatHotspotsFunc adapts a plain closure to RepeatHotspots: the caller
-// (cmd/graph) converts reasoncache.Entry to RepeatHotspot itself, so this
-// package never imports reasoncache.
-type RepeatHotspotsFunc func(ctx context.Context, limit int) ([]RepeatHotspot, error)
-
-func (f RepeatHotspotsFunc) TopEscalatedRepeats(ctx context.Context, limit int) ([]RepeatHotspot, error) {
-	return f(ctx, limit)
-}
-
-// RepeatHotspot is one repeatedly-escalated finding, from the reasoning cache.
-type RepeatHotspot struct {
-	FindingID string
-	Count     int
-	Latest    time.Time
 }
 
 // RemediationGuide describes the executor action, if any, that would carry out
@@ -81,15 +50,10 @@ func (fn RemediationGuideFunc) Guide(f finding.Finding, actionClass string) (Rem
 type Handler struct {
 	decisions DecisionLister
 	findings  Findings
-	repeats   RepeatHotspots
 	guide     RemediationGuide
 }
 
 func NewHandler(d DecisionLister, f Findings) *Handler { return &Handler{decisions: d, findings: f} }
-
-// WithRepeatHotspots wires the reasoning-cache repeat counters as the source of
-// the escalation-hotspot panel. Optional dependency, set at construction.
-func (h *Handler) WithRepeatHotspots(r RepeatHotspots) *Handler { h.repeats = r; return h }
 
 // WithRemediationGuide wires the per-decision fix guidance. Optional: without
 // it decisions carry no remediation block.
@@ -302,15 +266,16 @@ func (h *Handler) DecisionsSummary(w http.ResponseWriter, r *http.Request) {
 // DecisionsSummaryReport computes the whole-trail aggregates both transports
 // return: GET /api/decisions/summary and the MCP get_decisions_summary tool.
 func (h *Handler) DecisionsSummaryReport(ctx context.Context) (DecisionsSummaryResponse, error) {
-	// The trail aggregate and the repeat counters are independent reads (one
-	// ClickHouse, one Postgres): run them concurrently.
+	// The trail aggregate and the windowed hotspot count are independent
+	// ClickHouse reads: run them concurrently. Either failing fails the call,
+	// so a summary never shows an empty panel that was really a failed read.
 	var (
-		s       DecisionsSummary
-		sErr    error
-		live    []RepeatHotspot
-		liveErr = errors.New("repeat counters not wired")
-		wg      sync.WaitGroup
-		logger  = log.FromContext(ctx)
+		s        DecisionsSummary
+		sErr     error
+		hotspots []EscalationHotspot
+		hErr     error
+		wg       sync.WaitGroup
+		logger   = log.FromContext(ctx)
 	)
 	wg.Go(func() {
 		defer func() {
@@ -321,50 +286,24 @@ func (h *Handler) DecisionsSummaryReport(ctx context.Context) (DecisionsSummaryR
 		}()
 		s, sErr = h.decisions.DecisionsSummary(ctx)
 	})
-	if h.repeats != nil {
-		wg.Go(func() {
-			defer func() {
-				if p := recover(); p != nil {
-					logger.Error().Any("panic", p).Msg("decisions summary: repeat counters panicked")
-					liveErr = fmt.Errorf("repeat counters panicked: %v", p)
-				}
-			}()
-			live, liveErr = h.repeats.TopEscalatedRepeats(ctx, hotspotLimit)
-		})
-	}
+	wg.Go(func() {
+		defer func() {
+			if p := recover(); p != nil {
+				logger.Error().Any("panic", p).Msg("decisions summary: escalation hotspots panicked")
+				hErr = fmt.Errorf("escalation hotspots panicked: %v", p)
+			}
+		}()
+		// Logged escalations in the hotspot window: Decide logs one only on
+		// changed evidence or a changed conclusion, so an unchanged open
+		// escalation kept across sweeps never counts twice.
+		hotspots, hErr = h.decisions.EscalationHotspots(ctx)
+	})
 	wg.Wait()
 	if sErr != nil {
 		return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", sErr)
 	}
-
-	// Hotspots come from the reasoning cache's repeat counters when wired: the
-	// trail-derived count only sees decisions that were actually audited, but
-	// a byte-identical repeat is never re-audited, so that count freezes and
-	// slowly becomes historical trivia, while the counter keeps measuring the
-	// live "escalating over and over" signal. Best-effort: on a failure fall
-	// back to the trail-derived list rather than dropping the panel. The trail
-	// count is read only then: it scans the whole decision trail.
-	var hotspots []EscalationHotspot
-	if liveErr == nil {
-		hotspots = make([]EscalationHotspot, 0, len(live))
-		for _, l := range live {
-			// A count of 1 is not a hotspot — it has never repeated.
-			if l.Count < 2 {
-				continue
-			}
-			hotspots = append(hotspots, EscalationHotspot{
-				TargetID: l.FindingID, Count: l.Count, Latest: l.Latest,
-			})
-		}
-	} else {
-		if h.repeats != nil {
-			logger.Warn().Err(liveErr).Msg("repeat hotspots unavailable; falling back to the audit-trail count")
-		}
-		trail, err := h.decisions.EscalationHotspots(ctx)
-		if err != nil {
-			return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", err)
-		}
-		hotspots = trail
+	if hErr != nil {
+		return DecisionsSummaryResponse{}, fmt.Errorf("DecisionsSummaryReport: %w", hErr)
 	}
 
 	// Resolve the (<=5) hotspot findings to titles/resources, same best-effort

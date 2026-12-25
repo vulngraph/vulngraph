@@ -318,6 +318,14 @@ components:
           items: { $ref: '#/components/schemas/ScopeRead' }
         scope_reads_total: { type: integer, description: 'How many scopes have been read in full; scope_reads lists the oldest of them.' }
         scope_reads_unknown: { type: boolean, description: 'The scope reads could not be read; not the same as none.' }
+        excluded_regions:
+          type: array
+          description: 'AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control.'
+          items: { type: string }
+        unreachable_regions:
+          type: array
+          description: 'AWS regions excluded as unreachable: never read in full, and unreachable from the collector''s network on every sync for more than 24 hours. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap.'
+          items: { type: string }
         mode: { $ref: '#/components/schemas/ConnectorMode' }
         disk_scan_mode: { type: string, enum: [off, existing_snapshots, create_snapshots], description: 'Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).' }
     CreateConnectorRequest:

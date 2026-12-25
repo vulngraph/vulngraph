@@ -143,8 +143,10 @@ components:
           "; "-separated), evidence_as_of ("unknown" when a cloud never synced),
           failing_resources (distinct resources with an open live finding for a
           failing check; "n/a" when a failing check's findings name no resource)
-          and declared_in_code_checks (checks with an open IaC finding: declared
-          in code, no live evidence, never a failure).
+          declared_in_code_checks (checks with an open IaC finding: declared
+          in code, no live evidence, never a failure) and excluded_regions (the
+          regions its clouds leave out as a known coverage gap, such as
+          "aws me-south-1 (unreachable)": a pass covers the regions read, not these).
         parameters:
           - $ref: '../openapi.yaml#/components/parameters/IdPath'
         responses:
@@ -350,7 +352,7 @@ components:
           description: Oldest last successful sync behind the requirement; null when unknown.
     ComplianceCloud:
       type: object
-      required: [provider, connectors, has_inventory, evidence_as_of, stale, stale_connectors]
+      required: [provider, connectors, has_inventory, evidence_as_of, stale, stale_connectors, excluded_regions]
       properties:
         provider: { type: string }
         connectors: { type: integer, description: Enabled collecting connectors. }
@@ -393,6 +395,23 @@ components:
           type: string
           enum: [no_connector, no_inventory]
           description: A cloud-level reason, when the cloud has inventory no enabled connector refreshes, or a connector that produced no inventory.
+        excluded_regions:
+          type: array
+          description: >-
+            Regions the cloud's connectors leave out as a known coverage gap. The cloud's controls
+            evaluate over the regions that were read, so a pass never covers these: any statement
+            of what is assessed must name them.
+          items:
+            type: object
+            required: [connector_id, connector_name, region, reason]
+            properties:
+              connector_id: { type: string }
+              connector_name: { type: string }
+              region: { type: string }
+              reason:
+                type: string
+                enum: [unreachable, excluded]
+                description: '`unreachable`: never read in full, and unreachable from the collector''s network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector''s excluded_regions setting).'
     ComplianceFramework:
       allOf:
         - $ref: '#/components/schemas/ComplianceFrameworkSummary'

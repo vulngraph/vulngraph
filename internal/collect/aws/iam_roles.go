@@ -207,6 +207,7 @@ func readRole(ctx context.Context, c roleAPI, cache *managedPolicyCache, r iamty
 	if r.CreateDate != nil {
 		meta["created_days"] = daysSince(now, *r.CreateDate)
 	}
+	setCreatedAt(meta, r.CreateDate)
 	// Last-used. A date on the listing row is an observation. A row without
 	// one says nothing — the listing may simply not carry it — so GetRole is
 	// asked, and only its answer can say "never used".

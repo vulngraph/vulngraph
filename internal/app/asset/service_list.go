@@ -55,6 +55,9 @@ type ListRepo interface {
 // OwnerKnown and FootprintKnown false mean unmeasured, never "none".
 type ListedAsset struct {
 	Asset
+	// ExcludedRegion: the collecting connector's admin excluded the asset's
+	// region, so this row is last known (Lister.markExcluded).
+	ExcludedRegion bool
 	Risk           AssetRisk
 	RiskKnown      bool
 	Top            *TopFinding // nil with TopKnown: no open finding
@@ -113,6 +116,7 @@ type Lister struct {
 	ranker    RiskRanker
 	ownerKeys []string
 	ranks     rankCache
+	excluded  ExcludedRegions
 }
 
 // NewLister builds the Assets page reader. risk and ranker nil leave the
@@ -153,6 +157,7 @@ func (l *Lister) Page(ctx context.Context, req ListRequest) (Page, error) {
 		return Page{}, err
 	}
 	l.explain(ctx, &page, f.Term, req.Rank != "")
+	l.markExcluded(ctx, &page)
 	page.Items = groupBySource(page.Items)
 	if req.Rank != "" || req.Risk.Any() {
 		page = l.scoped(f, page)
@@ -265,6 +270,10 @@ func (l *Lister) keyset(ctx context.Context, f Filter, env Environment) (Page, e
 // finding on a deleted pod does not outrank live infrastructure), paged by
 // offset.
 func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, error) {
+	if inner, ok := decodeTailCursor(req.Rank, f.Cursor); ok {
+		return l.tail(ctx, req, f, inner)
+	}
+	unfiltered := f
 	offset := 0
 	if f.Cursor != "" {
 		var err error
@@ -280,8 +289,7 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 	ranked = ranked[:min(len(ranked), rankWindow)]
 	page.RankWindow = len(ranked)
 	if len(ranked) == 0 {
-		page.Items = []ListedAsset{}
-		return page, nil
+		return l.tailOr(ctx, req, unfiltered, page)
 	}
 	ids := make([]string, len(ranked))
 	for i, rr := range ranked {
@@ -290,8 +298,7 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 	f.Cursor, f.Sort = "", SortLastSeen
 	f.IDIn = intersectIDs(f.IDIn, ids)
 	if len(f.IDIn) == 0 {
-		page.Items = []ListedAsset{}
-		return page, nil
+		return l.tailOr(ctx, req, unfiltered, page)
 	}
 	matching, _, err := l.repo.MatchingIDs(ctx, f, rankWindow)
 	if err != nil {
@@ -320,8 +327,7 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 	limit := pageLimit(f.Limit)
 	end := min(offset+limit, len(ordered))
 	if offset >= end {
-		page.Items = []ListedAsset{}
-		return page, nil
+		return l.tailOr(ctx, req, unfiltered, page)
 	}
 	window := ordered[offset:end]
 	if req.Environment == "" {
@@ -334,8 +340,11 @@ func (l *Lister) ranked(ctx context.Context, req ListRequest, f Filter) (Page, e
 			page.Items = append(page.Items, ListedAsset{Asset: a, Risk: rr.AssetRisk, RiskKnown: true})
 		}
 	}
-	if end < len(ordered) {
+	switch {
+	case end < len(ordered):
 		page.NextCursor = EncodeRankCursor(req.Rank, end)
+	case hasTail(req):
+		return l.fillFromTail(ctx, req, unfiltered, page, limit)
 	}
 	return page, nil
 }

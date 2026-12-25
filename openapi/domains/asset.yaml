@@ -33,7 +33,7 @@ components:
           - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding)., schema: { type: integer, minimum: 0 } }
           - { name: seen_within, in: query, description: 'Last seen within a window: a whole number of days (7d) or a duration (36h), at most 180d.', schema: { type: string } }
           - { name: running, in: query, description: "Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account.", schema: { type: string, enum: ['yes', 'no', unknown] } }
-          - { name: sort, in: query, description: "`last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters; rank_truncated says the ranking stopped there, and assets without open findings are not in these orders.", schema: { type: string, enum: [last_seen, name, risk, findings] } }
+          - { name: sort, in: query, description: "`last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset newest first with its risk read per row, so unscored assets come last; rank_truncated says the ranking stopped there (the assets after it follow in that newest-first tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail.", schema: { type: string, enum: [last_seen, name, risk, findings] } }
           - { name: limit, in: query, description: Rows per page (default and maximum 100)., schema: { type: integer, minimum: 0 } }
           - { name: cursor, in: query, description: "Opaque cursor from a prior page's next_cursor. A cursor resumes only the sort it was cut in; another is a 400.", schema: { type: string } }
         responses:
@@ -298,6 +298,7 @@ components:
             exposure_known: { type: boolean, description: 'False when the exposure claims could not be read: an absent exposure_tier is then unmeasured, not "no claim".' }
             owner_known: { type: boolean, description: 'False when the owner could not be resolved: owner is then absent, which is not "unowned" (source none is).' }
             why_known: { type: boolean, description: 'False when the worst finding could not be read: why is then absent, which is not "no findings".' }
+            excluded_region: { type: boolean, description: 'True when the connector that collected the asset has its region excluded by an admin: the row is last known, not re-read and not retired, and its findings do not fail a control.' }
             why: { $ref: '#/components/schemas/AssetWhy' }
             footprint: { $ref: '#/components/schemas/AssetFootprint' }
             matched_on: { type: string, description: 'What the search matched on this row, e.g. "matched private IP 10.1.2.3 in 10.1.0.0/16". Absent with no search, or when the match is in a field the row does not show.' }
@@ -702,6 +703,13 @@ components:
             why says the resource was created only when this lies within a day before detected_at;
             otherwise, or when it is absent, the event is a first sighting, which may be a resource
             newly readable to the connector rather than a new one.
+        created_at_source:
+          type: string
+          description: >-
+            How created_at was inferred when the API reports no creation time for the type, such as
+            inferred:eni_attach or inferred:root_volume_attach for an EC2 instance (the attach time of
+            its primary network interface or root volume); absent when created_at is the API's own
+            field. The why names the inference.
         findings_count: { type: integer, description: Open findings on this asset. Meaningful only when findings_known is true. }
         max_score: { type: integer, description: Worst enriched score (0 = none). Meaningful only when findings_known is true. }
         findings_known: { type: boolean, description: False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. }

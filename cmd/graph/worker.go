@@ -392,11 +392,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		// directly): annotates remediate/modify plans with no wired action
 		// for the resource type, so a human knows to carry them by hand.
 		WithExecutorCapability(respond.ActionApplicabilityFunc(executor.HasExecutableAction)).
-		// Repeat counter: the reasoning cache also tracks repeats (the
-		// repeat-decision skip is never itself audited, so the
-		// escalation-hotspot panel reads this counter instead of the audit
-		// trail).
-		WithRepeatTracker(reasonCache).
 		// govern already imports respond (for respond.AuditEvent), so respond
 		// cannot import govern back without cycling — this closure
 		// converts govern.Verdict to the plain string respond.PatternVerdicts

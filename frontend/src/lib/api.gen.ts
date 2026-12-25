@@ -1809,7 +1809,7 @@ export interface paths {
         };
         /**
          * Auditor CSV of one framework (analyst or admin)
-         * @description One row per requirement: framework, framework_version, requirement, title, status, mapped_controls, mapped_checks, failing_checks, unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are "; "-separated), evidence_as_of ("unknown" when a cloud never synced), failing_resources (distinct resources with an open live finding for a failing check; "n/a" when a failing check's findings name no resource) and declared_in_code_checks (checks with an open IaC finding: declared in code, no live evidence, never a failure).
+         * @description One row per requirement: framework, framework_version, requirement, title, status, mapped_controls, mapped_checks, failing_checks, unevaluated_checks, gaps, partial_mapping, evidence_gaps (list cells are "; "-separated), evidence_as_of ("unknown" when a cloud never synced), failing_resources (distinct resources with an open live finding for a failing check; "n/a" when a failing check's findings name no resource) declared_in_code_checks (checks with an open IaC finding: declared in code, no live evidence, never a failure) and excluded_regions (the regions its clouds leave out as a known coverage gap, such as "aws me-south-1 (unreachable)": a pass covers the regions read, not these).
          */
         get: operations["exportComplianceFramework"];
         put?: never;
@@ -2941,6 +2941,8 @@ export interface components {
             owner_known: boolean;
             /** @description False when the worst finding could not be read: why is then absent, which is not "no findings". */
             why_known: boolean;
+            /** @description True when the connector that collected the asset has its region excluded by an admin: the row is last known, not re-read and not retired, and its findings do not fail a control. */
+            excluded_region?: boolean;
             why?: components["schemas"]["AssetWhy"];
             footprint?: components["schemas"]["AssetFootprint"];
             /** @description What the search matched on this row, e.g. "matched private IP 10.1.2.3 in 10.1.0.0/16". Absent with no search, or when the match is in a field the row does not show. */
@@ -3518,6 +3520,8 @@ export interface components {
              * @description The resource's own creation time, where its collector records one. A new_asset event's why says the resource was created only when this lies within a day before detected_at; otherwise, or when it is absent, the event is a first sighting, which may be a resource newly readable to the connector rather than a new one.
              */
             created_at?: string;
+            /** @description How created_at was inferred when the API reports no creation time for the type, such as inferred:eni_attach or inferred:root_volume_attach for an EC2 instance (the attach time of its primary network interface or root volume); absent when created_at is the API's own field. The why names the inference. */
+            created_at_source?: string;
             /** @description Open findings on this asset. Meaningful only when findings_known is true. */
             findings_count: number;
             /** @description Worst enriched score (0 = none). Meaningful only when findings_known is true. */
@@ -5063,6 +5067,7 @@ export interface components {
             };
             /** @description insufficient_confidence escalations made in cold start (no outcome history yet for their key). */
             cold_start_escalations: number;
+            /** @description Findings with three or more logged escalations in the last 30 days. A finding kept open on unchanged evidence is logged once, so re-confirming it never counts again. */
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
         /** @description A follow-up question about the decision named in the path. */
@@ -5447,6 +5452,17 @@ export interface components {
              * @enum {string}
              */
             stale_reason?: "no_connector" | "no_inventory";
+            /** @description Regions the cloud's connectors leave out as a known coverage gap. The cloud's controls evaluate over the regions that were read, so a pass never covers these: any statement of what is assessed must name them. */
+            excluded_regions: {
+                connector_id: string;
+                connector_name: string;
+                region: string;
+                /**
+                 * @description `unreachable`: never read in full, and unreachable from the collector's network on every sync for more than 24 hours; `excluded`: an admin excluded it (the connector's excluded_regions setting).
+                 * @enum {string}
+                 */
+                reason: "unreachable" | "excluded";
+            }[];
         };
         ComplianceCoverage: {
             total: number;
@@ -5985,6 +6001,10 @@ export interface components {
             scope_reads_total?: number;
             /** @description The scope reads could not be read; not the same as none. */
             scope_reads_unknown?: boolean;
+            /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
+            excluded_regions?: string[];
+            /** @description AWS regions excluded as unreachable: never read in full, and unreachable from the collector's network on every sync for more than 24 hours. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. */
+            unreachable_regions?: string[];
             mode: components["schemas"]["ConnectorMode"];
             /**
              * @description Agentless disk scan opt-in; off until an admin enables it (PUT /api/connectors/{id}/disk-scan).
@@ -6938,7 +6958,7 @@ export interface operations {
                 seen_within?: string;
                 /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account. */
                 running?: "yes" | "no" | "unknown";
-                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters; rank_truncated says the ranking stopped there, and assets without open findings are not in these orders. */
+                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset newest first with its risk read per row, so unscored assets come last; rank_truncated says the ranking stopped there (the assets after it follow in that newest-first tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
                 sort?: "last_seen" | "name" | "risk" | "findings";
                 /** @description Rows per page (default and maximum 100). */
                 limit?: number;

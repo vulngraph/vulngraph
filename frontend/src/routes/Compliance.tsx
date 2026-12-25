@@ -7,7 +7,7 @@ import { CheckResources } from "./ComplianceResources";
 import type { ComplianceCoverage, FindingCluster } from "../lib/api";
 import { Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge, SeverityBadge } from "../components/ui";
 import { openAssistant } from "../lib/assistant";
-import { staleCloudReason } from "../lib/cloudEvidence";
+import { excludedRegionsText, staleCloudReason } from "../lib/cloudEvidence";
 import { findingsListSearch } from "../lib/findingLinks";
 import { timeAgo } from "../lib/format";
 import { ConnectSourceNotice, useNoConnectors } from "../components/ConnectSourceNotice";
@@ -331,6 +331,13 @@ function ScopeSummary({ clouds, outOfScope }: { clouds: Cloud[]; outOfScope: Con
             ) : (
               <span className="text-emerald">
                 {" "}· assessed{c.evidence_as_of ? `, evidence ${timeAgo(c.evidence_as_of)}` : ""}
+              </span>
+            )}
+            {excludedRegionsText(c) && (
+              <span className="text-amber" data-testid="excluded-regions">
+                {" "}· coverage gap: {excludedRegionsText(c)}. Controls on {cloudName(c.provider)} evaluate over the
+                regions that were read; a pass does not cover these.{" "}
+                <Link to="/connectors" className="underline hover:text-teal">Open connectors →</Link>
               </span>
             )}
           </li>

@@ -504,6 +504,10 @@ type RequirementStatus struct {
 	// inventory (a connector that never produced assets, a stale or
 	// partially failing connector, or inventory no connector refreshes).
 	EvidenceGaps []string
+	// ExcludedRegions are the regions the in-scope controls' clouds leave out
+	// as a known coverage gap ("aws me-south-1 (unreachable)"): a
+	// passing requirement passed over the rest, never over these.
+	ExcludedRegions []string
 	// EvidenceAsOf is the oldest last-successful-sync across the clouds of
 	// the in-scope controls; zero when one of them never synced.
 	EvidenceAsOf time.Time
@@ -538,7 +542,29 @@ type CloudEvidence struct {
 	// StaleReason is a cloud-level reason (StaleNoConnector, StaleNoInventory),
 	// "" when only connectors make it stale or it is not stale.
 	StaleReason string
+	// ExcludedRegions are the regions the cloud's connectors leave out as a
+	// known coverage gap: its controls evaluate over the rest, so every
+	// statement of what is assessed must name them.
+	ExcludedRegions []ExcludedRegion
 }
+
+// ExcludedRegion is one region a connector's collection leaves out.
+type ExcludedRegion struct {
+	ConnectorID   string
+	ConnectorName string
+	Region        string
+	// Reason is ExcludedUnreachable or ExcludedByAdmin.
+	Reason string
+}
+
+// Why a region is excluded from a cloud's assessment.
+const (
+	// ExcludedUnreachable: never read in full, and unreachable from the
+	// collector's network on every sync for more than 24h (connector.UnreachableRegions).
+	ExcludedUnreachable = "unreachable"
+	// ExcludedByAdmin: an admin dropped it (connector.ExcludedRegions).
+	ExcludedByAdmin = "excluded"
+)
 
 // StaleConnector is one connector that makes its cloud's evidence stale.
 type StaleConnector struct {

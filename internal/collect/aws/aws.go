@@ -126,6 +126,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
 			"the account's regions could not be listed (ec2:DescribeRegions %s), so only the base region %s was swept", errorClass(enumErr), regions[0]))
 	}
+	regions = withoutExcluded(cfg, regions)
 	if len(regions) == 0 {
 		markNoEnabledRegion(&result)
 	}

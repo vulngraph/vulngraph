@@ -54,16 +54,6 @@ type Entry struct {
 	// unknown.
 	SafetyBand string
 	DecidedAt  time.Time
-	// RepeatCount is how many times respond.Decide reused this entry via the
-	// repeat-decision skip path (a byte-identical repeat: same outcome, action class,
-	// confidence band and CoVe concerns) since it was last freshly recorded.
-	// The skip path means those repeats never land their own audit_events row,
-	// so this counter — not a COUNT over the audit trail — is the escalation-
-	// hotspot signal. Zero for a decision that has never repeated.
-	RepeatCount int
-	// LastRepeatedAt is when RepeatCount was last incremented. Zero if it never
-	// has been.
-	LastRepeatedAt time.Time
 	// EscalationReason mirrors respond.Decision.EscalationReason —
 	// stored so the entry alone (as read by findingctx / govern) explains why
 	// an escalated decision escalated without recomputing it.

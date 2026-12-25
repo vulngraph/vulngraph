@@ -110,12 +110,6 @@ type Service struct {
 	// no suppression, no annotation). Set via WithPatternVerdicts.
 	patternVerdicts PatternVerdicts
 
-	// repeatTracker records cache-hit skip-path repeats onto the reasoning
-	// cache's repeat counter. Nil = disabled (no counting, the
-	// escalation-hotspot panel falls back to the audit-trail count). Set via
-	// WithRepeatTracker.
-	repeatTracker RepeatTracker
-
 	// Optional enrichment seams — nil = skip that section of the context pack.
 	factors     FactorsReader     // per-source score breakdown from signals table
 	epss        EPSSScorer        // live EPSS probability from in-memory cache
@@ -477,8 +471,11 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// and the skip would have hidden them permanently. EscalationReason
 	// derives from exactly these inputs (gate outcome, class, CoVe), so it is
 	// covered transitively.
-	// A freshnessOnly reuse is not recorded (blast_stale.go).
-	skipRecord := outage || reused &&
+	// A freshnessOnly reuse is not recorded (blast_stale.go). A re-reason
+	// forced by maxCacheAge over an unchanged fingerprint is compared the
+	// same way as a reuse (sameEvidence): its evidence did not change, so
+	// reaching the same conclusion again is not a new decision either.
+	skipRecord := outage || sameEvidence(reused, fp, cachedEntry) &&
 		cachedEntry.Outcome == string(d.Outcome) &&
 		cachedEntry.ActionClass == string(plan.ActionClass) &&
 		cachedEntry.ConfidenceBand == d.ConfidenceBand &&
@@ -500,15 +497,6 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 			if err := s.notifier.Notify(ctx, f, d, pack); err != nil {
 				_ = err // the injected notifier (cmd/graph multiDecisionNotifier) logs failures
 			}
-		}
-	} else if s.repeatTracker != nil && !outage {
-		// This IS the repeat — a byte-identical conclusion that is
-		// deliberately not audited above. Register it on the reasoning cache's
-		// counter so the escalation-hotspot panel can still see it. Best-effort:
-		// a counter miss must never fail an already-decided outcome.
-		if err := s.repeatTracker.IncrementRepeat(ctx, f.ID); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).
-				Msg("respond: increment repeat counter failed")
 		}
 	}
 
@@ -681,6 +669,15 @@ func assetIDs(assets []asset.Asset) []string {
 		ids = append(ids, a.ID)
 	}
 	return ids
+}
+
+// sameEvidence reports that the prior cached decision was reached on the
+// evidence this one sees: its plan was reused, or it was reasoned again only
+// because it aged past maxCacheAge while its fingerprint stayed the same. An
+// unchanged finding whose conclusion also repeats is then kept, never logged
+// as a new decision (and never re-escalated to a person) on every sweep.
+func sameEvidence(reused bool, fp string, prior reasoncache.Entry) bool {
+	return reused || prior.FindingID != "" && prior.Fingerprint == fp
 }
 
 // outcomeFor maps the gate's verdict to an outcome. AllowAuto is granted only

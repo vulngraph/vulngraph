@@ -202,7 +202,7 @@ export function Decisions() {
       {hotspots.length > 0 && (
         <div className="mb-4 rounded-lg border border-red/20 bg-red/5 p-3">
           <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">
-            Repeated escalations — same entity escalated multiple times
+            Repeated escalations — logged 3+ times in the last 30 days, each on new evidence or a new conclusion
           </div>
           <div className="space-y-1.5">
             {hotspots.map(([key, v]) => (

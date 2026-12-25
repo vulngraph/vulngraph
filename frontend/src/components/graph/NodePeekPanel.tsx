@@ -11,7 +11,7 @@ export type PeekNeighbour = { rel: string; dir: "out" | "in"; node: GraphViewNod
 // names, so the assistant never reads max_score as the graph score.
 export function nodeFacts(node: GraphViewNode): string[] {
   const facts = [`Type: ${node.sub ?? "unknown"}`];
-  if (node.graphScore != null) facts.push(`Graph risk score: ${node.graphScore}`);
+  facts.push(node.graphScore != null ? `Graph risk score: ${node.graphScore}` : "Graph risk score: unknown (not measured for this node)");
   if (node.risk != null && node.risk > 0) facts.push(`Worst finding score: ${node.risk}`);
   if (node.exposed) facts.push("internet-exposed");
   if (node.hasKev) facts.push("KEV vulnerability");
@@ -75,9 +75,13 @@ export function NodePeekPanel({
       {/* Two different numbers: the graph risk score (n.score, what the library
           queries filter and sort on) and the worst open finding's score
           (max_score, what the canvas colours by). Each is named for what it is. */}
-      {node.graphScore != null && (
+      {node.graphScore != null ? (
         <div className={`mt-2 text-[11px] font-medium ${scoreTone(node.graphScore)}`}>
           Graph risk score: {node.graphScore}
+        </div>
+      ) : (
+        <div className="mt-2 text-[11px] text-text-3" title="This node carries no graph risk score: its label has none, or the read did not include it">
+          Graph risk score: unknown
         </div>
       )}
       {node.risk != null && node.risk > 0 && (

@@ -172,13 +172,14 @@ func execCypher(q GraphQuerier, query string, budget QueryBudget) (explore.Resul
 			seenNodes[id] = true
 			nodeByInternalID[typed.ID] = id
 			n := explore.Node{
-				ID:        id,
-				Name:      strVal(typed.Properties["name"]),
-				Type:      nodeType(typed.Label, typed.Properties),
-				Provider:  strVal(typed.Properties["provider"]),
-				Region:    strVal(typed.Properties["region"]),
-				AccountID: strVal(typed.Properties["account_id"]),
-				Score:     intVal(typed.Properties["score"]),
+				ID:         id,
+				Name:       strVal(typed.Properties["name"]),
+				Type:       nodeType(typed.Label, typed.Properties),
+				Provider:   strVal(typed.Properties["provider"]),
+				Region:     strVal(typed.Properties["region"]),
+				AccountID:  strVal(typed.Properties["account_id"]),
+				Score:      intVal(typed.Properties["score"]),
+				ScoreKnown: graphScoreKnown(typed.Label, typed.Properties, "score"),
 			}
 			readSignals(&n, typed.Properties)
 			nodes = append(nodes, n)

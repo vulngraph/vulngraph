@@ -70,15 +70,20 @@ type Node struct {
 	AccountID string `json:"account_id,omitempty"`
 	// PublicIP and Domain are filled from the inventory after the query ran
 	// (Service.WithAddresses); the graph engine does not carry them.
-	PublicIP     string `json:"public_ip,omitempty"`
-	Domain       string `json:"domain,omitempty"`
-	Score        int    `json:"score,omitempty"`
-	Exposed      bool   `json:"exposed,omitempty"`
-	HasKEV       bool   `json:"has_kev,omitempty"`
-	Exploitable  bool   `json:"exploitable,omitempty"`
-	ToxicCombo   bool   `json:"toxic_combo,omitempty"`
-	MaxScore     int    `json:"max_score,omitempty"`
-	PrivescCount int    `json:"privesc_count,omitempty"`
+	PublicIP string `json:"public_ip,omitempty"`
+	Domain   string `json:"domain,omitempty"`
+	Score    int    `json:"score,omitempty"`
+	// ScoreKnown is true when Score is the graph engine's propagated risk read
+	// from the node's own score column. False (absent) is unknown: a label
+	// with no score column, a Package (its score is a finding score), or a
+	// node from a read that does not carry the graph score.
+	ScoreKnown   bool `json:"score_known,omitempty"`
+	Exposed      bool `json:"exposed,omitempty"`
+	HasKEV       bool `json:"has_kev,omitempty"`
+	Exploitable  bool `json:"exploitable,omitempty"`
+	ToxicCombo   bool `json:"toxic_combo,omitempty"`
+	MaxScore     int  `json:"max_score,omitempty"`
+	PrivescCount int  `json:"privesc_count,omitempty"`
 	// Encryption is the Asset-only encryption-at-rest state: EncryptionUnencrypted,
 	// EncryptionEncrypted, or EncryptionUnknown (never observed — every asset type
 	// but S3 buckets, RDS instances and RDS/DocumentDB/Neptune clusters, and any of

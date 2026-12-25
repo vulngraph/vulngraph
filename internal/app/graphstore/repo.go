@@ -252,6 +252,7 @@ func nodeSignalByID(q GraphQuerier, id string) (explore.Node, bool, error) {
 				Region:       strVal(vals[4]),
 				AccountID:    strVal(vals[5]),
 				Score:        intVal(vals[6]),
+				ScoreKnown:   table != NodePackage,
 				Exposed:      intVal(vals[7]) != 0,
 				HasKEV:       intVal(vals[8]) != 0,
 				Exploitable:  intVal(vals[9]) != 0,
@@ -298,6 +299,14 @@ const seedColsRepo = `n.id AS nid, n.name AS nname, n.provider AS nprov`
 var seedTypeByLabel = map[string]string{
 	NodePackage: "package",
 	NodeRepo:    "github_repo",
+}
+
+// graphScoreKnown reports whether a row's score column (key) is the graph
+// risk score: the label projected it, and the label is not Package, whose
+// score is its worst finding's.
+func graphScoreKnown(label string, m map[string]any, key string) bool {
+	_, ok := m[key]
+	return ok && label != NodePackage
 }
 
 // encryptionState maps the Asset-only tri-state `encrypted` column to its wire
@@ -458,13 +467,14 @@ func matchSeed(q GraphQuerier, ids []string, types []string, provider string, li
 			}
 			m := rowMap(cols, vals)
 			n := explore.Node{
-				ID:        strVal(m["nid"]),
-				Name:      strVal(m["nname"]),
-				Type:      strVal(m["ntype"]),
-				Provider:  strVal(m["nprov"]),
-				Region:    strVal(m["nreg"]),
-				AccountID: strVal(m["nacct"]),
-				Score:     intVal(m["nscore"]),
+				ID:         strVal(m["nid"]),
+				Name:       strVal(m["nname"]),
+				Type:       strVal(m["ntype"]),
+				Provider:   strVal(m["nprov"]),
+				Region:     strVal(m["nreg"]),
+				AccountID:  strVal(m["nacct"]),
+				Score:      intVal(m["nscore"]),
+				ScoreKnown: graphScoreKnown(qs.label, m, "nscore"),
 			}
 			if n.Type == "" {
 				n.Type = seedTypeByLabel[qs.label]
@@ -626,13 +636,14 @@ func neighbors(q GraphQuerier, ids []string, edgeTypes []string, dir string, bud
 			if nodeID != "" && !seenNodes[nodeID] {
 				seenNodes[nodeID] = true
 				n := explore.Node{
-					ID:        nodeID,
-					Name:      strVal(m["m_name"]),
-					Type:      strVal(m["m_type"]),
-					Provider:  strVal(m["m_prov"]),
-					Region:    strVal(m["m_reg"]),
-					AccountID: strVal(m["m_acct"]),
-					Score:     intVal(m["m_score"]),
+					ID:         nodeID,
+					Name:       strVal(m["m_name"]),
+					Type:       strVal(m["m_type"]),
+					Provider:   strVal(m["m_prov"]),
+					Region:     strVal(m["m_reg"]),
+					AccountID:  strVal(m["m_acct"]),
+					Score:      intVal(m["m_score"]),
+					ScoreKnown: graphScoreKnown(mLabel, m, "m_score"),
 				}
 				if n.Type == "" {
 					// Package/Repo node tables have no `type` column; stamp the asset

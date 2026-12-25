@@ -5854,6 +5854,8 @@ export interface components {
             toxic_combo?: boolean;
             /** @description Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows. */
             score?: number;
+            /** @description True when score is the graph risk read from the node's own score column. Absent is unknown: a label with no score column, a Package (whose score is a finding score), or a read that does not carry the graph score. Show unknown, never 0. */
+            score_known?: boolean;
             /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. */
             max_score?: number;
             /** @description Count of privilege-escalation (ciem_privesc) findings on the asset. */

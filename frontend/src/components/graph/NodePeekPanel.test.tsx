@@ -44,6 +44,15 @@ test("the card shows the graph risk score and the worst finding, each named", ()
   expect(screen.queryByText(/^Risk score/)).not.toBeInTheDocument();
 });
 
+// A node with no graph score (a label with none, a package, a read that does
+// not carry it) reads unknown, on the card and to the assistant, never 0.
+test("an unknown graph risk score reads unknown, not 0", () => {
+  peek({ id: "n1", label: "example-org/repo", risk: 0 });
+  expect(screen.getByText("Graph risk score: unknown")).toBeInTheDocument();
+  expect(screen.queryByText("Graph risk score: 0")).not.toBeInTheDocument();
+  expect(nodeFacts({ id: "n1", label: "example-org/repo" })).toContain("Graph risk score: unknown (not measured for this node)");
+});
+
 test("Ask AI facts name both scores", () => {
   const facts = nodeFacts({ id: "n1", label: "lambda", risk: 64, graphScore: 80 });
   expect(facts).toContain("Graph risk score: 80");

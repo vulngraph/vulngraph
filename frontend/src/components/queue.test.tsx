@@ -100,7 +100,7 @@ test("the Needs action tab counts the queue it opens", async () => {
     meHandler("admin"),
     http.get("/api/decisions/summary", () =>
       HttpResponse.json({
-        total: 6000, observed: 0, escalated: 5800, parked_for_approval: 12, quick_wins: 0, unique_resources: 0,
+        total: 9300, observed: 0, escalated: 9100, parked_for_approval: 12, quick_wins: 0, unique_resources: 0,
         action_classes: {}, confidence_bands: {}, escalation_reasons: {}, hotspots: [],
       }),
     ),
@@ -112,7 +112,21 @@ test("the Needs action tab counts the queue it opens", async () => {
 
   renderApp("/decisions");
   expect(await screen.findByRole("option", { name: "Needs action (2)" })).toBeInTheDocument();
-  expect(screen.queryByRole("option", { name: /5,?8\d\d/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /9,?1\d\d/ })).not.toBeInTheDocument();
+});
+
+// A queue whose scan was cut is a floor: the tab reads "N+", never a count
+// that looks complete.
+test("the Needs action count is a floor when the queue scan was cut", async () => {
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [item({ cluster_key: "a", finding_ids: ["f1"] })], truncated: true })),
+  );
+
+  renderApp("/decisions");
+  expect(await screen.findByRole("option", { name: "Needs action (1+)" })).toBeInTheDocument();
 });
 
 // Decisions asks for the queue twice (the list with no class filter, and the

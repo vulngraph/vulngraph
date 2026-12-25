@@ -6769,6 +6769,7 @@
         "migration:migrations/postgres/00051_owner_settings.sql",
         "migration:migrations/postgres/00052_connector_environment.sql",
         "migration:migrations/postgres/00053_enrich_cache_logic_version.sql",
+        "migration:migrations/postgres/00055_asset_hash_account.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

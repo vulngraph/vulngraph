@@ -8,6 +8,20 @@ export function findingsListSearch(filters: Record<string, string | boolean>): R
   return { ...filters, view: "all" } as Record<string, string>;
 }
 
+// MAX_LINK_FINDING_IDS is the server's ?ids= bound (finding.MaxFindingIDs).
+export const MAX_LINK_FINDING_IDS = 500;
+
+// clusterFindingsSearch opens exactly the findings a queue cluster counts. A
+// check-id text search also matched other sources' findings of the same CVE,
+// so a "12 findings" card opened 27. Only a cluster beyond the id bound falls
+// back to its exact check.
+export function clusterFindingsSearch(c: { finding_ids: string[]; check_id?: string }): Record<string, string> {
+  if (c.finding_ids.length > 0 && c.finding_ids.length <= MAX_LINK_FINDING_IDS) {
+    return findingsListSearch({ ids: c.finding_ids.join(",") });
+  }
+  return findingsListSearch(c.check_id ? { checks: c.check_id } : {});
+}
+
 // clusterFixText is what a grouped row says about its fix. The cluster carries
 // a remediation only when every instance shares it; when they differ no one
 // instance's fix stands for the group.

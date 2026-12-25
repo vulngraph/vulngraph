@@ -8007,6 +8007,10 @@ export interface operations {
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
                 checks?: string;
+                /** @description Only these exact finding ids, comma-separated (at most 500); a queue cluster or escalation hotspot links its own findings. */
+                ids?: string;
+                /** @description `true` keeps only live evidence, as a compliance control counts it: no IaC declaration and no verified-gone resource. Needs exactly one check (`check_id`, or `checks` naming one); otherwise a 400. */
+                live_only?: "true";
                 /** @description Opaque cursor from a prior response's `next_cursor`; pages forward. */
                 cursor?: string;
                 /** @description `true` adds each supply-chain package finding's `source_group` and the page's `source_groups_known`, so a list can fold binary siblings of one source package. */

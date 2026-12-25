@@ -6,7 +6,7 @@ import { errorMessage, isUnauthorized, notifyUnauthorized, type QueueItem } from
 import { invalidateQueue, resolveDecision, useResolveDecision } from "../lib/queries";
 import { SafetyBadge } from "./SafetyBadge";
 import { timeAgo as timeAgoBase } from "../lib/format";
-import { findingsListSearch } from "../lib/findingLinks";
+import { clusterFindingsSearch } from "../lib/findingLinks";
 import {
   ACTION_CLASSES,
   ACTION_LABELS,
@@ -479,8 +479,8 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
             <span title="Most recent reasoning refresh across this cluster's findings">
               reasoning refreshed {timeAgo(q.decided_at)}
             </span>
-            {q.check_id && (
-              <Link to="/investigate/findings" search={findingsListSearch({ q: q.check_id })} className="text-teal hover:underline">
+            {(q.finding_ids.length > 0 || q.check_id) && (
+              <Link to="/investigate/findings" search={clusterFindingsSearch(q)} className="text-teal hover:underline">
                 findings →
               </Link>
             )}

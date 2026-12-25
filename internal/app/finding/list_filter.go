@@ -92,8 +92,31 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		}
 		f.MinScore = uint8(n)
 	}
+	for _, id := range strings.Split(q.Get("ids"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			f.IDIn = append(f.IDIn, id)
+		}
+	}
+	if len(f.IDIn) > MaxFindingIDs {
+		return Filter{}, fmt.Errorf("ids names at most %d finding ids", MaxFindingIDs)
+	}
+	if q.Get("live_only") == "true" {
+		// The evidence a compliance control counts: one check, no IaC
+		// declaration, no verified-gone resource.
+		if f.CheckID == "" && len(f.CheckIDIn) == 1 {
+			f.CheckID, f.CheckIDIn = f.CheckIDIn[0], nil
+		}
+		if f.CheckID == "" || len(f.CheckIDIn) > 0 {
+			return Filter{}, errors.New("live_only needs exactly one check (check_id, or checks naming one)")
+		}
+		f.LiveOnly = true
+	}
 	return f, nil
 }
+
+// MaxFindingIDs bounds ?ids=: a link names a cluster's findings, and a
+// larger set links by its check instead.
+const MaxFindingIDs = 500
 
 // ParseClusterFilter validates the query of GET /api/findings/clusters: the
 // source plus the check filters the list takes, under the same rules, and an

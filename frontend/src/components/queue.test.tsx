@@ -85,6 +85,30 @@ test("confidence_known=false renders no numeric gap — a failed lookup is not a
   expect(screen.queryByText(/advances \d+ similar decision/)).not.toBeInTheDocument();
 });
 
+// A cluster's "findings →" opens exactly the findings it counts. The check-id
+// text search it used also matched other sources' findings of the same CVE
+// (12 findings on the card, 27 in the list).
+test("a cluster's findings link opens exactly its finding ids", async () => {
+  server.use(
+    meHandler("admin"),
+    emptySummaryHandler,
+    http.get("/api/queue", () =>
+      HttpResponse.json({
+        items: [item({ cluster_key: "cve-1", title: "CVE cluster", check_id: "CVE-2026-0001", finding_ids: ["f1", "f2"], count: 2 })],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+  await openQueueTab();
+
+  const link = await screen.findByRole("link", { name: "findings →" });
+  const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
+  expect(search.get("ids")).toBe("f1,f2");
+  expect(search.get("q")).toBeNull();
+  expect(search.get("view")).toBe("all");
+});
+
 test("a cold-start cluster says no outcome history yet instead of a bare insufficient band", async () => {
   server.use(
     meHandler("admin"),

@@ -461,6 +461,9 @@ type Filter struct {
 	CheckID    string // only findings from this check (drill-down from a cluster)
 	// CheckIDIn narrows to an exact set of checks (a Posture control's checks).
 	CheckIDIn []string
+	// IDIn narrows to an exact set of findings: a link from a set that counts
+	// findings (a queue cluster, an escalation hotspot) opens exactly them.
+	IDIn []string
 	// Category and Provider narrow by what the check id says it is (the
 	// Findings "type" and provider filters; repo_check_filters.go holds the
 	// rules). Search is a case-insensitive substring of the latest title,

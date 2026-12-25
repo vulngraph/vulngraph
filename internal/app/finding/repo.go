@@ -538,6 +538,12 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		baseConds = append(baseConds, "f.id IN (SELECT f.id FROM findings f WHERE "+strings.Join(candidateConds, " AND ")+")")
 		args = append(args, matchArgs...)
 	}
+	if len(f.IDIn) > 0 {
+		// id is the identity column, so the exact set filters before the collapse.
+		ph, in := dbutil.CHIn(f.IDIn)
+		baseConds = append(baseConds, "f.id IN ("+ph+")")
+		args = append(args, in...)
+	}
 	if len(baseConds) > 0 {
 		inner += " WHERE " + strings.Join(baseConds, " AND ")
 	}

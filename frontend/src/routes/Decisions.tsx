@@ -96,7 +96,7 @@ export function Decisions() {
   const uniqueResources = summary?.unique_resources ?? 0;
   const hotspots = (summary?.hotspots ?? []).map((h) => {
     const key = h.target_resource || h.target_id;
-    return [key, { title: h.target_title || shortenArn(key), count: h.count, latest: h.latest }] as const;
+    return [key, { findingId: h.target_id, title: h.target_title || shortenArn(key), count: h.count, latest: h.latest }] as const;
   });
   // Escalation reasons — never collapse to one blanket "needs more evidence"
   // message. policy_blocked decisions (destroy/isolate the gate escalated)
@@ -224,7 +224,7 @@ export function Decisions() {
                   </Link>
                   <Link
                     to="/investigate/findings"
-                    search={findingsListSearch({ q: v.title || shortenArn(key) })}
+                    search={findingsListSearch({ ids: v.findingId })}
                     className="text-[11px] text-teal hover:underline"
                   >
                     findings →

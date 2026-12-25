@@ -837,3 +837,40 @@ test("the source filter offers every finding source by its label", async () => {
   expect(await screen.findByText("VM vulnerabilities", { selector: "span" })).toBeInTheDocument();
   expect(screen.queryByText("vm_vuln")).not.toBeInTheDocument();
 });
+
+// A link from a set that counts findings (a queue cluster, a hotspot) lands on
+// exactly those findings, and a compliance check's link on its live evidence,
+// never a substring search that pulls in other sources' findings.
+test("an exact finding set reaches the server as instances", async () => {
+  const seen: URLSearchParams[] = [];
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", ({ request }) => {
+      seen.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ items: [], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/findings?view=all&ids=f1,f2");
+  await waitFor(() => expect(seen.some((p) => p.get("ids") === "f1,f2")).toBe(true));
+  expect(seen.every((p) => !p.has("q"))).toBe(true);
+  expect(await screen.findByText("2 findings")).toBeInTheDocument();
+});
+
+test("a compliance link lists one check's live evidence", async () => {
+  const seen: URLSearchParams[] = [];
+  server.use(
+    meHandler("viewer"),
+    ...grouped([sampleCluster]),
+    http.get("/api/findings", ({ request }) => {
+      seen.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ items: [], next_cursor: "" });
+    }),
+  );
+
+  renderApp("/investigate/findings?view=all&checks=aws-sg-open&live=true");
+  await waitFor(() =>
+    expect(seen.some((p) => p.get("live_only") === "true" && p.get("checks") === "aws-sg-open")).toBe(true));
+  expect(await screen.findByText("live evidence only")).toBeInTheDocument();
+});

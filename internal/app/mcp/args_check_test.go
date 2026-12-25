@@ -132,3 +132,22 @@ func TestListFindings_ProviderReachesTheFilter(t *testing.T) {
 	require.NotNil(t, resp.Error)
 	assert.Equal(t, codeInvalidParams, resp.Error.Code)
 }
+
+// list_findings opens the same exact sets the UI links do: a queue cluster's
+// finding ids, and one check's live evidence as get_compliance counts it.
+func TestListFindings_ExactIDsAndLiveCheck(t *testing.T) {
+	got := recordingFindings{got: new(finding.Filter)}
+	h := NewHandler(fakeAssets{}, got, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{})
+	resp := rpc(t, h, toolCall(t, "list_findings", map[string]any{"ids": "f1,f2"}))
+	require.Nil(t, resp.Error)
+	assert.Equal(t, []string{"f1", "f2"}, got.got.IDIn)
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"check_id": "aws-sg-open", "live_only": true}))
+	require.Nil(t, resp.Error)
+	assert.True(t, got.got.LiveOnly)
+	assert.Equal(t, "aws-sg-open", got.got.CheckID)
+
+	resp = rpc(t, h, toolCall(t, "list_findings", map[string]any{"live_only": true}))
+	require.NotNil(t, resp.Error, "live evidence is defined per check")
+}

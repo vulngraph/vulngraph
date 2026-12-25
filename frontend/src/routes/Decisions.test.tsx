@@ -434,5 +434,8 @@ test("a repeated-escalation row's findings link opens the All view", async () =>
   const link = await screen.findByRole("link", { name: "findings →" });
   const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
   expect(search.get("view")).toBe("all");
-  expect(search.get("q")).toBe("Role can escalate");
+  // Exactly the escalated finding, not a title search that matches every
+  // finding sharing the title.
+  expect(search.get("ids")).toBe("f9");
+  expect(search.get("q")).toBeNull();
 });

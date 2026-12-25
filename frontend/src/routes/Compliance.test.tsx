@@ -176,7 +176,10 @@ test("expanding a failing control lists each failing check with its fix and a li
   expect(cards[1]).toHaveTextContent("fails on resources unknown");
   const links = cards.map((c) => within(c).getByRole("link", { name: "View findings →" }));
   const qs = links.map((l) => new URL(l.getAttribute("href") ?? "", "http://localhost").searchParams);
-  expect(qs.map((s) => s.get("q"))).toEqual(["aws-privesc-18", "aws-privesc-02"]);
+  // The exact check's live evidence, as "fails on N resources" counts it:
+  // a text search also listed IaC declarations of the same check.
+  expect(qs.map((s) => s.get("checks"))).toEqual(["aws-privesc-18", "aws-privesc-02"]);
+  expect(qs.every((s) => s.get("live") === "true" && !s.has("q"))).toBe(true);
   expect(qs.every((s) => s.get("view") === "all")).toBe(true);
   // The cluster's 997 instances never appear as a control-level count that
   // links to a single check's findings.

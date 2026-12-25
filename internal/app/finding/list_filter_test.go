@@ -2,6 +2,8 @@ package finding
 
 import (
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +101,14 @@ func TestCheckFilterRulesFormat(t *testing.T) {
 		require.NotContains(t, conds[0], "%!", name)
 		require.Equal(t, strings.Count(conds[0], "?"), len(args), name)
 	}
+}
+
+// The web UI links a queue cluster by its ids up to the server's bound and by
+// its check beyond it, so the two bounds are one number.
+func TestMaxFindingIDsMatchesTheFrontendLinkBound(t *testing.T) {
+	src, err := os.ReadFile("../../../frontend/src/lib/findingLinks.ts")
+	require.NoError(t, err)
+	require.Contains(t, string(src), "export const MAX_LINK_FINDING_IDS = "+strconv.Itoa(MaxFindingIDs)+";")
 }
 
 // The provider filter reads the real provider: the source when it names one,

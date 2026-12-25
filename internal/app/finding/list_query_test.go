@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
@@ -211,7 +212,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {10, false}, "Cursor": {EncodeCursor(Finding{ID: "id", DetectedAt: now}, false), false},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
-		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
+		"CheckIDIn": {[]string{"check"}, false}, "IDIn": {[]string{"f1"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
 		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, false},
 	}
@@ -248,7 +249,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
-		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
+		"CheckIDIn": {[]string{"check"}, false}, "IDIn": {[]string{"f1"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
 		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true},
 	}
@@ -338,7 +339,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"DetectedAfter": {now, false}, "DetectedBefore": {now, false},
 		"Limit": {25, true}, "Cursor": {EncodeCursor(Finding{ID: "id", Score: 40}, true), true},
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
-		"CheckIDIn": {[]string{"check"}, false}, "Category": {"audit", false},
+		"CheckIDIn": {[]string{"check"}, false}, "IDIn": {[]string{"f1"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
 		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true},
 	}
@@ -516,4 +517,39 @@ func TestListKeysQuery_NewestSortsByFirstSeen(t *testing.T) {
 	q, _, err = listKeysQuery(Filter{OldestFirst: true})
 	require.NoError(t, err)
 	require.Contains(t, q, "ORDER BY detected_at ASC")
+}
+
+// A link from a set that counts findings opens exactly those findings: ids
+// is an exact id set, and live_only with one check is the evidence a
+// compliance control counts (no IaC declaration), not a substring search
+// that also matches other sources' findings of the same CVE.
+func TestParseListFilter_ExactIDsAndLiveCheck(t *testing.T) {
+	f, err := ParseListFilter(url.Values{"ids": {"a1, b2"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a1", "b2"}, f.IDIn)
+	q, args, err := listKeysQuery(f)
+	require.NoError(t, err)
+	require.Contains(t, q, "f.id IN (?, ?)")
+	require.Equal(t, []any{"a1", "b2"}, args[:2])
+
+	many := make([]string, MaxFindingIDs+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("id%d", i)
+	}
+	_, err = ParseListFilter(url.Values{"ids": {strings.Join(many, ",")}})
+	require.Error(t, err)
+
+	f, err = ParseListFilter(url.Values{"checks": {"aws-sg-open"}, "live_only": {"true"}})
+	require.NoError(t, err)
+	require.True(t, f.LiveOnly)
+	require.Equal(t, "aws-sg-open", f.CheckID)
+	require.Empty(t, f.CheckIDIn)
+	q, _, err = listKeysQuery(f)
+	require.NoError(t, err)
+	require.Contains(t, q, "f.source != '"+SourceIaC+"'")
+
+	_, err = ParseListFilter(url.Values{"live_only": {"true"}})
+	require.Error(t, err, "live evidence is defined per check")
+	_, err = ParseListFilter(url.Values{"checks": {"a,b"}, "live_only": {"true"}})
+	require.Error(t, err)
 }

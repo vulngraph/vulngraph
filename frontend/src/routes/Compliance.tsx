@@ -571,7 +571,7 @@ function FailingCheckCard({ controlId, check: f, cluster: cl }: { controlId: str
         <div className="flex shrink-0 items-center gap-2">
           <Link
             to="/investigate/findings"
-            search={findingsListSearch({ q: f.check_id })}
+            search={findingsListSearch({ checks: f.check_id, live: true })}
             className="rounded border border-teal/30 bg-teal/10 px-2 py-1 text-[11px] text-teal hover:bg-teal/20"
           >
             View findings →

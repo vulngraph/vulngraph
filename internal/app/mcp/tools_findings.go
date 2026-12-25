@@ -23,8 +23,8 @@ const (
 )
 
 var listFindingsArgs = listArgs{
-	strs:  []string{"source", "provider", "resource_id", "check_id", "owner", "environment", "must_fix_class", "sort", "cursor"},
-	bools: []string{"must_fix", "safe", "include_resolved"},
+	strs:  []string{"source", "provider", "resource_id", "check_id", "ids", "owner", "environment", "must_fix_class", "sort", "cursor"},
+	bools: []string{"must_fix", "safe", "include_resolved", "live_only"},
 	ints:  []string{"limit", "min_score"},
 }
 
@@ -47,6 +47,8 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),
+			"ids":              strProp("only these exact finding ids, comma-separated (at most 500): a review-queue cluster's finding_ids, the set the UI's cluster link opens"),
+			"live_only":        boolProp("with check_id, only that check's live evidence as get_compliance counts it: no IaC declaration and no verified-gone resource (the UI's compliance 'View findings' link)"),
 			"owner":            strProp("only findings of this resolved owner team, matched across the team's alias group (Settings → Ownership) and without an email domain, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),

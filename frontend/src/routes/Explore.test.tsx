@@ -268,3 +268,27 @@ test("a Try suggestion never offers the query that just ran", () => {
   expect(buildSuggestions(result, undefined).map((s) => s.id)).toContain("exposed-high-risk");
   expect(buildSuggestions(result, ex.cypher).map((s) => s.id)).not.toContain("exposed-high-risk");
 });
+
+// A failed run clears the previous answer: the old "N nodes · M edges" under a
+// new query's error banner reads as that query's (empty) result.
+test("a failed run does not leave the previous query's result on screen", async () => {
+  let calls = 0;
+  server.use(
+    meHandler("viewer"),
+    http.post("/api/graph/cypher", () => {
+      calls++;
+      if (calls === 1) {
+        return HttpResponse.json({
+          nodes: [{ id: "i-1", type: "ec2_instance", name: "web", provider: "aws" }],
+          edges: [], truncated: false, addresses_known: true,
+        });
+      }
+      return HttpResponse.json({ type: "/errors/invalid", title: "Bad Request", status: 400, detail: "Parser exception: line 1" }, { status: 400 });
+    }),
+  );
+  renderApp("/investigate/graph");
+  expect(await screen.findByText(/nodes ·/)).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole("button", { name: /High-risk exposed/ })[0]);
+  expect(await screen.findByText(/Parser exception/)).toBeInTheDocument();
+  expect(screen.queryByText(/nodes ·/)).not.toBeInTheDocument();
+});

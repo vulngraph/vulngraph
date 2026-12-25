@@ -158,6 +158,10 @@ export function Explore() {
   const runCypher = useMutation({
     mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
     ...graphReadRetry,
+    // The result on screen always belongs to the query that last ran: a failed
+    // or rate-limited run must not leave the previous answer (often "0 nodes")
+    // under the new query, where it reads as that query's empty result.
+    onMutate: () => setResult(undefined),
     onSuccess: (data, variables) => {
       setResult(data);
       setLastRun(variables);

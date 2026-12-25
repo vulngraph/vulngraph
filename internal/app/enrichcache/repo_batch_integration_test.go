@@ -50,7 +50,47 @@ func batchCacheStore(t *testing.T) (*PGRepo, *pgxpool.Pool) {
 	alertDDL := "CREATE TABLE finding_alert_state (" + strings.SplitN(strings.SplitN(string(data), "CREATE TABLE finding_alert_state (", 2)[1], ";", 2)[0] + ";"
 	_, err = pool.Exec(ctx, alertDDL)
 	require.NoError(t, err)
+	applyLaterAlters(t, ctx, pool, "enrich_cache", "finding_alert_state")
 	return NewPGRepo(pool), pool
+}
+
+// applyLaterAlters replays, in migration order, every Up statement of a later
+// migration that alters one of tables, so the hand-built schema tracks the
+// real one instead of freezing at 00001.
+func applyLaterAlters(t *testing.T, ctx context.Context, pool *pgxpool.Pool, tables ...string) {
+	t.Helper()
+	entries, err := migrations.FS.ReadDir("postgres")
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Name() == "00001_init.sql" {
+			continue
+		}
+		data, err := migrations.FS.ReadFile("postgres/" + e.Name())
+		require.NoError(t, err)
+		parts := strings.SplitN(string(data), "-- +goose Up", 2)
+		up := strings.SplitN(parts[len(parts)-1], "-- +goose Down", 2)[0]
+		for _, stmt := range strings.Split(up, ";") {
+			stmt = strings.TrimSpace(stripSQLComments(stmt))
+			for _, table := range tables {
+				if strings.HasPrefix(stmt, "ALTER TABLE "+table+" ") {
+					_, err := pool.Exec(ctx, stmt)
+					require.NoError(t, err, "%s: %s", e.Name(), stmt)
+				}
+			}
+		}
+	}
+}
+
+func stripSQLComments(stmt string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(stmt, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "--") {
+			continue
+		}
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 func TestBatchCacheConditionalBeginAndCompletion(t *testing.T) {

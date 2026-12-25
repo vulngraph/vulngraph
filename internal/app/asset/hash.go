@@ -55,14 +55,32 @@ func contentHashInput(a Asset) string {
 // would then be called a restamp.
 var ObservationStampedMetadataKeys = []string{"organization_policies", "organization_membership"}
 
+// UnhashedMetadataKeys are metadata keys ContentHash leaves out entirely:
+// per-sweep read markers whose flip is not a change to the resource. None may
+// be a key the graph loads or a check reads.
+var UnhashedMetadataKeys = []string{"running_images_complete"}
+
 // Organization observations are refreshed even on unchanged sweeps. Their
 // collection time controls evidence freshness, not semantic change detection.
 // CIEM evaluates freshness before the sync fingerprint; its resulting tier and
 // coverage remain hashed. Keep the original timestamp in the stored metadata.
 func hashMetadata(metadata map[string]string) map[string]string {
 	var normalized map[string]string
+	// Sweep claim markers: they say how this sweep read the asset, not what
+	// it is, so a flip must not count as a change (and re-check the asset).
+	for _, key := range UnhashedMetadataKeys {
+		if _, ok := metadata[key]; ok {
+			if normalized == nil {
+				normalized = maps.Clone(metadata)
+			}
+			delete(normalized, key)
+		}
+	}
 	for _, key := range ObservationStampedMetadataKeys {
 		raw := metadata[key]
+		if normalized != nil {
+			raw = normalized[key]
+		}
 		if raw == "" {
 			continue
 		}

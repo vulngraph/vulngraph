@@ -27,8 +27,7 @@ func workflowReader(files map[string]string, unreadable map[string]bool, listed 
 	return c
 }
 
-// workflow_coverage read unknown on 42 active repositories with nothing saying
-// why: the reason names the file that could not be parsed or read, an
+// workflow_coverage read unknown with nothing saying why: the reason names the file that could not be parsed or read, an
 // archived or empty repository, or a directory that could not be listed.
 func TestWorkflowCoverageNamesItsReason(t *testing.T) {
 	const ok, bad = ".github/workflows/ci.yml", ".github/workflows/broken.yml"
@@ -116,6 +115,10 @@ func TestWorkflowRetirement_PerRepositoryClaim(t *testing.T) {
 	// row cannot be told from a ghost: nothing is claimed.
 	none := c.collectWorkflowVisibility(t.Context(), "base", "token", []repo{app}, nil, apps)
 	assert.False(t, none.Retirable[app.FullName])
+
+	// A stored snapshot that does not decode carried nothing either.
+	corrupt := map[string]map[string]string{app.FullName: {"workflow_snapshot": "{not json"}}
+	assert.False(t, c.collectWorkflowVisibility(t.Context(), "base", "token", []repo{app}, corrupt, apps).Retirable[app.FullName])
 
 	listed = false
 	unreadable[release] = false

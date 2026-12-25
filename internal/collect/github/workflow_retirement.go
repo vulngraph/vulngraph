@@ -35,9 +35,10 @@ func workflowCoverageReason(reasons []string) string {
 // file that could not be read or parsed now: then each stored workflow is
 // either re-emitted under its own id, or its file is gone, or a newer version
 // of the file replaced it. An archived or empty repository is never listed,
-// so it retires nothing.
-func workflowsRetirable(s workflowSnapshot, stored string) bool {
-	return s.listed && stored != ""
+// so it retires nothing; nor does one whose stored snapshot did not decode
+// (storedErr), which carried nothing.
+func workflowsRetirable(s workflowSnapshot, stored string, storedErr error) bool {
+	return s.listed && stored != "" && storedErr == nil
 }
 
 // repositoryScoped stamps the repository as a row's region: the rows retired

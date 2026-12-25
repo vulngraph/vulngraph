@@ -218,5 +218,5 @@ func codeScanningOff(r repo, settings map[string]string) alertRead {
 	case settingDisabled:
 		return alertRead{state: alertsNotEnabled, reason: "GitHub Code Security is disabled for this repository, so nothing scanned its code"}
 	}
-	return alertRead{state: alertsUnknown, reason: "whether GitHub Code Security is enabled for this repository was not read, so an empty alert list is not a clean result"}
+	return alertRead{state: alertsUnknown, reason: "whether GitHub Code Security is enabled for this repository is unknown: the App lacks Administration: read, the per-repository settings read is off (repo_security_settings) or failed, or GitHub did not report the setting for this repository; so an empty alert list is not a clean result"}
 }

@@ -47,7 +47,7 @@ func npm(name, version string, first time.Time) asset.Asset {
 		Metadata: map[string]string{"ecosystem": "npm", "package": name, "version": version}}
 }
 
-// New SBOM packages read finding_count 0 for 14+ hours with nothing saying the
+// New SBOM packages read finding_count 0 with nothing saying the
 // advisory match had not reached them: a package is checked only once a
 // refresh read its advisories after it appeared.
 func TestCheckReader_PackageStates(t *testing.T) {

@@ -117,7 +117,7 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 				// A path the full listing no longer holds is: its file is gone.
 				stored := prior[r.FullName]["workflow_snapshot"]
 				var old workflowSnapshot
-				_ = json.Unmarshal([]byte(stored), &old)
+				storedErr := json.Unmarshal([]byte(stored), &old)
 				read := map[string]bool{}
 				for _, w := range snapshot.Workflows {
 					read[w.Path] = true
@@ -127,7 +127,7 @@ func (c *Collector) collectWorkflowVisibilityIndexed(ctx context.Context, baseUR
 						snapshot.Workflows = append(snapshot.Workflows, w)
 					}
 				}
-				snapshot.retirable = workflowsRetirable(snapshot, stored)
+				snapshot.retirable = workflowsRetirable(snapshot, stored, storedErr)
 			}
 			one := repoWorkflowInventory(baseURL, r, snapshot, index)
 			mu.Lock()

@@ -25,6 +25,10 @@ func (l lambdaWithPolicy) ListFunctionUrlConfigs(context.Context, *lambda.ListFu
 	return &lambda.ListFunctionUrlConfigsOutput{}, nil
 }
 
+func (lambdaWithPolicy) ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error) {
+	return &lambda.ListAliasesOutput{}, nil
+}
+
 // GetPolicy returns the TYPED ResourceNotFoundException AWS actually sends when
 // a function has no resource policy. A plain fmt.Errorf here would have hidden
 // the distinction the collector now draws between "absent" and "refused".

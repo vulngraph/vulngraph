@@ -21,6 +21,8 @@ type lambdaAPI interface {
 	ListFunctions(context.Context, *lambda.ListFunctionsInput, ...func(*lambda.Options)) (*lambda.ListFunctionsOutput, error)
 	ListFunctionUrlConfigs(context.Context, *lambda.ListFunctionUrlConfigsInput, ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error)
 	GetPolicy(context.Context, *lambda.GetPolicyInput, ...func(*lambda.Options)) (*lambda.GetPolicyOutput, error)
+	// Every alias has its own resource policy, URL or not (lambda:ListAliases).
+	ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error)
 }
 
 // collectLambda lists the region's Lambda functions and enriches each with its
@@ -100,20 +102,28 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 			}
 
 			qualifiers, urlsRead := applyLambdaURLs(ctx, client, name, &a)
+			aliases, aliasesRead := listLambdaAliases(ctx, client, name)
+			for _, al := range aliases {
+				if !slices.Contains(qualifiers, al) {
+					qualifiers = append(qualifiers, al)
+				}
+			}
 
 			// Check the resource-based policies for an open-ended principal set. An
 			// Allow with Principal "*" or a NotPrincipal, under no condition that
 			// pins the caller, means any unauthenticated caller can invoke — the
-			// confirmed tier of the shared public_access vocabulary. A URL on an
-			// alias is authorised by the alias's own policy, which an unqualified
-			// GetPolicy never returns, so every URL qualifier is read as well.
+			// confirmed tier of the shared public_access vocabulary. An alias is
+			// authorised by its own policy, which an unqualified GetPolicy never
+			// returns, so every alias and every URL qualifier is read as well:
+			// an alias with a public InvokeFunction grant is public with or
+			// without a URL.
 			//
 			// The NEGATIVE result is recorded too. Writing the key only on a hit
 			// would make "we read the policy and it grants nothing" identical to "we
 			// never got an answer", and aws-lambda-public-access reads exactly this
 			// key: its silence would score as a pass in both cases, and a role
 			// without lambda:GetPolicy would look exactly like a clean account.
-			switch lambdaPublicAccessAll(ctx, client, name, qualifiers, urlsRead) {
+			switch lambdaPublicAccessAll(ctx, client, name, qualifiers, urlsRead && aliasesRead) {
 			case lambdaPolicyPublic:
 				a.Metadata["public_access"] = asset.PublicAccessConfirmed
 			case lambdaPolicyNotPublic:
@@ -213,6 +223,31 @@ func listLambdaURLs(ctx context.Context, client lambdaAPI, name string) ([]lambd
 		}
 		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
 			return urls, fmt.Errorf("ListFunctionUrlConfigs: %w", err)
+		}
+		marker = out.NextMarker
+	}
+}
+
+// listLambdaAliases names the function's aliases. read is false when the
+// listing failed, which leaves their policies unread.
+func listLambdaAliases(ctx context.Context, client lambdaAPI, name string) (aliases []string, read bool) {
+	var marker *string
+	for {
+		out, err := client.ListAliases(ctx, &lambda.ListAliasesInput{FunctionName: &name, Marker: marker})
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("lambda: aliases unreadable (check lambda:ListAliases); their policies are unread")
+			return aliases, false
+		}
+		for _, al := range out.Aliases {
+			if n := awssdk.ToString(al.Name); n != "" {
+				aliases = append(aliases, n)
+			}
+		}
+		if lastPage(out.NextMarker) {
+			return aliases, true
+		}
+		if err := checkTokenAdvanced(marker, out.NextMarker); err != nil {
+			return aliases, false
 		}
 		marker = out.NextMarker
 	}

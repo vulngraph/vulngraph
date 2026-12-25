@@ -34,6 +34,10 @@ func (f *fakeLambda) GetPolicy(_ context.Context, _ *lambda.GetPolicyInput, _ ..
 	return nil, fmt.Errorf("ResourceNotFoundException: no policy")
 }
 
+func (f *fakeLambda) ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error) {
+	return &lambda.ListAliasesOutput{}, nil
+}
+
 func (f *fakeLambda) ListFunctionUrlConfigs(_ context.Context, in *lambda.ListFunctionUrlConfigsInput, _ ...func(*lambda.Options)) (*lambda.ListFunctionUrlConfigsOutput, error) {
 	name := awssdk.ToString(in.FunctionName)
 	if f.urlErr != nil {

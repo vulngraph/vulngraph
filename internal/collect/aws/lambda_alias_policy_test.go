@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 // denied refuses the read.
 type lambdaAliasPolicies struct {
 	urlQualifiers []string
+	aliases       []string // aliases beyond the URL qualifiers
+	aliasErr      error
 	urlErr        error
 	policies      map[string]string
 	denied        map[string]bool
@@ -50,6 +53,19 @@ func (l *lambdaAliasPolicies) ListFunctionUrlConfigs(context.Context, *lambda.Li
 		})
 	}
 	return &lambda.ListFunctionUrlConfigsOutput{FunctionUrlConfigs: cfgs}, nil
+}
+
+func (l *lambdaAliasPolicies) ListAliases(context.Context, *lambda.ListAliasesInput, ...func(*lambda.Options)) (*lambda.ListAliasesOutput, error) {
+	if l.aliasErr != nil {
+		return nil, l.aliasErr
+	}
+	out := &lambda.ListAliasesOutput{}
+	for _, q := range append(slices.Clone(l.urlQualifiers), l.aliases...) {
+		if q != "$LATEST" {
+			out.Aliases = append(out.Aliases, lambdatypes.AliasConfiguration{Name: awssdk.String(q)})
+		}
+	}
+	return out, nil
 }
 
 func (l *lambdaAliasPolicies) GetPolicy(_ context.Context, in *lambda.GetPolicyInput, _ ...func(*lambda.Options)) (*lambda.GetPolicyOutput, error) {
@@ -91,6 +107,12 @@ func TestCollectLambda_AliasURLPolicyIsRead(t *testing.T) {
 		{"$LATEST URL reads only the unqualified policy", &lambdaAliasPolicies{
 			urlQualifiers: []string{"$LATEST"}, policies: map[string]string{"": publicURLPolicy},
 		}, asset.PublicAccessConfirmed, []string{""}},
+		{"public alias policy without a URL is public", &lambdaAliasPolicies{
+			aliases: []string{"prod"}, policies: map[string]string{"prod": `{"Statement":[{"Effect":"Allow","Principal":"*","Action":"lambda:InvokeFunction"}]}`},
+		}, asset.PublicAccessConfirmed, []string{"", "prod"}},
+		{"unread alias listing is never none", &lambdaAliasPolicies{
+			aliasErr: fmt.Errorf("AccessDeniedException: lambda:ListAliases"),
+		}, "", []string{""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := collectLambdaFunctions(context.Background(), tc.client, "eu-west-1", "111111111111", time.Now())

@@ -247,6 +247,10 @@ type Principal struct {
 	AccountID string
 	CreatedAt time.Time
 	Policies  []Policy
+	// Tags are the principal's own tags, which aws:PrincipalTag conditions
+	// read. A collector writes a principal's tags as one set, so any tag
+	// present means the set was read; none means unknown, never "untagged".
+	Tags map[string]string
 }
 
 // Policy is an IAM policy document attached to a principal.

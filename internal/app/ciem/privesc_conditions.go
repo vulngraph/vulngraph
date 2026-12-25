@@ -22,22 +22,58 @@ var passRoleServices = map[string][]string{
 
 const (
 	actionPassRole       = "iam:PassRole"
-	keyPassedToService   = "iam:PassedToService"
+	keyPassedToService   = "iam:passedtoservice"
+	keyPrincipalTag      = "aws:principaltag/"
 	conditionGatedDetail = "holds only under a Condition that was not evaluated against an attacker's request, so whether it escalates is unmeasured"
 )
 
-// techniquePermissions drops the Allows a rule's technique cannot use: a
-// PassRole grant whose iam:PassedToService condition admits none of the
-// technique's services (a role passable only to SSM cannot be handed to a new
-// Lambda). Such an Allow is dropped only when it grants none of the rule's
-// other actions; one that does is kept, and conditionGate weighs it.
-func techniquePermissions(rule PrivescRule, permissions []EffectivePermission) []EffectivePermission {
-	services, ok := passRoleServices[rule.ID]
-	if !ok {
-		return permissions
-	}
+// restrictingKeys are the condition keys an attacker holding the grant cannot
+// satisfy at will: a pinned policy, a calling service, a network origin, a tag
+// on the resource acted on. Only these leave a path unproven. Every other key
+// is one the attacker sets on its own request (aws:RequestTag/*, aws:TagKeys,
+// aws:RequestedRegion) or one any request meets (aws:SecureTransport), and a
+// grant under it is as good as unconditional. A key ending in "/" matches the
+// key family. aws:PrincipalTag is evaluated from the holder's own tags when
+// they were read (principalTagVerdict), and restricts only when they were
+// not.
+var restrictingKeys = []string{
+	"iam:policyarn",
+	"aws:calledvia", "aws:calledviafirst", "aws:calledvialast",
+	"aws:sourceip", "aws:sourcevpc", "aws:sourcevpce",
+	"aws:resourcetag/",
+	keyPassedToService,
+}
+
+func restricting(key string) bool {
+	return slices.ContainsFunc(restrictingKeys, func(k string) bool {
+		return key == k || strings.HasSuffix(k, "/") && strings.HasPrefix(key, k)
+	})
+}
+
+// holderTags is what a Condition on aws:PrincipalTag is judged against: the
+// holder's tags, and whether they were read at all.
+type holderTags struct {
+	tags  map[string]string
+	known bool
+}
+
+// techniquePermissions drops the Allows a rule's technique cannot use: one
+// whose aws:PrincipalTag condition the holder's read tags do not meet (it
+// never applies to the holder), and a PassRole grant whose
+// iam:PassedToService condition admits none of the technique's services (a
+// role passable only to SSM cannot be handed to a new Lambda). Such a PassRole
+// Allow is dropped only when it grants none of the rule's other actions; one
+// that does is kept, and conditionGate weighs it.
+func techniquePermissions(rule PrivescRule, permissions []EffectivePermission, holder holderTags) []EffectivePermission {
+	services, passes := passRoleServices[rule.ID]
 	return slices.DeleteFunc(slices.Clone(permissions), func(p EffectivePermission) bool {
-		if p.Effect != EffectAllow || !p.MatchesAction(actionPassRole) {
+		if p.Effect != EffectAllow {
+			return false
+		}
+		if v := principalTagVerdict(p.Conditions, holder); v == conditionNever {
+			return true
+		}
+		if !passes || !p.MatchesAction(actionPassRole) {
 			return false
 		}
 		if admits, decided := passedToServiceAdmits(p.Conditions, services); !decided || admits {
@@ -47,17 +83,18 @@ func techniquePermissions(rule PrivescRule, permissions []EffectivePermission) [
 	})
 }
 
-// conditionGate names the required actions of a detected path that only a
-// Condition-gated Allow grants, each with the condition keys gating it, e.g.
-// "iam:AttachRolePolicy (iam:PolicyARN)". Empty means every required action
-// has an Allow that holds unconditionally. A PassRole Allow whose
-// iam:PassedToService admits the technique's service is unconditional for
-// that technique; it is gated only by its other keys.
+// conditionGate names the required actions of a detected path that only an
+// Allow gated by a restricting condition grants, each with the restricting
+// keys, e.g. "iam:AttachRolePolicy (iam:PolicyARN)". Empty means every
+// required action has an Allow an attacker holding it can use: unconditional,
+// or under keys the attacker controls. A PassRole Allow whose
+// iam:PassedToService admits the technique's service is unrestricted for that
+// technique.
 //
-// IAM conditions are not evaluated against an attacker's request here: an
-// iam:PolicyARN pin, an aws:CalledVia, a request-tag match may each make the
-// technique impossible. So a gated path is never proven.
-func conditionGate(rule PrivescRule, permissions []EffectivePermission) []string {
+// A restricting condition is not evaluated against an attacker's request: an
+// iam:PolicyARN pin or an aws:CalledVia may make the technique impossible. So
+// a gated path is never proven.
+func conditionGate(rule PrivescRule, permissions []EffectivePermission, holder holderTags) []string {
 	var out []string
 	for _, action := range rule.RequiredActions {
 		var keys []string
@@ -73,7 +110,7 @@ func conditionGate(rule PrivescRule, permissions []EffectivePermission) []string
 			if scopeDenied(permissions, action, scope, p.Grant) {
 				continue
 			}
-			residual := conditionKeys(p.Conditions)
+			residual := restrictingConditionKeys(p.Conditions, holder)
 			if action == actionPassRole {
 				if admits, decided := passedToServiceAdmits(p.Conditions, passRoleServices[rule.ID]); decided && admits {
 					residual = slices.DeleteFunc(residual, func(k string) bool { return strings.EqualFold(k, keyPassedToService) })
@@ -99,15 +136,83 @@ func conditionGatedEscalation(gate []string) string {
 	return "the grant of " + strings.Join(gate, "; ") + " " + conditionGatedDetail
 }
 
-// conditionKeys lists a Condition block's keys, as written.
-func conditionKeys(conds map[string]map[string][]string) []string {
+// restrictingConditionKeys lists the keys of a Condition block that restrict
+// the holder (restricting), as written. aws:PrincipalTag restricts only when
+// the holder's tags were not read, or the operator is not one this evaluates.
+func restrictingConditionKeys(conds map[string]map[string][]string, holder holderTags) []string {
 	var keys []string
-	for _, kv := range conds {
-		for k := range kv {
-			keys = append(keys, k)
+	for op, kv := range conds {
+		for k, values := range kv {
+			lk := strings.ToLower(k)
+			if strings.HasPrefix(lk, keyPrincipalTag) {
+				if tagConditionHolds(op, lk, values, holder) != conditionAlways {
+					keys = append(keys, k)
+				}
+				continue
+			}
+			if restricting(lk) {
+				keys = append(keys, k)
+			}
 		}
 	}
 	return keys
+}
+
+type conditionVerdict int
+
+const (
+	conditionUnknown conditionVerdict = iota
+	conditionAlways
+	conditionNever
+)
+
+// principalTagVerdict judges every aws:PrincipalTag condition of a block
+// against the holder's tags: never when the read tags fail one (the Allow
+// does not apply to the holder), always when they meet all of them (or there
+// are none), unknown otherwise.
+func principalTagVerdict(conds map[string]map[string][]string, holder holderTags) conditionVerdict {
+	verdict := conditionAlways
+	for op, kv := range conds {
+		for k, values := range kv {
+			lk := strings.ToLower(k)
+			if !strings.HasPrefix(lk, keyPrincipalTag) {
+				continue
+			}
+			switch tagConditionHolds(op, lk, values, holder) {
+			case conditionNever:
+				return conditionNever
+			case conditionUnknown:
+				verdict = conditionUnknown
+			}
+		}
+	}
+	return verdict
+}
+
+// tagConditionHolds evaluates one aws:PrincipalTag/<key> condition. The tags
+// are known when the holder's tag set was read; a tag it lacks then fails a
+// positive operator. IfExists passes on an absent tag.
+func tagConditionHolds(op, key string, values []string, holder holderTags) conditionVerdict {
+	match, ok := stringOperator(op)
+	if !ok || !holder.known {
+		return conditionUnknown
+	}
+	tag := strings.TrimPrefix(key, keyPrincipalTag)
+	value, present := "", false
+	for k, v := range holder.tags {
+		if strings.EqualFold(k, tag) {
+			value, present = v, true
+		}
+	}
+	switch {
+	case !present && strings.HasSuffix(op, "IfExists"):
+		return conditionAlways
+	case !present:
+		return conditionNever
+	case match(values, value):
+		return conditionAlways
+	}
+	return conditionNever
 }
 
 // passedToServiceAdmits evaluates an Allow's iam:PassedToService condition

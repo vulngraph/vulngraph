@@ -528,6 +528,7 @@ func principalFromAsset(a asset.Asset) (Principal, error) {
 		Provider:  string(a.Provider),
 		AccountID: a.AccountID,
 		Type:      principalTypeFor(a.Type),
+		Tags:      a.Tags,
 	}
 
 	switch a.Provider {

@@ -122,9 +122,10 @@ func DetectPrivescPaths(principal Principal, permissions []EffectivePermission) 
 		rules = append(rules, azureRulesInScope(AzurePrivescRules(), permissions)...)
 	}
 
+	holder := holderTags{tags: principal.Tags, known: len(principal.Tags) > 0}
 	var results []PrivescResult
 	for _, rule := range rules {
-		permissions := techniquePermissions(rule, permissions)
+		permissions := techniquePermissions(rule, permissions, holder)
 		if principalHasAllActions(permissions, rule.RequiredActions) {
 			result := PrivescResult{
 				Rule:            rule,
@@ -132,7 +133,7 @@ func DetectPrivescPaths(principal Principal, permissions []EffectivePermission) 
 				Steps:           buildSteps(rule, principal),
 				Resources:       matchedResources(permissions, rule.RequiredActions),
 				GrantedBy:       grantingSources(permissions, rule.RequiredActions),
-				ConditionGated:  conditionGate(rule, permissions),
+				ConditionGated:  conditionGate(rule, permissions, holder),
 			}
 			// Concrete targets are what the graph can hold. Resolve them for every
 			// rule, not only cross-principal ones: aws-privesc-13 (PassRole +

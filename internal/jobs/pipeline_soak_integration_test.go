@@ -111,9 +111,12 @@ func TestPipelineSoak(t *testing.T) {
 	// Local deterministic sources still perform real graph traversals and writes.
 	// External feeds, LLM decisions, registry pulls and disk scans are not consumed.
 	blast := &soakBlast{assets: inv, graph: graph}
+	// Safety is wired as cmd/graph/worker.go wires it: the seed row is read once
+	// per finding and handed to every blast walk (asset.WithCurrentRow), so the
+	// soak measures production's per-walk reads, not two extra seed reads.
 	enrichment := enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{
 		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Sweep: blast, Counter: blast, Provider: blast},
-	})
+	}, enrich.WithSafetyProvider(inv))
 	observed := &soakEnricher{service: enrichment, values: map[string]soakEnrichmentValue{}}
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
 	newClient := func() *river.Client[pgx.Tx] {

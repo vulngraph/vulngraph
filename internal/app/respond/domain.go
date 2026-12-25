@@ -339,4 +339,7 @@ type DecisionFilter struct {
 	Outcome string
 	// ActionClass is one of ValidActionClassFilters' keys, or "" for no filter.
 	ActionClass string
+	// TargetID is the target (a finding id) every decision must have, or ""
+	// for no filter.
+	TargetID string
 }

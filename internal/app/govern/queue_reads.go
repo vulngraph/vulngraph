@@ -31,6 +31,10 @@ func (s *Service) lookupConfidence(ctx context.Context, keys map[confKey]int) ma
 	)
 	for k := range keys {
 		if k.resourceType == "" {
+			// No finding in the cluster resolved to a resource type, so the
+			// key describes nothing. The ledger holds no outcome under it and
+			// would answer cold start, which is a claim about a real key:
+			// skip the lookup and leave the confidence unknown.
 			continue
 		}
 		sem <- struct{}{}

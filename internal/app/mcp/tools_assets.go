@@ -32,8 +32,8 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			"Use when you need to find what asset an IP or identifier belongs to.",
 		InputSchema: objSchema(map[string]any{
 			"query":      strProp("search query: IP, hostname, ARN, instance ID, or free text"),
-			"type":       strProp("optional: filter by asset type (ec2_instance, s3_bucket, iam_role, etc.)"),
-			"provider":   strProp("optional: filter by provider (aws, gcp, azure, github, ...), or 'unattributed' for assets with no provider (packages found in scanned container images)"),
+			"type":       strProp("optional: filter by asset type (ec2_instance, s3_bucket, iam_role, etc.); an unknown type is refused with the known ones"),
+			"provider":   strProp("optional: filter by provider (aws, gcp, azure, github, kubernetes, oci, cloudflare, okta, google), or 'unattributed' for assets with no provider (packages found in scanned container images); any other value is refused"),
 			"region":     strProp("optional: filter by region"),
 			"account_id": strProp("optional: filter by cloud account id"),
 			"exposed":    boolProp("optional: only assets exposed to the internet"),
@@ -48,6 +48,9 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			}
 			vals, err := searchAssetsArgs.query(args)
 			if err != nil {
+				return nil, fmt.Errorf("search_assets: %w", err)
+			}
+			if err := assetEnums(args); err != nil {
 				return nil, fmt.Errorf("search_assets: %w", err)
 			}
 			f, err := asset.ParseListFilter(vals)
@@ -96,6 +99,7 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 
 // WithAssetSummary registers the read-only get_asset_summary tool.
 func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
+	h.assetSummary = s
 	h.register(tool{
 		Name:        "get_asset_summary",
 		Annotations: annRead,

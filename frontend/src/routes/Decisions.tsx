@@ -329,6 +329,13 @@ export function Decisions() {
         <div className="mb-6">
           {queue.isLoading && <Loading />}
           {queue.isError && <ErrorNote message="Could not load the decision queue — this is not evidence nothing is waiting." />}
+          {queue.data?.truncated && (
+            <div role="status" className="mb-3 rounded-lg border border-border-subtle bg-surface px-4 py-3 text-xs text-text-2">
+              This queue is built from {queue.data.decisions_read.toLocaleString()} of{" "}
+              {queue.data.decisions_total.toLocaleString()} pending decisions, read isolate, destroy, remediate, modify, then observe.
+              Clusters of the last classes read may be missing or short; pick an action class to read all of that class.
+            </div>
+          )}
           {queueItems.length === 0 && !queue.isLoading && !queue.isError && (
             <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3">
               No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here.

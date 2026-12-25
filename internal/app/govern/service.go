@@ -16,8 +16,8 @@ import (
 )
 
 // pendingScanLimit caps how many pending decisions the queue assembles from.
-// There are far fewer pending decisions than findings, so this is a generous
-// backstop, not a paging boundary.
+// The scan ranks by action class before the cap (reasoncache.ListPending), so
+// a full window cuts observe decisions first, and Queue reports the cut.
 const pendingScanLimit = 1000
 
 // Verdicts stores governor verdicts. PGRepo implements it.
@@ -33,9 +33,15 @@ type Verdicts interface {
 // implements it.
 type Pending interface {
 	// ListPending returns cached decisions awaiting a governor, capped at
-	// limit. actionClass narrows the scan to a single action class
-	// server-side, ahead of the cap — "" means unfiltered.
+	// limit, ranked by action class (isolate, destroy, remediate, modify,
+	// others, observe) before the cap. actionClass narrows the scan to a
+	// single action class server-side, ahead of the cap — "" means unfiltered.
 	ListPending(ctx context.Context, limit int, actionClass string) ([]reasoncache.Entry, error)
+	// CountPending counts the decisions awaiting a governor per action class.
+	CountPending(ctx context.Context) (map[string]int, error)
+	// PendingFor returns the pending decisions of the given findings, with no
+	// cap.
+	PendingFor(ctx context.Context, findingIDs []string) ([]reasoncache.Entry, error)
 }
 
 // Findings resolves decision targets to their finding context. finding.Service
@@ -158,14 +164,37 @@ func (s *Service) WithPatterns(p PatternVerdicts) *Service {
 // action class and ordered worst-score first. Already-resolved findings are
 // excluded. No new reasoning happens here — it surfaces decisions respond already
 // made. actionClass narrows the queue to a single action class, filtered
-// server-side ahead of pendingScanLimit — "" means unfiltered.
-func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, error) {
-	entries, err := s.pending.ListPending(ctx, pendingScanLimit, actionClass)
+// server-side ahead of pendingScanLimit — "" means unfiltered. The result
+// counts the pending decisions against those read, so a cut is never silent.
+func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) {
+	// One row past the cap says the scan was cut whatever the count, read
+	// apart from the scan, says: decisions can be resolved between the two.
+	entries, err := s.pending.ListPending(ctx, pendingScanLimit+1, actionClass)
 	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
+		return Queue{}, fmt.Errorf("Queue: %w", err)
+	}
+	cut := len(entries) > pendingScanLimit
+	if cut {
+		entries = entries[:pendingScanLimit]
+	}
+	counts, err := s.pending.CountPending(ctx)
+	if err != nil {
+		return Queue{}, fmt.Errorf("Queue: %w", err)
+	}
+	q := Queue{DecisionsRead: len(entries), cut: cut}
+	for class, n := range counts {
+		if actionClass == "" || class == actionClass {
+			q.DecisionsTotal += n
+		}
+	}
+	// Decisions can land or resolve between the scan and the count; the
+	// count is never below what was read, nor equal to it after a cut.
+	q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead)
+	if cut {
+		q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead+1)
 	}
 	if len(entries) == 0 {
-		return nil, nil
+		return q, nil
 	}
 	ids := make([]string, len(entries))
 	for i, e := range entries {
@@ -194,7 +223,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 			return nil
 		})
 	if err != nil {
-		return nil, fmt.Errorf("Queue: %w", err)
+		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
 
 	// Drop resolved decisions. A verdict holds only while the finding's context
@@ -209,7 +238,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 		pending = append(pending, e)
 	}
 	if len(pending) == 0 {
-		return nil, nil
+		return q, nil
 	}
 	byID := make(map[string]finding.Finding, len(findings))
 	for _, f := range findings {
@@ -218,8 +247,9 @@ func (s *Service) Queue(ctx context.Context, actionClass string) ([]QueueItem, e
 
 	items, dominantResourceType := clusterQueue(pending, byID)
 	items = applyPolicyRules(pol, items)
-	items = s.annotateTeachingValue(ctx, items, dominantResourceType)
-	return items, nil
+	q.Items = s.annotateTeachingValue(ctx, items, dominantResourceType)
+	q.teaching = s.confidence != nil
+	return q, nil
 }
 
 // readPolicy is the remediation policy, or nil when none is wired or it
@@ -324,25 +354,18 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 	// result. A key with no resource type is never looked up (see below).
 	cache := s.lookupConfidence(ctx, counts)
 
-	isHigh := make(map[confKey]bool, len(items))
 	for i := range items {
 		k := keyOf(items[i])
 		// Unlocks is derived purely from key grouping above — it needs no
 		// confidence lookup, so it is a real measurement even when the lookup
 		// failed. Set it before the guards rather than discarding it.
 		items[i].Unlocks = counts[k] - 1
-		if k.resourceType == "" {
-			// No finding in the cluster resolved to a resource type, so the
-			// key describes nothing. The ledger holds no outcome under it and
-			// would answer cold start, which is a claim about a real key:
-			// skip the lookup and leave the confidence unknown.
-			continue
-		}
 		cached := cache[k]
 		if !cached.ok {
 			// Best-effort: leave the CONFIDENCE fields at zero and leave
 			// ConfidenceKnown false, so neither the sort below nor the UI reads
-			// this item's zeros as measurements.
+			// this item's zeros as measurements. A key with no resource type
+			// is never looked up (lookupConfidence), so it lands here too.
 			continue
 		}
 		items[i].ConfidenceKnown = true
@@ -351,29 +374,12 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 		if cached.conf.EffectiveN < memory.MinEffectiveN {
 			items[i].ConfidenceGap = memory.MinEffectiveN - cached.conf.EffectiveN
 		}
-		isHigh[k] = cached.conf.Band == memory.BandHigh
+		items[i].confidenceHigh = cached.conf.Band == memory.BandHigh
 	}
 
-	sort.SliceStable(items, func(i, j int) bool {
-		// Unknown confidence sorts last, and must be the first comparison key:
-		// an unmeasured item carries ConfidenceGap 0, the smallest possible
-		// gap, so comparing gaps first would rank every measurement failure
-		// ahead of the genuinely-closest-to-threshold cluster.
-		if items[i].ConfidenceKnown != items[j].ConfidenceKnown {
-			return items[i].ConfidenceKnown
-		}
-		hi, hj := isHigh[keyOf(items[i])], isHigh[keyOf(items[j])]
-		if hi != hj {
-			return hj // non-high (hi==false) sorts before high (hj==true)
-		}
-		if items[i].ConfidenceGap != items[j].ConfidenceGap {
-			return items[i].ConfidenceGap < items[j].ConfidenceGap
-		}
-		if items[i].Count != items[j].Count {
-			return items[i].Count > items[j].Count
-		}
-		return items[i].WorstScore > items[j].WorstScore
-	})
+	// queueRank.before is the order, so a page cursor can name a boundary by
+	// the values it compares.
+	sort.SliceStable(items, func(i, j int) bool { return rankOf(items[i], true).before(rankOf(items[j], true)) })
 	return items
 }
 
@@ -493,7 +499,7 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		}
 		dominantResourceType[key] = best
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].WorstScore > out[j].WorstScore })
+	sort.SliceStable(out, func(i, j int) bool { return rankOf(out[i], false).before(rankOf(out[j], false)) })
 	return out, dominantResourceType
 }
 

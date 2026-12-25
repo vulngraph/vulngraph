@@ -426,4 +426,4 @@ const clustersLatestRows = `SELECT check_id,
  ) legacy LEFT JOIN (
   SELECT id,score,score_band,known_exploited FROM finding_enrichment FINAL
  ) fe ON legacy.id=fe.id
- ) GROUP BY source,check_id,granted_by ORDER BY max(score) DESC,count() DESC LIMIT ?`
+ ) GROUP BY source,check_id,granted_by ORDER BY max(score) DESC,count() DESC,source,check_id,granted_by LIMIT ? OFFSET ?`

@@ -30,10 +30,10 @@ func TestQueue_ConfidenceReason(t *testing.T) {
 	}}
 	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).WithConfidence(reader)
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	byCheck := map[string]QueueItemResponse{}
-	for _, it := range NewQueueResponse(items).Items {
+	for _, it := range queueResponseOf(items).Items {
 		byCheck[it.CheckID] = it
 	}
 	require.Equal(t, "cold_start", byCheck["check-cold"].ConfidenceReason)
@@ -43,7 +43,7 @@ func TestQueue_ConfidenceReason(t *testing.T) {
 
 // Without a confidence reader nothing was looked up, so the reason is unknown.
 func TestQueueResponse_ConfidenceReasonUnknownWithoutLookup(t *testing.T) {
-	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient"}})
+	resp := queueResponseOf([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient"}})
 	require.Equal(t, "unknown", resp.Items[0].ConfidenceReason)
 }
 
@@ -65,25 +65,25 @@ func TestQueue_UnresolvedResourceTypeIsUnknownNotColdStart(t *testing.T) {
 	}}
 	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).WithConfidence(reader)
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 2)
 	for _, it := range items {
 		require.False(t, it.ConfidenceKnown, "cluster %s", it.ClusterKey)
 	}
-	for _, it := range NewQueueResponse(items).Items {
+	for _, it := range queueResponseOf(items).Items {
 		require.Equal(t, "unknown", it.ConfidenceReason, "cluster %s", it.ClusterKey)
 	}
 }
 
 // A reason on an item whose lookup is not known is not trusted.
 func TestQueueResponse_ReasonWithoutKnownConfidenceIsUnknown(t *testing.T) {
-	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient", ConfidenceReason: "cold_start"}})
+	resp := queueResponseOf([]QueueItem{{ClusterKey: "c|modify", ConfidenceBand: "insufficient", ConfidenceReason: "cold_start"}})
 	require.Equal(t, "unknown", resp.Items[0].ConfidenceReason)
 }
 
 // A plan recorded with model markup in its summary is shown without it.
 func TestQueueResponse_SummaryWithoutModelMarkup(t *testing.T) {
-	resp := NewQueueResponse([]QueueItem{{ClusterKey: "c|remediate", Summary: "Upgrade proxy-addr to 2.0.8.”}<br>"}})
+	resp := queueResponseOf([]QueueItem{{ClusterKey: "c|remediate", Summary: "Upgrade proxy-addr to 2.0.8.”}<br>"}})
 	require.Equal(t, "Upgrade proxy-addr to 2.0.8.", resp.Items[0].Summary)
 }

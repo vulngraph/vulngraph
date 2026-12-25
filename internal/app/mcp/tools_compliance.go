@@ -14,12 +14,29 @@ import (
 const maxRequirementsPage = compliance.MaxRequirementsPage
 
 // complianceNarrow is get_compliance's truncation advice: the framework form
-// pages its requirements; the other forms are summaries that do not page.
+// pages its requirements and the control form a check's resources; the other
+// forms are summaries that do not page.
 func complianceNarrow(args map[string]any) string {
 	if id, _ := args["framework"].(string); id != "" {
 		return "page the requirements with a smaller limit and cursor (next_cursor of the previous page) until next_cursor is absent"
 	}
-	return "this form does not page; framework=<id> with limit and cursor pages one framework's requirements"
+	if control, _ := args["control"].(string); control != "" {
+		return "page the check's resources with a smaller limit and cursor (next_cursor of the previous page) until next_cursor is absent"
+	}
+	return "this form does not page; framework=<id> with limit and cursor pages one framework's requirements, and control=<id> with check_id pages one failing check's resources"
+}
+
+// compliancePages names the list a get_compliance call pages: a framework's
+// requirements or a failing check's resources (items). The summaries do not
+// page.
+func compliancePages(args map[string]any) string {
+	if id, _ := args["framework"].(string); id != "" {
+		return "requirements"
+	}
+	if control, _ := args["control"].(string); control != "" {
+		return "items"
+	}
+	return ""
 }
 
 // optionalString reads an optional string argument: "" when absent, an
@@ -54,10 +71,8 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 	h.register(tool{
 		Name:        "get_compliance",
 		Annotations: annRead,
-		pages:       "requirements",
-		// Only the framework form pages; the summaries take no cursor or limit.
-		pagedWhen: func(args map[string]any) bool { id, _ := args["framework"].(string); return id != "" },
-		narrow:    complianceNarrow,
+		pagesFor:    compliancePages,
+		narrow:      complianceNarrow,
 		Description: "Current CIS control coverage, with a per-framework passing/total rollup and each cloud's evidence health (clouds); " +
 			"frameworks are CIS and SOC2, plus PCI-DSS and HIPAA only where the deployment's COMPLIANCE_FRAMEWORKS enables them; " +
 			"a control whose cloud evidence is stale never passes: with no failing finding it reads partial or not_assessed and names the cloud in stale_clouds, and one failing on a live finding reads failing; each cloud names the connectors that make it stale in stale_connectors. " +

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,18 +19,37 @@ import (
 // fakeTrail is the decision trail behind the real respond.Handler, so MCP and
 // REST are driven by one source.
 type fakeTrail struct {
-	events   []respond.AuditEvent
-	summary  respond.DecisionsSummary
-	hotspots []respond.EscalationHotspot
-	err      error
-	log      *reads
-	gotLim   *int
+	events    []respond.AuditEvent
+	summary   respond.DecisionsSummary
+	hotspots  []respond.EscalationHotspot
+	err       error
+	log       *reads
+	gotLim    *int
+	gotFilter *respond.DecisionFilter
 }
 
-func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, _ respond.DecisionFilter) ([]respond.AuditEvent, error) {
+func (f fakeTrail) ListDecisions(_ context.Context, _ time.Time, _ string, limit int, filter respond.DecisionFilter) ([]respond.AuditEvent, error) {
 	f.log.add("ListDecisions")
 	*f.gotLim = limit
+	if f.gotFilter != nil {
+		*f.gotFilter = filter
+	}
 	return f.events, f.err
+}
+
+// detailsAsObjects is a REST decisions page as list_decisions returns it:
+// each details string parsed into the object it holds.
+func detailsAsObjects(t *testing.T, page any) any {
+	t.Helper()
+	for _, it := range page.(map[string]any)["items"].([]any) {
+		row := it.(map[string]any)
+		if s, ok := row["details"].(string); ok {
+			var v any
+			require.NoError(t, json.Unmarshal([]byte(s), &v))
+			row["details"] = v
+		}
+	}
+	return page
 }
 
 func (f fakeTrail) DecisionsSummary(context.Context) (respond.DecisionsSummary, error) {
@@ -59,10 +79,10 @@ type fakeQueue struct {
 	log      *reads
 }
 
-func (f fakeQueue) Queue(_ context.Context, class string) ([]govern.QueueItem, error) {
+func (f fakeQueue) Queue(_ context.Context, class string) (govern.Queue, error) {
 	f.log.add("Queue")
 	*f.gotClass = class
-	return f.items, f.err
+	return govern.Queue{Items: f.items, DecisionsTotal: len(f.items), DecisionsRead: len(f.items)}, f.err
 }
 
 type decisionFixture struct {
@@ -108,7 +128,7 @@ func TestListDecisions_MatchesREST(t *testing.T) {
 
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": respond.DecisionsPageLimit, "include_details": true}))
 	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions")
-	require.Equal(t, rest, any(got))
+	require.Equal(t, detailsAsObjects(t, rest), any(got), "the REST page, with details an object rather than a JSON string")
 	require.Len(t, got["items"], 2)
 	require.Equal(t, "Public bucket", got["items"].([]any)[0].(map[string]any)["target_title"], "targets are resolved to findings")
 	require.Equal(t, respond.DecisionsPageLimit, *fx.gotLim)
@@ -128,7 +148,7 @@ func TestListDecisions_DefaultPageIsLean(t *testing.T) {
 		require.Contains(t, it, "confidence_reason")
 	}
 	full := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"include_details": true}))
-	require.Equal(t, `{"action_class":"observe"}`, full["items"].([]any)[0].(map[string]any)["details"])
+	require.Equal(t, map[string]any{"action_class": "observe"}, full["items"].([]any)[0].(map[string]any)["details"], "details is an object, not a JSON string")
 }
 
 // remediatedFindings resolves every target to a finding with realistic text.
@@ -213,10 +233,32 @@ func TestListDecisions_PagesWithTheCursor(t *testing.T) {
 	cursor, ok := page["next_cursor"].(string)
 	require.True(t, ok, "a full page carries next_cursor")
 	rest := restBody(t, fx.rest.ListDecisions, "/api/decisions?limit=2")
-	require.Equal(t, rest, any(page))
+	require.Equal(t, detailsAsObjects(t, rest), any(page))
 
 	next := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 5, "cursor": cursor}))
 	require.NotContains(t, next, "next_cursor", "a short page is the last one")
+}
+
+// target_id, outcome and action_class reach the trail's own query, so a
+// filtered page is not a filter over a page already cut.
+func TestListDecisions_FiltersReachTheTrail(t *testing.T) {
+	var filter respond.DecisionFilter
+	fx := newDecisionFixture(fakeTrail{events: trailEvents(1), gotFilter: &filter}, fakeQueue{})
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"target_id": "fa", "outcome": "needs_action", "action_class": "isolate"}))
+	require.Equal(t, respond.DecisionFilter{TargetID: "fa", Outcome: "needs_action", ActionClass: "isolate"}, filter)
+
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"outcome": "approved"}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"action_class": "nuke"}), codeInvalidParams)
+}
+
+// A details record that is not JSON is kept as a string, never dropped.
+func TestDecisionsPage_KeepsDetailsThatAreNotAnObject(t *testing.T) {
+	page := decisionsPage(respond.DecisionsPage{Items: []respond.DecisionResponse{{ID: "d1", Details: "legacy text"}, {ID: "d2", Details: `{"a":1}`}}}, true)
+	require.JSONEq(t, `"legacy text"`, string(page.Items[0].Details))
+	require.JSONEq(t, `{"a":1}`, string(page.Items[1].Details))
+	lean := decisionsPage(respond.DecisionsPage{Items: []respond.DecisionResponse{{ID: "d1", Details: `{"a":1}`, TargetRemediation: "fix"}}}, false)
+	require.Nil(t, lean.Items[0].Details)
+	require.Empty(t, lean.Items[0].TargetRemediation)
 }
 
 func TestListDecisions_InvalidParams(t *testing.T) {
@@ -261,7 +303,10 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems()})
 
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", nil))
-	require.Equal(t, asMap(t, govern.NewQueueResponse(queueItems())), got)
+	n := len(queueItems())
+	want, err := govern.NewQueueResponse(govern.Queue{Items: queueItems(), DecisionsTotal: n, DecisionsRead: n}, "", defaultQueueLimit)
+	require.NoError(t, err)
+	require.Equal(t, asMap(t, want), got)
 	first := got["items"].([]any)[0].(map[string]any)
 	require.Equal(t, false, first["blast_radius_known"], "an unmeasured blast radius is not small")
 	require.Equal(t, "", *fx.class)
@@ -270,11 +315,46 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 	require.Equal(t, "modify", *fx.class, "the filter reaches the service")
 }
 
+// The queue pages: every cluster is read once across the pages, total counts
+// them all, and the last page carries no cursor.
+func TestGetReviewQueue_PagesEveryCluster(t *testing.T) {
+	items := queueItems()
+	require.Greater(t, len(items), 1)
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: items})
+	var seen []string
+	cursor := ""
+	for range len(items) + 1 {
+		args := map[string]any{"limit": 1}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", args))
+		require.EqualValues(t, len(items), got["total"])
+		for _, it := range got["items"].([]any) {
+			seen = append(seen, it.(map[string]any)["cluster_key"].(string))
+		}
+		next, more := got["next_cursor"].(string)
+		if !more {
+			break
+		}
+		cursor = next
+	}
+	want := make([]string, len(items))
+	for i, it := range items {
+		want[i] = it.ClusterKey
+	}
+	require.Equal(t, want, seen)
+}
+
 func TestGetReviewQueue_InvalidParamsAndFailure(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems()})
 	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": "format_disk"}), codeInvalidParams)
 	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": 3}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"limit": 0}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"limit": 1000}), codeInvalidParams)
 	require.Empty(t, fx.log.got())
+	stale := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"cursor": "99"}))
+	require.Equal(t, true, stale["cursor_stale"], "a cursor the queue cannot place starts over, saying so")
 
 	failing := newDecisionFixture(fakeTrail{}, fakeQueue{err: errors.New("pg down")})
 	requireToolError(t, callTool(t, viewerCtx(), failing.h, "get_review_queue", nil))

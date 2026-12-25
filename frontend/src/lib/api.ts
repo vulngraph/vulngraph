@@ -217,6 +217,7 @@ export type FindingCluster = Schemas["FindingCluster"];
 export type RoutingEnvironment = Schemas["RoutingEnvironment"];
 export type EventType = Schemas["EventType"];
 export type QueueItem = Schemas["QueueItem"];
+export type Queue = Schemas["Queue"];
 export type DecisionPage = Schemas["DecisionPage"];
 export type DriftAnalysis = Schemas["DriftAnalysis"];
 export type DriftAnalysisList = Schemas["DriftAnalysisList"];

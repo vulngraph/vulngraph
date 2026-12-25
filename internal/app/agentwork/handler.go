@@ -145,7 +145,7 @@ func limitParam(r *http.Request) int {
 // and ?finding_id=. Any signed-in user.
 func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	ps, err := h.svc.List(r.Context(), ProposalFilter{Statuses: splitList(q.Get("status")), FindingID: q.Get("finding_id"), Limit: limitParam(r)}, false)
+	ps, _, err := h.svc.List(r.Context(), ProposalFilter{Statuses: splitList(q.Get("status")), FindingID: q.Get("finding_id"), Limit: limitParam(r)}, false)
 	if h.writeError(w, r, err, "list agent proposals") {
 		return
 	}

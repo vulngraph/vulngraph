@@ -144,6 +144,11 @@ type (
 	// ConnectorLister lists available connectors. connector.Service implements it.
 	ConnectorLister interface {
 		List(ctx context.Context, enabledOnly bool) ([]connector.Connector, error)
+		// AllScopeReads is each connector's oldest full scope reads.
+		AllScopeReads(ctx context.Context) (map[string]connector.ScopeReads, error)
+		// AccountsByConnector maps each enabled AWS connector's id to the
+		// account it reads.
+		AccountsByConnector(ctx context.Context) (map[string]string, error)
 	}
 	// ActionExecutor runs a cloud remediation action. *executor.Service satisfies it.
 	ActionExecutor interface {
@@ -160,16 +165,19 @@ type tool struct {
 	Annotations toolAnnotations `json:"annotations"`
 	handler     func(ctx context.Context, args map[string]any) (any, error)
 	limit       limitClass // per-user budget the tool spends from (limits.go)
-	pages       string     // the result list its cursor pages; set exactly when the tool takes a cursor
+	// pages is the top-level result list its cursor pages, for a tool whose
+	// every form pages; pagesFor replaces it for a tool with forms that do
+	// not. One of the two is set exactly when the tool takes a cursor.
+	pages string
 	// pageUnit is the entry key whose distinct values limit counts, when limit
 	// does not count entries (list_note_suggestions counts accounts).
 	pageUnit string
-	// pagedWhen reports whether a call's form takes cursor and limit; nil means
-	// every form does. narrow, when set, is the truncation advice on how to
-	// narrow a call, built from its own arguments; nil names the schema's
-	// filters the call did not pass.
-	pagedWhen func(args map[string]any) bool
-	narrow    func(args map[string]any) string
+	// pagesFor names the list a call's form pages, or "" for a form that
+	// takes no cursor or limit. narrow, when set, is the truncation advice on
+	// how to narrow a call, built from its own arguments; nil names the
+	// schema's filters the call did not pass.
+	pagesFor func(args map[string]any) string
+	narrow   func(args map[string]any) string
 }
 
 // Handler is the MCP JSON-RPC endpoint.
@@ -195,6 +203,7 @@ type Handler struct {
 	// assetPackageRisk rolls an image's package findings into that risk; nil
 	// => an image's risk_known=false.
 	assetPackageRisk asset.PackageRiskReader
+	assetSummary     AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -277,7 +286,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	h.registerCompliance(comp)
 	// get_graph_stats — only registered when a GraphStats provider is available.
 	if stats != nil {
-		h.registerGraphStats(stats)
+		h.registerGraphStats(stats, cypher)
 	}
 
 	// suppress_finding silences a low-urgency finding (tools_suppress.go).

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -21,14 +22,17 @@ import (
 
 // FindingClusterReader groups findings by check. *finding.Service implements it.
 type FindingClusterReader interface {
-	Clusters(ctx context.Context, f finding.Filter) ([]finding.Cluster, int, error)
+	Clusters(ctx context.Context, f finding.Filter, page finding.ClusterPage) ([]finding.Cluster, int, error)
 }
 
 // clustersResult is finding.ClustersResponse with the counts first, so a cut
-// of an oversize result never takes them.
+// of an oversize result never takes them, in the list envelope: total is
+// total_checks under the name every paged tool uses.
 type clustersResult struct {
 	TotalChecks int                       `json:"total_checks"`
+	Total       int                       `json:"total"`
 	Truncated   bool                      `json:"truncated"`
+	NextCursor  string                    `json:"next_cursor,omitempty"`
 	Items       []finding.ClusterResponse `json:"items"`
 }
 
@@ -37,15 +41,17 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 	h.register(tool{
 		Name:        "list_finding_clusters",
 		Annotations: annRead,
+		pages:       "items",
 		Description: "Findings grouped by check and source, worst score first, as GET /api/findings/clusters (the grouped Findings view; " +
 			"an IaC declaration of a check is a group of its own, so a check can appear once per source): " +
 			"per group its title, severity, source, remediation (only when every instance shares one fix; remediation_differs is true when they differ), top_finding_id (the highest-scored instance), worst score and band, how many findings (instances) on how many resources, " +
-			"whether it is known exploited, and when it was last detected. total_checks is the true number of cluster rows (a privilege-escalation check is split per granting policy statement, granted_by, so it counts once per grant); " +
-			"truncated true means more checks exist than items (cut by the server or by limit). The counts come first. " +
+			"whether it is known exploited, and when it was last detected. total_checks (and total) is the true number of cluster rows (a privilege-escalation check is split per granting policy statement, granted_by, so it counts once per grant); " +
+			"truncated true means more checks exist than items: page on with cursor (next_cursor of the previous page, present while more remain). The counts come first. " +
 			"Optional source narrows it. Not available to a credential limited to some accounts: the groups cover the whole estate.",
 		InputSchema: objSchema(map[string]any{
 			"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical)"),
 			"limit":  intProp(fmt.Sprintf("max checks returned (1-%d, default %d)", maxRowLimit, defaultRowLimit)),
+			"cursor": strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			source, err := optionalString(args, "source")
@@ -56,16 +62,48 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
-			clusters, total, err := r.Clusters(ctx, finding.Filter{Source: source})
+			cursor, err := optionalString(args, "cursor")
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
+			offset, err := offsetCursor(cursor)
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			clusters, total, err := r.Clusters(ctx, finding.Filter{Source: source, Limit: limit}, finding.ClusterPage{Offset: offset})
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			if len(clusters) == 0 && offset > 0 {
+				// The total rides on the rows, so a page past the end has
+				// none: read it from the first row instead of reporting 0.
+				_, total, err = r.Clusters(ctx, finding.Filter{Source: source, Limit: 1}, finding.ClusterPage{})
+				if err != nil {
+					return nil, fmt.Errorf("list_finding_clusters: %w", err)
+				}
+			}
 			items := finding.NewClustersResponse(clusters, total).Items
 			items = items[:min(limit, len(items))]
-			return clustersResult{TotalChecks: total, Truncated: total > len(items), Items: items}, nil
+			out := clustersResult{TotalChecks: total, Total: total, Truncated: offset+len(items) < total, Items: items}
+			if out.Truncated && len(items) > 0 {
+				out.NextCursor = strconv.Itoa(offset + len(items))
+			}
+			return out, nil
 		},
 	})
 	return h
+}
+
+// offsetCursor reads an offset cursor ("" is the start).
+func offsetCursor(cursor string) (int, error) {
+	if cursor == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(cursor)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%w: cursor is not one this server issued", errInvalidParams)
+	}
+	return n, nil
 }
 
 // BeliefReader reads the current belief on a finding. *belief.Service implements it.

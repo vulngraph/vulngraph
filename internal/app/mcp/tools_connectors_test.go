@@ -14,9 +14,21 @@ import (
 
 // metaConnectors serves connectors that carry credentials in their config.
 type metaConnectors struct {
-	list []connector.Connector
-	err  error
-	log  *reads
+	list     []connector.Connector
+	err      error
+	log      *reads
+	reads    map[string]connector.ScopeReads
+	readsErr error
+	accounts map[string]string
+	accErr   error
+}
+
+func (m metaConnectors) AllScopeReads(context.Context) (map[string]connector.ScopeReads, error) {
+	return m.reads, m.readsErr
+}
+
+func (m metaConnectors) AccountsByConnector(context.Context) (map[string]string, error) {
+	return m.accounts, m.accErr
 }
 
 func (m metaConnectors) List(_ context.Context, enabledOnly bool) ([]connector.Connector, error) {
@@ -71,6 +83,37 @@ func TestListConnectors_MetadataForEveryRole(t *testing.T) {
 			}
 		})
 	}
+}
+
+// list_connectors carries what GET /api/connectors does, the oldest scope
+// reads with their total, and each AWS connector's account; a read that
+// fails is said, never shown as none.
+func TestListConnectors_ScopeReadsAndAccounts(t *testing.T) {
+	read := time.Date(2026, 12, 24, 2, 2, 0, 0, time.UTC)
+	m := metaConnectors{list: connectorFixtures(), log: &reads{},
+		reads:    map[string]connector.ScopeReads{"c1": {Oldest: []connector.ScopeRead{{Scope: "me-south-1", ReadAt: read}}, Total: 17}},
+		accounts: map[string]string{"c1": "111"}}
+	got := fencedBody(t, callTool(t, viewerCtx(), connectorHandler(m), "list_connectors", nil))
+	first := got["connectors"].([]any)[0].(map[string]any)
+	require.Equal(t, []any{map[string]any{"scope": "me-south-1", "read_at": read.Format(time.RFC3339)}}, first["scope_reads"])
+	require.EqualValues(t, 17, first["scope_reads_total"])
+	require.Equal(t, "111", first["account_id"])
+	require.NotContains(t, first, "scope_reads_unknown")
+	require.NotContains(t, got["connectors"].([]any)[1].(map[string]any), "account_id")
+	require.Equal(t, true, got["connectors"].([]any)[1].(map[string]any)["account_unknown"], "an enabled AWS connector with no resolved account is unknown")
+
+	// Two connectors reading one account both carry it.
+	m.accounts = map[string]string{"c1": "111", "c2": "111"}
+	got = fencedBody(t, callTool(t, viewerCtx(), connectorHandler(m), "list_connectors", nil))
+	require.Equal(t, "111", got["connectors"].([]any)[1].(map[string]any)["account_id"])
+	m.accounts = map[string]string{"c1": "111"}
+
+	m.readsErr, m.accErr = errors.New("pg down"), errors.New("pg down")
+	got = fencedBody(t, callTool(t, viewerCtx(), connectorHandler(m), "list_connectors", nil))
+	rows := got["connectors"].([]any)
+	require.Equal(t, true, rows[0].(map[string]any)["scope_reads_unknown"])
+	require.Equal(t, true, rows[0].(map[string]any)["account_unknown"], "an unread account is unknown, not absent")
+	require.NotContains(t, rows[2].(map[string]any), "account_unknown", "a disabled connector reads no account")
 }
 
 func TestListConnectors_NeedsASignedInUser(t *testing.T) {

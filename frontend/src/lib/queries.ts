@@ -56,7 +56,7 @@ import {
   type DriftAnalysisList,
   type FindingContext,
   type FindingCluster,
-  type QueueItem,
+  type Queue,
   type FindingPage,
   type FindingSummary,
   type GraphStats,
@@ -1494,8 +1494,9 @@ export function useTestConnector() {
 // ── Governor queue / decisions / compliance ──────────────────────────────────
 
 // useQueue fetches the decisions awaiting a human governor (parked/escalated),
-// clustered worst-first — the "Your Queue" surface. actionClass filters
-// server-side, ahead of the backend's pending-scan cap — mirrors
+// clustered worst-first — the "Your Queue" surface. Every cluster comes back
+// (no limit); truncated says the backend's pending scan read fewer decisions
+// than exist. actionClass filters server-side, ahead of that cap — mirrors
 // useDecisionsInfinite's filter: it is part of queryKey, so switching it
 // mounts a fresh query instead of re-filtering whatever page happened to
 // already be loaded under the old key.
@@ -1506,14 +1507,21 @@ export function useQueue(actionClass?: string) {
       const params = new URLSearchParams();
       if (actionClass) params.set("action_class", actionClass);
       const qs = params.toString();
-      return api.get<{ items: QueueItem[] }>(`/api/queue${qs ? `?${qs}` : ""}`);
+      return api.get<Queue>(`/api/queue${qs ? `?${qs}` : ""}`);
     },
   });
 }
 
 // QueueSummary mirrors GET /api/queue/summary: the open queue counted the way
-// queueVerdicts counts it, without sending the queue.
-export type QueueSummary = { proposals: number; verdicts: number };
+// queueVerdicts counts it, without sending the queue, and whether the queue's
+// capped scan read every pending decision.
+export type QueueSummary = {
+  proposals: number;
+  verdicts: number;
+  truncated: boolean;
+  decisions_total: number;
+  decisions_read: number;
+};
 
 export function useQueueSummary() {
   return useQuery({

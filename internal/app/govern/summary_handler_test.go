@@ -20,6 +20,14 @@ func (failingPending) ListPending(context.Context, int, string) ([]reasoncache.E
 	return nil, errors.New("clickhouse down")
 }
 
+func (failingPending) CountPending(context.Context) (map[string]int, error) {
+	return nil, errors.New("clickhouse down")
+}
+
+func (failingPending) PendingFor(context.Context, []string) ([]reasoncache.Entry, error) {
+	return nil, errors.New("clickhouse down")
+}
+
 // The summary counts the same queue Queue returns, and a failed read is a 500,
 // never a zero count that reads as "nothing waiting".
 func TestQueueSummary(t *testing.T) {
@@ -38,7 +46,15 @@ func TestQueueSummary(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var resp QueueSummaryResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Equal(t, QueueSummaryResponse{Proposals: 2, Verdicts: 2}, resp)
+	require.Equal(t, QueueSummaryResponse{Proposals: 2, Verdicts: 2, DecisionsTotal: 2, DecisionsRead: 2}, resp)
+
+	// The counts cover the decisions the capped scan read, and say so.
+	pending.total = map[string]int{"modify": 1, "isolate": 1, "observe": 5000}
+	cut := NewHandler(svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}))
+	rec = httptest.NewRecorder()
+	cut.QueueSummary(rec, httptest.NewRequest(http.MethodGet, "/api/queue/summary", nil))
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, QueueSummaryResponse{Proposals: 2, Verdicts: 2, Truncated: true, DecisionsTotal: 5002, DecisionsRead: 2}, resp)
 
 	failing := NewHandler(svc(&fakeVerdicts{}, failingPending{}, finds, &fakeOutcomes{}, &fakeAudit{}))
 	rec = httptest.NewRecorder()

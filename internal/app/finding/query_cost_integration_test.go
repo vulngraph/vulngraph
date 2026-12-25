@@ -185,7 +185,7 @@ func TestDashboardQueryCosts(t *testing.T) {
 						var gotTotal int
 						var err error
 						if candidate {
-							got, gotTotal, err = repo.Clusters(ctx, Filter{Source: source})
+							got, gotTotal, err = repo.Clusters(ctx, Filter{Source: source}, ClusterPage{})
 						} else {
 							got, gotTotal, err = baselineDashboardClusters(ctx, ch, clusterQ, clusterArgs...)
 						}

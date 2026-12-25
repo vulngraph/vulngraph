@@ -62,3 +62,56 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 	require.Equal(t, "fp-2", got.Fingerprint)
 	require.Equal(t, "observe", got.ActionClass)
 }
+
+// The pending scan ranks by action class before its limit, counts what is
+// pending per class, and finds named findings whatever the window holds.
+func TestPGRepo_PendingRanksCountsAndFinds(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	svc := NewService(NewPGRepo(pool))
+
+	prefix := "pend-" + time.Now().Format("150405.000000") + "-"
+	before, err := svc.CountPending(ctx)
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	rows := []Entry{
+		{FindingID: prefix + "observe-new", ActionClass: "observe", Outcome: "escalated", DecidedAt: now},
+		{FindingID: prefix + "isolate-old", ActionClass: "isolate", Outcome: "escalated", DecidedAt: now.Add(-time.Hour)},
+		{FindingID: prefix + "remediate", ActionClass: "remediate", Outcome: "parked_for_approval", DecidedAt: now.Add(-time.Minute)},
+		{FindingID: prefix + "done", ActionClass: "isolate", Outcome: "observed", DecidedAt: now},
+	}
+	ids := make([]string, len(rows))
+	for i, e := range rows {
+		e.Fingerprint = "fp"
+		require.NoError(t, svc.Put(ctx, e))
+		ids[i] = e.FindingID
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM reasoning_cache WHERE finding_id = ANY($1)", ids)
+	})
+
+	after, err := svc.CountPending(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before["isolate"]+1, after["isolate"], "an observed decision is not pending")
+	require.Equal(t, before["observe"]+1, after["observe"])
+
+	total := 100
+	for _, n := range after {
+		total += n
+	}
+	all, err := svc.ListPending(ctx, total, "")
+	require.NoError(t, err)
+	pos := map[string]int{}
+	for i, e := range all {
+		pos[e.FindingID] = i
+	}
+	require.Less(t, pos[prefix+"isolate-old"], pos[prefix+"remediate"], "isolate ranks ahead of remediate, however old")
+	require.Less(t, pos[prefix+"remediate"], pos[prefix+"observe-new"], "observe ranks last, however new")
+
+	found, err := svc.PendingFor(ctx, []string{prefix + "isolate-old", prefix + "done", prefix + "missing"})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Equal(t, prefix+"isolate-old", found[0].FindingID)
+}

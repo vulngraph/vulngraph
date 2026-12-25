@@ -42,7 +42,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"count is the rows on this page, never the size of the set. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
-			"source":           strProp("filter by source (cspm, supply_chain; nuclei is historical)"),
+			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),
@@ -60,6 +60,9 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			q, err := listFindingsArgs.query(args)
 			if err != nil {
+				return nil, fmt.Errorf("list_findings: %w", err)
+			}
+			if err := enumArg(args, "source", finding.KnownSources()); err != nil {
 				return nil, fmt.Errorf("list_findings: %w", err)
 			}
 			if q.Get("limit") == "" || q.Get("limit") == "0" { // absent or 0 means the default
@@ -121,11 +124,14 @@ func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
 			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
 			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",
-		InputSchema: objSchema(map[string]any{"source": strProp("count only findings of this source")}),
+		InputSchema: objSchema(map[string]any{"source": strProp("count only findings of this source; an unknown source is refused with the known ones")}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			src, ok := args["source"].(string)
 			if args["source"] != nil && !ok {
 				return nil, fmt.Errorf("get_findings_summary: %w: source must be a string", errInvalidParams)
+			}
+			if err := enumArg(args, "source", finding.KnownSources()); err != nil {
+				return nil, fmt.Errorf("get_findings_summary: %w", err)
 			}
 			sum, err := s.Summary(ctx, finding.Filter{Source: src})
 			if err != nil {

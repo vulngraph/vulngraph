@@ -153,6 +153,14 @@ func (f *fakeConnectorLister) List(context.Context, bool) ([]connector.Connector
 	return []connector.Connector{{ID: "c1", Name: "prod"}}, nil
 }
 
+func (f *fakeConnectorLister) AllScopeReads(context.Context) (map[string]connector.ScopeReads, error) {
+	return nil, nil
+}
+
+func (f *fakeConnectorLister) AccountsByConnector(context.Context) (map[string]string, error) {
+	return nil, nil
+}
+
 type fakeAuditSink struct {
 	events []executor.AuditEvent
 	err    error

@@ -141,6 +141,13 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if readsErr != nil {
 		log.FromContext(r.Context()).Warn().Err(readsErr).Msg("list connectors: scope reads unreadable")
 	}
+	writeJSON(r.Context(), w, http.StatusOK, ListResponses(cs, reads, readsErr))
+}
+
+// ListResponses shapes the connector list as GET /api/connectors returns it,
+// each connector with its oldest scope reads; readsErr marks them unknown.
+// MCP list_connectors returns the same rows.
+func ListResponses(cs []Connector, reads map[string]ScopeReads, readsErr error) []ConnectorResponse {
 	out := make([]ConnectorResponse, len(cs))
 	for i, c := range cs {
 		out[i] = ToResponse(c)
@@ -150,7 +157,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			out[i].ScopeReads = append(out[i].ScopeReads, ScopeReadResponse(sr))
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, out)
+	return out
 }
 
 // TriggerSync enqueues an immediate sync for a connector. Admin-only.

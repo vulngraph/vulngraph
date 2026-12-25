@@ -5,6 +5,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,7 +134,7 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 			return b.Append(declared, "declared_tf_resource", "internet", "internet", "exposed_to_internet", "{}", now)
 		}))
 
-	read, err := repo.ReadDrift(ctx, time.Hour, 5000, "", true)
+	read, err := repo.ReadDrift(ctx, DriftQuery{Since: time.Hour, Limit: 5000, WithFindings: true})
 	require.NoError(t, err)
 	events := read.Events
 	require.False(t, read.Truncated, "a limit above the row count is not truncation")
@@ -148,7 +149,7 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 	require.True(t, kinds[DriftKindNewAsset], "new asset missing: %v", kinds)
 	require.True(t, kinds[DriftKindNewExposure], "new exposure missing: %v", kinds)
 
-	one, err := repo.ReadDrift(ctx, time.Hour, 1, "", false)
+	one, err := repo.ReadDrift(ctx, DriftQuery{Since: time.Hour, Limit: 1})
 	require.NoError(t, err)
 	require.True(t, one.Truncated, "a query that returns as many rows as its limit is truncated")
 
@@ -191,7 +192,7 @@ func TestCHRepo_DriftTruncatedWhenTheMergeDropsRows(t *testing.T) {
 			return nil
 		}))
 
-	all, err := repo.ReadDrift(ctx, time.Hour, 5000, "", false)
+	all, err := repo.ReadDrift(ctx, DriftQuery{Since: time.Hour, Limit: 5000})
 	require.NoError(t, err)
 	counts := map[DriftKind]int{}
 	for _, e := range all.Events {
@@ -201,8 +202,50 @@ func TestCHRepo_DriftTruncatedWhenTheMergeDropsRows(t *testing.T) {
 	require.GreaterOrEqual(t, counts[DriftKindNewExposure], 3)
 
 	limit := max(counts[DriftKindNewAsset], counts[DriftKindNewExposure]) + 1
-	read, err := repo.ReadDrift(ctx, time.Hour, limit, "", false)
+	read, err := repo.ReadDrift(ctx, DriftQuery{Since: time.Hour, Limit: limit})
 	require.NoError(t, err)
 	require.Len(t, read.Events, limit)
 	require.True(t, read.Truncated, "each query is under the limit, the merged list is over it")
+}
+
+// Paging the feed with Next reads every event once: assets first seen in the
+// same second are split by asset id, never skipped at a page boundary.
+func TestCHRepo_DriftPagesReadEveryEventOnce(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+	svc := NewService(repo)
+
+	p := "it-drift-page-" + time.Now().Format("150405.000000") + "-"
+	now := time.Now().Truncate(time.Second)
+	t.Cleanup(func() {
+		_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id LIKE ?", p+"%")
+	})
+	var assets []Asset
+	for i := 0; i < 5; i++ {
+		assets = append(assets, Asset{ID: fmt.Sprintf("%svm%d", p, i), Name: "vm", Type: "ec2_instance", Provider: ProviderAWS, DiscoveredAt: now, LastSeen: now})
+	}
+	require.NoError(t, svc.Ingest(ctx, assets, nil))
+
+	seen := map[string]int{}
+	q := DriftQuery{Since: time.Hour, Limit: 2, Kind: DriftKindNewAsset}
+	for range 10000 {
+		read, err := repo.ReadDrift(ctx, q)
+		require.NoError(t, err)
+		for _, e := range read.Events {
+			if strings.HasPrefix(e.AssetID, p) {
+				seen[e.AssetID]++
+			}
+		}
+		if read.Next.IsZero() {
+			break
+		}
+		q.After = read.Next
+	}
+	require.Len(t, seen, 5)
+	for id, n := range seen {
+		require.Equalf(t, 1, n, "%s read %d times", id, n)
+	}
 }

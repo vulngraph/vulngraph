@@ -1,6 +1,9 @@
 package asset
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // Kind is the broad class an asset type belongs to on the Assets page. It
 // answers "what is this": a deployed cloud or cluster resource, code, a piece
@@ -66,6 +69,13 @@ var KindTypes = map[Kind][]string{
 		"s3_directory_bucket", "s3_multi_region_access_point", "secretsmanager_secret", "security_group",
 		"sns_topic", "spot_fleet_request", "sqs_queue", "ssm_parameter", "subnet", "transit_gateway", "vpc",
 		"vpc_network", "vpn_connection",
+		"acmpca_certificate_authority", "api_gateway_domain", "api_gateway_stage", "aws_account_settings", "aws_backup_settings",
+		"aws_org_account", "aws_organization", "aws_rds_settings", "aws_region_settings", "azure_key_vault", "azure_tenant_settings",
+		"cloudformation_stack", "cloudfront_distribution", "connect_instance", "datasync_task", "docdb_cluster", "emr_settings",
+		"eventbridge_bus", "lb_target_group", "mq_broker", "neptune_cluster", "network_firewall", "network_firewall_policy",
+		"network_firewall_rule_group", "rds_cluster", "servicecatalog_portfolio", "ses_configuration_set", "ssm_document",
+		"stepfunctions_state_machine", "transfer_connector", "transfer_server", "waf_rule", "waf_rule_group", "waf_web_acl",
+		"workspaces_workspace",
 	},
 }
 
@@ -92,6 +102,17 @@ func KindOf(assetType string) Kind {
 		}
 	}
 	return KindResource
+}
+
+// KnownTypes is every asset type a kind lists, sorted: the types a list
+// filter can match.
+func KnownTypes() []string {
+	var out []string
+	for _, types := range KindTypes {
+		out = append(out, types...)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ParseKind validates a kind name; ok is false for anything not in Kinds.

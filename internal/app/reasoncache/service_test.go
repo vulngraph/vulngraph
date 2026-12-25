@@ -40,6 +40,10 @@ func (f *fakeRepo) Get(_ context.Context, findingID string) (Entry, error) {
 
 func (f *fakeRepo) ListPending(context.Context, int, string) ([]Entry, error) { return nil, nil }
 
+func (f *fakeRepo) CountPending(context.Context) (map[string]int, error) { return nil, nil }
+
+func (f *fakeRepo) PendingFor(context.Context, []string) ([]Entry, error) { return nil, nil }
+
 func (f *fakeRepo) Upsert(_ context.Context, e Entry) error {
 	f.entries[e.FindingID] = e
 	return nil

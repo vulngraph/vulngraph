@@ -300,7 +300,7 @@ func runConcurrentJoins(t *testing.T, ctx context.Context, admin, app *db.CH, p 
 					if variant == "candidate" && experiment == "latest_enrichment_keys" {
 						got, total, e = readJoinClustersCandidate(callCtx, app, "", experiment)
 					} else if currentProduction || (variant == "candidate" && experiment == "latest_rows") {
-						got, total, e = repo.Clusters(callCtx, finding.Filter{})
+						got, total, e = repo.Clusters(callCtx, finding.Filter{}, finding.ClusterPage{})
 					} else {
 						got, total, e = readJoinClustersCandidate(callCtx, app, "", "baseline_rows")
 					}
@@ -430,7 +430,7 @@ func runConcurrentJoins(t *testing.T, ctx context.Context, admin, app *db.CH, p 
 		got, e := repo.Summary(ctx, finding.Filter{})
 		require.NoError(t, e)
 		require.Equal(t, wantSummary, got, "complete summary after ordinary merge recovery")
-		clusters, total, e := repo.Clusters(ctx, finding.Filter{Limit: 500})
+		clusters, total, e := repo.Clusters(ctx, finding.Filter{Limit: 500}, finding.ClusterPage{})
 		require.NoError(t, e)
 		sort.Slice(clusters, func(i, j int) bool { return clusters[i].CheckID < clusters[j].CheckID })
 		require.Equal(t, len(wantClusters), total)

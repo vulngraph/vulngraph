@@ -186,3 +186,32 @@ func TestFilterEngineAssets_KeepsSSOSubgraph(t *testing.T) {
 		"aws:444455556666",
 	}, ids)
 }
+
+// graphschema.LoadRule tells agents which assets the graph holds, and
+// get_graph_stats states it. Each clause holds here: a zero-score asset with
+// no traversed edge is pruned, and an edge, a score, an always-kept type or a
+// world-open group keeps one.
+func TestFilterEngineAssetsFollowsTheLoadRule(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "eip-idle", Type: "elastic_ip"},
+		{ID: "sg-idle", Type: "security_group"},
+		{ID: "eip-scored", Type: "elastic_ip", RiskScore: 10},
+		{ID: "eip-edged", Type: "elastic_ip"},
+		{ID: "bucket", Type: "s3_bucket"},
+		{ID: "role", Type: "iam_role"},
+		{ID: "internet", Type: "internet"},
+	}
+	edges := []asset.Edge{{SrcID: "eip-edged", DstID: "internet", EdgeType: "exposed_to_internet"}}
+	got := filterEngineAssets(assets, edges)
+	ids := make([]string, len(got))
+	for i, a := range got {
+		ids[i] = a.ID
+	}
+	require.ElementsMatch(t, []string{"eip-scored", "eip-edged", "bucket", "role", "internet"}, ids)
+	for _, clause := range []string{"query-traversed edge", "graph base score above 0", "world-open security group", "always-kept type", "elastic_ip"} {
+		require.Contains(t, graphschema.LoadRule, clause)
+	}
+	for _, typ := range []string{"s3_bucket", "iam_role", "github_repo", "container_image", "rds_instance", "acm_certificate", "gcp_secret"} {
+		require.Truef(t, alwaysKeepTypes[typ], "the rule names %s's kind as always kept", typ)
+	}
+}

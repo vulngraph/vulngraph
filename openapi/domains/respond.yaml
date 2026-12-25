@@ -27,6 +27,7 @@ components:
             schema:
               type: string
               enum: [observe, remediate, modify, isolate, destroy]
+          - { name: target_id, in: query, description: "Filter to decisions on this target (a finding id). ANDs with the other filters.", schema: { type: string } }
         responses:
           '200':
             description: A page of decisions.

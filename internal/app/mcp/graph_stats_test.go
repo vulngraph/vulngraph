@@ -3,13 +3,16 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/promptfence"
 )
@@ -84,4 +87,75 @@ func TestGetGraphStats_NeverBuiltGraphIsNotReadyAndHasNoAge(t *testing.T) {
 	require.Equal(t, "not_ready", got["state"])
 	require.Nil(t, got["stale_seconds"], "no build, no age: never zero")
 	require.Nil(t, got["worker_capacity"], "capacity not reported is null, not idle")
+}
+
+// typeCountCypher answers the per-label count queries get_graph_stats runs.
+type typeCountCypher struct {
+	err     error
+	oddCell bool // answer a count cell that is not a number
+	queries []string
+}
+
+func (c *typeCountCypher) RunCypher(_ context.Context, q string, _, _ int) (explore.Result, error) {
+	c.queries = append(c.queries, q)
+	if c.err != nil {
+		return explore.Result{}, c.err
+	}
+	switch {
+	case c.oddCell:
+		return explore.Result{Rows: []map[string]any{{"asset_type": "security_group", "c": "298"}}}, nil
+	case strings.Contains(q, "(n:Asset)"):
+		return explore.Result{Rows: []map[string]any{{"asset_type": "security_group", "c": float64(298)}, {"asset_type": "internet", "c": float64(1)}}}, nil
+	case strings.Contains(q, "(n:Repo)"):
+		return explore.Result{Rows: []map[string]any{{"c": int64(3)}}}, nil
+	}
+	return explore.Result{}, nil
+}
+
+type typeSummary struct{ err error }
+
+func (s typeSummary) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"security_group": 368, "elastic_ip": 128, "github_repo": 3}}, s.err
+}
+
+func coverageOf(t *testing.T, cy *typeCountCypher, sum AssetSummarizer) map[string]any {
+	t.Helper()
+	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, cy, fakeGraphStats{}, &fakeSuppress{}, nil, nil, nil).
+		WithLimits(unlimited{}, unlimited{}).WithCypherLimit(unlimited{}).WithAssetSummary(sum)
+	return fencedBody(t, callTool(t, viewerCtx(), h, "get_graph_stats", nil))
+}
+
+// get_graph_stats compares the graph with the inventory per type and states
+// the load rule, so a type the graph prunes (elastic_ip 0 of 128) reads as
+// pruned, not absent from the estate.
+func TestGetGraphStats_ComparesLoadedWithInventoryPerType(t *testing.T) {
+	cy := &typeCountCypher{}
+	got := coverageOf(t, cy, typeSummary{})
+	require.Equal(t, graphschema.LoadRule, got["load_rule"])
+	require.Equal(t, true, got["by_type_known"])
+	byType := map[string]map[string]any{}
+	for _, row := range got["by_type"].([]any) {
+		r := row.(map[string]any)
+		byType[r["type"].(string)] = r
+	}
+	require.Equal(t, map[string]any{"type": "security_group", "loaded": 298.0, "inventory": 368.0}, byType["security_group"])
+	require.Equal(t, map[string]any{"type": "elastic_ip", "loaded": 0.0, "inventory": 128.0}, byType["elastic_ip"], "a pruned type is loaded 0 beside its inventory")
+	require.Equal(t, 3.0, byType["github_repo"]["loaded"], "a label with one asset type counts as that type")
+	require.NotContains(t, byType, "internet", "a sentinel is not inventory")
+	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)
+	require.NotEmpty(t, cy.queries)
+	for _, q := range cy.queries {
+		require.NotContains(t, q, "Package", "a label run_cypher refuses is not queried")
+		v := fencedBody(t, callTool(t, viewerCtx(), h, toolValidateCypher, map[string]any{"query": q}))
+		require.Equalf(t, true, v["ok"], "%s: %v", q, v["errors"])
+	}
+
+	got = coverageOf(t, &typeCountCypher{err: errors.New("engine down")}, typeSummary{})
+	require.Equal(t, false, got["by_type_known"])
+	require.Empty(t, got["by_type"], "a half-read comparison is not shown")
+	require.NotEmpty(t, got["by_type_reason"])
+	got = coverageOf(t, &typeCountCypher{}, typeSummary{err: errors.New("clickhouse down")})
+	require.Equal(t, false, got["by_type_known"])
+	got = coverageOf(t, &typeCountCypher{oddCell: true}, typeSummary{})
+	require.Equal(t, false, got["by_type_known"], "a count the server cannot read is unknown, not 0")
 }

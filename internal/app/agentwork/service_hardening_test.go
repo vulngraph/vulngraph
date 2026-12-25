@@ -131,17 +131,24 @@ func TestQueue_AccountLimitedAgentSeesOnlyItsAccountsReviews(t *testing.T) {
 		SubjectID: "f1", Status: WorkOpen, ExpiresAt: time.Now().Add(time.Hour)}
 
 	repo := &workRepo{refusingRepo: refusingRepo{t: t, proposal: pendingEC2Stop()}, items: []WorkItem{review, investigate}}
-	out, err := NewService(repo, planner{account: "222"}).Queue(limited, nil, 0)
+	out, full, err := NewService(repo, planner{account: "222"}).Queue(limited, nil, 0)
 	require.NoError(t, err)
 	require.Equal(t, []WorkItem{investigate}, out)
+	require.False(t, full)
+	// A read that reached its limit is full however many the scope dropped:
+	// the queue may hold more the agent can see.
+	out, full, err = NewService(repo, planner{account: "222"}).Queue(limited, nil, 2)
+	require.NoError(t, err)
+	require.Len(t, out, 1)
+	require.True(t, full, "full counts the read, not what the scope kept")
 	_, err = NewService(repo, planner{account: "222"}).Claim(limited, review.ID)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.False(t, repo.claimed, "the claim never reaches storage")
 
-	out, err = NewService(repo, planner{account: "111"}).Queue(limited, nil, 0)
+	out, _, err = NewService(repo, planner{account: "111"}).Queue(limited, nil, 0)
 	require.NoError(t, err)
 	require.Len(t, out, 2, "in its accounts it sees the review")
-	out, err = NewService(repo, planner{account: "222"}).Queue(agentKey(auth.RoleAdmin, "admin"), nil, 0)
+	out, _, err = NewService(repo, planner{account: "222"}).Queue(agentKey(auth.RoleAdmin, "admin"), nil, 0)
 	require.NoError(t, err)
 	require.Len(t, out, 2, "an unlimited agent sees every review")
 }

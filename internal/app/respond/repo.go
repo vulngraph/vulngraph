@@ -163,6 +163,10 @@ func (r *CHRepo) ListDecisions(ctx context.Context, cursorTS time.Time, cursorID
 		query += " AND JSONExtractString(details, 'action_class') = ?"
 		args = append(args, filter.ActionClass)
 	}
+	if filter.TargetID != "" {
+		query += " AND target_id = ?"
+		args = append(args, filter.TargetID)
+	}
 
 	if !cursorTS.IsZero() {
 		query += " AND (ts, id) < (?, ?)"

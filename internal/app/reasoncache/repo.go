@@ -31,9 +31,9 @@ func (r *PGRepo) Get(ctx context.Context, findingID string) (Entry, error) {
 }
 
 // ListPending returns the cached decisions awaiting a human governor
-// (parked-for-approval or escalated), newest first, capped at limit.
-// actionClass narrows the scan to a single action class server-side, ahead of
-// the cap — "" means unfiltered.
+// (parked-for-approval or escalated), ranked by action class and newest
+// first within one, capped at limit. actionClass narrows the scan to a single
+// action class server-side, ahead of the cap — "" means unfiltered.
 func (r *PGRepo) ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error) {
 	var ac pgtype.Text
 	if actionClass != "" {
@@ -45,6 +45,37 @@ func (r *PGRepo) ListPending(ctx context.Context, limit int, actionClass string)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ListPending: %w", err)
+	}
+	out := make([]Entry, len(rows))
+	for i, row := range rows {
+		out[i] = entryFromRow(row)
+	}
+	return out, nil
+}
+
+// CountPending counts the decisions awaiting a human governor, per action
+// class.
+func (r *PGRepo) CountPending(ctx context.Context) (map[string]int, error) {
+	rows, err := r.q.CountPendingReasoning(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("CountPending: %w", err)
+	}
+	out := make(map[string]int, len(rows))
+	for _, row := range rows {
+		out[row.PlanActionClass] = int(row.N)
+	}
+	return out, nil
+}
+
+// PendingFor returns the pending decisions of the given findings, with no
+// cap; a finding with none is left out.
+func (r *PGRepo) PendingFor(ctx context.Context, findingIDs []string) ([]Entry, error) {
+	if len(findingIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := r.q.ListPendingReasoningFor(ctx, findingIDs)
+	if err != nil {
+		return nil, fmt.Errorf("PendingFor: %w", err)
 	}
 	out := make([]Entry, len(rows))
 	for i, row := range rows {

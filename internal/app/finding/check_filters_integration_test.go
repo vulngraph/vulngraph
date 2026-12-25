@@ -100,7 +100,7 @@ func TestCHRepo_CheckFiltersNarrowListAndClusters(t *testing.T) {
 			}
 			f := c.filter
 			f.Source = src
-			clusters, total, err := repo.Clusters(ctx, f)
+			clusters, total, err := repo.Clusters(ctx, f, ClusterPage{})
 			require.NoError(t, err)
 			require.Equal(t, wantChecks, checks(clusters))
 			require.Equal(t, len(wantChecks), total, "total_checks counts the filtered clusters")
@@ -110,7 +110,7 @@ func TestCHRepo_CheckFiltersNarrowListAndClusters(t *testing.T) {
 	// Without a source the filters still run on the server: the other
 	// source's finding on the same check is found too. A cluster is one
 	// (source, check) pair, so it is its own cluster, not an instance of this one.
-	clusters, total, err := repo.Clusters(ctx, Filter{CheckIDIn: []string{public.CheckID}})
+	clusters, total, err := repo.Clusters(ctx, Filter{CheckIDIn: []string{public.CheckID}}, ClusterPage{})
 	require.NoError(t, err)
 	require.Equal(t, 2, total)
 	bySource := map[string]Cluster{}

@@ -17,6 +17,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Auditor appends to the shared audit trail. *executor.CHAuditRepo implements it.
@@ -281,7 +282,11 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				"last_synced_at (the last attempt) and last_success_at (RFC 3339), stale (an enabled connector with no success in the stale window) and partially_stale. " +
 				"health is the one verdict to read (ok, in_progress, partial, stale, pending, error, interrupted, disabled), the same the UI and Home's 'N/M connectors synced' count: " +
 				"interrupted means a worker restart cut the last sync off: not synced, not failing, retried by the next sweep (last_success_at does not move, and a second interruption in a row is error); " +
-				"ok only when an enabled connector's last sync completed, is fresh and left no note; an ok sync_status with a sync_error or partially_stale is partial. " +
+				"ok only when an enabled connector's last sync completed, is fresh and left no note; in_progress when only a time or size budget left the last sync partial (what it read is current and the next sync reads the rest); " +
+				"any other partial sync, or an ok sync_status with a sync_error or partially_stale, is partial. " +
+				"scope_reads are the collection scopes (an AWS region, global services, a GitHub repository) read longest ago, oldest first, at most " + fmt.Sprint(connector.MaxListedScopeReads) +
+				", with when each was last read in full; scope_reads_total counts every scope read in full, and scope_reads_unknown true means they could not be read, not that there are none. " +
+				"account_id is the AWS account an enabled AWS connector reads (account_unknown true: it could not be resolved). " +
 				"environment and account_environments are the operator's declaration (prod, staging or dev for the whole connector, and per account id), which the sync stamps on the connector's assets; empty when none. " +
 				"Metadata only: never configuration or credentials. Open to any signed-in role, not just the live-cloud role, and not audited; " +
 				"use it to find the connector_id for live_aws_describe or get_cloudtrail_events. " +
@@ -295,12 +300,40 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				if err != nil {
 					return nil, fmt.Errorf("list_connectors: %w", err)
 				}
-				out := make([]connector.ConnectorResponse, 0, len(all))
-				for _, c := range all {
-					out = append(out, connector.ToResponse(c))
-				}
-				return map[string]any{"connectors": out, "count": len(out)}, nil
+				return connectorRows(ctx, connectors, all), nil
 			},
 		})
 	}
+}
+
+// connectorRow is a connector as list_connectors returns it: the REST row
+// and, for an enabled AWS connector, the account it reads.
+type connectorRow struct {
+	connector.ConnectorResponse
+	AccountID      string `json:"account_id,omitempty"`
+	AccountUnknown bool   `json:"account_unknown,omitempty"`
+}
+
+// connectorRows shapes the connector list. The scope reads and accounts
+// explain a connector; failing to read them does not hide it, and is said
+// rather than shown as none.
+func connectorRows(ctx context.Context, connectors ConnectorLister, all []connector.Connector) map[string]any {
+	reads, readsErr := connectors.AllScopeReads(ctx)
+	if readsErr != nil {
+		log.FromContext(ctx).Warn().Err(readsErr).Msg("mcp: list_connectors scope reads unreadable")
+	}
+	byConnector, accErr := connectors.AccountsByConnector(ctx)
+	if accErr != nil {
+		log.FromContext(ctx).Warn().Err(accErr).Msg("mcp: list_connectors accounts unreadable")
+		byConnector = nil
+	}
+	resp := connector.ListResponses(all, reads, readsErr)
+	rows := make([]connectorRow, len(resp))
+	for i, r := range resp {
+		rows[i] = connectorRow{ConnectorResponse: r, AccountID: byConnector[r.ID]}
+		// An enabled AWS connector reads one account: none resolved, whether
+		// the lookup failed or its config names none, is unknown, not absent.
+		rows[i].AccountUnknown = all[i].Type == connector.TypeAWS && all[i].Enabled && rows[i].AccountID == ""
+	}
+	return map[string]any{"connectors": rows, "count": len(rows)}
 }

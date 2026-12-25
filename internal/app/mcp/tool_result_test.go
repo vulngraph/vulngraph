@@ -291,7 +291,8 @@ func TestCursorToolsNameThePagedList(t *testing.T) {
 	for name, tl := range h.tools {
 		props, _ := tl.InputSchema["properties"].(map[string]any)
 		_, cursor := props["cursor"]
-		require.Equalf(t, cursor, tl.pages != "", "%s: pages is set exactly when the tool takes a cursor", name)
+		require.Equalf(t, cursor, tl.pages != "" || tl.pagesFor != nil, "%s: pages or pagesFor is set exactly when the tool takes a cursor", name)
+		require.Falsef(t, tl.pages != "" && tl.pagesFor != nil, "%s: pagesFor replaces pages, so set one", name)
 	}
 	for _, name := range []string{"list_findings", "list_decisions", "search_assets", "list_notes", "list_note_suggestions"} {
 		require.Contains(t, h.tools, name)

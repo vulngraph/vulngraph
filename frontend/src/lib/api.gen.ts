@@ -5496,14 +5496,29 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
-        /** @description Pending agent decisions awaiting human authorization. */
+        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. */
         Queue: {
             items: components["schemas"]["QueueItem"][];
+            /** @description Clusters in the whole queue, every page included. */
+            total: number;
+            /** @description Present while clusters remain after this page. */
+            next_cursor?: string;
+            /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
+            cursor_stale?: boolean;
+            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total): clusters of the lowest-ranked action classes may be missing, or short of some of their findings. action_class narrows the scan ahead of its cap. */
+            truncated: boolean;
+            /** @description Pending decisions in the asked action class (all of them when none is asked), including any a standing verdict already covers. */
+            decisions_total: number;
+            /** @description Pending decisions the scan read. */
+            decisions_read: number;
         };
-        /** @description The decision queue's counts. verdicts <= proposals. */
+        /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read. */
         QueueSummary: {
             proposals: number;
             verdicts: number;
+            truncated: boolean;
+            decisions_total: number;
+            decisions_read: number;
         };
         /** @description A governor's verdict on a queued cluster. */
         ResolveRequest: {
@@ -9230,6 +9245,8 @@ export interface operations {
                 outcome?: "observed" | "escalated" | "parked_for_approval" | "suppressed_by_verdict" | "needs_action" | "safe_to_fix";
                 /** @description Filter to decisions whose plan has this action class. ANDs with outcome. An unrecognized value 400s. */
                 action_class?: "observe" | "remediate" | "modify" | "isolate" | "destroy";
+                /** @description Filter to decisions on this target (a finding id). ANDs with the other filters. */
+                target_id?: string;
             };
             header?: never;
             path?: never;
@@ -9622,6 +9639,10 @@ export interface operations {
             query?: {
                 /** @description Filter to queue clusters with this action class, applied server-side ahead of the pending-scan cap. An unrecognized value 400s. */
                 action_class?: "observe" | "remediate" | "modify" | "isolate" | "destroy";
+                /** @description Clusters per page (1-200). Absent returns every cluster. */
+                limit?: number;
+                /** @description next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true. */
+                cursor?: string;
             };
             header?: never;
             path?: never;

@@ -108,7 +108,7 @@ func readJoinSummaryCandidate(ctx context.Context, ch *db.CH, source, experiment
 }
 func readJoinClustersCandidate(ctx context.Context, ch *db.CH, source, experiment string) ([]finding.Cluster, int, error) {
 	if experiment == "latest_rows" || (experiment == "latest_enrichment_keys" && source != "") {
-		return finding.NewCHRepo(ch).Clusters(ctx, finding.Filter{Source: source})
+		return finding.NewCHRepo(ch).Clusters(ctx, finding.Filter{Source: source}, finding.ClusterPage{})
 	}
 	var out []finding.Cluster
 	var total uint64

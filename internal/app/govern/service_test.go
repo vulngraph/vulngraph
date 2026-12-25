@@ -41,13 +41,61 @@ func askedOf(resolved map[string]string, ids []string) map[string]string {
 	return out
 }
 
-type fakePending struct{ entries []reasoncache.Entry }
+// fakePending holds the pending decisions. total, when set, is what
+// CountPending reports per class instead of counting entries, so a test can
+// stand for a store holding more than the scan reads. scan -1 makes the
+// unfiltered scan read nothing, a window full of other decisions.
+type fakePending struct {
+	entries []reasoncache.Entry
+	total   map[string]int
+	scan    int
+}
+
+func (f fakePending) CountPending(context.Context) (map[string]int, error) {
+	if f.total != nil {
+		return f.total, nil
+	}
+	out := map[string]int{}
+	for _, e := range f.entries {
+		out[e.ActionClass]++
+	}
+	return out, nil
+}
+
+func (f fakePending) PendingFor(_ context.Context, ids []string) ([]reasoncache.Entry, error) {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []reasoncache.Entry
+	for _, e := range f.entries {
+		if want[e.FindingID] {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// queueItemsOf is Queue's clusters, for tests that read only those.
+func queueItemsOf(q Queue, err error) ([]QueueItem, error) { return q.Items, err }
+
+// queueResponseOf is every cluster of items as GET /api/queue returns them.
+func queueResponseOf(items []QueueItem) QueueResponse {
+	out, err := NewQueueResponse(Queue{Items: items}, "", 0)
+	if err != nil {
+		panic(err)
+	}
+	return out
+}
 
 // ListPending mimics the real store's server-side action_class filter (unlike
 // a plain in-memory return of f.entries, which would silently defeat any test
 // asserting the filter is applied at the store/query level rather than on an
 // already-fetched slice).
 func (f fakePending) ListPending(_ context.Context, _ int, actionClass string) ([]reasoncache.Entry, error) {
+	if f.scan < 0 {
+		return nil, nil
+	}
 	if actionClass == "" {
 		return f.entries, nil
 	}
@@ -143,7 +191,7 @@ func TestQueue_ClustersByCheckAndExcludesResolved(t *testing.T) {
 	}}
 	verdicts := &fakeVerdicts{resolved: map[string]string{"f4": "fp-f4"}}
 
-	items, err := svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	items, err := queueItemsOf(svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 2, "two clusters: privesc + ssh-brute; the resolved f4 is excluded")
 
@@ -181,7 +229,7 @@ func TestQueue_SampleTargetsDedupedAcrossFindingsOnSameResource(t *testing.T) {
 		"f3": {ID: "f3", CheckID: "aws-privesc-16", Title: "t", Score: 78, ResourceID: "u1"},
 		"f4": {ID: "f4", CheckID: "aws-privesc-16", Title: "t", Score: 77, ResourceID: "u2"},
 	}}
-	items, err := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	items, err := queueItemsOf(svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, 2, items[0].Resources, "two DISTINCT resources across four findings")
@@ -199,7 +247,7 @@ func TestQueue_ResurfacesResolvedWhenFingerprintChanges(t *testing.T) {
 	// Resolved earlier against fingerprint "v1"; the finding has since changed to "v2".
 	verdicts := &fakeVerdicts{resolved: map[string]string{"f1": "v1"}}
 
-	items, err := svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	items, err := queueItemsOf(svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1, "a resolved finding re-surfaces once its fingerprint changes (v1 -> v2)")
 	require.ElementsMatch(t, []string{"f1"}, items[0].FindingIDs)
@@ -222,7 +270,7 @@ func TestQueue_ActionClassFilterAppliesAtThePendingStore(t *testing.T) {
 	}}
 	verdicts := &fakeVerdicts{}
 
-	items, err := svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "modify")
+	items, err := queueItemsOf(svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "modify"))
 	require.NoError(t, err)
 	require.Len(t, items, 1, "only the modify cluster should surface")
 	require.Equal(t, "modify", items[0].ActionClass)
@@ -472,7 +520,7 @@ func TestApplyPolicyRules_DisabledDropsItem(t *testing.T) {
 		"f1": {ID: "f1", CheckID: "ssh", Score: 80, ResourceID: "h1"},
 		"f2": {ID: "f2", CheckID: "ssh", Score: 80, ResourceID: "h2"},
 	}
-	items, err := makeQueueSvc(pol, entries, finds).Queue(context.Background(), "")
+	items, err := queueItemsOf(makeQueueSvc(pol, entries, finds).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1, "a guidance-only action class must be dropped from the approval queue")
 	require.Equal(t, "remediate", items[0].ActionClass)
@@ -489,7 +537,7 @@ func TestApplyPolicyRules_JITForcesApproval(t *testing.T) {
 	finds := map[string]finding.Finding{
 		"f1": {ID: "f1", CheckID: "aws-sg", Score: 90, ResourceID: "sg-1"},
 	}
-	items, err := makeQueueSvc(pol, entries, finds).Queue(context.Background(), "")
+	items, err := queueItemsOf(makeQueueSvc(pol, entries, finds).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "parked_for_approval", items[0].Outcome, "a jit rule parks regardless of confidence")
@@ -503,7 +551,7 @@ func TestApplyPolicyRules_DefaultThresholdParked(t *testing.T) {
 	finds := map[string]finding.Finding{
 		"f1": {ID: "f1", CheckID: "cve-check", Score: 75, ResourceID: "i-1"},
 	}
-	items, err := makeQueueSvc(pol, entries, finds).Queue(context.Background(), "")
+	items, err := queueItemsOf(makeQueueSvc(pol, entries, finds).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "parked_for_approval", items[0].Outcome, "score>=suggest_threshold => parked")
@@ -517,7 +565,7 @@ func TestApplyPolicyRules_DefaultThresholdEscalated(t *testing.T) {
 	finds := map[string]finding.Finding{
 		"f1": {ID: "f1", CheckID: "cve-check", Score: 75, ResourceID: "i-1"},
 	}
-	items, err := makeQueueSvc(pol, entries, finds).Queue(context.Background(), "")
+	items, err := queueItemsOf(makeQueueSvc(pol, entries, finds).Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "escalated", items[0].Outcome, "score below suggest_threshold => escalated")
@@ -537,7 +585,7 @@ func TestApplyPolicyRules_NothingProceedsWithoutAHuman(t *testing.T) {
 			entries := []reasoncache.Entry{makeEntry("f1", "remediate", "very_high", 1.0)}
 			finds := map[string]finding.Finding{"f1": {ID: "f1", CheckID: "c", Score: 99, ResourceID: "r"}}
 
-			items, err := makeQueueSvc(pol, entries, finds).Queue(context.Background(), "")
+			items, err := queueItemsOf(makeQueueSvc(pol, entries, finds).Queue(context.Background(), ""))
 			require.NoError(t, err)
 			for _, it := range items {
 				require.Containsf(t, []string{"parked_for_approval", "escalated"}, it.Outcome,
@@ -556,7 +604,7 @@ func TestApplyPolicyRules_NoPolicyNoChange(t *testing.T) {
 		"f1": {ID: "f1", CheckID: "iam", Score: 80, ResourceID: "u1"},
 	}
 	s := svc(&fakeVerdicts{}, fakePending{entries: entries}, fakeFindings{byID: finds}, &fakeOutcomes{}, &fakeAudit{})
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Equal(t, "parked_for_approval", items[0].Outcome, "without policy, original cache outcome is preserved")
@@ -596,7 +644,7 @@ func TestQueue_TeachingValueOrdersClosestToThresholdFirst(t *testing.T) {
 	s := svc(&fakeVerdicts{}, fakePending{entries: entries}, fakeFindings{byID: finds}, &fakeOutcomes{}, &fakeAudit{})
 	s.WithConfidence(conf)
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 3)
 
@@ -634,7 +682,7 @@ func TestQueue_UnlocksCountsCoKeyedClusters(t *testing.T) {
 	s := svc(&fakeVerdicts{}, fakePending{entries: entries}, fakeFindings{byID: finds}, &fakeOutcomes{}, &fakeAudit{})
 	s.WithConfidence(conf)
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 3)
 
@@ -702,7 +750,7 @@ func TestQueue_UnknownConfidenceSortsLastAndIsFlagged(t *testing.T) {
 	}
 	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).WithConfidence(reader)
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 2)
 
@@ -740,7 +788,7 @@ func TestQueue_TeachingValueMemoizesConfidenceLookupPerUniqueKey(t *testing.T) {
 	s := svc(&fakeVerdicts{}, fakePending{entries: entries}, fakeFindings{byID: finds}, &fakeOutcomes{}, &fakeAudit{})
 	s.WithConfidence(conf)
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 4)
 
@@ -757,7 +805,7 @@ func TestQueue_NoConfidenceReaderNoChange(t *testing.T) {
 	}
 	s := svc(&fakeVerdicts{}, fakePending{entries: entries}, fakeFindings{byID: finds}, &fakeOutcomes{}, &fakeAudit{})
 
-	items, err := s.Queue(context.Background(), "")
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Zero(t, items[0].ConfidenceEffectiveN)

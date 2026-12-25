@@ -18,15 +18,15 @@ type recordingDriftRepo struct {
 	err          error
 }
 
-func (r *recordingDriftRepo) ReadDrift(_ context.Context, _ time.Duration, _ int, _ DriftKind, withFindings bool) (DriftRead, error) {
+func (r *recordingDriftRepo) ReadDrift(_ context.Context, q DriftQuery) (DriftRead, error) {
 	r.viaCH++
-	r.withFindings = append(r.withFindings, withFindings)
+	r.withFindings = append(r.withFindings, q.WithFindings)
 	return DriftRead{Events: []DriftEvent{{AssetID: "ch"}}, Truncated: r.truncated}, r.err
 }
 
-func (r *recordingDriftRepo) ReadPGDrift(_ context.Context, _ pgDriftPool, _ time.Duration, _ int, _ DriftKind, withFindings bool) (DriftRead, error) {
+func (r *recordingDriftRepo) ReadPGDrift(_ context.Context, _ pgDriftPool, q DriftQuery) (DriftRead, error) {
 	r.viaPG++
-	r.withFindings = append(r.withFindings, withFindings)
+	r.withFindings = append(r.withFindings, q.WithFindings)
 	return DriftRead{Events: []DriftEvent{{AssetID: "pg"}}, Truncated: r.truncated}, r.err
 }
 
@@ -97,7 +97,7 @@ func TestReadPGDrift_KindNarrowsTheQueries(t *testing.T) {
 		DriftKindChanged:         {1, "AND NOT (prev_public_ip = ''"},
 	} {
 		pool := &sqlRecordingPool{}
-		_, err := (&CHRepo{}).ReadPGDrift(context.Background(), pool, time.Hour, 10, kind, false)
+		_, err := (&CHRepo{}).ReadPGDrift(context.Background(), pool, DriftQuery{Since: time.Hour, Limit: 10, Kind: kind})
 		require.NoError(t, err, kind)
 		require.Len(t, pool.queries, want.queries, kind)
 		last := pool.queries[len(pool.queries)-1]

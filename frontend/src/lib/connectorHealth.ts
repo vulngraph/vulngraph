@@ -50,7 +50,7 @@ const INTERRUPTED_ERROR = /context canceled|context deadline exceeded|timed? ?ou
 // place.
 // A sync that ran out of its own time: the collection budget, the write
 // window or the job's timeout, as the server names them (internal/jobs).
-const TIME_LIMIT_ERROR = /time budget|reserved window|job's timeout/i;
+const TIME_LIMIT_ERROR = /time budget|reserved window|hard stop|job's timeout/i;
 
 export function syncFailureAdvice(error: string): string {
   if (CREDENTIAL_ERROR.test(error)) return "Check the connector's credentials and permissions, then sync again.";

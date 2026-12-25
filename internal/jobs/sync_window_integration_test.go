@@ -20,7 +20,7 @@ import (
 
 // overrunCollector reads one repository, then keeps going past the job's own
 // deadline before it returns what it read, as the GitHub collector did under
-// memory pressure: collection for 27-35 minutes against a 30-minute job.
+// memory pressure: collection that ran past the whole job timeout.
 type overrunCollector struct {
 	assetID string
 	job     context.Context

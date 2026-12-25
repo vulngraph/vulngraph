@@ -39,6 +39,7 @@ test("a named time limit gets its own advice", () => {
     "the sync's write phase exceeded its reserved window (10m0s): load-set marker: Begin: context deadline exceeded",
     "the sync job's timeout ended it (30m0s): Collect: context deadline exceeded",
     "collection exceeded its time budget (20m0s): Collect: context deadline exceeded",
+    "the sync reached its job's hard stop (the rescue deadline): load-set marker: Begin: context deadline exceeded",
   ]) {
     expect(syncFailureAdvice(e), e).toMatch(/ran out of time/);
   }

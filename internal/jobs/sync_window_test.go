@@ -15,8 +15,8 @@ import (
 )
 
 // The job's River timeout firing while the write phase runs must not end the
-// write: that is how a sweep that collected 52k assets was thrown away at the
-// load-set marker, every sweep, for hours.
+// write: that is how a whole collected sweep was thrown away at the load-set
+// marker, every sweep.
 func TestWriteWindow_OutlivesTheJobTimeout(t *testing.T) {
 	job, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -69,6 +69,38 @@ func TestWriteWindow_EndsOnAMemoryPressureDeferral(t *testing.T) {
 	require.ErrorIs(t, syncDeferral(wctx, context.Canceled), worklimit.ErrDeferred)
 }
 
+// The order the job meets them in production: River's timeout fires first,
+// and a worker shutdown or a memory-pressure deferral cancels the lease after.
+// The window follows the lease (withCancelSource), so a cancel that comes after
+// the timeout still ends the write.
+func TestWriteWindow_FollowsTheLeaseAfterTheTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{"memory-pressure deferral", fmt.Errorf("%w: %w: memory pressure", worklimit.ErrDeferred, worklimit.ErrNoHeadroom)},
+		{"worker shutdown", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lease, cancelLease := context.WithCancelCause(t.Context())
+			job, cancelJob := context.WithTimeout(withCancelSource(lease), 5*time.Millisecond)
+			defer cancelJob()
+			wctx, window := openWriteWindow(job, time.Now())
+			defer window.close()
+			<-job.Done()
+			time.Sleep(5 * time.Millisecond)
+			require.NoError(t, wctx.Err(), "the timeout alone ended the write")
+			cancelLease(tc.cause)
+			select {
+			case <-wctx.Done():
+			case <-time.After(time.Second):
+				t.Fatal("a cancel after the timeout did not reach the write")
+			}
+			require.ErrorIs(t, context.Cause(wctx), tc.cause)
+		})
+	}
+}
+
 // The worker shutting down ends the write too, so a deploy is not held up by
 // a write window.
 func TestWriteWindow_EndsOnShutdown(t *testing.T) {
@@ -90,15 +122,24 @@ func TestWriteWindow_EndsOnShutdown(t *testing.T) {
 // A failed write names what ended it: "load-set marker: Begin: context
 // canceled" told nobody whether to add memory, time or budget.
 func TestWriteWindow_NamesWhatEndedAWrite(t *testing.T) {
-	t.Run("the write window ran out", func(t *testing.T) {
+	t.Run("the job's hard stop", func(t *testing.T) {
 		now := time.Now()
 		wctx, window := openWriteWindow(withHardStop(t.Context(), now.Add(10*time.Millisecond)), now)
 		defer window.close()
 		<-wctx.Done()
 		err := window.name(wctx, fmt.Errorf("load-set marker: Begin: %w", wctx.Err()))
+		require.ErrorIs(t, err, errSyncHardStop)
+		assert.Contains(t, err.Error(), "hard stop")
+		assert.Contains(t, err.Error(), "load-set marker")
+	})
+	t.Run("the write window ran out", func(t *testing.T) {
+		_, window := openWriteWindow(t.Context(), time.Now())
+		defer window.close()
+		ended, cancel := context.WithCancelCause(t.Context())
+		cancel(fmt.Errorf("%w (10m0s)", errSyncWriteWindow))
+		err := window.name(ended, fmt.Errorf("load-set marker: Begin: %w", context.DeadlineExceeded))
 		require.ErrorIs(t, err, errSyncWriteWindow)
 		assert.Contains(t, err.Error(), "reserved window")
-		assert.Contains(t, err.Error(), "load-set marker")
 	})
 	t.Run("the job timeout", func(t *testing.T) {
 		job, cancel := context.WithTimeout(t.Context(), time.Millisecond)

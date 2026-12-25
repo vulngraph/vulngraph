@@ -17,6 +17,10 @@ import (
 // reserved window.
 var errSyncWriteWindow = errors.New("the sync's write phase exceeded its reserved window")
 
+// errSyncHardStop is the cause of a write phase that reached the job's hard
+// stop, the rescue deadline past which River could start the job again.
+var errSyncHardStop = errors.New("the sync reached its job's hard stop (the rescue deadline)")
+
 // errSyncJobTimeout names a sync failure the job's River timeout caused.
 var errSyncJobTimeout = errors.New("the sync job's timeout ended it")
 
@@ -35,6 +39,18 @@ func hardStop(ctx context.Context) (time.Time, bool) {
 	return stop, ok
 }
 
+// cancelSourceKey holds the job's context as the capacity middleware hands it
+// on, before River applies the job timeout: it is cancelled by a worker
+// shutdown (River's stop) and by a memory-pressure deferral (the worklimit
+// lease), and never by the timeout.
+type cancelSourceKey struct{}
+
+// withCancelSource records ctx itself as the cancellation a write window
+// follows (capacity.go).
+func withCancelSource(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cancelSourceKey{}, ctx)
+}
+
 // writeWindow is the write phase of one sync: its context, and the job
 // context it was opened from, to name what ended a failed write.
 type writeWindow struct {
@@ -47,27 +63,37 @@ type writeWindow struct {
 // openWriteWindow returns the context the write phase runs on: detached from
 // the job's own deadline (River's timeout), with a deadline of its own at
 // least syncWriteReserve from now, and at the job deadline when that is later.
-// It still ends when the job is cancelled for any other reason: the worker
-// shutting down, or a memory-pressure deferral (worklimit cancels the lease to
-// free memory, and that must hold for the write too). It never runs past the
-// job's hard stop.
+// It still ends whenever the job is cancelled for any other reason, also after
+// the timeout fired: the worker shutting down, or a memory-pressure deferral
+// (worklimit cancels the lease to free memory, and that must hold for the
+// write too). It follows the cancel source the capacity middleware recorded,
+// which the timeout never cancels; without one (a direct call), the job
+// context, ignoring its deadline. It never runs past the job's hard stop.
 func openWriteWindow(ctx context.Context, now time.Time) (context.Context, *writeWindow) {
-	end := now.Add(syncWriteReserve)
+	end, cause := now.Add(syncWriteReserve), error(nil)
 	if d, ok := ctx.Deadline(); ok && d.After(end) {
 		end = d
 	}
-	if stop, ok := hardStop(ctx); ok && stop.Before(end) {
-		end = stop
+	if stop, ok := hardStop(ctx); ok && !stop.After(end) {
+		end, cause = stop, errSyncHardStop
+	}
+	if cause == nil {
+		cause = fmt.Errorf("%w (%s)", errSyncWriteWindow, end.Sub(now).Round(time.Second))
 	}
 	detached, cancelCause := context.WithCancelCause(context.WithoutCancel(ctx))
-	stop := context.AfterFunc(ctx, func() {
-		cause := context.Cause(ctx)
-		if errors.Is(cause, context.DeadlineExceeded) && !shuttingDown(ctx) {
-			return // the job's timeout: the write keeps its window
-		}
-		cancelCause(cause)
-	})
-	wctx, cancel := context.WithDeadlineCause(detached, end, fmt.Errorf("%w (%s)", errSyncWriteWindow, end.Sub(now).Round(time.Second)))
+	var stop func() bool
+	if source, ok := ctx.Value(cancelSourceKey{}).(context.Context); ok {
+		stop = context.AfterFunc(source, func() { cancelCause(context.Cause(source)) })
+	} else {
+		stop = context.AfterFunc(ctx, func() {
+			c := context.Cause(ctx)
+			if errors.Is(c, context.DeadlineExceeded) && !shuttingDown(ctx) {
+				return // the job's own deadline: the write keeps its window
+			}
+			cancelCause(c)
+		})
+	}
+	wctx, cancel := context.WithDeadlineCause(detached, end, cause)
 	return wctx, &writeWindow{job: ctx, length: end.Sub(now), stop: stop, cancel: func() { cancel(); cancelCause(nil) }}
 }
 
@@ -77,16 +103,18 @@ func (w *writeWindow) close() {
 }
 
 // name returns runErr with what ended it named, when it is a context error
-// with no name of its own: the write window running out, or the job's
-// timeout. Anything else is returned as it came.
+// with no name of its own: the write window running out, the job's hard stop,
+// or the job's timeout. Anything else is returned as it came.
 func (w *writeWindow) name(wctx context.Context, runErr error) error {
 	if runErr == nil || !(errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded)) {
 		return runErr
 	}
-	if errors.Is(runErr, errSyncWriteWindow) || errors.Is(runErr, errCollectionBudget) || errors.Is(runErr, errSyncJobTimeout) {
-		return runErr
+	for _, named := range []error{errSyncWriteWindow, errSyncHardStop, errCollectionBudget, errSyncJobTimeout} {
+		if errors.Is(runErr, named) {
+			return runErr
+		}
 	}
-	if cause := context.Cause(wctx); errors.Is(cause, errSyncWriteWindow) {
+	if cause := context.Cause(wctx); errors.Is(cause, errSyncWriteWindow) || errors.Is(cause, errSyncHardStop) {
 		return fmt.Errorf("%w: %w", cause, runErr)
 	}
 	if errors.Is(w.job.Err(), context.DeadlineExceeded) && errors.Is(context.Cause(w.job), context.DeadlineExceeded) {

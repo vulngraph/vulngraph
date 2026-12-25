@@ -12,6 +12,8 @@ export type MetaRow = { key: string; label: string; value: string; mono: boolean
 
 const LABELS: Record<string, string> = {
   access_key_age_days: "Access key age",
+  access_key_last_used_days: "Access key last used",
+  access_key_max_idle_days: "Access key longest idle",
   active_key_count: "Active access keys",
   created_days: "Created (days ago)",
   deploy_keys_write: "Deploy keys with write access",
@@ -170,10 +172,25 @@ function flatten(v: unknown, prefix = "", out = new Map<string, string>()): Map<
   return out;
 }
 
+// Values from these keys are our own enum vocabulary ("no_permission_data"),
+// read with spaces. Every other value is shown verbatim: a snake_case value is
+// as likely an identifier (a username, a role or database name) that someone
+// copies, and rewriting it changes it.
+const ENUM_KEYS = new Set([
+  "account_check", "azure_identity_coverage", "collector_token_scope", "credential",
+  "drift", "evidence", "privilege_tier_source", "scan_outcome",
+]);
+
+// An IAM user's access-key fields. With no active key the collector still
+// writes age 0 and -1 sentinels for last use and idle time; none of them
+// describes a key, so each reads as "no active key".
+const ACCESS_KEY_FIELDS = new Set(["access_key_age_days", "access_key_last_used_days", "access_key_max_idle_days"]);
+
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 
 // metaValue makes a metadata value readable: known counters in words,
-// timestamps in the app's date format, enum values without underscores.
+// timestamps in the app's date format, our own enum values without
+// underscores, identifiers verbatim.
 export function metaValue(key: string, value: string): string {
   if (key === "version" || key === "Version") return stripVersionSuffix(value);
   if (key === "password_last_used_days") {
@@ -186,6 +203,17 @@ export function metaValue(key: string, value: string): string {
   if (key === "access_key_age_days") {
     const n = parseInt(value, 10);
     return n === 0 ? "< 1 day" : `${n} days old`;
+  }
+  if (key === "access_key_last_used_days") {
+    const n = parseInt(value, 10);
+    if (n < 0) return "never used";
+    if (n === 0) return "today";
+    if (n === 1) return "yesterday";
+    return `${n} days ago`;
+  }
+  if (key === "access_key_max_idle_days") {
+    const n = parseInt(value, 10);
+    return n === 1 ? "1 day" : `${n} days`;
   }
   if (key === "active_key_count") {
     const n = parseInt(value, 10);
@@ -200,7 +228,7 @@ export function metaValue(key: string, value: string): string {
     }
   }
   if (ISO_TIME.test(value)) return formatDateTime(value);
-  if (/^[a-z]+(_[a-z]+)+$/.test(value)) return value.replace(/_/g, " ");
+  if (ENUM_KEYS.has(key) && /^[a-z]+(_[a-z]+)+$/.test(value)) return value.replace(/_/g, " ");
   return value;
 }
 
@@ -213,6 +241,7 @@ export function presentMetadata(
   const rows: MetaRow[] = [];
   const raw: [string, string][] = [];
   const adminSignal = meta?.admin_known !== undefined;
+  const noActiveKey = meta?.active_key_count === "0";
   for (const [key, value] of Object.entries(meta ?? {})) {
     if (!value || hidden.has(key)) continue;
     if (isInternal(key, adminSignal)) {
@@ -225,7 +254,8 @@ export function presentMetadata(
       rows.push({ key, label: metaLabel(key), value: items.length === 0 ? "none" : "", mono, items });
       continue;
     }
-    rows.push({ key, label: metaLabel(key), value: metaValue(key, value), mono });
+    const shown = noActiveKey && ACCESS_KEY_FIELDS.has(key) ? "no active key" : metaValue(key, value);
+    rows.push({ key, label: metaLabel(key), value: shown, mono });
   }
   return { rows, raw };
 }

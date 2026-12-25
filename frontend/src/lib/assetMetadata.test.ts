@@ -77,6 +77,44 @@ describe("presentMetadata", () => {
     expect(metaValue("url_auth_type", "NONE")).toBe("NONE");
     expect(metaValue("version", "v0.0.0-20210813160813-60bcf6d5ab4a")).toBe("v0.0.0");
   });
+
+  // An RDS master_username "evidence_admin" read as "evidence admin": an
+  // identifier changed on screen. Only our own enum values lose underscores.
+  test("snake_case identifiers stay verbatim, enum values read as words", () => {
+    expect(metaValue("master_username", "evidence_admin")).toBe("evidence_admin");
+    expect(metaValue("db_name", "app_primary")).toBe("app_primary");
+    expect(metaValue("privilege_tier_source", "no_permission_data")).toBe("no permission data");
+  });
+
+  // An IAM user with no access keys read "Access key age < 1 day" and raw -1
+  // for last use and idle time.
+  test("an IAM user with no active key shows no key age or -1 sentinels", () => {
+    const { rows } = presentMetadata({
+      active_key_count: "0",
+      access_key_age_days: "0",
+      access_key_last_used_days: "-1",
+      access_key_max_idle_days: "-1",
+    });
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    expect(byKey.active_key_count.value).toBe("none");
+    for (const k of ["access_key_age_days", "access_key_last_used_days", "access_key_max_idle_days"]) {
+      expect(byKey[k].value).toBe("no active key");
+    }
+    expect(rows.map((r) => r.value).join(" ")).not.toMatch(/-1|< 1 day/);
+  });
+
+  test("an active key's last use and idle time read in words", () => {
+    const { rows } = presentMetadata({
+      active_key_count: "1",
+      access_key_age_days: "0",
+      access_key_last_used_days: "-1",
+      access_key_max_idle_days: "0",
+    });
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r]));
+    expect(byKey.access_key_age_days.value).toBe("< 1 day");
+    expect(byKey.access_key_last_used_days).toMatchObject({ label: "Access key last used", value: "never used" });
+    expect(byKey.access_key_max_idle_days.value).toBe("0 days");
+  });
 });
 
 describe("changeFieldLabel", () => {

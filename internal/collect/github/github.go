@@ -314,6 +314,12 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		if r.AllowForking != nil {
 			meta[metaAllowForking] = strconv.FormatBool(*r.AllowForking)
 		}
+		if r.ID > 0 {
+			meta[asset.MetaGitHubRepositoryID] = strconv.FormatInt(r.ID, 10)
+		}
+		if r.Owner.ID > 0 {
+			meta[asset.MetaGitHubOwnerID] = strconv.FormatInt(r.Owner.ID, 10)
+		}
 		maps.Copy(meta, repoSettings[r.FullName])
 		maps.Copy(meta, alertCov.metadata(r, repoSettings[r.FullName], prior[r.FullName], now))
 		if co, ok := codeowners[r.FullName]; ok {
@@ -511,15 +517,24 @@ func (c *Collector) installationTokenScoped(ctx context.Context, baseURL, instal
 	return cred, nil
 }
 
+// repoOwner is a repository's owner account with its immutable id, which a
+// GitHub Actions OIDC subject can name in place of the login.
+type repoOwner struct {
+	appAccount
+	ID int64 `json:"id"`
+}
+
 type repo struct {
-	Owner         appAccount `json:"owner"`
-	Name          string     `json:"name"`
-	FullName      string     `json:"full_name"`
-	HTMLURL       string     `json:"html_url"`
-	Visibility    string     `json:"visibility"`
-	Archived      bool       `json:"archived"`
-	Language      string     `json:"language"`
-	DefaultBranch string     `json:"default_branch"`
+	// ID is the repository's immutable id (the OIDC repository_id claim).
+	ID            int64     `json:"id"`
+	Owner         repoOwner `json:"owner"`
+	Name          string    `json:"name"`
+	FullName      string    `json:"full_name"`
+	HTMLURL       string    `json:"html_url"`
+	Visibility    string    `json:"visibility"`
+	Archived      bool      `json:"archived"`
+	Language      string    `json:"language"`
+	DefaultBranch string    `json:"default_branch"`
 	// AllowForking is nil when the listing did not carry the field.
 	AllowForking *bool `json:"allow_forking"`
 	// PushedAt stays a string so a value GitHub formats unexpectedly cannot

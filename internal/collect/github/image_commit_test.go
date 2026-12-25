@@ -83,7 +83,7 @@ func commitCandidates(cands ...asset.ImageTagCandidate) imageTagCandidates {
 func installRepos(names ...string) []repo {
 	out := make([]repo, 0, len(names))
 	for _, n := range names {
-		out = append(out, repo{FullName: n, Owner: appAccount{Login: "example-corp", Type: "Organization"}})
+		out = append(out, repo{FullName: n, Owner: repoOwner{appAccount: appAccount{Login: "example-corp", Type: "Organization"}}})
 	}
 	return out
 }

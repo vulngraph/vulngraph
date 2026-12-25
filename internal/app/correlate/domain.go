@@ -105,6 +105,7 @@ type Graph struct {
 	byDomain             map[string][]asset.Asset
 	repos                []asset.Asset            // every github_repo, in view order
 	reposByFull          map[string]asset.Asset   // key: lowercased "org/repo" (the repo's ID)
+	reposByGitHubID      map[string]asset.Asset   // key: asset.MetaGitHubRepositoryID
 	reposByName          map[string][]asset.Asset // key: lowercased short repo name
 
 	// Topology / reachability indexes.
@@ -190,6 +191,7 @@ func NewGraph(assets []asset.Asset) Graph {
 		byPublicIP:            map[string][]asset.Asset{},
 		byDomain:              map[string][]asset.Asset{},
 		reposByFull:           map[string]asset.Asset{},
+		reposByGitHubID:       map[string]asset.Asset{},
 		reposByName:           map[string][]asset.Asset{},
 		securityGroups:        map[string]asset.Asset{},
 		assetsBySG:            map[string][]asset.Asset{},
@@ -314,6 +316,9 @@ func NewGraph(assets []asset.Asset) Graph {
 		case "github_repo":
 			g.repos = append(g.repos, a)
 			g.reposByFull[strings.ToLower(a.ID)] = a
+			if id := a.Metadata[asset.MetaGitHubRepositoryID]; id != "" {
+				g.reposByGitHubID[id] = a
+			}
 			if name := repoShortName(a.ID); name != "" {
 				key := strings.ToLower(name)
 				g.reposByName[key] = append(g.reposByName[key], a)

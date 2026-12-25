@@ -71,8 +71,8 @@ func fakeGitHub(t *testing.T, totalRepos int) *httptest.Server {
 			if i > start {
 				fmt.Fprint(w, ",")
 			}
-			fmt.Fprintf(w, `{"name":"repo%d","full_name":"org/repo%d","html_url":"https://gh/org/repo%d",`+
-				`"visibility":"private","archived":false,"language":"Go","default_branch":"main"}`, i, i, i)
+			fmt.Fprintf(w, `{"id":%d,"owner":{"id":1001},"name":"repo%d","full_name":"org/repo%d","html_url":"https://gh/org/repo%d",`+
+				`"visibility":"private","archived":false,"language":"Go","default_branch":"main"}`, 5000+i, i, i, i)
 		}
 		fmt.Fprint(w, `]}`)
 	})
@@ -147,6 +147,9 @@ func TestCollect_SinglePage(t *testing.T) {
 	require.Equal(t, asset.ProviderGitHub, a.Provider)
 	require.Equal(t, "private", a.Metadata["visibility"])
 	require.Equal(t, "Go", a.Metadata["language"])
+	// The immutable ids a GitHub OIDC subject may name the repo by.
+	require.Equal(t, "5000", a.Metadata[asset.MetaGitHubRepositoryID])
+	require.Equal(t, "1001", a.Metadata[asset.MetaGitHubOwnerID])
 }
 
 func TestCollect_Pagination(t *testing.T) {

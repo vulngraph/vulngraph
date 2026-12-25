@@ -177,6 +177,7 @@ var metadataProjectedKeys = []string{
 	"public_access", "publicly_accessible", "repo", "scheme_assumed", "security_groups", "selector",
 	"service_account", "source_ranges", "source_sas", "source_restricted", "source_tags", "target_arn", "target_id", "target_sa",
 	"target_sas", "target_tags", "trust_policy", "type", "value", "values", "workflow_path",
+	asset.MetaGitHubRepositoryID, asset.MetaGitHubOwnerID,
 }
 
 // projectMetadataExpr wraps an argMax(metadata, synced_at) aggregate with a

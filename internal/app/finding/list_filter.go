@@ -156,8 +156,8 @@ func parseCheckFilters(q url.Values, f *Filter) error {
 		f.Category = c
 	}
 	if p := q.Get("provider"); p != "" {
-		if _, ok := findingProviders[p]; !ok {
-			return errors.New("provider must be one of " + strings.Join(slices.Sorted(maps.Keys(findingProviders)), ", "))
+		if !ValidProvider(p) {
+			return errors.New("provider must be one of " + strings.Join(ProviderNames(), ", "))
 		}
 		f.Provider = p
 	}

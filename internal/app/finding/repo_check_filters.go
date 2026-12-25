@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -32,13 +33,67 @@ var checkCategories = map[string]string{
 //     inventory (a GuardDuty finding on a role with an IAM path never does).
 //   - Every other source (cspm, supply_chain, iac, image scans) spans
 //     providers, so its finding belongs to the provider of the asset it is
-//     on: a GitHub repository's CVE is GitHub, an ECR image's is AWS.
-//   - checkPrefixes decide only for such a finding whose resource the
-//     inventory never held, so there is no asset provider to read. A CVE
-//     check id names no provider.
+//     on: a GitHub repository's CVE is GitHub, an ECR image's is AWS. A
+//     package asset has no provider of its own; it belongs to the provider
+//     of every image, host or repository that ships it (a fresh
+//     runs_package or depends_on edge), so a package in an ECR image and in
+//     a GitHub repository is under both.
+//   - checkPrefixes decide only for such a finding whose resource resolves
+//     to no provider at all. A CVE check id names no provider.
+//
+// A finding none of them resolves is under ProviderUnknown, never dropped
+// from every provider without a trace.
 type findingProvider struct {
 	sources       []string
 	checkPrefixes []string
+}
+
+// ProviderUnknown selects the findings no provider rule resolves: a
+// multi-provider source's finding whose resource has no provider in the
+// inventory or its package lineage, and whose check id names none.
+const ProviderUnknown = "unknown"
+
+// ValidProvider reports whether name is a value the provider filter takes.
+func ValidProvider(name string) bool {
+	_, ok := findingProviders[name]
+	return ok || name == ProviderUnknown
+}
+
+// ProviderNames lists the values the provider filter takes.
+func ProviderNames() []string {
+	return append(slices.Sorted(maps.Keys(findingProviders)), ProviderUnknown)
+}
+
+// allCheckPrefixes is every provider's check-id prefixes, in provider order.
+func allCheckPrefixes() []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(findingProviders)) {
+		out = append(out, findingProviders[name].checkPrefixes...)
+	}
+	return out
+}
+
+// packageLineageEdges are the fresh edges from an image, host or repository
+// to a package it ships.
+const packageLineageEdges = `edge_type IN ('runs_package', 'depends_on') AND ` + graphschema.EdgeFreshnessCond
+
+// providerAssetIDs selects the ids whose provider matches cmp ("= ?" for one
+// provider, "!= ''" for any): the assets with it, and the packages those
+// assets ship.
+func providerAssetIDs(cmp string) string {
+	return "SELECT id FROM assets WHERE provider " + cmp +
+		" UNION ALL SELECT dst_id FROM graph_edges WHERE " + packageLineageEdges +
+		" AND src_id IN (SELECT id FROM assets WHERE provider " + cmp + ")"
+}
+
+// prefixConds matches a check id against prefixes, one argument each.
+func prefixConds(checkCol string, prefixes []string) (string, []any) {
+	parts := make([]string, len(prefixes))
+	args := make([]any, len(prefixes))
+	for i, pre := range prefixes {
+		parts[i], args[i] = "startsWith("+checkCol+", ?)", pre
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args
 }
 
 var findingProviders = map[string]findingProvider{
@@ -65,6 +120,13 @@ func singleProviderSources() []string {
 // for an id; it is a classification, not an inventory count, so it keeps
 // dead ephemeral rows (a finding on a terminated instance is still AWS).
 func providerCond(name, checkCol, sourceCol, resourceCol string) (string, []any, bool) {
+	singlePh, singleIn := dbutil.CHIn(singleProviderSources())
+	unresolved := resourceCol + " NOT IN (" + providerAssetIDs("!= ''") + ")"
+	if name == ProviderUnknown {
+		prefixes, pargs := prefixConds(checkCol, allCheckPrefixes())
+		args := append(append([]any{}, singleIn...), pargs...)
+		return "(" + sourceCol + " NOT IN (" + singlePh + ") AND " + unresolved + " AND NOT " + prefixes + ")", args, true
+	}
 	p, ok := findingProviders[name]
 	if !ok {
 		return "", nil, false
@@ -78,17 +140,12 @@ func providerCond(name, checkCol, sourceCol, resourceCol string) (string, []any,
 		parts = append(parts, sourceCol+" IN ("+ph+")")
 		args = append(args, in...)
 	}
-	singlePh, singleIn := dbutil.CHIn(singleProviderSources())
 	args = append(args, singleIn...)
-	args = append(args, name)
-	prefixes := make([]string, 0, len(p.checkPrefixes))
-	for _, pre := range p.checkPrefixes {
-		prefixes = append(prefixes, "startsWith("+checkCol+", ?)")
-		args = append(args, pre)
-	}
+	args = append(args, name, name)
+	prefixes, pargs := prefixConds(checkCol, p.checkPrefixes)
+	args = append(args, pargs...)
 	parts = append(parts, "("+sourceCol+" NOT IN ("+singlePh+") AND ("+
-		resourceCol+" IN (SELECT id FROM assets WHERE provider = ?) OR ("+
-		resourceCol+" NOT IN (SELECT id FROM assets) AND ("+strings.Join(prefixes, " OR ")+"))))")
+		resourceCol+" IN ("+providerAssetIDs("= ?")+") OR ("+unresolved+" AND "+prefixes+")))")
 	return "(" + strings.Join(parts, " OR ") + ")", args, true
 }
 

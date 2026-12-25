@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 func TestParseListFilter_MustFixClass(t *testing.T) {
@@ -95,7 +97,7 @@ func TestCheckFilterRulesFormat(t *testing.T) {
 		require.NotContains(t, conds[0], "%!", name)
 		require.Contains(t, conds[0], "f.check_id", name)
 	}
-	for name := range findingProviders {
+	for _, name := range ProviderNames() {
 		conds, args := identityConds(Filter{Provider: name}, "f.check_id", "f.source", "f.resource_id")
 		require.Len(t, conds, 1)
 		require.NotContains(t, conds[0], "%!", name)
@@ -112,8 +114,9 @@ func TestMaxFindingIDsMatchesTheFrontendLinkBound(t *testing.T) {
 }
 
 // The provider filter reads the real provider: the source when it names one,
-// else the provider of the asset the finding is on. A check-id prefix decides
-// only for a resource the inventory never held, and a CVE check id never
+// else the provider of the asset the finding is on (for a package, of what
+// ships it). A check-id prefix decides only for a resource that resolves to
+// no provider, and a CVE check id never
 // makes a finding AWS (a GitHub repository's CVE counted under both).
 func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
 	for _, tc := range []struct {
@@ -127,8 +130,13 @@ func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
 		cond, args, ok := providerCond(tc.provider, "f.check_id", "f.source", "f.resource_id")
 		require.True(t, ok)
 		require.Equal(t, tc.wantSources, args[:len(tc.wantSources)], tc.provider)
-		require.Contains(t, cond, "f.resource_id IN (SELECT id FROM assets WHERE provider = ?)", tc.provider)
-		require.Contains(t, cond, "f.resource_id NOT IN (SELECT id FROM assets)", tc.provider)
+		require.Contains(t, cond, "f.resource_id IN (SELECT id FROM assets WHERE provider = ?", tc.provider)
+		// A package has no provider of its own: it is the provider's when an
+		// asset of it ships the package over a fresh lineage edge.
+		require.Contains(t, cond, "SELECT dst_id FROM graph_edges WHERE edge_type IN ('runs_package', 'depends_on') AND "+
+			graphschema.EdgeFreshnessCond+" AND src_id IN (SELECT id FROM assets WHERE provider = ?)", tc.provider)
+		require.Contains(t, cond, "f.resource_id NOT IN (SELECT id FROM assets WHERE provider != ''", tc.provider)
+		require.Equal(t, strings.Count(cond, "?"), len(args), tc.provider)
 		require.Contains(t, args, any(tc.provider), tc.provider)
 		require.NotContains(t, cond, "CVE", tc.provider)
 		require.NotContains(t, cond, "supply", tc.provider)
@@ -140,6 +148,21 @@ func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
 	require.False(t, ok)
 	_, err := ParseListFilter(url.Values{"provider": {"azure"}})
 	require.NoError(t, err)
+
+	// What no rule resolves (a package nothing ships, a CVE on a resource
+	// never inventoried) is listed under unknown, never under no provider.
+	cond, args, ok := providerCond(ProviderUnknown, "f.check_id", "f.source", "f.resource_id")
+	require.True(t, ok)
+	require.Contains(t, cond, "f.source NOT IN (")
+	require.Contains(t, cond, "f.resource_id NOT IN (SELECT id FROM assets WHERE provider != '' UNION ALL SELECT dst_id FROM graph_edges")
+	require.Contains(t, cond, "AND NOT (startsWith(f.check_id, ?)")
+	require.Equal(t, strings.Count(cond, "?"), len(args))
+	for _, pre := range []string{"aws-", "azure-", "gcp-", "github-", "k8s-"} {
+		require.Contains(t, args, any(pre))
+	}
+	f, err := ParseListFilter(url.Values{"provider": {"unknown"}})
+	require.NoError(t, err)
+	require.Equal(t, ProviderUnknown, f.Provider)
 }
 
 // The full list query applies the class, not only the ranked shortcut: a

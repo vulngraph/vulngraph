@@ -67,6 +67,8 @@ const PROVIDERS = [
   { value: "gcp", label: "GCP" },
   { value: "github", label: "GitHub" },
   { value: "kubernetes", label: "K8s" },
+  // Findings no provider rule resolves: shown here rather than under none.
+  { value: "unknown", label: "Unknown provider" },
 ];
 
 // Finding categories (types) by check — lets users filter out dominant

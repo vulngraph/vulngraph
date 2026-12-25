@@ -516,9 +516,18 @@ function Row({ label, value, mono, accent, title }: { label: string; value: stri
 
 // AssetChangeTimeline shows the per-field change history of an asset (drift
 // timeline) — what changed, from what, to what, and when. Renders nothing when
-// the asset has no recorded changes, so it stays out of the way on stable assets.
+// a successful read finds no recorded changes, so it stays out of the way on
+// stable assets; a failed read says the history was not read, never nothing.
 function AssetChangeTimeline({ assetId }: { assetId: string }) {
-  const { data } = useAssetChanges(assetId);
+  const { data, isError } = useAssetChanges(assetId);
+  if (isError) {
+    return (
+      <>
+        <h2 className="mb-2 mt-6 font-display text-sm text-text">Change history</h2>
+        <ErrorNote message="Change history not read: this asset's changes are unknown, not none." />
+      </>
+    );
+  }
   const changes = data?.changes ?? [];
   if (changes.length === 0) return null;
   return (

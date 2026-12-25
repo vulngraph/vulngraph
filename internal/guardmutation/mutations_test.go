@@ -14905,9 +14905,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRecordSync_ShutdownCancellationIsInterrupted", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_record.go",
-		Old:  "|| !shuttingDown(ctx) || !onlyCanceled(runErr) {",
+		Old:  "|| !shuttingDown(ctx) || !onlyCanceled(runErr, context.Cause(ctx)) {",
 		New:  "|| !shuttingDown(ctx) {",
 		Why:  "a deadline, or a real failure joined with the shutdown's cancellation, reads as interrupted, retrying instead of the failure it is",
+	},
+	{
+		Guard: "TestRecordSync_ShutdownCauseIsInterrupted", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  " || (cause != nil && errors.Is(err, cause))\n",
+		New:  "\n",
+		Why:  "a deploy that stops River's job with its stop cause, which the ClickHouse driver returns as the error, reads as a failed sync instead of interrupted",
 	},
 	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",

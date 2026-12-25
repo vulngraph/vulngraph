@@ -306,7 +306,7 @@ components:
         rank_unranked_types:
           type: array
           items: { type: string }
-          description: Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry.
+          description: Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk, among those the kind and type filters can list (absent on a list that holds none of them). A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry.
         scan_partial: { type: boolean, description: 'An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end.' }
         tail_truncated: { type: boolean, description: 'sort=risk only: the tail past the ranking stopped at its 10,000-asset bound with more assets possibly matching. There is no next_cursor, and the list is not complete; tail_truncated_reason says so.' }
         tail_truncated_reason: { type: string, description: 'Present when tail_truncated is true: why the list stops.' }

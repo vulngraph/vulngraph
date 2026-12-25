@@ -266,7 +266,7 @@ export function Decisions() {
             <option value="safe_to_fix">Safe to fix{quickWins > 0 ? ` (${quickWins})` : ""}</option>
             <option value="observed">Observed (read-only)</option>
             <option value="escalated">Escalated</option>
-            <option value="parked_for_approval">Needs approval</option>
+            <option value="parked_for_approval">Parked for approval</option>
           </select>
         </div>
 
@@ -389,6 +389,15 @@ export function Decisions() {
               {summary && summary.total > 0 && (
                 <p className="text-[11px] text-text-3">
                   {summary.total.toLocaleString()} decisions are on the trail; none of them is {filterLabel(outcome, actionClass)}.
+                </p>
+              )}
+              {outcome === "parked_for_approval" && (
+                <p className="text-[11px] text-text-3">
+                  This counts decisions recorded as parked; escalated verdicts waiting for a person are under{" "}
+                  <button onClick={() => setOutcome("needs_action")} className="text-teal hover:underline">
+                    Needs action
+                  </button>
+                  .
                 </p>
               )}
               <button onClick={() => { setOutcome(""); setActionClass(""); }} className="inline-block mt-2 text-[11px] text-teal hover:underline">
@@ -612,7 +621,7 @@ const OUTCOME_FILTER_LABEL: Record<string, string> = {
   safe_to_fix: "safe to fix",
   observed: "observed (read-only)",
   escalated: "escalated",
-  parked_for_approval: "waiting for approval",
+  parked_for_approval: "parked for approval",
 };
 
 function filterLabel(outcome: string, actionClass: string): string {

@@ -3085,7 +3085,7 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the top 2000 of the type, else the kind, filtered (estate-wide with neither): lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
-            /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
+            /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk, among those the kind and type filters can list (absent on a list that holds none of them). A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
             rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
@@ -6236,6 +6236,7 @@ export interface components {
                 /** @description Stores with no sensitive class. */
                 internal: number;
             };
+            /** @description How sensitivity was reached for the sensitive stores only (stores.sensitive): credential vaults are not counted here, unlike classes[].asserted. */
             confidence: {
                 /** @description Class came from an operator tag or the resource type. */
                 asserted: number;

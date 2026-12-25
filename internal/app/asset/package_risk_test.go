@@ -80,6 +80,14 @@ func TestList_ImageRiskIsUnmeasuredOnARow(t *testing.T) {
 	assert.Equal(t, PackageRiskTypes, ranked.RankUnrankedTypes)
 	plain := NewListResponse(Page{Items: []ListedAsset{}}, ListRequest{})
 	assert.Empty(t, plain.RankUnrankedTypes)
+
+	// Only a list that can hold images says it cannot rank them.
+	for kind, want := range map[Kind][]string{KindSoftware: PackageRiskTypes, KindCode: nil, KindIdentity: nil, KindResource: nil} {
+		got := NewListResponse(Page{}, ListRequest{Filter: Filter{Kind: kind}, Rank: RankByRisk})
+		assert.Equal(t, want, got.RankUnrankedTypes, kind)
+	}
+	pkgOnly := NewListResponse(Page{}, ListRequest{Filter: Filter{Kind: KindSoftware, Type: "package"}, Rank: RankByRisk})
+	assert.Empty(t, pkgOnly.RankUnrankedTypes)
 }
 
 // The fold keeps the worse of the image's own worst finding and its packages'.

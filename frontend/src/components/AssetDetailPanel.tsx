@@ -570,6 +570,11 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
             </Disclosure>
 
             {/* Change history — collapsed by default, matches AssetDetail.tsx */}
+            {changes.isError && (
+              <Disclosure label="Change history" summary="not read">
+                <ErrorNote message="Change history not read: this asset's changes are unknown, not none." />
+              </Disclosure>
+            )}
             {changeItems.length > 0 && (
               <Disclosure
                 label="Change history"

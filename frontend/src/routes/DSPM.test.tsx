@@ -104,9 +104,11 @@ test("DSPM shows the heuristic caveat and the confidence split", async () => {
   renderApp("/investigate/dspm");
 
   expect(await screen.findByText(/not a scan result/)).toBeInTheDocument();
+  // The split covers the sensitive stores only, not the per-class table (whose
+  // credential stores are asserted by type), so the line names its scope.
   expect(
     await screen.findByText(
-      /10 asserted \(operator tag or resource type\) · 120 inferred from the resource name/,
+      /Of the 130 sensitive data stores \(credential vaults not counted\): 10 asserted \(operator tag or resource type\) · 120 inferred from the resource name/,
     ),
   ).toBeInTheDocument();
 });

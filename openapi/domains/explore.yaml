@@ -449,6 +449,7 @@ components:
             internal: { type: integer, description: "Stores with no sensitive class." }
         confidence:
           type: object
+          description: "How sensitivity was reached for the sensitive stores only (stores.sensitive): credential vaults are not counted here, unlike classes[].asserted."
           required: [asserted, inferred, unknown]
           properties:
             asserted: { type: integer, description: "Class came from an operator tag or the resource type." }

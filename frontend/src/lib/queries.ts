@@ -790,6 +790,15 @@ function isClientError(e: unknown): boolean {
   return e instanceof APIError && e.status >= 400 && e.status < 500;
 }
 
+// defaultRetry applies the client's default query retry policy (in the app
+// graphAwareRetry) for a hook that only overrides it for some failures.
+function defaultRetry(qc: QueryClient, failures: number, e: unknown): boolean {
+  const retry = qc.getDefaultOptions().queries?.retry ?? 3;
+  if (typeof retry === "function") return retry(failures, e as Error);
+  if (typeof retry === "number") return failures < retry;
+  return retry;
+}
+
 // useAssets pages through the inventory with keyset pagination, filtered by
 // provider/type/region/search — so the list is navigable, not a 50k-row dump.
 //
@@ -1016,10 +1025,15 @@ export function prefetchAsset(qc: QueryClient, id: string) {
 // surface walks it — default), "in" (what can reach it), or "both". Count a
 // blast radius with the response's reachable, never the asset list's length.
 export function useBlastRadius(id: string, direction: "attack" | "in" | "both" | "reached_by" = "attack", enabled = true) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ["blast-radius", id, direction],
     queryFn: () => api.get<BlastRadius>(`/api/assets/${encodeURIComponent(id)}/blast-radius?direction=${direction}`),
     enabled: !!id && enabled,
+    // A 4xx is final: 422 is "this type's reach is not measured", and asking
+    // again only holds the notice behind a spinner for the retry backoff.
+    // Any other failure keeps the client's default policy.
+    retry: (failures, e) => !isClientError(e) && defaultRetry(qc, failures, e),
   });
 }
 

@@ -23,6 +23,12 @@ export type AttackPath = {
   targetRisk: number;
 };
 
+// hopCount is the number of moves on a path: its edges, not its nodes, the
+// way internet_hops and "1–3 attacker hops" count elsewhere.
+export function hopCount(p: AttackPath): number {
+  return Math.max(p.hops.length - 1, 0);
+}
+
 // Edge types an attacker can traverse to move toward higher privilege / blast
 // radius. Other edges (protected_by, applies_to…) don't advance an attack.
 const TRAVERSABLE = new Set([

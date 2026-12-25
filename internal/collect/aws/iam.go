@@ -192,17 +192,31 @@ func collectRootAccount(ctx context.Context, c iamAPI, partition, accountID stri
 	}, nil
 }
 
-// userBoundaryARN distinguishes observed absence from an unread attachment.
-func userBoundaryARN(ctx context.Context, c iamAPI, userName string) (string, bool) {
+// getUserDetail reads the user's boundary and tags, which ListUsers omits.
+// observed distinguishes observed absence of a boundary from an unread
+// attachment; tags is nil when the read failed.
+func getUserDetail(ctx context.Context, c iamAPI, userName string) (boundaryARN string, observed bool, tags map[string]string) {
 	gu, err := c.GetUser(ctx, &iam.GetUserInput{UserName: &userName})
 	if err != nil || gu == nil || gu.User == nil {
-		return "", false
+		return "", false, nil
 	}
+	tags = iamTagMap(gu.User.Tags)
 	if gu.User.PermissionsBoundary == nil {
-		return "", true
+		return "", true, tags
 	}
 	arn := awssdk.ToString(gu.User.PermissionsBoundary.PermissionsBoundaryArn)
-	return arn, arn != ""
+	return arn, arn != "", tags
+}
+
+// iamTagMap flattens IAM tags into the asset tag map.
+func iamTagMap(tags []iamtypes.Tag) map[string]string {
+	m := make(map[string]string, len(tags))
+	for _, t := range tags {
+		if k := awssdk.ToString(t.Key); k != "" {
+			m[k] = awssdk.ToString(t.Value)
+		}
+	}
+	return m
 }
 
 // daysSince renders whole days between t and now as a metadata string.
@@ -287,7 +301,7 @@ func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, groups *
 	}
 	// Scoped grants need their boundary too: escalation rules need not
 	// require a wildcard identity Allow.
-	boundaryARN, boundaryObserved := userBoundaryARN(ctx, c, name)
+	boundaryARN, boundaryObserved, tags := getUserDetail(ctx, c, name)
 	policies = withPermissionBoundary(ctx, cache, policies, userMeta, boundaryARN, boundaryObserved)
 	// Same rule as roles: a partially read policy set is omitted, never
 	// published as the user's whole grant.
@@ -310,6 +324,7 @@ func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, groups *
 		Provider:     asset.ProviderAWS,
 		Region:       "global",
 		AccountID:    accountID,
+		Tags:         tags,
 		Metadata:     userMeta,
 		DiscoveredAt: now,
 		LastSeen:     now,

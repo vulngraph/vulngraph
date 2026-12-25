@@ -205,7 +205,9 @@ AWS managed policies can too; see the last item):
 
 Route tables and SSM inventory (`ec2:DescribeRouteTables`,
 `ssm:DescribeInstanceInformation`, `ssm:ListInventoryEntries`) are already in
-the managed policies. The template has no write permission, and
+the managed policies, as are resource tags and load balancer targets
+(`tag:GetResources`, `elasticloadbalancing:DescribeTargetHealth`;
+[aws-tags-and-targets-permissions.md](iam/aws-tags-and-targets-permissions.md)). The template has no write permission, and
 `deploy/aws/templates_test.go` fails if one is added.
 
 <a id="approve--run-optional"></a>

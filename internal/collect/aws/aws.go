@@ -7,13 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"maps"
 	"sync"
 	"time"
 
-	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
-	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -145,6 +143,8 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// succeeded — guarded by resultMu. A region absent here leaves its volumes'
 	// has_snapshot unknown rather than false.
 	snapshotVolumesByRegion := map[string]map[string]bool{}
+	// ARN → tags from each region's Tagging API listing — guarded by resultMu.
+	tagsByARN := map[string]map[string]string{}
 
 	// Emit the cloud_account anchor node once per sync, unconditionally — not
 	// gated on EC2 instances existing. Without this, an account with zero EC2
@@ -539,6 +539,23 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					defer resultMu.Unlock()
 					result.Assets = append(result.Assets, more...)
 				},
+				// Tags only: a failed listing leaves those resources untagged this
+				// sweep, which is no inventory gap, so it does not flag the sweep
+				// partial (that would hold deletion reconciliation on every sync
+				// of a role without tag:GetResources). It still counts as a refused
+				// call for the region-deny verdict.
+				func() {
+					tags, err := collectResourceTags(ctx, rcfg)
+					if err != nil {
+						tally.failed(err)
+						log.FromContext(ctx).Warn().Err(err).Str("region", region).Str("account_id", accountID).
+							Msg("resource tags unreadable (check tag:GetResources); S3, RDS, Lambda, ELB, ECS, ECR, KMS and EKS assets carry no tags this sweep")
+						return
+					}
+					resultMu.Lock()
+					defer resultMu.Unlock()
+					maps.Copy(tagsByARN, tags)
+				},
 				func() {
 					more, err := collectECRImages(ctx, rcfg, region, accountID, now)
 					if len(more) > 0 {
@@ -710,6 +727,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
+	stampResourceTags(result.Assets, tagsByARN)
 	collect.AddExposedSecrets(&result)
 
 	// Inventory coverage: EKS clusters GuardDuty reports threats about that this
@@ -722,31 +740,6 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	}
 	notes.apply(&result)
 	return result, nil
-}
-
-// ec2HttpTokens returns the IMDSv2 enforcement status from instance metadata
-// options: "required" = IMDSv2 enforced (safe), "optional" = IMDSv1 still
-// allowed (SSRF risk).
-//
-// The bool is false when DescribeInstances returned no MetadataOptions at
-// all — nothing was observed, and the caller omits the key rather than
-// defaulting to "optional", which would manufacture the exact violation
-// aws-ec2-imdsv2-not-required fires on out of a collection gap.
-func ec2HttpTokens(opts *ec2types.InstanceMetadataOptionsResponse) (string, bool) {
-	if opts == nil {
-		return "", false
-	}
-	return string(opts.HttpTokens), true
-}
-
-func sgCSV(groups []ec2types.GroupIdentifier) string {
-	ids := make([]string, 0, len(groups))
-	for _, g := range groups {
-		if id := awssdk.ToString(g.GroupId); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return strings.Join(ids, ",")
 }
 
 func defaultClient(ctx context.Context, cfg map[string]string) (ec2API, string, error) {

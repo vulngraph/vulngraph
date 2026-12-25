@@ -298,14 +298,17 @@ page shows **Installed in**: each container image that carries it (repository an
 account and region), whether any workload runs that image or it only sits in a registry, and the
 repository an ownership edge links to the image (`provenance` says how: a repository that names the
 image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix,
-`sha-<prefix>`, or a commit after a version or branch name, such as `0.21.0-e726b8a`, `v1.2.3-4-gabc1234` or
+`sha-<prefix>`, or a commit after a version or branch name, such as `2.0.0-c0ffee1`, `v1.2.3-4-gabc1234` or
 `main-abc1234`, the tags a CI build that pushes to a registry stamps) names exactly one commit, in exactly one of the installation's repositories, committed before
 the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10, or when
 the image's own `org.opencontainers.image.source` annotation names the same repository and its
 `org.opencontainers.image.revision` the same commit (`oci_source` `agrees`)). An image with a plain
-version tag whose own manifest annotations name its source repository and revision is checked by that
-revision: when GitHub's commit search finds that commit in exactly the annotated repository, before the push,
-the link is `oci_revision`, medium confidence (a commit found in another repository links nothing). An OCI
+version tag whose own manifest annotations name its source repository and revision, and whose push time is
+known, is checked by that revision: when GitHub's commit search finds that commit in exactly the annotated
+repository, committed before the push, the link is `oci_revision` (a commit found in another repository links
+nothing). The annotation is one signal and cannot corroborate itself, so the link is low confidence, medium
+only when the image's tag is the same commit or a file of the same repository names the image
+(`corroborated_by` `tag` or `image_ref`). An OCI
 source is never taken on its word: whoever built the image sets it, and a config label is inherited from the
 base image, so a label, or an annotation whose commit was not found, is shown as unverified in the owner
 reason, never used as the owner. A tag

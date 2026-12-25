@@ -79,8 +79,15 @@ func joinCandidateSQL(kind, source, experiment string) (string, []any) {
 	}
 	return fmt.Sprintf(query, where, where), args
 }
+
+// candidateReadsRepo reports whether an experiment reads through the production
+// repo rather than its own frozen candidate SQL, which predates must-fix classes.
+func candidateReadsRepo(source, experiment string) bool {
+	return experiment == "latest_rows" || (experiment == "latest_enrichment_keys" && source != "")
+}
+
 func readJoinSummaryCandidate(ctx context.Context, ch *db.CH, source, experiment string) (finding.Summary, error) {
-	if experiment == "latest_rows" || (experiment == "latest_enrichment_keys" && source != "") {
+	if candidateReadsRepo(source, experiment) {
 		return finding.NewCHRepo(ch).Summary(ctx, finding.Filter{Source: source})
 	}
 	out := finding.Summary{BySeverity: map[finding.Severity]int{}, ByBand: map[string]int{}, ByOwner: map[string]int{}, ByEnvironment: map[string]int{}}
@@ -107,7 +114,7 @@ func readJoinSummaryCandidate(ctx context.Context, ch *db.CH, source, experiment
 	return out, err
 }
 func readJoinClustersCandidate(ctx context.Context, ch *db.CH, source, experiment string) ([]finding.Cluster, int, error) {
-	if experiment == "latest_rows" || (experiment == "latest_enrichment_keys" && source != "") {
+	if candidateReadsRepo(source, experiment) {
 		return finding.NewCHRepo(ch).Clusters(ctx, finding.Filter{Source: source}, finding.ClusterPage{})
 	}
 	var out []finding.Cluster

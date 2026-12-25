@@ -84,13 +84,18 @@ func checkLatestRowLifecycle(t *testing.T, ctx context.Context, admin, app *db.C
 			var c []finding.Cluster
 			var total int
 			var err error
+			mode := "baseline_rows"
 			if candidate {
-				s, err = readJoinSummaryCandidate(ctx, app, "", candidateMode)
-			} else {
-				s, err = readJoinSummaryCandidate(ctx, app, "", "baseline_rows")
+				mode = candidateMode
 			}
+			s, err = readJoinSummaryCandidate(ctx, app, "", mode)
 			require.NoError(t, err, name)
-			require.Equal(t, wantSummary, s, name)
+			want := wantSummary
+			if !candidateReadsRepo("", mode) {
+				// The frozen candidate SQL never selected the must-fix class.
+				want.ByMustFixClass = nil
+			}
+			require.Equal(t, want, s, name)
 			if candidate {
 				c, total, err = readJoinClustersCandidate(ctx, app, "", candidateMode)
 			} else {

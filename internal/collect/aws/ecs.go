@@ -307,6 +307,15 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 		// network configuration (FSBP ECS.16).
 		"task_sets_public_ip": strings.Join(publicTaskSets(s.TaskSets), ","),
 	}
+	// An awsvpc task owns its ENI, and these are its security groups and
+	// subnets: SharedSecurityGroup joins security_groups to the groups
+	// (connected_via_sg), so the datastores those groups admit are reachable
+	// from the service. Bridge/host tasks use the host's interfaces, so the
+	// keys stay absent there rather than reading as "no groups".
+	if nc := s.NetworkConfiguration; nc != nil && nc.AwsvpcConfiguration != nil {
+		meta["security_groups"] = strings.Join(nc.AwsvpcConfiguration.SecurityGroups, ",")
+		meta["subnet_ids"] = strings.Join(nc.AwsvpcConfiguration.Subnets, ",")
+	}
 	if td := awssdk.ToString(s.TaskDefinition); td != "" {
 		sw.serviceTaskDefs[td] = true
 	}

@@ -18,25 +18,26 @@ Vulngraph is a self-hosted security graph for your cloud: a map of how your serv
 permissions, code repositories and software connect, with their findings and change history. It shows
 which problems an attacker could actually reach, so you fix those first.
 
-![Demo estate: a plain-English question becomes a Cypher query, a summary and a graph; Attack paths traces the internet to a web server to its role; the assistant explains the path to an administrator role](docs/images/hero-dark.gif)
+![Demo estate: a plain-English question becomes a Cypher query, summary and graph; Attack paths traces the internet to a web server to its role; the assistant explains the path to an admin role. Sped up; the model's thinking time is cut](docs/images/hero-dark.gif)
 
-Apache-2.0, with an embedded web UI, built on ClickHouse with graph traversal in memory, at a predictable
+Apache-2.0 and self-hosted, with an embedded web UI, on ClickHouse with in-memory graph traversal, at a predictable
 self-hosting cost ([query measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
-People work in the web UI and with read-only Cypher: product security teams trace software and repositories
-to exposed workloads, cloud security teams investigate posture, identities and access paths, and detection
-and response teams run scheduled graph detections, investigate changes and review proposed actions with evidence.
+
+People use the web UI and read-only Cypher. Product security traces software and repositories to exposed workloads;
+cloud security investigates posture, identities and access paths; detection and response runs scheduled graph
+detections, investigates changes and reviews proposed actions with evidence.
 
 - **See why a finding matters.** Findings are ranked by modeled exposure, exploitability and blast radius, with the evidence and relationships behind each score.
-- **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a vulnerable package running, and which repository ships it?
+- **Investigate across systems.** Which exposed workload can reach an administrator role? Where is a vulnerable package running, and which repository ships it? Follow those relationships in one graph.
 - **Find any asset from what you hold:** a name, ARN, IP or CIDR range, DNS name, image digest or package version. Each row says what it is, where it runs, who owns it and why it is risky.
 - **Unknown is never clean.** Coverage and observation times show what each finding is based on. A blast radius no current correlation sweep stands behind is unmeasured, not 0; an AWS role's is "at least N"; internet reach without a fresh exposure sweep is unknown, not "contained"; a partial sync names what it did not read.
-- **AI is optional.** Inventory, graph queries, checks and deterministic scoring incur no inference charges; hosted or local models are optional ([cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)). Built-in investigation chat and natural-language graph queries answer from the rows returned and say what part of the question the graph could not apply. Admins can verify uncertain evidence with audited, read-only cloud calls.
+- **Works without an LLM.** Inventory, graph queries, checks and deterministic scoring incur no inference charges; hosted or local models are optional ([cost controls](https://docs.vulngraph.ai/llm-providers/#controlling-inference-cost)). Built-in investigation chat and natural-language graph queries answer from the rows returned and say what part of the question the graph could not apply. Admins can verify uncertain evidence with audited, read-only cloud calls.
 
 [See it in action](https://docs.vulngraph.ai/examples/), or [run the bundled demo](#quickstart) locally.
 
 ## Quickstart
 
-Docker with Compose v2.24+ and about 6 GB of memory; AMD64 and ARM64 share one release image tag, and Compose builds natively on either ([CPU architectures](deploy/README.md#cpu-architectures)).
+Docker with Compose v2.24+ and about 6 GB of memory; AMD64 and ARM64 share one release image tag, and Compose builds natively on either ([CPU architectures](deploy/README.md#cpu-architectures) for image selection).
 
 ```sh
 git clone https://github.com/vulngraph/vulngraph
@@ -84,9 +85,9 @@ ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vu
 
 </details>
 
-![Claude Code asks Vulngraph where to fix a public S3 bucket in LocalStack-emulated AWS; a demo ground rule routes the fix through a second admin, then the asset page shows the critical finding](docs/images/mcp-where-to-fix-dark.gif)
+![Claude Code asks Vulngraph where to fix a public S3 bucket in LocalStack; a demo ground rule routes it through a second admin and it names the S3 runbook; the asset page shows the critical finding. Sped up; the model's thinking time is cut](docs/images/mcp-where-to-fix-dark.gif)
 
-![Sam, a second admin, approves the agent's proposal; the agent assumes a dedicated execution role with a per-action session policy (LocalStack does not enforce IAM: call path, not scoping), and the finding clears](docs/images/mcp-approve-and-fix-dark.gif)
+![Sam, a second admin, approves the agent's proposal; it assumes a dedicated execution role with a per-action session policy (LocalStack does not enforce IAM: call path, not scoping); the finding clears. Sped up; the model's thinking time is cut](docs/images/mcp-approve-and-fix-dark.gif)
 
 ## What it covers
 
@@ -94,7 +95,7 @@ Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta 
 current through scheduled collection and event triggers from your providers. About 950 posture checks,
 66 privilege-escalation techniques, infrastructure as code, package CVEs, runtime context, evidence-backed
 prioritisation and scheduled detections. Evaluating an infrastructure graph such as Cartography or a commercial
-CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.ai/capabilities/); next is the [roadmap](ROADMAP.md).
+CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.ai/capabilities/), and what is next is in the [roadmap](ROADMAP.md).
 
 <details>
 <summary>Coverage by area</summary>
@@ -116,7 +117,7 @@ CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.a
 | **Findings** | Opens on three tabs: **Urgent** (`must_fix`), **Quick wins** (low-risk fixes with evidence they are not internet-facing or production) and **All**. [Findings](https://docs.vulngraph.ai/capabilities/#prioritisation) |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, and an audit trail. [Detections](https://docs.vulngraph.ai/capabilities/#detections-alerting-mcp) |
 | **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours). AWS accounts with CloudTrail writes since their last read, GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) from your cloud providers and API calls enqueue earlier syncs; EC2 security-group rule changes can refresh one group from a queue. [Freshness](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh) |
-| **Large estates** | An AWS account or GitHub installation that does not fit one sync's time budget is read least recently read first, so successive syncs cover it in full; a repository whose default branch has not moved is served from its last read at no rate-limit cost. [Sync coverage](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
+| **Large estates** | An AWS account or GitHub installation that does not fit one sync's time budget is read least recently read first, so successive syncs cover it in full; a GitHub repository whose default branch has not moved is served from its last read at no rate-limit cost. [Sync coverage](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
 | **Health** | `ok`, `in_progress`, `partial`, `stale`, `pending` or `error` says which syncs left scopes unread: `in_progress` (amber) when only a budget or an unreachable region cut a sync short and every skipped part was read in full within 24 hours, `partial` (red) for anything else. [Health](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
 
 </details>
@@ -141,7 +142,7 @@ Vulngraph holds read access to your cloud, so it is built to be a safe thing to 
 
 - **Read-only by default:** collectors use the read-only grants in [`docs/iam/`](docs/iam); live cloud reads and state-changing actions are admin-gated, and only a person's approval runs a fix.
 - **Credential isolation:** connector secrets are encrypted at rest, and the Helm chart isolates opt-in disk reads in a pod with no application encryption key, LLM key or ambient cloud identity ([details](https://docs.vulngraph.ai/security-hardening/#credential-isolation)).
-- **Transparent egress:** every outbound connection is [listed](https://docs.vulngraph.ai/configuration/#network-egress); by default the worker sends **each inventoried package's ecosystem, name and version to `api.osv.dev`** and **each monitored domain to `crt.sh`**, and no usage telemetry.
+- **Transparent egress:** every outbound connection is [listed](https://docs.vulngraph.ai/configuration/#network-egress); by default the worker sends **each inventoried package's ecosystem, name and version to `api.osv.dev`** and **each monitored domain to `crt.sh`**. No usage telemetry is sent.
 - **A written [threat model](https://docs.vulngraph.ai/threat-model/)** sets out what it defends and the trust boundaries.
 - **A checkable supply chain:** pinned dependencies and actions, CodeQL, gitleaks and govulncheck on every change, a public OpenSSF Scorecard on `main`, and signed release images with provenance and an SBOM ([verify one](deploy/README.md#verifying-a-release-image)).
 - **Report privately** through [GitHub security advisories](https://github.com/vulngraph/vulngraph/security/advisories/new) or [`SECURITY.md`](SECURITY.md). Weighing it up? [Evaluating Vulngraph](https://docs.vulngraph.ai/evaluating/) has a five-minute audit.

@@ -192,20 +192,27 @@ func collectRootAccount(ctx context.Context, c iamAPI, partition, accountID stri
 	}, nil
 }
 
-// getUserDetail reads the user's boundary and tags, which ListUsers omits.
-// observed distinguishes observed absence of a boundary from an unread
-// attachment; tags is nil when the read failed.
-func getUserDetail(ctx context.Context, c iamAPI, userName string) (boundaryARN string, observed bool, tags map[string]string) {
+// userDetail is what GetUser adds to ListUsers: the boundary and the tags.
+type userDetail struct {
+	boundaryARN string
+	// boundaryObserved distinguishes observed absence of a boundary from an
+	// unread attachment.
+	boundaryObserved bool
+	tags             map[string]string
+	read             bool // GetUser answered; false leaves the tags unknown
+}
+
+func getUserDetail(ctx context.Context, c iamAPI, userName string) userDetail {
 	gu, err := c.GetUser(ctx, &iam.GetUserInput{UserName: &userName})
 	if err != nil || gu == nil || gu.User == nil {
-		return "", false, nil
+		return userDetail{}
 	}
-	tags = iamTagMap(gu.User.Tags)
-	if gu.User.PermissionsBoundary == nil {
-		return "", true, tags
+	d := userDetail{tags: iamTagMap(gu.User.Tags), read: true, boundaryObserved: true}
+	if pb := gu.User.PermissionsBoundary; pb != nil {
+		d.boundaryARN = awssdk.ToString(pb.PermissionsBoundaryArn)
+		d.boundaryObserved = d.boundaryARN != ""
 	}
-	arn := awssdk.ToString(gu.User.PermissionsBoundary.PermissionsBoundaryArn)
-	return arn, arn != "", tags
+	return d
 }
 
 // iamTagMap flattens IAM tags into the asset tag map (nil for none, as tagMap).
@@ -304,8 +311,12 @@ func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, groups *
 	}
 	// Scoped grants need their boundary too: escalation rules need not
 	// require a wildcard identity Allow.
-	boundaryARN, boundaryObserved, tags := getUserDetail(ctx, c, name)
-	policies = withPermissionBoundary(ctx, cache, policies, userMeta, boundaryARN, boundaryObserved)
+	detail := getUserDetail(ctx, c, name)
+	if !detail.read {
+		// The user's tags were not read, which is not "untagged".
+		userMeta[asset.MetaTagsUnknown] = "true"
+	}
+	policies = withPermissionBoundary(ctx, cache, policies, userMeta, detail.boundaryARN, detail.boundaryObserved)
 	// Same rule as roles: a partially read policy set is omitted, never
 	// published as the user's whole grant.
 	if pp.complete {
@@ -327,7 +338,7 @@ func readUser(ctx context.Context, c iamAPI, cache *managedPolicyCache, groups *
 		Provider:     asset.ProviderAWS,
 		Region:       "global",
 		AccountID:    accountID,
-		Tags:         tags,
+		Tags:         detail.tags,
 		Metadata:     userMeta,
 		DiscoveredAt: now,
 		LastSeen:     now,

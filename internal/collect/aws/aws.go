@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"sync"
 	"time"
 
@@ -143,8 +142,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// succeeded — guarded by resultMu. A region absent here leaves its volumes'
 	// has_snapshot unknown rather than false.
 	snapshotVolumesByRegion := map[string]map[string]bool{}
-	// ARN → tags from each region's Tagging API listing — guarded by resultMu.
-	tagsByARN := map[string]map[string]string{}
+	tags := newResourceTagSweep() // each region's Tagging API listing
 
 	// Emit the cloud_account anchor node once per sync, unconditionally — not
 	// gated on EC2 instances existing. Without this, an account with zero EC2
@@ -539,23 +537,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 					defer resultMu.Unlock()
 					result.Assets = append(result.Assets, more...)
 				},
-				// Tags only: a failed listing leaves those resources untagged this
-				// sweep, which is no inventory gap, so it does not flag the sweep
-				// partial (that would hold deletion reconciliation on every sync
-				// of a role without tag:GetResources). It still counts as a refused
-				// call for the region-deny verdict.
-				func() {
-					tags, err := collectResourceTags(ctx, rcfg)
-					if err != nil {
-						tally.failed(err)
-						log.FromContext(ctx).Warn().Err(err).Str("region", region).Str("account_id", accountID).
-							Msg("resource tags unreadable (check tag:GetResources); S3, RDS, Lambda, ELB, ECS, ECR, KMS and EKS assets carry no tags this sweep")
-						return
-					}
-					resultMu.Lock()
-					defer resultMu.Unlock()
-					maps.Copy(tagsByARN, tags)
-				},
+				tags.task(ctx, rcfg, region, accountID, tally), // resource_tags.go
 				func() {
 					more, err := collectECRImages(ctx, rcfg, region, accountID, now)
 					if len(more) > 0 {
@@ -727,7 +709,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
-	stampResourceTags(result.Assets, tagsByARN)
+	tags.stamp(result.Assets)
 	collect.AddExposedSecrets(&result)
 
 	// Inventory coverage: EKS clusters GuardDuty reports threats about that this

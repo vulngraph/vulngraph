@@ -73,7 +73,9 @@ func TestResourceTags_StampedByARN(t *testing.T) {
 		{ID: instARN, Type: "ec2_instance", Provider: asset.ProviderAWS, Tags: map[string]string{"owner": "from-ec2"}},
 		{ID: "arn:aws:kms:eu-west-1:111111111111:key/untagged", Type: "kms_key", Provider: asset.ProviderAWS},
 	}
-	stampResourceTags(assets, tags)
+	sw := newResourceTagSweep()
+	sw.byARN = tags
+	sw.stamp(assets)
 	require.Equal(t, map[string]string{"owner": "team-a", "env": "prod"}, assets[0].Tags)
 	require.Equal(t, map[string]string{"owner": "team-b"}, assets[1].Tags)
 	require.Equal(t, map[string]string{"owner": "team-c"}, assets[2].Tags)

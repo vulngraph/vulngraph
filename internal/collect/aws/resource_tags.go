@@ -3,12 +3,15 @@ package aws
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
+	"sync"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	rgt "github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Tags for the resource types whose own listing calls do not return them.
@@ -84,22 +87,63 @@ func listResourceTags(ctx context.Context, client taggingAPI) (map[string]map[st
 	}
 }
 
-// stampResourceTags gives every asset that carries no tags of its own the tags
-// the Tagging API listed for its ARN. An asset whose collector set tags keeps
-// them: that collector read the resource directly.
-func stampResourceTags(assets []asset.Asset, tagsByARN map[string]map[string]string) {
-	if len(tagsByARN) == 0 {
-		return
+// resourceTagSweep gathers each region's Tagging API listing for the sweep,
+// and the regions whose listing failed.
+type resourceTagSweep struct {
+	mu     sync.Mutex
+	byARN  map[string]map[string]string
+	unread map[string]bool // region → its listing failed
+}
+
+func newResourceTagSweep() *resourceTagSweep {
+	return &resourceTagSweep{byARN: map[string]map[string]string{}, unread: map[string]bool{}}
+}
+
+// task is the region's best-effort tag listing. A failure is no inventory gap,
+// so it does not flag the sweep partial (that would hold deletion
+// reconciliation on every sync of a role without tag:GetResources). It still
+// counts as a refused call for the region-deny verdict, and it marks the
+// region's taggable assets tags_unknown (stamp), so their missing tags never
+// read as untagged.
+func (t *resourceTagSweep) task(ctx context.Context, cfg map[string]string, region, accountID string, tally *sweepTally) func() {
+	return func() {
+		tags, err := collectResourceTags(ctx, cfg)
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if err != nil {
+			tally.failed(err)
+			t.unread[region] = true
+			log.FromContext(ctx).Warn().Err(err).Str("region", region).Str("account_id", accountID).
+				Msg("resource tags unreadable (check tag:GetResources); S3, RDS, Lambda, ELB, ECS, ECR, KMS and EKS assets in the region are marked tags_unknown this sweep")
+			return
+		}
+		maps.Copy(t.byARN, tags)
 	}
+}
+
+// stamp gives every asset that carries no tags of its own the tags the Tagging
+// API listed for its ARN. An asset whose collector set tags keeps them: that
+// collector read the resource directly. A taggable asset in a region whose
+// listing failed is marked asset.MetaTagsUnknown instead.
+func (t *resourceTagSweep) stamp(assets []asset.Asset) {
 	for i := range assets {
 		a := &assets[i]
-		if a.Provider != asset.ProviderAWS || len(a.Tags) > 0 {
+		if a.Provider != asset.ProviderAWS || len(a.Tags) > 0 || !taggedAssetTypes[a.Type] {
 			continue
 		}
-		if tags, ok := tagsByARN[taggingARN(*a)]; ok {
+		if tags, ok := t.byARN[taggingARN(*a)]; ok {
 			a.Tags = tags
+		} else if t.unread[a.Region] && a.Metadata != nil {
+			a.Metadata[asset.MetaTagsUnknown] = "true"
 		}
 	}
+}
+
+// taggedAssetTypes are the asset types taggedResourceTypes covers.
+var taggedAssetTypes = map[string]bool{
+	"s3_bucket": true, "rds_instance": true, "rds_cluster": true, "lambda_function": true,
+	"load_balancer": true, lbTargetGroupType: true, "ecs_cluster": true, "ecs_service": true,
+	"ecs_task_definition": true, "ecr_repository": true, "kms_key": true, "eks_cluster": true,
 }
 
 // taggingARN is the ARN the Tagging API lists a resource under. Most assets

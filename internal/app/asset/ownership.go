@@ -81,6 +81,14 @@ func OwnerTagKeys(configured []string) []string {
 // key. keys nil means DefaultOwnerTagKeys. Raw (un-normalised) so a caller that
 // shows the operator's own label — the remediation reasoner's provenance — reads
 // exactly what was tagged.
+// MetaTagsUnknown marks an asset whose tags the collector could not read this
+// sweep (a refused tag:GetResources or iam:GetUser). Its empty Tags are no
+// observation: owner and environment resolution read them as unknown.
+const MetaTagsUnknown = "tags_unknown"
+
+// TagsUnknown reports an asset whose tags were not read.
+func TagsUnknown(a Asset) bool { return a.Metadata[MetaTagsUnknown] == "true" }
+
 func TagOwner(a Asset, keys []string) (value, key string) {
 	if keys == nil {
 		keys = DefaultOwnerTagKeys
@@ -165,10 +173,16 @@ type OwnershipEvidence struct {
 //     the strongest defined_in claim equally: the evidence then says so, and
 //     no repo is picked
 //
+// An asset whose tags were not read this sweep (MetaTagsUnknown) and names
+// no owner tag is unresolved: its owner tag, the strongest tier, may exist.
+//
 // Pure: the caller fetches the evidence (Service.ResolveOwner).
 func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership {
 	if v, k := TagOwner(a, tagKeys); v != "" {
 		return Ownership{Team: NormalizeOwner(v), Contact: OwnerContact(v), Source: OwnerSourceTag, Confidence: OwnerConfidenceHigh, Evidence: "tag:" + k}
+	}
+	if TagsUnknown(a) {
+		return Ownership{Evidence: "tags:unread"}
 	}
 	if a.Type == "github_repo" {
 		if owner, pattern, ok := ParseCodeowners(a.Metadata[MetaCodeowners]).Owner(""); ok {

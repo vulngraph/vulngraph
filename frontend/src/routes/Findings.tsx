@@ -64,9 +64,13 @@ const PROVIDERS = [
   { value: "", label: "All providers" },
   { value: "aws", label: "AWS" },
   { value: "azure", label: "Azure" },
+  { value: "cloudflare", label: "Cloudflare" },
   { value: "gcp", label: "GCP" },
   { value: "github", label: "GitHub" },
+  { value: "google", label: "Google Workspace" },
   { value: "kubernetes", label: "K8s" },
+  { value: "oci", label: "OCI" },
+  { value: "okta", label: "Okta" },
   // Findings no provider rule resolves: shown here rather than under none.
   { value: "unknown", label: "Unknown provider" },
 ];

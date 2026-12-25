@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
@@ -37,9 +38,10 @@ var checkCategories = map[string]string{
 //     package asset has no provider of its own; it belongs to the provider
 //     of every image, host or repository that ships it (a fresh
 //     runs_package or depends_on edge), so a package in an ECR image and in
-//     a GitHub repository is under both.
+//     a GitHub repository is under both. The providers' lists overlap, so
+//     their counts are never summed into a total.
 //   - checkPrefixes decide only for such a finding whose resource resolves
-//     to no provider at all. A CVE check id names no provider.
+//     to no listed provider. A CVE check id names no provider.
 //
 // A finding none of them resolves is under ProviderUnknown, never dropped
 // from every provider without a trace.
@@ -49,9 +51,41 @@ type findingProvider struct {
 }
 
 // ProviderUnknown selects the findings no provider rule resolves: a
-// multi-provider source's finding whose resource has no provider in the
-// inventory or its package lineage, and whose check id names none.
+// multi-provider source's finding whose resource has no listed provider in
+// the inventory or its package lineage, and whose check id names none.
 const ProviderUnknown = "unknown"
+
+// providerRules are the sources and check-id prefixes that name a provider
+// outright. A provider with no entry is still listed (findingProviders) and
+// resolves by its assets.
+var providerRules = map[string]findingProvider{
+	"aws":        {sources: []string{"aws_guardduty"}, checkPrefixes: []string{"aws-"}},
+	"azure":      {sources: []string{"azure_defender"}, checkPrefixes: []string{"azure-"}},
+	"cloudflare": {checkPrefixes: []string{"cloudflare-"}},
+	"gcp":        {sources: []string{"gcp_scc"}, checkPrefixes: []string{"gcp-", "gcp_"}},
+	"github":     {sources: []string{"ghas_code_scanning", "ghas_secrets", "ci_access"}, checkPrefixes: []string{"github-"}},
+	"google":     {checkPrefixes: []string{"google-"}},
+	"kubernetes": {checkPrefixes: []string{"k8s-"}},
+	"oci":        {checkPrefixes: []string{"oci-"}},
+	"okta":       {checkPrefixes: []string{"okta-"}},
+}
+
+// findingProviders is every provider an asset carries (asset.KnownProviders,
+// less the unattributed label), each with its rules: a provider the
+// inventory holds is always a filter value, so its findings never match no
+// provider at all.
+var findingProviders = func() map[string]findingProvider {
+	out := map[string]findingProvider{}
+	for _, p := range asset.KnownProviders {
+		if p != asset.ProviderUnattributed {
+			out[p] = providerRules[p]
+		}
+	}
+	return out
+}()
+
+// listedProviders is findingProviders' names, sorted so the SQL text is stable.
+func listedProviders() []string { return slices.Sorted(maps.Keys(findingProviders)) }
 
 // ValidProvider reports whether name is a value the provider filter takes.
 func ValidProvider(name string) bool {
@@ -60,58 +94,60 @@ func ValidProvider(name string) bool {
 }
 
 // ProviderNames lists the values the provider filter takes.
-func ProviderNames() []string {
-	return append(slices.Sorted(maps.Keys(findingProviders)), ProviderUnknown)
-}
+func ProviderNames() []string { return append(listedProviders(), ProviderUnknown) }
 
 // allCheckPrefixes is every provider's check-id prefixes, in provider order.
 func allCheckPrefixes() []string {
 	var out []string
-	for _, name := range slices.Sorted(maps.Keys(findingProviders)) {
+	for _, name := range listedProviders() {
 		out = append(out, findingProviders[name].checkPrefixes...)
 	}
 	return out
-}
-
-// packageLineageEdges are the fresh edges from an image, host or repository
-// to a package it ships.
-const packageLineageEdges = `edge_type IN ('runs_package', 'depends_on') AND ` + graphschema.EdgeFreshnessCond
-
-// providerAssetIDs selects the ids whose provider matches cmp ("= ?" for one
-// provider, a non-empty test for any): the assets with it, and the packages those
-// assets ship.
-func providerAssetIDs(cmp string) string {
-	return "SELECT id FROM assets WHERE provider " + cmp +
-		" UNION ALL SELECT dst_id FROM graph_edges WHERE " + packageLineageEdges +
-		" AND src_id IN (SELECT id FROM assets WHERE provider " + cmp + ")"
-}
-
-// prefixConds matches a check id against prefixes, one argument each.
-func prefixConds(checkCol string, prefixes []string) (string, []any) {
-	parts := make([]string, len(prefixes))
-	args := make([]any, len(prefixes))
-	for i, pre := range prefixes {
-		parts[i], args[i] = "startsWith("+checkCol+", ?)", pre
-	}
-	return "(" + strings.Join(parts, " OR ") + ")", args
-}
-
-var findingProviders = map[string]findingProvider{
-	"aws":        {sources: []string{"aws_guardduty"}, checkPrefixes: []string{"aws-"}},
-	"azure":      {sources: []string{"azure_defender"}, checkPrefixes: []string{"azure-"}},
-	"gcp":        {sources: []string{"gcp_scc"}, checkPrefixes: []string{"gcp-", "gcp_"}},
-	"github":     {sources: []string{"ghas_code_scanning", "ghas_secrets", "ci_access"}, checkPrefixes: []string{"github-"}},
-	"kubernetes": {checkPrefixes: []string{"k8s-"}},
 }
 
 // singleProviderSources is every source findingProviders assigns outright,
 // sorted so the SQL text is stable.
 func singleProviderSources() []string {
 	var out []string
-	for _, name := range slices.Sorted(maps.Keys(findingProviders)) {
+	for _, name := range listedProviders() {
 		out = append(out, findingProviders[name].sources...)
 	}
 	return out
+}
+
+// packageLineageEdges are the fresh edges from an image, host or repository
+// to a package it ships: dst_type narrows the scan to package rows.
+const packageLineageEdges = `edge_type IN ('runs_package', 'depends_on') AND dst_type = 'package' AND ` + graphschema.EdgeFreshnessCond
+
+// providerIDHashes selects the id hashes whose provider matches cmp (a
+// placeholder list, bound once for the assets and once for the lineage): the
+// assets with it, and the packages those assets ship.
+//
+// Memory: ClickHouse builds each IN set as a hash set of the subquery's rows.
+// Sets of cityHash64 (8 bytes a row) rather than id strings keep one set of
+// the whole inventory to a few tens of MiB even at a million assets, so the
+// query's peak stays far below one client slot's share of the server cap and
+// every slot fits (CLAUDE.md). The lineage scan streams graph_edges' package
+// rows and keeps only their distinct destination hashes. A 64-bit collision
+// between two ids would only misfile one finding's provider.
+func providerIDHashes(cmp string) string {
+	return "SELECT cityHash64(id) FROM assets WHERE provider IN (" + cmp + ")" +
+		" UNION ALL SELECT cityHash64(dst_id) FROM graph_edges WHERE " + packageLineageEdges +
+		" AND cityHash64(src_id) IN (SELECT cityHash64(id) FROM assets WHERE provider IN (" + cmp + "))"
+}
+
+// prefixConds matches a check id against prefixes, one argument each; ok is
+// false for none.
+func prefixConds(checkCol string, prefixes []string) (string, []any, bool) {
+	if len(prefixes) == 0 {
+		return "", nil, false
+	}
+	parts := make([]string, len(prefixes))
+	args := make([]any, len(prefixes))
+	for i, pre := range prefixes {
+		parts[i], args[i] = "startsWith("+checkCol+", ?)", pre
+	}
+	return "(" + strings.Join(parts, " OR ") + ")", args, true
 }
 
 // providerCond is the provider filter over a finding's identity columns
@@ -119,13 +155,21 @@ func singleProviderSources() []string {
 // collapse. The asset side reads only id and provider, which never changes
 // for an id; it is a classification, not an inventory count, so it keeps
 // dead ephemeral rows (a finding on a terminated instance is still AWS).
+// unresolved is measured against the listed providers only, so an asset of
+// a provider the filter does not list lands under unknown, never nowhere.
 func providerCond(name, checkCol, sourceCol, resourceCol string) (string, []any, bool) {
 	singlePh, singleIn := dbutil.CHIn(singleProviderSources())
-	unresolved := resourceCol + " NOT IN (" + providerAssetIDs("!= ''") + ")"
+	listedPh, listedIn := dbutil.CHIn(listedProviders())
+	unresolved := "cityHash64(" + resourceCol + ") NOT IN (" + providerIDHashes(listedPh) + ")"
+	unresolvedArgs := append(append([]any{}, listedIn...), listedIn...)
 	if name == ProviderUnknown {
-		prefixes, pargs := prefixConds(checkCol, allCheckPrefixes())
-		args := append(append([]any{}, singleIn...), pargs...)
-		return "(" + sourceCol + " NOT IN (" + singlePh + ") AND " + unresolved + " AND NOT " + prefixes + ")", args, true
+		args := append(append([]any{}, singleIn...), unresolvedArgs...)
+		cond := "(" + sourceCol + " NOT IN (" + singlePh + ") AND " + unresolved
+		if prefixes, pargs, ok := prefixConds(checkCol, allCheckPrefixes()); ok {
+			cond += " AND NOT " + prefixes
+			args = append(args, pargs...)
+		}
+		return cond + ")", args, true
 	}
 	p, ok := findingProviders[name]
 	if !ok {
@@ -142,10 +186,12 @@ func providerCond(name, checkCol, sourceCol, resourceCol string) (string, []any,
 	}
 	args = append(args, singleIn...)
 	args = append(args, name, name)
-	prefixes, pargs := prefixConds(checkCol, p.checkPrefixes)
-	args = append(args, pargs...)
-	parts = append(parts, "("+sourceCol+" NOT IN ("+singlePh+") AND ("+
-		resourceCol+" IN ("+providerAssetIDs("= ?")+") OR ("+unresolved+" AND "+prefixes+")))")
+	mixed := "cityHash64(" + resourceCol + ") IN (" + providerIDHashes("?") + ")"
+	if prefixes, pargs, ok := prefixConds(checkCol, p.checkPrefixes); ok {
+		mixed += " OR (" + unresolved + " AND " + prefixes + ")"
+		args = append(append(args, unresolvedArgs...), pargs...)
+	}
+	parts = append(parts, "("+sourceCol+" NOT IN ("+singlePh+") AND ("+mixed+"))")
 	return "(" + strings.Join(parts, " OR ") + ")", args, true
 }
 

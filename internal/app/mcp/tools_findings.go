@@ -43,7 +43,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),
-			"provider":         strProp("filter by provider, as the Findings page provider filter: aws, azure, gcp, github, kubernetes or unknown. A finding belongs to the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else to the provider of the asset it is on, and a package finding to the provider of every image, host or repository that ships it; unknown is the findings that resolve to no provider"),
+			"provider":         strProp("filter by provider, as the Findings page provider filter: aws, azure, cloudflare, gcp, github, google, kubernetes, oci, okta or unknown (every provider the inventory carries). A finding belongs to the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else to the provider of the asset it is on, and a package finding to the provider of every image, host or repository that ships it; unknown is the findings that resolve to no provider"),
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
 			"check_id":         strProp("only findings of this check"),

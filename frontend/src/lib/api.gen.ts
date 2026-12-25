@@ -8023,7 +8023,7 @@ export interface operations {
                 /** @description Only findings whose check id names this type (the server holds each rule). */
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
                 /** @description Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on, or for a package the provider of every image, host or repository that ships it; a resource that resolves to no provider falls back to its check id prefix. unknown selects the findings that resolve to none. */
-                provider?: "aws" | "azure" | "gcp" | "github" | "kubernetes" | "unknown";
+                provider?: "aws" | "azure" | "cloudflare" | "gcp" | "github" | "google" | "kubernetes" | "oci" | "okta" | "unknown";
                 /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
@@ -8089,7 +8089,7 @@ export interface operations {
                 /** @description Only findings whose check id names this type (the server holds each rule). */
                 category?: "privesc" | "k8s" | "exposure" | "dns" | "cert" | "vulnerability" | "network" | "audit";
                 /** @description Only findings of this provider: the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else the provider of the asset it is on, or for a package the provider of every image, host or repository that ships it; a resource that resolves to no provider falls back to its check id prefix. unknown selects the findings that resolve to none. */
-                provider?: "aws" | "azure" | "gcp" | "github" | "kubernetes" | "unknown";
+                provider?: "aws" | "azure" | "cloudflare" | "gcp" | "github" | "google" | "kubernetes" | "oci" | "okta" | "unknown";
                 /** @description Case-insensitive substring of the latest title, the check id or the resource id, at least 2 characters (a shorter one is a 400). */
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */

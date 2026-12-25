@@ -2,12 +2,14 @@ package finding
 
 import (
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
@@ -120,12 +122,12 @@ func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
 		cond, args, ok := providerCond(tc.provider, "f.check_id", "f.source", "f.resource_id")
 		require.True(t, ok)
 		require.Equal(t, tc.wantSources, args[:len(tc.wantSources)], tc.provider)
-		require.Contains(t, cond, "f.resource_id IN (SELECT id FROM assets WHERE provider = ?", tc.provider)
+		require.Contains(t, cond, "cityHash64(f.resource_id) IN (SELECT cityHash64(id) FROM assets WHERE provider IN (?)", tc.provider)
 		// A package has no provider of its own: it is the provider's when an
 		// asset of it ships the package over a fresh lineage edge.
-		require.Contains(t, cond, "SELECT dst_id FROM graph_edges WHERE edge_type IN ('runs_package', 'depends_on') AND "+
-			graphschema.EdgeFreshnessCond+" AND src_id IN (SELECT id FROM assets WHERE provider = ?)", tc.provider)
-		require.Contains(t, cond, "f.resource_id NOT IN (SELECT id FROM assets WHERE provider != ''", tc.provider)
+		require.Contains(t, cond, "SELECT cityHash64(dst_id) FROM graph_edges WHERE edge_type IN ('runs_package', 'depends_on') AND dst_type = 'package' AND "+
+			graphschema.EdgeFreshnessCond+" AND cityHash64(src_id) IN (SELECT cityHash64(id) FROM assets WHERE provider IN (?))", tc.provider)
+		require.Contains(t, cond, "cityHash64(f.resource_id) NOT IN (SELECT cityHash64(id) FROM assets WHERE provider IN (", tc.provider)
 		require.Equal(t, strings.Count(cond, "?"), len(args), tc.provider)
 		require.Contains(t, args, any(tc.provider), tc.provider)
 		require.NotContains(t, cond, "CVE", tc.provider)
@@ -144,11 +146,22 @@ func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
 	cond, args, ok := providerCond(ProviderUnknown, "f.check_id", "f.source", "f.resource_id")
 	require.True(t, ok)
 	require.Contains(t, cond, "f.source NOT IN (")
-	require.Contains(t, cond, "f.resource_id NOT IN (SELECT id FROM assets WHERE provider != '' UNION ALL SELECT dst_id FROM graph_edges")
+	require.Contains(t, cond, "cityHash64(f.resource_id) NOT IN (SELECT cityHash64(id) FROM assets WHERE provider IN (")
 	require.Contains(t, cond, "AND NOT (startsWith(f.check_id, ?)")
 	require.Equal(t, strings.Count(cond, "?"), len(args))
-	for _, pre := range []string{"aws-", "azure-", "gcp-", "github-", "k8s-"} {
+	for _, pre := range []string{"aws-", "azure-", "cloudflare-", "gcp-", "github-", "google-", "k8s-", "oci-", "okta-"} {
 		require.Contains(t, args, any(pre))
+	}
+	// unresolved is measured against the listed providers, so a provider
+	// added to the inventory and not to the filter lands under unknown.
+	for _, p := range listedProviders() {
+		require.Contains(t, args, any(p))
+	}
+	// Every provider an asset carries is a filter value.
+	for _, p := range asset.KnownProviders {
+		if p != asset.ProviderUnattributed {
+			require.True(t, ValidProvider(p), p)
+		}
 	}
 	f, err := ParseListFilter(url.Values{"provider": {"unknown"}})
 	require.NoError(t, err)
@@ -198,4 +211,14 @@ func TestNextCursor_OnlyAFullPageHasOne(t *testing.T) {
 	full := NextCursor(page(2), Filter{Limit: 2, SortByScore: true})
 	require.Equal(t, EncodeCursor(Finding{ID: "b", Score: 5}, true), full)
 	require.Empty(t, NextCursor(page(DefaultLimit-1), Filter{}), "an unset limit pages by DefaultLimit")
+}
+
+// The Findings page offers every value the provider filter takes, so no
+// provider's findings are reachable only through the API.
+func TestFindingsPageListsEveryProvider(t *testing.T) {
+	src, err := os.ReadFile("../../../frontend/src/routes/Findings.tsx")
+	require.NoError(t, err)
+	for _, p := range ProviderNames() {
+		require.Contains(t, string(src), `{ value: "`+p+`", label:`, p)
+	}
 }

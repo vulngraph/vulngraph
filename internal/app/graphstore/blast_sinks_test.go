@@ -24,6 +24,9 @@ var clickhouseOnlyEdges = []producerEdge{
 	{"in_subnet", "ec2_instance", "subnet", "collect/aws/instances.go"},
 	{"member_of_zone", "dns_record", "dns_zone", "collect/aws/route53.go"},
 	{"runs_in", "azure_sql_database", "azure_sql_server", "collect/azure/sql.go"},
+	{"mentioned_in", "iam_role", "github_repo", "app/correlate/declared_identity.go"},
+	{"mentioned_in", "iam_user", "github_repo", "app/correlate/declared_identity.go"},
+	{"mentioned_in", "gcp_service_account", "github_repo", "app/correlate/declared_identity.go"},
 }
 
 // blastOnlyShapes are loaded-rel shapes producerEdges has not transcribed yet

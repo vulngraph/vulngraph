@@ -122,6 +122,23 @@ describe("computeAttackPaths", () => {
     expect([...path.edgeKeys]).toContain(`${webRole}->${adminRole}-2`);
   });
 
+  // A node the result carries no risk for is unknown, not 0: walking on to an
+  // escalation target with no risk never lowers the path below the fallback.
+  it("reads an unknown target risk as the fallback, never 0", () => {
+    const nodes = [
+      n("vm", { sub: "ec2_instance", exposed: true, toxicCombo: true }),
+      n("role", { sub: "iam_role", risk: 30 }),
+      n("admin", { sub: "iam_role" }),
+    ];
+    const edges: GraphViewEdge[] = [
+      { source: "vm", target: "role", label: "has_role" },
+      { source: "role", target: "admin", label: "can_escalate_to" },
+    ];
+    const [path] = computeAttackPaths(nodes, edges);
+    expect(path.hops.map((h) => h.id)).toEqual(["vm", "role", "admin"]);
+    expect(path.targetRisk).toBe(80);
+  });
+
   it("follows a toxic pod through its ServiceAccount to the cloud role", () => {
     const nodes = [
       n("lb", { exposed: true, sub: "load_balancer" }),

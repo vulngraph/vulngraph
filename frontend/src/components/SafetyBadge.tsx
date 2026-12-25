@@ -59,6 +59,9 @@ export type FixSafetyInput = {
   actionClass?: string;
   dependents?: number;
   dependentsKnown?: boolean;
+  // dependents is a floor: the resource type's dependents are only partly
+  // modelled (a security group, an instance), or the read was cut.
+  dependentsLowerBound?: boolean;
   environment?: string;
   internetFacing?: boolean;
 };
@@ -93,6 +96,7 @@ export function fixSafetyStatement(i: FixSafetyInput): string {
   }
   const removes = i.actionClass === "destroy" || i.actionClass === "isolate";
   const deps = i.dependents ?? 0;
+  const atLeast = i.dependentsLowerBound ? "at least " : "";
   let depClause: string;
   if (i.dependentsKnown === false) {
     depClause = "what depends on it could not be read in full, so treat it as possibly depended on";
@@ -101,7 +105,7 @@ export function fixSafetyStatement(i: FixSafetyInput): string {
       ? "nothing in the graph depends on it, so removing or isolating it should not break another asset"
       : "nothing in the graph depends on it";
   } else {
-    depClause = `${plural(deps, "asset depends", "assets depend")} on it${removes ? " and can break" : ", so check them before the change"}`;
+    depClause = `${atLeast}${plural(deps, "asset depends", "assets depend")} on it${removes ? " and can break" : ", so check them before the change"}`;
   }
   const head = `${actionClause(i.actionClass)}; ${depClause}.`;
 
@@ -116,7 +120,7 @@ export function fixSafetyStatement(i: FixSafetyInput): string {
     }
     case "risky": {
       const why = [
-        deps > 0 && i.dependentsKnown !== false ? plural(deps, "dependent", "dependents") : "",
+        deps > 0 && i.dependentsKnown !== false ? atLeast + plural(deps, "dependent", "dependents") : "",
         i.environment === "prod" ? "production" : "",
         i.internetFacing ? "internet-facing" : "",
       ].filter(Boolean);

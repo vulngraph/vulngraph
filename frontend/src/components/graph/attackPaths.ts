@@ -81,6 +81,14 @@ function isEntry(n: GraphViewNode, exposedSources: Set<string>): boolean {
   return n.id === "internet" || !!n.exposed || exposedSources.has(n.id);
 }
 
+// UNKNOWN_TARGET_RISK stands in for a node whose risk the result does not
+// carry: unknown is never 0, so it never lowers a path's severity.
+const UNKNOWN_TARGET_RISK = 80;
+
+function riskOf(byId: Map<string, GraphViewNode>, id: string): number {
+  return byId.get(id)?.risk ?? UNKNOWN_TARGET_RISK;
+}
+
 function severityFor(risk: number): AttackPath["severity"] {
   if (risk >= SCORE_THRESHOLDS.page) return "critical";
   if (risk >= SCORE_THRESHOLDS.high) return "high";
@@ -152,7 +160,7 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
     // to. A target continues along its escalation edges, never back onto a node
     // already on the path.
     const toxicHit = toxicIdentities.has(end);
-    let pathRisk = byId.get(end)?.risk ?? 0;
+    let pathRisk = riskOf(byId, end);
     const onPath = new Set([end]);
     for (let c = end; c !== entry.id; c = prev.get(c)!.from) onPath.add(prev.get(c)!.from);
     for (;;) {
@@ -161,7 +169,7 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
       prev.set(step.target, { from: end, key: step.key, via: step.via });
       onPath.add(step.target);
       end = step.target;
-      pathRisk = Math.max(pathRisk, byId.get(end)?.risk ?? 0);
+      pathRisk = Math.max(pathRisk, riskOf(byId, end));
     }
 
     // Rebuild the chain entry → end.
@@ -198,7 +206,7 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
       hops.unshift({ id: e.target, label: n?.label ?? e.target, sub: n?.sub });
       edgeKeys.add(`${e.source}->${e.target}-${exposure}`);
     }
-    const targetRisk = byId.get(end)?.risk === undefined && pathRisk === 0 ? 80 : pathRisk;
+    const targetRisk = pathRisk;
     let severity = severityFor(targetRisk);
     // The combination is the point: a low-risk role a reachable workload runs as,
     // with a privilege-escalation path, is still at least high.

@@ -21,8 +21,11 @@ func EdgeConfidenceRank(e Edge) int {
 
 // IsIdentifierMention reports whether e records only that a file names the
 // resource (correlate's declared_identity_ownership harvest), not that the file
-// declares it. A detection rule or a runbook quoting a role's ARN is such a
-// mention: it names no owner and is no path anything reaches along.
+// declares it: a detection rule or a runbook quoting a role's ARN. correlate
+// writes these as mentioned_in, a claim edge nothing loads, owns or walks; a
+// defined_in row still carrying the marking was written before that, and
+// lingers until the freshness window drops it. Either way it names no owner,
+// is no fix location and is no path anything reaches along.
 func IsIdentifierMention(e Edge) bool { return e.Properties["match"] == "identifier_mention" }
 
 // sharedClaimKeys are the properties a correlation rule stamps on an edge when

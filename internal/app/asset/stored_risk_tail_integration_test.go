@@ -41,8 +41,10 @@ func TestStoredRiskTailOrder(t *testing.T) {
 		require.NoError(t, ch.Exec(context.Background(), "DELETE FROM assets WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
 	}()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	// Newest first by last_seen would list them unknown, low, none, high.
-	ids := map[string]time.Duration{"unknown-new": 0, "low": time.Second, "unscored-old": 3 * time.Second, "high": 2 * time.Second}
+	// Newest first by last_seen would list them unknown-new, low, high, zero,
+	// unscored-old. zero's published risk is 0, older than unknown-new: only
+	// the unknown-last term puts the measured 0 ahead of the unknown.
+	ids := map[string]time.Duration{"unknown-new": 0, "low": time.Second, "high": 2 * time.Second, "zero": 3 * time.Second, "unscored-old": 4 * time.Second}
 	var assets []asset.Asset
 	for name, age := range ids {
 		seen := now.Add(-age)
@@ -52,7 +54,7 @@ func TestStoredRiskTailOrder(t *testing.T) {
 	require.NoError(t, svc.Ingest(ctx, assets, nil))
 	v, err := repo.BeginDerivedUpdate(ctx)
 	require.NoError(t, err)
-	require.NoError(t, svc.PublishFindingRisk(ctx, v, map[string]uint8{prefix + "high": 30, prefix + "low": 14}))
+	require.NoError(t, svc.PublishFindingRisk(ctx, v, map[string]uint8{prefix + "high": 30, prefix + "low": 14, prefix + "zero": 0}))
 
 	for _, tc := range []struct {
 		name string
@@ -64,17 +66,17 @@ func TestStoredRiskTailOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.f
 			f.Sort, f.Limit = asset.SortStoredRisk, 2
-			first, err := repo.List(ctx, f)
-			require.NoError(t, err)
-			f.Cursor = "2"
-			second, err := repo.List(ctx, f)
-			require.NoError(t, err)
 			var got []string
-			for _, a := range append(first, second...) {
-				got = append(got, a.Name)
+			for _, cursor := range []string{"", "2", "4"} {
+				f.Cursor = cursor
+				page, err := repo.List(ctx, f)
+				require.NoError(t, err)
+				for _, a := range page {
+					got = append(got, a.Name)
+				}
 			}
-			require.Equal(t, []string{"high", "low", "unknown-new", "unscored-old"}, got,
-				"published risk highest first; no published risk last, newest first among them")
+			require.Equal(t, []string{"high", "low", "zero", "unknown-new", "unscored-old"}, got,
+				"published risk highest first, a published 0 before no published risk, newest first among the unknown")
 		})
 	}
 }

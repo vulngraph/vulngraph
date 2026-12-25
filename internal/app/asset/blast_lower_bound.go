@@ -37,11 +37,17 @@ func BlastAtLeast(n int, why string) string {
 }
 
 // ReachableCount is the blast radius as every surface states it: the assets
-// the walk holds other than its seed. Sentinels are never among them.
+// the walk holds other than its seed and, for a workload, the pods its reach
+// was taken through (Via): what those pods reach. Sentinels are never among
+// them.
 func (br BlastRadius) ReachableCount() int {
+	via := make(map[string]bool, len(br.Via))
+	for _, id := range br.Via {
+		via[id] = true
+	}
 	n := 0
 	for _, a := range br.Assets {
-		if a.ID != br.SeedID {
+		if a.ID != br.SeedID && !via[a.ID] {
 			n++
 		}
 	}

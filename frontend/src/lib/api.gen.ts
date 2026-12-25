@@ -3108,7 +3108,7 @@ export interface components {
         };
         BlastRadius: {
             seed_id: string;
-            /** @description The blast radius as every surface states it (get_asset_context's blast_radius on an attack walk): the assets walked, the seed and the sentinels not among them. */
+            /** @description The blast radius as every surface states it (get_asset_context's blast_radius on an attack walk): the assets walked, the seed and the sentinels not among them. For a Kubernetes workload controller, what its pods reach: the pods walked through (via_pods) are not counted. */
             reachable: number;
             /** @description The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account). */
             max_depth: number;
@@ -4504,8 +4504,10 @@ export interface components {
             impact: {
                 /** @description Assets that rely on this resource and could break if it changes. Unmeasured (0) when dependents_known is false. */
                 dependents: number;
-                /** @description False when the dependents lookup failed or the collector could not read who relies on the resource — dependents is then unknown, not zero. */
+                /** @description False when the dependents lookup failed, the collector could not read who relies on the resource, or the graph does not model what depends on a resource of its type (an instance behind a target group, a bucket, an IAM user) — dependents is then unknown, not zero. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. */
                 dependents_known: boolean;
+                /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the read stopped at 1000 edges. */
+                dependents_lower_bound: boolean;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;
                 /** @description Evidence lines — what to look for before actioning. */
@@ -7192,7 +7194,7 @@ export interface operations {
                 seen_within?: string;
                 /** @description Packages and container images by their running verdict (footprint.running). `no` needs a complete workload inventory: with a gap it is a 422 that names it, since nothing can then be shown as not running. A running or exposure filter whose graph-edge sets are too large to evaluate in one read is a 422 that says to narrow by kind, type or account. */
                 running?: "yes" | "no" | "unknown";
-                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset newest first with its risk read per row, so unscored assets come last; rank_truncated says the ranking stopped there (the assets after it follow in that newest-first tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
+                /** @description `last_seen` (default, newest first), `name` (A to Z), `risk` (worst finding first) or `findings` (most open findings first). risk and findings rank the 2000 riskiest resources with open findings from the finding store, intersected with the filters, then list every other matching asset with its risk read per row: for risk ordered by the stored finding risk the last correlation sweep published, highest first, with the assets that have none last; for findings newest first. rank_truncated says the ranking stopped there (the assets after it follow in that tail). With a finding filter (kev, must_fix, risk_band, min_risk) there is no tail. */
                 sort?: "last_seen" | "name" | "risk" | "findings";
                 /** @description Rows per page (default and maximum 100). */
                 limit?: number;
@@ -7216,6 +7218,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            /** @description cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation sweep has since replaced, so resuming it would skip or repeat assets. Restart from the first page. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["UnprocessableEntity"];
             503: components["responses"]["ServiceUnavailable"];
         };

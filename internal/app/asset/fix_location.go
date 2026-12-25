@@ -193,7 +193,7 @@ func (s *Service) FixLocation(ctx context.Context, a Asset, tagKeys []string) (F
 // strongest first, at most MaxFixRepoCandidates, and whether any were left out.
 func fixCandidateEdges(all []Edge) (kept []Edge, truncated bool) {
 	for _, e := range all {
-		if e.DstID != "" {
+		if definingRepo(e) != "" { // a mention declares nothing: no candidate, no conflict
 			kept = append(kept, e)
 		}
 	}

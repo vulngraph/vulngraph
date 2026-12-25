@@ -48,6 +48,7 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 	br.Assets = append(br.Assets, reach...)
 	for _, p := range list {
 		br.Edges = append(br.Edges, asset.Edge{SrcID: seed.ID, DstID: p.ID, EdgeType: podEdgeType})
+		br.Via = append(br.Via, p.ID)
 	}
 	br.Edges = append(br.Edges, edges...)
 	br.LowerBound = asset.BlastLowerBoundOf(br.Assets)

@@ -576,6 +576,9 @@ type BlastRadius struct {
 	// (BlastLowerBound): the walk holds an identity part of whose reach the
 	// graph does not model.
 	LowerBound string `json:",omitempty"`
+	// Via are the pods a workload's reach was taken through: in Assets, so
+	// the walk draws them, but no part of the count (ReachableCount).
+	Via []string `json:",omitempty"`
 }
 
 // AccountType is an asset row's account and type, all the account summary of
@@ -666,6 +669,9 @@ var (
 	ErrNotFound      = errors.New("asset: not found")
 	ErrInvalidFilter = errors.New("asset: invalid filter")
 	ErrBadCursor     = errors.New("asset: invalid cursor")
+	// ErrCursorStale: a risk-tail cursor was cut under a risk generation a
+	// sweep has since replaced; resuming it would skip or repeat rows.
+	ErrCursorStale = errors.New("asset: cursor_stale")
 
 	// ErrWorkloadPods and ErrWorkloadWalk say which half of a workload's
 	// reach could not be measured: listing its pods, or walking them.

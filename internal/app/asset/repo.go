@@ -1375,8 +1375,9 @@ func (r *CHRepo) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType st
 	query := fmt.Sprintf(
 		`SELECT src_id, src_type, dst_id, dst_type, edge_type, argMax(properties, synced_at)
 		FROM graph_edges WHERE src_id IN (%s) AND edge_type = ? AND `+graphschema.EdgeFreshnessCond+`
-		GROUP BY src_id, src_type, dst_id, dst_type, edge_type`,
-		placeholders,
+		GROUP BY src_id, src_type, dst_id, dst_type, edge_type
+		ORDER BY src_id, edge_type LIMIT %d`,
+		placeholders, graphschema.MaxDependentEdges+1,
 	)
 
 	var edges []Edge
@@ -1432,7 +1433,9 @@ func (r *CHRepo) EdgesInto(ctx context.Context, dstID, edgeType string) ([]Edge,
 
 // EdgesIntoTypes returns edges of any of edgeTypes pointing AT dstID, in one
 // query — the inbound lineage across several relationship types at once (replaces
-// N EdgesInto calls when sizing remediation impact/dependents).
+// N EdgesInto calls when sizing remediation impact/dependents). It returns at
+// most graphschema.MaxDependentEdges+1 edges: more than MaxDependentEdges means
+// the read was cut and what it counts is a floor.
 func (r *CHRepo) EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []string) ([]Edge, error) {
 	if dstID == "" || len(edgeTypes) == 0 {
 		return nil, nil

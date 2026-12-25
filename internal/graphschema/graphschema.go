@@ -145,7 +145,7 @@ type EdgeType struct {
 	OnDemand bool      // inventory traversal is served by bounded ClickHouse reads
 	Reach    bool      // attacker-movement edge for the internet_hops BFS
 	Inherit  bool      // containment edge: dst inherits src's hop count at no extra depth
-	Claim    bool      // a claim the far side refuses: stored to be explained, never followed — see IsClaimEdge
+	Claim    bool      // a claim nothing stands behind (the far side refuses it, or a file merely names it): stored to be explained, never followed — see IsClaimEdge
 	Weight   float64   // BFS risk-propagation weight (bfs.go), keyed on THIS snake value
 	Dir      Direction // direction risk propagates in the BFS — see Direction
 	Doc      string    // one-line meaning; unsynced types must explain why they are unsynced
@@ -356,6 +356,16 @@ var EdgeTypes = []EdgeType{
 	// ClickHouse it reaches none of them. Weight 0 and Dir are therefore latent.
 	{Type: "claims_identity", Tier: TierUnsynced, Claim: true, Dir: DirForward,
 		Doc: "k8s pod/ServiceAccount is annotated with a cloud role whose trust policy does not admit it — a refused claim, not an identity the workload runs as; unsynced ON PURPOSE — it must not count toward reach, blast radius or risk, and stays readable in ClickHouse to explain why the role is not counted"},
+	// A file that names an identity without declaring it: a detection rule or
+	// a runbook quoting a role's ARN (correlate.DeclaredIdentityOwnership).
+	// It was a low-confidence defined_in, so it was loaded with defined_in's
+	// Inherit (the repo took the role's hop count), shown as "defined in" in
+	// the expand view, and read as the owner by the live resolver. Its own
+	// type, a claim like claims_identity, reaches none of them: unsynced, no
+	// rel, never walked, never an owner. It stays in ClickHouse to say which
+	// repos mention the identity.
+	{Type: "mentioned_in", Tier: TierUnsynced, Claim: true, Dir: DirForward,
+		Doc: "a repository file names this identity (an ARN or service-account email) without declaring it; unsynced ON PURPOSE — a mention names no owner and carries no reach or risk, and stays readable in ClickHouse to say which repos mention the identity"},
 	{Type: "federated_access", Rel: "FederatedAccess", Tier: TierCritical, Weight: defaultWeight, Dir: DirForward,
 		Reroutes: []string{"FederatedAccessK8sWorkload", "FederatedAccessAsset"},
 		Doc:      "GitHub OIDC / IRSA / WIF trust into a cloud role (not Reach: gated by the IdP). K8sWorkload-labeled src (k8s_service_account) reroutes to FederatedAccessK8sWorkload in buildEdgeRows — the default table is Repo→IamRole and silently dropped every GKE Workload-Identity edge. Asset-labeled src (human_identity, from the Okta/Google connectors via correlate/human_identity.go) reroutes to FederatedAccessAsset for the same reason."},

@@ -119,9 +119,11 @@ func blastRequest(h *Handler, id, query string) *httptest.ResponseRecorder {
 
 func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 	repo := newFakeRepo()
-	repo.addAsset("deploy")
+	// A real workload type: the attack walk refuses a controller row as a sink,
+	// so a type-less fixture would never meet that gate.
+	repo.assets["deploy"] = Asset{ID: "deploy", Name: "deploy", Type: "k8s_deployment"}
 	pods := &fakeWorkloadReach{ok: true, pods: 2, br: BlastRadius{
-		SeedID: "deploy", MaxDepth: 4, Truncated: true,
+		SeedID: "deploy", MaxDepth: 4, Truncated: true, Via: []string{"pod-1"},
 		Assets: []Asset{{ID: "deploy"}, {ID: "pod-1"}, {ID: "role-1"}},
 		Edges:  []Edge{{SrcID: "deploy", DstID: "pod-1", EdgeType: "has_pod"}, {SrcID: "pod-1", DstID: "role-1", EdgeType: "can_access"}},
 	}}
@@ -156,7 +158,21 @@ func TestBlastRadius_WorkloadReachThroughPods(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Equal(t, DirAttack, pods.gotDir)
 		require.Contains(t, rec.Body.String(), `"via_pods":2`)
-		require.Contains(t, rec.Body.String(), `"reachable":2`, "the pod and its role, never the seed")
+		require.Contains(t, rec.Body.String(), `"reachable":1`, "what the pods reach: never the seed, nor the pods walked through")
+	})
+
+	t.Run("a workload controller's attack walk never stops at the sink gate", func(t *testing.T) {
+		plain := blastRequest(NewHandler(NewService(repo), nil), "deploy", "?direction=attack")
+		require.Equal(t, http.StatusUnprocessableEntity, plain.Code, "unwired, the controller row is a sink")
+		rec := blastRequest(h, "deploy", "?direction=attack")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+
+	t.Run("an image's attack walk says why it is unmeasured", func(t *testing.T) {
+		repo.assets["img"] = Asset{ID: "img", Name: "img", Type: "container_image"}
+		rec := blastRequest(NewHandler(NewService(repo), nil).WithWorkloadReach(&fakeWorkloadReach{}), "img", "?direction=attack")
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+		require.Contains(t, rec.Body.String(), "its reach is that of the workloads running it")
 	})
 
 	t.Run("the default direction and depth are the page's", func(t *testing.T) {

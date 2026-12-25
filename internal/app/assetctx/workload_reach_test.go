@@ -83,3 +83,26 @@ func TestWorkloadReach(t *testing.T) {
 		require.ErrorIs(t, err, asset.ErrWorkloadWalk)
 	})
 }
+
+// One definition of a workload's blast radius on every surface: what its pods
+// reach, the pods themselves not counted. investigate_resource counts its
+// reach list; the asset page's reachable and get_asset_context's blast_radius
+// are ReachableCount over this WorkloadReach walk. They were 3, 4 and
+// unmeasured for one workload.
+func TestWorkloadBlastIsOneCountOnEverySurface(t *testing.T) {
+	role := asset.Asset{ID: "prod/clusterrole/payments-secrets-reader", Type: "k8s_cluster_role"}
+	secret := asset.Asset{ID: "prod/secret/shop/db", Type: "k8s_secret"}
+	sa := asset.Asset{ID: "prod/namespace/shop/serviceaccount/payments", Type: "k8s_service_account"}
+	reach := []asset.Asset{sa, role, secret}
+	g := fakeGraph{pods: []asset.Asset{ownedPod, otherPod}, reach: reach, outReach: reach}
+
+	br, pods, ok, err := NewWorkloadReach(g).WorkloadReach(context.Background(), deployment, 3, asset.DirAttack)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 1, pods)
+	require.Equal(t, []string{podID}, br.Via)
+
+	investigated := investigateWorkload(g, &fakeImageFindings{})
+	require.Equal(t, 3, br.ReachableCount(), "the pods' reach, never the pod or the workload")
+	require.Equal(t, br.ReachableCount(), investigated["blast_radius_count"])
+}

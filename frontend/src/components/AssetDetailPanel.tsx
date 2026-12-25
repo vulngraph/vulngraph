@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, X, Sparkles, ExternalLink } from "lucide-react";
 import { useAsset, useAssetChanges, useBlastRadius, useFindings } from "../lib/queries";
 import { REACH_NOT_MEASURED } from "../lib/graphStatus";
+import { APIError } from "../lib/api";
 import { openAssistant } from "../lib/assistant";
 import { ErrorNote, ScoreBadge, SeverityBadge, Skeleton } from "./ui";
 import { MustFixBadge } from "./MustFixBadge";
@@ -372,10 +373,14 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   // state; the list below only names the first few.
   const blastOthers = blast.data ? blast.data.assets.filter((x) => x.id !== blast.data.seed_id) : [];
   const reach = blast.data?.reachable ?? 0;
+  // A type the attack walk cannot leave (an image, a bucket, a secret) is a
+  // 422 that says why its blast radius is unmeasured: show that reason, not
+  // "the query failed".
+  const blastUnmeasured = blast.error instanceof APIError && blast.error.status === 422 ? blast.error.detail : "";
   const blastSummary = blast.isLoading
     ? "Loading…"
     : !blast.data
-      ? blast.isError ? REACH_NOT_MEASURED : "—"
+      ? blast.isError ? (blastUnmeasured ? "Unmeasured" : REACH_NOT_MEASURED) : "—"
       : reach === 0
         ? blast.data.lower_bound ? "No modelled outbound reach (a lower bound)" : "No outbound reach"
         : `Reaches ${reach}${blast.data.truncated || blast.data.lower_bound ? "+" : ""} asset${reach !== 1 ? "s" : ""}`;
@@ -560,7 +565,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
               {blast.data?.lower_bound && (
                 <span className="text-[11px] text-amber">A lower bound: {blast.data.lower_bound_reason}</span>
               )}
-              {blast.isError && <ErrorNote message={REACH_NOT_MEASURED} />}
+              {blast.isError && <ErrorNote message={blastUnmeasured || REACH_NOT_MEASURED} />}
             </Disclosure>
 
             {/* Change history — collapsed by default, matches AssetDetail.tsx */}

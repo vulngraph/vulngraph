@@ -51,6 +51,9 @@ type ListRepo interface {
 	TagValueFacets(ctx context.Context, key string) ([]FacetCount, bool, error)
 	OwnerFacets(ctx context.Context, keys []string) ([]FacetCount, bool, error)
 	OwnerLikeTagKeys(ctx context.Context) ([]FacetCount, bool, error)
+	// ActiveFindingRiskDigest names the risk generation the stored-risk tail
+	// is ordered by, so its cursor can tell a re-published order.
+	ActiveFindingRiskDigest(ctx context.Context) (string, error)
 }
 
 // ListedAsset is one row of the Assets page: the asset and what explains it.

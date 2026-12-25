@@ -203,7 +203,8 @@ type Handler struct {
 	// assetPackageRisk rolls an image's package findings into that risk; nil
 	// => an image's risk_known=false.
 	assetPackageRisk asset.PackageRiskReader
-	assetSummary     AssetSummarizer // inventory counts by type for get_graph_stats; nil => by_type known=false
+	assetSummary     AssetSummarizer       // inventory counts by type for get_graph_stats; nil => by_type known=false
+	workloads        asset.WorkloadReacher // a workload's reach through its pods; nil => a workload's blast radius reads unmeasured
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -213,7 +214,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 		Name:        "get_asset_context",
 		Annotations: annRead,
 		Description: "Asset details plus its blast radius: blast_radius counts the OTHER assets reachable from it " +
-			"(never the asset itself). blast_radius_truncated true means the walk hit its node budget, so the count is " +
+			"(never the asset itself; for a Kubernetes workload controller, what its pods reach, the pods not counted). blast_radius_truncated true means the walk hit its node budget, so the count is " +
 			"a lower bound; blast_radius_lower_bound true means the walk holds an AWS role or user whose data-plane and out-of-inventory assume grants are not modelled, or stopped at its 500-asset budget, so the count is a lower bound too, never 'reaches little' (blast_radius_lower_bound_reason says what is missing); blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
 			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked; a row with risk_unknown_reason (a container image, whose findings sit on its packages) has no max_score and ranks first, never as 0. At most " +
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +

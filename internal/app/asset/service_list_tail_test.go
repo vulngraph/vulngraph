@@ -99,6 +99,7 @@ func TestListKeys_TailExcludesTheRankedIDs(t *testing.T) {
 // order and pages by offset; the findings order's tail stays newest first.
 func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 	lf, ranker := tailFixture()
+	lf.riskDigest = "gen-1"
 	h := listHandler(lf, riskStub{}, ranker)
 
 	_, first, _ := getList(t, h, "sort=risk&limit=3")
@@ -106,7 +107,7 @@ func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 	require.Equal(t, SortStoredRisk, lf.listCalls[len(lf.listCalls)-1].Sort)
 	inner, ok := decodeTailCursor(RankByRisk, first.NextCursor)
 	require.True(t, ok)
-	require.Equal(t, "1", inner, "one tail row listed: the next tail page starts after it")
+	require.Equal(t, "gen-1@1", inner, "one tail row listed under gen-1: the next tail page starts after it")
 
 	_, second, _ := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
 	last := lf.listCalls[len(lf.listCalls)-1]
@@ -116,6 +117,27 @@ func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
 
 	_, _, _ = getList(t, h, "sort=findings&limit=3")
 	require.Equal(t, SortLastSeen, lf.listCalls[len(lf.listCalls)-1].Sort)
+}
+
+// A sweep publishing a new risk generation between pages re-orders the tail:
+// resuming the old cursor would skip or repeat rows, so it is cursor_stale.
+// A cursor past the depth bound is refused, never sorted for.
+func TestList_RiskTailCursorIsBoundToItsGeneration(t *testing.T) {
+	lf, ranker := tailFixture()
+	lf.riskDigest = "gen-1"
+	h := listHandler(lf, riskStub{}, ranker)
+	_, first, _ := getList(t, h, "sort=risk&limit=3")
+	require.NotEmpty(t, first.NextCursor)
+
+	lf.riskDigest = "gen-2"
+	code, _, body := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "cursor_stale")
+
+	deep := encodeTailCursor(RankByRisk, encodeStoredRiskCursor("gen-2", "10001"))
+	code, _, body = getList(t, h, "sort=risk&limit=3&cursor="+deep)
+	require.Equal(t, http.StatusBadRequest, code, body)
+	require.Contains(t, body, "cursor too deep")
 }
 
 // The stored-risk key select joins the published risk under its own column

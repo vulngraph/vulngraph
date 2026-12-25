@@ -44,6 +44,13 @@ components:
                 schema: { $ref: '#/components/schemas/AssetPage' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '409':
+            description: >
+              cursor_stale: a sort=risk cursor into the tail was cut under a risk generation a correlation
+              sweep has since replaced, so resuming it would skip or repeat assets. Restart from the first page.
+            content:
+              application/problem+json:
+                schema: { $ref: '../openapi.yaml#/components/schemas/Problem' }
           '422': { $ref: '../openapi.yaml#/components/responses/UnprocessableEntity' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
@@ -568,7 +575,8 @@ components:
           type: integer
           description: >
             The blast radius as every surface states it (get_asset_context's blast_radius on an attack walk):
-            the assets walked, the seed and the sentinels not among them.
+            the assets walked, the seed and the sentinels not among them. For a Kubernetes workload
+            controller, what its pods reach: the pods walked through (via_pods) are not counted.
         max_depth: { type: integer, description: "The depth walked: the requested depth, or by default the seed's own (2, or 3 for a Kubernetes workload, whose pods reach their role through a service account)." }
         truncated: { type: boolean }
         lower_bound:

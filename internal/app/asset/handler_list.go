@@ -132,6 +132,10 @@ func ListProblem(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ErrCursorStale):
+		return errs.Conflict("cursor_stale: the risk order was re-published since this cursor was cut; restart from the first page")
+	case errors.Is(err, ErrCursorTooDeep):
+		return errs.InvalidInput(CursorTooDeepDetail)
 	case errors.Is(err, ErrBadCursor):
 		return errs.InvalidInput("invalid cursor")
 	case errors.Is(err, ErrRankUnavailable):

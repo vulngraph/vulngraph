@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 )
 
@@ -65,9 +66,24 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 	truncated := len(ranked) > rankWindow
 	ranked = ranked[:min(len(ranked), rankWindow)]
 	f.Cursor, f.Sort, f.IDNotIn = inner, tailSort(req.Rank), rankedIDs(ranked)
+	var digest string
+	if f.Sort == SortStoredRisk {
+		if digest, err = l.repo.ActiveFindingRiskDigest(ctx); err != nil {
+			return Page{}, fmt.Errorf("Page: %w", err)
+		}
+		if f.Cursor, err = resumeStoredRisk(inner, digest); err != nil {
+			return Page{}, fmt.Errorf("Page: %w", err)
+		}
+		if _, err = decodeOffsetCursor(f.Cursor); err != nil {
+			return Page{}, fmt.Errorf("Page: %w", err)
+		}
+	}
 	page, err := l.keyset(ctx, f, req.Environment)
 	if err != nil {
 		return Page{}, err
+	}
+	if page.NextCursor != "" && f.Sort == SortStoredRisk {
+		page.NextCursor = encodeStoredRiskCursor(digest, page.NextCursor)
 	}
 	if page.NextCursor != "" {
 		page.NextCursor = encodeTailCursor(req.Rank, page.NextCursor)

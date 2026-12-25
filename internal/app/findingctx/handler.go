@@ -228,10 +228,13 @@ type impactResp struct {
 	Dependents int `json:"dependents"`
 	// DependentsKnown is false when dependents could not be read in full:
 	// dependents is then unmeasured, and must render as unknown, never as "none".
-	DependentsKnown bool             `json:"dependents_known"`
-	Unused          bool             `json:"unused"`
-	Signals         []string         `json:"signals,omitempty"`
-	FixLocation     *fixLocationResp `json:"fix_location,omitempty"`
+	DependentsKnown bool `json:"dependents_known"`
+	// DependentsLowerBound: dependents is a floor ("at least N"), because the
+	// resource type's dependents are only partly modelled or the read was cut.
+	DependentsLowerBound bool             `json:"dependents_lower_bound"`
+	Unused               bool             `json:"unused"`
+	Signals              []string         `json:"signals,omitempty"`
+	FixLocation          *fixLocationResp `json:"fix_location,omitempty"`
 }
 
 type fixLocationResp struct {
@@ -513,10 +516,10 @@ func ToResponse(fc FindingContext) Response {
 		},
 		Impact: impactResp{
 			Dependents:      fc.Impact.Dependents,
-			DependentsKnown: fc.Impact.DependentsKnown,
-			Unused:          fc.Impact.Unused,
-			Signals:         fc.Impact.Signals,
-			FixLocation:     fixLocationResponse(fc.Impact.FixLocation),
+			DependentsKnown: fc.Impact.DependentsKnown, DependentsLowerBound: fc.Impact.DependentsLowerBound,
+			Unused:      fc.Impact.Unused,
+			Signals:     fc.Impact.Signals,
+			FixLocation: fixLocationResponse(fc.Impact.FixLocation),
 		},
 	}
 	if sup := fc.Suppression; sup.Suppressed || sup.Expired {

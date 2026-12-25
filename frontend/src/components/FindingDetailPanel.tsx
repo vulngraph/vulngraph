@@ -315,6 +315,7 @@ export function SafeToFixSection({ finding: f, className = "" }: { finding: Find
     actionClass: f.reasoning?.action_class,
     dependents: f.impact?.dependents,
     dependentsKnown: f.impact?.dependents_known ?? false,
+    dependentsLowerBound: f.impact?.dependents_lower_bound,
     environment: f.environment,
     internetFacing: observedPublicAccess(f.exposure),
   });

@@ -55,11 +55,12 @@ var DependentEdgeTypes = []string{
 //
 // Grouped by the edge that lands on them (the producer named in each comment):
 // a type is added here only together with the producer that makes its count
-// complete.
+// complete. A type some dependents reach by an edge and others by none is a
+// DependentFloorTypes entry instead. graphstore's
+// TestDependentTypesMatchProducers pins both sets to the producer triples.
 var DependentTargetTypes = []string{
 	// dns_points_to: correlate.dnsPointsToTargetTypes and the Cloudflare tunnel
-	// collector. Instances are deliberately absent: a load balancer target
-	// group forwarding to an instance has no edge.
+	// collector.
 	"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip", "cloudflare_tunnel",
 	// executes_as, can_assume, has_role, federated_access: the workload and
 	// trust correlators.
@@ -73,9 +74,6 @@ var DependentTargetTypes = []string{
 	"k8s_service", "ecs_service",
 	// accesses_secret: correlate.SecretAccess and the GCP secrets collector.
 	"secretsmanager_secret", "ssm_parameter", "gcp_secret",
-	// protected_by (EC2, ELB, Azure VM collectors) and connected_via_sg
-	// (correlate.SharedSecurityGroup).
-	"security_group",
 	// depends_on (SBOM) and runs_package (image and host inventories).
 	"package",
 	// runs_image and runs_container: the ECS and Kubernetes collectors record
@@ -83,8 +81,38 @@ var DependentTargetTypes = []string{
 	"container_image", "container",
 }
 
-var dependentTargetTypeSet = sliceToSet(DependentTargetTypes)
+// DependentFloorTypes are the asset types some of whose dependents carry an
+// edge and others none: a positive count is a floor ("at least N"), and zero
+// measured nothing, so it is unknown, never a known 0.
+var DependentFloorTypes = []string{
+	// protected_by comes only from the EC2, ELB and Azure VM collectors, and
+	// connected_via_sg only from the member types correlate.SharedSecurityGroup
+	// reads; a VPC endpoint, an EFS mount target or an EKS control-plane
+	// interface in the group has no edge.
+	"security_group",
+	// dns_points_to resolves a record to these, but a load balancer target
+	// group, an API gateway's integrations or an ingress's backends forwarding
+	// to them have no edge.
+	"ec2_instance", "gce_instance", "azure_vm", "k8s_ingress", "api_gateway", "dns_record",
+	"acm_certificate", "gcp_ssl_certificate",
+}
 
-// DependentsModelled reports whether the graph models what depends on an asset
-// of this type. See DependentTargetTypes.
+// MaxDependentEdges bounds the dependents read: it returns at most this many
+// edges plus one, and a read that returned more was cut, so its count is a
+// floor. A security group in front of a large fleet would otherwise return
+// every member on every finding read.
+const MaxDependentEdges = 1000
+
+var (
+	dependentTargetTypeSet = sliceToSet(DependentTargetTypes)
+	dependentFloorTypeSet  = sliceToSet(DependentFloorTypes)
+)
+
+// DependentsModelled reports whether the graph models everything that depends
+// on an asset of this type, so a count of 0 is a measurement. See
+// DependentTargetTypes.
 func DependentsModelled(assetType string) bool { return dependentTargetTypeSet[assetType] }
+
+// DependentsFloor reports whether the dependents the graph holds for an asset
+// of this type are only some of them. See DependentFloorTypes.
+func DependentsFloor(assetType string) bool { return dependentFloorTypeSet[assetType] }

@@ -13844,7 +13844,7 @@ var mutations = []Mutation{
 		Guard: "TestToolsCall_GetAssetContext_LowerBoundSaysSo", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_asset_context.go",
 		Old:  "\tassetctx.SetBlastLowerBound(out, br)\n",
-		New:  "",
+		New:  "\tassetctx.SetBlastLowerBound(out, asset.BlastRadius{})\n",
 		Why:  "MCP get_asset_context reports a role's blast_radius 1 as known with nothing saying it is a floor",
 	},
 	{

@@ -146,26 +146,28 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
       }
     }
     if (!hit) continue;
+    let end: string = hit;
 
-    // A target continues along its escalation edges, never back onto a node
+    // end is where the path stops: the target, then each role it escalates
+    // to. A target continues along its escalation edges, never back onto a node
     // already on the path.
-    const toxicHit = toxicIdentities.has(hit);
-    let pathRisk = byId.get(hit)?.risk ?? 0;
-    const onPath = new Set([hit]);
-    for (let c = hit; c !== entry.id; c = prev.get(c)!.from) onPath.add(prev.get(c)!.from);
+    const toxicHit = toxicIdentities.has(end);
+    let pathRisk = byId.get(end)?.risk ?? 0;
+    const onPath = new Set([end]);
+    for (let c = end; c !== entry.id; c = prev.get(c)!.from) onPath.add(prev.get(c)!.from);
     for (;;) {
-      const step = (adj.get(hit) ?? []).find((a) => ESCALATES.has(a.via) && !onPath.has(a.target));
+      const step: { target: string; key: string; via: string } | undefined = (adj.get(end) ?? []).find((a) => ESCALATES.has(a.via) && !onPath.has(a.target));
       if (!step) break;
-      prev.set(step.target, { from: hit, key: step.key, via: step.via });
+      prev.set(step.target, { from: end, key: step.key, via: step.via });
       onPath.add(step.target);
-      hit = step.target;
-      pathRisk = Math.max(pathRisk, byId.get(hit)?.risk ?? 0);
+      end = step.target;
+      pathRisk = Math.max(pathRisk, byId.get(end)?.risk ?? 0);
     }
 
-    // Rebuild the chain entry → hit.
-    const chain: { id: string; via?: string }[] = [{ id: hit }];
+    // Rebuild the chain entry → end.
+    const chain: { id: string; via?: string }[] = [{ id: end }];
     const edgeKeys = new Set<string>();
-    let cur = hit;
+    let cur = end;
     while (cur !== entry.id) {
       const p = prev.get(cur)!;
       edgeKeys.add(p.key);
@@ -196,7 +198,7 @@ export function computeAttackPaths(nodes: GraphViewNode[], edges: GraphViewEdge[
       hops.unshift({ id: e.target, label: n?.label ?? e.target, sub: n?.sub });
       edgeKeys.add(`${e.source}->${e.target}-${exposure}`);
     }
-    const targetRisk = byId.get(hit)?.risk === undefined && pathRisk === 0 ? 80 : pathRisk;
+    const targetRisk = byId.get(end)?.risk === undefined && pathRisk === 0 ? 80 : pathRisk;
     let severity = severityFor(targetRisk);
     // The combination is the point: a low-risk role a reachable workload runs as,
     // with a privilege-escalation path, is still at least high.

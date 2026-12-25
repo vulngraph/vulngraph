@@ -227,7 +227,7 @@ func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error
 }
 
 const getConnectorAssetHashes = `-- name: GetConnectorAssetHashes :many
-SELECT asset_id, hash, asset_type, region FROM connector_asset_hashes WHERE connector_id = $1
+SELECT asset_id, hash, asset_type, region, account_id FROM connector_asset_hashes WHERE connector_id = $1
 `
 
 type GetConnectorAssetHashesRow struct {
@@ -235,6 +235,7 @@ type GetConnectorAssetHashesRow struct {
 	Hash      string
 	AssetType string
 	Region    string
+	AccountID string
 }
 
 func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID string) ([]GetConnectorAssetHashesRow, error) {
@@ -251,6 +252,7 @@ func (q *Queries) GetConnectorAssetHashes(ctx context.Context, connectorID strin
 			&i.Hash,
 			&i.AssetType,
 			&i.Region,
+			&i.AccountID,
 		); err != nil {
 			return nil, err
 		}

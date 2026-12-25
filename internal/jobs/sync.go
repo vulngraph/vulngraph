@@ -590,20 +590,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: lifecycle hash read failed; reconciliation will retry")
 			}
 		}
-		// Update per-asset hashes in Postgres for changed assets. Best-effort.
-		if len(toIngest) > 0 {
-			entries := make([]connector.AssetHashEntry, len(toIngest))
-			for i, a := range toIngest {
-				entries[i] = connector.AssetHashEntry{
-					AssetID:     a.ID,
-					Hash:        asset.ContentHash(a),
-					PubIP:       a.PublicIP,
-					PubIPUnread: asset.PublicIPUnread(a),
-					AssetName:   a.Name,
-					AssetType:   a.Type,
-					Region:      a.Region,
-				}
-			}
+		// Update per-asset hashes in Postgres for changed assets, and for
+		// unchanged ones whose stored account is stale (hashEntries). Best-effort.
+		if entries := hashEntries(toIngest, res.Assets, currentHashes); len(entries) > 0 {
 			if err := w.connectors.UpsertAssetHashEntries(ctx, c.ID, entries); err != nil {
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: hash upsert failed")
 			}

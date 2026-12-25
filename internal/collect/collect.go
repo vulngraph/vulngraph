@@ -262,6 +262,11 @@ type ScopeEnumeration struct {
 	Scope string
 	Types []string
 	Count int
+	// Account is the cloud account the listing read (MarkCompleteFor), empty
+	// for a claim with no account. An account-scoped claim covers only stored
+	// rows of that account: a connector repointed at another account, or one
+	// account of an organization connector, proves nothing about the others.
+	Account string
 }
 
 // EdgeSet is one source's complete set of outgoing edges of one type.
@@ -326,8 +331,8 @@ var IaCSources = []string{"terraform", "kubernetes", "dockerfile"}
 // IaCSourceKey is the finding metadata key naming the IaC source.
 const IaCSourceKey = "iac_source"
 
-// MarkComplete records a proven-complete enumeration. It is the ONLY writer of
-// Result.CompletedEnumerations — a hand-rolled append bypasses the validation
+// MarkComplete records a proven-complete enumeration. It and MarkCompleteFor
+// are the ONLY writers of Result.CompletedEnumerations — a hand-rolled append bypasses the validation
 // below, and an invalid completeness claim is the single input the deletion
 // reconciliation acts on to delete real inventory. Enforced by
 // TestCompletedEnumerationsHaveASingleWriter.
@@ -344,6 +349,13 @@ const IaCSourceKey = "iac_source"
 // deletionCap). The relative cap, consecutive-sweep confirmation and
 // enumeration-shrink refusals live in forget.Decide but do not gate it.
 func (r *Result) MarkComplete(scope string, types []string, n int) {
+	r.MarkCompleteFor("", scope, types, n)
+}
+
+// MarkCompleteFor is MarkComplete for a listing of one cloud account. With
+// MarkComplete it is the ONLY writer of Result.CompletedEnumerations, and the
+// same validation applies.
+func (r *Result) MarkCompleteFor(account, scope string, types []string, n int) {
 	if scope == "" || len(types) == 0 || n < 0 {
 		return
 	}
@@ -353,7 +365,7 @@ func (r *Result) MarkComplete(scope string, types []string, n int) {
 		}
 	}
 	r.CompletedEnumerations = append(r.CompletedEnumerations, ScopeEnumeration{
-		Scope: scope, Types: types, Count: n,
+		Scope: scope, Types: types, Count: n, Account: account,
 	})
 }
 

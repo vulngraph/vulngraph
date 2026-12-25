@@ -258,7 +258,7 @@ func (r *PGRepo) GetAssetHashes(ctx context.Context, connectorID string) (map[st
 	}
 	out := make(map[string]StoredAssetHash, len(rows))
 	for _, row := range rows {
-		out[row.AssetID] = StoredAssetHash{Hash: row.Hash, AssetType: row.AssetType, Region: row.Region}
+		out[row.AssetID] = StoredAssetHash{Hash: row.Hash, AssetType: row.AssetType, Region: row.Region, AccountID: row.AccountID}
 	}
 	return out, nil
 }
@@ -280,14 +280,15 @@ func (r *PGRepo) CollectingAsset(ctx context.Context, assetID string) ([]string,
 // the loss of an exposure the collector simply could not see.
 const upsertAssetHashEntry = `
 INSERT INTO connector_asset_hashes
-    (connector_id, asset_id, hash, first_seen_at, last_changed_at, curr_public_ip, curr_name, prev_public_ip, prev_name, change_count, asset_type, region)
-VALUES ($1, $2, $3, now(), now(), $4, $5, '', '', 0, $6, $7)
+    (connector_id, asset_id, hash, first_seen_at, last_changed_at, curr_public_ip, curr_name, prev_public_ip, prev_name, change_count, asset_type, region, account_id)
+VALUES ($1, $2, $3, now(), now(), $4, $5, '', '', 0, $6, $7, $9)
 ON CONFLICT (connector_id, asset_id) DO UPDATE SET
     hash            = $3,
     curr_public_ip  = CASE WHEN $8::boolean THEN connector_asset_hashes.curr_public_ip ELSE $4 END,
     curr_name       = $5,
     asset_type      = $6,
     region          = $7,
+    account_id      = $9,
     last_changed_at = CASE WHEN connector_asset_hashes.hash != $3 THEN now()                              ELSE connector_asset_hashes.last_changed_at END,
     prev_public_ip  = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_public_ip ELSE connector_asset_hashes.prev_public_ip  END,
     prev_name       = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_name      ELSE connector_asset_hashes.prev_name        END,
@@ -312,7 +313,7 @@ func (r *PGRepo) UpsertAssetHashEntries(ctx context.Context, connectorID string,
 	batch := &pgx.Batch{}
 	for _, origIdx := range order {
 		e := entries[seen[entries[origIdx].AssetID]]
-		batch.Queue(upsertAssetHashEntry, connectorID, e.AssetID, e.Hash, e.PubIP, e.AssetName, e.AssetType, e.Region, e.PubIPUnread)
+		batch.Queue(upsertAssetHashEntry, connectorID, e.AssetID, e.Hash, e.PubIP, e.AssetName, e.AssetType, e.Region, e.PubIPUnread, e.AccountID)
 	}
 	br := r.pool.SendBatch(ctx, batch)
 	defer func() { _ = br.Close() }()

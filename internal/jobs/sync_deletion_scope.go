@@ -95,9 +95,14 @@ type deletionDecision struct {
 // always keyed on its actual region: see MarkComplete's "PER-SCOPE
 // SUPPRESSION on truncation" paragraph — one region's completion must never
 // license deletion in a sibling region of the same type.
+//
+// account is the claim's account (collect.ScopeEnumeration.Account), empty
+// for a claim with no account. An account-scoped claim covers only rows
+// stored under that account (isCoveredIn).
 type coverageKey struct {
-	region string
-	typ    string
+	account string
+	region  string
+	typ     string
 }
 
 // coveredScopes returns the set of (region, type) pairs this sweep PROVED
@@ -140,7 +145,7 @@ func coveredScopes(completed []collect.ScopeEnumeration) map[coverageKey]bool {
 			region = sc.Region
 		}
 		for _, t := range sc.Family.Types {
-			out[coverageKey{region: region, typ: t}] = true
+			out[coverageKey{account: se.Account, region: region, typ: t}] = true
 		}
 	}
 	return out
@@ -158,13 +163,23 @@ func coveredScopes(completed []collect.ScopeEnumeration) map[coverageKey]bool {
 // entry (a non-region-scoped family) — it can never match a region-scoped
 // family's coverage, which fails closed exactly like an empty AssetType does.
 func isCovered(covered map[coverageKey]bool, region, typ string) bool {
+	return isCoveredIn(covered, "", region, typ)
+}
+
+// isCoveredIn is isCovered for a row stored under account. A claim for an
+// account covers only that account's rows, so an AWS connector repointed at
+// another account, or one account of an organization connector, never
+// reads another account's stored inventory as deleted. A claim with no
+// account (GitHub, Kubernetes, GCP, Azure) covers rows of any account.
+func isCoveredIn(covered map[coverageKey]bool, account, region, typ string) bool {
 	if len(covered) == 0 {
 		return false
 	}
-	if covered[coverageKey{region: region, typ: typ}] {
+	if account != "" && (covered[coverageKey{account: account, region: region, typ: typ}] ||
+		covered[coverageKey{account: account, typ: typ}]) {
 		return true
 	}
-	return covered[coverageKey{region: "", typ: typ}]
+	return covered[coverageKey{region: region, typ: typ}] || covered[coverageKey{typ: typ}]
 }
 
 // findDeletedAssets narrows the flat set-difference (a stored hash absent
@@ -203,7 +218,7 @@ func findDeletedAssets(storedHashes map[string]connector.StoredAssetHash, collec
 			unscopedNoType++
 			continue
 		}
-		if !isCovered(covered, h.Region, h.AssetType) {
+		if !isCoveredIn(covered, h.AccountID, h.Region, h.AssetType) {
 			unscopedUncovered++
 			continue
 		}

@@ -102,7 +102,7 @@ UPDATE connectors SET sync_fingerprint = $2, updated_at = now() WHERE id = $1;
 DELETE FROM connectors WHERE id = $1;
 
 -- name: GetConnectorAssetHashes :many
-SELECT asset_id, hash, asset_type, region FROM connector_asset_hashes WHERE connector_id = $1;
+SELECT asset_id, hash, asset_type, region, account_id FROM connector_asset_hashes WHERE connector_id = $1;
 
 -- name: DeleteConnectorAssetHashes :exec
 DELETE FROM connector_asset_hashes

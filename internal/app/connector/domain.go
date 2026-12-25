@@ -387,6 +387,11 @@ type AssetHashEntry struct {
 	// coveredScopes/isCovered. Leaving it empty is safe (see StoredAssetHash)
 	// but means the row can never match a region-scoped completed scope.
 	Region string
+	// AccountID is asset.Asset.AccountID at write time: an account-scoped
+	// completeness claim (collect.ScopeEnumeration.Account) covers only rows
+	// of its own account, so a connector repointed at another account never
+	// reads the old account's inventory as deleted.
+	AccountID string
 }
 
 // StoredAssetHash is a stored connector_asset_hashes row's read side —
@@ -409,6 +414,9 @@ type StoredAssetHash struct {
 	// a region-scoped family's completed scope proves only ITS region, and a
 	// row with no recorded region can never be shown to match it.
 	Region string
+	// AccountID is the row's stored account; empty (a row written before the
+	// column existed) matches no account-scoped claim.
+	AccountID string
 }
 
 // Audit actions the connector service writes to audit_events, target_type

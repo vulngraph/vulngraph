@@ -78,7 +78,7 @@ func TestCollect_NotOptedInRegionIsNotSwept(t *testing.T) {
 		return optInEC2{fakeEC2: fakeRegion(), status: map[string]string{"eu-west-1": "opt-in-not-required", "me-south-1": notOptedIn}}, cfg["region"], nil
 	}}
 
-	res, err := c.Collect(context.Background(), map[string]string{"region": "eu-west-1", "regions": "eu-west-1,me-south-1"})
+	res, err := c.Collect(context.Background(), map[string]string{"region": "eu-west-1", "regions": "eu-west-1,me-south-1", "aws_account_id": testAccount})
 
 	require.NoError(t, err)
 	require.NotContains(t, swept, "me-south-1")

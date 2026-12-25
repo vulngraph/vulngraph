@@ -342,6 +342,28 @@ func TestCollect_CleanCollectionIsNotPartial(t *testing.T) {
 	require.False(t, res.Partial, "a fully successful collection is not partial")
 }
 
+// testAccount is the account the claim tests collect: an inventory
+// completeness claim is made only for a known account.
+const testAccount = "111111111111"
+
+func testAccountCfg() map[string]string { return map[string]string{"aws_account_id": testAccount} }
+
+// An inventory claim names the account it read, and none is made without one:
+// a claim with no account could cover another account's stored rows.
+func TestCollect_InventoryClaimsNameTheirAccount(t *testing.T) {
+	fake := &fakeEC2{sgPages: []*ec2.DescribeSecurityGroupsOutput{{}}, instancePages: []*ec2.DescribeInstancesOutput{{}}}
+	res, err := withFake(fake).Collect(context.Background(), testAccountCfg())
+	require.NoError(t, err)
+	inst, ok := completedScopes(res)["eu-west-1/ec2:instances"]
+	require.True(t, ok)
+	require.Equal(t, testAccount, inst.Account)
+
+	fake = &fakeEC2{sgPages: []*ec2.DescribeSecurityGroupsOutput{{}}, instancePages: []*ec2.DescribeInstancesOutput{{}}}
+	res, err = withFake(fake).Collect(context.Background(), nil)
+	require.NoError(t, err)
+	require.NotContains(t, completedScopes(res), "eu-west-1/ec2:instances")
+}
+
 // completedScopes indexes a result's proven-complete enumerations by scope key.
 func completedScopes(res collect.Result) map[string]collect.ScopeEnumeration {
 	out := map[string]collect.ScopeEnumeration{}
@@ -370,7 +392,7 @@ func TestCollect_CompleteListingsDeclareTheirScope(t *testing.T) {
 		},
 	}
 
-	res, err := withFake(fake).Collect(context.Background(), nil)
+	res, err := withFake(fake).Collect(context.Background(), testAccountCfg())
 	require.NoError(t, err)
 
 	got := completedScopes(res)
@@ -410,7 +432,7 @@ func TestCollectSubnets_RegionNotAvailabilityZone(t *testing.T) {
 		sgPages:       []*ec2.DescribeSecurityGroupsOutput{{}},
 	}
 
-	res, err := withFake(fake).Collect(context.Background(), nil)
+	res, err := withFake(fake).Collect(context.Background(), testAccountCfg())
 	require.NoError(t, err)
 
 	byID := map[string]asset.Asset{}
@@ -454,7 +476,7 @@ func TestCollect_SkippedFamilyDeclaresNothingButSiblingsSurvive(t *testing.T) {
 			{InstanceId: awssdk.String("i-1"), State: &ec2types.InstanceState{}}}}}}},
 	}
 
-	res, err := withFake(fake).Collect(context.Background(), nil)
+	res, err := withFake(fake).Collect(context.Background(), testAccountCfg())
 	require.NoError(t, err)
 	require.True(t, res.Partial, "the aggregate still reports the skip")
 
@@ -484,7 +506,7 @@ func TestCollect_EmptyRegionStillDeclaresCompleteness(t *testing.T) {
 		sgPages:       []*ec2.DescribeSecurityGroupsOutput{{}},
 		instancePages: []*ec2.DescribeInstancesOutput{{}},
 	}
-	res, err := withFake(fake).Collect(context.Background(), nil)
+	res, err := withFake(fake).Collect(context.Background(), testAccountCfg())
 	require.NoError(t, err)
 
 	inst, ok := completedScopes(res)["eu-west-1/ec2:instances"]
@@ -509,7 +531,7 @@ func TestCollect_ScopesArePerRegion(t *testing.T) {
 		return fake, "eu-west-1", nil
 	}}
 
-	res, err := c.Collect(context.Background(), map[string]string{"regions": "eu-west-1,us-east-1"})
+	res, err := c.Collect(context.Background(), map[string]string{"regions": "eu-west-1,us-east-1", "aws_account_id": testAccount})
 	require.NoError(t, err)
 
 	got := completedScopes(res)

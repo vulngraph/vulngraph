@@ -196,15 +196,17 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// AND its pagination loop returns (nil, err) on any page error, so a nil
 	// error is a completeness guarantee. Calling complete from anywhere that
 	// cannot see the error path is how a false completeness claim gets made.
-	// family is the API surface, not the asset type, and stays stable across
-	// sweeps (a watermark gauge is keyed on it). It takes completeMu, not
-	// resultMu: call sites often hold resultMu, and sync.Mutex is not
-	// reentrant. completeMu guards result.CompletedEnumerations only.
+	// family is the API surface, stable across sweeps. completeMu, not
+	// resultMu (often held by the caller; sync.Mutex is not reentrant).
 	var completeMu sync.Mutex
 	complete := func(region, family string, types []string, n int) {
+		// An inventory claim is one account's, so none without an account.
+		if accountID == "" && family != collect.GuardDutyFindingsFamily {
+			return
+		}
 		completeMu.Lock()
 		defer completeMu.Unlock()
-		result.MarkComplete(region+"/"+family, types, n)
+		result.MarkCompleteFor(accountID, region+"/"+family, types, n)
 	}
 
 	// Instance-profile → role map, built once for the account before the region

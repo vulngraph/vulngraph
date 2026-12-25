@@ -298,6 +298,7 @@ type ConnectorAssetHash struct {
 	ChangeCount   int32
 	AssetType     string
 	Region        string
+	AccountID     string
 }
 
 type ConnectorDeletionCandidate struct {

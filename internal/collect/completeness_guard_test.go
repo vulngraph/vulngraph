@@ -19,7 +19,7 @@ const completenessField = "CompletedEnumerations"
 // writerFile/writerFunc are the ONLY place allowed to write it.
 const (
 	writerFile = "internal/collect/collect.go"
-	writerFunc = "MarkComplete"
+	writerFunc = "MarkCompleteFor"
 )
 
 // TestCompletedEnumerationsHaveASingleWriter enforces that

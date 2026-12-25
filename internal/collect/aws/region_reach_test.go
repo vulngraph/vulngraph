@@ -533,7 +533,7 @@ func TestCollect_UnreachableRegionIsSkippedFast(t *testing.T) {
 			}}
 
 			started := time.Now()
-			res, err := c.Collect(t.Context(), map[string]string{"regions": "me-south-1,eu-west-1"})
+			res, err := c.Collect(t.Context(), map[string]string{"regions": "me-south-1,eu-west-1", "aws_account_id": testAccount})
 			took := time.Since(started)
 
 			require.NoError(t, err)

@@ -5137,21 +5137,21 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestCypherTools_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/mcp.go",
-		Old:  "if msg := cypherparse.LengthRefusal(q); msg != \"\" {",
-		New:  "if msg := cypherparse.LengthRefusal(q); false && msg != \"\" {",
+		File: "internal/app/mcp/tools_cypher.go",
+		Old:  "if msg := cypher.LengthRefusal(q); msg != \"\" {\n\t\t\t\treturn nil, fmt.Errorf(\"run_cypher: ",
+		New:  "if msg := cypher.LengthRefusal(q); false && msg != \"\" {\n\t\t\t\treturn nil, fmt.Errorf(\"run_cypher: ",
 		Why:  "MCP run_cypher lexes a multi-megabyte query in the read-only guard and sends it to the engine",
 	},
 	{
 		Guard: "TestCypherTools_RefuseOverlongQueryUnlexed", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_cypher.go",
-		Old:  "if msg := cypher.LengthRefusal(q); msg != \"\" {",
-		New:  "if msg := cypher.LengthRefusal(q); false && msg != \"\" {",
+		Old:  "if msg := cypher.LengthRefusal(q); msg != \"\" {\n\t\t\t\treturn nil, fmt.Errorf(\"%w: %s\", errInvalidParams, msg)",
+		New:  "if msg := cypher.LengthRefusal(q); false && msg != \"\" {\n\t\t\t\treturn nil, fmt.Errorf(\"%w: %s\", errInvalidParams, msg)",
 		Why:  "MCP validate_cypher lexes a multi-megabyte query in the guard and the linter",
 	},
 	{
 		Guard: "TestRunCypher_MissingParametersAreNamed", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/mcp.go",
+		File: "internal/app/mcp/tools_cypher.go",
 		Old:  "if msg := unsuppliedParams(q); msg != \"\" {",
 		New:  "if msg := unsuppliedParams(q); false && msg != \"\" {",
 		Why:  "run_cypher sends a query with $id it cannot supply to the engine and answers \"tool execution failed\"",
@@ -12821,8 +12821,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListFindings_EnumeratesTheMustFixSet", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_findings.go",
-		Old:  "\"environment\", \"must_fix_class\", \"sort\"",
-		New:  "\"environment\", \"sort\"",
+		Old:  "\"environment\", \"must_fix_class\", \"category\"",
+		New:  "\"environment\", \"category\"",
 		Why:  "list_findings cannot filter by urgency class, so the Must fix tab's set cannot be enumerated through MCP",
 	},
 	{
@@ -13685,6 +13685,20 @@ var mutations = []Mutation{
 		Old:  "\tif dir == DirAttack || dir == DirOut {\n\t\treturn BlastLowerBoundOf(assets)",
 		New:  "\tif dir == \"\" {\n\t\treturn BlastLowerBoundOf(assets)",
 		Why:  "the ClickHouse walk of an AWS role reports what has an edge as all it reaches: blast radius 1, known",
+	},
+	{
+		Guard: "TestBlastRadius_InwardWalkOfACloudResourceIsALowerBound", Pkg: "./internal/app/asset",
+		File: "internal/graphschema/blast.go",
+		Old:  "var blastInwardProviders = map[string]bool{\"aws\": true, \"gcp\": true, \"azure\": true}",
+		New:  "var blastInwardProviders = map[string]bool{}",
+		Why:  "an empty Reached by on a bucket reads as nobody reaches it, though identity-policy access is not modelled",
+	},
+	{
+		Guard: "TestRunCypher_ExampleIDBindsParams", Pkg: "./internal/app/mcp",
+		File: "internal/graphquery/params.go",
+		Old:  "\t\tif !SafeParamValue(val) {\n",
+		New:  "\t\tif false && !SafeParamValue(val) {\n",
+		Why:  "run_cypher example_id writes a caller's quote-breaking value into the query text",
 	},
 	{
 		Guard: "TestBlastRadius_AWSIdentityIsALowerBound", Pkg: "./internal/app/asset",
@@ -14580,7 +14594,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\t\tresult.LowerBound = blastLowerBoundFor(dir, result.Assets)\n\t\treturn result, nil\n\t}\n\tids :=",
+		Old:  "\t\tresult.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)\n\t\treturn result, nil\n\t}\n\tids :=",
 		New:  "\t\treturn result, nil\n\t}\n\tids :=",
 		Why: "a role whose grants have no edge returns blast {count:0, lower_bound:false}, so the Where card says " +
 			"\"reaches no other asset\" and the decision reasons the role's damage potential as limited",

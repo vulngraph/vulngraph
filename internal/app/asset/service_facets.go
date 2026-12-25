@@ -26,9 +26,9 @@ type Facets struct {
 }
 
 // Facets reads the filter counts within kind ("" for the whole estate). A
-// kind tab showed estate-wide counts (an account at 20,069 in a tab of
-// 19,806, GitHub's 57,689 assets on the cloud tab), which selecting them
-// there never returned.
+// kind tab showed estate-wide counts (an account larger than the whole tab,
+// GitHub's assets on the cloud tab), which selecting them there never
+// returned.
 func (l *Lister) Facets(ctx context.Context, kind Kind) (Facets, error) {
 	dims, err := l.repo.FacetDims(ctx)
 	if err != nil {

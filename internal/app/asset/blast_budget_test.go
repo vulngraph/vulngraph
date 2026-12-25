@@ -32,7 +32,7 @@ func TestBlastRadius_SentinelsDoNotSpendTheBudget(t *testing.T) {
 }
 
 // A container image's walk cut at the budget read "500 reachable" while its
-// graph drew 1,019 nodes: the cut hop's edges to dropped nodes were served,
+// graph drew about twice as many nodes: the cut hop's edges to dropped nodes were served,
 // and each dropped endpoint became a drawn node. A cut walk serves only edges
 // between the nodes it reports.
 func TestBlastRadius_CutWalkServesNoEdgeToADroppedNode(t *testing.T) {

@@ -401,12 +401,12 @@ test("iamLastUsedDays reads the root's last use and keeps unknown apart from nev
 
 // The landscape's statements cut themselves with LIMIT 60 and LIMIT 40, which
 // the engine does not flag, and it was labelled "the complete picture" while
-// showing 60 of 1,986 machine links. A cut statement is now counted.
+// showing 60 of 2,400 machine links. A cut statement is now counted.
 function landscapeHandler(opts: { federationFails?: boolean } = {}) {
   const node = (id: string, type: string) => ({ id, type, name: id, provider: "aws", account_id: "111122223333" });
   return http.post("/api/graph/cypher", async ({ request }) => {
     const { query } = (await request.json()) as { query: string };
-    if (query.includes("count(*)")) return HttpResponse.json({ nodes: [], edges: [], truncated: false, columns: ["n"], rows: [{ n: 1986 }] });
+    if (query.includes("count(*)")) return HttpResponse.json({ nodes: [], edges: [], truncated: false, columns: ["n"], rows: [{ n: 2400 }] });
     if (query.includes("FederatedAccess]")) {
       if (opts.federationFails) return HttpResponse.json({ type: "/errors/internal", title: "Internal", status: 500, detail: "boom" }, { status: 500 });
       return HttpResponse.json({ nodes: [node("repo", "github_repo"), node("role-0", "iam_role")], edges: [{ src_id: "repo", dst_id: "role-0", edge_type: "FederatedAccess" }], truncated: false });
@@ -423,9 +423,9 @@ function landscapeHandler(opts: { federationFails?: boolean } = {}) {
 test("the identity landscape says how much of the estate it shows", async () => {
   server.use(meHandler("viewer"), censusHandler(), emptyAssetsHandler(), landscapeHandler());
   renderApp("/investigate/identity");
-  // 60 shown of 1,986 machine links, plus the one federation link the
+  // 60 shown of 2,400 machine links, plus the one federation link the
   // uncut statement returned in full.
-  expect(await screen.findByText(/top 61 of 1,987 by role score/)).toBeInTheDocument();
+  expect(await screen.findByText(/top 61 of 2,401 by role score/)).toBeInTheDocument();
   expect(screen.queryByText(/complete picture/)).not.toBeInTheDocument();
 });
 

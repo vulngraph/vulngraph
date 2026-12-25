@@ -496,7 +496,7 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 
 // edgesWithin keeps the edges both of whose endpoints the walk reports. A hop
 // cut by the budget fetched edges to nodes it then dropped; served, they drew
-// a node per dropped endpoint, so a walk reporting 500 assets drew 1,019.
+// a node per dropped endpoint, so a walk reporting 500 assets drew about twice that.
 func edgesWithin(edges []Edge, kept map[string]bool) []Edge {
 	out := edges[:0]
 	for _, e := range edges {

@@ -44,7 +44,7 @@ func TestQueryTypes(t *testing.T) {
 }
 
 // A count of a type the load rule prunes says how much of the inventory the
-// graph holds, so 298 is not read as the estate's 368 security groups.
+// graph holds, so the graph's count is not read as the estate's.
 func TestRunCypher_CountOfAPrunedTypeSaysHowMuchTheGraphHolds(t *testing.T) {
 	cy := &perTypeCypher{loaded: map[string]int64{"security_group": 298, "github_repo": 3}, rows: []map[string]any{{"n": int64(298)}}}
 	h := cypherHandler(cy).WithAssetSummary(typeSummary{})

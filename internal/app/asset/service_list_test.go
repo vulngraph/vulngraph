@@ -610,8 +610,8 @@ func TestFacets(t *testing.T) {
 	require.Contains(t, got.Unknown, "environment")
 }
 
-// Inside the Cloud & infrastructure tab an account read 20,069 while the tab
-// held 19,806, and GitHub's code assets were offered as a provider: the
+// Inside the Cloud & infrastructure tab an account read more assets than the
+// whole tab held, and GitHub's code assets were offered as a provider: the
 // counts were estate-wide. ?kind= scopes every count and list to the kind;
 // the tabs' own counts stay estate-wide, and a bad kind is refused.
 // The tag filter's value counts sit beside the kind tab's other counts, so

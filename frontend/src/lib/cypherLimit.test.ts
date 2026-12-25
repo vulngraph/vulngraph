@@ -21,8 +21,8 @@ test("countQueryFor has no rewrite for a shape it cannot count", () => {
 });
 
 test("countFromRows reads n, and nothing else as a count", () => {
-  expect(countFromRows([{ n: 1986 }])).toBe(1986);
+  expect(countFromRows([{ n: 2400 }])).toBe(2400);
   expect(countFromRows([])).toBeUndefined();
   expect(countFromRows(undefined)).toBeUndefined();
-  expect(countFromRows([{ n: "1986" }])).toBeUndefined();
+  expect(countFromRows([{ n: "2400" }])).toBeUndefined();
 });

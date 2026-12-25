@@ -49,10 +49,14 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 		for _, fn := range out.Functions {
 			name := awssdk.ToString(fn.FunctionName)
 
-			vpcID, subnetIDs := "", ""
+			// security_groups is the function's ENI membership: SharedSecurityGroup
+			// joins it to the groups (connected_via_sg), the same key EC2 and RDS
+			// write. ListFunctions returns VpcConfig whole, so empty is observed.
+			vpcID, subnetIDs, sgIDs := "", "", ""
 			if fn.VpcConfig != nil {
 				vpcID = awssdk.ToString(fn.VpcConfig.VpcId)
 				subnetIDs = strings.Join(fn.VpcConfig.SubnetIds, ",")
+				sgIDs = strings.Join(fn.VpcConfig.SecurityGroupIds, ",")
 			}
 
 			a := asset.Asset{
@@ -73,7 +77,8 @@ func collectLambdaFunctions(ctx context.Context, client lambdaAPI, region, accou
 					"timeout":   strconv.Itoa(int(awssdk.ToInt32(fn.Timeout))),
 					"vpc_id":    vpcID,
 					// Joined to the subnets' zones after collection (stampLambdaAZCount).
-					"subnet_ids": subnetIDs,
+					"subnet_ids":      subnetIDs,
+					"security_groups": sgIDs,
 				},
 				DiscoveredAt: now,
 				LastSeen:     now,

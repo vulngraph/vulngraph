@@ -111,3 +111,31 @@ func TestCollectLambda_UnreadURLListingIsNotGradedNone(t *testing.T) {
 	require.Len(t, got, 1)
 	require.NotContains(t, got[0].Metadata, "public_access")
 }
+
+// A VPC function's security groups are its ENI membership. Only VpcId and
+// SubnetIds were read, so a VPC Lambda had no connected_via_sg edge and its
+// groups were pruned from the graph as memberless.
+func TestCollectLambda_RecordsVPCSecurityGroups(t *testing.T) {
+	client := lambdaEnvListing{fns: []lambdatypes.FunctionConfiguration{
+		{
+			FunctionName: awssdk.String("in-vpc"),
+			FunctionArn:  awssdk.String("arn:aws:lambda:eu-west-1:111111111111:function:in-vpc"),
+			VpcConfig: &lambdatypes.VpcConfigResponse{
+				VpcId:            awssdk.String("vpc-0example"),
+				SubnetIds:        []string{"subnet-0a"},
+				SecurityGroupIds: []string{"sg-0example1", "sg-0example2"},
+			},
+		},
+		{
+			FunctionName: awssdk.String("no-vpc"),
+			FunctionArn:  awssdk.String("arn:aws:lambda:eu-west-1:111111111111:function:no-vpc"),
+		},
+	}}
+	got, err := collectLambdaFunctions(context.Background(), client, "eu-west-1", "111111111111", time.Now())
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "sg-0example1,sg-0example2", got[0].Metadata["security_groups"])
+	sgs, observed := got[1].Metadata["security_groups"]
+	require.True(t, observed, "a function outside a VPC is observed to have no groups")
+	require.Empty(t, sgs)
+}

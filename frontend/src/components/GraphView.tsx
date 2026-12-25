@@ -17,7 +17,7 @@ import { computeAttackPaths, type AttackPath } from "./graph/attackPaths";
 import { edgeLabel, edgeType, isSentinelNode, shortenLabel, typeLabel } from "./graph/labels";
 import { AttackPathPanel } from "./graph/AttackPathPanel";
 import { NodeContextMenu, type MenuAction } from "./graph/NodeContextMenu";
-import { NodePeekPanel } from "./graph/NodePeekPanel";
+import { NodePeekPanel, nodeFacts } from "./graph/NodePeekPanel";
 import { AssetNode } from "./graph/AssetNode";
 import { RelationshipEdge } from "./graph/RelationshipEdge";
 import { SUPER_PREFIX, degreeMap, pathToTarget, flatLayout, groupedLayout } from "./graph/layout";
@@ -684,16 +684,9 @@ export function GraphView({
               label: "✦ Ask AI about this node",
               onClick: () => {
                 const n = menu.node;
-                const facts = [`Type: ${n.sub ?? "unknown"}`];
-                if (n.risk != null && n.risk > 0) facts.push(`Risk score: ${n.risk}`);
-                if (n.exposed) facts.push("internet-exposed");
-                if (n.hasKev) facts.push("KEV vulnerability");
-                if (n.exploitable) facts.push("exploitable");
-                if (n.toxicCombo) facts.push("toxic combo");
-                if (n.findings != null && n.findings > 0) facts.push(`${n.findings} findings`);
                 openAssistant({
                   subject: `Asset: ${n.label}`,
-                  facts,
+                  facts: nodeFacts(n),
                   question: "What is the risk and what attack paths lead from or to this asset?",
                 });
               },

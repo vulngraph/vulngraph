@@ -6,6 +6,22 @@ import { scoreTone } from "../../lib/format";
 
 export type PeekNeighbour = { rel: string; dir: "out" | "in"; node: GraphViewNode };
 
+// nodeFacts is what "Ask AI about this node" hands the assistant. The graph
+// risk score and the worst finding's score are separate facts with their own
+// names, so the assistant never reads max_score as the graph score.
+export function nodeFacts(node: GraphViewNode): string[] {
+  const facts = [`Type: ${node.sub ?? "unknown"}`];
+  if (node.graphScore != null) facts.push(`Graph risk score: ${node.graphScore}`);
+  if (node.risk != null && node.risk > 0) facts.push(`Worst finding score: ${node.risk}`);
+  if (node.exposed) facts.push("internet-exposed");
+  if (node.hasKev) facts.push("KEV vulnerability");
+  if (node.exploitable) facts.push("exploitable");
+  if (node.toxicCombo) facts.push("toxic combo");
+  if (node.findings != null && node.findings > 0) facts.push(`${node.findings} active finding${node.findings !== 1 ? "s" : ""}`);
+  if (node.provider) facts.push(`provider: ${node.provider}`);
+  return facts;
+}
+
 // NodePeekPanel shows a selected node's key facts inline (no navigation), with
 // its provenance, neighbours-by-relationship drill-down, and Expand / Open
 // actions. Pure presentation; the parent owns selection.
@@ -56,9 +72,17 @@ export function NodePeekPanel({
         {node.provider && <span className="uppercase text-text-2">{node.provider}</span>}
         {node.account && <span>acct <span className="text-text-2">{node.account}</span></span>}
       </div>
+      {/* Two different numbers: the graph risk score (n.score, what the library
+          queries filter and sort on) and the worst open finding's score
+          (max_score, what the canvas colours by). Each is named for what it is. */}
+      {node.graphScore != null && (
+        <div className={`mt-2 text-[11px] font-medium ${scoreTone(node.graphScore)}`}>
+          Graph risk score: {node.graphScore}
+        </div>
+      )}
       {node.risk != null && node.risk > 0 && (
-        <div className={`mt-2 text-[11px] font-medium ${scoreTone(node.risk)}`}>
-          Risk score: {node.risk}
+        <div className={`mt-1 text-[11px] font-medium ${scoreTone(node.risk)}`}>
+          Worst finding: {node.risk}
         </div>
       )}
       {(node.exposed || node.hasKev || node.exploitable || node.toxicCombo) && (
@@ -102,17 +126,9 @@ export function NodePeekPanel({
         {/* Ask AI — opens ChatPanel with this node's signals prefilled */}
         <button
           onClick={() => {
-            const facts = [`Type: ${node.sub ?? "unknown"}`];
-            if (node.risk != null && node.risk > 0) facts.push(`Risk score: ${node.risk}`);
-            if (node.exposed) facts.push("internet-exposed");
-            if (node.hasKev) facts.push("KEV vulnerability");
-            if (node.exploitable) facts.push("exploitable");
-            if (node.toxicCombo) facts.push("toxic combo");
-            if (node.findings != null && node.findings > 0) facts.push(`${node.findings} active finding${node.findings !== 1 ? "s" : ""}`);
-            if (node.provider) facts.push(`provider: ${node.provider}`);
             openAssistant({
               subject: `Asset: ${node.label}`,
-              facts,
+              facts: nodeFacts(node),
               question: "What is the risk and what attack paths lead from or to this asset?",
             });
           }}

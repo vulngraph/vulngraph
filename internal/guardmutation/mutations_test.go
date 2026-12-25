@@ -9121,11 +9121,18 @@ var mutations = []Mutation{
 		Why:  "a collector that ignores its deadline and returns nil is written as a complete sweep, so assets it never read are retired",
 	},
 	{
-		Guard: "TestReconcileDeletions_PartialResultRetiresNothing", Pkg: "./internal/jobs",
+		Guard: "TestReconcileDeletions_PartialSweepRetiresOnlyScopesReadInFull", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_reconcile.go",
-		Old:  "\tcanReconcile := !res.Partial\n",
-		New:  "\tcanReconcile := true\n",
-		Why:  "a partial sweep deletes stored assets and resolves their findings as resource_gone for things it simply did not read",
+		Old:  "\t\tif res.Partial && !sc.Family.PartialSweepSafe {\n\t\t\tcontinue\n\t\t}\n",
+		New:  "",
+		Why:  "a partial sweep retires a family whose completeness claim leans on the whole sweep having been read, resolving findings as resource_gone for things it did not read",
+	},
+	{
+		Guard: "TestReconcileDeletions_UndeliveredScopeRetiresNothing", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_reconcile.go",
+		Old:  "\treturn n >= se.Count\n",
+		New:  "\treturn true\n",
+		Why:  "a scope that claimed complete and then lost its payload reads every stored asset of its types as deleted",
 	},
 	{
 		Guard: "TestBackfilledChecksFP", Pkg: "./internal/jobs",

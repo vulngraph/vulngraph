@@ -262,7 +262,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               {blastHeading(blastDir, isPackage, 0).title}
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.assets.length - 1).count}` : "—"}</span>
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? `${blast.data.lower_bound || blast.data.truncated ? "at least " : ""}${blastHeading(blastDir, isPackage, blast.data.assets.length - 1).count}` : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">

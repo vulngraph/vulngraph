@@ -493,6 +493,26 @@ test("an asset the admin signal does not apply to shows no administrator row", a
   expect(screen.queryByText("Administrator")).not.toBeInTheDocument();
 });
 
+// A walk cut at its budget read "500 reachable" beside "Results truncated":
+// a cut walk is a floor, so its heading says "at least".
+test("a truncated walk's heading is a floor", async () => {
+  const reached = Array.from({ length: 3 }, (_, i) => ({ ...asset, id: `n${i}`, name: `n${i}` }));
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({
+        seed_id: "i-1", max_depth: 2, truncated: true, lower_bound: false, sentinels: [],
+        assets: [asset, ...reached],
+        edges: reached.map((r) => ({ src_id: "i-1", dst_id: r.id, edge_type: "x" })),
+      }),
+    ),
+  );
+  renderApp("/investigate/assets/i-1");
+  expect(await screen.findByText("at least 3 reachable")).toBeInTheDocument();
+  expect(screen.getByText(/Results truncated/)).toBeInTheDocument();
+});
+
 // The asset page never showed the owner GET /api/assets/{id} resolves, so a
 // tagged EC2 instance's team, or a repo's CODEOWNERS team, could not be seen.
 test("the details card shows the resolved owner, its source, and unknown when unresolved", async () => {

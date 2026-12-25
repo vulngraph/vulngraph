@@ -207,7 +207,10 @@ func TestPipelineThroughput(t *testing.T) {
 		require.Zero(t, missing)
 		public, err := svc.TryNodeSignals(ctx, "pod-0")
 		require.NoError(t, err)
-		require.Equal(t, 2, public.InternetHops)
+		// ingress-0's exposed_to_internet edge carries no public_access tier, so
+		// it is a possible seed (asset.ExposureEdgeTier) entering at
+		// possibleSeedDepth 1: ingress-0 1, routes_to service-0 2, targets pod-0 3.
+		require.Equal(t, 3, public.InternetHops)
 		private, err := svc.TryNodeSignals(ctx, "pod-10")
 		require.NoError(t, err)
 		require.Equal(t, graphstore.ReachNone, private.InternetHops)

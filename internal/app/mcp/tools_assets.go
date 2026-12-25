@@ -97,6 +97,20 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 	})
 }
 
+// AssetFacetReader reads the Assets page's filter counts. *asset.Lister
+// implements it.
+type AssetFacetReader interface {
+	Facets(ctx context.Context, kind asset.Kind) (asset.Facets, error)
+	TagValues(ctx context.Context, key string, kind asset.Kind) ([]asset.FacetCount, bool, error)
+}
+
+// WithAssetFacets lets get_asset_summary return the filter counts the Assets
+// page shows beside its filters, within a kind tab.
+func (h *Handler) WithAssetFacets(f AssetFacetReader) *Handler {
+	h.assetFacets = f
+	return h
+}
+
 // WithAssetSummary registers the read-only get_asset_summary tool.
 func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
 	h.assetSummary = s
@@ -105,14 +119,55 @@ func (h *Handler) WithAssetSummary(s AssetSummarizer) *Handler {
 		Annotations: annRead,
 		Description: "The inventory counts the Assets page shows: total assets, by provider and by type. " +
 			"Provider 'unattributed' is assets with no provider of their own (packages found in scanned container images; each location names its image's provider). " +
+			"With facets=true it adds facets, the filter counts beside the Assets page's filters (as GET /api/assets/facets), and with tag_key it adds tag_values, that key's most used values (as GET /api/assets/tag-values); " +
+			"both are counted within kind when it is given (resource, code, software or identity), the kind tab's own counts, else across every kind. " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",
-		InputSchema: objSchema(nil),
-		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+		InputSchema: objSchema(map[string]any{
+			"kind":    strProp("optional, with facets or tag_key: count within this kind (resource, code, software or identity)"),
+			"facets":  boolProp("optional: also return the filter counts (providers, types, accounts, regions, tag keys, owners)"),
+			"tag_key": strProp("optional: also return this tag key's most used values"),
+		}),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			kindArg, _ := args["kind"].(string)
+			wantFacets, _ := args["facets"].(bool)
+			tagKey, _ := args["tag_key"].(string)
+			var kind asset.Kind
+			if kindArg != "" {
+				k, ok := asset.ParseKind(kindArg)
+				if !ok {
+					return nil, fmt.Errorf("get_asset_summary: %w: kind must be one of resource, code, software, identity", errInvalidParams)
+				}
+				if !wantFacets && tagKey == "" {
+					return nil, fmt.Errorf("get_asset_summary: %w: kind scopes facets or tag_key; pass one of them", errInvalidParams)
+				}
+				kind = k
+			}
+			if (wantFacets || tagKey != "") && h.assetFacets == nil {
+				return nil, fmt.Errorf("get_asset_summary: %w: the filter counts are not available on this server", errInvalidParams)
+			}
 			sum, err := s.Summary(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_asset_summary: %w", err)
 			}
-			return asset.NewSummaryResponse(sum), nil
+			if !wantFacets && tagKey == "" {
+				return asset.NewSummaryResponse(sum), nil
+			}
+			out := map[string]any{"summary": asset.NewSummaryResponse(sum)}
+			if wantFacets {
+				f, err := h.assetFacets.Facets(ctx, kind)
+				if err != nil {
+					return nil, fmt.Errorf("get_asset_summary: %w", err)
+				}
+				out["facets"] = asset.NewFacetsResponse(f)
+			}
+			if tagKey != "" {
+				vals, truncated, err := h.assetFacets.TagValues(ctx, tagKey, kind)
+				if err != nil {
+					return nil, fmt.Errorf("get_asset_summary: %w", err)
+				}
+				out["tag_values"] = asset.NewTagValuesResponse(tagKey, vals, truncated)
+			}
+			return out, nil
 		},
 	})
 	return h

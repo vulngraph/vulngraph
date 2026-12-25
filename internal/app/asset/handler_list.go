@@ -369,11 +369,16 @@ func (h *Handler) TagValues(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to read tag values"))
 		return
 	}
+	writeJSON(r.Context(), w, http.StatusOK, NewTagValuesResponse(key, vals, truncated))
+}
+
+// NewTagValuesResponse shapes one tag key's values for the wire.
+func NewTagValuesResponse(key string, vals []FacetCount, truncated bool) TagValuesResponse {
 	resp := TagValuesResponse{Key: key, Truncated: truncated, Values: make([]facetValue, 0, len(vals))}
 	for _, v := range vals {
 		resp.Values = append(resp.Values, facetValue(v))
 	}
-	writeJSON(r.Context(), w, http.StatusOK, resp)
+	return resp
 }
 
 // NewFootprintResponse shapes one asset's footprint as its list row does.

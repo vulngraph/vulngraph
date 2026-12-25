@@ -209,6 +209,7 @@ type Handler struct {
 	assetPackageRisk asset.PackageRiskReader
 	assetSummary     AssetSummarizer       // inventory counts by type for get_graph_stats; nil => by_type known=false
 	queueClusters    finding.QueueClusters // list_findings' cluster argument; nil => cluster is refused
+	assetFacets      AssetFacetReader      // get_asset_summary's facets and tag_values; nil => refused
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {

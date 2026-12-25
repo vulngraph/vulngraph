@@ -182,3 +182,44 @@ func TestRunCypher_MissingParametersAreNamed(t *testing.T) {
 	require.Nil(t, resp.Error)
 	require.Equal(t, 1, runner.calls)
 }
+
+// resultCypher answers every query with res.
+type resultCypher struct{ res explore.Result }
+
+func (f resultCypher) RunCypher(context.Context, string, int, int) (explore.Result, error) {
+	return f.res, nil
+}
+
+// A node comes back under the schema's names and types, so an agent can copy
+// a value straight into a query: flags are INT32 0/1, encrypted is 0/1/2, and
+// a zero flag is present rather than omitted.
+func TestRunCypher_NodesUseSchemaNamesAndTypes(t *testing.T) {
+	ec2 := explore.Node{ID: "i-0example", Type: "ec2_instance", Name: "web", Provider: "aws", AccountID: "111111111111",
+		Score: 80, Exposed: true, ToxicCombo: true, Public: true, Encryption: explore.EncryptionUnknown, MaxScore: 64,
+		InternetHops: explore.NewReachDistance(0)}
+	role := explore.Node{ID: "arn:aws:iam::111111111111:role/app", Type: "iam_role", Name: "app", Provider: "aws", TrustEntry: "service"}
+	repo := explore.Node{ID: "example-org/repo", Type: "github_repo", Name: "repo", Provider: "github"}
+	h := cypherHandler(resultCypher{explore.Result{Nodes: []explore.Node{ec2, role, repo}}})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (a) RETURN a LIMIT 3"})
+	nodes := out["nodes"].([]any)
+	require.Len(t, nodes, 3)
+
+	a := nodes[0].(map[string]any)
+	for k, want := range map[string]float64{"exposed": 1, "toxic_combo": 1, "public": 1, "has_kev": 0, "exploitable": 0,
+		"encrypted": 2, "score": 80, "max_score": 64, "privesc_count": 0, "public_tier": 0, "internet_hops": 0} {
+		require.Equal(t, want, a[k], k)
+	}
+	require.NotContains(t, a, "encryption", "the column is named encrypted")
+
+	r := nodes[1].(map[string]any)
+	require.Equal(t, "service", r["trust_entry"])
+	require.Equal(t, float64(0), r["exposed"])
+	require.Equal(t, float64(-2), r["internet_hops"], "unmeasured reach stays -2")
+	require.NotContains(t, r, "encrypted", "IamRole declares no encrypted column")
+
+	g := nodes[2].(map[string]any)
+	require.Equal(t, "example-org/repo", g["id"])
+	require.Equal(t, "github", g["provider"])
+	require.NotContains(t, g, "exposed", "Repo declares no signal columns")
+	require.NotContains(t, g, "score")
+}

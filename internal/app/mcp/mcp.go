@@ -61,6 +61,8 @@ func runCypherDescription() string {
 		"Traversable relationships (FROM→TO): " + strings.Join(rels, ", ") + ". " +
 		"Flag properties (" + strings.Join(graphschema.QueryableFlagProps(), ", ") + ") are INT32: compare with = 1, not = true. " +
 		"Every node has an id; get_graph_schema lists every property, with types and meanings. " +
+		"A returned node carries its label's columns under their schema names and types (flags 0/1, encrypted 0/1/2, zeros included); " +
+		"RETURN a property (a.expires_at, r.is_admin) for a column the node payload leaves out. " +
 		"For confirmed direct internet exposure, require exposed = 1 on the source node. Exposure edges also represent possible public access. " +
 		"Check a query first with validate_cypher; a refused query comes back as invalid params with schema hints. " +
 		"It takes no parameter values: write each value into the query as a literal; a query that references $name is refused as invalid params naming it. " +
@@ -342,7 +344,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 					return nil, err
 				}
 				out := map[string]any{
-					"nodes":     res.Nodes,
+					"nodes":     cypherNodes(res.Nodes),
 					"edges":     res.Edges,
 					"truncated": res.Truncated,
 					"count":     map[string]int{"nodes": len(res.Nodes), "edges": len(res.Edges)},

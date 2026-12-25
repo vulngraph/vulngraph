@@ -9,6 +9,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/cypher"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 const toolValidateCypher = "validate_cypher"
@@ -112,4 +113,89 @@ func cypherRPCError(err error, args map[string]any) *rpcError {
 			"query timed out after %s; add a LIMIT, anchor the MATCH on an id, or bound variable-length paths", explore.CypherQueryTimeout)}
 	}
 	return nil
+}
+
+// cypherNode renders a run_cypher node with the graph schema's property names
+// and types, the ones get_graph_schema lists and a query filters on: flags
+// are INT32 0/1, encrypted is 0/1/2, and every column the node's label
+// declares is present, zero included, so an absent field never stands in for
+// 0. A declared column the node payload does not carry (expires_at, is_admin,
+// a package's version, …) is left out: RETURN it as a property to read it.
+// id, type and name always lead; public_ip and domain are inventory
+// addresses attached after the query, not graph columns.
+func cypherNode(n explore.Node) map[string]any {
+	out := map[string]any{"id": n.ID, "type": n.Type, "name": n.Name}
+	if n.PublicIP != "" {
+		out["public_ip"] = n.PublicIP
+	}
+	if n.Domain != "" {
+		out["domain"] = n.Domain
+	}
+	label, ok := graphschema.NodeLabelByName(graphschema.LabelForAssetType(n.Type))
+	if !ok {
+		return out
+	}
+	for _, p := range label.Props {
+		if v, ok := cypherNodeProp(n, p.Name); ok {
+			out[p.Name] = v
+		}
+	}
+	return out
+}
+
+func cypherNodeProp(n explore.Node, name string) (any, bool) {
+	flag := func(b bool) int {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	switch name {
+	case "provider":
+		return n.Provider, true
+	case "region":
+		return n.Region, true
+	case "account_id":
+		return n.AccountID, true
+	case "score":
+		return n.Score, true
+	case "max_score":
+		return n.MaxScore, true
+	case "privesc_count":
+		return n.PrivescCount, true
+	case "public_tier":
+		return n.PublicTier, true
+	case "internet_hops":
+		return n.InternetHops.Value(), true
+	case "exposed":
+		return flag(n.Exposed), true
+	case "has_kev":
+		return flag(n.HasKEV), true
+	case "exploitable":
+		return flag(n.Exploitable), true
+	case "toxic_combo":
+		return flag(n.ToxicCombo), true
+	case "public":
+		return flag(n.Public), true
+	case "trust_entry":
+		return n.TrustEntry, true
+	case "encrypted":
+		switch n.Encryption {
+		case explore.EncryptionUnencrypted:
+			return 0, true
+		case explore.EncryptionEncrypted:
+			return 1, true
+		case explore.EncryptionUnknown:
+			return 2, true
+		}
+	}
+	return nil, false
+}
+
+func cypherNodes(nodes []explore.Node) []map[string]any {
+	out := make([]map[string]any, len(nodes))
+	for i, n := range nodes {
+		out[i] = cypherNode(n)
+	}
+	return out
 }

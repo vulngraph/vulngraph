@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import {
   ShieldAlert, Plus, Trash2, Check, X, ExternalLink, Globe, AlertTriangle, Radar, Network, MessageSquare,
@@ -261,8 +261,18 @@ function CandidatesTab() {
   const [status, setStatus] = useState("pending");
   const { data, isLoading, isError } = usePhishingCandidates(status);
   const { data: autoData } = usePhishingCandidates("auto_dismissed");
+  const domains = useMonitoredDomains();
   const candidates = data?.candidates ?? [];
   const autoCount = autoData?.total ?? 0;
+  // An empty pending queue only means "scanned, nothing found" when there is
+  // something to scan for: with no monitored domain the CT-log scan has no
+  // names to compare, and with the list unreadable that is unknown.
+  const monitored = domains.data?.domains.length;
+  const pendingEmpty =
+    domains.isError ? "No pending phishing candidates, but the monitored-domain list could not be read, so whether any domain is being scanned is unknown."
+    : monitored === 0 ? "Phishing monitoring is not running: no domain is monitored, so there is nothing to compare certificates against. Add a domain in the Monitored Domains tab to start the CT-log scan."
+    : autoCount > 0 ? `No domains are awaiting review. ${autoCount} look-alike${autoCount === 1 ? " was" : "s were"} cleared automatically — see "Cleared".`
+    : "No pending phishing candidates. Look-alike domains of the domains you monitor appear here when found in CT logs.";
 
   return (
     <div>
@@ -291,13 +301,11 @@ function CandidatesTab() {
         <ErrorNote message="Could not load phishing candidates — the service may be temporarily busy. Refresh to retry." />
       )}
 
-      {!isLoading && !isError && candidates.length === 0 && (
+      {!isLoading && !isError && candidates.length === 0 && (status !== "pending" || !domains.isLoading) && (
         <Empty
           message={
             status === "pending"
-              ? autoCount > 0
-                ? `No domains are awaiting review. ${autoCount} look-alike${autoCount === 1 ? " was" : "s were"} cleared automatically — see "Cleared".`
-                : "No pending phishing candidates. Look-alike domains appear here when found in CT logs — add domains to monitor in the Monitored Domains tab."
+              ? pendingEmpty
               : `No ${(STATUS_TABS.find((t) => t.key === status)?.label ?? status).toLowerCase()} candidates.`
           }
         />
@@ -458,8 +466,17 @@ function AttackSurface() {
   );
 }
 
+// domainTab reads ?tab=, so a link or a reload opens the tab it names; an
+// unknown value opens the phishing queue.
+export function domainTab(search: Record<string, unknown>): Tab {
+  return search.tab === "surface" || search.tab === "domains" ? search.tab : "candidates";
+}
+
 export function DomainMonitor() {
-  const [tab, setTab] = useState<Tab>("candidates");
+  const { location } = useRouterState();
+  const navigate = useNavigate();
+  const tab = domainTab(location.search as Record<string, unknown>);
+  const setTab = (t: Tab) => void navigate({ to: "/investigate/domains", search: t === "candidates" ? {} : { tab: t } });
   const { data: candData } = usePhishingCandidates("pending");
   const { data: domData } = useMonitoredDomains();
   const pendingCount = candData?.total ?? 0;
@@ -516,7 +533,9 @@ export function DomainMonitor() {
       {tab === "surface"    && <AttackSurface />}
       {tab === "domains"    && <MonitoredDomainsTab />}
 
-      {/* How it works */}
+      {/* How phishing detection works: about the CT-log scan, so not on the
+          attack-surface graph. */}
+      {tab !== "surface" && (
       <div className="mt-4 rounded-lg border border-border-subtle bg-surface/50 p-4 text-[11px] text-text-3">
         <div className="mb-1 flex items-center gap-1.5 font-medium text-text-2">
           <AlertTriangle className="h-3.5 w-3.5 text-amber" />
@@ -537,6 +556,7 @@ export function DomainMonitor() {
         candidate to flag it for takedown, or dismiss false positives — a dismissal now
         sticks across scans.
       </div>
+      )}
     </div>
   );
 }

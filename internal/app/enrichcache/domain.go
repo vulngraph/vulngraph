@@ -141,7 +141,11 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // image lineage reaches it. And a workload that runs a container image
 // (runs_image, runs_container) counts as its dependent, which moves the stored
 // safety class of the images and containers workloads run.
-const LogicVersion = "v26"
+// v30: a leaked secret that is the identifier half of a credential pair (an
+// OAuth client ID, an access key ID) is contained and floored into reasoning,
+// not must_fix: it authenticates nothing, and its paired secret is graded on
+// its own finding.
+const LogicVersion = "v30"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

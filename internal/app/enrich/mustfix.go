@@ -480,6 +480,22 @@ func isTestModeCredential(f finding.Finding) bool {
 	return slices.Contains(tokens, "test")
 }
 
+// isCredentialIdentifier reports whether a leaked secret is the identifier
+// half of a credential pair rather than a secret: an OAuth client ID, an
+// access key ID (AWS, Google Cloud Storage HMAC and the like). The secret_type
+// slug names it ("google_oauth_client_id", "aws_access_key_id",
+// "google_cloud_storage_user_access_key_id"). An identifier alone
+// authenticates nothing; its paired secret, when leaked too, is a finding of
+// its own (aws_secret_access_key, google_oauth_client_secret), and that one is
+// graded as the working credential it may be.
+func isCredentialIdentifier(f finding.Finding) bool {
+	if !isSecretFinding(f) {
+		return false
+	}
+	slug := strings.ToLower(f.CheckID)
+	return strings.HasSuffix(slug, "_client_id") || strings.HasSuffix(slug, "_key_id")
+}
+
 // secretValidityInactive reports whether GitHub's validity check found a
 // leaked secret no longer works (finding.SecretValidityKey). Only "inactive"
 // counts: "unknown" and an absent verdict say nothing either way.
@@ -499,7 +515,7 @@ func secretValidityActive(f finding.Finding) bool {
 // counts. SignalFloor uses the same predicate, so the score and the class
 // cannot disagree about which keys are not live.
 func credentialNotLive(f finding.Finding) bool {
-	return isTestModeCredential(f) || secretValidityInactive(f)
+	return isCredentialIdentifier(f) || isTestModeCredential(f) || secretValidityInactive(f)
 }
 
 // secretAudience is the reason-string wording for who can read a repository of
@@ -538,7 +554,8 @@ var secretAudience = map[string]struct{ repo, testMode, readers string }{
 //     bounded. GitHub's "internal" visibility (Enterprise Cloud/Server) lets
 //     every member of the enterprise read the repo, a wider audience than
 //     private, so it is never graded below private.
-//   - test-mode credential, or validity inactive (any known visibility) →
+//   - the identifier half of a credential pair (isCredentialIdentifier), a
+//     test-mode credential, or validity inactive (any known visibility) →
 //     contained: it can leak internal logic/config but is not a working
 //     production key. contained is the "real but capped" bucket, reserved here
 //     for keys known not to be live.
@@ -558,6 +575,8 @@ func assessGHASSecretsMustFix(f finding.Finding, seed asset.Asset) (class, reaso
 		urgent = MustFix
 	}
 	switch {
+	case isCredentialIdentifier(f):
+		return MustFixContained, "credential identifier exposed in " + aud.repo + " — an ID (an OAuth client ID or an access key ID) authenticates nothing without its paired secret, which is graded on its own finding when it leaked too"
 	case isTestModeCredential(f):
 		return MustFixContained, "test-mode credential exposed in " + aud.repo + " — " + aud.testMode + ", but not a live-credential risk"
 	case secretValidityInactive(f):

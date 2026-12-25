@@ -75,8 +75,9 @@ func signalFloor(f finding.Finding) int {
 	switch {
 	case isSecretFinding(f):
 		// A leaked credential that may still work is act-now. High/critical →
-		// actionable. One known not to work — a provider's test-mode key, or one
-		// GitHub's validity check reports inactive — is floored into reasoning
+		// actionable. One known not to work — the identifier half of a pair, a
+		// provider's test-mode key, or one GitHub's validity check reports
+		// inactive — is floored into reasoning
 		// only, matching the contained class the must-fix classifier gives it
 		// (credentialNotLive): an actionable floor here would leave it
 		// "contained" and High at once. Unknown validity keeps the actionable

@@ -108,15 +108,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCypherPromptWorldOpenViasMatchSchema", Pkg: "./internal/reason",
 		File: "internal/reason/translate.go",
-		Old:  "const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open']`",
-		New:  "const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open']`",
+		Old:  "const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open', 'aws_lb_listener_world_open']`",
+		New:  "const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open', 'aws_lb_listener_world_open']`",
 		Why:  "a world-open GCP firewall rule is not in the translator's evidence, so a 0.0.0.0/0 question misses every GCP instance it opens",
 	},
 	{
 		Guard: "TestWorldOpenViasMatchSchema", Pkg: "./internal/app/correlate",
 		File: "internal/graphschema/exposure.go",
-		Old:  "var WorldOpenExposureVias = []string{\"aws_sg_world_open\", \"azure_nsg_world_open\", \"gcp_firewall_open\"}",
-		New:  "var WorldOpenExposureVias = []string{\"aws_sg_world_open\", \"azure_nsg_world_open\"}",
+		Old:  "var WorldOpenExposureVias = []string{\"aws_sg_world_open\", \"azure_nsg_world_open\", \"gcp_firewall_open\", \"aws_lb_listener_world_open\"}",
+		New:  "var WorldOpenExposureVias = []string{\"aws_sg_world_open\", \"azure_nsg_world_open\", \"aws_lb_listener_world_open\"}",
 		Why:  "a world-open via a producer writes is missing from the schema's list, so its exposures never read as world-open",
 	},
 	{

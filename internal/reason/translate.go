@@ -65,7 +65,7 @@ ORDER BY t.score DESC LIMIT 50
 
 `
 
-const cypherPromptSentinel = `Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. "Exposed", "internet-exposed", "internet-facing", "public-facing" and "reachable from the internet" mean EVERY exposure tier: match the ExposedToInternet (or ExposedToInternetK8sWorkload) edge to the sentinel and do NOT require exposed: 1. exposed = 1 is the confirmed tier only; load balancers, ECS services and API gateways stay possible-tier until a path evaluator proves them, so requiring it returns none of them. Require exposed: 1 on the source node only when the question asks for confirmed exposure. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
+const cypherPromptSentinel = `Special sentinel: Asset {id: 'internet'} — the target of confirmed and possible exposure edges. "Exposed", "internet-exposed", "internet-facing", "public-facing" and "reachable from the internet" mean EVERY exposure tier: match the ExposedToInternet (or ExposedToInternetK8sWorkload) edge to the sentinel and do NOT require exposed: 1. exposed = 1 is the confirmed tier only; many load balancers, ECS services and API gateways are possible-tier (their listeners, security groups or routes are gated or unread), so requiring it drops them. Require exposed: 1 on the source node only when the question asks for confirmed exposure. A positive internet_hops value is a weighted reach distance and can also represent possible public access.
 No edge runs from a security group to the internet: a rule open to 0.0.0.0/0 or ::/0 shows as the ExposedToInternet edge of the asset it admits, whose via names the open rule: ` + worldOpenVias + `.
 
 `
@@ -73,7 +73,7 @@ No edge runs from a security group to the internet: a rule open to 0.0.0.0/0 or 
 // worldOpenVias is graphschema.WorldOpenViaList() written out, because the
 // regression corpus reads the prompt's constants as literals;
 // TestCypherPromptWorldOpenViasMatchSchema pins the copy.
-const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open']`
+const worldOpenVias = `['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open', 'aws_lb_listener_world_open']`
 
 const cypherPromptExamples = `
 EXAMPLES:

@@ -36,7 +36,7 @@ func TestFilterWarnings(t *testing.T) {
 		// every address; no security group has an edge to the internet.
 		{"world-open dropped", "Security groups open to 0.0.0.0/0", "MATCH (sg:Asset {type: 'security_group'})-[:ExposedToInternet]->(:Asset {id: 'internet'}) RETURN sg", 1},
 		{"world-open applied by the via", "Security groups open to 0.0.0.0/0",
-			"MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE e.via IN ['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open'] RETURN a", 0},
+			"MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'}) WHERE e.via IN ['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open', 'aws_lb_listener_world_open'] RETURN a", 0},
 		{"exposure applied by the sentinel", "assets reachable from the internet", "MATCH (i:Asset {id: 'internet'})<-[r]-(a) RETURN a", 0},
 		{"exposure applied by a k8s rel", "exposed workloads", "MATCH (w)-[:ExposedToInternetK8sWorkload]->(i) RETURN w", 0},
 		{"exposure applied in a spec traversal", "exposed instances", `{"seed":{"types":["ec2_instance"]},"traverse":[{"edge_types":["ExposedToInternet"]}]}`, 0},

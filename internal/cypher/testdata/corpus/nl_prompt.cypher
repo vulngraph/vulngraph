@@ -14,7 +14,7 @@ ORDER BY a.score DESC LIMIT 50
 
 // vulngraph-corpus: security groups open to 0.0.0.0/0
 MATCH (a:Asset)-[e:ExposedToInternet]->(:Asset {id: 'internet'})
-WHERE e.via IN ['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open']
+WHERE e.via IN ['aws_sg_world_open', 'azure_nsg_world_open', 'gcp_firewall_open', 'aws_lb_listener_world_open']
 MATCH (a)-[c:ConnectedViaSG]->(sg:Asset {type: 'security_group'})
 RETURN a, e, c, sg
 ORDER BY a.score DESC LIMIT 50

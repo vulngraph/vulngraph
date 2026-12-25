@@ -21,6 +21,7 @@ func TestCollectInstances_PostureFields(t *testing.T) {
 				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameStopped},
 				MetadataOptions: &ec2types.InstanceMetadataOptionsResponse{
 					HttpTokens: ec2types.HttpTokensStateOptional, HttpEndpoint: ec2types.InstanceMetadataEndpointStateDisabled,
+					HttpPutResponseHopLimit: awssdk.Int32(2),
 				},
 				VirtualizationType:    ec2types.VirtualizationTypeParavirtual,
 				NetworkInterfaces:     []ec2types.InstanceNetworkInterface{{}, {}},
@@ -48,6 +49,7 @@ func TestCollectInstances_PostureFields(t *testing.T) {
 	}
 	stopped := meta["i-stopped"]
 	require.Equal(t, "disabled", stopped["http_endpoint"])
+	require.Equal(t, "2", stopped["http_put_response_hop_limit"], "a hop limit above 1 lets a container reach IMDSv2")
 	require.Equal(t, "paravirtual", stopped["virtualization_type"])
 	require.Equal(t, "2", stopped["eni_count"])
 	require.Equal(t, "2024-01-02T03:04:05Z", stopped["stopped_at"])
@@ -56,6 +58,7 @@ func TestCollectInstances_PostureFields(t *testing.T) {
 
 	running := meta["i-running"]
 	require.NotContains(t, running, "http_endpoint", "no metadata options observed")
+	require.NotContains(t, running, "http_put_response_hop_limit", "no metadata options observed")
 	require.NotContains(t, running, "stopped_at")
 	require.Equal(t, "0", running["eni_count"])
 }

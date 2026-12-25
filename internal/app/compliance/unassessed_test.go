@@ -143,11 +143,17 @@ func TestConnectorSweeps(t *testing.T) {
 	// a cutoff from them would drop that region's live rows.
 	skipping := ok
 	skipping.ID, skipping.PartialStreak = "skipping", 2
+	// A complete sync that leaves regions out (excluded by an admin, or
+	// unreachable) never read them: their rows are kept, not swept.
+	gaps := ok
+	gaps.ID, gaps.ExcludedRegions, gaps.UnreachableRegions = "gaps", []string{"eu-south-2"}, []string{"me-south-1"}
 	disabled := ok
 	disabled.ID, disabled.Enabled = "disabled", false
 	unnamed := ok
 	unnamed.ID = ""
-	require.Equal(t, []ConnectorSweep{{ConnectorID: "ok", Before: syncedAt.Add(-SweepAllowance)}},
-		connectorSweeps([]connector.Connector{ok, never, stale, partial, skipping, disabled, unnamed}, now))
+	require.Equal(t, []ConnectorSweep{
+		{ConnectorID: "ok", Before: syncedAt.Add(-SweepAllowance)},
+		{ConnectorID: "gaps", Before: syncedAt.Add(-SweepAllowance), Unread: []string{"eu-south-2", "me-south-1"}},
+	}, connectorSweeps([]connector.Connector{ok, never, stale, partial, skipping, gaps, disabled, unnamed}, now))
 	require.Equal(t, 30*time.Hour, SweepAllowance)
 }

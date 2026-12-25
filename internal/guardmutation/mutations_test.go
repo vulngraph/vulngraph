@@ -14590,8 +14590,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
 		File: "internal/app/compliance/repo.go",
-		Old:  "OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep])",
-		New:  "OR 1)",
+		Old:  "OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep]\n",
+		New:  "OR 1\n",
 		Why:  "the sample read keeps every row its connector's latest successful sync did not see, so a deleted resource still holds a control back",
 	},
 	// ── Finding page wording, dependents, rationale fences, page-band
@@ -14794,6 +14794,21 @@ var mutations = []Mutation{
 		Old:  "// version's fingerprint and keep a re-score pass open.\n\t\tw.forgetFingerprint(ctx, f.ID)\n",
 		New:  "// version's fingerprint and keep a re-score pass open.\n",
 		Why:  "an alert-only finding's old-version cache entry is counted stale forever, so the re-score pass never completes",
+	},
+	// ── Stacked on entity context: excluded regions are never swept ─────────
+	{
+		Guard: "TestConnectorSweeps", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/service_evidence.go",
+		Old:  "Before: c.LastSuccessAt.Add(-SweepAllowance), Unread: unread})",
+		New:  "Before: c.LastSuccessAt.Add(-SweepAllowance), Unread: unread[:0]})",
+		Why:  "a complete sync that leaves an excluded or unreachable region out drops that region's live rows as unseen, so its control can pass",
+	},
+	{
+		Guard: "TestInventorySamplesDropsUnseenRows", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/repo.go",
+		Old:  "\t\t\t\t\t\tOR has(CAST(? AS Array(Array(String)))[sweep], region))",
+		New:  "\t\t\t\t\t\tOR (has(CAST(? AS Array(Array(String)))[sweep], region) AND 0))",
+		Why:  "the sample read drops a region's rows that the connector's sync never read, so an unread region reads as clean",
 	},
 }
 

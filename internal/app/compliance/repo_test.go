@@ -12,7 +12,8 @@ import (
 func TestInventorySamplesDropsUnseenRows(t *testing.T) {
 	for name, pin := range map[string]string{
 		"the row's connector is looked up among the sweeps": "(indexOf(CAST(? AS Array(String)), JSONExtractString(metadata, 'prov_connector_id')) AS sweep) = 0",
-		"a swept connector's row is kept only when seen":    "OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep])",
+		"a swept connector's row is kept only when seen":    "OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep]",
+		"a row in a region its sync leaves out is kept":     "OR has(CAST(? AS Array(Array(String)))[sweep], region))",
 		"each sample counts and names its members":          "count() AS members,",
 	} {
 		if !strings.Contains(inventorySamples, pin) {

@@ -243,7 +243,7 @@ checks give (`unassessed_checks[].reason`) and what unblocks it; a check missing
 assets that lack it (`assets`, and up to 10 `asset_ids`). An asset row whose connector's latest
 sync completed in full and did not see it (last seen more than 30 hours, the 24-hour stale window plus the
 6-hour restamp interval, before that sync) is a deleted resource, not inventory, and never holds a
-control back. A partial sync skipped scopes, so after one no row is dropped. A control whose every check reads a cloud with no connector and no inventory is
+control back. A partial sync skipped scopes, so after one no row is dropped, and a row in a region the sync leaves out (excluded by an admin, or unreachable) is never dropped either: that sync never read it. A control whose every check reads a cloud with no connector and no inventory is
 `out_of_scope`, counted apart (`out_of_scope`) and listed collapsed at the bottom; it is never a pass
 and never a gap. Framework tags (CIS, SOC2, PCI-DSS, HIPAA) filter the page and show coverage
 counts, not a score; a framework with no control in scope is not offered. PCI-DSS and HIPAA apply

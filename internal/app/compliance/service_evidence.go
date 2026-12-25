@@ -137,7 +137,8 @@ func connectorSweeps(conns []connector.Connector, now time.Time) []ConnectorSwee
 		if c.ID == "" || !c.Enabled || c.LastSuccessAt == nil || c.PartialStreak != 0 || connectorStaleReason(c, now) != "" {
 			continue
 		}
-		out = append(out, ConnectorSweep{ConnectorID: c.ID, Before: c.LastSuccessAt.Add(-SweepAllowance)})
+		unread := append(slices.Clip(c.ExcludedRegions), c.UnreachableRegions...)
+		out = append(out, ConnectorSweep{ConnectorID: c.ID, Before: c.LastSuccessAt.Add(-SweepAllowance), Unread: unread})
 	}
 	return out
 }

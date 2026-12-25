@@ -235,4 +235,19 @@ func TestCHInventory_SamplesNameMembersAndDropUnseenRows(t *testing.T) {
 	require.Len(t, mine, 1, "one evidence shape")
 	require.Equal(t, 4, mine[0].Members, "the row the swept connector's sync did not see is not inventory")
 	require.ElementsMatch(t, []string{ids[0], ids[1], ids[3], ids[4]}, mine[0].MemberIDs)
+
+	// A region the swept connector's sync leaves out (excluded or
+	// unreachable) was never read: its rows stay inventory. The old row is in
+	// the zero region "", which is not among the unread regions here, so the
+	// sweep names one that matches it.
+	kept, err := NewCHInventory(ch).Samples(ctx, EvidenceSpec{Types: []string{"s3_bucket"}, Keys: []string{marker},
+		Sweeps: []ConnectorSweep{{ConnectorID: swept, Before: now.Add(-time.Hour), Unread: []string{""}}}})
+	require.NoError(t, err)
+	members := 0
+	for _, sm := range kept {
+		if _, ok := sm.Metadata[marker]; ok {
+			members += sm.Members
+		}
+	}
+	require.Equal(t, 5, members, "a row in a region its sync leaves out is not dropped as unseen")
 }

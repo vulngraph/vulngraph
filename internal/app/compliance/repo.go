@@ -52,11 +52,13 @@ import (
 // inventory: spec.Sweeps binds as two parallel arrays (connector IDs, then
 // each one's cutoff in Unix seconds), and a row whose latest
 // prov_connector_id is among them with a last_seen before that cutoff is
-// left out. A row naming no listed connector stays (nothing says it is gone).
+// left out. A row naming no listed connector stays (nothing says it is gone),
+// and so does one in a region its connector's sync leaves out (a third
+// parallel array, each sweep's unread regions): that sync never read it.
 //
 // Placeholders bind in text order: value keys, probe providers, probe types,
-// probe key sets, then the type set twice, then the sweep connectors and
-// cutoffs.
+// probe key sets, then the type set twice, then the sweep connectors,
+// cutoffs and unread regions.
 //
 // Not a const: it concatenates asset.InventoryReadCond, a package-level var.
 var inventorySamples = `SELECT provider, type,
@@ -80,11 +82,13 @@ var inventorySamples = `SELECT provider, type,
 				SELECT id, provider, type,
 					arraySort(arrayFilter(kv -> has([%[2]s], kv.1), JSONExtractKeysAndValues(metadata, 'String'))) AS raw
 				FROM (
-					SELECT id, asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata FROM (
+					SELECT id, asset_provider AS provider, asset_type AS type, latest_seen AS last_seen, asset_md AS metadata,
+						asset_region AS region FROM (
 						SELECT id,
 							argMax(provider, synced_at) AS asset_provider,
 							argMax(type, synced_at) AS asset_type,
 							argMax(metadata, synced_at) AS asset_md,
+							argMax(region, synced_at) AS asset_region,
 							max(last_seen) AS latest_seen
 						FROM assets
 						WHERE type IN (%[1]s)
@@ -93,7 +97,8 @@ var inventorySamples = `SELECT provider, type,
 				)
 				WHERE type IN (%[1]s) AND ` + asset.InventoryReadCond + `
 					AND ((indexOf(CAST(? AS Array(String)), JSONExtractString(metadata, 'prov_connector_id')) AS sweep) = 0
-						OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep])
+						OR toUnixTimestamp(last_seen) >= CAST(? AS Array(Int64))[sweep]
+						OR has(CAST(? AS Array(Array(String)))[sweep], region))
 			)
 		)
 	)
@@ -186,11 +191,12 @@ func (r *CHInventory) Samples(ctx context.Context, spec EvidenceSpec) ([]Sample,
 	valueKeys := append([]string{}, spec.ValueKeys...) // never nil: binds as []
 	args := []any{valueKeys, probeProviders, probeTypes, probeKeys}
 	args = append(append(append(args, keyArgs...), typeArgs...), typeArgs...)
-	sweepIDs, sweepCutoffs := []string{}, []int64{} // never nil: binds as []
+	sweepIDs, sweepCutoffs, sweepUnread := []string{}, []int64{}, [][]string{} // never nil: binds as []
 	for _, sw := range spec.Sweeps {
 		sweepIDs, sweepCutoffs = append(sweepIDs, sw.ConnectorID), append(sweepCutoffs, sw.Before.Unix())
+		sweepUnread = append(sweepUnread, append([]string{}, sw.Unread...))
 	}
-	args = append(args, sweepIDs, sweepCutoffs)
+	args = append(args, sweepIDs, sweepCutoffs, sweepUnread)
 	var out []Sample
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		for rows.Next() {

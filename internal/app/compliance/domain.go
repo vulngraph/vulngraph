@@ -103,6 +103,10 @@ type EvidenceSpec struct {
 type ConnectorSweep struct {
 	ConnectorID string
 	Before      time.Time
+	// Unread are the regions its sync leaves out as a known coverage gap
+	// (excluded by an admin, or unreachable): a row there was not read, so
+	// it is never dropped as one the sync did not see.
+	Unread []string
 }
 
 // ProbeSet is one multi-key check's RequiredKeys, on the assets it applies to

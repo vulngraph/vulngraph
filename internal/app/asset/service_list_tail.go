@@ -8,7 +8,10 @@ import (
 
 // A ranked order (risk, findings) lists the resources the finding store
 // ranked, worst first, and then its tail: every other asset matching the
-// filters, newest first, with its risk read per row. So the default risk
+// filters, with its risk read per row. The risk order's tail is ordered by
+// the stored risk, highest first and unknown last (SortStoredRisk), so a
+// truncated ranking does not fall back to id order among scored rows; the
+// findings order's tail is newest first. So the default risk
 // order puts the unscored assets last instead of leaving them out. A finding
 // selection (KEV, must-fix, a band, a score floor) has no tail: an asset with
 // no finding cannot match it.
@@ -53,7 +56,7 @@ func (l *Lister) tailOr(ctx context.Context, req ListRequest, f Filter, page Pag
 }
 
 // tail reads a page of a ranked order's tail: the assets matching f that the
-// ranking did not include, in last-seen order, resuming after inner.
+// ranking did not include, in tailSort order, resuming after inner.
 func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner string) (Page, error) {
 	ranked, err := l.rank(ctx, req.Risk, req.Rank)
 	if err != nil {
@@ -61,7 +64,7 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 	}
 	truncated := len(ranked) > rankWindow
 	ranked = ranked[:min(len(ranked), rankWindow)]
-	f.Cursor, f.Sort, f.IDNotIn = inner, SortLastSeen, rankedIDs(ranked)
+	f.Cursor, f.Sort, f.IDNotIn = inner, tailSort(req.Rank), rankedIDs(ranked)
 	page, err := l.keyset(ctx, f, req.Environment)
 	if err != nil {
 		return Page{}, err
@@ -71,6 +74,14 @@ func (l *Lister) tail(ctx context.Context, req ListRequest, f Filter, inner stri
 	}
 	page.RankWindow, page.RankTruncated = len(ranked), truncated
 	return page, nil
+}
+
+// tailSort is the order of a ranked order's tail.
+func tailSort(rank RankedSort) ListSort {
+	if rank == RankByRisk {
+		return SortStoredRisk
+	}
+	return SortLastSeen
 }
 
 // fillFromTail completes the last page of a ranking from the tail's first

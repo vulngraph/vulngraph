@@ -94,6 +94,65 @@ func TestListKeys_TailExcludesTheRankedIDs(t *testing.T) {
 	require.Contains(t, args, "vm")
 }
 
+// Past the rank window the risk order fell back to id order, so scored and
+// unscored images alternated (14, 0, 14, 0). Its tail is read in stored-risk
+// order and pages by offset; the findings order's tail stays newest first.
+func TestList_RiskTailIsReadInStoredRiskOrder(t *testing.T) {
+	lf, ranker := tailFixture()
+	h := listHandler(lf, riskStub{}, ranker)
+
+	_, first, _ := getList(t, h, "sort=risk&limit=3")
+	require.Equal(t, []string{"db", "vm", "cname"}, rowIDs(first))
+	require.Equal(t, SortStoredRisk, lf.listCalls[len(lf.listCalls)-1].Sort)
+	inner, ok := decodeTailCursor(RankByRisk, first.NextCursor)
+	require.True(t, ok)
+	require.Equal(t, "1", inner, "one tail row listed: the next tail page starts after it")
+
+	_, second, _ := getList(t, h, "sort=risk&limit=3&cursor="+first.NextCursor)
+	last := lf.listCalls[len(lf.listCalls)-1]
+	require.Equal(t, SortStoredRisk, last.Sort)
+	require.Equal(t, "1", last.Cursor)
+	require.NotNil(t, second.RankWindow, "the rank disclosure stays on the tail")
+
+	_, _, _ = getList(t, h, "sort=findings&limit=3")
+	require.Equal(t, SortLastSeen, lf.listCalls[len(lf.listCalls)-1].Sort)
+}
+
+// The stored-risk key select joins the published risk under its own column
+// names, orders unknown last and pages by a bound offset. It keeps the page's
+// key source: FINAL only for the type-pruned default page, the argMax group
+// for a filter off the sort key, and the liveness gate on both.
+func TestListKeys_StoredRiskTail(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		f    Filter
+		from string
+	}{
+		{"default page", Filter{Kind: KindResource, Type: "container_image", IDNotIn: []string{"db"}}, "FROM assets AS k FINAL LEFT JOIN"},
+		{"filtered page", Filter{Kind: KindResource, Accounts: []string{"111111111111"}, IDNotIn: []string{"db"}}, ") AS k LEFT JOIN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.f.Sort, tc.f.Cursor = SortStoredRisk, "40"
+			query, args, err := listKeys(tc.f, 20, false)
+			require.NoError(t, err)
+			require.Contains(t, query, tc.from)
+			require.Contains(t, query, "AS r ON r.risk_id = k.id")
+			require.Contains(t, query, "pinned=1")
+			require.Contains(t, query, inventoryReadCond)
+			require.Contains(t, query, "ORDER BY stored_risk DESC, (risk_id = '') ASC, last_seen DESC, id ASC LIMIT ? OFFSET ?")
+			require.Equal(t, []any{20, 40}, args[len(args)-2:])
+			if tc.name == "filtered page" {
+				require.NotContains(t, query, "FINAL", "a filter off the sort key reads keys by argMax, never a filtered FINAL")
+			}
+			page, _, err := listQuery(tc.f)
+			require.NoError(t, err)
+			require.Contains(t, page, "ORDER BY r.risk_score DESC,(r.id='') ASC,last_seen DESC,a.id ASC")
+		})
+	}
+	_, _, err := listKeys(Filter{Sort: SortStoredRisk, Cursor: "-1"}, 20, false)
+	require.ErrorIs(t, err, ErrBadCursor)
+}
+
 func TestTailCursorIsOrderBound(t *testing.T) {
 	inner, ok := decodeTailCursor(RankByRisk, encodeTailCursor(RankByRisk, "abc|def"))
 	require.True(t, ok)

@@ -3110,6 +3110,20 @@ var mutations = []Mutation{
 		Why:  "an inventory never read states \"no workload inventory source exists\" as if it had been measured",
 	},
 	{
+		Guard: "TestList_RiskTailIsReadInStoredRiskOrder", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_list_tail.go",
+		Old:  "\tif rank == RankByRisk {\n\t\treturn SortStoredRisk\n\t}\n",
+		New:  "\tif rank == RankByRisk {\n\t\treturn SortLastSeen\n\t}\n",
+		Why:  "past the rank window sort=risk lists container images in id order, scored and unscored interleaved (14, 0, 14, 0)",
+	},
+	{
+		Guard: "TestListKeys_StoredRiskTail", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_list_stored_risk.go",
+		Old:  "const storedRiskOrder = \" ORDER BY stored_risk DESC, (risk_id = '') ASC, last_seen DESC, id ASC\"",
+		New:  "const storedRiskOrder = \" ORDER BY stored_risk DESC, last_seen DESC, id ASC\"",
+		Why:  "an asset with no published risk sorts among the measured zeros in the risk tail, an unknown score read as a low one",
+	},
+	{
 		Guard: "TestAssessImpact_UnmodelledTypeDependentsUnknown", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/impact.go",
 		Old:  "\t\tDependentsKnown: dependentsKnown && graphschema.DependentsModelled(seed.Type) && !asset.DependentsUnread(seed),\n",

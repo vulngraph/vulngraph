@@ -356,35 +356,53 @@ func listKeys(f Filter, limit int, scan bool) (string, []any, error) {
 		}
 	}
 
-	keys := "SELECT type, id, synced_at FROM assets FINAL"
+	version, from := "synced_at", "assets FINAL"
 	switch {
 	case f.MinScore > 0:
 		// The derived score lives in the view, so the id restriction is one
 		// more predicate on it.
-		keys = "SELECT type, id, synced_at FROM asset_current_with_derivations"
+		from = "asset_current_with_derivations"
 		conds = append(conds, idWhere...)
 		args = append(args, idArgs...)
 	case len(idWhere) > 0:
 		// Its placeholders come first in the text, so its args are bound first.
-		keys = "SELECT type, id, latest_synced_at FROM (" + fmt.Sprintf(assetKeysWhere, strings.Join(idWhere, " AND ")) + ")"
+		version, from = "latest_synced_at", "("+fmt.Sprintf(assetKeysWhere, strings.Join(idWhere, " AND "))+")"
 		args = append(idArgs, args...)
+	}
+	keys := "SELECT type, id, " + version + " FROM " + from
+	if f.Sort == SortStoredRisk {
+		keys = storedRiskKeys(version, from)
 	}
 	query := keys + " WHERE " + strings.Join(conds, " AND ")
 
+	if f.Sort == SortStoredRisk {
+		offset, err := decodeOffsetCursor(f.Cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		return query + storedRiskOrder + " LIMIT ? OFFSET ?", append(args, limit, offset), nil
+	}
+	query, args, err := withCursor(query, args, f)
+	if err != nil {
+		return "", nil, err
+	}
 	order := " ORDER BY last_seen DESC, id ASC"
 	if f.Sort == SortName {
 		order = " ORDER BY name ASC, id ASC"
 	}
-	if f.Cursor != "" {
-		cond, cursorArgs, err := cursorCond(f.Sort, f.Cursor)
-		if err != nil {
-			return "", nil, err
-		}
-		query += " AND " + cond
-		args = append(args, cursorArgs...)
+	return query + order + " LIMIT ?", append(args, limit), nil
+}
+
+// withCursor adds f's keyset predicate to a key select.
+func withCursor(query string, args []any, f Filter) (string, []any, error) {
+	if f.Cursor == "" {
+		return query, args, nil
 	}
-	query += order + " LIMIT ?"
-	return query, append(args, limit), nil
+	cond, cursorArgs, err := cursorCond(f.Sort, f.Cursor)
+	if err != nil {
+		return "", nil, err
+	}
+	return query + " AND " + cond, append(args, cursorArgs...), nil
 }
 
 // pageFilter reports whether f uses a filter the Assets page added on a
@@ -441,8 +459,11 @@ func listQueryN(f Filter, n int, scan bool) (string, []any, error) {
 	// Select page keys before hydrating wide metadata. Derived scores still
 	// participate in filtering before LIMIT; both reads share a storage snapshot.
 	page := selectAssetPage
-	if f.Sort == SortName {
+	switch f.Sort {
+	case SortName:
 		page = selectAssetPageByName
+	case SortStoredRisk:
+		page = selectAssetPageByStoredRisk
 	}
 	return fmt.Sprintf(page, keys), args, nil
 }

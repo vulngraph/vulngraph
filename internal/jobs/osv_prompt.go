@@ -6,6 +6,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,9 +55,70 @@ func enqueueAdvisoryMatch(ctx context.Context, assets []asset.Asset, changed map
 	if err != nil {
 		return // no client (unit test)
 	}
-	if _, err := client.Insert(ctx, RefreshOSVArgs{}, &river.InsertOpts{ScheduledAt: time.Now().Add(advisoryMatchDelay)}); err != nil {
+	if _, err := client.Insert(ctx, RefreshOSVArgs{Prompt: true}, promptOpts(time.Now())); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("sync: could not schedule the advisory match for new packages; the daily run checks them")
 	}
+}
+
+// promptOpts schedules a prompt follow-up advisoryMatchDelay out, unique per
+// advisoryMatchDelay period rather than while any run is queued or running:
+// the periodic refresh's uniqueness ignores the args, so a periodic run in
+// progress would otherwise absorb a follow-up for packages written after it
+// listed the inventory. At most one follow-up per period is queued.
+func promptOpts(now time.Time) *river.InsertOpts {
+	return &river.InsertOpts{
+		ScheduledAt: now.Add(advisoryMatchDelay),
+		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByPeriod: advisoryMatchDelay, ByState: uniqueStates},
+	}
+}
+
+// osvRunLock serializes refresh_osv runs: a prompt follow-up and the periodic
+// refresh may both be queued, and two full passes at once would double the
+// OSV and ClickHouse load for the same answer.
+const osvRunLock = "refresh_osv"
+
+// osvBusyRetryAfter and osvBusyRetries bound how long a refresh waits for one
+// in progress: past that it gives up, and the run in progress or the next
+// periodic run reads the inventory again.
+const (
+	osvBusyRetryAfter = time.Minute
+	osvBusyRetries    = 30
+)
+
+// serialize takes the refresh's session lock for the run and returns its
+// release. A run in progress snoozes this one (nil release with the snooze),
+// at most osvBusyRetries times (then nil, nil: nothing to do). Without a pool
+// (unit tests) nothing is locked.
+func (w *OSVWorker) serialize(ctx context.Context, job *river.Job[RefreshOSVArgs]) (func(), error) {
+	if w.pool == nil {
+		return func() {}, nil
+	}
+	conn, err := w.pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("serialize: %w", err)
+	}
+	var got bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1, 0))", osvRunLock).Scan(&got); err != nil {
+		conn.Release()
+		return nil, fmt.Errorf("serialize: %w", err)
+	}
+	if !got {
+		conn.Release()
+		if job != nil && job.JobRow != nil && job.Attempt > osvBusyRetries {
+			log.FromContext(ctx).Info().Msg("osv refresh: another run kept the lock; giving up, the run in progress reads the inventory")
+			return nil, nil
+		}
+		return nil, river.JobSnooze(osvBusyRetryAfter)
+	}
+	return func() {
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(unlockCtx, "SELECT pg_advisory_unlock(hashtextextended($1, 0))", osvRunLock); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("osv refresh: unlock failed; the session lock ends with the connection")
+			_ = conn.Conn().Close(unlockCtx)
+		}
+		conn.Release()
+	}, nil
 }
 
 // osvRetryIncomplete snoozes a refresh whose advisory reads were incomplete

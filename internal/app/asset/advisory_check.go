@@ -57,9 +57,12 @@ type AdvisoryCheckResponse struct {
 }
 
 // ApplyAdvisoryCheck adds advisory_check to a package's or repository's
-// single-asset read, shared by GET /api/assets/{id} and get_asset_context. A
-// package not yet checked has an unmeasured risk (risk_known false), as does
-// one whose check could not be read; without a reader the field is absent.
+// single-asset read, shared by GET /api/assets/{id} and get_asset_context.
+// Only a checked package has a measured risk: one not yet checked, one with
+// no version to match (not_checkable), one OSV does not serve (other_feed) and
+// one whose check could not be read all have risk_known false, and so does a
+// repository with any such package or whose packages could not be judged.
+// Without a reader the field is absent.
 func ApplyAdvisoryCheck(ctx context.Context, r AdvisoryCheckReader, a Asset, resp AssetResponse) AssetResponse {
 	if r == nil {
 		return resp
@@ -79,30 +82,41 @@ func ApplyAdvisoryCheck(ctx context.Context, r AdvisoryCheckReader, a Asset, res
 		out.CheckedAt = &at
 	}
 	resp.AdvisoryCheck = out
-	if a.Type == "package" && resp.RiskKnown && (check.State == AdvisoryNotChecked || check.State == AdvisoryUnknown) {
-		resp.RiskKnown, resp.RiskUnknownReason = false, NotCheckedReason
+	if resp.RiskKnown && check.State != AdvisoryChecked {
+		resp.RiskKnown = false
+		resp.RiskUnknownReason = advisoryRiskReason(a, check)
 	}
 	return resp
 }
 
+// advisoryRiskReason is risk_unknown_reason for an asset whose advisory check
+// is not checked.
+func advisoryRiskReason(a Asset, check AdvisoryCheck) string {
+	if a.Type != "package" {
+		return "not every package of this repository was checked against advisories, so its finding count is not a clean result"
+	}
+	if check.State == AdvisoryNotChecked || check.Reason == "" {
+		return NotCheckedReason
+	}
+	return "not checked against advisories: " + check.Reason + ", so its finding count is not a clean result"
+}
+
 // SummarizeAdvisoryChecks is a repository's state over its packages' checks:
-// not_checked when any package is, checked when every checkable one is, and
-// unknown when there are none to judge it by.
+// not_checked when any package is not checked (not yet, not checkable, or on
+// a feed OSV does not serve; NotChecked counts them all), checked only when
+// every package is and the read was not truncated, and unknown when there are
+// none to judge it by.
 func SummarizeAdvisoryChecks(checks []AdvisoryCheck, truncated bool) AdvisoryCheck {
 	out := AdvisoryCheck{Packages: len(checks), Truncated: truncated}
-	checked := 0
 	for _, c := range checks {
-		switch c.State {
-		case AdvisoryNotChecked:
+		if c.State != AdvisoryChecked {
 			out.NotChecked++
-		case AdvisoryChecked:
-			checked++
 		}
 	}
 	switch {
 	case out.NotChecked > 0:
-		out.State, out.Reason = AdvisoryNotChecked, "some of this repository's packages have not been checked against advisories yet, so its package findings are incomplete"
-	case checked > 0 && !truncated:
+		out.State, out.Reason = AdvisoryNotChecked, "some of this repository's packages have not been checked against advisories, so its package findings are incomplete"
+	case len(checks) > 0 && !truncated:
 		out.State = AdvisoryChecked
 	default:
 		out.State, out.Reason = AdvisoryUnknown, "no package of this repository could be judged checked against advisories"

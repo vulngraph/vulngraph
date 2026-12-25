@@ -44,7 +44,20 @@ func TestApplyAdvisoryCheck_NotCheckedPackageIsUnmeasured(t *testing.T) {
 	assert.Nil(t, ApplyAdvisoryCheck(t.Context(), nil, pkg, base).AdvisoryCheck)
 }
 
-// A repository reports its packages' counts; its own risk is its own findings.
+// A package with no version to match, or on a feed OSV does not serve, is not
+// checked either: its 0 findings are not measured.
+func TestApplyAdvisoryCheck_UncheckablePackagesAreUnmeasured(t *testing.T) {
+	pkg := Asset{ID: "pkg:npm/left-pad@0.0.0", Type: "package"}
+	base := toAssetResponse(pkg, AssetRisk{}, true)
+	for _, state := range []string{AdvisoryNotCheckable, AdvisoryOtherFeed} {
+		got := ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: AdvisoryCheck{State: state, Reason: "a reason"}, ok: true}, pkg, base)
+		assert.False(t, got.RiskKnown, state)
+		assert.Contains(t, got.RiskUnknownReason, "a reason", state)
+	}
+}
+
+// A repository counts every package that is not checked, and with any of them
+// its own risk is not measured either.
 func TestApplyAdvisoryCheck_RepositoryCounts(t *testing.T) {
 	repo := Asset{ID: "example-org/repo", Type: "github_repo"}
 	base := toAssetResponse(repo, AssetRisk{}, true)
@@ -52,14 +65,18 @@ func TestApplyAdvisoryCheck_RepositoryCounts(t *testing.T) {
 	got := ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: check, ok: true}, repo, base)
 	assert.Equal(t, AdvisoryNotChecked, got.AdvisoryCheck.State)
 	assert.Equal(t, 3, got.AdvisoryCheck.Packages)
-	assert.Equal(t, 1, got.AdvisoryCheck.NotChecked)
+	assert.Equal(t, 2, got.AdvisoryCheck.NotChecked)
 	assert.True(t, got.AdvisoryCheck.NotCheckedLowerBound)
-	assert.True(t, got.RiskKnown)
+	assert.False(t, got.RiskKnown, "a repository with unchecked packages has no measured risk")
+
+	all := SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}}, false)
+	assert.True(t, ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: all, ok: true}, repo, base).RiskKnown)
 }
 
 func TestSummarizeAdvisoryChecks(t *testing.T) {
-	assert.Equal(t, AdvisoryChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryOtherFeed}}, false).State)
+	assert.Equal(t, AdvisoryChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}}, false).State)
+	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryOtherFeed}}, false).State)
 	assert.Equal(t, AdvisoryUnknown, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}}, true).State,
 		"a truncated read cannot say every package was checked")
-	assert.Equal(t, AdvisoryUnknown, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryNotCheckable}}, false).State)
+	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryNotCheckable}}, false).State)
 }

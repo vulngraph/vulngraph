@@ -2929,11 +2929,11 @@ export interface components {
                 /** Format: date-time */
                 checked_at?: string;
                 reason?: string;
-                /** @description On a repository */
+                /** @description On a repository, the packages its SBOM lists that were judged (at most 2000). */
                 packages?: number;
-                /** @description On a repository */
+                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed. */
                 not_checked?: number;
-                /** @description The repository lists more packages than were judged */
+                /** @description The repository lists more packages than were judged, so not_checked is a floor. */
                 not_checked_lower_bound?: boolean;
             };
             /**

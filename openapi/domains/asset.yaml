@@ -479,9 +479,10 @@ components:
           type: object
           description: >-
             Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many
-            of the repository's packages, have been checked against advisories (refresh_osv) yet. A package that
-            is not_checked, or whose check could not be read (unknown), has risk_known false: its finding_count
-            of 0 is not a clean result. Absent for other types.
+            of the repository's packages, have been checked against advisories (refresh_osv) yet. Only a checked
+            package has a measured risk: any other state sets risk_known false (its finding_count of 0 is not a
+            clean result), and a repository with any package that is not checked has risk_known false too.
+            Absent for other types.
           required: [state]
           properties:
             state:
@@ -491,12 +492,13 @@ components:
                 checked: advisories were read in full after the package appeared (checked_at). not_checked: the
                 advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency).
                 other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does).
-                On a repository: not_checked when any package is, checked when every checkable one is.
+                On a repository: not_checked when any package is not checked (in any of those states), checked when
+                every package is.
             checked_at: { type: string, format: date-time }
             reason: { type: string }
-            packages: { type: integer, description: On a repository, the packages its SBOM lists that were judged (at most 2000). }
-            not_checked: { type: integer, description: On a repository, how many of those are not yet checked. }
-            not_checked_lower_bound: { type: boolean, description: The repository lists more packages than were judged, so not_checked is a floor. }
+            packages: { type: integer, description: 'On a repository, the packages its SBOM lists that were judged (at most 2000).' }
+            not_checked: { type: integer, description: 'On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed.' }
+            not_checked_lower_bound: { type: boolean, description: 'The repository lists more packages than were judged, so not_checked is a floor.' }
         environment:
           type: string
           enum: [prod, staging, dev, unknown]

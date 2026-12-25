@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"testing"
+	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
@@ -35,4 +36,16 @@ func TestOSVRetryIncomplete(t *testing.T) {
 	assert.NoError(t, osvRetryIncomplete(t.Context(), job(osvIncompleteRetries+1), 4))
 	assert.NoError(t, osvRetryIncomplete(t.Context(), job(1), 0))
 	assert.NoError(t, osvRetryIncomplete(t.Context(), nil, 4))
+}
+
+// A follow-up for new packages is not absorbed by a refresh already running:
+// it is unique per period and by its args, not by state alone, and at most
+// one is queued per period.
+func TestPromptOpts_QueueAFollowUpBesideARunningRefresh(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	opts := promptOpts(now)
+	assert.Equal(t, now.Add(advisoryMatchDelay), opts.ScheduledAt)
+	assert.True(t, opts.UniqueOpts.ByArgs, "the periodic refresh (no prompt arg) does not absorb it")
+	assert.Equal(t, advisoryMatchDelay, opts.UniqueOpts.ByPeriod, "one follow-up per period")
+	assert.False(t, RefreshOSVArgs{}.InsertOpts().UniqueOpts.ByArgs, "the periodic refresh stays one at a time by kind")
 }

@@ -48,7 +48,12 @@ type PackageStore interface {
 
 // RefreshOSVArgs sweeps the package inventory through OSV and records one
 // supply-chain finding per affected package×advisory.
-type RefreshOSVArgs struct{}
+type RefreshOSVArgs struct {
+	// Prompt marks the follow-up a sync that wrote new packages asks for
+	// (osv_prompt.go): it is unique per advisoryMatchDelay period, not while
+	// another run is in progress, so a run already going does not swallow it.
+	Prompt bool `json:"prompt,omitempty"`
+}
 
 func (RefreshOSVArgs) Kind() string { return "refresh_osv" }
 
@@ -92,6 +97,12 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// Load packages already scanned within the rescan window, with when — skip
 	// those unless a purl mapping to one appeared after its scan. pool is nil
 	// only in unit tests; skip the optimisation in that case.
+	// One refresh at a time: a prompt follow-up waits for a run in progress.
+	release, err := w.serialize(ctx, job)
+	if err != nil || release == nil {
+		return err
+	}
+	defer release()
 	alreadyScanned := map[osv.Package]time.Time{}
 	var q *sqlcgen.Queries
 	if w.pool != nil {
@@ -283,32 +294,6 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		}
 	}
 
-	// Mark every fully-read package as scanned — even ones with no findings —
-	// but never an incomplete one: the stamp skips it for osvRescanAfter, so a
-	// transient hydrate/paging failure would hide its advisories for a week
-	// rather than being retried on the next run.
-	ecosystems := make([]string, 0, len(pkgs))
-	names := make([]string, 0, len(pkgs))
-	versions := make([]string, 0, len(pkgs))
-	for _, p := range pkgs {
-		if incomplete[p] {
-			continue
-		}
-		ecosystems = append(ecosystems, p.Ecosystem)
-		names = append(names, p.Name)
-		versions = append(versions, p.Version)
-	}
-	if q != nil {
-		if err := q.MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
-			Ecosystems: ecosystems,
-			Names:      names,
-			Versions:   versions,
-		}); err != nil {
-			// Non-fatal: worst case we re-scan these packages next run.
-			logger.Warn().Err(err).Msg("osv: failed to mark packages scanned")
-		}
-	}
-
 	now := time.Now()
 	var found []finding.Finding
 	for p, vulns := range affected {
@@ -342,6 +327,34 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			if _, err := client.Insert(ctx, RefreshKEVArgs{}, nil); err != nil {
 				logger.Warn().Err(err).Msg("osv: could not enqueue kev refresh")
 			}
+		}
+	}
+
+	// Mark every fully-read package as scanned — even ones with no findings —
+	// only after its findings were recorded (a failed write returned above, so
+	// a package is never stamped checked with its findings missing), and never
+	// an incomplete one: the stamp skips it for osvRescanAfter, so a
+	// transient hydrate/paging failure would hide its advisories for a week
+	// rather than being retried on the next run.
+	ecosystems := make([]string, 0, len(pkgs))
+	names := make([]string, 0, len(pkgs))
+	versions := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		if incomplete[p] {
+			continue
+		}
+		ecosystems = append(ecosystems, p.Ecosystem)
+		names = append(names, p.Name)
+		versions = append(versions, p.Version)
+	}
+	if q != nil {
+		if err := q.MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
+			Ecosystems: ecosystems,
+			Names:      names,
+			Versions:   versions,
+		}); err != nil {
+			// Non-fatal: worst case we re-scan these packages next run.
+			logger.Warn().Err(err).Msg("osv: failed to mark packages scanned")
 		}
 	}
 

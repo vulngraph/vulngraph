@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/cidrset"
 )
 
 // EdgeRoutesTo is a load balancer (or k8s ingress) forwarding to a target.
@@ -82,9 +81,9 @@ func (LoadBalancerRouting) Edges(g Graph) iter.Seq[asset.Edge] {
 
 // lbRoutingIndex holds the inputs LoadBalancerRouting joins.
 type lbRoutingIndex struct {
-	targetGroups         []asset.Asset            // lb_target_group, in view order
-	servicesByTG         map[string][]asset.Asset // target group ARN → ecs_service registered in it
-	instancesByPrivateIP map[string][]asset.Asset // ec2_instance private IPv4 → instance
+	targetGroups         []asset.Asset                  // lb_target_group, in view order
+	servicesByTG         map[string][]asset.Asset       // target group ARN → ecs_service registered in it
+	instancesByPrivateIP map[privateIPKey][]asset.Asset // (account, VPC, private IPv4) → instance
 }
 
 // indexLBRouting files one asset into the routing index (called by NewGraph).
@@ -101,19 +100,31 @@ func indexLBRouting(g *Graph, a asset.Asset) {
 			idx.servicesByTG[tg] = append(idx.servicesByTG[tg], a)
 		}
 	case "ec2_instance":
+		vpc := a.Metadata["vpc_id"]
+		if vpc == "" {
+			return // a private address means nothing outside its VPC
+		}
 		for _, ip := range splitValues(a.PrivateIP) {
 			if idx.instancesByPrivateIP == nil {
-				idx.instancesByPrivateIP = map[string][]asset.Asset{}
+				idx.instancesByPrivateIP = map[privateIPKey][]asset.Asset{}
 			}
-			idx.instancesByPrivateIP[ip] = append(idx.instancesByPrivateIP[ip], a)
+			k := privateIPKey{account: a.AccountID, vpc: vpc, ip: ip}
+			idx.instancesByPrivateIP[k] = append(idx.instancesByPrivateIP[k], a)
 		}
 	}
 }
 
+// privateIPKey places a private address: the same 10.0.1.5 is a different
+// host in every VPC, and VPCs in different accounts can overlap.
+type privateIPKey struct{ account, vpc, ip string }
+
 // tgTargets resolves a target group to the inventory assets it forwards to.
-// An IP target that is no instance's private address (an awsvpc ECS task, an
-// on-premises host) resolves to nothing: the ECS service is reached through
-// its own target_groups instead.
+// An IP target is matched to an instance's private address in the group's own
+// account and VPC only. One that is no instance's (an awsvpc ECS task)
+// resolves to nothing: the ECS service is reached through its own
+// target_groups instead. One registered with AvailabilityZone "all" ("@all")
+// lies outside the group's VPC, and a group with no recorded VPC places no
+// address, so neither is resolved.
 func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 	out := slices.Clone(g.lbRouting.servicesByTG[tg.ID])
 	for _, id := range splitValues(tg.Metadata["targets"]) {
@@ -123,7 +134,9 @@ func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 				out = append(out, a)
 			}
 		case "ip":
-			out = append(out, g.lbRouting.instancesByPrivateIP[id]...)
+			if vpc := tg.Metadata["vpc_id"]; vpc != "" && !strings.HasSuffix(id, "@all") {
+				out = append(out, g.lbRouting.instancesByPrivateIP[privateIPKey{account: tg.AccountID, vpc: vpc, ip: id}]...)
+			}
 		case "lambda":
 			if a, ok := g.AssetByID(unqualifiedLambdaARN(id)); ok && a.Type == "lambda_function" {
 				out = append(out, a)
@@ -255,29 +268,6 @@ func listenerTransports(p string) []string {
 		return []string{"tcp", "udp"}
 	}
 	return []string{"tcp"} // HTTP, HTTPS, TCP, TLS
-}
-
-// lbWorldAdmits reports whether a rule of the groups admits the listener from
-// the whole IPv4 internet; lbPrefixAdmits whether one admits it from a managed
-// prefix list, whose entries are not read (a CDN origin-facing list is the
-// common case).
-func lbWorldAdmits(sgs []asset.Asset, l lbListener) bool {
-	return lbAnyRule(sgs, l, func(r ingressRule) bool { return cidrset.Cover(cidrset.Parse(r.CIDRs), cidrset.WorldV4) })
-}
-
-func lbPrefixAdmits(sgs []asset.Asset, l lbListener) bool {
-	return lbAnyRule(sgs, l, func(r ingressRule) bool { return len(r.PrefixLists) > 0 })
-}
-
-func lbAnyRule(sgs []asset.Asset, l lbListener, match func(ingressRule) bool) bool {
-	for _, sg := range sgs {
-		for _, r := range parseIngress(sg.Metadata["ingress"]) {
-			if ruleCoversListener(r, l) && match(r) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // listenerPortList renders listener ports, sorted and deduplicated.

@@ -3,6 +3,7 @@ package aws
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
@@ -20,9 +21,10 @@ const (
 	// forwardOpen: some request reaches a target group with no
 	// authentication action and no caller-pinning condition.
 	forwardOpen = "open"
-	// forwardGated: every forward sits behind an authenticate action or a
-	// rule matching a request header or source IP (the CloudFront-only
-	// shared-secret header is the common case).
+	// forwardGated: every forward sits behind an authenticate or JWT
+	// validation action, a rule matching a request header, query string or
+	// source IP (the CloudFront-only shared-secret header is the common
+	// case), or a listener that verifies client certificates (mTLS).
 	forwardGated = "gated"
 	// forwardNone: the listener only redirects or answers fixed responses.
 	forwardNone = "none"
@@ -41,9 +43,13 @@ type lbListenerForward struct {
 func listenerForward(l elbv2types.Listener, rules []elbv2types.Rule) lbListenerForward {
 	var tgs []string
 	open, forwards := false, false
+	// A listener verifying client certificates admits no caller without one.
+	mtls := l.MutualAuthentication != nil && strings.EqualFold(awssdk.ToString(l.MutualAuthentication.Mode), "verify")
 	consider := func(actions []elbv2types.Action, gated bool) {
+		gated = gated || mtls
 		for _, a := range actions {
-			if a.Type == elbv2types.ActionTypeEnumAuthenticateOidc || a.Type == elbv2types.ActionTypeEnumAuthenticateCognito {
+			switch a.Type {
+			case elbv2types.ActionTypeEnumAuthenticateOidc, elbv2types.ActionTypeEnumAuthenticateCognito, elbv2types.ActionTypeEnumJwtValidation:
 				gated = true
 			}
 		}
@@ -75,13 +81,16 @@ func listenerForward(l elbv2types.Listener, rules []elbv2types.Rule) lbListenerF
 }
 
 // ruleGatesCaller reports a rule that matches only some callers: a request
-// header (a shared secret a CDN adds) or a source IP range.
+// header or query string (a shared secret a CDN or client adds) or a source
+// IP range.
 func ruleGatesCaller(conds []elbv2types.RuleCondition) bool {
 	for _, c := range conds {
 		switch {
-		case c.HttpHeaderConfig != nil, c.SourceIpConfig != nil:
+		case c.HttpHeaderConfig != nil, c.SourceIpConfig != nil, c.QueryStringConfig != nil:
 			return true
-		case awssdk.ToString(c.Field) == "http-header", awssdk.ToString(c.Field) == "source-ip":
+		}
+		switch awssdk.ToString(c.Field) {
+		case "http-header", "source-ip", "query-string":
 			return true
 		}
 	}

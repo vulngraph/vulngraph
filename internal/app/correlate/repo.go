@@ -172,7 +172,7 @@ var metadataProjectedKeys = []string{
 	"account_id", "address", "allowed", "custom_name", "denied", "deny_world", "direction",
 	"destination_ranges", "firewall_rules_complete", "network_interfaces", "nsg_rules_complete", "network_interfaces_complete", "direct_public_ip",
 	"disabled", "drift", "exec_role", "external_ip_configured", "federated_provider", "group_policies", "group_policies_complete",
-	"container_ports", "iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules",
+	"container_ports", "iam_role_arn", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules", "ip_address_type",
 	"internet_exportable", "ipv6_addresses", "kind", "listener_forwarding", "live_type", "load_balancer_arns", "manifest_key", "match", "module_path", "module_ref", "module_source", "namespace",
 	"oci_primary_ipv4_path", "effective_rules", "effective_revision", "network_owner",
 	"network", "network_tags", "nic_nsgs", "nsg_ids", "oidc_issuer", "oidc_provider_arn",
@@ -180,7 +180,7 @@ var metadataProjectedKeys = []string{
 	"physical_name", "policies", "policies_complete", "priority", "project", "provider", "public",
 	"public_access", "publicly_accessible", "repo", "scheme_assumed", "security_groups", "selector",
 	"service_account", "source_ranges", "source_sas", "source_restricted", "source_tags", "target_arn", "target_groups", "target_id", "target_sa",
-	"target_sas", "target_tags", "target_type", "targets", "trust_policy", "type", "value", "values", "workflow_path",
+	"target_sas", "target_tags", "target_type", "targets", "trust_policy", "type", "value", "values", "vpc_id", "workflow_path",
 }
 
 // projectMetadataExpr wraps an argMax(metadata, synced_at) aggregate with a

@@ -91,7 +91,9 @@ func listTargetGroups(ctx context.Context, client elbv2TargetGroupAPI, region, a
 // annotateTargets stamps each group's registered target IDs as
 // metadata["targets"] (sorted, comma-separated; empty is an observed empty
 // group). A failed read leaves the key absent: an unread registration is not
-// a group with no targets.
+// a group with no targets. An IP target registered with AvailabilityZone
+// "all" lies outside the group's VPC (a peered VPC or on-premises), so it is
+// written "<ip>@all" and correlation does not place it in the group's VPC.
 func annotateTargets(ctx context.Context, client elbv2TargetGroupAPI, groups []asset.Asset) {
 	var (
 		wg  sync.WaitGroup
@@ -123,6 +125,9 @@ func annotateTargets(ctx context.Context, client elbv2TargetGroupAPI, groups []a
 			for _, d := range out.TargetHealthDescriptions {
 				if d.Target != nil {
 					if id := awssdk.ToString(d.Target.Id); id != "" {
+						if awssdk.ToString(d.Target.AvailabilityZone) == "all" {
+							id += "@all"
+						}
 						ids = append(ids, id)
 					}
 				}

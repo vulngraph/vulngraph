@@ -141,9 +141,9 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 		// An AWS load balancer's listeners and groups are read: grade them
 		// (lb_exposure.go). Unread, it keeps the scheme-only tier below.
 		if a.Type == "load_balancer" {
-			if edge, demoted, handled := lbExposure(g, a); handled {
-				if demoted {
-					if !emitDemotion(Demotion{AssetID: a.ID, AssetType: a.Type, Reason: demotedLBGroupsClosed}) {
+			if edge, demotion, handled := lbExposure(g, a); handled {
+				if demotion != "" {
+					if !emitDemotion(Demotion{AssetID: a.ID, AssetType: a.Type, Reason: demotion}) {
 						return
 					}
 				} else if !emitEdge(edge) {

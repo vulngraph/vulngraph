@@ -50,12 +50,12 @@ func TestLoadBalancerRouting_RegisteredTargets(t *testing.T) {
 			`[{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["`+testTG+`","`+testTG2+`","arn:tg/fn"]}]`),
 		sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
 		tgAsset(testTG, "instance", "i-0web,i-0gone", testLB),
-		tgAsset(testTG2, "ip", "10.0.1.5,10.0.9.9", testLB),
+		withMeta(tgAsset(testTG2, "ip", "10.0.1.5,10.0.9.9", testLB), "vpc_id", "vpc-0a"),
 		tgAsset("arn:tg/fn", "lambda", testFn+":live", testLB),
 		tgAsset("arn:tg/idle", "instance", "i-0idle", testLB),
 		{ID: "i-0idle", Type: "ec2_instance"},
 		{ID: "i-0web", Type: "ec2_instance"},
-		{ID: "i-0ip", Type: "ec2_instance", PrivateIP: "10.0.1.5"},
+		{ID: "i-0ip", Type: "ec2_instance", PrivateIP: "10.0.1.5", Metadata: map[string]string{"vpc_id": "vpc-0a"}},
 		{ID: testFn, Type: "lambda_function"},
 		{ID: "arn:aws:ecs:eu-west-1:111111111111:service/prod/api", Type: "ecs_service", Metadata: map[string]string{"target_groups": testTG}},
 	})
@@ -106,4 +106,40 @@ func TestLoadBalancerRouting_UnknownKeepsTheEdge(t *testing.T) {
 			require.Equal(t, tc.want, routes(NewGraph(slices.Concat(tc.lbs, targets))))
 		})
 	}
+}
+
+// The regression: an IP target matched a private address in any VPC of any
+// account, so two VPCs reusing 10.0.1.0/24 linked a balancer to an instance
+// it cannot reach. An "@all" target lies outside the group's VPC.
+func TestLoadBalancerRouting_IPTargetsStayInTheirVPC(t *testing.T) {
+	tg := tgAsset(testTG, "ip", "10.0.1.5,10.0.1.6@all", testLB)
+	tg.AccountID = "111111111111"
+	tg.Metadata["vpc_id"] = "vpc-0a"
+	g := NewGraph([]asset.Asset{
+		lbAsset(testLB, "application", "sg-0lb", `[{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["`+testTG+`"]}]`),
+		sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		tg,
+		{ID: "i-0here", Type: "ec2_instance", AccountID: "111111111111", PrivateIP: "10.0.1.5", Metadata: map[string]string{"vpc_id": "vpc-0a"}},
+		{ID: "i-0othervpc", Type: "ec2_instance", AccountID: "111111111111", PrivateIP: "10.0.1.5", Metadata: map[string]string{"vpc_id": "vpc-0b"}},
+		{ID: "i-0otheraccount", Type: "ec2_instance", AccountID: "222222222222", PrivateIP: "10.0.1.5", Metadata: map[string]string{"vpc_id": "vpc-0a"}},
+		{ID: "i-0peered", Type: "ec2_instance", AccountID: "111111111111", PrivateIP: "10.0.1.6", Metadata: map[string]string{"vpc_id": "vpc-0a"}},
+	})
+	require.Equal(t, map[string]string{testLB + "->i-0here": "443"}, routes(g))
+}
+
+// Unread registrations: the group's instance targets get no edge this sweep
+// (the last sweep's edges stay readable for the freshness window, and the
+// reach overlay serves what the group may hold as unknown), while the ECS
+// service registered through its own target_groups keeps its edge.
+func TestLoadBalancerRouting_UnreadTargets(t *testing.T) {
+	tg := tgAsset(testTG, "instance", "", testLB)
+	delete(tg.Metadata, "targets")
+	g := NewGraph([]asset.Asset{
+		lbAsset(testLB, "application", "sg-0lb", `[{"port":443,"protocol":"HTTPS","forward":"open","target_groups":["`+testTG+`"]}]`),
+		sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		tg,
+		{ID: "i-0web", Type: "ec2_instance"},
+		{ID: "svc", Type: "ecs_service", Metadata: map[string]string{"target_groups": testTG}},
+	})
+	require.Equal(t, map[string]string{testLB + "->svc": "443"}, routes(g))
 }

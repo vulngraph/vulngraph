@@ -1,7 +1,6 @@
 package correlate
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -24,10 +23,11 @@ const demotedECSGroupsClosed = "aws_sg_closed"
 //   - confirmed: a group admits 0.0.0.0/0 on a port a container declares, on
 //     a subnet observed to route to an internet gateway;
 //   - possible: the route was not read, the open port is not one a container
-//     declares (in awsvpc mode a process can listen on any port), or the port
-//     is admitted from a managed prefix list whose entries are not read;
+//     declares (in awsvpc mode a process can listen on any port), it is open
+//     only to ::/0, or it is admitted from a public allowlist or a managed
+//     prefix list whose entries are not read;
 //   - demoted: every subnet is observed private, or every group was read and
-//     none admits the internet or a prefix list.
+//     admits only private ranges or other security groups.
 func ecsServiceExposure(g Graph, svc asset.Asset) (edge asset.Edge, demotion string, handled bool) {
 	ids := splitValues(svc.Metadata["security_groups"])
 	if len(ids) == 0 {
@@ -46,39 +46,32 @@ func ecsServiceExposure(g Graph, svc asset.Asset) (edge asset.Edge, demotion str
 		return asset.Edge{}, demotedPrivateSubnet, true
 	}
 	ports, portsKnown := containerPortSet(svc.Metadata)
-	var declared, other []string
-	var prefixed bool
-	for _, sg := range sgs {
-		for _, r := range parseIngress(sg.Metadata["ingress"]) {
-			if !checks.PortAddressed(r.Protocol) {
-				continue
-			}
-			switch {
-			case cidrset.Cover(cidrset.Parse(r.CIDRs), cidrset.WorldV4):
-				if portsKnown && slices.ContainsFunc(ports, func(p containerPort) bool { return ruleCoversPort(r, p) }) {
-					declared = append(declared, portLabel(r))
-				} else {
-					other = append(other, portLabel(r))
-				}
-			case len(r.PrefixLists) > 0:
-				prefixed = true
-			}
+	// The task's public address is IPv4 (assignPublicIp), so only an IPv4
+	// world rule proves a path; an IPv6 one, a public allowlist or a prefix
+	// list leaves one possible.
+	var declared []string
+	for _, p := range ports {
+		if admissionFor(sgs, func(r ingressRule) bool { return ruleCoversPort(r, p) }).v4World {
+			declared = append(declared, p.proto+":"+strconv.Itoa(int(p.port)))
 		}
 	}
+	anyPort := admissionFor(sgs, func(r ingressRule) bool { return checks.PortAddressed(r.Protocol) })
 	props := map[string]string{"security_group": strings.Join(ids, ","), "exposure_basis": basis, "address_family": "ipv4"}
 	switch {
-	case len(declared) > 0:
+	case portsKnown && len(declared) > 0:
 		tier := asset.PublicAccessConfirmed
 		if basis == basisRouteUnknown {
 			tier = asset.PublicAccessPossible
 		}
-		props["ports"] = mergedPortLabel(declared)
+		props["ports"] = strings.Join(declared, ",")
 		return exposureEdge(svc, "aws_sg_world_open", tier, props), "", true
-	case len(other) > 0:
-		props["ports"] = mergedPortLabel(other)
+	case anyPort.v4World || anyPort.v6World:
+		props["ports"] = worldOpenSGPorts(sgs)
 		return exposureEdge(svc, "aws_sg_world_open", asset.PublicAccessPossible, props), "", true
-	case prefixed:
+	case anyPort.prefix:
 		return exposureEdge(svc, "aws_sg_prefix_list_unread", asset.PublicAccessPossible, props), "", true
+	case anyPort.public:
+		return exposureEdge(svc, "aws_sg_public_allowlist", asset.PublicAccessPossible, props), "", true
 	}
 	return asset.Edge{}, demotedECSGroupsClosed, true
 }
@@ -121,4 +114,15 @@ func ruleCoversPort(r ingressRule, p containerPort) bool {
 		return false
 	}
 	return r.FromPort <= p.port && p.port <= r.ToPort
+}
+
+// worldOpenSGPorts labels the ports the groups open to either internet.
+func worldOpenSGPorts(sgs []asset.Asset) string {
+	var labels []string
+	for _, sg := range sgs {
+		for _, f := range []string{worldOpenPorts(sg, cidrset.WorldV4), worldOpenPorts(sg, cidrset.WorldV6)} {
+			labels = append(labels, splitValues(f)...)
+		}
+	}
+	return mergedPortLabel(labels)
 }

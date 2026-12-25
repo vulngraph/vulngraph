@@ -72,6 +72,11 @@ func collectLoadBalancers(ctx context.Context, client elbv2API, region, accountI
 				// observation (FSBP ELB.13 wants at least two).
 				"availability_zone_count": strconv.Itoa(len(lb.AvailabilityZones)),
 			}
+			// ipv4, dualstack or dualstack-without-public-ipv4: which internet
+			// (IPv4, IPv6) a security group rule must open to reach a listener.
+			if lb.IpAddressType != "" {
+				meta["ip_address_type"] = string(lb.IpAddressType)
+			}
 			setCreatedAt(meta, lb.CreatedTime)
 			if internetFacing {
 				// The scheme is configuration, so the collector's grade is

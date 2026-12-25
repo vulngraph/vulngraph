@@ -1,6 +1,8 @@
 package enrich
 
 import (
+	"slices"
+
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -232,6 +234,14 @@ func hasPageFloor(factors []Factor) bool {
 		}
 	}
 	return false
+}
+
+// pageFloorStands reports whether a page floor set the finding's band: a page
+// floor that a root-cause cap overrode (Factor.RootCause) does not, because the
+// root-cause findings page instead. The belief is told only of a floor that
+// stands, so it never confirms at critical a score Aggregate held below page.
+func pageFloorStands(factors []Factor) bool {
+	return hasPageFloor(factors) && !slices.ContainsFunc(factors, func(f Factor) bool { return f.RootCause })
 }
 
 // hasReachIndependentHighFloor reports whether a threat or signal floor lifted

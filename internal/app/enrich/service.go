@@ -55,7 +55,8 @@ type BeliefInput struct {
 	TrustEntry            string
 	// PageFloor: a source floored the score to the page band (KEV, a page
 	// active-threat detection, CriticalFloor). The belief must not ground the
-	// finding below that band, whatever the must-fix class says.
+	// finding below that band, whatever the must-fix class says. A page floor
+	// a root-cause cap overrode is not one: the score stays below page.
 	PageFloor bool
 	// HighFloor: a reach-independent threat or signal floor lifted the score
 	// to at least the high band (a GuardDuty C&C/Backdoor detection, a live

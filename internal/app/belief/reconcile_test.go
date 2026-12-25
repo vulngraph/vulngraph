@@ -99,6 +99,29 @@ func TestReconcile(t *testing.T) {
 	}, now)
 	require.Equal(t, finding.SeverityLow, contained.Severity)
 
+	// contained has grounds other than the internet path. A revoked secret in
+	// a public repository is readable by anyone; its belief cites the reason
+	// it is contained and never claims there is no internet path to it.
+	const revoked = "credential exposed in example-org/example-repo — GitHub's validity check reports it inactive (revoked or expired), so it no longer works; anyone can read it"
+	containedRevoked := Reconcile(SeverityInputs{
+		FindingID: "f3b", ResourceID: "example-org/example-repo", Score: 70, Band: "high",
+		MustFixClass: "contained", MustFixReason: revoked,
+	}, now)
+	require.Equal(t, finding.SeverityLow, containedRevoked.Severity)
+	require.NotContains(t, containedRevoked.Claim, "internet")
+	var containedEv []Evidence
+	for _, e := range containedRevoked.Evidence {
+		if e.Source == "must_fix" {
+			containedEv = append(containedEv, e)
+		}
+	}
+	require.Equal(t, []Evidence{{Clause: revoked, Source: "must_fix", Fact: revoked}}, containedEv)
+	for _, e := range contained.Evidence {
+		if e.Source == "must_fix" {
+			require.Equal(t, "contained verdict recorded without a reason", e.Clause)
+		}
+	}
+
 	// elevated is the ONLY class that can carry the "blast radius unmeasured"
 	// fragment (must_fix itself requires blastKnown — mustfix.go's promotion
 	// condition) — its evidence must cite the real reason string, not a

@@ -94,8 +94,16 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 		}
 	case "contained":
 		sev = finding.SeverityLow
-		claim = "contained — no internet-reachable attack path; internal/lateral risk only"
-		ev = append(ev, Evidence{Clause: "no reachable path from the internet", Source: "must_fix", Fact: "contained"})
+		claim = "contained — a real finding whose risk is capped, so the high score overstates true severity"
+		// Contained has several grounds, and only some are about the internet
+		// path: a revoked credential in a public repository is readable by
+		// anyone yet works for no one. Cite the instance's own reason, as the
+		// branches around it do, never a static "no internet path".
+		reason := in.MustFixReason
+		if reason == "" {
+			reason = "contained verdict recorded without a reason"
+		}
+		ev = append(ev, Evidence{Clause: reason, Source: "must_fix", Fact: reason})
 	case "must_fix":
 		sev = finding.SeverityCritical
 		claim = "must-fix — the deterministic must-fix rule is met"

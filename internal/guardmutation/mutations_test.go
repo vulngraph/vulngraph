@@ -6555,6 +6555,27 @@ var mutations = []Mutation{
 		Why:  "a GuardDuty C&C detection on an internal host is grounded as a confirmed Low",
 	},
 	{
+		Guard: "TestReconcile", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\tev = append(ev, Evidence{Clause: reason, Source: \"must_fix\", Fact: reason})\n\tcase \"must_fix\":",
+		New:  "\t\tev = append(ev, Evidence{Clause: \"no reachable path from the internet\", Source: \"must_fix\", Fact: \"contained\"})\n\tcase \"must_fix\":",
+		Why:  "a revoked secret in a public repository, readable by anyone, is believed to have no internet path",
+	},
+	{
+		Guard: "TestEnrich_BeliefDropsAPageFloorTheRootCauseCapOverrode", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/service_batch.go",
+		Old:  "PageFloor: pageFloorStands(p.score.Factors)",
+		New:  "PageFloor: hasPageFloor(p.score.Factors)",
+		Why:  "a fleet-canonical package copy of a KEV is believed critical on a page floor its capped score does not have",
+	},
+	{
+		Guard: "TestSOC2LeastPrivilegeControlsCoverTheCIEMCatalog", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/controls_ciem.go",
+		Old:  "\tfor _, r := range rules {\n",
+		New:  "\tfor _, r := range rules[:len(rules)-1] {\n",
+		Why:  "a CIEM technique the SOC2 CC6.3 control leaves out has findings that never count toward it",
+	},
+	{
 		Guard: "TestDispatch_OwnerWithNoChannelRoutesAsUnowned", Pkg: "./internal/app/notify",
 		File: "internal/app/notify/service.go",
 		Old:  "\tn.Unowned = true\n\treturn n\n}\n",

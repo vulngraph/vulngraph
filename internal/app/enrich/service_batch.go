@@ -187,7 +187,7 @@ func (s *Service) formBeliefs(ctx context.Context, rows []preparedEnrichment) er
 		}
 		ins = append(ins, BeliefInput{FindingID: f.ID, ResourceID: f.ResourceID, ResourceType: f.ResourceType, Score: f.Score, Band: f.ScoreBand,
 			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason, TrustEntry: p.trustEntry,
-			PageFloor: hasPageFloor(p.score.Factors), HighFloor: hasReachIndependentHighFloor(p.score.Factors)})
+			PageFloor: pageFloorStands(p.score.Factors), HighFloor: hasReachIndependentHighFloor(p.score.Factors)})
 	}
 	if len(ins) == 0 {
 		return nil

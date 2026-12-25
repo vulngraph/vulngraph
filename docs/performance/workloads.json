@@ -5930,6 +5930,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/compliance/controls_ciem.go",
         "module:internal/app/compliance/domain.go",
         "module:internal/app/compliance/handler.go",
         "module:internal/app/compliance/handler_drilldown.go",

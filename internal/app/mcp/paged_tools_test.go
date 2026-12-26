@@ -16,6 +16,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 )
 
@@ -40,6 +41,7 @@ var pagedCalls = []pagedCall{
 	{"list_drift_events", map[string]any{"limit": 1}},
 	{"list_finding_clusters", map[string]any{"limit": 1}},
 	{"get_cost_summary", map[string]any{"limit": 1}},
+	{"get_dspm_summary", map[string]any{"lens": "all", "limit": 1}},
 }
 
 // pagedToolsHandler registers every paged tool over fakes that return at
@@ -53,7 +55,9 @@ func pagedToolsHandler() *Handler {
 	clusters := fakeClusters{clusters: sampleClusters(), total: 40, gotSource: new(string), log: &reads{}}
 	cost := fakeCostStatus{log: &reads{}, savings: costdata.OpportunityReport{Items: []costdata.Opportunity{{AssetID: "vol-1", Type: "ebs_volume"}}}}
 	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift).WithFindingClusters(clusters).
-		WithCostSummary(cost, &fakeCostAtRisk{log: &reads{}}, cost, cost)
+		WithCostSummary(cost, &fakeCostAtRisk{log: &reads{}}, cost, cost).
+		WithDSPMSummary(fakeRunner{res: explore.Result{Nodes: []explore.Node{{ID: "store-1", Type: "s3_bucket"}}}, log: &reads{}}).
+		WithCypherLimit(unlimited{})
 }
 
 // Every paged tool's cursor pages a list the result really holds at its top

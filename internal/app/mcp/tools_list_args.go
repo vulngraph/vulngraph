@@ -77,15 +77,22 @@ const (
 
 // rowLimit reads the optional limit argument of such a tool.
 func rowLimit(args map[string]any) (int, error) {
+	return limitArg(args, defaultRowLimit, maxRowLimit)
+}
+
+// limitArg reads the optional limit argument: def when absent, refused
+// outside 1..maxLimit. A limit clamped silently would hand back a page of a
+// size the caller did not ask for, and 0 would read as "the default".
+func limitArg(args map[string]any, def, maxLimit int) (int, error) {
 	if args["limit"] == nil {
-		return defaultRowLimit, nil
+		return def, nil
 	}
 	n, err := optionalInt(args, "limit")
 	if err != nil {
 		return 0, err
 	}
-	if n < 1 || n > maxRowLimit {
-		return 0, fmt.Errorf("%w: limit must be between 1 and %d", errInvalidParams, maxRowLimit)
+	if n < 1 || n > maxLimit {
+		return 0, fmt.Errorf("%w: limit must be between 1 and %d", errInvalidParams, maxLimit)
 	}
 	return n, nil
 }

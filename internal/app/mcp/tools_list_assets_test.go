@@ -47,7 +47,7 @@ func TestListAssets_ArgsReachTheList(t *testing.T) {
 	h := listAssetsHandler(l)
 	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "list_assets", map[string]any{
 		"query": "10.1.0.0/16", "account_id": []any{"111", "222"}, "tag": []any{"team=payments"},
-		"kind": "resource", "sort": "risk", "kev": true, "running": "yes", "limit": 500,
+		"kind": "resource", "sort": "risk", "kev": true, "running": "yes", "limit": 100,
 	})))
 	require.Len(t, out["items"], 1)
 	assert.Equal(t, asset.SearchCIDR, l.req.Term.Kind)
@@ -57,7 +57,7 @@ func TestListAssets_ArgsReachTheList(t *testing.T) {
 	assert.Equal(t, asset.RankByRisk, l.req.Rank)
 	assert.True(t, l.req.Risk.KEV)
 	assert.Equal(t, asset.RunningYes, l.req.Running.State)
-	assert.Equal(t, 100, l.req.Limit, "the limit is clamped")
+	assert.Equal(t, 100, l.req.Limit)
 	row := out["items"].([]any)[0].(map[string]any)
 	assert.Equal(t, true, row["owner_known"])
 	assert.Equal(t, true, row["footprint"].(map[string]any)["known"])
@@ -81,10 +81,21 @@ func TestListAssets_InvalidParams(t *testing.T) {
 		"account number":  {"account_id": 5},
 		"tag not strings": {"tag": []any{1}},
 		"sort unknown":    {"sort": "age"},
+		// A false would read as "only assets without it" yet list every asset.
+		"kev false":      {"kev": false},
+		"must_fix false": {"must_fix": false},
+		// A limit clamped silently is a page of a size nobody asked for.
+		"limit 0":            {"limit": 0},
+		"limit negative":     {"limit": -1},
+		"limit over the max": {"limit": 101},
 	} {
 		resp := rpc(t, h, toolCall(t, "list_assets", args))
 		require.NotNil(t, resp.Error, name)
 		assert.Equal(t, codeInvalidParams, resp.Error.Code, name)
+	}
+	for _, limit := range []int{1, 100} {
+		resp := rpc(t, h, toolCall(t, "list_assets", map[string]any{"limit": limit}))
+		require.Nil(t, resp.Error, "limit %d", limit)
 	}
 	resp := rpc(t, listAssetsHandler(&fakeLister{err: asset.ErrBadCursor}), toolCall(t, "list_assets", map[string]any{}))
 	require.NotNil(t, resp.Error)

@@ -127,13 +127,11 @@ func ParseListFilter(q url.Values) (Filter, error) {
 }
 
 func parseExposure(q url.Values, f *Filter) error {
-	if raw := q.Get("exposed"); raw != "" {
-		exposed, err := strconv.ParseBool(raw)
-		if err != nil {
-			return errors.New("exposed must be true or false")
-		}
-		f.Exposed = exposed
+	exposed, err := onlyTrue(q, "exposed")
+	if err != nil {
+		return err
 	}
+	f.Exposed = exposed
 	switch raw := q.Get("exposure"); raw {
 	case "":
 	case "any":
@@ -148,13 +146,11 @@ func parseExposure(q url.Values, f *Filter) error {
 
 func parseRiskSelect(q url.Values, r *RiskSelect) error {
 	for name, dst := range map[string]*bool{"kev": &r.KEV, "must_fix": &r.MustFix} {
-		if raw := q.Get(name); raw != "" {
-			v, err := strconv.ParseBool(raw)
-			if err != nil {
-				return fmt.Errorf("%s must be true or false", name)
-			}
-			*dst = v
+		v, err := onlyTrue(q, name)
+		if err != nil {
+			return err
 		}
+		*dst = v
 	}
 	if raw := q.Get("risk_band"); raw != "" {
 		if !slices.Contains(riskBands, raw) {
@@ -215,4 +211,17 @@ func nonEmpty(vals []string) []string {
 		}
 	}
 	return out
+}
+
+// onlyTrue reads a filter that selects a set: only true does. A false would
+// read as "only assets without it" yet return every asset, so it is refused,
+// as GET /api/findings refuses must_fix=false.
+func onlyTrue(q url.Values, name string) (bool, error) {
+	if !q.Has(name) {
+		return false, nil
+	}
+	if q.Get(name) != "true" {
+		return false, fmt.Errorf("%s takes only true; omit it for no filter", name)
+	}
+	return true, nil
 }

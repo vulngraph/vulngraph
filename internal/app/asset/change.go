@@ -3,6 +3,8 @@ package asset
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -37,7 +39,40 @@ func HistoryGap(assetID, reason string) FieldChange {
 // it (a tag read added for a resource type) as a change to the resource, so
 // every surface shows it as first recorded, never as a change.
 func FirstRecorded(c FieldChange) bool {
+	if c.Field == "name" {
+		return PlaceholderName(c.AssetID, c.OldValue)
+	}
 	return c.OldValue == "" && (strings.HasPrefix(c.Field, "meta:") || strings.HasPrefix(c.Field, "tag:"))
+}
+
+// placeholderIDName matches the ids a collector also writes as the name when
+// the resource has none: the AWS EC2-family resources the collector names
+// nameTag(tags, id) (an instance, volume, snapshot, VPC, subnet, network ACL,
+// transit gateway, Elastic IP allocation, spot fleet request, VPN connection
+// or Client VPN endpoint, all keyed by their bare id). placeholderIDTail
+// matches the ids whose tail is the fallback: an EFS or FSx file system is
+// keyed by its ARN and named its "fs-…" id until it has a Name tag (efsName,
+// fsxName); an AWS account "aws:<number>" is named by its number until its
+// alias is read (accountAsset).
+var (
+	placeholderIDName = regexp.MustCompile(`^(i|vol|snap|vpc|subnet|acl|tgw|eipalloc|sfr|vpn|cvpn-endpoint)-[0-9a-f]+$`)
+	placeholderIDTail = regexp.MustCompile(`^(?:aws:([0-9]{12})|arn:aws[a-z-]*:(?:elasticfilesystem|fsx):[a-z0-9-]+:[0-9]{12}:file-system/(fs-[0-9a-f]+))$`)
+)
+
+// PlaceholderName reports whether name is no name at all for the asset with
+// this id: empty, or the fallback its collector writes when the resource has
+// no name (placeholderIDName). Replacing it is the first time a name was
+// recorded, never a rename. A name that merely equals some other id's tail
+// is a real name.
+func PlaceholderName(id, name string) bool {
+	if name == "" {
+		return true
+	}
+	if name == id && placeholderIDName.MatchString(id) {
+		return true
+	}
+	m := placeholderIDTail.FindStringSubmatch(id)
+	return m != nil && (m[1] == name || m[2] == name)
 }
 
 // HistoryComplete reports whether a change history holds no gap row.
@@ -180,6 +215,9 @@ func carriedUnknown(k string, next Asset) bool {
 	if _, present := next.Metadata[k]; present {
 		return false
 	}
+	if UnknownWhenAbsent(next.Type, k) {
+		return true
+	}
 	switch k {
 	case MetaInRegistryAsOf, MetaProviderAsOf:
 		return true
@@ -187,6 +225,72 @@ func carriedUnknown(k string, next Asset) bool {
 		return next.Type == "container_image" && next.Metadata[MetaInRegistry] != "true"
 	}
 	return false
+}
+
+// unknownWhenAbsentKeys are, per asset type, the metadata keys a collector
+// writes only for a value it read: a forbidden or failed request, or a sync
+// cut short by its time budget, leaves the key out, and every check reads the
+// absence as unknown. So the change log never records such a key as removed
+// ("enabled → ∅" read as Dependabot turned off). The GitHub collector pins its
+// keys to this list (internal/collect/github).
+var unknownWhenAbsentKeys = map[string][]string{
+	"github_repo": {
+		"secret_scanning", "secret_scanning_push_protection", "dependabot_alerts", "has_security_policy",
+		"deploy_keys_write", "allow_forking", "code_security",
+		"review_missing", "review_admins_exempt", "review_stale_kept", "force_push_allowed",
+		"status_checks_missing", "ruleset_bypass_present",
+		"ruleset_coverage", "ruleset_rule_types", "ruleset_bypass_actors",
+	},
+	"github_app_installation": {"third_party_high_risk_write", "third_party_all_repos_write", "third_party_suspended"},
+}
+
+// UnknownWhenAbsent reports whether metadata key k of an asset of this type
+// is written only when read, so its absence means not read, never removed.
+func UnknownWhenAbsent(assetType, k string) bool {
+	return slices.Contains(unknownWhenAbsentKeys[assetType], k)
+}
+
+// UnreadPriorValue is the old value of a change-log row whose prior value is
+// unknown: a key written only when read (UnknownWhenAbsent) that the change
+// log holds no earlier read of. It is never "" so the row never reads as
+// first recorded.
+const UnreadPriorValue = "(not read)"
+
+// UnreadBefore returns the change-log fields ("meta:<key>") of the keys next
+// read that old lacks only because an earlier sync did not read them
+// (UnknownWhenAbsent). Diffed against old's "" they would read as first
+// recorded, hiding a change from the value last read (enabled, unread,
+// disabled): their old value is the last one the change log holds.
+func UnreadBefore(old, next Asset) []string {
+	var out []string
+	for _, k := range unknownWhenAbsentKeys[next.Type] {
+		_, inOld := old.Metadata[k]
+		if _, inNext := next.Metadata[k]; inNext && !inOld {
+			out = append(out, "meta:"+k)
+		}
+	}
+	return out
+}
+
+// WithLastRead returns old with the last-read values (by change-log field)
+// of the keys it lacks, to diff next against. old is never modified.
+func WithLastRead(old Asset, last map[string]string) Asset {
+	if len(last) == 0 {
+		return old
+	}
+	meta := maps.Clone(old.Metadata)
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	for field, v := range last {
+		if k, ok := strings.CutPrefix(field, "meta:"); ok {
+			if _, present := meta[k]; !present {
+				meta[k] = v
+			}
+		}
+	}
+	old.Metadata = meta
+	return old
 }
 
 // diffMaps returns the union of keys whose values differ between two maps,

@@ -403,6 +403,42 @@ func TestDSPMStoresHandler_PageHoldsWholePage(t *testing.T) {
 	require.False(t, truncated, "a page that holds every store is complete")
 }
 
+// A slice of a worklist read keeps its stores in rank order and only the
+// classes and edges of those stores, and an offset past the read is empty,
+// never the first page again.
+func TestSliceDSPMStores(t *testing.T) {
+	res := Result{
+		Nodes: []Node{{ID: "s1"}, {ID: "dataclass:pii"}, {ID: "s2"}, {ID: "dataclass:secret"}, {ID: "s3"}},
+		Edges: []Edge{{SrcID: "s1", DstID: "dataclass:pii"}, {SrcID: "s2", DstID: "dataclass:secret"}, {SrcID: "s3", DstID: "dataclass:pii"}},
+	}
+	ids := func(ns []Node) []string {
+		out := []string{}
+		for _, n := range ns {
+			out = append(out, n.ID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name            string
+		offset, limit   int
+		stores, classes []string
+		edges           int
+	}{
+		{"first", 0, 1, []string{"s1"}, []string{"dataclass:pii"}, 1},
+		{"middle", 1, 1, []string{"s2"}, []string{"dataclass:secret"}, 1},
+		{"tail shorter than limit", 1, 5, []string{"s2", "s3"}, []string{"dataclass:pii", "dataclass:secret"}, 2},
+		{"past the end", 3, 2, []string{}, []string{}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := SliceDSPMStores(res, tc.offset, tc.limit)
+			require.Equal(t, 3, p.Ranked)
+			require.Equal(t, tc.stores, ids(p.Stores))
+			require.ElementsMatch(t, tc.classes, ids(p.Classes))
+			require.Len(t, p.Edges, tc.edges)
+		})
+	}
+}
+
 func TestRowInt(t *testing.T) {
 	require.Equal(t, 5, rowInt(float64(5)))
 	require.Equal(t, 5, rowInt(int64(5)))

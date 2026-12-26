@@ -35,6 +35,9 @@ type (
 	// DriftReader reads inventory changes. asset.DriftSource implements it.
 	DriftReader interface {
 		Recent(ctx context.Context, since time.Duration, limit int) (asset.DriftRead, error)
+		// RecentKind is Recent narrowed to one kind by the read itself, so
+		// the limit applies to that kind alone.
+		RecentKind(ctx context.Context, since time.Duration, limit int, kind asset.DriftKind) (asset.DriftRead, error)
 	}
 	// Suppressions lists every suppression and judges expiry on the service
 	// clock. suppress.Service implements it.
@@ -375,13 +378,22 @@ func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
 	}
 	events := read.Events
 	sec := ChangesSection{Known: true, ByKind: map[string]int{}, CountsAtLeast: read.Truncated}
-	for _, e := range events {
-		sec.ByKind[string(e.Kind)]++
+	if read.Truncated {
+		// A capped feed fills with the most numerous kind (a burst of first
+		// sightings), so each kind is counted from its own read, as the
+		// Drift page and Home do, and its events join the ranking.
+		if events, err = s.changesByKind(ctx, &sec, events); err != nil {
+			return ChangesSection{}, err
+		}
+	} else {
+		for _, e := range events {
+			sec.ByKind[string(e.Kind)]++
+		}
 	}
 	// Events arrive newest first; the stable sort keeps that within a kind.
 	sorted := append([]asset.DriftEvent(nil), events...)
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return rankOf(sorted[i].Kind) < rankOf(sorted[j].Kind)
+		return eventRank(sorted[i]) < eventRank(sorted[j])
 	})
 	if len(sorted) > MaxChangeEvents {
 		sorted = sorted[:MaxChangeEvents]
@@ -398,9 +410,60 @@ func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
 		sec.Events = append(sec.Events, ChangeEvent{
 			Kind: string(e.Kind), Asset: name, AssetID: e.AssetID, AssetType: e.AssetType,
 			Field: field, OldValue: e.OldValue, NewValue: e.NewValue, DetectedAt: e.DetectedAt.UTC(),
+			FirstRecorded: e.FirstRecorded,
 		})
 	}
 	return sec, nil
+}
+
+// changesByKind counts each kind from its own read and returns the feed with
+// the events those reads add, each once. A kind read cut at its limit keeps
+// the counts a lower bound; a failed one fails the section, never a 0.
+func (s *Service) changesByKind(ctx context.Context, sec *ChangesSection, feed []asset.DriftEvent) ([]asset.DriftEvent, error) {
+	type key struct {
+		kind asset.DriftKind
+		id   string
+		at   time.Time
+	}
+	seen := map[key]bool{}
+	out := make([]asset.DriftEvent, 0, len(feed))
+	add := func(e asset.DriftEvent) {
+		k := key{e.Kind, e.AssetID, e.DetectedAt}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, e)
+		}
+	}
+	for _, e := range feed {
+		add(e)
+	}
+	sec.CountsAtLeast = false
+	for _, kind := range []asset.DriftKind{asset.DriftKindNewAsset, asset.DriftKindChanged, asset.DriftKindNewExposure, asset.DriftKindRemovedExposure} {
+		read, err := s.src.Drift.RecentKind(ctx, ChangesWindow, driftFetchLimit, kind)
+		if err != nil {
+			return nil, fmt.Errorf("read %s changes: %w", kind, err)
+		}
+		sec.ByKind[string(kind)] = len(read.Events)
+		sec.CountsAtLeast = sec.CountsAtLeast || read.Truncated
+		for _, e := range read.Events {
+			add(e)
+		}
+	}
+	for k, n := range sec.ByKind {
+		if n == 0 {
+			delete(sec.ByKind, k)
+		}
+	}
+	return out, nil
+}
+
+// eventRank orders an event for the list. A name read for the first time is
+// no more a change than a first sighting, so it ranks with new assets.
+func eventRank(e asset.DriftEvent) int {
+	if e.FirstRecorded {
+		return rankOf(asset.DriftKindNewAsset)
+	}
+	return rankOf(e.Kind)
 }
 
 func rankOf(k asset.DriftKind) int {

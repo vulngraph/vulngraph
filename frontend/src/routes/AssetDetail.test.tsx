@@ -66,6 +66,34 @@ test("renders an asset and its blast radius", async () => {
   expect(screen.queryByText(/Isolated/)).not.toBeInTheDocument();
 });
 
+// A host's own vm_vuln findings are its package findings placed on the host:
+// the card says the two counts overlap, and names the real CVE gap (binary
+// names against a source-keyed feed), not "no advisory feed".
+test("a host's package findings say they overlap its own and name the CVE gap", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+    http.get("/api/assets/i-1/blast-radius", () =>
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/assets/i-1/package-findings", () =>
+      HttpResponse.json({
+        asset_id: "i-1", asset_type: "ec2_instance", packages_count: 700, packages_truncated: false, inventory_known: true,
+        cve_matchable: false, cve_gap: "no_source_package_names", count_at_least: true, lower_bound_reasons: ["cve_not_matchable"],
+        total: 120, by_severity: { high: 120 }, known_exploited_count: 2, top_suppressed_count: 0, unscored_count: 0, max_score: 90, top: [],
+      }),
+    ),
+  );
+
+  renderApp("/investigate/assets/i-1");
+
+  const card = await screen.findByTestId("package-findings");
+  expect(within(card).getByTestId("package-findings-overlap")).toHaveTextContent("overlap the host's own findings");
+  expect(within(card).getByText(/binary package names only/)).toBeInTheDocument();
+  expect(within(card).queryByText(/no advisory feed/)).not.toBeInTheDocument();
+});
+
 // The page states the server's blast radius, the attack walk MCP and the
 // finding page count, not the length of the drawn list: a structural walk
 // once read "Reaches 77+" beside a server count of 60.

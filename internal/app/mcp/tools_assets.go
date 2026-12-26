@@ -36,9 +36,9 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			"provider":   strProp("optional: filter by provider (aws, gcp, azure, github, kubernetes, oci, cloudflare, okta, google), or 'unattributed' for assets with no provider (packages found in scanned container images); any other value is refused"),
 			"region":     strProp("optional: filter by region"),
 			"account_id": strProp("optional: filter by cloud account id"),
-			"exposed":    boolProp("optional: only assets exposed to the internet"),
+			"exposed":    boolProp("optional, true only: only assets exposed to the internet; false is refused, never 'not exposed': omit it"),
 			"min_score":  intProp("optional: only assets with a graph_base_score of at least this (60 = an open high or critical finding)"),
-			"limit":      intProp("max results to return (default 10, max 50)"),
+			"limit":      intProp("max results to return (1-50, default 10; outside that is refused)"),
 			"cursor":     strProp("next_cursor of the previous page"),
 		}, "query"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -57,14 +57,12 @@ func (h *Handler) registerSearchAssets(assets AssetReader) {
 			if err != nil {
 				return nil, fmt.Errorf("search_assets: %w: %s", errInvalidParams, err)
 			}
-			requested, err := optionalInt(args, "limit")
-			if err != nil {
+			if f.Limit, err = limitArg(args, 10, 50); err != nil {
 				return nil, fmt.Errorf("search_assets: %w", err)
 			}
 			if f.Term, err = asset.ParseSearch(q); err != nil {
 				return nil, fmt.Errorf("search_assets: %w: %s", errInvalidParams, err)
 			}
-			f.Limit = clamp(requested, 10, 1, 50)
 			f.AccountIn = scopeAccounts(ctx)
 			results, err := assets.List(ctx, f)
 			if errors.Is(err, asset.ErrBadCursor) {

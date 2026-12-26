@@ -213,6 +213,66 @@ func TestFirstRecorded(t *testing.T) {
 	require.False(t, FirstRecorded(HistoryGap("a", "not diffed")))
 }
 
+// A name replacing a placeholder (none, the id, or the id's last ':' part) is
+// the first name recorded, as a tag from no value is; a real rename is not.
+func TestFirstRecorded_Name(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, old string
+		want          bool
+	}{
+		{"instance known by its id", "i-0abc1234", "i-0abc1234", true},
+		{"account known by its number", "aws:123456789012", "123456789012", true},
+		{"no name before", "lb-1", "", true},
+		{"a real rename", "i-0abc1234", "web-1", false},
+		{"a name that is only part of the id's number", "aws:123456789012", "9012", false},
+		{"volume known by its id", "vol-0abc1234", "vol-0abc1234", true},
+		{"EFS known by its file system id", "arn:aws:elasticfilesystem:us-east-1:123456789012:file-system/fs-0abc1234", "fs-0abc1234", true},
+		{"FSx known by its file system id", "arn:aws:fsx:us-east-1:123456789012:file-system/fs-0abc1234def", "fs-0abc1234def", true},
+		{"EFS with another file system's id as its name", "arn:aws:elasticfilesystem:us-east-1:123456789012:file-system/fs-0abc1234", "fs-0fff0000", false},
+		// An id that embeds the real name is no placeholder: the name equal
+		// to its tail is the resource's name, and a change to it is a rename.
+		{"a role named as its ARN's tail", "arn:aws:iam::123456789012:role/deploy", "deploy", false},
+		{"a function named as its ARN's tail", "arn:aws:lambda:us-east-1:123456789012:function:api", "api", false},
+		{"an asset of a type with no id fallback named its id", "lb-1", "lb-1", false},
+		{"a GCP project named by its number", "gcp:123456789012", "123456789012", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := FieldChange{AssetID: tc.id, Field: "name", OldValue: tc.old, NewValue: "web-2"}
+			require.Equal(t, tc.want, FirstRecorded(c))
+		})
+	}
+}
+
+// A GitHub repo setting the collector writes only when read is unknown when a
+// cut-short sync left it out, never removed; a key no such contract covers,
+// and the same key on another asset type, still logs its removal.
+func TestDiffFields_UnreadSettingIsNotRemoved(t *testing.T) {
+	old := Asset{ID: "acme/app", Type: "github_repo", Metadata: map[string]string{
+		"dependabot_alerts": "enabled", "has_security_policy": "true", "deploy_keys_write": "0", "default_branch": "main",
+	}}
+	for _, tc := range []struct {
+		name string
+		next Asset
+		want []string
+	}{
+		{"unread settings are not changes", Asset{ID: "acme/app", Type: "github_repo", Metadata: map[string]string{"default_branch": "main"}}, nil},
+		{"an ordinary key removed is still a change", Asset{ID: "acme/app", Type: "github_repo", Metadata: map[string]string{
+			"dependabot_alerts": "enabled", "has_security_policy": "true", "deploy_keys_write": "0"}}, []string{"meta:default_branch"}},
+		{"a read setting that changed is a change", Asset{ID: "acme/app", Type: "github_repo", Metadata: map[string]string{
+			"dependabot_alerts": "disabled", "has_security_policy": "true", "deploy_keys_write": "0", "default_branch": "main"}}, []string{"meta:dependabot_alerts"}},
+		{"the key on another type has no such contract", Asset{ID: "acme/app", Type: "gitlab_project", Metadata: map[string]string{"default_branch": "main"}},
+			[]string{"meta:dependabot_alerts", "meta:deploy_keys_write", "meta:has_security_policy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, c := range DiffFields(old, tc.next) {
+				got = append(got, c.Field)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 // A history with a gap row is not complete.
 func TestHistoryComplete(t *testing.T) {
 	require.True(t, HistoryComplete([]FieldChange{{Field: "name"}}))

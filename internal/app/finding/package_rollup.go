@@ -25,6 +25,10 @@ type PackageRollup struct {
 	InventoryKnown bool
 	// CVEMatchable is false for a VM on an OS no advisory feed fully covers.
 	CVEMatchable bool
+	// CVEGap is why CVEMatchable is false (asset.MetaPackageCVEGap): binary
+	// package names against a feed keyed by source package, an end-of-life
+	// release, no feed at all. "" when no reason was recorded.
+	CVEGap string
 	// CoverageGaps are the check ids of the open coverage findings on the asset
 	// (an image whose OS or language packages were not matched or inventoried in
 	// full): packages it does run were not judged, so its counts are lower bounds.

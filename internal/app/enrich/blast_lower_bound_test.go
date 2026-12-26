@@ -83,6 +83,19 @@ func TestBlastRadius_LowerBoundScoresWithoutDiscount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, engine.Detail, "at least 2", "the engine's floor reaches the factor")
 
+	// A floor of 0 bounds nothing: the factor says unmeasured, as the page's
+	// blast radius does, never "at least 0".
+	for name, b := range map[string]BlastRadius{
+		"walk":   {Provider: floorWalk{n: 0}},
+		"engine": {Sweep: coveredSweep{}, Counter: floorCounter(0)},
+	} {
+		zero, applied, err := b.Evaluate(t.Context(), f)
+		require.NoError(t, err, name)
+		require.True(t, applied, name)
+		assert.Zero(t, zero.Points, name)
+		assert.Equal(t, "unmeasured: nothing modelled is reachable from it, but that is a lower bound: "+testFloor, zero.Detail, name)
+	}
+
 	n, lowerBound, err := BlastRadius{Sweep: coveredSweep{}, Counter: floorCounter(2)}.BlastRadiusMeasure(t.Context(), "role", blastDepth)
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)

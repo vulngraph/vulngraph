@@ -25,9 +25,9 @@ components:
           - { name: owner, in: query, description: 'The resolved owner team, as the row''s owner shows it: the first owner tag present, else the repository''s own CODEOWNERS, else the declaring repository''s CODEOWNERS rule or the repository itself. Matched across the team''s alias group (Settings → Ownership), case-insensitively, with "@org/team" reduced to "team" and an email address without its domain. Owners not named by a tag are resolved on a bounded scan, so a page may end early with scan_partial and a cursor.', schema: { type: string } }
           - { name: environment, in: query, description: 'The classified environment. Decided per asset by the classifier, so it is applied to a bounded scan of rows in the page order (scan_partial says the scan stopped before the page filled).', schema: { type: string, enum: [prod, staging, dev, unknown] } }
           - { name: exposure, in: query, description: '`confirmed` or `possible` internet exposure claim from fresh exposed_to_internet edges, or `any` (either; the same as exposed=true).', schema: { type: string, enum: [confirmed, possible, any] } }
-          - { name: exposed, in: query, description: '`true` restricts to assets with an internet exposure claim (exposure=any).', schema: { type: boolean } }
-          - { name: kev, in: query, description: Only assets with an open known-exploited (CISA KEV) finding., schema: { type: boolean } }
-          - { name: must_fix, in: query, description: Only assets with an open finding classed must_fix., schema: { type: boolean } }
+          - { name: exposed, in: query, description: '`true` restricts to assets with an internet exposure claim (exposure=any). Only `true` is accepted: any other value is a 400, never "not exposed".', schema: { type: boolean } }
+          - { name: kev, in: query, description: 'Only assets with an open known-exploited (CISA KEV) finding. Only `true` is accepted: any other value is a 400, never "not KEV".', schema: { type: boolean } }
+          - { name: must_fix, in: query, description: 'Only assets with an open finding classed must_fix. Only `true` is accepted: any other value is a 400, never "not must-fix".', schema: { type: boolean } }
           - { name: risk_band, in: query, description: 'Only assets whose worst open finding is in this score band (page is the top band, then high, pipeline and monitor).', schema: { type: string, enum: [page, high, pipeline, monitor] } }
           - { name: min_risk, in: query, description: "Minimum finding risk (max_score, the worst finding's score), 0-100. The finding filters (kev, must_fix, risk_band, min_risk) select through the finding store's ranking: its first 2000 matches, worst first, with rank_truncated set when more matched. Not supported with min_score, a different score (400).", schema: { type: integer, minimum: 0, maximum: 100 } }
           - { name: min_score, in: query, description: Minimum graph_base_score (60 = an open high or critical finding)., schema: { type: integer, minimum: 0 } }
@@ -829,8 +829,9 @@ components:
         first_recorded:
           type: boolean
           description: >-
-            A tag or metadata key no earlier sync recorded (old_value empty): it may be newly collected, so it is not a
-            change to the resource.
+            A tag or metadata key no earlier sync recorded (old_value empty), or a name replacing
+            a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: it may be newly collected, so it is not a change to the
+            resource.
     DriftEventList:
       type: object
       required: [events, truncated]
@@ -881,3 +882,4 @@ components:
         old_value: { type: string }
         new_value: { type: string }
         field: { type: string, description: What field changed. }
+        first_recorded: { type: boolean, description: "True on a name change from a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: the first time a name was read, not a rename. Absent otherwise." }

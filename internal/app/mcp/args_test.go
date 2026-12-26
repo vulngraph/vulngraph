@@ -62,11 +62,11 @@ func TestSearchAssets_Limit(t *testing.T) {
 		bad   bool
 	}{
 		"absent":       {nil, 10, false},
-		"zero":         {0, 10, false},
-		"negative":     {-5, 10, false},
+		"zero":         {0, 0, true},
+		"negative":     {-5, 0, true},
 		"in range":     {7, 7, false},
 		"at max":       {50, 50, false},
-		"over max":     {500, 50, false},
+		"over max":     {500, 0, true},
 		"string":       {"25", 0, true},
 		"boolean":      {true, 0, true},
 		"fractional":   {7.9, 7, false},

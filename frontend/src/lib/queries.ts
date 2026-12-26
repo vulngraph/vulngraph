@@ -1111,6 +1111,7 @@ export interface DriftEvent {
   old_value?: string;       // what it was before
   new_value?: string;       // what it is now
   field?: string;           // what field changed
+  first_recorded?: boolean; // a name read for the first time (it replaced a placeholder), not a rename
 }
 
 // useDriftEvents reads the drift feed; kind narrows the server read, so a

@@ -281,6 +281,35 @@ func TestDriftEvents_SinceErrorNamesAParseableExample(t *testing.T) {
 // A container image's id is its digest and its name the tag it was pulled
 // by: a name change is a moved tag, and is not reported as a rename to
 // confirm. Other assets keep the rename wording.
+// A name read for the first time (the old name was the id, or a cloud
+// account's number) is not a rename to confirm; a real rename still is.
+func TestClassifyHashChange_FirstRecordedName(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, prev, cur string
+		first               bool
+	}{
+		{"instance named by its id", "i-0abc1234", "i-0abc1234", "ip-10-0-0-1.ec2.internal", true},
+		{"account named by its number", "aws:123456789012", "123456789012", "staging", true},
+		{"a real rename", "i-0abc1234", "web-1", "web-2", false},
+		{"no name before", "lb-1", "", "web", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := DriftEvent{AssetID: tc.id, AssetName: tc.cur, PublicIP: "1.1.1.1"}
+			classifyHashChange(&ev, tc.prev, "1.1.1.1")
+			require.Equal(t, DriftKindChanged, ev.Kind)
+			require.Equal(t, tc.first, ev.FirstRecorded)
+			why := whyDriftEvent(ev)
+			if tc.first {
+				require.Contains(t, why, "recorded for the first time")
+				require.NotContains(t, why, "renamed")
+				require.NotContains(t, why, `its id, ""`, "an empty old name is not called the id")
+			} else {
+				require.Contains(t, why, "renamed")
+			}
+		})
+	}
+}
+
 func TestWhyDriftEvent_ImageTagMoveIsNotARename(t *testing.T) {
 	img := DriftEvent{Kind: DriftKindChanged, AssetType: "container_image", Field: "name", OldValue: "registry/app:v1", NewValue: "registry/app:latest"}
 	require.True(t, img.ImageTagMoved())

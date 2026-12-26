@@ -140,10 +140,14 @@ func TestParseSearch_TooBroad(t *testing.T) {
 
 func TestARNResourceID(t *testing.T) {
 	for arn, want := range map[string]string{
-		"arn:aws:ec2:eu-west-1:123:instance/i-0abc":             "i-0abc",
-		"arn:aws:lambda:eu-west-1:123:function:my-fn":           "my-fn",
-		"arn:aws:iam::123:role/path/to/Admin":                   "Admin",
-		"arn:aws:s3:::my-bucket":                                "my-bucket",
+		"arn:aws:ec2:eu-west-1:123:instance/i-0abc":   "i-0abc",
+		"arn:aws:lambda:eu-west-1:123:function:my-fn": "my-fn",
+		"arn:aws:iam::123:role/path/to/Admin":         "Admin",
+		"arn:aws:s3:::my-bucket":                      "my-bucket",
+		"arn:aws:s3:::my-bucket/logs/report.csv":      "my-bucket",
+		// An access point or a job is not a bucket.
+		"arn:aws:s3:us-east-1:123:accesspoint/my-ap":            "my-ap",
+		"arn:aws:s3:us-east-1:123:job/job-1":                    "job-1",
 		"arn:aws:elasticloadbalancing:r:1:loadbalancer/app/x/y": "y",
 	} {
 		got, ok := ARNResourceID(arn)

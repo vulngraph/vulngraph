@@ -29,7 +29,10 @@ type PackageRollupResponse struct {
 	PackagesTruncated bool   `json:"packages_truncated"`
 	InventoryKnown    bool   `json:"inventory_known"`
 	CVEMatchable      bool   `json:"cve_matchable"`
-	CountAtLeast      bool   `json:"count_at_least"`
+	// CVEGap names why cve_matchable is false (asset.CVEGap*), so the
+	// lower-bound reason can name the real gap; absent when none was recorded.
+	CVEGap       string `json:"cve_gap,omitempty"`
+	CountAtLeast bool   `json:"count_at_least"`
 	// LowerBoundReasons says why count_at_least is true: packages_truncated,
 	// inventory_unknown, cve_not_matchable or coverage_gap (the image has an
 	// open coverage finding: some of its packages were not matched or
@@ -69,7 +72,7 @@ type packageRollupEntry struct {
 func ToPackageRollupResponse(r PackageRollup) PackageRollupResponse {
 	resp := PackageRollupResponse{
 		AssetID: r.AssetID, AssetType: r.AssetType, PackagesCount: r.PackagesRead,
-		PackagesTruncated: r.PackagesTruncated, InventoryKnown: r.InventoryKnown, CVEMatchable: r.CVEMatchable,
+		PackagesTruncated: r.PackagesTruncated, InventoryKnown: r.InventoryKnown, CVEMatchable: r.CVEMatchable, CVEGap: r.CVEGap,
 		CountAtLeast: r.AtLeast(), LowerBoundReasons: append([]string{}, r.LowerBounds()...),
 		Total: r.Total, BySeverity: make(map[string]int, len(r.BySeverity)), KnownExploited: r.KEV,
 		Unscored: r.Unscored, MaxScore: int(r.MaxScore), MaxScoreBand: r.MaxScoreBand,

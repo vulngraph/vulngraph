@@ -44,6 +44,16 @@ func TestCurrentFactorText_RewritesStoredLegacyWording(t *testing.T) {
 			"deploy state unknown: no workload found running the package, but 3 container runtimes have no workload inventory (2 EKS clusters, 1 Lambda function)",
 		},
 		{
+			"a stored floor of 0 read as a measured zero",
+			Factor{Source: sourceBlastRadius, Detail: "at least 0 (data-plane access an AWS identity policy grants (S3, KMS) is not modelled) reachable assets"},
+			"unmeasured: nothing modelled is reachable from it, but that is a lower bound: data-plane access an AWS identity policy grants (S3, KMS) is not modelled",
+		},
+		{
+			"a floor above 0 is untouched",
+			Factor{Source: sourceBlastRadius, Detail: "at least 3 (data-plane grants are not modelled) reachable assets"},
+			"at least 3 (data-plane grants are not modelled) reachable assets",
+		},
+		{
 			"measured blast is untouched",
 			Factor{Source: sourceBlastRadius, Detail: "27 reachable assets at the last scoring"},
 			"27 reachable assets at the last scoring",

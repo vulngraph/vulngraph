@@ -97,7 +97,7 @@ const assetPageDescription = "direction picks the walk blast_radius and reachabl
 	"out and both are the page's structural walks (a Kubernetes workload is not walked through its pods). " +
 	"include_changes true adds changes, the asset's field changes newest first (field, old_value, new_value, changed_at; at most " +
 	"100, as the asset page's Change history), and changes_known false means they were NOT READ, never 'no changes'. " +
-	"first_recorded true marks a tag or metadata key no earlier sync recorded: it may be newly collected, so it is not a change to the resource. " +
+	"first_recorded true marks a tag or metadata key no earlier sync recorded, or a name replacing a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: it may be newly collected, so it is not a change to the resource. A GitHub repository setting a cut-short sync did not read is not logged as removed, and its next read is diffed against the value last read. " +
 	"changes_complete false means a sweep's changes were NOT RECORDED (a history_gap row, whose new_value says why): rows older than it may no longer be current, so read the asset's live metadata, not the history, for its present state."
 
 // AssetPageReader reads what the asset page shows beside the attacker walk:

@@ -132,6 +132,9 @@ func (c ChangesSection) line() string {
 		if e.Field != "" {
 			field = " " + clipTo(e.Field, maxKindBytes)
 		}
+		if e.FirstRecorded {
+			field += " first recorded, not a rename"
+		}
 		fmt.Fprintf(&b, "- %s %s (%s, id %s)%s %s\n", clipTo(e.Kind, maxKindBytes), clip(e.Asset),
 			clipTo(e.AssetType, maxKindBytes), clipTail(e.AssetID, maxIDBytes), field, stamp(e.DetectedAt))
 	}

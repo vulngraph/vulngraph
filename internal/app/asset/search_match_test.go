@@ -152,6 +152,8 @@ func TestARNPredicateScopesTheBareName(t *testing.T) {
 	require.Equal(t, []any{"arn:aws:iam::111:role/deploy", "deploy", "111"}, p.args)
 	p = arnPred("arn:aws:s3:::my-bucket")
 	require.Equal(t, "(id = ? OR (id = ? AND type = 's3_bucket'))", p.cond)
+	p = arnPred("arn:aws:s3:::my-bucket/logs/report.csv")
+	require.Equal(t, []any{"arn:aws:s3:::my-bucket/logs/report.csv", "my-bucket"}, p.args, "an object ARN names its bucket, never a bucket called report.csv")
 	p = arnPred("arn:aws:route53:::hostedzone/Z1")
 	require.Equal(t, "id = ?", p.cond, "no account and not S3: the whole ARN only")
 }

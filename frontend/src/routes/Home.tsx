@@ -27,6 +27,7 @@ import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/fo
 import { openAssistant } from "../lib/assistant";
 import { graphStateLabel, graphUnbuiltNotice } from "../lib/graphStatus";
 import { countConnectorHealth } from "../lib/connectorHealth";
+import { mergeDriftReads } from "../lib/driftCounts";
 import { clusterFixText, findingsListSearch } from "../lib/findingLinks";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
@@ -73,6 +74,8 @@ export function Home() {
   // "Newly exposed" is its own kind read, never a count over the capped feed,
   // which a burst of first sightings can fill without one exposure in it.
   const exposures = useDriftEvents("24h", "new_exposure");
+  // Changes are read on their own only when the feed was capped (Recent changes).
+  const changes = useDriftEvents("24h", "changed", Boolean(drift.data?.truncated) || (drift.data?.events.length ?? 0) >= 200);
 
   const bands = summary.data?.by_band ?? {};
   // The page band IS the "fix now" number. The high band is fix-soon, so
@@ -167,17 +170,22 @@ export function Home() {
     new_exposure: 0, changed: 1, new_asset: 2, removed_exposure: 3,
   };
   const allDrift = drift.data?.events ?? [];
-  const driftEvents = [...allDrift]
-    .sort((a, b) =>
-      driftRank[a.kind] - driftRank[b.kind] ||
-      (b.detected_at > a.detected_at ? 1 : -1)
-    )
-    .slice(0, 6);
   // /api/drift/events returns no total: a page the server cut (truncated, which
   // it can set below the 200 limit) is a floor, not a count, so it's disclosed
   // with a "+" rather than presented as an exact population.
   const driftTotal = allDrift.length;
   const driftAtCap = Boolean(drift.data?.truncated) || driftTotal >= 200;
+  // A capped feed can be all first sightings, so the worst-first list also
+  // ranks the kinds' own reads: a change the cap left out still leads.
+  const ranked = driftAtCap ? mergeDriftReads(drift.data, exposures.data, changes.data) : allDrift;
+  // A name read for the first time is no more a change than a first sighting.
+  const rankOf = (e: DriftEvent) => (e.first_recorded ? driftRank.new_asset : driftRank[e.kind]);
+  const driftEvents = [...ranked]
+    .sort((a, b) =>
+      rankOf(a) - rankOf(b) ||
+      (b.detected_at > a.detected_at ? 1 : -1)
+    )
+    .slice(0, 6);
   const newExposures = exposures.data?.events.length ?? 0;
   const exposuresLabel = !exposures.data
     ? exposures.isError ? "newly exposed: unknown" : undefined

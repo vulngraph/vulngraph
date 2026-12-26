@@ -38,6 +38,12 @@ func TestListRejectsInvalidParams(t *testing.T) {
 		"risk_band=severe",
 		"risk_band=critical",
 		"kev=perhaps",
+		// A false selects nothing, so it would return every asset as if
+		// "only those without" had been applied.
+		"kev=false",
+		"must_fix=false",
+		"exposed=false",
+		"exposed=",
 		"min_risk=101",
 		"q=10.0.0.0/4",
 	} {
@@ -55,7 +61,6 @@ func TestParseListFilter(t *testing.T) {
 		"limit=25":                  {Limit: 25},
 		"min_score=0":               {MinScore: 0},
 		"min_score=70":              {MinScore: 70},
-		"exposed=false":             {Exposed: false},
 		"exposed=true":              {Exposed: true},
 		"exposure=any":              {Exposed: true},
 		"exposure=confirmed":        {Exposure: PublicAccessConfirmed},

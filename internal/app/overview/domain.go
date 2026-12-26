@@ -95,6 +95,9 @@ type ChangeEvent struct {
 	OldValue   string    `json:"old_value,omitempty"`
 	NewValue   string    `json:"new_value,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`
+	// FirstRecorded marks a name read for the first time (it replaced a
+	// placeholder), not a rename.
+	FirstRecorded bool `json:"first_recorded,omitempty"`
 }
 
 // ChangesSection counts inventory changes in the last ChangesWindow. ByKind is

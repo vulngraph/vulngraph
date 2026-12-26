@@ -8,8 +8,10 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -71,14 +73,36 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 			"observed, encryption.unknown were never observed (neither an alarm nor a pass), encryption.coverage_pct is the observed share of sensitive stores, " +
 			"and encryption.observed_types lists the only store types whose encryption is collected, so '100% encrypted' with a low coverage_pct " +
 			"means most stores were not measured. Classification is a heuristic (see method and caveat in the result), not a content scan. " +
-			"lens adds stores, the Data page's store table for that lens (GET /api/dspm/stores, without addresses): at most 500 stores with their " +
-			"ContainsData edges and DataClass nodes, most sensitive first; truncated true means more exist.",
+			"lens adds the Data page's store table for that lens (GET /api/dspm/stores, without addresses), the same ranking of at most 500 stores, most sensitive first, " +
+			"handed over limit stores at a time: stores (the store nodes of this page, in rank order), classes (the DataClass nodes they carry), edges (their ContainsData edges), " +
+			"store_count (stores on this page), ranked_stores (stores in the whole ranking), and next_cursor while more of the ranking remains (pass it back as cursor; the ranking is read again on each call, so a sweep in between can shift it). " +
+			"truncated true means more stores exist past the 500 the ranking holds, as the Data page shows.",
 		InputSchema: objSchema(map[string]any{
-			"lens": map[string]any{"type": "string", "enum": dspmLenses(), "description": "optional: also return the stores of this Data page lens"},
+			"lens":   map[string]any{"type": "string", "enum": dspmLenses(), "description": "optional: also return the stores of this Data page lens"},
+			"limit":  intProp(fmt.Sprintf("with lens: stores per page (1-%d, default %d)", maxDSPMStoreLimit, defaultDSPMStoreLimit)),
+			"cursor": strProp("with lens: next_cursor of the previous page"),
 		}),
 		limit: limitCypher,
+		pagesFor: func(args map[string]any) string {
+			if lens, _ := args["lens"].(string); lens != "" {
+				return "stores"
+			}
+			return ""
+		},
+		pageCount: "store_count",
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			lens, err := optionalString(args, "lens")
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: %w", err)
+			}
+			if lens == "" && (args["limit"] != nil || args["cursor"] != nil) {
+				return nil, fmt.Errorf("get_dspm_summary: %w: limit and cursor page a lens's stores; pass lens", errInvalidParams)
+			}
+			limit, err := limitArg(args, defaultDSPMStoreLimit, maxDSPMStoreLimit)
+			if err != nil {
+				return nil, fmt.Errorf("get_dspm_summary: %w", err)
+			}
+			offset, err := dspmOffset(args)
 			if err != nil {
 				return nil, fmt.Errorf("get_dspm_summary: %w", err)
 			}
@@ -96,10 +120,89 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("get_dspm_summary: stores: %w", err)
 			}
-			return map[string]any{"summary": sum, "lens": lens, "stores": stores.NonNil()}, nil
+			page := explore.SliceDSPMStores(stores, offset, limit)
+			// Cut the page here, store by store, so next_cursor names the first
+			// store left out and no class or edge of a cut store remains: the
+			// response cap would drop the cursor and keep the cut stores' edges.
+			if n := fitDSPMStores(sum, page); n < len(page.Stores) {
+				page = explore.SliceDSPMStores(stores, offset, n)
+			}
+			out := map[string]any{
+				"summary": sum, "lens": lens, "stores": page.Stores, "classes": page.Classes, "edges": page.Edges,
+				"store_count": len(page.Stores), "ranked_stores": page.Ranked, "truncated": stores.Truncated,
+			}
+			if next := offset + len(page.Stores); len(page.Stores) > 0 && next < page.Ranked {
+				out["next_cursor"] = strconv.Itoa(next)
+			}
+			return out, nil
 		},
 	})
 	return h
+}
+
+// get_dspm_summary's store page size: the whole 500-store ranking was over
+// maxResultBytes, and with no way to ask for less the cap showed nothing.
+const (
+	defaultDSPMStoreLimit = 50
+	maxDSPMStoreLimit     = 100
+)
+
+// dspmPageSlack is room left under maxResultBytes for the page's counts,
+// keys and the summary's framing.
+const dspmPageSlack = 4 << 10
+
+// fitDSPMStores is how many of the page's stores, in rank order, fit under
+// maxResultBytes beside the summary, each with its edges and the classes it
+// is the first to carry. At least one is kept, so a page always advances; a
+// single store over the cap is then the response cap's to report.
+func fitDSPMStores(sum any, page explore.DSPMStorePage) int {
+	size := jsonSize(sum) + dspmPageSlack
+	edgesOf := map[string][]explore.Edge{}
+	for _, e := range page.Edges {
+		edgesOf[e.SrcID] = append(edgesOf[e.SrcID], e)
+	}
+	classes := map[string]explore.Node{}
+	for _, c := range page.Classes {
+		classes[c.ID] = c
+	}
+	counted := map[string]bool{}
+	for i, n := range page.Stores {
+		size += jsonSize(n) + 1
+		for _, e := range edgesOf[n.ID] {
+			size += jsonSize(e) + 1
+			if c, ok := classes[e.DstID]; ok && !counted[e.DstID] {
+				counted[e.DstID] = true
+				size += jsonSize(c) + 1
+			}
+		}
+		if size > maxResultBytes && i > 0 {
+			return i
+		}
+	}
+	return len(page.Stores)
+}
+
+// jsonSize is the length of v marshalled; 0 when it does not marshal.
+func jsonSize(v any) int {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// dspmOffset reads get_dspm_summary's cursor, the rank of the page's first
+// store. A cursor that is not one is invalid params, never the first page.
+func dspmOffset(args map[string]any) (int, error) {
+	raw, err := optionalString(args, "cursor")
+	if err != nil || raw == "" {
+		return 0, err
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%w: invalid cursor", errInvalidParams)
+	}
+	return n, nil
 }
 
 // dspmLenses are get_dspm_summary's lens values.

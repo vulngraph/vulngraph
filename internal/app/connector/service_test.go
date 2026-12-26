@@ -153,7 +153,13 @@ func (f *fakeRepo) SetSyncResult(_ context.Context, id string, status SyncStatus
 		case sc.SyncStatus == SyncError && !strings.HasPrefix(sc.SyncError, InterruptedRepeatedly):
 			status, syncErr = SyncError, sc.SyncError
 		case sc.SyncStatus == SyncInterrupted || sc.SyncStatus == SyncError:
-			status, syncErr = SyncError, InterruptedRepeatedly+", so no sync has finished since the last success: "+syncErr
+			kept := ""
+			if i := strings.Index(sc.SyncError, LastFinishedNote); i >= 0 {
+				kept = sc.SyncError[i:]
+			}
+			status, syncErr = SyncError, InterruptedRepeatedly+", so no sync has finished since the last success: "+syncErr+kept
+		case sc.SyncError != "":
+			syncErr += LastFinishedNote + sc.SyncError
 		}
 	}
 	sc.SyncStatus, sc.SyncError, sc.LastSyncedAt = status, syncErr, &at
@@ -202,6 +208,10 @@ func (f *fakeRepo) UpsertAssetHashEntries(_ context.Context, _ string, _ []Asset
 }
 
 func (f *fakeRepo) DeleteAssetHashes(_ context.Context, _ string, _ []string) error {
+	return nil
+}
+
+func (f *fakeRepo) SetAssetHashAccounts(_ context.Context, _ string, _ map[string]string) error {
 	return nil
 }
 
@@ -527,6 +537,7 @@ func TestRecordSyncNoted_ShutdownIsInterruptedNotFailed(t *testing.T) {
 	row := repo.rows[created.ID]
 	require.Equal(t, SyncInterrupted, row.SyncStatus)
 	require.Contains(t, row.SyncError, "context canceled")
+	require.True(t, strings.HasSuffix(row.SyncError, LastFinishedNote+"read 1 of 2"), "the partial note stays visible")
 	require.Equal(t, first, *row.LastSuccessAt, "an interruption is not a success")
 	require.EqualValues(t, 1, row.PartialStreak, "an interruption read nothing about the partial streak")
 	require.Equal(t, PartialCauseBudget, row.PartialCause)

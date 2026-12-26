@@ -15,16 +15,7 @@ func hashEntries(changed, collected []asset.Asset, stored map[string]connector.S
 	written := make(map[string]bool, len(changed))
 	add := func(a asset.Asset) {
 		written[a.ID] = true
-		entries = append(entries, connector.AssetHashEntry{
-			AssetID:     a.ID,
-			Hash:        asset.ContentHash(a),
-			PubIP:       a.PublicIP,
-			PubIPUnread: asset.PublicIPUnread(a),
-			AssetName:   a.Name,
-			AssetType:   a.Type,
-			Region:      a.Region,
-			AccountID:   a.AccountID,
-		})
+		entries = append(entries, hashEntry(a))
 	}
 	for _, a := range changed {
 		add(a)
@@ -35,4 +26,28 @@ func hashEntries(changed, collected []asset.Asset, stored map[string]connector.S
 		}
 	}
 	return entries
+}
+
+// hashEntry is the stored hash row of an observed asset, its account included:
+// a row written without one matches no account-scoped completeness claim, so
+// its absence could never retire it.
+func hashEntry(a asset.Asset) connector.AssetHashEntry {
+	return connector.AssetHashEntry{
+		AssetID:     a.ID,
+		Hash:        asset.ContentHash(a),
+		PubIP:       a.PublicIP,
+		PubIPUnread: asset.PublicIPUnread(a),
+		AssetName:   a.Name,
+		AssetType:   a.Type,
+		Region:      a.Region,
+		AccountID:   a.AccountID,
+	}
+}
+
+// securityGroupHashEntry is the hash row a security-group rule event writes:
+// the rule read carries no public IP, so the stored one is kept.
+func securityGroupHashEntry(a asset.Asset) connector.AssetHashEntry {
+	e := hashEntry(a)
+	e.PubIP, e.PubIPUnread = "", true
+	return e
 }

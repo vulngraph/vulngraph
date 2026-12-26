@@ -85,7 +85,7 @@ func (w *SyncWorker) refreshSecurityGroup(ctx context.Context, c connector.Conne
 	// Only a fully reconciled observation can update the per-asset comparison.
 	// Keep the full aggregate dirty until the next complete read. If interrupted
 	// earlier, the empty registry fingerprint forces a check backfill on retry.
-	if err := w.connectors.UpsertAssetHashEntries(ctx, c.ID, []connector.AssetHashEntry{{AssetID: a.ID, Hash: asset.ContentHash(a), AssetName: a.Name, AssetType: a.Type, Region: a.Region, PubIPUnread: true}}); err != nil {
+	if err := w.connectors.UpsertAssetHashEntries(ctx, c.ID, []connector.AssetHashEntry{securityGroupHashEntry(a)}); err != nil {
 		return fmt.Errorf("record group comparison: %w", err)
 	}
 	fp := splitSyncFingerprint(c.SyncFingerprint)

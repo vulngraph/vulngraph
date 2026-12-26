@@ -56,6 +56,9 @@ type Repo interface {
 	CollectingAsset(ctx context.Context, assetID string) ([]string, error)
 	UpsertAssetHashEntries(ctx context.Context, connectorID string, entries []AssetHashEntry) error
 	DeleteAssetHashes(ctx context.Context, connectorID string, ids []string) error
+	// SetAssetHashAccounts fills the account of stored hashes whose account is
+	// unknown (""); a stored account is never replaced.
+	SetAssetHashAccounts(ctx context.Context, connectorID string, accounts map[string]string) error
 	RecordAssetDeletions(ctx context.Context, connectorID string, ids []string, at time.Time) ([]string, error)
 	ObserveDeletionCandidates(ctx context.Context, connectorID string, ids []string, at, confirmedBefore time.Time, limit int) ([]string, error)
 	PendingAssetRetirements(ctx context.Context, limit int) (map[string]time.Time, error)
@@ -553,14 +556,6 @@ func (s *Service) UpdateSyncFingerprint(ctx context.Context, id, fingerprint str
 	return nil
 }
 
-func (s *Service) GetAssetHashes(ctx context.Context, connectorID string) (map[string]StoredAssetHash, error) {
-	hashes, err := s.repo.GetAssetHashes(ctx, connectorID)
-	if err != nil {
-		return nil, fmt.Errorf("GetAssetHashes: %w", err)
-	}
-	return hashes, nil
-}
-
 // ConnectorsCollecting returns the ids of the enabled connectors whose sync
 // currently collects assetID, read from the sync's own per-asset record rather
 // than inferred from an account id in the asset. More than one id means the
@@ -572,20 +567,6 @@ func (s *Service) ConnectorsCollecting(ctx context.Context, assetID string) ([]s
 		return nil, fmt.Errorf("ConnectorsCollecting: %w", err)
 	}
 	return ids, nil
-}
-
-func (s *Service) UpsertAssetHashEntries(ctx context.Context, connectorID string, entries []AssetHashEntry) error {
-	if err := s.repo.UpsertAssetHashEntries(ctx, connectorID, entries); err != nil {
-		return fmt.Errorf("UpsertAssetHashEntries: %w", err)
-	}
-	return nil
-}
-
-func (s *Service) DeleteAssetHashes(ctx context.Context, connectorID string, ids []string) error {
-	if err := s.repo.DeleteAssetHashes(ctx, connectorID, ids); err != nil {
-		return fmt.Errorf("DeleteAssetHashes: %w", err)
-	}
-	return nil
 }
 
 // RecordAssetDeletions records the assets a COMPLETE sweep proved deleted — the

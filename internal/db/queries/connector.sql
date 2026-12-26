@@ -60,7 +60,10 @@ RETURNING prev.environment AS previous_environment, prev.account_environments AS
 -- ('budget' or 'unreachable'), empty otherwise. See Connector.PartialCause.
 --
 -- An 'interrupted' sync (the worker's shutdown cut it off) keeps the partial
--- streak and cause: it read nothing new about them. It never replaces a real
+-- streak and cause: it read nothing new about them. It keeps the note that
+-- explains them too, after the shutdown text ("; the last finished sync
+-- noted: ..."), so the reason a connector is partial stays visible while it
+-- reads interrupted, and through repeated interruptions. It never replaces a real
 -- error: a prior 'error' that is not itself a repeated interruption keeps its
 -- status and text, so an AccessDenied is not hidden behind "retrying". A
 -- second interruption in a row, or any later one while the status is the
@@ -76,6 +79,8 @@ SET sync_status = CASE
         WHEN sync_status = 'error' AND sync_error NOT LIKE 'interrupted by worker shutdowns in a row%' THEN sync_error
         WHEN sync_status IN ('interrupted', 'error')
             THEN 'interrupted by worker shutdowns in a row, so no sync has finished since the last success: ' || sqlc.arg('sync_error')::text
+                || COALESCE(substring(sync_error from '; the last finished sync noted: .*$'), '')
+        WHEN sync_error <> '' THEN sqlc.arg('sync_error')::text || '; the last finished sync noted: ' || sync_error
         ELSE sqlc.arg('sync_error')::text END,
     last_synced_at = sqlc.arg('last_synced_at'),
     last_success_at = COALESCE(sqlc.narg('last_success_at'), last_success_at),
@@ -110,6 +115,16 @@ DELETE FROM connectors WHERE id = $1;
 
 -- name: GetConnectorAssetHashes :many
 SELECT asset_id, hash, asset_type, region, account_id FROM connector_asset_hashes WHERE connector_id = $1;
+
+-- name: SetAssetHashAccounts :exec
+-- Fills the account of hash rows stored before it was recorded (an empty
+-- account_id, migration 00055). Only an unknown account is ever filled: a row
+-- that names one keeps it.
+UPDATE connector_asset_hashes AS h
+SET account_id = v.account_id
+FROM (SELECT unnest(@asset_ids::text[]) AS asset_id, unnest(@account_ids::text[]) AS account_id) AS v
+WHERE h.connector_id = @connector_id AND h.asset_id = v.asset_id
+  AND h.account_id = '' AND v.account_id <> '';
 
 -- name: DeleteConnectorAssetHashes :exec
 DELETE FROM connector_asset_hashes

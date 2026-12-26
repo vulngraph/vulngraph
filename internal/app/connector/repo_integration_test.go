@@ -201,12 +201,17 @@ func TestPGRepo_InterruptedSync_AcrossRealPostgres(t *testing.T) {
 	require.True(t, success.Equal(*got.LastSuccessAt), "an interruption is not a success")
 	require.EqualValues(t, 1, got.PartialStreak)
 	require.Equal(t, PartialCauseBudget, got.PartialCause)
+	require.True(t, strings.HasPrefix(got.SyncError, cut.Error()))
+	require.True(t, strings.HasSuffix(got.SyncError, LastFinishedNote+"read 1 of 2"),
+		"the partial note the streak and cause belong to stays visible while the connector reads interrupted")
 
 	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
 	got, err = svc.Get(ctx, created.ID)
 	require.NoError(t, err)
 	require.Equal(t, SyncError, got.SyncStatus, "a second interruption in a row surfaces")
 	require.True(t, strings.HasPrefix(got.SyncError, InterruptedRepeatedly))
+	require.True(t, strings.HasSuffix(got.SyncError, LastFinishedNote+"read 1 of 2"), "repeated interruptions keep the note")
+	require.Equal(t, 1, strings.Count(got.SyncError, LastFinishedNote))
 	require.True(t, success.Equal(*got.LastSuccessAt))
 
 	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, cut, "", time.Now(), false, false, ""))
@@ -214,6 +219,7 @@ func TestPGRepo_InterruptedSync_AcrossRealPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, SyncError, got.SyncStatus, "a third interruption stays surfaced")
 	require.True(t, strings.HasPrefix(got.SyncError, InterruptedRepeatedly))
+	require.Equal(t, 1, strings.Count(got.SyncError, LastFinishedNote))
 
 	// A real error followed by an interruption keeps the real error.
 	require.NoError(t, svc.RecordSyncNoted(ctx, created.ID, errors.New("AccessDenied"), "", time.Now(), false, false, ""))
@@ -560,4 +566,38 @@ func TestPGRepo_ScopeReads_RoundTrip(t *testing.T) {
 	var left int
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM connector_scope_reads WHERE connector_id = $1", created.ID).Scan(&left))
 	require.Zero(t, left, "a deleted connector's scope reads go with it")
+}
+
+// A stored hash with no account gets one; a stored account is never
+// replaced, and an empty account fills nothing.
+func TestPGRepo_SetAssetHashAccountsFillsOnlyUnknown(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(NewPGRepo(pool), cipher)
+	suffix := time.Now().Format("150405.000000")
+	c, err := svc.Create(ctx, TypeAWS, "it-hash-account-"+suffix,
+		map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", c.ID)
+		require.NoError(t, err)
+	})
+	unknown, known, unresolved := "i-unknown-"+suffix, "i-known-"+suffix, "i-unresolved-"+suffix
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{
+		{AssetID: unknown, Hash: "h", AssetType: "ec2_instance", Region: "eu-west-1"},
+		{AssetID: known, Hash: "h", AssetType: "ec2_instance", Region: "eu-west-1", AccountID: "111111111111"},
+		{AssetID: unresolved, Hash: "h", AssetType: "ec2_instance", Region: "eu-west-1"},
+	}))
+	require.NoError(t, svc.SetAssetHashAccounts(ctx, c.ID, map[string]string{
+		unknown: "222222222222", known: "222222222222", unresolved: "",
+	}))
+	got, err := svc.GetAssetHashes(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, "222222222222", got[unknown].AccountID)
+	require.Equal(t, "111111111111", got[known].AccountID, "a stored account is never replaced")
+	require.Empty(t, got[unresolved].AccountID)
 }

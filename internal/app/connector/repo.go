@@ -341,6 +341,24 @@ func idPlaceholderNames(assetID string) []string {
 	return names
 }
 
+func (r *PGRepo) SetAssetHashAccounts(ctx context.Context, connectorID string, accounts map[string]string) error {
+	if len(accounts) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(accounts))
+	accts := make([]string, 0, len(accounts))
+	for id, account := range accounts {
+		ids = append(ids, id)
+		accts = append(accts, account)
+	}
+	if err := r.q.SetAssetHashAccounts(ctx, sqlcgen.SetAssetHashAccountsParams{
+		ConnectorID: connectorID, AssetIds: ids, AccountIds: accts,
+	}); err != nil {
+		return fmt.Errorf("SetAssetHashAccounts: %w", err)
+	}
+	return nil
+}
+
 func (r *PGRepo) DeleteAssetHashes(ctx context.Context, connectorID string, ids []string) error {
 	err := r.q.DeleteConnectorAssetHashes(ctx, sqlcgen.DeleteConnectorAssetHashesParams{
 		ConnectorID: connectorID,

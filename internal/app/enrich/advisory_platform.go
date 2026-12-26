@@ -35,7 +35,7 @@ func advisoryPlatform(f finding.Finding) string {
 	if !isSupplyChainPackage(f) {
 		return ""
 	}
-	text := f.Title + "\n" + f.Description
+	text := f.Title + "\n\n" + f.Description
 	found := ""
 	for _, p := range advisoryPlatforms {
 		if p.limited == nil || !p.limited.MatchString(text) || platformNegated(p.mention, text) {
@@ -66,14 +66,16 @@ func advisoryPlatform(f finding.Finding) string {
 // Linux-affecting advisory to medium, the costly error. So the test is broad:
 // any exclusion word within platformExclusionWindow words of a mention, in the
 // same sentence, is an exclusion. A false exclusion only keeps an advisory at
-// its own severity.
-const platformExclusionWindow = 6
+// its own severity. A sentence ends at [.!?;] and whitespace, or at a blank
+// line: advisories hard-wrap mid-sentence, so a single newline is not an end,
+// and the title is joined to the description by a blank line.
+const platformExclusionWindow = 12
 
 var (
 	platformExclusionWord   = regexp.MustCompile(`(?i)^(?:not|never|cannot|except|excepting|unless|excluding|excluded|exclude[sd]?|safe|immune|unaffected|besides|outside|non|non-.*|.*n['’]t)$`)
 	platformExclusionPhrase = regexp.MustCompile(`(?i)\b(?:other than|apart from)\b`)
 	platformWord            = regexp.MustCompile(`[\p{L}\p{N}'’-]+`)
-	sentenceBreak           = regexp.MustCompile(`[.!?;](?:\s|$)|\n`)
+	sentenceBreak           = regexp.MustCompile(`[.!?;]\s|\n\s*\n`)
 )
 
 // platformNegated reports whether any mention of the platform in text is an

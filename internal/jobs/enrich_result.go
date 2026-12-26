@@ -15,6 +15,9 @@ type preparedEnrichmentWork struct {
 	cacheHit  bool
 	fp, ctxFP string
 	graph     enrichcache.GraphContext
+	// in is the fingerprint input fp and ctxFP hash, kept so the stored
+	// fingerprints can follow the reason this enrichment wrote (storedFingerprints).
+	in enrichcache.FingerprintInput
 }
 
 // Only production peer-aware scorers supply peer input. Keep custom scorers
@@ -50,11 +53,28 @@ func (w *EnrichWorker) prepareEnrichment(ctx context.Context, f finding.Finding,
 		return preparedEnrichmentWork{}, true
 	}
 
-	return preparedEnrichmentWork{finding: f, cached: cached, cacheHit: cacheHit, fp: fp, ctxFP: ctxFP, graph: graphCtx}, false
+	return preparedEnrichmentWork{finding: f, cached: cached, cacheHit: cacheHit, fp: fp, ctxFP: ctxFP, graph: graphCtx, in: in}, false
 }
 
 func (w *EnrichWorker) enrichmentFresh(score uint8, cached enrichcache.Entry, hit bool, fp string) bool {
 	return score > 0 && hit && cached.InputFP == fp && w.clock().Sub(cached.EnrichedAt) < w.backstop()
+}
+
+// storedFingerprints are the fingerprints to record for an enrichment. fp and
+// ctxFP hashed the must-fix reason stored before this visit, which decides the
+// repository SBOM coverage term; the next visit hashes the reason this one
+// wrote. Recording the pre-visit term would make every finding whose reason
+// moved into or out of that set (every new language package classed contained)
+// miss the gate once more and be enriched and decided twice.
+func (w *EnrichWorker) storedFingerprints(ctx context.Context, p preparedEnrichmentWork, score enrich.Score) (string, string) {
+	after := p.finding
+	after.MustFixReason = score.MustFixReason
+	in := p.in
+	in.RepoSBOMCoverage = w.repoSBOMCoverageFor(ctx, after)
+	if in == p.in {
+		return p.fp, p.ctxFP
+	}
+	return enrichcache.Fingerprint(in), enrichcache.ContextFingerprint(in)
 }
 
 // The caller has already checked alertable findings for concurrent resolution.
@@ -89,10 +109,11 @@ func (w *EnrichWorker) finishEnrichment(ctx context.Context, p preparedEnrichmen
 	// Record the fingerprint so the next sweep over this unchanged finding is a
 	// no-op. Best-effort — a cache write failure must not fail the enrichment.
 	if recordCache && w.cache != nil {
+		storedFP, storedCtxFP := w.storedFingerprints(ctx, p, score)
 		entry := enrichcache.Entry{
 			FindingID:  f.ID,
-			InputFP:    fp,
-			ContextFP:  ctxFP,
+			InputFP:    storedFP,
+			ContextFP:  storedCtxFP,
 			ScoreBand:  string(score.Band),
 			EnrichedAt: w.cacheStamp(score),
 			Graph:      graphCtx,

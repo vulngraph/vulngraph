@@ -99,8 +99,13 @@ func roleIdentityTargetUnproven(ruleID, principalType string, perms []EffectiveP
 	}
 	targets := AllowedResourceScopes(perms, rule.target)
 	reaches := func(action string, within []string) bool {
-		return slices.ContainsFunc(unconditionalScopes(perms, action), func(s string) bool {
-			return within == nil || slices.ContainsFunc(within, func(t string) bool { return patternsIntersect(s, t, true) })
+		return slices.ContainsFunc(provenGrants(perms, action), func(g EffectivePermission) bool {
+			if within == nil {
+				return !denyOverlaps(perms, action, g.Grant, g.Resource)
+			}
+			return slices.ContainsFunc(within, func(t string) bool {
+				return patternsIntersect(g.Resource, t, true) && !denyOverlaps(perms, action, g.Grant, g.Resource, t)
+			})
 		})
 	}
 	if !rule.group {
@@ -115,23 +120,38 @@ func roleIdentityTargetUnproven(ruleID, principalType string, perms []EffectiveP
 	return ""
 }
 
-// unconditionalScopes are the resource scopes on which action is allowed by a
-// grant no Condition gates and no Deny covers.
-func unconditionalScopes(perms []EffectivePermission, action string) []string {
-	var out []string
+// provenGrants are the Allows of action that prove it: no Condition gates
+// them, and they are not Approximate (an unevaluated policy restriction, or a
+// Condition-gated Deny that may block them, so the grant is unknown, not
+// held). Resource "" is normalised to "*".
+func provenGrants(perms []EffectivePermission, action string) []EffectivePermission {
+	var out []EffectivePermission
 	for _, p := range perms {
-		if p.Effect != EffectAllow || len(p.Conditions) > 0 || !p.MatchesAction(action) {
+		if p.Effect != EffectAllow || p.Approximate || len(p.Conditions) > 0 || !p.MatchesAction(action) {
 			continue
 		}
-		scope := p.Resource
-		if scope == "" {
-			scope = "*"
+		if p.Resource == "" {
+			p.Resource = "*"
 		}
-		if !scopeDenied(perms, action, scope, p.Grant) {
-			out = append(out, scope)
-		}
+		out = append(out, p)
 	}
 	return out
+}
+
+// denyOverlaps reports whether a Deny of action, within grant, may cover part
+// of every given scope. A Deny need not cover a takeover scope whole to stop
+// the takeover on the user a technique reaches: any overlap leaves it unknown.
+// A Deny written with NotResource is taken to overlap.
+func denyOverlaps(perms []EffectivePermission, action, grant string, scopes ...string) bool {
+	return slices.ContainsFunc(perms, func(d EffectivePermission) bool {
+		if d.Effect != EffectDeny || !d.MatchesAction(action) || (d.Grant != "" && d.Grant != grant) {
+			return false
+		}
+		if len(d.NotResources) > 0 || d.Resource == "" {
+			return true
+		}
+		return !slices.ContainsFunc(scopes, func(s string) bool { return !patternsIntersect(d.Resource, s, true) })
+	})
 }
 
 // Escalation proof details, per rule shape.

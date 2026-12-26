@@ -55,6 +55,10 @@ func TestAdvisoryPlatform(t *testing.T) {
 		{"Windows hosts excluded", "Symlink escape on Windows hosts", "All platforms (Windows hosts excluded).", ""},
 		{"Windows is immune", "RCE on Windows servers", "Windows is immune to this.", ""},
 		{"never on Windows", "Symlink escape", "This never happens on Windows hosts.", ""},
+		{"exclusion hard-wrapped before the mention", "Symlink escape", "This issue does not affect\nWindows hosts.", ""},
+		{"exclusion hard-wrapped after the mention", "Symlink escape on Windows hosts", "Windows hosts running the default\nconfiguration are not affected.", ""},
+		{"exclusion far from the mention in one sentence", "Symlink escape",
+			"Windows-hosted servers running the default X configuration are not affected.", ""},
 		{"a Windows limit beside an unrelated negation", "RCE on windows-hosted servers", "The default configuration is not affected.", "Windows"},
 		{"windows fact after a positive limit", "Path traversal on Windows servers", "On Windows, the separator check is skipped.", "Windows"},
 	} {

@@ -60,9 +60,9 @@ func repoSBOMCoverage(assets *asset.Service) *stickySBOMCoverage {
 // hashing it into every package would re-enrich the whole package set each
 // time one repository's SBOM read failed. Every other finding gets "", as
 // does an unread coverage before any good read: the classifier's own read
-// fails the same way and reads the class unknown. The term follows the reason
-// stored before the visit, so a finding whose reason moves into or out of that
-// set is enriched once more on its next visit, and is then stable.
+// fails the same way and reads the class unknown. A visit hashes the reason
+// stored before it, and records the term for the reason it wrote
+// (storedFingerprints), so the next visit matches.
 func (w *EnrichWorker) repoSBOMCoverageFor(ctx context.Context, f finding.Finding) string {
 	if w.coverage == nil || f.Source != "supply_chain" || !enrich.RestsOnRepoSBOMCoverage(f.MustFixReason) {
 		return ""

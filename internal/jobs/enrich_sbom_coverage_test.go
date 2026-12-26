@@ -41,7 +41,7 @@ func TestEnrichWorker_RepoSBOMCoverageDropReEnrichesAPackage(t *testing.T) {
 	in.RepoSBOMCoverage = "full"
 	cache := newFakeEnrichCache()
 	cache.entries["f1"] = enrichcache.Entry{FindingID: f.ID, InputFP: enrichcache.Fingerprint(in), EnrichedAt: gateNow.Add(-10 * time.Minute)}
-	e := &fakeEnricher{score: enrich.Score{Value: enrich.ThresholdPipeline - 1, Band: enrich.BandMonitor}}
+	e := &fakeEnricher{score: enrich.Score{Value: enrich.ThresholdPipeline - 1, Band: enrich.BandMonitor, MustFixReason: enrich.RepoSBOMCoverageReasons()[1]}}
 	w := gatedWorker(e, cache, f)
 	src := &scriptedSBOMCoverage{cov: sbomFull}
 	w.coverage = &stickySBOMCoverage{src: src}
@@ -71,7 +71,7 @@ func TestEnrichWorker_RepoSBOMCoverageFlipLeavesUnaffectedFindings(t *testing.T)
 		MustFixReason: "vulnerable package runs on a workload with a modeled internet path (container image or VM)"}
 	cache := newFakeEnrichCache()
 	cache.entries["f1"] = cachedFP(f, 10*time.Minute)
-	e := &fakeEnricher{score: enrich.Score{Value: enrich.ThresholdPipeline - 1, Band: enrich.BandMonitor}}
+	e := &fakeEnricher{score: enrich.Score{Value: enrich.ThresholdPipeline - 1, Band: enrich.BandMonitor, MustFixReason: f.MustFixReason}}
 	w := gatedWorker(e, cache, f)
 	src := &scriptedSBOMCoverage{cov: sbomFull}
 	w.coverage = &stickySBOMCoverage{src: src}
@@ -118,4 +118,35 @@ func TestRepoSBOMCoverageFor(t *testing.T) {
 	fresh := &EnrichWorker{coverage: &stickySBOMCoverage{src: &scriptedSBOMCoverage{err: errors.New("ch down")}}}
 	require.Empty(t, fresh.repoSBOMCoverageFor(ctx, pkg(reasons[0])), "no coverage read yet: unread, never a full read")
 	require.Empty(t, (&EnrichWorker{}).repoSBOMCoverageFor(ctx, pkg(reasons[0])))
+}
+
+// A brand-new language package has no stored reason, so its first visit
+// hashes no coverage term; the enrichment classes it contained. The recorded
+// fingerprint must carry the term for that reason, or the next visit, and the
+// next drift check, would miss the gate and enrich and decide it again.
+func TestEnrichWorker_NewPackageClassedContainedIsEnrichedOnce(t *testing.T) {
+	contained := enrich.RepoSBOMCoverageReasons()[0]
+	f := finding.Finding{ID: "f1", Source: "supply_chain", Type: "vulnerable_dependency", CheckID: "GO-2024-0001",
+		ResourceID: "pkg:golang/golang.org/x/net@v0.27.0", Severity: finding.SeverityHigh}
+	cache := newFakeEnrichCache()
+	e := &fakeEnricher{score: enrich.Score{Value: enrich.ThresholdPipeline - 1, Band: enrich.BandMonitor,
+		MustFixClass: enrich.MustFixContained, MustFixReason: contained}}
+	w := gatedWorker(e, cache, f)
+	w.coverage = &stickySBOMCoverage{src: &scriptedSBOMCoverage{cov: sbomFull}}
+	job := &river.Job[EnrichArgs]{Args: EnrichArgs{FindingID: f.ID}}
+
+	require.NoError(t, w.Work(context.Background(), job))
+	require.Equal(t, 1, e.calls)
+
+	// What the enrichment persisted.
+	stored := f
+	stored.Score, stored.MustFixClass, stored.MustFixReason = e.score.Value, enrich.MustFixContained, contained
+	w.findings = newFakeFetcher(stored)
+	require.NoError(t, w.Work(context.Background(), job))
+	require.Equal(t, 1, e.calls, "the second visit matches the recorded fingerprint")
+
+	reader := &sweepCheckReader{rows: map[string]finding.Finding{stored.ID: stored}}
+	got, err := checkTestIDs(&enrichmentSweepChecker{worker: w, findings: reader}, t.Context(), stored.Source, []string{stored.ID})
+	require.NoError(t, err)
+	require.Empty(t, got, "the drift check admits nothing")
 }

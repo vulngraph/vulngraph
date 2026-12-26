@@ -67,6 +67,26 @@ func TestRoleIdentityTargetUnproven(t *testing.T) {
 			scoped("iam:AddUserToGroup", "*", map[string]map[string][]string{"StringEquals": {"aws:RequestedRegion": {"us-east-1"}}}),
 			scoped("iam:CreateAccessKey", "*", nil),
 		}, roleGroupTargetUnproven},
+		{"approximate takeover (a Condition-gated Deny may block it)", "aws-privesc-03", "iam_role", []EffectivePermission{
+			scoped("iam:AttachUserPolicy", "*", nil),
+			{Action: "iam:CreateAccessKey", Resource: "*", Effect: EffectAllow, Approximate: true},
+		}, roleUserTargetUnproven},
+		{"takeover partly denied where the attach reaches", "aws-privesc-03", "iam_role", []EffectivePermission{
+			scoped("iam:AttachUserPolicy", "arn:aws:iam::111111111111:user/admin-*", nil),
+			scoped("iam:CreateAccessKey", "*", nil),
+			{Action: "iam:CreateAccessKey", Resource: "arn:aws:iam::111111111111:user/admin-*", Effect: EffectDeny},
+		}, roleUserTargetUnproven},
+		{"takeover denied only where the attach cannot reach", "aws-privesc-03", "iam_role", []EffectivePermission{
+			scoped("iam:AttachUserPolicy", "arn:aws:iam::111111111111:user/admin-*", nil),
+			scoped("iam:CreateAccessKey", "*", nil),
+			{Action: "iam:CreateAccessKey", Resource: "arn:aws:iam::111111111111:user/breakglass", Effect: EffectDeny},
+		}, ""},
+		{"group takeover partly denied", "aws-privesc-21", "iam_role", []EffectivePermission{
+			scoped("iam:AttachGroupPolicy", "*", nil),
+			scoped("iam:AddUserToGroup", "*", nil),
+			scoped("iam:CreateAccessKey", "*", nil),
+			{Action: "iam:CreateAccessKey", Resource: "arn:aws:iam::111111111111:user/breakglass", Effect: EffectDeny},
+		}, roleGroupTargetUnproven},
 		{"takeover denied", "aws-privesc-03", "iam_role", []EffectivePermission{
 			scoped("iam:AttachUserPolicy", "*", nil),
 			scoped("iam:CreateAccessKey", "*", nil),

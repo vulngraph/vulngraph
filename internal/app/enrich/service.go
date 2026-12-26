@@ -380,7 +380,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	score.Unmeasured = unmeasured
 	score.AwaitingSweep = awaitingSweep
 	score.Owner, score.Environment = owner, env
-	score.MustFixClass = f.MustFixClass
+	score.MustFixClass, score.MustFixReason = f.MustFixClass, f.MustFixReason
 	return preparedEnrichment{finding: f, score: score, trustEntry: seed.Metadata["trust_entry"]}, nil
 }
 

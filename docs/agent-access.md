@@ -112,6 +112,7 @@ An account limit is enforced where the data is read:
 | Proposals and the queue | A fix can be proposed and carried out only when the connector's execution account (the AWS account of its execution role, its GCP project or Azure subscription) is one of the accounts; this is checked again before the change runs. Another agent's proposal, and a review of it, is open to the agent only when its change runs in one of the accounts. The agent is offered and can claim only work a person addressed to it (and the decisions on its own proposals), never the open pool or another agent's review request. |
 | `list_drift_events` | Only events of the accounts. An event with no account is left out. `truncated` still describes the whole read, so it can be true for a list that shows few or no events. |
 | `plan_code_fix`, `propose_code_fix`, `link_pull_request` | Not available: a plan names a repo, and repos belong to no account. The tools are not listed to the credential and a call is refused. |
+| `report_incorrect` and the other correctness tools | Not available: a report and its truth case name resources in any account. The tools are not listed to the credential and a call is refused. |
 
 Every other tool is refused to an account-limited credential, including any tool added later
 until it honours the limit. That covers `get_identity_summary`, `get_dspm_summary`, `get_cost_summary`,
@@ -372,6 +373,14 @@ Every tool the endpoint registers:
 | `propose_code_fix` | Admin only. Files a code-fix plan for a person to approve when the gate is `vulngraph_approval`. The repo and path are the plan's, never the agent's. Approving it runs nothing in Vulngraph. |
 | `link_pull_request` | Admin only. Records the pull request the agent opened, after Vulngraph reads it with its own read-only App: it must be in the plan's repo, target the default branch and change the planned path, and under `vulngraph_approval` an approved `code_fix` proposal must exist. A mismatch is refused with the reason. |
 | `submit_package_inventory` | Submits the installed-package inventory of one VM. It needs an inventory-scoped API key, which can call only this tool. The server matches vulnerabilities itself. |
+| `report_incorrect` | Any signed-in role. Reports that one of Vulngraph's answers is wrong: the subject (a finding, an asset, or an edge as `<src_id>\|<edge_type>\|<dst_id>`), what Vulngraph claims, what is true, and evidence (text and up to 10 links, never fetched). Rate-limited per user; at most 50 open reports per reporter. It changes no score, finding, suppression or belief. See [Correctness reports](correctness.md). |
+| `list_correctness_reports` | Reports, newest first, by status and subject, as `{items, returned, truncated}`. |
+| `get_correctness_report` | One report with its truth case, if pinned: the probe, its state (`pending`, `passing`, `regressed`) and its last scheduled run. |
+| `update_correctness_report` | Admin only. Moves a report through its lifecycle (`verifying`, `confirmed`, `refuted`, `fix_proposed` with the `code_fix` proposal that fixes it, `fixed_pending_deploy`). `passing` is only earned by a truth case's observed pass. |
+| `pin_truth_case` | Admin only. Pins a confirmed report as a truth case: a probe from a fixed allowlist, a field, a predicate (`equals`, `not_equals`, `is_unknown`, `at_least`, `contains`) and the expected value. A probe that cannot read, or a field absent from what it reads, is `unknown` for every predicate. The field is read once when pinned, and a path the read lacks is refused. |
+| `recheck_truth_cases` | Any signed-in role. Runs truth cases' probes now and returns pass, fail or unknown for each. Read-only: it records nothing. Each case costs one token of a per-user budget, at most 10 cases a call. |
+| `list_truth_cases` | Truth cases, oldest first, by state, each with its last scheduled run and `stale` (a passing case whose last 3 runs were unknown, with `last_pass_at`), as `{items, returned, truncated}`. |
+| `unpin_truth_case` | Admin only. Deletes a truth case, so it is no longer re-checked and its place under the 1,000-case cap is free. The report keeps its status. |
 
 ### Tool annotations
 
@@ -383,8 +392,8 @@ destructive, open world) and some clients read a tool with no hints as a read:
 | --- | --- | --- | --- | --- | --- |
 | Read | true | false | true | false | Every tool not listed below. |
 | Live read | true | false | true | true | `live_aws_describe`, `get_cloudtrail_events` |
-| Write (adds a record, changes nothing that exists) | false | false | false | false | `add_note`, `propose_knowledge`, `mark_runtime_event_expected`, `propose_fix`, `request_second_opinion`, `plan_code_fix` (it stores a tag for an admin agent), `propose_code_fix` |
-| Destructive write (updates, ends or replaces existing state) | false | true | false | false | `suppress_finding`, `revise_proposal`, `withdraw_proposal`, `submit_review` and `complete_work_item` (they finish a work item), `claim_work_item`, `release_work_item`, `submit_package_inventory` (it replaces the key's previous inventory) |
+| Write (adds a record, changes nothing that exists) | false | false | false | false | `add_note`, `propose_knowledge`, `mark_runtime_event_expected`, `propose_fix`, `request_second_opinion`, `plan_code_fix` (it stores a tag for an admin agent), `propose_code_fix`, `report_incorrect`, `pin_truth_case` |
+| Destructive write (updates, ends or replaces existing state) | false | true | false | false | `suppress_finding`, `update_correctness_report`, `unpin_truth_case`, `revise_proposal`, `withdraw_proposal`, `submit_review` and `complete_work_item` (they finish a work item), `claim_work_item`, `release_work_item`, `submit_package_inventory` (it replaces the key's previous inventory) |
 | External write | false | false | false | true | `request_security_group_refresh`, `request_connector_refresh`, `link_pull_request` |
 | Cloud change | false | true | false | true | `execute_action`, `execute_proposal` |
 

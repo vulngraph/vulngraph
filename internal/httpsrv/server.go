@@ -21,6 +21,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/correctness"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
 	"github.com/vulngraph/vulngraph/internal/app/driftanalysis"
@@ -68,8 +69,9 @@ type Handlers struct {
 	Suppress        *suppress.Handler
 	Note            *note.Handler
 	Skill           *skill.Handler
-	AgentWork       *agentwork.Handler // nil skips registration
-	CodeFix         *codefix.Handler   // nil skips registration
+	AgentWork       *agentwork.Handler   // nil skips registration
+	CodeFix         *codefix.Handler     // nil skips registration
+	Correctness     *correctness.Handler // nil skips registration
 	Respond         *respond.Handler
 	Refine          *respond.RefineHandler
 	Compliance      *compliance.Handler
@@ -352,6 +354,19 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("GET /api/agent/work-items", authH.RequireAuth(h.AgentWork.ListWork))
 		mux.HandleFunc("POST /api/agent/work-items", authH.RequireAuth(auth.RequireRole(auth.RoleAnalyst, h.AgentWork.CreateWork)))
 		mux.HandleFunc("POST /api/agent/work-items/{id}/cancel", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.AgentWork.CancelWork))))
+	}
+
+	if h.Correctness != nil {
+		// ADR 114. Reports and truth cases are read by any signed-in role; the
+		// lifecycle and pinning are admin-only (the service checks it again).
+		mux.HandleFunc("GET /api/correctness/reports", authH.RequireAuth(h.Correctness.List))
+		mux.HandleFunc("POST /api/correctness/reports", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.Correctness.Create)))
+		mux.HandleFunc("GET /api/correctness/reports/{id}", authH.RequireAuth(h.Correctness.Get))
+		mux.HandleFunc("POST /api/correctness/reports/{id}/status", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Correctness.Move)))
+		mux.HandleFunc("POST /api/correctness/reports/{id}/truth-case", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Correctness.Pin)))
+		mux.HandleFunc("GET /api/correctness/truth-cases", authH.RequireAuth(h.Correctness.Cases))
+		mux.HandleFunc("DELETE /api/correctness/truth-cases/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Correctness.Unpin)))
+		mux.HandleFunc("POST /api/correctness/truth-cases/recheck", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.Correctness.Recheck)))
 	}
 
 	mux.HandleFunc("GET /api/decisions", authH.RequireAuth(h.Respond.ListDecisions))

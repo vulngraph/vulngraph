@@ -157,3 +157,4 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [111](111-iac-findings-are-declared-evidence.md) | IaC findings are declared evidence, never a live compliance failure | accepted |
 | [112](112-remote-eks-kubernetes-connector.md) | Read EKS clusters from outside them, bound to the cluster and never stored | accepted |
 | [113](113-k8s-cronjob-templates.md) | CronJobs are collected as their pod template | accepted |
+| [114](114-correctness-reports-and-truth-cases.md) | Correctness reports and truth cases: "this answer is wrong", pinned and re-checked | accepted |

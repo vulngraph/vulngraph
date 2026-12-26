@@ -38,6 +38,7 @@ tags:
   - name: skills
   - name: agent-work
   - name: code-fix
+  - name: correctness
   - name: mcp-oauth
   - name: decisions
   - name: govern
@@ -192,6 +193,21 @@ paths:
     $ref: './domains/agentwork.yaml#/components/pathItems/workItems'
   /api/agent/work-items/{id}/cancel:
     $ref: './domains/agentwork.yaml#/components/pathItems/cancelWorkItem'
+
+  /api/correctness/reports:
+    $ref: './domains/correctness.yaml#/components/pathItems/reports'
+  /api/correctness/reports/{id}:
+    $ref: './domains/correctness.yaml#/components/pathItems/report'
+  /api/correctness/reports/{id}/status:
+    $ref: './domains/correctness.yaml#/components/pathItems/reportStatus'
+  /api/correctness/reports/{id}/truth-case:
+    $ref: './domains/correctness.yaml#/components/pathItems/truthCase'
+  /api/correctness/truth-cases:
+    $ref: './domains/correctness.yaml#/components/pathItems/truthCases'
+  /api/correctness/truth-cases/{id}:
+    $ref: './domains/correctness.yaml#/components/pathItems/truthCaseByID'
+  /api/correctness/truth-cases/recheck:
+    $ref: './domains/correctness.yaml#/components/pathItems/recheck'
 
   /api/oauth/status:
     $ref: './domains/mcpauth.yaml#/components/pathItems/status'

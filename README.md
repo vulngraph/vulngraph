@@ -82,6 +82,7 @@ ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vu
 
 - **Tools:** an estate overview, one-call investigations, read-only Cypher, finding lists and investigation [skills](https://docs.vulngraph.ai/skills/) an admin installed. External agents can use the deterministic tools without invoking a second model inside Vulngraph.
 - **Teamwork:** an agent can investigate, ask another agent for a second opinion and work a queue your team hands it. Notes it leaves stay proposed until a person confirms them.
+- **Wrong answers become tests:** when an agent or a person finds an answer wrong, `report_incorrect` files it in one queue that stays in your instance. An admin pins a confirmed report as a truth case, and Vulngraph re-checks it live after every deploy and every 30 minutes, so a fixed bug that comes back shows as regressed. A probe that cannot read is unknown, never a pass ([correctness reports](https://docs.vulngraph.ai/correctness/)).
 - **What no sync can observe:** teams declare which repo deploys an account, the runbook, the tracker and ground rules such as "never fix in the console". Agents get them on the resources they read, marked `answer` only while the evidence still agrees ([notes and knowledge](https://docs.vulngraph.ai/notes/)).
 
 </details>

@@ -1,0 +1,340 @@
+# Correctness domain (internal/app/correctness, ADR 114). Reports that one of
+# Vulngraph's answers is wrong, and the truth cases a confirmed report is pinned
+# as, re-checked after each deploy and every 30 minutes. Agents use the MCP
+# tools (report_incorrect and the rest); these routes serve the UI with the same
+# numbers. Nothing here changes a score, a finding, a suppression or a belief,
+# and reports stay in the instance's own Postgres.
+components:
+  pathItems:
+    reports:
+      get:
+        operationId: listCorrectnessReports
+        tags: [correctness]
+        summary: List correctness reports, newest first (signed-in people)
+        parameters:
+          - name: status
+            in: query
+            description: Comma-separated statuses to include; empty is all.
+            schema: { type: string }
+          - name: subject_id
+            in: query
+            schema: { type: string, maxLength: 512 }
+          - name: limit
+            in: query
+            schema: { type: integer, minimum: 1, maximum: 200 }
+        responses:
+          '200':
+            description: Reports, newest first. truncated is true when more matched than limit.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [reports, truncated]
+                  properties:
+                    reports:
+                      type: array
+                      items: { $ref: '#/components/schemas/CorrectnessReport' }
+                    truncated: { type: boolean }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+      post:
+        operationId: createCorrectnessReport
+        tags: [correctness]
+        summary: Report that one of Vulngraph's answers is wrong (any signed-in role)
+        description: >
+          Rate-limited per user: 6 a minute, bursting 10 (429, with Retry-After the seconds until the budget refills). At most 50 open (reported or verifying) reports per reporter
+          and 5,000 in all (409). Links are absolute http or https URLs, stored as text and never fetched.
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subject_kind, subject_id, claim, expected]
+                properties:
+                  subject_kind: { type: string, enum: [finding, asset, edge] }
+                  subject_id:
+                    type: string
+                    maxLength: 512
+                    description: A finding id, an asset id, or for an edge <src_id>|<edge_type>|<dst_id>.
+                  claim: { type: string, maxLength: 2000, description: What Vulngraph says. }
+                  expected: { type: string, maxLength: 2000, description: What is true instead. }
+                  evidence: { type: string, maxLength: 8000 }
+                  links:
+                    type: array
+                    maxItems: 10
+                    items: { type: string, maxLength: 2048 }
+        responses:
+          '201':
+            description: The report, status reported.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CorrectnessReport' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+          '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+
+    report:
+      get:
+        operationId: getCorrectnessReport
+        tags: [correctness]
+        summary: One correctness report with its truth case, if pinned
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '200':
+            description: The report.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CorrectnessReport' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+    reportStatus:
+      post:
+        operationId: moveCorrectnessReport
+        tags: [correctness]
+        summary: Move a correctness report through its lifecycle (admin)
+        description: >
+          reported → verifying, confirmed or refuted; verifying → confirmed or refuted; confirmed →
+          fix_proposed, fixed_pending_deploy or refuted; fix_proposed → fixed_pending_deploy or confirmed;
+          fixed_pending_deploy → confirmed; refuted → verifying. fix_proposed needs fix_proposal_id, an
+          existing code_fix proposal. passing is never set by hand (409): only a truth case's observed
+          pass earns it. A report that changed meanwhile is a 409.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [verifying, confirmed, refuted, fix_proposed, fixed_pending_deploy, passing]
+                    description: passing is accepted by the schema and always refused with 409, since only an observed pass sets it.
+                  note: { type: string, maxLength: 2000 }
+                  fix_proposal_id: { type: string }
+        responses:
+          '200':
+            description: The moved report.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CorrectnessReport' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    truthCase:
+      post:
+        operationId: pinTruthCase
+        tags: [correctness]
+        summary: Pin a confirmed report as a truth case (admin)
+        description: >
+          The report must be confirmed, fix_proposed or fixed_pending_deploy, and have no truth case
+          yet (409); at most 1,000 truth cases (409). The probe is one of a fixed allowlist, and the
+          field one the probe answers (any dotted path for finding_context). subject_id is optional:
+          empty reads the report's own subject, which must then be of the probe's kind.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [probe, field, predicate]
+                properties:
+                  probe:
+                    type: string
+                    enum: [finding_context, finding_dependents, asset_exposure_tier, asset_blast_radius, belief_claim, asset_present, edge_present]
+                  field: { type: string, maxLength: 256 }
+                  predicate: { type: string, enum: [equals, not_equals, is_unknown, at_least, contains] }
+                  expected:
+                    type: [string, number, boolean, 'null']
+                    description: A number for at_least, null or absent for is_unknown.
+                  subject_id: { type: string, maxLength: 512 }
+        responses:
+          '201':
+            description: The truth case, state pending.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/TruthCase' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+          '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
+
+    truthCases:
+      get:
+        operationId: listTruthCases
+        tags: [correctness]
+        summary: List truth cases, oldest first (signed-in people)
+        parameters:
+          - name: state
+            in: query
+            description: Comma-separated states (pending, passing, regressed); empty is all.
+            schema: { type: string }
+          - name: limit
+            in: query
+            schema: { type: integer, minimum: 1, maximum: 200 }
+        responses:
+          '200':
+            description: Truth cases, oldest first. truncated is true when more matched than limit.
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required: [truth_cases, truncated]
+                  properties:
+                    truth_cases:
+                      type: array
+                      items: { $ref: '#/components/schemas/TruthCase' }
+                    truncated: { type: boolean }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    truthCaseByID:
+      delete:
+        operationId: unpinTruthCase
+        tags: [correctness]
+        summary: Delete a truth case (admin)
+        description: >
+          The case is no longer re-checked and its place under the 1,000-case cap is free. Its report
+          keeps its status, and can be pinned again.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '204': { description: Deleted. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
+    recheck:
+      post:
+        operationId: recheckTruthCases
+        tags: [correctness]
+        summary: Run truth cases' probes now (any signed-in role)
+        description: >
+          Read-only: it records nothing and moves no state; only the scheduled re-check does. case_ids
+          picks up to 10 cases; without it, the first limit (at most 10). Each case costs one token of a per-user
+          budget of 2 a minute, bursting 4 (429, with Retry-After the seconds until it refills).
+          unknown means the probe could not read, or Vulngraph marks the field not measured, and is never
+          a pass.
+        requestBody:
+          required: false
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  case_ids:
+                    type: array
+                    maxItems: 10
+                    items: { type: string }
+                  limit: { type: integer, minimum: 0, maximum: 10 }
+        responses:
+          '200':
+            description: Each case's result.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/TruthRecheck' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '429': { $ref: '../openapi.yaml#/components/responses/TooManyRequests' }
+
+  schemas:
+    CorrectnessReport:
+      type: object
+      required: [id, subject_kind, subject_id, claim, expected, evidence, links, reporter_kind, reporter, status,
+        status_note, status_by, fix_proposal_id, regressions, last_regressed_at, created_at, updated_at]
+      properties:
+        id: { type: string }
+        subject_kind: { type: string, enum: [finding, asset, edge] }
+        subject_id: { type: string }
+        claim: { type: string }
+        expected: { type: string }
+        evidence: { type: string }
+        links:
+          type: array
+          items: { type: string }
+        reporter_kind: { type: string, enum: [person, agent] }
+        reporter: { type: string, description: 'An email, or the agent credential identity:<id>, oauth:<grant id> or key:<id>.' }
+        status:
+          type: string
+          enum: [reported, verifying, confirmed, refuted, fix_proposed, fixed_pending_deploy, passing]
+        status_note: { type: string }
+        status_by: { type: string }
+        fix_proposal_id: { type: string, description: 'The code_fix proposal that fixes it; empty when none.' }
+        regressions: { type: integer, minimum: 0, description: How often its truth case passed and then failed. }
+        last_regressed_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        truth_case: { $ref: '#/components/schemas/TruthCase' }
+    TruthCase:
+      type: object
+      required: [id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at,
+        last_result, last_observed, last_detail, stale, last_pass_at, history, pinned_by, created_at]
+      properties:
+        id: { type: string }
+        report_id: { type: string }
+        subject_kind: { type: string, enum: [finding, asset, edge] }
+        subject_id: { type: string }
+        probe: { type: string }
+        field: { type: string }
+        predicate: { type: string, enum: [equals, not_equals, is_unknown, at_least, contains] }
+        expected: { type: [string, number, boolean, 'null'] }
+        state:
+          type: string
+          enum: [pending, passing, regressed]
+          description: pending has never passed; regressed passed once and fails now.
+        last_run_at: { type: [string, 'null'], format: date-time }
+        last_result:
+          type: string
+          enum: ['', pass, fail, unknown]
+          description: The last scheduled run's result; empty before the first. unknown is never a pass.
+        last_observed: { type: string, description: 'The observed value as JSON; unknown when not measured; empty when the read failed.' }
+        last_detail: { type: string }
+        stale:
+          type: boolean
+          description: A passing case whose last 3 scheduled runs were unknown; it passed at last_pass_at and nothing has observed the answer since.
+        last_pass_at: { type: [string, 'null'], format: date-time }
+        history:
+          type: array
+          description: The last 20 scheduled runs, oldest first.
+          items:
+            type: object
+            required: [at, result]
+            properties:
+              at: { type: string, format: date-time }
+              result: { type: string, enum: [pass, fail, unknown] }
+        pinned_by: { type: string }
+        created_at: { type: string, format: date-time }
+    TruthRecheck:
+      type: object
+      required: [pass, fail, unknown, outcomes]
+      properties:
+        pass: { type: integer, minimum: 0 }
+        fail: { type: integer, minimum: 0 }
+        unknown: { type: integer, minimum: 0 }
+        outcomes:
+          type: array
+          items:
+            type: object
+            required: [case_id, report_id, probe, field, predicate, result, observed, detail]
+            properties:
+              case_id: { type: string }
+              report_id: { type: string }
+              probe: { type: string }
+              field: { type: string }
+              predicate: { type: string }
+              result: { type: string, enum: [pass, fail, unknown] }
+              observed: { type: string }
+              detail: { type: string }

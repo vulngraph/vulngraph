@@ -41,7 +41,7 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
 | preset | queues | River leader candidate |
 |---|---|---|
 | `all` (default) | every queue | yes |
-| `control` | every queue no other preset names: `correlate`, `reenrich`, `dangling`, `adjudicate`, `drift`, `feeds`, `maintain`, `alerts`, `claims`, `rollup`, `cost`, `content_scan`, `disk_scan` | yes |
+| `control` | every queue no other preset names: `correlate`, `reenrich`, `dangling`, `adjudicate`, `drift`, `feeds`, `maintain`, `alerts`, `claims`, `truths`, `rollup`, `cost`, `content_scan`, `disk_scan` | yes |
 | `engine` | `graph` (graph rebuilds and the per-minute saved-query tick) | no |
 | `sync` | `sync` | no |
 | `enrich` | `enrich` | no |

@@ -334,6 +334,15 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: false},
 		),
+		// RunOnStart: false — the after-deploy run is EnqueueTruthRecheckOnNewVersion,
+		// called by the worker at boot only when the binary version changed (ADR 114).
+		river.NewPeriodicJob(
+			river.PeriodicInterval(truthRecheckInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return TruthRecheckArgs{}, scheduledOn(TruthRecheckArgs{}, 7*time.Minute)
+			},
+			&river.PeriodicJobOpts{RunOnStart: false},
+		),
 		// RunOnStart: false — the boot sweep is EnqueueBootCorrelate, called by the
 		// worker itself (the leader may be the scanner, whose boot must not add a
 		// sweep). Unlike the 24h feeds above, a 30m interval cannot be starved by

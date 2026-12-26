@@ -55,6 +55,7 @@ func allJobArgs() []river.JobArgs {
 		NoteContextSyncArgs{},
 		NoteClaimRecheckArgs{},
 		CodeFixTrackArgs{},
+		TruthRecheckArgs{},
 		AccountIaCRollupArgs{},
 		SyncConnectorArgs{},
 		VerifyCIRoleArgs{},
@@ -100,6 +101,7 @@ var queueWorkerCounts = map[string]int{
 	queueAdjudicate: adjudicateWorkers,
 	queueDrift:      driftWorkers,
 	queueClaims:     claimsWorkers,
+	queueTruths:     truthsWorkers,
 	queueRollup:     rollupWorkers,
 	queueCost:       costWorkers,
 	// The heavy-scan lanes, split by pod-affinity. One worker per lane, so a lane

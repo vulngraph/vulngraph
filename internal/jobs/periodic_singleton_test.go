@@ -80,6 +80,7 @@ func TestPeriodicSingletonInsertOpts(t *testing.T) {
 		{NotePurgeArgs{}, queueFeeds, 2},
 		{NoteClaimRecheckArgs{}, queueClaims, 2},
 		{CodeFixTrackArgs{}, queueClaims, 2},
+		{TruthRecheckArgs{}, queueTruths, 1},
 		{AccountIaCRollupArgs{}, queueRollup, 2},
 		{StaleReasonSweepArgs{}, queueRespond, 2},
 	} {

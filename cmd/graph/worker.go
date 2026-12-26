@@ -39,7 +39,6 @@ import (
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/httpsrv"
-	"github.com/vulngraph/vulngraph/internal/intel/epss"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/policy"
@@ -238,10 +237,12 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	suppressSvc := suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))
 	noteRepo := note.NewPGRepo(pool)
 	noteSvc := note.NewService(noteRepo).WithGaps(noteRepo)
-	// EPSS exploit-probability catalog: an in-memory cache refreshed by the
-	// periodic EPSS job and read by the enrich EPSS source. With the feed off it
-	// stays empty and the EPSS source contributes no factor.
-	epssCache := epss.NewCache()
+	// EPSS exploit-probability catalog: an in-memory cache loaded at boot by this
+	// process (workerEPSS), refreshed by the periodic EPSS job and read by the
+	// enrich EPSS source. With the feed off it stays empty and EPSS reads as
+	// unknown.
+	epssFetch := epssFetcher(feeds)
+	epssCache := workerEPSS(ctx, epssFetch)
 
 	// The enrichment source registry — the single place new intelligence domains
 	// (identity, drift, attack paths, supply chain, …) are added: implement
@@ -587,7 +588,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		MalFeed:                malFeedQuerier(feeds, getenv("GITHUB_MALFEED_TOKEN")),
 		DistroAdvisories:       distroAdvisoryFetcher(feeds),
 		DistroAdvisorySources:  feeds.DistroAdvisorySources(),
-		EPSSFetcher:            epssFetcher(feeds),
+		EPSSFetcher:            epssFetch,
 		EPSSCache:              epssCache,
 		SCC:                    sccFetcher(getenv),
 		Correlate:              correlateSvc,

@@ -60,3 +60,6 @@ FROM (SELECT unnest(@shards::smallint[]) AS shard,
              unnest(@rows_deltas::integer[]) AS rows_delta,
              unnest(@bytes_deltas::integer[]) AS bytes_delta) AS delta
 WHERE s.shard = delta.shard;
+
+-- name: PendingEnrichmentDepth :one
+SELECT coalesce(sum(rows_pending), 0)::bigint FROM enrichment_pending_shards;

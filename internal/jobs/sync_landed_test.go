@@ -2,7 +2,11 @@ package jobs
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -13,12 +17,95 @@ import (
 type fakeHashWriter struct {
 	ctxErr  error
 	entries []connector.AssetHashEntry
+	calls   int
 }
 
 func (f *fakeHashWriter) UpsertAssetHashEntries(ctx context.Context, _ string, entries []connector.AssetHashEntry) error {
 	f.ctxErr = ctx.Err()
 	f.entries = append(f.entries, entries...)
+	f.calls++
 	return nil
+}
+
+// A failed first sync records every asset with no content hash. The next good
+// sync reads them as new, not as stored versions: all are checked, the change
+// log diffs none of them against a pre-write version (no history-gap rows),
+// and a new package still gets the prompt advisory match.
+func TestPlaceholderRowsReadAsNew(t *testing.T) {
+	collected := []asset.Asset{
+		{ID: "vm-1", Type: "ec2_instance", Region: "us-east-2"},
+		{ID: "pkg:npm/left-pad@1.3.0", Type: "package"},
+	}
+	w := &fakeHashWriter{}
+	recordLandedAssets(context.Background(), w, "c-1", newAssets(collected, map[string]connector.StoredAssetHash{}))
+	stored := map[string]connector.StoredAssetHash{}
+	for _, e := range w.entries {
+		stored[e.AssetID] = connector.StoredAssetHash{Hash: e.Hash, AssetType: e.AssetType, Region: e.Region}
+	}
+
+	changed, changedIDs, changedExisting := diffAssets(collected, stored)
+	require.Len(t, changed, 2, "every asset of the failed sync is still checked")
+	require.True(t, changedIDs["vm-1"])
+	require.Empty(t, changedExisting, "no stored version to diff against")
+	require.True(t, newPackages(collected, changedIDs, stored), "a package of a failed sync is still new to the advisory match")
+
+	stored["vm-1"] = connector.StoredAssetHash{Hash: asset.ContentHash(collected[0]) + "-old", AssetType: "ec2_instance"}
+	_, _, changedExisting = diffAssets(collected, stored)
+	require.Equal(t, []string{"vm-1"}, changedExisting, "a finished sweep's version is still diffed")
+}
+
+// SyncWorker.Work must hand a failed sync's landed assets to
+// recordLandedAssets, under an `if runErr != nil`. The behaviour is pinned by
+// TestSyncWork_FailedAfterIngestRecordsItsNewAssets, which needs Docker; this
+// keeps the call from being dropped in a Docker-free run.
+func TestSyncWorkRecordsLandedAssetsOnFailure(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "sync.go", nil, 0)
+	require.NoError(t, err)
+	found := false
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "Work" || fn.Recv == nil || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			ifs, ok := n.(*ast.IfStmt)
+			if !ok {
+				return true
+			}
+			cond, ok := ifs.Cond.(*ast.BinaryExpr)
+			if !ok || cond.Op != token.NEQ {
+				return true
+			}
+			if x, ok := cond.X.(*ast.Ident); !ok || x.Name != "runErr" {
+				return true
+			}
+			for _, st := range ifs.Body.List {
+				if es, ok := st.(*ast.ExprStmt); ok {
+					if call, ok := es.X.(*ast.CallExpr); ok {
+						if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "recordLandedAssets" && len(call.Args) == 4 {
+							if arg, ok := call.Args[3].(*ast.Ident); ok && arg.Name == "landed" {
+								found = true
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	require.True(t, found, "SyncWorker.Work no longer records a failed sync's landed assets (recordLandedAssets(..., landed) under if runErr != nil)")
+}
+
+// A failed first sync of a large estate records its rows in bounded chunks.
+func TestRecordLandedAssets_Chunks(t *testing.T) {
+	landed := make([]asset.Asset, 2*landedHashChunk+1)
+	for i := range landed {
+		landed[i] = asset.Asset{ID: string(rune('a'+i%26)) + "-" + time.Duration(i).String(), Type: "ebs_volume"}
+	}
+	w := &fakeHashWriter{}
+	recordLandedAssets(context.Background(), w, "c-1", landed)
+	require.Equal(t, 3, w.calls)
+	require.Len(t, w.entries, len(landed))
 }
 
 // A sync whose inventory write landed and which then failed (live: a deploy's

@@ -41,7 +41,7 @@ func TestErrorClass(t *testing.T) {
 		// denied (AccessDeniedException)" did not say which permission.
 		{"a denial that names its action", fmt.Errorf("readAgentCore: %w", &smithy.GenericAPIError{Code: "AccessDeniedException",
 			Message: "User: arn:aws:sts::123456789012:assumed-role/GraphReadOnly/s is not authorized to perform: bedrock-agentcore:ListAgentRuntimes"}),
-			"access denied (AccessDeniedException): the connector's role lacks bedrock-agentcore:ListAgentRuntimes"},
+			"access denied (AccessDeniedException): AWS denied bedrock-agentcore:ListAgentRuntimes to the connector's role"},
 		{"an SCP deny", &smithy.GenericAPIError{Code: "AccessDenied", Message: "explicit deny in a service control policy"},
 			"denied by a service control policy (AccessDenied)"},
 		{"a rejected credential", &smithy.GenericAPIError{Code: "ExpiredToken"}, "credentials rejected (ExpiredToken)"},

@@ -37,7 +37,7 @@ func newPackages(assets []asset.Asset, changed map[string]bool, stored map[strin
 		if a.Type != "package" || !changed[a.ID] {
 			continue
 		}
-		if _, existed := stored[a.ID]; !existed {
+		if !hasStoredVersion(stored, a.ID) {
 			return true
 		}
 	}

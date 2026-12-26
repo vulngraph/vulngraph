@@ -56,14 +56,43 @@ func securityGroupHashEntry(a asset.Asset) connector.AssetHashEntry {
 	return e
 }
 
+// diffAssets splits a sweep's collected assets against the stored hashes:
+// the assets to write and check (new or changed), as a list and a set, and
+// those of them a finished sweep stored a version of, whose pre-write version
+// the change log diffs against.
+func diffAssets(collected []asset.Asset, stored map[string]connector.StoredAssetHash) (changed []asset.Asset, changedIDs map[string]bool, changedExisting []string) {
+	changedIDs = make(map[string]bool)
+	for _, a := range collected {
+		h, exists := stored[a.ID]
+		if exists && h.Hash == asset.ContentHash(a) {
+			continue
+		}
+		changed = append(changed, a)
+		changedIDs[a.ID] = true
+		if hasStoredVersion(stored, a.ID) {
+			changedExisting = append(changedExisting, a.ID)
+		}
+	}
+	return changed, changedIDs, changedExisting
+}
+
+// hasStoredVersion reports whether the stored hashes hold a version of the
+// asset an earlier sweep finished. A row with no content hash is one a failed
+// sync recorded for an asset it wrote (recordLandedAssets): the asset is still
+// new, to the drift feed, the change log and the prompt advisory match alike.
+func hasStoredVersion(stored map[string]connector.StoredAssetHash, id string) bool {
+	h, ok := stored[id]
+	return ok && h.Hash != ""
+}
+
 // assetHashWriter is the hash write recordLandedAssets makes.
 // *connector.Service implements it.
 type assetHashWriter interface {
 	UpsertAssetHashEntries(ctx context.Context, connectorID string, entries []connector.AssetHashEntry) error
 }
 
-// landedHashWriteTimeout bounds recordLandedAssets' write, which runs after
-// the sync failed and often after its context ended.
+// landedHashWriteTimeout bounds one chunk of recordLandedAssets' write, which
+// runs after the sync failed and often after its context ended.
 const landedHashWriteTimeout = 10 * time.Second
 
 // newAssets is the collected assets the stored hashes do not hold yet, nil
@@ -99,10 +128,24 @@ func recordLandedAssets(ctx context.Context, store assetHashWriter, connectorID 
 		e.Hash = ""
 		entries = append(entries, e)
 	}
+	// Chunked, each chunk with its own bound: a failed first sync records the
+	// whole inventory, and a shutdown that kills the process mid-way keeps the
+	// chunks already written.
+	for start := 0; start < len(entries); start += landedHashChunk {
+		chunk := entries[start:min(start+landedHashChunk, len(entries))]
+		if err := upsertLandedChunk(ctx, store, connectorID, chunk); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).Int("assets", len(entries)-start).
+				Msg("sync: assets a failed sync wrote are not recorded; a later deletion cannot retire them")
+			return
+		}
+	}
+}
+
+// landedHashChunk is how many rows one recordLandedAssets write carries.
+const landedHashChunk = 2000
+
+func upsertLandedChunk(ctx context.Context, store assetHashWriter, connectorID string, chunk []connector.AssetHashEntry) error {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), landedHashWriteTimeout)
 	defer cancel()
-	if err := store.UpsertAssetHashEntries(wctx, connectorID, entries); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).Int("assets", len(entries)).
-			Msg("sync: assets a failed sync wrote are not recorded; a later deletion cannot retire them")
-	}
+	return store.UpsertAssetHashEntries(wctx, connectorID, chunk)
 }

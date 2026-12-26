@@ -32,8 +32,8 @@ VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (connector_id, account_id, service, period_date)
 DO UPDATE SET cost_usd = EXCLUDED.cost_usd, metric = EXCLUDED.metric, collected_at = now()`
 
-	// One transaction, one round trip: a write cut short leaves the previous
-	// collection whole instead of a mix of two.
+	// One transaction, one round trip: a batch cut short writes none of its
+	// rows. The service sizes the batches (snapshotWriteChunk).
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("SaveSnapshots: begin: %w", err)

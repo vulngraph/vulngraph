@@ -33,6 +33,7 @@ type fakeRepo struct {
 	statusCtxErr error
 	// saveCtxErr is the context error SaveSnapshots saw.
 	saveCtxErr    error
+	saveCalls     int
 	run           RunState
 	runSaved      []RunState
 	connectors    []ConnectorRef
@@ -41,6 +42,7 @@ type fakeRepo struct {
 
 func (f *fakeRepo) SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error {
 	f.saveCtxErr = ctx.Err()
+	f.saveCalls++
 	if f.saveEr != nil {
 		return f.saveEr
 	}
@@ -393,6 +395,25 @@ func TestCollect_ShutdownAfterTheAnswerStillStoresIt(t *testing.T) {
 	require.NoError(t, repo.saveCtxErr, "the snapshot write ran on the cancelled context")
 	require.Len(t, repo.saved, 1)
 	require.Equal(t, OutcomeOK, repo.statuses["c-1"].Outcome)
+}
+
+// A management account's answer can be hundreds of thousands of rows: it is
+// saved in bounded chunks, each its own write, so one deadline cannot cost
+// the whole collection.
+func TestCollect_LargeAnswerIsSavedInChunks(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	entries := make([]collectaws.CostEntry, 2*snapshotWriteChunk+1)
+	for i := range entries {
+		entries[i] = collectaws.CostEntry{AccountID: fmt.Sprintf("%012d", i), Service: "Amazon EC2", CostUSD: 1, Date: day}
+	}
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) { return entries, nil }
+	st, err := svc.Collect(context.Background(), "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeOK, st.Outcome)
+	require.Equal(t, 3, repo.saveCalls)
+	require.Len(t, repo.saved, len(entries))
 }
 
 // A cancelled call (a deploy's shutdown) is not a Cost Explorer failure: it

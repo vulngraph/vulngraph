@@ -162,7 +162,7 @@ func errorClass(err error) string {
 		return "denied by a service control policy (" + code + ")"
 	case isDenyErr(err):
 		if action := deniedAction(err); action != "" {
-			return "access denied (" + code + "): the connector's role lacks " + action
+			return "access denied (" + code + "): AWS denied " + action + " to the connector's role"
 		}
 		return "access denied (" + code + "): the connector's role lacks the permission"
 	case isCredentialErr(err):

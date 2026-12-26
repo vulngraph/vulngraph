@@ -19,7 +19,9 @@ func TestNewPackages(t *testing.T) {
 	assets := []asset.Asset{{ID: "pkg:npm/vite@8.0.16", Type: "package"}, {ID: "example-org/repo", Type: "github_repo"}}
 	changed := map[string]bool{"pkg:npm/vite@8.0.16": true, "example-org/repo": true}
 	assert.True(t, newPackages(assets, changed, map[string]connector.StoredAssetHash{}))
-	assert.False(t, newPackages(assets, changed, map[string]connector.StoredAssetHash{"pkg:npm/vite@8.0.16": {}}))
+	assert.False(t, newPackages(assets, changed, map[string]connector.StoredAssetHash{"pkg:npm/vite@8.0.16": {Hash: "h"}}))
+	assert.True(t, newPackages(assets, changed, map[string]connector.StoredAssetHash{"pkg:npm/vite@8.0.16": {}}),
+		"a row a failed sync recorded with no content hash is still a new package")
 	assert.False(t, newPackages(assets, map[string]bool{"example-org/repo": true}, nil))
 }
 

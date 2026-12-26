@@ -409,18 +409,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 					Str("connector_id", c.ID).Msg("sync: asset diff failed, falling back to full write")
 				toIngest = res.Assets
 			} else {
-				changedAssetIDs = make(map[string]bool)
 				var changedExistingIDs []string // existed before AND changed — diffable
-				for _, a := range res.Assets {
-					h, exists := currentHashes[a.ID]
-					if !exists || h.Hash != asset.ContentHash(a) {
-						toIngest = append(toIngest, a)
-						changedAssetIDs[a.ID] = true
-						if exists {
-							changedExistingIDs = append(changedExistingIDs, a.ID)
-						}
-					}
-				}
+				toIngest, changedAssetIDs, changedExistingIDs = diffAssets(res.Assets, currentHashes)
 				// Per-field change log: fetch the pre-write versions of changed
 				// assets, diff against the new ones, and append to the audit log so
 				// the drift timeline can show exactly what changed. Best-effort.

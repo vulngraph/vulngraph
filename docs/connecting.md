@@ -72,10 +72,12 @@ and reported unread with the cause; the note then says to check the collector's 
 sync left partial only by its time budget or an unreachable region is `in_progress` (amber); any other
 cause makes it `partial` (red). Either way its note names what was not read, where and why, for example
 `security group not fully read (eu-west-1): access denied (UnauthorizedOperation): the connector's role lacks the permission`.
-When AWS names the denied action, the note names it too, for example `the connector's role lacks
-bedrock-agentcore:ListAgentRuntimes`. An action `GraphReadOnly`'s managed policies already grant that is
-denied in one region only points at a deny outside the role, such as a service control policy that limits
-regions, not at a missing grant. Nothing it did not read is retired or closed.
+When AWS names the denied action, the note names it too, for example `AWS denied
+bedrock-agentcore:ListAgentRuntimes to the connector's role`. The cause can be a grant the role lacks, a
+permissions boundary, a resource or VPC endpoint policy, or an explicit deny, a service control policy's
+among them (a denial whose message names a service control policy gets its own note). An action `GraphReadOnly`'s managed policies already grant that is denied in one
+region only points at one of the others, not at a missing grant. Nothing it did not read is retired or
+closed.
 
 **What an AWS sync retires.** A resource is retired, with its open findings resolved as
 `resource_gone`, when a listing that region read in full no longer returns it, even on a sync that

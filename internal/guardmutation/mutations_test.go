@@ -17488,8 +17488,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_ShutdownAfterTheAnswerStillStoresIt", Pkg: "./internal/app/costdata",
 		File: "internal/app/costdata/service.go",
-		Old:  "\tif err := s.repo.SaveSnapshots(wctx, snaps); err != nil {\n",
-		New:  "\tif err := s.repo.SaveSnapshots(ctx, snaps); err != nil {\n",
+		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotWriteTimeout)\n",
+		New:  "\twctx, cancel := context.WithTimeout(ctx, snapshotWriteTimeout)\n",
 		Why: "a deploy's shutdown after Cost Explorer answered discards the billed answer and records a " +
 			"store_error (\"Collect: SaveSnapshots: context canceled\")",
 	},
@@ -17514,6 +17514,44 @@ var mutations = []Mutation{
 		New:  "\twctx, cancel := context.WithTimeout(ctx, landedHashWriteTimeout)\n",
 		Why: "a sync cut off by shutdown after its inventory write records no hash for its new assets, so they " +
 			"are never deletion candidates and stay in the inventory after the resource is gone",
+	},
+	{
+		Guard: "TestUpsertAssetHashEntry_EmptyHashIsAFirstWrite", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/repo.go",
+		Old:  "    change_count    = CASE WHEN connector_asset_hashes.hash NOT IN ('', $3) THEN",
+		New:  "    change_count    = CASE WHEN connector_asset_hashes.hash != $3 THEN",
+		Why: "the first real hash over a failed sync's empty row bumps change_count, so the drift feed never " +
+			"lists the asset as new",
+	},
+	{
+		Guard: "TestSyncWorkRecordsLandedAssetsOnFailure", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "\t\trecordLandedAssets(ctx, w.connectors, c.ID, landed)\n",
+		New:  "\t\t_ = landed\n",
+		Why: "a sync that failed after its inventory write records no hash for its new assets, so they are " +
+			"never deletion candidates and stay in the inventory after the resource is gone",
+	},
+	{
+		Guard: "TestPlaceholderRowsReadAsNew", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\treturn ok && h.Hash != \"\"\n",
+		New:  "\treturn ok || h.Hash != \"\"\n",
+		Why: "an asset a failed sync recorded with no content hash reads as known: the change log diffs it " +
+			"against no stored version and a vulnerable new package waits a day for the advisory match",
+	},
+	{
+		Guard: "TestRecordLandedAssets_Chunks", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "const landedHashChunk = 2000\n",
+		New:  "const landedHashChunk = 1 << 30\n",
+		Why:  "a failed first sync of a large estate writes every row in one call under one 10-second bound, and times out",
+	},
+	{
+		Guard: "TestCollect_LargeAnswerIsSavedInChunks", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\tsnapshotWriteChunk   = 5000\n",
+		New:  "\tsnapshotWriteChunk   = 1 << 30\n",
+		Why:  "a management account's answer is saved in one write under one bound, so a deadline loses all of it",
 	},
 }
 

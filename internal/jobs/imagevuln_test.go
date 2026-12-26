@@ -704,6 +704,10 @@ func TestImageVulnHopYieldsTheHeavySlot(t *testing.T) {
 	require.LessOrEqual(t, w.Timeout(nil), 25*time.Minute, "a hop holds the heavy slot correlate needs")
 	scanning := time.Duration(maxSweepHops) * (w.executionBudget() - sweepDeadlineMargin)
 	require.GreaterOrEqual(t, scanning, 6*time.Hour, "the chain must still scan the estate per tick")
+	// The bound leaves out admission waits, which have no ceiling: a chain held
+	// back long enough runs past imageRescanAfter. That costs no coverage, as
+	// the cursor still takes the oldest digests first; the next tick's chain
+	// simply starts on digests the running one already reached.
 	require.Less(t, time.Duration(maxSweepHops)*(w.executionBudget()+sweepChainDelay), imageRescanAfter,
 		"the chain must end before the digests it scanned first are due again")
 }

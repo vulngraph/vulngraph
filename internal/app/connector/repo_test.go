@@ -2,6 +2,7 @@ package connector
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,17 @@ func TestIDPlaceholderNames(t *testing.T) {
 // (TestPGRepo_PlaceholderNameResolvingIsNoRename runs it against Postgres).
 func TestUpsertAssetHashEntry_PlaceholderNameIsNoRename(t *testing.T) {
 	require.Contains(t, upsertAssetHashEntry,
-		"connector_asset_hashes.hash != $3 AND connector_asset_hashes.curr_name = ANY($10::text[]) THEN $5")
+		"connector_asset_hashes.hash NOT IN ('', $3) AND connector_asset_hashes.curr_name = ANY($10::text[]) THEN $5")
+}
+
+// A stored empty hash is a row a failed sync recorded, not a version: every
+// change-tracking column treats the first real hash over it as a first write,
+// so drift still lists the asset as new (TestPGRepo_EmptyHashRowIsAFirstWrite
+// runs it against Postgres).
+func TestUpsertAssetHashEntry_EmptyHashIsAFirstWrite(t *testing.T) {
+	require.NotContains(t, upsertAssetHashEntry, "connector_asset_hashes.hash != $3")
+	require.Equal(t, 5, strings.Count(upsertAssetHashEntry, "connector_asset_hashes.hash NOT IN ('', $3)"),
+		"last_changed_at, prev_public_ip, both prev_name branches and change_count")
 }
 
 // An interruption keeps the last finished sync's note after its own text, on

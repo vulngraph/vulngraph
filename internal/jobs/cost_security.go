@@ -172,9 +172,12 @@ const (
 	costMetaObservedDate  = "observed_date"
 	costMetaGuardDuty     = "related_guardduty"
 	costMetaGuardDutyType = "related_guardduty_types"
-	costMetaCorrelation   = "guardduty_correlation"
-	costMetaPrincipal     = "principal"
-	costMetaPrincipalNote = "principal_note"
+	// costMetaGuardDutyNoWhen lists same-account GuardDuty findings stored
+	// without GuardDuty's update time, whose window is unknown.
+	costMetaGuardDutyNoWhen = "related_guardduty_window_unknown"
+	costMetaCorrelation     = "guardduty_correlation"
+	costMetaPrincipal       = "principal"
+	costMetaPrincipalNote   = "principal_note"
 )
 
 // principalNotFromCost is said whenever no related GuardDuty finding names a
@@ -305,16 +308,27 @@ func costAnomalyRemediation(a costdata.SecurityAnomaly) string {
 }
 
 // addCorrelation attaches the open GuardDuty findings of the anomaly's
-// threat in the same account (and region, when the anomaly's is known),
-// last detected inside its window, with any principal they name.
+// threat in the same account (and region, when the anomaly's is known) that
+// GuardDuty last updated inside the anomaly's window, with any principal they
+// name. The window is judged on GuardDuty's own updatedAt: DetectedAt is
+// re-stamped on every sync. A finding stored without it (collected before it
+// was recorded) is listed apart as window unknown, never as in the window.
 func addCorrelation(meta map[string]string, a costdata.SecurityAnomaly, gd relatedGuardDuty) {
-	var ids, types, principals []string
+	var ids, types, principals, unknownWindow []string
 	seenType, seenPrincipal := map[string]bool{}, map[string]bool{}
 	for _, f := range gd.findings {
-		if guardDutyAccount(f) != a.AccountID || f.DetectedAt.Before(a.BaselineStart) {
+		if guardDutyAccount(f) != a.AccountID {
 			continue
 		}
 		if a.RegionKnown && f.Region != "" && f.Region != a.Region {
+			continue
+		}
+		updated, known := guardDutyUpdated(f)
+		if !known {
+			unknownWindow = append(unknownWindow, f.ID)
+			continue
+		}
+		if updated.Before(a.BaselineStart) {
 			continue
 		}
 		ids = append(ids, f.ID)
@@ -330,11 +344,17 @@ func addCorrelation(meta map[string]string, a costdata.SecurityAnomaly, gd relat
 	sort.Strings(ids)
 	sort.Strings(types)
 	sort.Strings(principals)
+	sort.Strings(unknownWindow)
+	if len(unknownWindow) > 0 {
+		meta[costMetaGuardDutyNoWhen] = strings.Join(unknownWindow[:min(len(unknownWindow), maxRelated)], ",")
+	}
 	switch {
 	case gd.unread != "" && len(ids) == 0:
 		meta[costMetaCorrelation] = "unread: " + gd.unread
 	case gd.unread != "":
 		meta[costMetaCorrelation] = "partial: " + gd.unread
+	case len(ids) == 0 && len(unknownWindow) > 0:
+		meta[costMetaCorrelation] = "window unknown: open GuardDuty findings of this kind exist in the account but carry no GuardDuty update time, so whether they fall in the window is unknown (" + costMetaGuardDutyNoWhen + ")"
 	case len(ids) == 0 && a.RegionKnown:
 		meta[costMetaCorrelation] = "none: no open GuardDuty finding of this kind in the account and region"
 	case len(ids) == 0:
@@ -351,6 +371,13 @@ func addCorrelation(meta map[string]string, a costdata.SecurityAnomaly, gd relat
 		return
 	}
 	meta[costMetaPrincipalNote] = principalNotFromCost
+}
+
+// guardDutyUpdated is when GuardDuty last updated a finding, and whether that
+// is known.
+func guardDutyUpdated(f finding.Finding) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339, f.Metadata[finding.GuardDutyUpdatedAtKey])
+	return t, err == nil
 }
 
 // guardDutyAccount is the account a GuardDuty finding belongs to: the one it

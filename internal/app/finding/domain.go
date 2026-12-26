@@ -166,6 +166,14 @@ const ProvenanceConnectorKey = "prov_connector_id"
 // not say whose it is. Absent means unknown.
 const AWSAccountKey = "aws_account_id"
 
+// GuardDuty's own timestamps of a GuardDuty finding (RFC 3339, as GuardDuty
+// reports them). DetectedAt is re-stamped on every sync, so these are the
+// only record of when GuardDuty saw the activity. Absent means unknown.
+const (
+	GuardDutyCreatedAtKey = "guardduty_created_at"
+	GuardDutyUpdatedAtKey = "guardduty_updated_at"
+)
+
 // SecretValidityKey is the Metadata key carrying GitHub's own check of whether a
 // leaked secret still works (the secret-scanning alert's `validity`): one of the
 // SecretValidity* values below, or absent when GitHub reported none (validity

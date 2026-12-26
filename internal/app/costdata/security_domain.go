@@ -20,6 +20,15 @@ type UsageSnapshot struct {
 	PeriodDate  time.Time
 }
 
+// UsageTypeSeen is a usage type with positive stored spend in any account
+// of an enabled AWS connector, and the first day it had it: the evidence of
+// which regions the organization uses.
+type UsageTypeSeen struct {
+	Family    string
+	UsageType string
+	FirstDay  time.Time
+}
+
 // UsageStatus is the outcome of a connector's latest security usage query
 // (one of the Outcome* values) and the days it covered. WindowStart and
 // WindowEnd are set when the query answered (ok or empty): Cost Explorer then
@@ -166,5 +175,10 @@ type SecurityReport struct {
 	Accounts          []SecurityAccountStatus
 	AccountsEvaluated int
 	OrgRegions        []string
+	// RegionRulesStatus is whether the unusual-region rules ran: evaluated,
+	// or unknown with RegionRulesReason when the regions the organization
+	// uses could not be read in full, so no region can be called unused.
+	RegionRulesStatus string
+	RegionRulesReason string
 	Anomalies         []SecurityAnomaly
 }

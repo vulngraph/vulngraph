@@ -66,6 +66,7 @@ export function CostSecurityBody({ data }: { data: CostSecurityAnomalies }) {
           ))}
         </ul>
       )}
+      {data.region_rules?.status === "unknown" && <div style={muted}>{data.region_rules.reason}</div>}
       {data.accounts.length > 0 && (
         <div style={muted}>{data.accounts.length} account(s) have too little history to judge.</div>
       )}

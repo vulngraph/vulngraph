@@ -3,6 +3,7 @@ package costdata
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -52,6 +53,10 @@ func (f *fakeUsageRepo) ListUsageWindow(context.Context) ([]UsageSnapshot, error
 
 func (f *fakeUsageRepo) AccountFirstSeen(context.Context) (map[string]time.Time, error) {
 	return f.firstSeen, nil
+}
+
+func (f *fakeUsageRepo) UsageTypesSeen(context.Context) ([]UsageTypeSeen, error) {
+	return seenOf(f.window), nil
 }
 
 // collectNow is 2026-12-27 06:00 UTC: the usage window is the 30 days
@@ -106,6 +111,7 @@ func TestCollect_UsageFailureIsRecordedApart(t *testing.T) {
 		"refused":      {fetchErr: apiErr{"AccessDeniedException"}, want: OutcomePermissionDenied},
 		"failed":       {fetchErr: errors.New("dial tcp: timeout"), want: OutcomeAPIError},
 		"not storable": {saveErr: errors.New("pg down"), want: OutcomeStoreError},
+		"past the cap": {fetchErr: fmt.Errorf("ec2_compute: %w", collectaws.ErrUsagePageCap), want: OutcomeTruncated},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, usage := &fakeRepo{}, &fakeUsageRepo{saveErr: tc.saveErr}

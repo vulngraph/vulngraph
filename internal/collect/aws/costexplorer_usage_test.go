@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
@@ -72,6 +73,33 @@ func TestFetchSecurityUsage_UnattributableGroupIsAnError(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func usagePages(n int, last bool) []*costexplorer.GetCostAndUsageOutput {
+	var out []*costexplorer.GetCostAndUsageOutput
+	for i := range n {
+		p := &costexplorer.GetCostAndUsageOutput{ResultsByTime: []cetypes.ResultByTime{ceDay("2026-12-01", usageGroup("111111111111", "BoxUsage:m5.large", "1", "1"))}}
+		if !last || i < n-1 {
+			p.NextPageToken = awssdk.String(fmt.Sprintf("p%d", i+2))
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// Every page is billed, so a query stops at the cap and stores nothing: a
+// partial answer would read as a complete baseline.
+func TestFetchSecurityUsage_PageCap(t *testing.T) {
+	f := &fakeCE{pages: usagePages(UsageMaxPages, true)}
+	got, err := fetchSecurityUsage(context.Background(), f, "2026-12-01", "2026-12-02", nil)
+	require.NoError(t, err)
+	require.Len(t, got, UsageMaxPages, "an answer of exactly the cap is complete")
+
+	f = &fakeCE{pages: usagePages(UsageMaxPages+1, true)}
+	got, err = fetchSecurityUsage(context.Background(), f, "2026-12-01", "2026-12-02", nil)
+	require.ErrorIs(t, err, ErrUsagePageCap)
+	require.Nil(t, got)
+	require.Len(t, f.got, UsageMaxPages, "no request past the cap")
 }
 
 type failingCE struct{ err error }

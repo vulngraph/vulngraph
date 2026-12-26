@@ -1,6 +1,7 @@
 package costdata
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -45,6 +46,12 @@ type securityConnectorResponse struct {
 	Reason      string `json:"reason,omitempty"`
 	WindowStart string `json:"window_start,omitempty"`
 	WindowEnd   string `json:"window_end,omitempty"`
+}
+
+// securityRegionRulesResponse says whether the unusual-region rules ran.
+type securityRegionRulesResponse struct {
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type securityAccountResponse struct {
@@ -92,6 +99,7 @@ type SecurityResponse struct {
 	Thresholds            securityThresholdsResponse  `json:"thresholds"`
 	AccountsEvaluated     int                         `json:"accounts_evaluated"`
 	OrgRegions            []string                    `json:"org_regions"`
+	RegionRules           securityRegionRulesResponse `json:"region_rules"`
 	Connectors            []securityConnectorResponse `json:"connectors"`
 	Accounts              []securityAccountResponse   `json:"accounts"`
 	Anomalies             []SecurityAnomalyResponse   `json:"anomalies"`
@@ -133,6 +141,7 @@ func NewSecurityResponse(rep SecurityReport) SecurityResponse {
 		},
 		AccountsEvaluated: rep.AccountsEvaluated,
 		OrgRegions:        nonNil(rep.OrgRegions),
+		RegionRules:       securityRegionRulesResponse{Status: cmp.Or(rep.RegionRulesStatus, SecurityUnknown), Reason: rep.RegionRulesReason},
 		Connectors:        make([]securityConnectorResponse, 0, len(rep.Connectors)),
 		Accounts:          make([]securityAccountResponse, 0, len(rep.Accounts)),
 		Anomalies:         make([]SecurityAnomalyResponse, 0, len(rep.Anomalies)),

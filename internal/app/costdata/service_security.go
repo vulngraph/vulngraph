@@ -21,6 +21,7 @@ type UsageRepo interface {
 	ListUsageStatuses(ctx context.Context) ([]UsageStatus, error)
 	ListUsageWindow(ctx context.Context) ([]UsageSnapshot, error)
 	AccountFirstSeen(ctx context.Context) (map[string]time.Time, error)
+	UsageTypesSeen(ctx context.Context) ([]UsageTypeSeen, error)
 }
 
 type usageFetcher func(ctx context.Context, cfg awssdk.Config, start, end time.Time, bedrockServices []string) ([]collectaws.UsageEntry, error)
@@ -77,6 +78,9 @@ func (s *Service) collectUsage(ctx context.Context, connectorID, accountID strin
 			return ""
 		}
 		st.Outcome = ClassifyCollectError(err)
+		if errors.Is(err, collectaws.ErrUsagePageCap) {
+			st.Outcome = OutcomeTruncated
+		}
 		logger.Warn().Err(err).Str("outcome", st.Outcome).Msg("cost collect: security usage query failed; the security spend rules read this connector as unknown")
 		s.saveUsageStatus(ctx, st)
 		return st.Outcome
@@ -156,8 +160,12 @@ func (s *Service) SecurityAnomalies(ctx context.Context) (SecurityReport, error)
 	if err != nil {
 		return SecurityReport{}, fmt.Errorf("SecurityAnomalies: %w", err)
 	}
+	seen, err := s.usage.UsageTypesSeen(ctx)
+	if err != nil {
+		return SecurityReport{}, fmt.Errorf("SecurityAnomalies: %w", err)
+	}
 	in := SecurityInput{
-		Now: s.now(), Run: run, Connectors: connectors, Rows: rows, FirstSeen: first,
+		Now: s.now(), Run: run, Connectors: connectors, Rows: rows, FirstSeen: first, Seen: seen,
 		Collect: map[string]CollectStatus{}, Usage: map[string]UsageStatus{},
 	}
 	for _, st := range attempts {

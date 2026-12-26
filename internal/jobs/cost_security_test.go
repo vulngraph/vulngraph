@@ -61,7 +61,7 @@ var (
 	miningAnom   = costdata.SecurityAnomaly{Rule: costdata.RuleEC2NewFamily, Threat: costdata.ThreatCryptomining, Family: costdata.UsageFamilyEC2, Subject: "p4d", AccountID: "111111111111", Region: "us-east-1", RegionKnown: true, UsageTypes: []string{"USE1-BoxUsage:p4d.24xlarge"}, Reason: "new p4d", AmountUSD: 786.43, UsageQty: 24, BaselineDays: 28, BaselineStart: costDay.AddDate(0, 0, -29), BaselineEnd: costDay.AddDate(0, 0, -2), ObservedDate: costDay, EvalStart: costDay.AddDate(0, 0, -1), EvalEnd: costDay, Provisional: true}
 	llmjackAnom  = costdata.SecurityAnomaly{Rule: costdata.RuleBedrockNoBaseline, Threat: costdata.ThreatLLMjacking, Family: costdata.UsageFamilyBedrock, AccountID: "111111111111", Region: "us-west-2", RegionKnown: true, UsageTypes: []string{"USW2-MP:USW2_InputTokenCount-Units"}, Reason: "new Bedrock", AmountUSD: 400, BaselineDays: 28, BaselineStart: costDay.AddDate(0, 0, -29), BaselineEnd: costDay.AddDate(0, 0, -2), ObservedDate: costDay, EvalStart: costDay.AddDate(0, 0, -1), EvalEnd: costDay}
 	unknownAnom  = costdata.SecurityAnomaly{Rule: costdata.RuleBedrockNoBaseline, Threat: costdata.ThreatLLMjacking, Family: costdata.UsageFamilyBedrock, AccountID: "111111111111", RegionCode: "ZZZ9", UsageTypes: []string{"ZZZ9-x"}, Reason: "new Bedrock", AmountUSD: 400, BaselineDays: 28, BaselineStart: costDay.AddDate(0, 0, -29), ObservedDate: costDay, EvalStart: costDay.AddDate(0, 0, -1), EvalEnd: costDay}
-	gdMiningSame = finding.Finding{ID: "gd-1", Source: guardDutySource, Type: "threat", CheckID: "CryptoCurrency:EC2/BitcoinTool.B", Region: "us-east-1", ResourceType: "ec2_instance", ResourceID: "i-0abc", DetectedAt: costDay, Metadata: map[string]string{finding.AWSAccountKey: "111111111111"}}
+	gdMiningSame = finding.Finding{ID: "gd-1", Source: guardDutySource, Type: "threat", CheckID: "CryptoCurrency:EC2/BitcoinTool.B", Region: "us-east-1", ResourceType: "ec2_instance", ResourceID: "i-0abc", DetectedAt: costDay, Metadata: map[string]string{finding.AWSAccountKey: "111111111111", finding.GuardDutyUpdatedAtKey: "2026-12-26T01:00:00Z"}}
 )
 
 func TestCostAnomalyFinding_StableIDAndEvidence(t *testing.T) {
@@ -105,22 +105,38 @@ func TestCostAnomalyFinding_UnknownRegionIsNotGuessed(t *testing.T) {
 }
 
 func TestAddCorrelation(t *testing.T) {
+	// Every row's DetectedAt is the last sync, as the collector stamps it; only
+	// GuardDuty's own update time says when it saw the activity.
 	principal := finding.Finding{ID: "gd-2", Source: guardDutySource, CheckID: "UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS", Region: "us-west-2",
-		ResourceType: "iam_role", ResourceID: "arn:aws:iam::111111111111:role/ci", DetectedAt: costDay}
+		ResourceType: "iam_role", ResourceID: "arn:aws:iam::111111111111:role/ci", DetectedAt: costDay,
+		Metadata: map[string]string{finding.GuardDutyUpdatedAtKey: "2026-12-25T10:00:00.000Z"}}
 	otherRegion := principal
 	otherRegion.ID, otherRegion.Region = "gd-3", "eu-west-1"
 	otherAccount := principal
 	otherAccount.ID, otherAccount.ResourceID = "gd-4", "arn:aws:iam::222222222222:role/ci"
 	tooOld := principal
-	tooOld.ID, tooOld.DetectedAt = "gd-5", costDay.AddDate(0, -3, 0)
-	unattributed := finding.Finding{ID: "gd-6", Source: guardDutySource, CheckID: "Discovery:IAMUser/AnomalousBehavior", Region: "us-west-2", ResourceType: "AccessKey", DetectedAt: costDay}
+	tooOld.ID, tooOld.Metadata = "gd-5", map[string]string{finding.GuardDutyUpdatedAtKey: "2026-09-01T10:00:00.000Z"}
+	noWhen := principal
+	noWhen.ID, noWhen.Metadata = "gd-7", nil
+	unattributed := finding.Finding{ID: "gd-6", Source: guardDutySource, CheckID: "Discovery:IAMUser/AnomalousBehavior", Region: "us-west-2", ResourceType: "AccessKey", DetectedAt: costDay,
+		Metadata: map[string]string{finding.GuardDutyUpdatedAtKey: "2026-12-25T10:00:00.000Z"}}
 
 	meta := map[string]string{}
-	addCorrelation(meta, llmjackAnom, relatedGuardDuty{findings: []finding.Finding{principal, otherRegion, otherAccount, tooOld, unattributed}})
+	addCorrelation(meta, llmjackAnom, relatedGuardDuty{findings: []finding.Finding{principal, otherRegion, otherAccount, tooOld, noWhen, unattributed}})
 	require.Equal(t, "matched", meta[costMetaCorrelation])
-	require.Equal(t, "gd-2", meta[costMetaGuardDuty], "same account (from the role ARN) and region, inside the window")
+	require.Equal(t, "gd-2", meta[costMetaGuardDuty], "same account (from the role ARN) and region, updated by GuardDuty inside the window")
 	require.Equal(t, "arn:aws:iam::111111111111:role/ci", meta[costMetaPrincipal])
 	require.NotContains(t, meta, costMetaPrincipalNote)
+	require.Equal(t, "gd-7", meta[costMetaGuardDutyNoWhen], "no GuardDuty update time: window unknown, listed apart")
+
+	meta = map[string]string{}
+	addCorrelation(meta, llmjackAnom, relatedGuardDuty{findings: []finding.Finding{tooOld}})
+	require.True(t, strings.HasPrefix(meta[costMetaCorrelation], "none:"), "a GuardDuty finding last updated before the window is not related, however recently it was synced")
+
+	meta = map[string]string{}
+	addCorrelation(meta, llmjackAnom, relatedGuardDuty{findings: []finding.Finding{noWhen}})
+	require.True(t, strings.HasPrefix(meta[costMetaCorrelation], "window unknown:"))
+	require.NotContains(t, meta, costMetaGuardDuty)
 
 	meta = map[string]string{}
 	addCorrelation(meta, llmjackAnom, relatedGuardDuty{})

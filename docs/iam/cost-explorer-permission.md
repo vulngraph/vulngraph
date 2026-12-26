@@ -101,7 +101,7 @@ grouped by `LINKED_ACCOUNT` and `USAGE_TYPE` (Cost Explorer allows two groupings
 | Amazon Bedrock usage | every service name containing "Bedrock" the service query returned (Amazon Bedrock and the Marketplace-billed models, such as "Claude 3.5 Sonnet (Amazon Bedrock Edition)") | only when there is one, so an account with no Bedrock spend pays for no empty answer |
 
 `ce:GetDimensionValues` is not used. The rows are stored in `cost_usage_snapshots` (Postgres,
-migration 00060, kept 90 days) and each query's outcome in `cost_usage_status`, apart from the
+migration 00062, kept 90 days) and each query's outcome in `cost_usage_status`, apart from the
 service query's: when the usage query fails or is refused while the service query worked, the
 Cost page's spend stands and the rules report that connector as unknown or `not enabled: missing
 permission ce:GetCostAndUsage` instead of finding nothing. The worker logs `cost collect: spend
@@ -110,7 +110,11 @@ stored, but the security usage query did not answer` with the outcome.
 **Extra cost.** AWS bills $0.01 per request, and each page of a paginated answer is a request. At
 the usual four collections a day that is at least 120 more requests a month per connector for the
 EC2 query (about $1.20) and 120 more for Bedrock where it is used, more for an organization connector
-whose accounts and usage types fill several pages. `COST_COLLECT_DISABLED` stops these with the rest.
+whose accounts and usage types fill several pages. Each query reads at most 10 pages
+(`UsageMaxPages`), so the worst case is 2 queries × 10 pages × 4 collections a day × 30 days =
+2,400 requests, **$24 a month per connector**. A query that would need more stores nothing and
+records the outcome `truncated`: that connector's usage then reads as unknown, never as a partial
+baseline shown as complete. `COST_COLLECT_DISABLED` stops these with the rest.
 
 ## Why this matters beyond the panel
 

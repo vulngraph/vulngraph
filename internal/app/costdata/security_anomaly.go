@@ -24,6 +24,9 @@ type SecurityInput struct {
 	// (cost_snapshots, every service). An account absent from it has its
 	// first usage row as its first day.
 	FirstSeen map[string]time.Time
+	// Seen is every usage type with stored spend in any account of an
+	// enabled connector, judged or not: the regions the organization uses.
+	Seen []UsageTypeSeen
 }
 
 // usageStaleAfter is how old a connector's newest usage day may be before its
@@ -78,8 +81,13 @@ func DetectSecurityAnomalies(in SecurityInput, th SecurityThresholds) SecurityRe
 	}
 	rep.AccountsEvaluated = len(judged)
 
-	orgRegions := orgRegionSet(judged, th.AllowedRegions)
-	rep.OrgRegions = slices.Sorted(maps.Keys(orgRegions))
+	orgRegions := newRegionUse(in, th.AllowedRegions)
+	rep.RegionRulesStatus, rep.RegionRulesReason = SecurityEvaluated, ""
+	if !orgRegions.complete {
+		rep.RegionRulesStatus, rep.RegionRulesReason = SecurityUnknown,
+			"unusual-region rules not run: "+orgRegions.incomplete+", so no region can be called unused"
+	}
+	rep.OrgRegions = orgRegions.regionsBefore(earliestEval(judged))
 	for _, acct := range slices.Sorted(maps.Keys(judged)) {
 		a := judged[acct]
 		rep.Anomalies = append(rep.Anomalies, bedrockRules(a, orgRegions, th)...)
@@ -130,6 +138,8 @@ func overallStatus(rep SecurityReport) (string, string) {
 		return SecurityUnknown, "no account has enough history to judge; see accounts"
 	case evaluated < len(rep.Connectors) || len(rep.Accounts) > 0:
 		return SecurityPartial, "some connectors or accounts could not be judged; see connectors and accounts"
+	case rep.RegionRulesStatus != SecurityEvaluated:
+		return SecurityPartial, rep.RegionRulesReason
 	}
 	return SecurityEvaluated, ""
 }
@@ -338,25 +348,102 @@ func sortedSeries(m map[string]*usageSeries) []*usageSeries {
 	return out
 }
 
-// orgRegionSet is the regions the organization uses: any region with EC2
-// instance spend in a judged account's baseline, plus the allowlist. Bedrock
-// spend never makes its own region "used".
-func orgRegionSet(judged map[string]*accountUsage, allowed []string) map[string]bool {
-	out := map[string]bool{}
+// regionUse is where the organization spends: the first day each region
+// (and each unrecognised usage-type prefix) had EC2 or Bedrock spend in any
+// account of an enabled connector, judged or not, plus the allowlist. It is
+// complete only when every enabled connector's usage has been read: a region
+// only an unread connector uses would otherwise read as unused.
+type regionUse struct {
+	allowed    map[string]bool
+	region     map[string]time.Time
+	prefix     map[string]time.Time
+	complete   bool
+	incomplete string
+}
+
+func newRegionUse(in SecurityInput, allowed []string) regionUse {
+	u := regionUse{allowed: map[string]bool{}, region: map[string]time.Time{}, prefix: map[string]time.Time{}, complete: true}
 	for _, r := range allowed {
-		out[r] = true
+		u.allowed[r] = true
 	}
+	for _, s := range in.Seen {
+		ut := ParseUsageType(s.Family, s.UsageType)
+		m, key := u.prefix, ut.RegionCode
+		if ut.RegionKnown {
+			m, key = u.region, ut.Region
+		}
+		if first, ok := m[key]; !ok || s.FirstDay.Before(first) {
+			m[key] = s.FirstDay
+		}
+	}
+	var unread []string
+	for _, c := range in.Connectors {
+		if !in.Usage[c.ID].Answered() {
+			unread = append(unread, cmp.Or(c.Name, c.ID))
+		}
+	}
+	if len(unread) > 0 {
+		u.complete = false
+		u.incomplete = "the usage of " + strings.Join(unread, ", ") + " has not been read"
+	}
+	return u
+}
+
+// usedBefore reports whether a series' region (or, when unknown, its
+// usage-type prefix) had spend somewhere in the organization before day.
+func (u regionUse) usedBefore(s *usageSeries, day time.Time) bool {
+	if s.regionKnown && u.allowed[s.region] {
+		return true
+	}
+	m, key := u.prefix, s.regionCode
+	if s.regionKnown {
+		m, key = u.region, s.region
+	}
+	first, ok := m[key]
+	return ok && first.Before(day)
+}
+
+// regionsBefore lists the known regions used before day, and the allowlist.
+func (u regionUse) regionsBefore(day time.Time) []string {
+	out := maps.Clone(u.allowed)
+	for r, first := range u.region {
+		if !day.IsZero() && first.Before(day) {
+			out[r] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(out))
+}
+
+// earliestEval is the first evaluated day of any judged account.
+func earliestEval(judged map[string]*accountUsage) time.Time {
+	var out time.Time
 	for _, a := range judged {
-		for _, r := range a.rows {
-			if r.Family != UsageFamilyEC2 || r.CostUSD <= 0 || !a.inBaseline(r.PeriodDate) {
-				continue
-			}
-			if ut := ParseUsageType(r.Family, r.UsageType); ut.RegionKnown {
-				out[ut.Region] = true
-			}
+		if out.IsZero() || a.evalStart.Before(out) {
+			out = a.evalStart
 		}
 	}
 	return out
+}
+
+// unusualRegion reports a series in a region the organization had no spend
+// in before the account's evaluated days (the account's own baseline among
+// them). An unrecognised usage-type prefix is judged the same way, on
+// the prefix, and says so. Nothing is reported when the region use is
+// incomplete.
+func unusualRegion(a *accountUsage, s *usageSeries, u regionUse, rule, threat, what string) (SecurityAnomaly, bool) {
+	if !u.complete || u.usedBefore(s, a.evalStart) {
+		return SecurityAnomaly{}, false
+	}
+	day := s.evalDay.Format(time.DateOnly)
+	where := "in " + s.region + ", a region with no EC2 or Bedrock spend anywhere in the organization before the evaluated days and not in COST_SECURITY_ALLOWED_REGIONS"
+	if !s.regionKnown {
+		prefix := s.regionCode
+		if prefix == "" {
+			prefix = "none"
+		}
+		where = "in an unknown region (prefix " + prefix + "), which had no spend anywhere in the organization before the evaluated days"
+	}
+	return s.anomaly(a, accountOf(a), rule, threat, fmt.Sprintf("%s of %s on %s %s", usd(s.evalCost), what, day, where)), true
 }
 
 func usd(v float64) string { return fmt.Sprintf("$%.2f", v) }
@@ -364,7 +451,7 @@ func usd(v float64) string { return fmt.Sprintf("$%.2f", v) }
 // bedrockRules judges Bedrock spend per region: a first appearance in the
 // account or the region, a spike over the region's baseline, and a region the
 // organization does not otherwise use.
-func bedrockRules(a *accountUsage, orgRegions map[string]bool, th SecurityThresholds) []SecurityAnomaly {
+func bedrockRules(a *accountUsage, orgRegions regionUse, th SecurityThresholds) []SecurityAnomaly {
 	regions := group(a, UsageFamilyBedrock, func(UsageType) (string, bool) { return "", true })
 	accountBaseline := false
 	for _, s := range regions {
@@ -388,9 +475,8 @@ func bedrockRules(a *accountUsage, orgRegions map[string]bool, th SecurityThresh
 			out = append(out, s.anomaly(a, acct, RuleBedrockSpike, ThreatLLMjacking, fmt.Sprintf(
 				"%s of Amazon Bedrock spend in %s on %s, %.1f× the baseline daily mean of %s", usd(s.evalCost), s.regionLabel(), day, s.evalCost/s.mean(a), usd(s.mean(a)))))
 		}
-		if s.regionKnown && !orgRegions[s.region] {
-			out = append(out, s.anomaly(a, acct, RuleBedrockUnusualRegion, ThreatLLMjacking, fmt.Sprintf(
-				"%s of Amazon Bedrock spend on %s in %s, a region with no EC2 spend anywhere in the organization's baseline and not in COST_SECURITY_ALLOWED_REGIONS", usd(s.evalCost), day, s.region)))
+		if an, ok := unusualRegion(a, s, orgRegions, RuleBedrockUnusualRegion, ThreatLLMjacking, "Amazon Bedrock spend"); ok {
+			out = append(out, an)
 		}
 	}
 	return out
@@ -399,7 +485,7 @@ func bedrockRules(a *accountUsage, orgRegions map[string]bool, th SecurityThresh
 // ec2Rules judges EC2 instance spend: per region a spike over baseline and a
 // region the organization does not use; per watched instance family and per
 // large instance type, a first appearance in the account.
-func ec2Rules(a *accountUsage, orgRegions map[string]bool, th SecurityThresholds) []SecurityAnomaly {
+func ec2Rules(a *accountUsage, orgRegions regionUse, th SecurityThresholds) []SecurityAnomaly {
 	acct := accountOf(a)
 	var out []SecurityAnomaly
 	for _, s := range sortedSeries(group(a, UsageFamilyEC2, func(UsageType) (string, bool) { return "", true })) {
@@ -411,9 +497,8 @@ func ec2Rules(a *accountUsage, orgRegions map[string]bool, th SecurityThresholds
 			out = append(out, s.anomaly(a, acct, RuleEC2Spike, ThreatCryptomining, fmt.Sprintf(
 				"%s of EC2 instance spend (%.0f usage hours) in %s on %s, %.1f× the baseline daily mean of %s", usd(s.evalCost), s.evalQty, s.regionLabel(), day, s.evalCost/s.mean(a), usd(s.mean(a)))))
 		}
-		if s.regionKnown && !orgRegions[s.region] {
-			out = append(out, s.anomaly(a, acct, RuleEC2UnusualRegion, ThreatCryptomining, fmt.Sprintf(
-				"%s of EC2 instance spend on %s in %s, a region with no EC2 spend anywhere in the organization's baseline and not in COST_SECURITY_ALLOWED_REGIONS", usd(s.evalCost), day, s.region)))
+		if an, ok := unusualRegion(a, s, orgRegions, RuleEC2UnusualRegion, ThreatCryptomining, "EC2 instance spend"); ok {
+			out = append(out, an)
 		}
 	}
 

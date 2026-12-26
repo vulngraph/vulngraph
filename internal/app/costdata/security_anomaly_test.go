@@ -62,7 +62,24 @@ func secInput(r []UsageSnapshot) SecurityInput {
 		Usage:      map[string]UsageStatus{"c1": {ConnectorID: "c1", Outcome: OutcomeOK, WindowStart: secWindowStart, WindowEnd: secWindowEnd}},
 		Rows:       r,
 		FirstSeen:  map[string]time.Time{acctA: day("2026-09-01"), acctB: day("2026-09-01")},
+		Seen:       seenOf(r),
 	}
+}
+
+// seenOf is what PGRepo.UsageTypesSeen returns for these stored rows.
+func seenOf(r []UsageSnapshot) []UsageTypeSeen {
+	first := map[[2]string]time.Time{}
+	for _, s := range r {
+		k := [2]string{s.Family, s.UsageType}
+		if f, ok := first[k]; s.CostUSD > 0 && (!ok || s.PeriodDate.Before(f)) {
+			first[k] = s.PeriodDate
+		}
+	}
+	var out []UsageTypeSeen
+	for k, f := range first {
+		out = append(out, UsageTypeSeen{Family: k[0], UsageType: k[1], FirstDay: f})
+	}
+	return out
 }
 
 type firedRule struct {
@@ -183,10 +200,60 @@ func TestDetectSecurityAnomalies(t *testing.T) {
 			want:       []firedRule{},
 		},
 		{
-			name:       "an unknown region prefix is judged on amount but never called unusual",
+			name:       "an unknown region prefix never seen before is reported as an unknown region, not read as clean",
 			in:         secInput(rows(baselineEC2(acctA), daily("c1", acctA, UsageFamilyBedrock, "ZZZ9-Claude-input-tokens", 200, 1e6, "2026-12-26", "2026-12-26"))),
 			wantStatus: SecurityEvaluated,
-			want:       []firedRule{{RuleBedrockNoBaseline, acctA, "ZZZ9", ""}},
+			want:       []firedRule{{RuleBedrockNoBaseline, acctA, "ZZZ9", ""}, {RuleBedrockUnusualRegion, acctA, "ZZZ9", ""}},
+		},
+		{
+			name:       "EC2 under an unknown prefix never seen before is an unknown region",
+			in:         secInput(rows(baselineEC2(acctA), daily("c1", acctA, UsageFamilyEC2, "QQQ7-BoxUsage:c6i.large", 30, 48, "2026-12-26", "2026-12-26"))),
+			wantStatus: SecurityEvaluated,
+			want:       []firedRule{{RuleEC2UnusualRegion, acctA, "QQQ7", ""}},
+		},
+		{
+			name: "an unknown prefix the organization already used is not unusual",
+			in: secInput(rows(baselineEC2(acctA),
+				daily("c1", acctA, UsageFamilyEC2, "QQQ7-BoxUsage:c6i.large", 30, 48, "2026-11-27", "2026-12-26"))),
+			wantStatus: SecurityEvaluated,
+			want:       []firedRule{},
+		},
+		{
+			name: "steady Bedrock in a region with no EC2 is not unusual",
+			in: secInput(rows(baselineEC2(acctA),
+				daily("c1", acctA, UsageFamilyBedrock, "USW2-Claude3Haiku-input-tokens", 40, 1e4, "2026-11-27", "2026-12-26"))),
+			wantStatus: SecurityEvaluated,
+			want:       []firedRule{},
+		},
+		{
+			name: "a region where another account runs Bedrock steadily is not unusual",
+			in: secInput(rows(baselineEC2(acctA),
+				daily("c1", acctB, UsageFamilyBedrock, "USW2-Claude3Haiku-input-tokens", 40, 1e4, "2026-11-27", "2026-12-26"),
+				daily("c1", acctA, UsageFamilyBedrock, "USW2-Claude3Haiku-input-tokens", 40, 1e4, "2026-12-26", "2026-12-26"))),
+			wantStatus: SecurityEvaluated,
+			want:       []firedRule{{RuleBedrockNoBaseline, acctA, "us-west-2", ""}},
+		},
+		{
+			name: "a region an unjudged account used is not unusual",
+			in: func() SecurityInput {
+				in := secInput(rows(baselineEC2(acctA),
+					daily("c1", acctB, UsageFamilyEC2, "APS3-BoxUsage:m5.large", 25, 24, "2026-12-20", "2026-12-26"),
+					daily("c1", acctA, UsageFamilyEC2, "APS3-BoxUsage:c6i.4xlarge", 60, 48, "2026-12-26", "2026-12-26")))
+				in.FirstSeen[acctB] = day("2026-12-20")
+				return in
+			}(),
+			wantStatus: SecurityPartial,
+			want:       []firedRule{},
+		},
+		{
+			name: "a connector never read leaves the region rules unknown",
+			in: func() SecurityInput {
+				in := secInput(rows(baselineEC2(acctA), daily("c1", acctA, UsageFamilyEC2, "APS3-BoxUsage:c6i.4xlarge", 60, 48, "2026-12-26", "2026-12-26")))
+				in.Connectors = append(in.Connectors, ConnectorRef{ID: "c2", Name: "member"})
+				return in
+			}(),
+			wantStatus: SecurityPartial,
+			want:       []firedRule{},
 		},
 		{
 			name: "multi-account: each account is judged on its own baseline",
@@ -274,6 +341,7 @@ func TestDetectSecurityAnomalies_DegradedConnectorsAreUnknown(t *testing.T) {
 	}{
 		{"usage never collected", CollectStatus{Outcome: OutcomeOK}, UsageStatus{}, SecurityUnknown, "not collected yet"},
 		{"usage query failed", CollectStatus{Outcome: OutcomeOK}, UsageStatus{Outcome: OutcomeAPIError, AttemptAt: secNow}, SecurityUnknown, "usage query failed"},
+		{"usage past the page cap", CollectStatus{Outcome: OutcomeOK}, UsageStatus{Outcome: OutcomeTruncated, AttemptAt: secNow}, SecurityUnknown, "usage query failed (truncated)"},
 		{"usage query refused", CollectStatus{Outcome: OutcomeOK}, UsageStatus{Outcome: OutcomePermissionDenied}, SecurityNotEnabled, "not enabled: missing permission ce:GetCostAndUsage"},
 		{"service query refused", CollectStatus{Outcome: OutcomePermissionDenied}, UsageStatus{}, SecurityNotEnabled, "not enabled: missing permission ce:GetCostAndUsage"},
 		{"usage stale", CollectStatus{Outcome: OutcomeOK}, UsageStatus{Outcome: OutcomeOK, WindowStart: secWindowStart.AddDate(0, 0, -10), WindowEnd: secWindowEnd.AddDate(0, 0, -10)}, SecurityUnknown, "stale"},
@@ -302,6 +370,20 @@ func TestDetectSecurityAnomalies_PartialCoverage(t *testing.T) {
 	require.Equal(t, SecurityPartial, rep.Status)
 	require.Len(t, rep.Anomalies, 1)
 	require.Equal(t, SecurityUnknown, rep.Connectors[1].Status)
+}
+
+// An unread connector leaves the region rules unknown, with the reason.
+func TestDetectSecurityAnomalies_IncompleteRegionUseIsUnknown(t *testing.T) {
+	in := secInput(rows(baselineEC2(acctA), daily("c1", acctA, UsageFamilyEC2, "APS3-BoxUsage:c6i.4xlarge", 60, 48, "2026-12-26", "2026-12-26")))
+	rep := DetectSecurityAnomalies(in, DefaultSecurityThresholds())
+	require.Equal(t, SecurityEvaluated, rep.RegionRulesStatus)
+	require.Equal(t, []string{"us-east-1"}, rep.OrgRegions)
+
+	in.Connectors = append(in.Connectors, ConnectorRef{ID: "c2", Name: "member"})
+	rep = DetectSecurityAnomalies(in, DefaultSecurityThresholds())
+	require.Equal(t, SecurityUnknown, rep.RegionRulesStatus)
+	require.Contains(t, rep.RegionRulesReason, "member")
+	require.Empty(t, rep.Anomalies)
 }
 
 // An account two connectors read is judged once, from the newer window.
@@ -338,6 +420,11 @@ func TestParseUsageType(t *testing.T) {
 		{UsageFamilyEC2, "BoxUsage", "us-east-1", "", true, "", "", "", false},
 		{UsageFamilyBedrock, "USE1-Claude3.5Sonnet-input-tokens", "us-east-1", "USE1", true, "", "", "", false},
 		{UsageFamilyBedrock, "Claude3.5Sonnet-input-tokens", "", "", false, "", "", "", false},
+		// Verified against the AWS Price List API's regional offer files.
+		{UsageFamilyEC2, "MXC1-BoxUsage:m7i.large", "mx-central-1", "MXC1", true, "m7i.large", "m7i", "m", false},
+		{UsageFamilyEC2, "APS7-BoxUsage:m7i.large", "ap-southeast-5", "APS7", true, "m7i.large", "m7i", "m", false},
+		{UsageFamilyEC2, "APS9-BoxUsage:m7i.large", "ap-southeast-7", "APS9", true, "m7i.large", "m7i", "m", false},
+		{UsageFamilyEC2, "APE2-BoxUsage:m7i.large", "ap-east-2", "APE2", true, "m7i.large", "m7i", "m", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.raw, func(t *testing.T) {

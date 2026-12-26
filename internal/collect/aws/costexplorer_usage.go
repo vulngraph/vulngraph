@@ -2,6 +2,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -95,10 +96,24 @@ func usageInput(start, end string, services []string) *costexplorer.GetCostAndUs
 	}
 }
 
+// UsageMaxPages caps the pages one usage family query reads. AWS bills each
+// page ($0.01), so the cap bounds a connector's worst case: two families ×
+// UsageMaxPages pages × about four collections a day. A query that needs more
+// is not stored at all (ErrUsagePageCap): partial usage would read as a
+// complete baseline.
+const UsageMaxPages = 10
+
+// ErrUsagePageCap is returned when a usage query has more than UsageMaxPages
+// pages.
+var ErrUsagePageCap = errors.New("cost explorer usage answer exceeds the page cap")
+
 func fetchUsageFamily(ctx context.Context, client ceAPI, start, end, family string, services []string) ([]UsageEntry, error) {
 	input := usageInput(start, end, services)
 	var entries []UsageEntry
-	for {
+	for page := 1; ; page++ {
+		if page > UsageMaxPages {
+			return nil, fmt.Errorf("%s: %w (%d pages)", family, ErrUsagePageCap, UsageMaxPages)
+		}
 		out, err := client.GetCostAndUsage(ctx, input)
 		if err != nil {
 			return nil, fmt.Errorf("%s: GetCostAndUsage: %w", family, err)

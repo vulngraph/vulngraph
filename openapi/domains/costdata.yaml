@@ -394,7 +394,7 @@ components:
         period_date: { type: string, format: date }
     CostSecurityAnomalies:
       type: object
-      required: [status, finding_source, required_iam_permission, not_covered, thresholds, accounts_evaluated, org_regions, connectors, accounts, anomalies]
+      required: [status, finding_source, required_iam_permission, not_covered, thresholds, accounts_evaluated, org_regions, region_rules, connectors, accounts, anomalies]
       properties:
         status: { type: string, enum: [evaluated, partial, unknown, not_enabled] }
         reason: { type: string, description: 'Why the status is not evaluated, e.g. "not enabled: missing permission ce:GetCostAndUsage".' }
@@ -418,7 +418,14 @@ components:
         org_regions:
           type: array
           items: { type: string }
-          description: 'Regions the organization uses: EC2 spend in a judged account''s baseline, plus COST_SECURITY_ALLOWED_REGIONS.'
+          description: 'Regions the organization used before the evaluated days: EC2 or Bedrock spend in any account of an enabled AWS connector, plus COST_SECURITY_ALLOWED_REGIONS.'
+        region_rules:
+          type: object
+          required: [status]
+          description: 'Whether the unusual-region rules ran. unknown (with reason) when some enabled connector''s usage has never been read, so no region can be called unused.'
+          properties:
+            status: { type: string, enum: [evaluated, unknown] }
+            reason: { type: string }
         connectors:
           type: array
           items:

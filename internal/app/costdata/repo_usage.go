@@ -133,6 +133,39 @@ WHERE c.enabled AND c.type = 'aws'
 	return out, nil
 }
 
+// UsageTypesSeen returns every usage type with positive stored spend in any
+// account of an enabled AWS connector, whatever that connector's latest
+// outcome, with its first day. The distinct usage types of the 90-day
+// retention are few (one per region, operation and instance type).
+func (r *PGRepo) UsageTypesSeen(ctx context.Context) ([]UsageTypeSeen, error) {
+	const q = `
+SELECT u.family, u.usage_type, min(u.period_date)
+FROM cost_usage_snapshots AS u
+JOIN connectors AS c ON c.id::text = u.connector_id
+WHERE c.enabled AND c.type = 'aws' AND u.cost_usd > 0
+GROUP BY u.family, u.usage_type`
+
+	qctx, cancel := context.WithTimeout(ctx, listUsageTimeout)
+	defer cancel()
+	rows, err := r.pool.Query(qctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("UsageTypesSeen: %w", err)
+	}
+	defer rows.Close()
+	var out []UsageTypeSeen
+	for rows.Next() {
+		var s UsageTypeSeen
+		if err := rows.Scan(&s.Family, &s.UsageType, &s.FirstDay); err != nil {
+			return nil, fmt.Errorf("UsageTypesSeen: scan: %w", err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("UsageTypesSeen: rows: %w", err)
+	}
+	return out, nil
+}
+
 // AccountFirstSeen returns each account's first day with any current-basis
 // spend still stored (cost_snapshots, every service): how much history the
 // account has, whatever it spent on.

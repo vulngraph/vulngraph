@@ -93,6 +93,17 @@ test("an evaluated empty list says nothing matched", async () => {
   expect(await screen.findByText("No spend matched the rules.")).toBeInTheDocument();
 });
 
+test("unusual-region rules that could not run say why", async () => {
+  useCostPage(
+    security({
+      status: "partial",
+      region_rules: { status: "unknown", reason: "unusual-region rules not run: the usage of member has not been read, so no region can be called unused" },
+    }),
+  );
+  renderApp("/investigate/cost");
+  expect(await screen.findByText(/unusual-region rules not run: the usage of member/)).toBeInTheDocument();
+});
+
 test("a failed read is an error, not a clean result", async () => {
   useCostPage(http.get("/api/cost/security-anomalies", () => HttpResponse.json({ detail: "down" }, { status: 500 })));
   renderApp("/investigate/cost");

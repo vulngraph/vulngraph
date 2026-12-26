@@ -42,6 +42,15 @@ func TestPGRepo_UsageRoundTrip(t *testing.T) {
 	require.NoError(t, repo.SaveUsageSnapshots(ctx, []UsageSnapshot{row}))
 
 	require.Empty(t, usageRowsOf(t, repo, id), "no answered window yet: nothing is read")
+	seen, err := repo.UsageTypesSeen(ctx)
+	require.NoError(t, err)
+	var first time.Time
+	for _, s := range seen {
+		if s.Family == UsageFamilyBedrock && s.UsageType == "USE1-x" {
+			first = s.FirstDay
+		}
+	}
+	require.True(t, first.Equal(before.PeriodDate), "regions in use are read from every stored row, answered window or not")
 
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	require.NoError(t, repo.SaveUsageStatus(ctx, UsageStatus{ConnectorID: id, Outcome: OutcomeOK, AttemptAt: at, WindowStart: start, WindowEnd: end}))

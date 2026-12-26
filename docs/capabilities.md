@@ -130,11 +130,16 @@ Vulngraph does not know is an unknown region, never a guess.
 |---|---|---|
 | `bedrock_no_baseline` | LLMjacking | Bedrock spend (Marketplace-billed models such as "Claude 3.5 Sonnet (Amazon Bedrock Edition)" included) in an account with no Bedrock spend in its baseline, or in a region where the account had none |
 | `bedrock_spike` | LLMjacking | A region's Bedrock spend is `COST_SECURITY_SPIKE_MULTIPLE` (3) times its baseline daily mean or more |
-| `bedrock_unusual_region` | LLMjacking | Bedrock spend in a region with no EC2 instance spend anywhere in the organization's baseline and not in `COST_SECURITY_ALLOWED_REGIONS` |
+| `bedrock_unusual_region` | LLMjacking | Bedrock spend in a region with no EC2 or Bedrock spend in any account before the evaluated days, and not in `COST_SECURITY_ALLOWED_REGIONS`; or under a usage-type prefix Vulngraph does not know and that no account had spend under before ("unknown region (prefix X)") |
 | `ec2_spike` | cryptomining | A region's EC2 instance spend is 3 times its baseline daily mean or more |
 | `ec2_new_instance_family` | cryptomining | An instance family of `COST_SECURITY_INSTANCE_CLASSES` (GPU, accelerated and large-memory: `p`, `g`, `inf`, `trn`, `dl`, `x`) the account never ran in its baseline |
 | `ec2_new_large_instance_type` | cryptomining | A 16xlarge-or-larger or metal type of another class the account never ran |
-| `ec2_unusual_region` | cryptomining | EC2 instance spend in a region the organization does not otherwise use |
+| `ec2_unusual_region` | cryptomining | EC2 instance spend in a region (or unknown prefix) the organization had no spend in before, judged as for Bedrock |
+
+"Used" regions are read from every stored usage row of every enabled AWS connector (90 days),
+including accounts too new to judge. When some enabled connector's usage has never been read, the
+unusual-region rules do not run and the report says so (`region_rules.status` `unknown`): a region
+only that connector uses would otherwise read as unused.
 
 Nothing under `COST_SECURITY_MIN_DAILY_USD` ($20) a day is reported. Each anomaly is a finding of
 source `aws_cost_anomaly` on the account (Findings page, MCP `list_findings`), with its reason,
@@ -142,8 +147,11 @@ amount, baseline ("no baseline" when there was no spend), account, region, usage
 and stays open until a person resolves it; one resolved on the same day's evidence is not reopened.
 When an open GuardDuty finding of the same kind (`CryptoCurrency:*` and `Impact:EC2/BitcoinDomainRequest*`
 for mining; the IAM credential types and any naming Bedrock for LLMjacking) exists for the same account
-and region in the window, the finding lists it, and the principal it names. Cost data names no
-principal of its own: the finding says to look in CloudTrail.
+and region and GuardDuty last updated it inside the window (GuardDuty's own `updatedAt`, stored as
+`guardduty_updated_at`), the finding lists it, and the principal it names. A GuardDuty finding
+stored before that time was recorded is listed apart as window unknown
+(`related_guardduty_window_unknown`), never as in the window. Cost data names no principal of its
+own: the finding says to look in CloudTrail.
 
 `GET /api/cost/security-anomalies` (MCP `get_cost_security_anomalies`, and the Cost page) says how
 far an empty list can be trusted: `evaluated` only when every enabled AWS connector was judged. A

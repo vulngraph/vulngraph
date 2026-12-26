@@ -6921,7 +6921,7 @@
         "migration:migrations/postgres/00059_reasoning_cache_evidence_fingerprint.sql",
         "migration:migrations/postgres/00060_graph_fidelity_refusal.sql",
         "migration:migrations/postgres/00061_enrichment_pending_first_admitted_at.sql",
-        "migration:migrations/postgres/00060_cost_usage_snapshots.sql",
+        "migration:migrations/postgres/00062_cost_usage_snapshots.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

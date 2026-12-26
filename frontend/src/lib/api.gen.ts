@@ -7049,8 +7049,14 @@ export interface components {
             };
             /** @description Accounts with enough history to be judged. */
             accounts_evaluated: number;
-            /** @description Regions the organization uses: EC2 spend in a judged account's baseline, plus COST_SECURITY_ALLOWED_REGIONS. */
+            /** @description Regions the organization used before the evaluated days: EC2 or Bedrock spend in any account of an enabled AWS connector, plus COST_SECURITY_ALLOWED_REGIONS. */
             org_regions: string[];
+            /** @description Whether the unusual-region rules ran. unknown (with reason) when some enabled connector's usage has never been read, so no region can be called unused. */
+            region_rules: {
+                /** @enum {string} */
+                status: "evaluated" | "unknown";
+                reason?: string;
+            };
             connectors: {
                 connector_id: string;
                 name: string;

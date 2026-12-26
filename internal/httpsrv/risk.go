@@ -27,6 +27,12 @@ type assetRiskAdapter struct{ f findingRisk }
 // handler consumes.
 func AssetRiskProvider(f findingRisk) asset.RiskProvider { return assetRiskAdapter{f: f} }
 
+// assetRiskOf converts a finding rollup to the asset domain's, the one place
+// every adapter below does it, so its unscored count reaches every reader.
+func assetRiskOf(r finding.Risk) asset.AssetRisk {
+	return asset.AssetRisk{Count: r.Count, MaxScore: r.MaxScore, Band: r.WorstBand, Unscored: r.Unscored}
+}
+
 func (a assetRiskAdapter) RiskByResource(ctx context.Context, ids []string) (map[string]asset.AssetRisk, error) {
 	in, err := a.f.RiskByResource(ctx, ids)
 	if err != nil {
@@ -34,7 +40,7 @@ func (a assetRiskAdapter) RiskByResource(ctx context.Context, ids []string) (map
 	}
 	out := make(map[string]asset.AssetRisk, len(in))
 	for id, r := range in {
-		out[id] = asset.AssetRisk{Count: r.Count, MaxScore: r.MaxScore, Band: r.WorstBand, Unscored: r.Unscored}
+		out[id] = assetRiskOf(r)
 	}
 	return out, nil
 }
@@ -48,7 +54,7 @@ func (a assetRiskAdapter) RiskiestResources(ctx context.Context, limit int) ([]a
 	for i, rr := range in {
 		out[i] = asset.RankedRisk{
 			ResourceID: rr.ResourceID,
-			AssetRisk:  asset.AssetRisk{Count: rr.Count, MaxScore: rr.MaxScore, Band: rr.WorstBand},
+			AssetRisk:  assetRiskOf(rr.Risk),
 		}
 	}
 	return out, nil
@@ -116,7 +122,7 @@ func (a assetRankAdapter) RankResources(ctx context.Context, sel asset.RiskSelec
 	for i, rr := range in {
 		out[i] = asset.RankedRisk{
 			ResourceID: rr.ResourceID,
-			AssetRisk:  asset.AssetRisk{Count: rr.Count, MaxScore: rr.MaxScore, Band: rr.WorstBand},
+			AssetRisk:  assetRiskOf(rr.Risk),
 			HasKEV:     rr.HasKEV, MustFix: rr.MustFix,
 		}
 	}

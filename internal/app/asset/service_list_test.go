@@ -327,12 +327,19 @@ func TestList_RiskOrderRanksWithinTheKindOrType(t *testing.T) {
 		ranker.types[id] = "dynamodb_table"
 		ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: id, AssetRisk: AssetRisk{Count: 1, MaxScore: 10}})
 	}
+	// t4's only finding is not scored yet: ranked, but its risk unmeasured.
+	lf.assets["t4"] = Asset{ID: "t4", Name: "t4", Type: "dynamodb_table"}
+	ranker.types["t4"] = "dynamodb_table"
+	ranker.ranked = append(ranker.ranked, RankedRisk{ResourceID: "t4", AssetRisk: AssetRisk{Count: 1, Unscored: 1}})
 	lf.assets["unscored"] = Asset{ID: "unscored", Name: "unscored", Type: "dynamodb_table", LastSeen: time.Now()}
 	h := listHandler(lf, nil, ranker)
 
 	code, page, body := getList(t, h, "sort=risk&kind=resource&type=dynamodb_table")
 	require.Equal(t, http.StatusOK, code, body)
-	require.Equal(t, []string{"t1", "t2", "t3", "unscored"}, rowIDs(page), "every scored table before the unscored one")
+	require.Equal(t, []string{"t1", "t2", "t3", "t4", "unscored"}, rowIDs(page), "every scored table before the unscored one")
+	require.True(t, page.Items[0].RiskKnown)
+	require.False(t, page.Items[3].RiskKnown, "a ranked row whose findings are all unscored is unmeasured, not risk 0")
+	require.Equal(t, UnscoredRiskReason, page.Items[3].RiskUnknownReason)
 	require.Equal(t, RankScope{Type: "dynamodb_table"}, ranker.scope)
 
 	getList(t, h, "sort=risk&kind=identity")

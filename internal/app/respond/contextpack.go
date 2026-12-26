@@ -299,6 +299,9 @@ type Lineage interface {
 	// ExposureAssessByID is the resource's exposure tier and, when unknown,
 	// why (asset.Service.ExposureAssessByID).
 	ExposureAssessByID(ctx context.Context, id string) (string, asset.ExposureUnknown, error)
+	// ExposureClaims is each id's exposure claim (confirmed or possible) in
+	// one edge read; an id with no claim is absent (asset.Service.ExposureClaims).
+	ExposureClaims(ctx context.Context, ids []string) (map[string]string, error)
 }
 
 // FactorsReader reads the per-source score breakdown for a finding from the

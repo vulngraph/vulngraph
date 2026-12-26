@@ -465,7 +465,11 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	case asset.PublicAccessConfirmed:
 		return line(WhereYes, "yes: a resource in the group is internet-exposed (confirmed)"+publicNote, memberLinks(e)...)
 	case asset.PublicAccessPossible:
-		return line(WherePossible, "possibly: a resource in the group allows internet access, but no path is confirmed"+publicNote, memberLinks(e)...)
+		text := "possibly: a resource in the group allows internet access, but no path is confirmed"
+		if !e.MemberComplete {
+			text = "possibly: a resource in the group allows internet access (not every member was read)"
+		}
+		return line(WherePossible, text+publicNote, memberLinks(e)...)
 	}
 	if e.Measured() {
 		return line(WhereNo, "no: no internet exposure was found"+publicNote)

@@ -24,7 +24,7 @@ type Risk struct {
 	MaxScore  uint8
 	WorstBand string
 	// Unscored counts the findings enrichment has not scored yet: their 0 is
-	// not in MaxScore as a measurement (RiskByResource only).
+	// not in MaxScore as a measurement.
 	Unscored int
 }
 
@@ -331,9 +331,12 @@ func (r *CHRepo) RiskByResource(ctx context.Context, ids []string) (map[string]R
 // and it doesn't vary between versions of the same finding.
 //
 // score/score_band come from finding_enrichment via a LEFT JOIN, same shape
-// as riskByResourceForIDs above.
+// as riskByResourceForIDs above. unscored counts the findings with no
+// enrichment row: an unmatched right-side id is the empty string under
+// join_use_nulls=0.
 const riskiestResources = `SELECT resource_id,
-		count() AS cnt, max(inner_score) AS max_score, argMax(worst_band, inner_score) AS worst_band
+		count() AS cnt, max(inner_score) AS max_score, argMax(worst_band, inner_score) AS worst_band,
+		countIf(fe.id = '') AS unscored
 	FROM (
 		SELECT id, resource_id
 		FROM findings
@@ -363,11 +366,12 @@ func (r *CHRepo) RiskiestResources(ctx context.Context, limit int) ([]ResourceRi
 				rr       ResourceRisk
 				maxScore uint8
 				cnt      uint64
+				unscored uint64
 			)
-			if err := rows.Scan(&rr.ResourceID, &cnt, &maxScore, &rr.WorstBand); err != nil {
+			if err := rows.Scan(&rr.ResourceID, &cnt, &maxScore, &rr.WorstBand, &unscored); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
-			rr.Count = int(cnt)
+			rr.Count, rr.Unscored = int(cnt), int(unscored)
 			rr.MaxScore = maxScore
 			out = append(out, rr)
 		}

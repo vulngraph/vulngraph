@@ -260,3 +260,7 @@ func TestPackageContext_WorkloadsPastTheCapAreNotReadAsUnexposed(t *testing.T) {
 	require.False(t, pack.Exposure.Measured())
 	require.Contains(t, sc.Summary(), "The workload lookup was truncated")
 }
+
+func (edgesBySource) ExposureClaims(context.Context, []string) (map[string]string, error) {
+	return nil, nil
+}

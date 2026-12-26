@@ -574,3 +574,7 @@ func TestFingerprintExtra_TracksExposureEdgeState(t *testing.T) {
 	require.NotEqual(t, measured.fingerprintExtra(), unread.fingerprintExtra())
 	require.NotEqual(t, measured.fingerprintExtra(), possible.fingerprintExtra())
 }
+
+func (fakeLineage) ExposureClaims(context.Context, []string) (map[string]string, error) {
+	return nil, nil
+}

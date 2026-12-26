@@ -18,9 +18,11 @@ type ExposureFlags struct {
 	// resource: its source is disclosed. It is never folded into
 	// InternetFacing, since a public repository is not a reachable runtime.
 	PublicRepository bool
-	// PeersKnown means the peer read completed below its result cap, or
-	// the finding has no resource to query. Positive flags still stand when
-	// another peer might have gone unobserved.
+	// PeersKnown means the flag-bearing peers were all read: the peer read
+	// completed below its result cap, or, when it hit the cap, the CSPM-only
+	// read (the only findings that carry a flag) did; or the finding has no
+	// resource to query. Positive flags still stand when another peer might
+	// have gone unobserved.
 	PeersKnown bool
 	// EdgeTier is the strongest tier on the resource's exposed_to_internet
 	// edges (asset.PublicAccessConfirmed, PublicAccessPossible), or
@@ -37,11 +39,14 @@ type ExposureFlags struct {
 	// served: EdgeKnown says it is unknown to a reader.
 	EdgeUnknown asset.ExposureUnknown `json:"-"`
 	// MemberTier is, for a security group no exposure rule grades, the
-	// strongest tier among its members (confirmed or possible) and
+	// strongest exposure claim among its members (confirmed or possible) and
 	// MemberExposed the members at it: what the group's rules expose. ""
 	// says nothing, since membership edges do not model every member.
-	MemberTier    string   `json:"-"`
-	MemberExposed []string `json:"-"`
+	// MemberComplete says every member the membership edges name was read;
+	// false, a possible tier is no statement about the rest.
+	MemberTier     string   `json:"-"`
+	MemberExposed  []string `json:"-"`
+	MemberComplete bool     `json:"-"`
 }
 
 // Measured reports whether both evidence sources were read, so that the absence

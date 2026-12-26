@@ -15292,7 +15292,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRankReachable_ImageRiskIsUnmeasured", Pkg: "./internal/app/assetctx",
 		File: "internal/app/asset/package_risk.go",
-		Old:  "\tif RiskUnmeasured(a, r) {\n\t\treturn 101\n\t}\n",
+		Old:  "\tcase PackageRiskReason:\n\t\treturn 2*100 + 2\n",
 		New:  "",
 		Why:  "a reachable image carrying KEV packages ranks last as a known 0 in get_asset_context's reachable list",
 	},

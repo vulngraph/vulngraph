@@ -499,6 +499,12 @@ func TestWhere_SecurityGroupNamesItsExposedMember(t *testing.T) {
 	assert.Equal(t, "yes: a resource in the group is internet-exposed (confirmed)", w.Exposure.Text)
 	assert.Equal(t, []WhereLink{{Label: "i-1", Kind: WhereLinkAsset, ID: "i-1"}}, w.Exposure.Links)
 
+	fc.Exposure.MemberTier, fc.Exposure.MemberComplete = asset.PublicAccessPossible, true
+	assert.Equal(t, "possibly: a resource in the group allows internet access, but no path is confirmed", buildWhere(fc, false).Exposure.Text)
+	fc.Exposure.MemberComplete = false
+	assert.Equal(t, "possibly: a resource in the group allows internet access (not every member was read)", buildWhere(fc, false).Exposure.Text,
+		"a partial read claims nothing about the members it did not read")
+
 	fc.Exposure.MemberTier, fc.Exposure.MemberExposed = "", nil
 	assert.Equal(t, WhereUnknown, buildWhere(fc, false).Exposure.State, "no exposed member is still unknown")
 }

@@ -39,4 +39,7 @@ func TestRiskByResourceForIDsQuery_PlaceholderCountMatchesArgs(t *testing.T) {
 func TestRiskByResourceForIDs_CountsUnscored(t *testing.T) {
 	require.Contains(t, riskByResourceForIDs, "countIf(inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored")
 	require.Contains(t, riskByResourceForIDs, "max(enriched_at)                AS inner_enriched_at")
+	for name, q := range map[string]string{"riskiestResources": riskiestResources, "rankResources": rankResources} {
+		require.Contains(t, q, "countIf(fe.id = '') AS unscored", name)
+	}
 }

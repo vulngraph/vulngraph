@@ -9,9 +9,9 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// maxGroupMembersRead bounds the members whose exposure a security group's
-// pack reads, one tier read each.
-const maxGroupMembersRead = 20
+// maxGroupMembersRead bounds the members whose exposure claims a security
+// group's pack reads, in one batched edge read.
+const maxGroupMembersRead = 500
 
 // maxGroupMembersShown bounds the exposed members a pack names.
 const maxGroupMembersShown = 5
@@ -24,15 +24,23 @@ func groupMembersApply(f finding.Finding, in packInputs) bool {
 		!in.edgeKnown && in.edgeUnknown == asset.ExposureUnknownNotEvaluated && in.depsKnown
 }
 
-// memberExposure reads the exposure tier of the group's members (the sources
-// of its inbound membership edges, the first maxGroupMembersRead of them) and
-// returns the strongest tier, confirmed or possible, with the members at it.
-// "" is no member read at either tier: membership edges do not model every
-// member (graphschema.DependentsModelled), so it is never "not exposed". A
-// failed member read is skipped the same way.
-func (s *Service) memberExposure(ctx context.Context, groupID string, deps []asset.Edge) (string, []string) {
+// groupMembers is what memberExposure found: the strongest claim among the
+// members read (confirmed or possible, "" for none), the members at it, and
+// whether every member the membership edges name was read.
+type groupMembers struct {
+	tier     string
+	exposed  []string
+	complete bool
+}
+
+// memberExposure reads the exposure claims of the group's members (the
+// sources of its inbound membership edges, the first maxGroupMembersRead of
+// them) in one batched read. No claim among them is never "not exposed":
+// membership edges do not model every member (graphschema.DependentsModelled),
+// and a claim is not a sweep's verdict. A failed read finds nothing.
+func (s *Service) memberExposure(ctx context.Context, groupID string, deps []asset.Edge) groupMembers {
 	if s.lineage == nil {
-		return "", nil
+		return groupMembers{}
 	}
 	var members []string
 	for _, e := range deps {
@@ -41,23 +49,23 @@ func (s *Service) memberExposure(ctx context.Context, groupID string, deps []ass
 		}
 	}
 	slices.Sort(members)
-	tier, ids := "", []string(nil)
-	for _, id := range members[:min(len(members), maxGroupMembersRead)] {
-		t, why, err := s.lineage.ExposureAssessByID(ctx, id)
-		if err != nil || why != "" {
-			if err != nil {
-				log.FromContext(ctx).Warn().Err(err).Str("member_id", id).Msg("respond: security group member exposure unread")
+	read := members[:min(len(members), maxGroupMembersRead)]
+	claims, err := s.lineage.ExposureClaims(ctx, read)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("group_id", groupID).Msg("respond: security group members' exposure unread")
+		return groupMembers{}
+	}
+	out := groupMembers{complete: len(read) == len(members)}
+	for _, tier := range []string{asset.PublicAccessConfirmed, asset.PublicAccessPossible} {
+		for _, id := range read {
+			if claims[id] == tier {
+				out.exposed = append(out.exposed, id)
 			}
-			continue
 		}
-		switch {
-		case t == asset.PublicAccessConfirmed && tier != asset.PublicAccessConfirmed:
-			tier, ids = t, []string{id}
-		case t == tier && (t == asset.PublicAccessConfirmed || t == asset.PublicAccessPossible):
-			ids = append(ids, id)
-		case t == asset.PublicAccessPossible && tier == "":
-			tier, ids = t, []string{id}
+		if len(out.exposed) > 0 {
+			out.tier, out.exposed = tier, out.exposed[:min(len(out.exposed), maxGroupMembersShown)]
+			return out
 		}
 	}
-	return tier, ids[:min(len(ids), maxGroupMembersShown)]
+	return out
 }

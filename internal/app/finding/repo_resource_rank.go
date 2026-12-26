@@ -43,9 +43,13 @@ type RankedResource struct {
 // the type scope (rankScopeCond, "" for the whole estate), %s the HAVING
 // clause (always at least "1") and %s the ORDER BY. The inner alias is
 // inner_score, as in riskiestResources, to avoid ClickHouse error 184.
+// unscored counts the findings with no enrichment row: under join_use_nulls=0
+// (the ClickHouse default, which nothing here overrides) an unmatched
+// right-side id is the empty string, and a finding id never is.
 const rankResources = `SELECT resource_id,
 		count() AS cnt, max(inner_score) AS max_score, argMax(worst_band, inner_score) AS worst_band,
-		max(inner_kev) AS has_kev, max(inner_must_fix) AS has_must_fix
+		max(inner_kev) AS has_kev, max(inner_must_fix) AS has_must_fix,
+		countIf(fe.id = '') AS unscored
 	FROM (
 		SELECT id, resource_id
 		FROM findings
@@ -136,11 +140,12 @@ func (r *CHRepo) RankResources(ctx context.Context, sel RankSelect) ([]RankedRes
 				cnt             uint64
 				maxScore        uint8
 				hasKEV, mustFix uint8
+				unscored        uint64
 			)
-			if err := rows.Scan(&rr.ResourceID, &cnt, &maxScore, &rr.WorstBand, &hasKEV, &mustFix); err != nil {
+			if err := rows.Scan(&rr.ResourceID, &cnt, &maxScore, &rr.WorstBand, &hasKEV, &mustFix, &unscored); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
-			rr.Count, rr.MaxScore = int(cnt), maxScore
+			rr.Count, rr.MaxScore, rr.Unscored = int(cnt), maxScore, int(unscored)
 			rr.HasKEV, rr.MustFix = hasKEV != 0, mustFix != 0
 			out = append(out, rr)
 		}

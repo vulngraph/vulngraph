@@ -288,3 +288,7 @@ func TestDecide_ExposureUnknownReasonsAreContext(t *testing.T) {
 		})
 	}
 }
+
+func (*switchLineage) ExposureClaims(context.Context, []string) (map[string]string, error) {
+	return nil, nil
+}

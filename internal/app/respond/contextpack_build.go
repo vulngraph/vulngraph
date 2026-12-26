@@ -67,10 +67,9 @@ type packInputs struct {
 	supply    *SupplyChainPath
 	deps      []asset.Edge
 	depsKnown bool
-	// memberTier and memberExposed are a security group's members' exposure
-	// (memberExposure); read after deps, only when groupMembersApply.
-	memberTier    string
-	memberExposed []string
+	// members is a security group's members' exposure (memberExposure);
+	// read after deps, only when groupMembersApply.
+	members groupMembers
 }
 
 // seedInputs is what a pack reads from the blast walk's result.
@@ -141,8 +140,8 @@ func (s *Service) readPackInputs(ctx context.Context, f finding.Finding, prefetc
 	if groupMembersApply(f, in) {
 		// The members are the group's dependents, so this read follows them.
 		readAll(ctx, bestEffortRead{name: "group members", read: func() {
-			in.memberTier, in.memberExposed = s.memberExposure(ctx, f.ResourceID, in.deps)
-		}, unknown: func() { in.memberTier, in.memberExposed = "", nil }})
+			in.members = s.memberExposure(ctx, f.ResourceID, in.deps)
+		}, unknown: func() { in.members = groupMembers{} }})
 	}
 	return in
 }
@@ -205,7 +204,7 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 	if pack.Exposure.EdgeTier == asset.PublicAccessConfirmed {
 		pack.Exposure.InternetFacing = true
 	}
-	pack.Exposure.MemberTier, pack.Exposure.MemberExposed = in.memberTier, in.memberExposed
+	pack.Exposure.MemberTier, pack.Exposure.MemberExposed, pack.Exposure.MemberComplete = in.members.tier, in.members.exposed, in.members.complete
 	if len(in.peers) >= finding.DefaultLimit {
 		// The page is cut, so the flags rest on the CSPM read alone.
 		peersKnown = peersKnown && in.flagPeersKnown

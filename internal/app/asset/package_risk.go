@@ -40,15 +40,19 @@ func RiskUnmeasuredReason(a Asset, r AssetRisk) string {
 }
 
 // RankScore is the key a risk-ranked list of reachable assets sorts by,
-// highest first: the worst finding score, or above every score for an asset
-// whose risk is unmeasured (RiskUnmeasured). Its packages, or its unscored
-// findings, may carry anything up to a KEV, so an unmeasured asset never
-// sorts as clean.
+// highest first. An image whose package findings were not rolled in sorts
+// above every score: its packages may carry anything up to a KEV. An asset
+// whose findings are all unscored sorts after every measured non-zero score,
+// so a capped list keeps the scored KEV host, and above a measured clean one,
+// since its unscored findings are not "no risk".
 func RankScore(a Asset, r AssetRisk) int {
-	if RiskUnmeasured(a, r) {
-		return 101
+	switch RiskUnmeasuredReason(a, r) {
+	case PackageRiskReason:
+		return 2*100 + 2
+	case UnscoredRiskReason:
+		return 1
 	}
-	return int(r.MaxScore)
+	return 2 * int(r.MaxScore)
 }
 
 // PackageRiskReader reads the findings on the packages an asset ships, rolled

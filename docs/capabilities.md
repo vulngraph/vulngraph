@@ -168,10 +168,9 @@ first seen after the last sweep, or the read failed. An unknown row matches neit
 value, and a DNS-filtered total is then a floor.
 
 The takeover check (`dns-cname-takeover-risk` and its wildcard, GCP and Cloudflare variants,
-SEC-DNS-1.1) matches CNAME and ALIAS values against known third-party suffixes only. It never
-evaluates A records, so an A record to a released Elastic IP raises nothing, and `elb.amazonaws.com`
-is not among its suffixes. No takeover finding on such a record does not mean it is safe; the row says
-so.
+SEC-DNS-1.1) joins each record to the inventory and fires only once the target is gone. A record
+that points at an idle resource which still exists therefore has no finding yet: releasing or
+deleting the resource while the record remains is what opens the takeover, and the row says so.
 
 Cost snapshots are kept for 90 days.
 

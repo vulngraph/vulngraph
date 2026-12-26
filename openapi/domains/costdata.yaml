@@ -163,9 +163,9 @@ components:
           pointing at a released or deleted resource dangles, a subdomain
           takeover risk. `dns_known` false means the link is unknown
           (`dns_unknown_reason`), never "no records". The takeover check
-          evaluates only CNAME and ALIAS values with known third-party
-          suffixes, never A records or load balancer names, so no finding on
-          a record does not mean it is safe.
+          joins each record to the inventory and fires only once its target
+          is gone, so a record that points at a still-existing idle resource
+          has no finding until that resource is released or deleted.
 
           The filters (`category`, `reason`, `account_id`, `region`, `type`,
           exact match, and `dns_dangling`) narrow `items`, `items_total`, `matched_monthly_usd` and

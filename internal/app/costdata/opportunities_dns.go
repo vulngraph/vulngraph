@@ -35,8 +35,8 @@ var takeoverCheckIDs = map[string]bool{
 const (
 	dnsDanglingNote = "DNS still points here: dangling record, subdomain takeover risk once this resource is released or deleted. " +
 		"Delete or repoint the record first."
-	dnsNoFindingGap = " No subdomain-takeover finding is open on it, but that check evaluates only CNAME and ALIAS values with known " +
-		"third-party suffixes, never A records or load balancer names, so no finding does not mean the record is safe."
+	dnsNoFindingGap = " No subdomain-takeover finding is open on it because its target still exists: the check joins the record to " +
+		"the inventory and raises one only once the target is gone, so releasing or deleting this resource first opens the takeover."
 	dnsFindingsUnknown = " Whether a subdomain-takeover finding is open on it is unknown: the finding read failed."
 	dnsUnknownPrefix   = "Whether DNS still points here is unknown: "
 )

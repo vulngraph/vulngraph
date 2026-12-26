@@ -546,7 +546,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
-	costCollect, err := costCollectDeps(getenv, pool, connectorSvc)
+	costCollect, err := costCollectDeps(getenv, pool, connectorSvc, findingSvc)
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}

@@ -57,6 +57,34 @@ components:
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
+    costSecurityAnomalies:
+      get:
+        operationId: getCostSecurityAnomalies
+        tags: [costdata]
+        summary: AWS spend that suggests compromise (LLMjacking, cryptomining)
+        description: >
+          The security spend rules over the stored Cost Explorer usage (daily
+          AmortizedCost and UsageQuantity per linked account and usage type,
+          for EC2 instance usage and Amazon Bedrock; the same
+          ce:GetCostAndUsage permission as the rest of the Cost page). The
+          newest `thresholds.eval_days` days are judged against the earlier
+          days of the 30-day window. `status` says how far an empty
+          `anomalies` list can be trusted: `evaluated` (every enabled AWS
+          connector judged), `partial`, `unknown` (nothing could be judged)
+          or `not_enabled` (collection off, or Cost Explorer refused), with
+          `reason`; `connectors` and `accounts` name what could not be judged
+          and why. Each anomaly is also recorded by the worker as a finding of
+          source `finding_source` (aws_cost_anomaly). MCP
+          get_cost_security_anomalies returns this same body.
+        responses:
+          '200':
+            description: Security spend anomalies and the rules' status.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/CostSecurityAnomalies' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
     costStatus:
       get:
         operationId: getCostCollectionStatus
@@ -364,3 +392,90 @@ components:
         rolling_avg_usd: { type: number, format: double, description: 'Rolling average cost the latest value is compared against.' }
         delta_usd: { type: number, format: double, description: 'latest_cost_usd minus rolling_avg_usd.' }
         period_date: { type: string, format: date }
+    CostSecurityAnomalies:
+      type: object
+      required: [status, finding_source, required_iam_permission, not_covered, thresholds, accounts_evaluated, org_regions, region_rules, connectors, accounts, anomalies]
+      properties:
+        status: { type: string, enum: [evaluated, partial, unknown, not_enabled] }
+        reason: { type: string, description: 'Why the status is not evaluated, e.g. "not enabled: missing permission ce:GetCostAndUsage".' }
+        finding_source: { type: string, description: 'The finding source the anomalies are recorded under (aws_cost_anomaly).' }
+        required_iam_permission: { type: string, description: 'ce:GetCostAndUsage, the permission the usage queries need.' }
+        not_covered:
+          type: array
+          items: { type: string }
+          description: 'Compromise signs cost data cannot show, and the API that would.'
+        thresholds:
+          type: object
+          required: [min_daily_usd, spike_multiple, min_baseline_days, eval_days, instance_classes, allowed_regions]
+          properties:
+            min_daily_usd: { type: number, format: double }
+            spike_multiple: { type: number, format: double }
+            min_baseline_days: { type: integer }
+            eval_days: { type: integer }
+            instance_classes: { type: array, items: { type: string } }
+            allowed_regions: { type: array, items: { type: string } }
+        accounts_evaluated: { type: integer, description: 'Accounts with enough history to be judged.' }
+        org_regions:
+          type: array
+          items: { type: string }
+          description: 'Regions the organization used before the evaluated days: EC2 or Bedrock spend in any account of an enabled AWS connector, plus COST_SECURITY_ALLOWED_REGIONS.'
+        region_rules:
+          type: object
+          required: [status]
+          description: 'Whether the unusual-region rules ran. unknown (with reason) when some enabled connector''s usage has never been read, so no region can be called unused.'
+          properties:
+            status: { type: string, enum: [evaluated, unknown] }
+            reason: { type: string }
+        connectors:
+          type: array
+          items:
+            type: object
+            required: [connector_id, name, status]
+            properties:
+              connector_id: { type: string }
+              name: { type: string }
+              status: { type: string, enum: [evaluated, unknown, not_enabled] }
+              reason: { type: string }
+              window_start: { type: string, format: date, description: 'First day the last answered usage query covered.' }
+              window_end: { type: string, format: date }
+        accounts:
+          type: array
+          description: 'Accounts too new to judge.'
+          items:
+            type: object
+            required: [account_id, status, reason, history_days]
+            properties:
+              account_id: { type: string }
+              status: { type: string, enum: [unknown] }
+              reason: { type: string }
+              history_days: { type: integer }
+        anomalies:
+          type: array
+          items: { $ref: '#/components/schemas/CostSecurityAnomaly' }
+    CostSecurityAnomaly:
+      type: object
+      required: [rule, threat, family, account_id, region_known, usage_types, reason, amount_usd, usage_qty, baseline_known, baseline_days, baseline_start, baseline_end, observed_date, eval_start, eval_end, provisional]
+      properties:
+        rule:
+          type: string
+          enum: [bedrock_no_baseline, bedrock_spike, bedrock_unusual_region, ec2_spike, ec2_new_instance_family, ec2_new_large_instance_type, ec2_unusual_region]
+        threat: { type: string, enum: [llmjacking, cryptomining] }
+        family: { type: string, enum: [bedrock, ec2_compute] }
+        subject: { type: string, description: 'The instance family or type a family or type rule judged.' }
+        account_id: { type: string }
+        region: { type: string, description: 'Absent when region_known is false.' }
+        region_known: { type: boolean }
+        region_code: { type: string, description: 'The unrecognised usage-type prefix, when region_known is false.' }
+        usage_types: { type: array, items: { type: string }, description: 'The usage types the amount sums, costliest first.' }
+        reason: { type: string }
+        amount_usd: { type: number, format: double, description: 'AmortizedCost on observed_date.' }
+        usage_qty: { type: number, format: double, description: 'UsageQuantity on observed_date (instance-hours for EC2).' }
+        baseline_known: { type: boolean, description: 'False: no spend at all in the baseline ("no baseline").' }
+        baseline_usd: { type: number, format: double, description: 'Baseline daily mean; absent when baseline_known is false.' }
+        baseline_days: { type: integer }
+        baseline_start: { type: string, format: date }
+        baseline_end: { type: string, format: date }
+        observed_date: { type: string, format: date }
+        eval_start: { type: string, format: date }
+        eval_end: { type: string, format: date }
+        provisional: { type: boolean, description: 'observed_date is the newest collected day, which AWS may still revise.' }

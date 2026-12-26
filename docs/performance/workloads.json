@@ -828,7 +828,9 @@
       "entries": [
         "job:cost_collect",
         "module:internal/collect/aws/costexplorer.go",
-        "module:internal/jobs/cost_collect.go"
+        "module:internal/collect/aws/costexplorer_usage.go",
+        "module:internal/jobs/cost_collect.go",
+        "module:internal/jobs/cost_security.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4725,11 +4727,13 @@
       "entries": [
         "http:GET /api/cost/anomalies",
         "http:GET /api/cost/opportunities",
+        "http:GET /api/cost/security-anomalies",
         "http:GET /api/cost/snapshots",
         "http:GET /api/cost/status",
         "http:GET /api/cost/summary",
         "openapi:/api/cost/anomalies",
         "openapi:/api/cost/opportunities",
+        "openapi:/api/cost/security-anomalies",
         "openapi:/api/cost/snapshots",
         "openapi:/api/cost/status",
         "openapi:/api/cost/summary"
@@ -5489,6 +5493,7 @@
         "module:cmd/graph/serve_security.go",
         "module:cmd/graph/suppress_gate.go",
         "module:cmd/graph/user.go",
+        "module:cmd/graph/cost_security.go",
         "module:cmd/graph/worker_costcollect.go",
         "module:cmd/graph/worker_deps.go",
         "module:cmd/graph/worker_epss.go",
@@ -5651,6 +5656,7 @@
         "mcp:get_asset_context",
         "mcp:get_asset_summary",
         "mcp:get_compliance",
+        "mcp:get_cost_security_anomalies",
         "mcp:get_cost_summary",
         "mcp:get_decisions_summary",
         "mcp:get_disk_scan_status",
@@ -5983,13 +5989,19 @@
       "entries": [
         "module:internal/app/costdata/domain.go",
         "module:internal/app/costdata/handler.go",
+        "module:internal/app/costdata/handler_security.go",
         "module:internal/app/costdata/handler_spend.go",
         "module:internal/app/costdata/opportunities.go",
         "module:internal/app/costdata/opportunities_query.go",
         "module:internal/app/costdata/repo.go",
+        "module:internal/app/costdata/repo_usage.go",
+        "module:internal/app/costdata/security_anomaly.go",
+        "module:internal/app/costdata/security_domain.go",
         "module:internal/app/costdata/service.go",
+        "module:internal/app/costdata/service_security.go",
         "module:internal/app/costdata/spend.go",
-        "module:internal/app/costdata/status.go"
+        "module:internal/app/costdata/status.go",
+        "module:internal/app/costdata/usage_type.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6557,6 +6569,7 @@
         "module:internal/app/mcp/tools_runtime_expected.go",
         "module:internal/app/mcp/tools_schema.go",
         "module:internal/app/mcp/tools_skill.go",
+        "module:internal/app/mcp/tools_cost_security.go",
         "module:internal/app/mcp/tools_summaries.go",
         "module:internal/app/mcp/tools_suppress.go",
         "module:internal/app/mcp/tools_views.go",
@@ -6908,6 +6921,7 @@
         "migration:migrations/postgres/00059_reasoning_cache_evidence_fingerprint.sql",
         "migration:migrations/postgres/00060_graph_fidelity_refusal.sql",
         "migration:migrations/postgres/00061_enrichment_pending_first_admitted_at.sql",
+        "migration:migrations/postgres/00062_cost_usage_snapshots.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

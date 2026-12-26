@@ -124,8 +124,12 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 					fc := f
 					grouped[key] = &fc
 					order = append(order, key)
-				} else if gdSeverityRank(f.Severity) > gdSeverityRank(g.Severity) {
-					*g = f // keep the most-severe representative for this (resource, type)
+				} else {
+					created, updated := spanOf(*g, f)
+					if gdSeverityRank(f.Severity) > gdSeverityRank(g.Severity) {
+						*g = f // keep the most-severe representative for this (resource, type)
+					}
+					setSpan(g, created, updated)
 				}
 			}
 		}
@@ -144,6 +148,37 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 		out = append(out, *g)
 	}
 	return out, complete, nil
+}
+
+// spanOf is the earliest GuardDuty creation and the latest update of two
+// findings collapsed into one: the collapsed finding covers both. RFC 3339 in
+// UTC, as GuardDuty reports them, orders as text; "" is unknown and loses.
+func spanOf(a, b finding.Finding) (created, updated string) {
+	created, updated = a.Metadata[finding.GuardDutyCreatedAtKey], a.Metadata[finding.GuardDutyUpdatedAtKey]
+	if c := b.Metadata[finding.GuardDutyCreatedAtKey]; c != "" && (created == "" || c < created) {
+		created = c
+	}
+	if u := b.Metadata[finding.GuardDutyUpdatedAtKey]; u > updated {
+		updated = u
+	}
+	return created, updated
+}
+
+func setSpan(f *finding.Finding, created, updated string) {
+	if created == "" && updated == "" {
+		return
+	}
+	meta := maps.Clone(f.Metadata)
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	if created != "" {
+		meta[finding.GuardDutyCreatedAtKey] = created
+	}
+	if updated != "" {
+		meta[finding.GuardDutyUpdatedAtKey] = updated
+	}
+	f.Metadata = meta
 }
 
 // eksClusterCoverageCheckID identifies the coverage finding below. It is NOT a
@@ -303,6 +338,19 @@ func mapGuardDutyFinding(f gdtypes.Finding, detector, region string, now time.Ti
 	if resourceID == "" {
 		id = dbutil.DeterministicID("aws_guardduty_event", region, detector, account, awssdk.ToString(f.Id))
 	}
+	meta := map[string]string{}
+	for k, v := range map[string]string{
+		finding.AWSAccountKey:         account,
+		finding.GuardDutyCreatedAtKey: awssdk.ToString(f.CreatedAt),
+		finding.GuardDutyUpdatedAtKey: awssdk.ToString(f.UpdatedAt),
+	} {
+		if v != "" {
+			meta[k] = v
+		}
+	}
+	if len(meta) == 0 {
+		meta = nil
+	}
 	return finding.Finding{
 		ID:           id,
 		Source:       "aws_guardduty",
@@ -316,6 +364,7 @@ func mapGuardDutyFinding(f gdtypes.Finding, detector, region string, now time.Ti
 		CheckID:      gdType, // e.g. "Recon:EC2/PortProbeUnprotectedPort"
 		Remediation:  "Investigate the GuardDuty detection and contain the affected resource per your IR runbook.",
 		DetectedAt:   now,
+		Metadata:     meta,
 	}
 }
 

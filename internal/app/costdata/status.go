@@ -25,6 +25,9 @@ const (
 	OutcomeAPIError         = "api_error"         // Cost Explorer call failed for another reason
 	OutcomeStoreError       = "store_error"       // fetch worked, the write did not
 	OutcomeNotAttempted     = "not_attempted"     // the run's time budget ran out before this connector
+	// OutcomeTruncated is a usage query whose answer ran past its page cap
+	// (collectaws.UsageMaxPages); nothing of it was stored.
+	OutcomeTruncated = "truncated"
 )
 
 // Billed reports whether an outcome means Cost Explorer answered, which AWS
@@ -34,7 +37,7 @@ const (
 // reached a billed call and is retried on the next run.
 func Billed(outcome string) bool {
 	switch outcome {
-	case OutcomeOK, OutcomeEmpty, OutcomeAPIError, OutcomeStoreError:
+	case OutcomeOK, OutcomeEmpty, OutcomeAPIError, OutcomeStoreError, OutcomeTruncated:
 		return true
 	}
 	return false
@@ -67,6 +70,10 @@ type CollectStatus struct {
 	Fetched         int // snapshots returned by the API on the last attempt
 	SnapshotsStored int // rows currently in cost_snapshots for this connector
 	LastCollectedAt time.Time
+	// UsageOutcome is the outcome of this attempt's security usage query
+	// (stored apart, in cost_usage_status), "" when it was not run. Collect
+	// sets it; it is not read back with the status.
+	UsageOutcome string
 }
 
 // AccountKnown reports whether AccountID is a real AWS account. A connector
@@ -95,6 +102,8 @@ func OutcomeDetail(outcome string) string {
 		return "The Cost Explorer call failed; the worker log has the AWS error."
 	case OutcomeStoreError:
 		return "Cost data was fetched but could not be written to Postgres."
+	case OutcomeTruncated:
+		return "Cost Explorer's usage answer ran past the page cap, so none of it was stored and this connector's usage is unknown."
 	case OutcomeNotAttempted:
 		return "Not attempted in the last run: its time budget ran out first. It goes first in the next run."
 	}

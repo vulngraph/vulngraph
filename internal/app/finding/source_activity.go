@@ -79,6 +79,9 @@ var ExcludedActivitySources = map[string]string{
 	"aws_guardduty": "GuardDuty threats (internal/collect/aws/guardduty.go) — only on installs with an AWS connector, and " +
 		"silent by construction in an account with no threats; a listing that fails or is capped opens its own " +
 		"aws-guardduty-listing-unread coverage finding, so a broken read is visible without a dark-source alert",
+	"aws_cost_anomaly": "security spend anomalies (internal/jobs/cost_security.go) — only with an AWS connector whose role allows " +
+		"ce:GetCostAndUsage, and silent by construction in an estate whose Bedrock and EC2 spend stays on its baseline; whether the rules " +
+		"could judge each connector is GET /api/cost/security-anomalies' status, not a dark-source alert",
 	"gcp_scc": "Security Command Center threats (internal/jobs/scc.go) — only with SCC configured, and silent by " +
 		"construction in an organization with no active threats. A fetch that runs and fails opens its own " +
 		"gcp-scc-listing-unread coverage finding; a refresh_scc job that never runs at all opens nothing and is " +

@@ -10,6 +10,7 @@ import {
   type CostAnomalyPage,
   type CostAtRiskResponse,
   type CostOpportunities,
+  type CostSecurityAnomalies,
   type CostSpendSummary,
   type CostStatusResponse,
   type InstallSkillResponse,
@@ -1484,6 +1485,16 @@ export function useCostAtRisk() {
     queryKey: ["cost-at-risk"],
     queryFn: () => api.get<CostAtRiskResponse>("/api/findings/cost-at-risk"),
     staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** Spend that suggests compromise, and whether the rules could judge each connector. */
+export function useCostSecurityAnomalies() {
+  return useQuery({
+    queryKey: ["cost-security-anomalies"],
+    queryFn: () => api.get<CostSecurityAnomalies>("/api/cost/security-anomalies"),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 }
 

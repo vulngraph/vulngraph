@@ -30,16 +30,25 @@ func costCollectEnabled(getenv func(string) string) (bool, error) {
 // costCollectDeps wires the worker's cost collection. Switched off, the job
 // still runs to record that collection is off, so serve can say so. It runs in
 // the worker because the worker task identity is the one each connector's
-// read-only role trusts.
-func costCollectDeps(getenv func(string) string, pool *pgxpool.Pool, connectors *connector.Service) (*jobs.CostCollectDeps, error) {
+// read-only role trusts. After each run the security spend rules record
+// their anomalies as findings.
+func costCollectDeps(getenv func(string) string, pool *pgxpool.Pool, connectors *connector.Service, findings jobs.CostSecurityFindings) (*jobs.CostCollectDeps, error) {
 	on, err := costCollectEnabled(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("costCollectDeps: %w", err)
 	}
+	th, err := costSecurityThresholds(getenv)
+	if err != nil {
+		return nil, fmt.Errorf("costCollectDeps: %w", err)
+	}
+	repo := costdata.NewPGRepo(pool)
+	costs := costdata.NewService(repo).WithSecurityUsage(repo, th)
 	return &jobs.CostCollectDeps{
 		Enabled:    on,
 		Connectors: connectors,
-		Costs:      costdata.NewService(costdata.NewPGRepo(pool)),
+		Costs:      costs,
 		AWSConfig:  awscollect.BaseConfig,
+		Security:   costs,
+		Findings:   findings,
 	}, nil
 }

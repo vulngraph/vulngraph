@@ -120,17 +120,21 @@ reason, and a ceiling is never counted as an estimate.
 |---|---|---|
 | `unattached_volume` | EBS volume in state `available` | GB × the type's GB-month price; provisioned IOPS and throughput are extra (a floor) |
 | `unassociated_ip` | Elastic IP with no association and no network interface | $0.005 an hour × 730 |
-| `orphaned_snapshot` | Completed EBS snapshot started over 90 days ago (`asset.SnapshotOrphanAge`) whose source volume is not in the inventory | Not priced: a snapshot bills the changed blocks it stores, which are not collected. The row shows the source volume's size and `volume_gb × $0.05`, stated as a ceiling |
+| `orphaned_snapshot` | Completed EBS snapshot started over 90 days ago (`asset.SnapshotOrphanAge`) whose source volume is not in the inventory, that backs no AMI (`backs_ami`, from each AMI's block device mappings) and that AWS Backup or Data Lifecycle Manager did not make (`aws:backup:source-resource`, `aws:dlm:lifecycle-policy-id` tags) | Not priced: a snapshot bills the changed blocks it stores, which are not collected. The row shows the source volume's size and `volume_gb × $0.05`, stated as a ceiling |
 | `unused_ami` | Available AMI the account owns that no instance in the inventory runs (`image_id`), in any connected account | Not priced: an AMI bills only through its backing snapshots. Launch templates and Auto Scaling groups do not record their image, so they are not checked, nor are accounts the AMI is shared with outside the inventory |
-| `idle_load_balancer` | Active application or network load balancer with no listener, or whose listeners all forward to target groups with no registered target (`targets` read empty) | $0.0225 an hour × 730, the base charge; capacity units (LCU, NLCU) are extra (a floor) |
-| `stopped_instance` | EC2 instance stopped over 30 days ago (`asset.StoppedInstanceAge`, from `stopped_at`), or since a time EC2 did not report, and not in an Auto Scaling group (a warm pool stops instances on purpose) | Its root volume's storage, as for a volume; the data volumes attached to it are not collected (a floor). Not priced when the root device is not EBS or the root volume was not seen in 48 hours |
+| `idle_load_balancer` | Active application or network load balancer with no listener, or whose listeners all forward to target groups with no registered target (`targets` read empty), and no listener answering with a fixed response or a redirect to another host (`listener_answers_directly`; a redirect to HTTPS on the same host does not count) | $0.0225 an hour × 730, the base charge; capacity units (LCU, NLCU) are extra (a floor) |
+| `stopped_instance` | EC2 instance stopped over 30 days ago by its reported stop time (`asset.StoppedInstanceAge`, from `stopped_at`) and not in an Auto Scaling group (a warm pool stops instances on purpose). It may still be a deliberate standby, so the row says to ask the owner | Its root volume's storage, as for a volume; the data volumes attached to it are not collected (a floor). Not priced when the root device is not EBS or the root volume was not seen in 48 hours |
 
 A shape that depends on another inventory decides only where that inventory was read. A snapshot is
 judged only in an account and region with a volume seen in the last 48 hours, an AMI only where an
 instance was, and a load balancer only when every listener and every target group it forwards to was
-read. Anything else is counted as **unassessed** (`unassessed`), not listed, and makes the total a
-floor. A load balancer whose listeners only redirect or answer fixed responses still serves and is not
-idle. Target health is not collected, so a balancer whose targets are all unhealthy is not listed, and
+read. A snapshot is also unassessed when its region's AMI listing was not read (rows collected before
+`backs_ami` existed stay unassessed until the next sync) or its source volume id is empty or
+`vol-ffffffff` (a copy); an instance is unassessed when EC2 reported no parseable stop time; a
+balancer collected before `listener_answers_directly` existed is unassessed until the next sync.
+Anything else is counted as **unassessed** (`unassessed`), not listed, and makes the total a
+floor. **Stale** applies the same rules to resources last seen over 48 hours ago. A load balancer with a listener that answers a fixed response or redirects to another host
+serves without a target and is not idle. Target health is not collected, so a balancer whose targets are all unhealthy is not listed, and
 a Classic Load Balancer (its registered instances are not collected) or a Gateway Load Balancer is not
 assessed.
 
@@ -154,7 +158,9 @@ can claim, a subdomain takeover. Each such row lists the records (`dns_records`:
 the value that matched and a link to its asset page), from the `dns_points_to` edges correlation draws
 when a record's value matches a live asset's public IP or DNS name, and the open subdomain-takeover
 finding on the record with a link to it. The filter "DNS still points here" (`dns_dangling=true`, the
-same argument in MCP) lists only those rows.
+same argument in MCP) lists only those rows; "No record in the collected DNS zones points here"
+(`dns_dangling=false`) lists the rest. That is all it can say: a record in a DNS zone or provider
+Vulngraph does not collect is not seen.
 
 The link is **unknown** (`dns_known: false`, with `dns_unknown_reason`), never "no records", when no DNS
 record inventory was seen in 48 hours, no correlation sweep completed in 48 hours, the resource was

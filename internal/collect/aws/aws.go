@@ -142,6 +142,10 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// succeeded — guarded by resultMu. A region absent here leaves its volumes'
 	// has_snapshot unknown rather than false.
 	snapshotVolumesByRegion := map[string]map[string]bool{}
+	// Snapshot IDs an AMI registers, per region whose AMI listing succeeded —
+	// guarded by resultMu. A region absent here leaves its snapshots'
+	// backs_ami unknown rather than false.
+	amiSnapshotsByRegion := map[string]map[string]bool{}
 	tags := newResourceTagSweep() // each region's Tagging API listing
 
 	// Emit the cloud_account anchor node once per sync, unconditionally — not
@@ -498,6 +502,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 				resultMu.Lock()
 				defer resultMu.Unlock()
 				result.Assets = append(result.Assets, images...)
+				amiSnapshotsByRegion[region] = amiSnapshotIDs(images)
 			},
 		}
 		if ec2Down != "" {
@@ -708,6 +713,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	stampRegionScope(result.Assets) // what the global services scope did not return
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
+	annotateSnapshotImages(result.Assets, amiSnapshotsByRegion)
 	result.Assets = joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
 	result.Edges = resolveInjectedSecrets(result.Assets, result.Edges, accountID)
 	tags.stamp(result.Assets)

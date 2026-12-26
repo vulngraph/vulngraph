@@ -141,6 +141,10 @@ func describeListeners(ctx context.Context, client elbv2API, arn string) ([]elbv
 //   - listener_forwarding: each listener's port, protocol, forwarding class
 //     and target groups (elb_forwarding.go), omitted when any ALB rule
 //     listing failed, for the same reason.
+//   - listener_answers_directly: true when any listener action answers the
+//     request itself, a fixed response or a redirect to another host
+//     (answersDirectly), so the balancer serves without a target; written
+//     and omitted with listener_forwarding.
 //
 // An empty value of the other keys is an observation ("none"), written only
 // after the listing succeeded.
@@ -148,6 +152,7 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 	var plaintext, policies, noRedirect, redirect []string
 	var forwarding []lbListenerForward
 	redirectKnown, forwardingKnown := true, true
+	answers := false
 	alb := lbType == string(elbv2types.LoadBalancerTypeEnumApplication)
 	sort.Slice(listeners, func(i, j int) bool { return awssdk.ToInt32(listeners[i].Port) < awssdk.ToInt32(listeners[j].Port) })
 	for _, l := range listeners {
@@ -178,6 +183,10 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 			continue
 		}
 		forwarding = append(forwarding, listenerForward(l, rules))
+		answers = answers || answersDirectly(l.DefaultActions)
+		for _, r := range rules {
+			answers = answers || answersDirectly(r.Actions)
+		}
 		if l.Protocol != elbv2types.ProtocolEnumHttp {
 			continue
 		}
@@ -194,6 +203,7 @@ func listenerPosture(ctx context.Context, client elbv2API, lbType string, listen
 	}
 	if forwardingKnown {
 		meta["listener_forwarding"] = encodeListenerForwarding(forwarding)
+		meta["listener_answers_directly"] = strconv.FormatBool(answers)
 	}
 	if alb && redirectKnown {
 		meta["http_listeners_without_https_redirect"] = portList(noRedirect)

@@ -7313,9 +7313,9 @@ export interface components {
             monthly_is_floor: boolean;
             priced: number;
             not_priced: number;
-            /** @description Resources of an idle shape, by their own facts, last seen over 48 hours ago; not listed or priced. */
+            /** @description Resources idle by the same rule as the listed items, last seen over 48 hours ago; not listed or priced. */
             stale: number;
-            /** @description Resources whose idleness could not be decided because a fact it depends on was not read (the volumes or instances of their account and region, a load balancer's listeners or target registrations); not listed or priced. */
+            /** @description Resources whose idleness could not be decided because a fact it depends on was not read (the volumes, instances or AMIs of their account and region, a load balancer's listeners or target registrations, a snapshot's source volume id, an instance's stop time); not listed or priced. */
             unassessed: number;
             /** @description More idle resources exist than were read. */
             truncated: boolean;
@@ -12180,7 +12180,7 @@ export interface operations {
                 region?: string;
                 /** @description Only this asset type. */
                 type?: string;
-                /** @description true: only items DNS still points at; false: only items no DNS record points at. An item whose DNS link is unknown matches neither. */
+                /** @description true: only items DNS still points at; false: only items no record in the collected DNS zones points at. An item whose DNS link is unknown matches neither. */
                 dns_dangling?: boolean;
                 /** @description saving_desc (default) or saving_asc by estimated monthly saving; unpriced items always come last. */
                 sort?: "saving_desc" | "saving_asc";

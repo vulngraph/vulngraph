@@ -399,12 +399,43 @@ func TestIdleQueryShape(t *testing.T) {
 	for name, q := range map[string]string{"idleSnapshotCandidates": idleSnapshotCandidates, "idleImageCandidates": idleImageCandidates} {
 		require.Contains(t, q, "(account_id, region) IN (", "%s: only where the joined type was read", name)
 	}
-	require.Contains(t, idleUnassessedCount, "(account_id, region) NOT IN (")
+	require.Contains(t, idleSnapshotIdle, "backs_ami = 'false'", "a snapshot whose AMI listing was not read is never orphaned")
+	require.Contains(t, idleSnapshotVerdicts, "backup = 0", "a snapshot a backup service manages is not orphaned")
+	require.Contains(t, idleSnapshotVerdicts, "'vol-ffffffff'", "a copied snapshot's source cannot be judged")
 
 	require.Contains(t, dnsPointersTo, graphschema.EdgeFreshnessCond, "a graph_edges read applies the freshness filter")
 	require.Contains(t, dnsPointersTo, "edge_type = 'dns_points_to'")
 	require.Contains(t, dnsPointersTo, "LIMIT ? BY dst_id", "the read is bounded per resource")
 	require.NotContains(t, dnsPointersTo, "FINAL")
+}
+
+// The idle reads bind their arguments by position, so every query's
+// placeholder count must equal the arguments its caller passes.
+func TestIdleQueryArgumentsMatchPlaceholders(t *testing.T) {
+	for name, tc := range map[string]struct {
+		q    string
+		args int
+	}{
+		"idleSnapshotCandidates": {idleSnapshotCandidates, 5},
+		"idleImageCandidates":    {idleImageCandidates, 4},
+		"idleBalancerCandidates": {idleBalancerCandidates, 4},
+		"idleStoppedCandidates":  {idleStoppedCandidates, 4},
+		"idleStaleCount":         {idleStaleCount, len(idleStaleArgs(IdleFreshness, SnapshotOrphanAge, StoppedInstanceAge))},
+		"idleUnassessedCount":    {idleUnassessedCount, len(idleUnassessedArgs(IdleFreshness, SnapshotOrphanAge))},
+	} {
+		require.Equal(t, tc.args, strings.Count(tc.q, "?"), name)
+	}
+}
+
+// Stale and unassessed apply the listed items' own verdicts, so a count
+// never means something looser than the list.
+func TestIdleCountsUseTheListedRule(t *testing.T) {
+	for _, pred := range []string{idleShape, idleSnapshotIdle, idleImageIdle, idleBalancerIdle, idleInstanceStopped} {
+		require.Contains(t, idleStaleCount, pred)
+	}
+	for _, pred := range []string{idleSnapshotUnknown, idleImageUnknown, idleBalancerUnknown, idleInstanceUnknown} {
+		require.Contains(t, idleUnassessedCount, pred)
+	}
 }
 
 func TestParseSizeGB(t *testing.T) {

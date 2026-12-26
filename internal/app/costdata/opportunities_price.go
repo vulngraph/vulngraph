@@ -80,13 +80,9 @@ func priceBalancer(o *Opportunity, r asset.IdleResource) {
 // priceStoppedInstance prices a stopped instance's root volume storage, a
 // floor: the data volumes attached to it are not collected.
 func priceStoppedInstance(o *Opportunity, r asset.IdleResource) {
-	o.Action = "If it is no longer needed, snapshot what matters and terminate it; otherwise start it, or delete the volumes it does not need."
-	o.Evidence = "EC2 instance stopped"
-	if r.StoppedAt.IsZero() {
-		o.Evidence += "; EC2 did not report when it stopped"
-	} else {
-		o.Evidence += " since " + r.StoppedAt.UTC().Format(time.DateOnly)
-	}
+	o.Action = "Ask the owner first: a stopped instance may be a deliberate standby. If it is no longer needed, snapshot what matters and terminate it; otherwise start it, or delete the volumes it does not need."
+	o.Evidence = "EC2 instance stopped since " + r.StoppedAt.UTC().Format(time.DateOnly) +
+		" (it may be a deliberate standby, such as a disaster-recovery or cold spare)"
 	switch {
 	case r.RefID == "":
 		o.NotPricedReason = "its root device is not an EBS volume (or was not recorded), and the data volumes attached to it are not collected"

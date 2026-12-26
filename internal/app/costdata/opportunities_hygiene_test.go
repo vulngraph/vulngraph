@@ -70,13 +70,13 @@ func TestPriceOne_HygieneShapes(t *testing.T) {
 			in: asset.IdleResource{Type: "ec2_instance", Reason: asset.IdleStoppedInstance, StoppedAt: started,
 				RefID: "vol-root", RefFound: true, SizeGB: 100, SizeKnown: true, VolumeType: "gp2"},
 			priced: true, monthly: 10,
-			evidence: []string{"stopped since 2026-03-01", "vol-root", "100 GB gp2"},
+			evidence: []string{"stopped since 2026-03-01", "deliberate standby", "vol-root", "100 GB gp2"},
 			basis:    []string{"root volume 100 GB", "data volumes attached to the instance are not collected", "floor"},
 		},
 		{
 			name:      "stopped instance with no EBS root",
-			in:        asset.IdleResource{Type: "ec2_instance", Reason: asset.IdleStoppedInstance},
-			evidence:  []string{"EC2 did not report when it stopped"},
+			in:        asset.IdleResource{Type: "ec2_instance", Reason: asset.IdleStoppedInstance, StoppedAt: started},
+			evidence:  []string{"stopped since 2026-03-01", "deliberate standby"},
 			notPriced: []string{"not an EBS volume"},
 		},
 		{

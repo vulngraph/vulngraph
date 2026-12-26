@@ -1427,7 +1427,7 @@ export interface SavingsFilter {
   account_id?: string;
   region?: string;
   type?: string;
-  /** "true": items DNS still points at; "false": items no DNS record points at. */
+  /** "true": items DNS still points at; "false": items no record in the collected DNS zones points at. */
   dns_dangling?: "true" | "false";
   sort?: "saving_desc" | "saving_asc";
   group_by?: "category" | "account" | "region" | "type" | "reason";

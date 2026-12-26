@@ -155,6 +155,10 @@ test("an item DNS still points at names the record, its finding and the takeover
   expect(screen.getByRole("link", { name: /takeover finding/ }).getAttribute("href")).toBe("/investigate/findings/f-1");
   expect(screen.getByText(/Whether DNS still points here is unknown/)).toBeInTheDocument();
 
+  // The negative is bounded by what was collected: a record in a zone Vulngraph does not read is not seen.
+  expect(screen.getByRole("option", { name: "No record in the collected DNS zones points here" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "No DNS record points here" })).not.toBeInTheDocument();
+
   fireEvent.change(screen.getByLabelText("DNS filter"), { target: { value: "true" } });
   await waitFor(() => expect(requests.at(-1)?.get("dns_dangling")).toBe("true"));
   await waitFor(() => expect(screen.queryByRole("link", { name: "lb-2" })).not.toBeInTheDocument());

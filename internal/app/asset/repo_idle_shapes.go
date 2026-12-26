@@ -10,14 +10,19 @@ import (
 
 // The idle shapes beyond unattached volumes and unassociated addresses. Each
 // reads the current row of every resource of one type with argMax, never
-// FINAL, and applies inventoryReadCond on the raw rows. A shape that joins
-// another type (a snapshot's volume, an AMI's instances, a balancer's target
-// groups) lists a resource only when that type was read for the same account
-// and region within the freshness window, or the group's own row was: a
-// failed listing must never make every resource look orphaned. The resources
-// it could not decide are counted by idleUnassessedCount.
+// FINAL, and applies inventoryReadCond on the raw rows. Each shape grades
+// every resource of its type once (a *Verdicts subquery, with no freshness
+// filter), and three predicates split the grade: idle, used, or unknown when
+// a fact the verdict needs was not read. Listed items are the idle ones seen
+// within the window, stale ones the idle ones seen earlier, and unassessed
+// ones the unknown ones seen within it: the same rule in all three, so a
+// count never means something looser than the list. A failed listing of a
+// joined type must never make every resource look orphaned.
 
-// idleSnapshotRows is the current row of every EBS snapshot.
+// idleSnapshotRows is the current row of every EBS snapshot. backs_ami is
+// the collector's verdict ("true", "false"; empty when the region's AMI
+// listing was not read); backup is a snapshot AWS Backup or Data Lifecycle
+// Manager made and manages.
 var idleSnapshotRows = `
 	SELECT id,
 		argMax(region, synced_at)                                    AS region,
@@ -26,16 +31,12 @@ var idleSnapshotRows = `
 		argMax(JSONExtractString(metadata, 'volume_id'), synced_at)  AS volume_id,
 		argMax(JSONExtractString(metadata, 'volume_gb'), synced_at)  AS size_gb,
 		argMax(JSONExtractString(metadata, 'created_at'), synced_at) AS created,
+		argMax(JSONExtractString(metadata, 'backs_ami'), synced_at)  AS backs_ami,
+		argMax(mapContains(tags, 'aws:backup:source-resource') OR mapContains(tags, 'aws:dlm:lifecycle-policy-id'), synced_at) AS backup,
 		max(last_seen)                                               AS last_seen_at
 	FROM assets
 	WHERE type = 'ebs_snapshot' AND ` + inventoryReadCond + `
 	GROUP BY id`
-
-// idleSnapshotOld is a completed snapshot with a known start time older than
-// the minimum age (the second argument).
-const idleSnapshotOld = `snap_state = 'completed'
-	AND parseDateTimeBestEffortOrZero(created) > toDateTime(0)
-	AND parseDateTimeBestEffortOrZero(created) < now() - INTERVAL ? SECOND`
 
 // volumeReadScopes is every account and region with a volume seen within the
 // window: the volume listing there was read. A raw row seen recently is the
@@ -47,15 +48,36 @@ var volumeReadScopes = `SELECT DISTINCT account_id, region FROM assets
 var liveVolumeIDs = `SELECT id FROM assets
 	WHERE type = 'ebs_volume' AND ` + inventoryReadCond + ` AND last_seen >= now() - INTERVAL ? SECOND`
 
-// idleSnapshotCandidates selects old snapshots whose source volume is not in
-// a volume listing that was read, largest source volume first. Arguments:
-// fresh, min age, fresh, fresh, limit.
+// idleSnapshotVerdicts grades every completed snapshot with a known start
+// time older than the minimum age that no backup service manages.
+// vol_known is false for an empty source volume id or vol-ffffffff (the id
+// AWS gives a copied snapshot): its source cannot be judged. Arguments:
+// fresh, fresh, min age.
+var idleSnapshotVerdicts = `
+	SELECT id, region, account_id, size_gb, volume_id, created, backs_ami, last_seen_at,
+		(account_id, region) IN (` + volumeReadScopes + `) AS vol_scope_read,
+		volume_id NOT IN ('', 'vol-ffffffff')              AS vol_known,
+		volume_id IN (` + liveVolumeIDs + `)               AS vol_live
+	FROM (` + idleSnapshotRows + `)
+	WHERE snap_state = 'completed' AND backup = 0
+		AND parseDateTimeBestEffortOrZero(created) > toDateTime(0)
+		AND parseDateTimeBestEffortOrZero(created) < now() - INTERVAL ? SECOND`
+
+// A snapshot is idle when it backs no AMI and its known source volume is not
+// in a volume listing that was read; used when it backs an AMI or its volume
+// is live; unknown otherwise.
+const (
+	idleSnapshotIdle    = `(backs_ami = 'false' AND vol_scope_read AND vol_known AND NOT vol_live)`
+	idleSnapshotUsed    = `(backs_ami = 'true' OR (vol_scope_read AND vol_known AND vol_live))`
+	idleSnapshotUnknown = `(NOT ` + idleSnapshotIdle + ` AND NOT ` + idleSnapshotUsed + `)`
+)
+
+// idleSnapshotCandidates selects the idle snapshots seen within the window,
+// largest source volume first. Arguments: the verdicts', fresh, limit.
 var idleSnapshotCandidates = `
 SELECT id, region, account_id, size_gb, volume_id, created, last_seen_at
-FROM (` + idleSnapshotRows + `)
-WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleSnapshotOld + `
-	AND (account_id, region) IN (` + volumeReadScopes + `)
-	AND volume_id NOT IN (` + liveVolumeIDs + `)
+FROM (` + idleSnapshotVerdicts + `)
+WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleSnapshotIdle + `
 ORDER BY toUInt32OrZero(size_gb) DESC, id
 LIMIT ?`
 
@@ -80,21 +102,34 @@ var instanceReadScopes = `SELECT DISTINCT account_id, region FROM assets
 var liveImageIDs = `SELECT JSONExtractString(metadata, 'image_id') FROM assets
 	WHERE type = 'ec2_instance' AND ` + inventoryReadCond + ` AND last_seen >= now() - INTERVAL ? SECOND`
 
-// idleImageCandidates selects available AMIs no instance runs. Arguments:
-// fresh, fresh, fresh, limit.
+// idleImageVerdicts grades every available AMI. Arguments: fresh, fresh.
+var idleImageVerdicts = `
+	SELECT id, region, account_id, last_seen_at,
+		(account_id, region) IN (` + instanceReadScopes + `) AS inst_scope_read,
+		id IN (` + liveImageIDs + `)                         AS img_used
+	FROM (` + idleImageRows + `)
+	WHERE img_state = 'available'`
+
+const (
+	idleImageIdle    = `(inst_scope_read AND NOT img_used)`
+	idleImageUnknown = `(NOT inst_scope_read AND NOT img_used)`
+)
+
+// idleImageCandidates selects the idle AMIs seen within the window.
+// Arguments: the verdicts', fresh, limit.
 var idleImageCandidates = `
 SELECT id, region, account_id, last_seen_at
-FROM (` + idleImageRows + `)
-WHERE img_state = 'available' AND last_seen_at >= now() - INTERVAL ? SECOND
-	AND (account_id, region) IN (` + instanceReadScopes + `)
-	AND id NOT IN (` + liveImageIDs + `)
+FROM (` + idleImageVerdicts + `)
+WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleImageIdle + `
 ORDER BY id
 LIMIT ?`
 
 // idleBalancerRows is the current row of every active application or
-// network load balancer seen within the window (the argument), with the
-// target groups its listeners forward to. Classic and gateway balancers are
-// not assessed: a Classic one's registered instances are not collected.
+// network load balancer, with the target groups its listeners forward to and
+// whether a listener answers itself (a fixed response or a redirect to
+// another host: "true", "false", empty when not read). Classic and gateway
+// balancers are not assessed: a Classic one's registered instances are not
+// collected.
 var idleBalancerRows = `
 	SELECT * FROM (
 		SELECT id,
@@ -104,14 +139,14 @@ var idleBalancerRows = `
 			argMax(JSONExtractString(metadata, 'state'), synced_at)           AS lb_state,
 			argMax(JSONHas(metadata, 'listener_forwarding'), synced_at)       AS fwd_read,
 			argMax(JSONExtractString(metadata, 'listener_count'), synced_at)  AS listeners,
+			argMax(JSONExtractString(metadata, 'listener_answers_directly'), synced_at) AS answers,
 			arrayDistinct(arrayFlatten(arrayMap(x -> JSONExtract(x, 'target_groups', 'Array(String)'),
 				JSONExtractArrayRaw(argMax(JSONExtractString(metadata, 'listener_forwarding'), synced_at))))) AS tgs,
 			max(last_seen)                                                    AS last_seen_at
 		FROM assets
 		WHERE type = 'load_balancer' AND ` + inventoryReadCond + `
 		GROUP BY id)
-	WHERE lb_type IN ('application', 'network') AND lb_state = 'active'
-		AND last_seen_at >= now() - INTERVAL ? SECOND`
+	WHERE lb_type IN ('application', 'network') AND lb_state = 'active'`
 
 // idleTargetGroupRows is the current row of every target group: whether its
 // registrations were read (an absent key is unread) and the targets.
@@ -127,7 +162,7 @@ var idleTargetGroupRows = `
 // idleBalancerVerdicts grades each balancer from its listeners and the
 // groups they forward to: empty_tgs counts the groups read within the window
 // with no target, used_tgs those with one. A balancer with no target group
-// is joined once against no group. Arguments: fresh, fresh, fresh.
+// is joined once against no group. Arguments: fresh, fresh.
 var idleBalancerVerdicts = `
 	SELECT l.id                      AS id,
 		any(l.region)                AS region,
@@ -135,6 +170,7 @@ var idleBalancerVerdicts = `
 		any(l.lb_type)               AS lb_type,
 		any(l.fwd_read)              AS fwd_read,
 		any(l.listeners)             AS listeners,
+		any(l.answers)               AS answers,
 		length(any(l.tgs))           AS tg_count,
 		countIf(t.tg_id != '' AND t.targets_read = 1 AND t.targets = ''
 			AND t.tg_seen >= now() - INTERVAL ? SECOND)  AS empty_tgs,
@@ -145,21 +181,26 @@ var idleBalancerVerdicts = `
 	LEFT JOIN (` + idleTargetGroupRows + `) AS t ON t.tg_id = l.tg
 	GROUP BY l.id`
 
-// idleBalancerIdle: every listener was read, and either there is none or
-// every group they forward to was read with no target. A listener that only
-// redirects or answers fixed responses still serves, so it is not idle.
-const idleBalancerIdle = `fwd_read = 1 AND ((tg_count = 0 AND listeners = '0') OR (tg_count > 0 AND empty_tgs = tg_count))`
+// A balancer is idle when every listener was read, none answers itself, and
+// either there is no listener or every group they forward to was read with
+// no target. A listener that answers a fixed response or redirects to
+// another host serves; one that only redirects to HTTPS on the same host
+// does not. It is unknown when a listener, whether one answers itself, or a
+// forwarded-to group's registration was not read, and nothing read decides
+// it as used.
+const (
+	idleBalancerIdle = `(fwd_read = 1 AND answers = 'false'
+		AND ((tg_count = 0 AND listeners = '0') OR (tg_count > 0 AND empty_tgs = tg_count)))`
+	idleBalancerUnknown = `(answers != 'true' AND used_tgs = 0
+		AND (fwd_read = 0 OR answers = '' OR (tg_count > 0 AND empty_tgs < tg_count)))`
+)
 
-// idleBalancerUnknown: a listener or a forwarded-to group's registration was
-// not read, and no read group has a target to decide it as used.
-const idleBalancerUnknown = `(fwd_read = 0 OR (tg_count > 0 AND used_tgs = 0 AND empty_tgs < tg_count))`
-
-// idleBalancerCandidates selects the idle balancers. Arguments: fresh,
-// fresh, fresh, limit.
+// idleBalancerCandidates selects the idle balancers seen within the window.
+// Arguments: the verdicts', fresh, limit.
 var idleBalancerCandidates = `
 SELECT id, region, account_id, lb_type, tg_count, last_seen_at
 FROM (` + idleBalancerVerdicts + `)
-WHERE ` + idleBalancerIdle + `
+WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleBalancerIdle + `
 ORDER BY id
 LIMIT ?`
 
@@ -179,11 +220,17 @@ var idleInstanceRows = `
 	WHERE type = 'ec2_instance' AND ` + inventoryReadCond + `
 	GROUP BY id`
 
-// idleInstanceStopped is a stopped instance outside any Auto Scaling group,
-// stopped longer than the minimum age (the argument) or since a time EC2 did
-// not report.
-const idleInstanceStopped = `inst_state = 'stopped' AND in_asg = 0
-	AND (stopped = '' OR parseDateTimeBestEffortOrZero(stopped) < now() - INTERVAL ? SECOND)`
+// A stopped instance outside any Auto Scaling group is idle when its stop
+// time was reported and is older than the minimum age (the argument), and
+// unknown when no stop time was reported or it cannot be parsed: how long it
+// has been stopped is not known.
+const (
+	idleInstanceStopped = `(inst_state = 'stopped' AND in_asg = 0
+		AND parseDateTimeBestEffortOrZero(stopped) > toDateTime(0)
+		AND parseDateTimeBestEffortOrZero(stopped) < now() - INTERVAL ? SECOND)`
+	idleInstanceUnknown = `(inst_state = 'stopped' AND in_asg = 0
+		AND parseDateTimeBestEffortOrZero(stopped) = toDateTime(0))`
+)
 
 // idleRootVolumes is the current row of every stopped instance's root volume.
 var idleRootVolumes = `
@@ -210,49 +257,64 @@ WHERE i.last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleInstanceStopped + 
 ORDER BY toUInt32OrZero(v.vol_size) DESC, i.id
 LIMIT ?`
 
-// idleStaleCount counts the resources of every idle shape, by their own
-// facts, last seen before the window: they may already be gone, so they are
-// counted, never listed or priced. Arguments: fresh, fresh, snapshot age,
-// fresh, fresh, fresh, stopped age.
+// idleStaleCount counts the resources idle by the same rule as the listed
+// ones but last seen before the window: they may already be gone, so they are
+// counted, never listed or priced. Arguments: idleStaleArgs.
 var idleStaleCount = `
 SELECT sum(n) FROM (
 	SELECT count() AS n FROM (` + idleRows + `)
 	WHERE ` + idleShape + ` AND last_seen_at < now() - INTERVAL ? SECOND
 	UNION ALL
-	SELECT count() AS n FROM (` + idleSnapshotRows + `)
-	WHERE last_seen_at < now() - INTERVAL ? SECOND AND ` + idleSnapshotOld + `
+	SELECT count() AS n FROM (` + idleSnapshotVerdicts + `)
+	WHERE last_seen_at < now() - INTERVAL ? SECOND AND ` + idleSnapshotIdle + `
 	UNION ALL
-	SELECT count() AS n FROM (` + idleImageRows + `)
-	WHERE img_state = 'available' AND last_seen_at < now() - INTERVAL ? SECOND
+	SELECT count() AS n FROM (` + idleImageVerdicts + `)
+	WHERE last_seen_at < now() - INTERVAL ? SECOND AND ` + idleImageIdle + `
 	UNION ALL
-	SELECT count() AS n FROM (
-		SELECT id, argMax(JSONExtractString(metadata, 'type'), synced_at) AS lb_type,
-			argMax(JSONExtractString(metadata, 'state'), synced_at) AS lb_state, max(last_seen) AS last_seen_at
-		FROM assets WHERE type = 'load_balancer' AND ` + inventoryReadCond + ` GROUP BY id)
-	WHERE lb_type IN ('application', 'network') AND lb_state = 'active' AND last_seen_at < now() - INTERVAL ? SECOND
+	SELECT count() AS n FROM (` + idleBalancerVerdicts + `)
+	WHERE last_seen_at < now() - INTERVAL ? SECOND AND ` + idleBalancerIdle + `
 	UNION ALL
 	SELECT count() AS n FROM (` + idleInstanceRows + `)
 	WHERE last_seen_at < now() - INTERVAL ? SECOND AND ` + idleInstanceStopped + `
 )`
 
+func idleStaleArgs(fresh, snapshotAge, stoppedAge time.Duration) []any {
+	f := secs(fresh)
+	return []any{
+		f,                          // volumes and addresses
+		f, f, secs(snapshotAge), f, // snapshot verdicts, then the window
+		f, f, f, // image verdicts, then the window
+		f, f, f, // balancer verdicts, then the window
+		f, secs(stoppedAge), // instances: the window, then the stop age
+	}
+}
+
 // idleUnassessedCount counts the current resources whose idleness could not
-// be decided: snapshots and AMIs in an account and region whose volumes or
-// instances were not read, and balancers with a listener or a forwarded-to
-// group's registration unread. Arguments: fresh, snapshot age, fresh, fresh,
-// fresh, fresh, fresh, fresh.
+// be decided by the same verdicts. Arguments: idleUnassessedArgs.
 var idleUnassessedCount = `
 SELECT sum(n) FROM (
-	SELECT count() AS n FROM (` + idleSnapshotRows + `)
-	WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleSnapshotOld + `
-		AND (account_id, region) NOT IN (` + volumeReadScopes + `)
+	SELECT count() AS n FROM (` + idleSnapshotVerdicts + `)
+	WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleSnapshotUnknown + `
 	UNION ALL
-	SELECT count() AS n FROM (` + idleImageRows + `)
-	WHERE img_state = 'available' AND last_seen_at >= now() - INTERVAL ? SECOND
-		AND (account_id, region) NOT IN (` + instanceReadScopes + `)
+	SELECT count() AS n FROM (` + idleImageVerdicts + `)
+	WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleImageUnknown + `
 	UNION ALL
 	SELECT count() AS n FROM (` + idleBalancerVerdicts + `)
-	WHERE ` + idleBalancerUnknown + `
+	WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleBalancerUnknown + `
+	UNION ALL
+	SELECT count() AS n FROM (` + idleInstanceRows + `)
+	WHERE last_seen_at >= now() - INTERVAL ? SECOND AND ` + idleInstanceUnknown + `
 )`
+
+func idleUnassessedArgs(fresh, snapshotAge time.Duration) []any {
+	f := secs(fresh)
+	return []any{
+		f, f, secs(snapshotAge), f, // snapshot verdicts, then the window
+		f, f, f, // image verdicts, then the window
+		f, f, f, // balancer verdicts, then the window
+		f, // instances: the window
+	}
+}
 
 // idleQueryTimeout bounds each idle read.
 const idleQueryTimeout = 15 * time.Second
@@ -277,7 +339,7 @@ func (r *CHRepo) IdleSnapshots(ctx context.Context, fresh, minAge time.Duration,
 			out = append(out, res)
 		}
 		return rows.Err()
-	}, idleSnapshotCandidates, secs(fresh), secs(minAge), secs(fresh), secs(fresh), limit)
+	}, idleSnapshotCandidates, secs(fresh), secs(fresh), secs(minAge), secs(fresh), limit)
 	if err != nil {
 		return nil, fmt.Errorf("IdleSnapshots: %w", err)
 	}
@@ -363,10 +425,10 @@ func (r *CHRepo) IdleStoppedInstances(ctx context.Context, fresh, minAge time.Du
 	return out, nil
 }
 
-// IdleStale counts the resources of every idle shape last seen before fresh.
+// IdleStale counts the resources idle by the listed items' rule but last
+// seen before fresh.
 func (r *CHRepo) IdleStale(ctx context.Context, fresh, snapshotAge, stoppedAge time.Duration) (int, error) {
-	n, err := r.idleCount(ctx, idleStaleCount,
-		secs(fresh), secs(fresh), secs(snapshotAge), secs(fresh), secs(fresh), secs(fresh), secs(stoppedAge))
+	n, err := r.idleCount(ctx, idleStaleCount, idleStaleArgs(fresh, snapshotAge, stoppedAge)...)
 	if err != nil {
 		return 0, fmt.Errorf("IdleStale: %w", err)
 	}
@@ -375,8 +437,7 @@ func (r *CHRepo) IdleStale(ctx context.Context, fresh, snapshotAge, stoppedAge t
 
 // IdleUnassessed counts the current resources whose idleness is unknown.
 func (r *CHRepo) IdleUnassessed(ctx context.Context, fresh, snapshotAge time.Duration) (int, error) {
-	n, err := r.idleCount(ctx, idleUnassessedCount,
-		secs(fresh), secs(snapshotAge), secs(fresh), secs(fresh), secs(fresh), secs(fresh), secs(fresh), secs(fresh))
+	n, err := r.idleCount(ctx, idleUnassessedCount, idleUnassessedArgs(fresh, snapshotAge)...)
 	if err != nil {
 		return 0, fmt.Errorf("IdleUnassessed: %w", err)
 	}

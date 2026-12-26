@@ -71,7 +71,7 @@ function notesFor(s: CostOpportunities): string[] {
   return [
     s.stale > 0 ? `${s.stale} more idle resources were last seen over 48 hours ago and may be gone; they are not listed or priced.` : "",
     s.unassessed > 0
-      ? `${s.unassessed} more resources could not be assessed: the volumes or instances of their account and region, or a load balancer's listeners or target registrations, were not read.`
+      ? `${s.unassessed} more resources could not be assessed: a fact their verdict needs (their account and region's volumes, instances or AMIs, a load balancer's listeners or target registrations, a snapshot's source volume, an instance's stop time) was not read.`
       : "",
     s.unread_types.length > 0
       ? `No ${s.unread_types.join(" or ")} inventory was seen in the last 48 hours, so its waste is unknown, not zero.`
@@ -154,7 +154,7 @@ export function SavingsExplorer({ onSelect }: { onSelect: (id: string) => void }
           >
             <option value="">Any</option>
             <option value="true">DNS still points here</option>
-            <option value="false">No DNS record points here</option>
+            <option value="false">No record in the collected DNS zones points here</option>
           </select>
         </label>
         <button type="button" style={{ ...pill(false), marginLeft: "auto" }} onClick={exportCSV} disabled={exporting || first.items_total === 0}>

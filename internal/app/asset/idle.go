@@ -19,19 +19,25 @@ const (
 	IdleUnassociatedIP = "unassociated_ip"
 	// IdleOrphanedSnapshot is a completed EBS snapshot older than
 	// SnapshotOrphanAge whose source volume is not in the inventory, in an
-	// account and region whose volumes were read.
+	// account and region whose volumes were read. A snapshot that backs an
+	// AMI, or that AWS Backup or Data Lifecycle Manager manages, is not
+	// orphaned; one whose AMI listing was not read, or whose source volume id
+	// is empty or vol-ffffffff (a copy), is unassessed.
 	IdleOrphanedSnapshot = "orphaned_snapshot"
 	// IdleUnusedImage is an available AMI the account owns that no instance
 	// in the inventory runs, in an account and region whose instances were read.
 	IdleUnusedImage = "unused_ami"
 	// IdleLoadBalancer is an active application or network load balancer
 	// with no listener, or whose listeners forward only to target groups with
-	// no registered target. Every listener and every group's registrations
-	// were read; a balancer with any of them unread is not listed.
+	// no registered target, and no listener answers itself (a fixed response
+	// or a redirect to another host). Every listener and every group's
+	// registrations were read; a balancer with any of them unread is not
+	// listed.
 	IdleLoadBalancer = "idle_load_balancer"
 	// IdleStoppedInstance is an EC2 instance stopped for longer than
-	// StoppedInstanceAge (or since a time EC2 did not report), outside any
-	// Auto Scaling group, still billed for its EBS volumes.
+	// StoppedInstanceAge by its reported stop time, outside any Auto Scaling
+	// group, still billed for its EBS volumes. One with no parseable stop
+	// time is unassessed.
 	IdleStoppedInstance = "stopped_instance"
 )
 

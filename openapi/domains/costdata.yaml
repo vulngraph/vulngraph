@@ -183,7 +183,7 @@ components:
           - { name: account_id, in: query, required: false, schema: { type: string }, description: 'Only this AWS account.' }
           - { name: region, in: query, required: false, schema: { type: string }, description: 'Only this region.' }
           - { name: type, in: query, required: false, schema: { type: string }, description: 'Only this asset type.' }
-          - { name: dns_dangling, in: query, required: false, schema: { type: boolean }, description: 'true: only items DNS still points at; false: only items no DNS record points at. An item whose DNS link is unknown matches neither.' }
+          - { name: dns_dangling, in: query, required: false, schema: { type: boolean }, description: 'true: only items DNS still points at; false: only items no record in the collected DNS zones points at. An item whose DNS link is unknown matches neither.' }
           - name: sort
             in: query
             required: false
@@ -325,8 +325,8 @@ components:
         monthly_is_floor: { type: boolean, description: 'True when unpriced, stale, unassessed, truncated or unread idle resources mean the real figure can only be higher.' }
         priced: { type: integer }
         not_priced: { type: integer }
-        stale: { type: integer, description: 'Resources of an idle shape, by their own facts, last seen over 48 hours ago; not listed or priced.' }
-        unassessed: { type: integer, description: 'Resources whose idleness could not be decided because a fact it depends on was not read (the volumes or instances of their account and region, a load balancer''s listeners or target registrations); not listed or priced.' }
+        stale: { type: integer, description: 'Resources idle by the same rule as the listed items, last seen over 48 hours ago; not listed or priced.' }
+        unassessed: { type: integer, description: 'Resources whose idleness could not be decided because a fact it depends on was not read (the volumes, instances or AMIs of their account and region, a load balancer''s listeners or target registrations, a snapshot''s source volume id, an instance''s stop time); not listed or priced.' }
         truncated: { type: boolean, description: 'More idle resources exist than were read.' }
         unread_types: { type: array, items: { type: string }, description: 'Idle asset types with no inventory seen in the last 48 hours.' }
         items:

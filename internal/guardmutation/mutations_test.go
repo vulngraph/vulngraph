@@ -3510,6 +3510,14 @@ var mutations = []Mutation{
 		// bug the guard actually exists to catch.
 	},
 	{
+		Guard: "TestAnyRoleWriteRoutesAreViewerGated", Pkg: "./internal/httpsrv",
+		File: "internal/httpsrv/server.go",
+		Old:  "auth.RequireRole(auth.RoleViewer, h.Correctness.Create)",
+		New:  "auth.RequireRole(auth.RoleAdmin, h.Correctness.Create)",
+		Why: "an any-role exemption outliving its route's move to admin, so the integration " +
+			"test skips the viewer 403 probe of an admin-only write",
+	},
+	{
 		Guard: "TestHighImpactWritesRequireSession", Pkg: "./internal/httpsrv",
 		File: "internal/httpsrv/server.go",
 		Old:  "authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Policy.Update)))",
@@ -6110,7 +6118,7 @@ var mutations = []Mutation{
 		Guard: "TestEnrichBatch_FleetListingsAreOneReadPerPage", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_supply_chain_vm.go",
 		Old:  "err != nil || !r.vmOnly() {\n",
-		New:  "err != nil {\n",
+		New:  "err != nil || (r.vmOnly() && false) {\n",
 		Why:  "lists the fleets of every package's CVE on the page, though no fleet can carry a package an image or repo also runs",
 	},
 	{

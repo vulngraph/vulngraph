@@ -142,6 +142,43 @@ cannot lead holds no leadership to hand over; the leader resigns on stop, and an
 if one runs, is elected within seconds. Longer per-role soft stops, and enrich batches that stop taking
 units at shutdown, come with the per-role services (planned).
 
+## Enrich reads from ClickHouse
+
+An enrich page (up to 128 findings, ordered by id) reads ClickHouse a bounded number of times, however
+many of its findings share a resource:
+
+| read | how often | what it reads |
+|---|---|---|
+| hydrate | once per source on the page | the page's findings, every column scoring uses |
+| privilege-escalation counts | once per page, for the resources the graph cannot answer (a package, a resource not loaded) | six narrow columns (`id`, `source`, `resource_id`, `type`, `resolved_at`, `synced_at`) of the resources' `ciem_privesc` findings |
+| known-exploited flags | once per page, just before the scores are written | `finding_enrichment.known_exploited` of the page's CVE findings; never the `findings` rows |
+| resolution recheck | once per page, for its alertable findings | those findings |
+
+The two narrow reads replace per-finding ones: each CVE finding re-read its whole row for one flag,
+and each finding on a package re-read every finding on that package to count its privilege-escalation
+findings (a package carries thousands of CVE findings and no `ciem_privesc` one). A failed narrow read
+is unmeasured for the page's fingerprints and an error for the KEV recheck, never "none".
+
+**Next step if this is not enough: enrich state in worker memory.** The worker that holds the graph
+could keep the per-finding inputs enrichment reads every page (a finding's resource, type, check,
+severity, lifecycle, and its `finding_enrichment` outputs) in memory beside the graph, built from
+ClickHouse on every correlate sweep and kept current from the writes the worker itself makes and from
+the sync's change feed. Like the graph it is a projection: everything in it is reproducible from
+ClickHouse, a stale or missing copy is rebuilt rather than migrated, and ClickHouse stays the source of
+truth that every reader outside enrichment uses. A page would then read ClickHouse only to hydrate its
+own findings and to recheck before alerting. It is not built: the narrow reads cut the enrich path's
+ClickHouse bytes by more than ten times, which leaves the headroom it needs.
+
+**Smaller `findings` granules (not done).** `findings` keeps `index_granularity` 8192, and its rows are
+wide (`title`, `description`, `remediation`, `tags`), so a granule holds about 3,000 to 5,000 rows and an
+id lookup that the bloom index narrows to one granule per part still decodes all of them. A rebuild
+with `index_granularity` 1024 would cut that by about eight times. It needs a new table, a copy, and an
+exchange while syncs keep writing, so rows written during the copy must be carried over (or writes
+paused), and every reader of `findings` must be checked against the new table before the exchange,
+keeping `ORDER BY (source, id)`, the TTL and the three bloom indexes. With the per-finding reads gone the
+enrich path no longer makes single-id `findings` reads, so the rebuild is left for when another reader
+needs it.
+
 ## Tiers
 
 | tier | shape | status |

@@ -79,8 +79,10 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 		}
 		prepared = append(prepared, result)
 	}
-	// The first evaluation may precede the last by seconds. Re-read all CVEs
-	// immediately before publication; do not erase a KEV update while buffering.
+	// The first evaluation may precede the last by seconds. Re-read all CVEs'
+	// flags once, immediately before publication, so a KEV update made while
+	// the page was buffered is not erased. This is the page's only KEV read:
+	// prepare makes none per finding.
 	var cves []string
 	for _, p := range prepared {
 		if !p.finding.KnownExploited && findingCVE(p.finding) != "" {
@@ -88,13 +90,9 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 		}
 	}
 	if len(cves) > 0 {
-		latest, err := s.findings.ByIDs(ctx, cves)
+		flagged, err := s.findings.KnownExploited(ctx, cves)
 		if err != nil {
 			return nil, fmt.Errorf("EnrichBatch: re-read KEV: %w", err)
-		}
-		flagged := make(map[string]bool, len(latest))
-		for _, f := range latest {
-			flagged[f.ID] = f.KnownExploited
 		}
 		for i := range prepared {
 			if !flagged[prepared[i].finding.ID] || prepared[i].finding.KnownExploited {

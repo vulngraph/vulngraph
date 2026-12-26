@@ -33,7 +33,7 @@ func (s fakeSource) Evaluate(context.Context, finding.Finding) (Factor, bool, er
 type fakeFindingWriter struct {
 	recorded []finding.Enrichment
 	err      error
-	// stored is what ByIDs returns — the finding as it stands at write time.
+	// stored is what KnownExploited reads — the finding as it stands at write time.
 	stored  map[string]finding.Finding
 	readErr error
 	reads   int
@@ -47,15 +47,15 @@ func (w *fakeFindingWriter) RecordEnrichment(_ context.Context, enrichments []fi
 	return nil
 }
 
-func (w *fakeFindingWriter) ByIDs(_ context.Context, ids []string) ([]finding.Finding, error) {
+func (w *fakeFindingWriter) KnownExploited(_ context.Context, ids []string) (map[string]bool, error) {
 	w.reads++
 	if w.readErr != nil {
 		return nil, w.readErr
 	}
-	var out []finding.Finding
+	out := map[string]bool{}
 	for _, id := range ids {
-		if f, ok := w.stored[id]; ok {
-			out = append(out, f)
+		if f, ok := w.stored[id]; ok && f.KnownExploited {
+			out[id] = true
 		}
 	}
 	return out, nil
@@ -260,7 +260,7 @@ func (panickyFindingWriter) RecordEnrichment(context.Context, []finding.Enrichme
 	panic("record boom")
 }
 
-func (panickyFindingWriter) ByIDs(context.Context, []string) ([]finding.Finding, error) {
+func (panickyFindingWriter) KnownExploited(context.Context, []string) (map[string]bool, error) {
 	return nil, nil
 }
 

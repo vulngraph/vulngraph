@@ -5996,15 +5996,67 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEngineGraphCtx_NotFoundFallsBackToClickHouse", Pkg: "./cmd/graph",
 		File: "cmd/graph/engine_blast.go",
-		Old: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
-			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
-			"\t\t\treturn enrichcache.PrivescBucketFor(sig.PrivescCount), nil",
-		New: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
-			"\t\tif err == nil {\n" +
-			"\t\t\treturn enrichcache.PrivescBucketFor(sig.PrivescCount), nil",
+		Old: "\tif err != nil || sig.InternetHops == graphstore.ReachUnknown {\n" +
+			"\t\treturn \"\", false\n" +
+			"\t}\n" +
+			"\treturn enrichcache.PrivescBucketFor(sig.PrivescCount), true",
+		New: "\tif err != nil {\n" +
+			"\t\treturn \"\", false\n" +
+			"\t}\n" +
+			"\treturn enrichcache.PrivescBucketFor(sig.PrivescCount), true",
 		Why: "restores PrivescBucket trusting err==nil alone — the same not-found-zero bug as IsExposedEdge, " +
 			"but for privilege-escalation finding counts: a pruned/not-yet-loaded resource with real " +
 			"ciem_privesc findings reports bucket \"0\" instead of falling back to ClickHouse",
+	},
+	{
+		Guard: "TestPreloadPrivescPage_OneReadPerPage", Pkg: "./cmd/graph",
+		File: "cmd/graph/privesc_page.go",
+		Old:  "ok && page.read[resourceID] {",
+		New:  "ok && !page.read[resourceID] {",
+		Why: "stops answering a page resource from the page's one read: every finding on a package re-reads " +
+			"its resource from ClickHouse, the per-finding read that saturated ClickHouse",
+	},
+	{
+		Guard: "TestPreloadPrivescPage_FailedReadIsUnmeasured", Pkg: "./cmd/graph",
+		File: "cmd/graph/privesc_page.go",
+		Old:  "\t\tif page.err != nil {\n",
+		New:  "\t\tif page.err != nil && page.counts != nil {\n",
+		Why:  "a failed page read answers bucket \"0\" (no privesc findings) instead of unmeasured",
+	},
+	{
+		Guard: "TestProcessEnrichment_FindingReadsAreBoundedPerPage", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_batch.go",
+		Old:  "\t\tctx = p.PreloadPrivescPage(ctx, ids)\n",
+		New:  "\t\t_ = p\n",
+		Why:  "drops the page's privesc read, so each finding counts its resource's privesc findings alone",
+	},
+	{
+		Guard: "TestEnrichKEVReadsAreBounded", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/service.go",
+		Old:  "\tflagged, err := s.knownExploitedSince(ctx, f)\n",
+		New:  "\tflagged, err := false, error(nil)\n",
+		Why:  "drops the single-finding KEV re-read, so a flag the KEV refresh wrote mid-enrich is overwritten",
+	},
+	{
+		Guard: "TestOpenPrivescCounts", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/service_enrich_reads.go",
+		Old:  "\t\treturn nil, fmt.Errorf(\"OpenPrivescCounts: %w\", err)\n",
+		New:  "\t\treturn map[string]int{}, nil\n",
+		Why:  "a failed privesc read answers an empty map, which reads as \"no privilege escalation\" on every resource",
+	},
+	{
+		Guard: "TestEnrichReadQueriesStayNarrow", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo_enrich_reads.go",
+		Old:  "WHERE cur_resource IN (%[1]s) AND cur_type = '` + PrivescType + `'",
+		New:  "WHERE cur_resource IN (%[1]s)",
+		Why:  "counts an id whose latest row was retyped away from ciem_privesc, because an older row was privesc",
+	},
+	{
+		Guard: "TestKnownExploited", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/service_enrich_reads.go",
+		Old:  "\t\treturn nil, fmt.Errorf(\"KnownExploited: %w\", err)\n",
+		New:  "\t\treturn map[string]bool{}, nil\n",
+		Why:  "a failed KEV read answers \"not flagged\", so the write erases a flag the KEV refresh set",
 	},
 	{
 		Guard: "TestPeerWitnessesPreserveScoringAtTheBound", Pkg: "./internal/app/enrich",

@@ -203,6 +203,9 @@ const (
 	EscalationUnknown   = "unknown"
 )
 
+// PrivescType is the Type of a CIEM privilege-escalation finding.
+const PrivescType = "ciem_privesc"
+
 // EscalationTargetUnreadKey is "true" on a ciem_privesc finding whose
 // escalation is unknown because the read of its targets in other accounts
 // failed: the gap is a failed read, not targets read and found short, so it

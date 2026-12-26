@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -83,10 +84,26 @@ func (s *stubExposedFallback) IsExposedEdge(context.Context, string) (bool, erro
 	return s.exposed, nil
 }
 
-type stubFindingsFallback struct{ findings []finding.Finding }
+// stubFindingsFallback counts the open privesc findings among findings, as
+// finding.Service.OpenPrivescCounts does, and records each call's resources.
+type stubFindingsFallback struct {
+	findings []finding.Finding
+	err      error
+	calls    [][]string
+}
 
-func (s *stubFindingsFallback) ByResourceIDs(context.Context, []string) ([]finding.Finding, error) {
-	return s.findings, nil
+func (s *stubFindingsFallback) OpenPrivescCounts(_ context.Context, ids []string) (map[string]int, error) {
+	s.calls = append(s.calls, slices.Clone(ids))
+	if s.err != nil {
+		return nil, s.err
+	}
+	out := map[string]int{}
+	for _, f := range s.findings {
+		if f.Type == finding.PrivescType && !f.Resolved() && slices.Contains(ids, f.ResourceID) {
+			out[f.ResourceID]++
+		}
+	}
+	return out, nil
 }
 
 type stubBlastGraph struct {

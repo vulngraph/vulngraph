@@ -104,7 +104,30 @@ func TestEnrichBatchRechecksKEVAfterBuffering(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, BandPage, scores[0].Band)
 	require.True(t, fw.recorded[0].KnownExploited)
-	require.Equal(t, 2, fw.reads, "initial CVE check and final batch check")
+	require.Equal(t, 1, fw.reads, "one KEV read a page, at publication; none per finding")
+}
+
+// However many CVE findings a page holds, their stored KEV flags are read in
+// one call; the single-finding path reads its one finding's flag once.
+func TestEnrichKEVReadsAreBounded(t *testing.T) {
+	for _, n := range []int{1, 5, MaxBatchFindings} {
+		rows := batchFindings(n)
+		for i := range rows {
+			rows[i].CheckID = fmt.Sprintf("CVE-2026-%05d", i)
+		}
+		fw := &fakeFindingWriter{}
+		svc := NewService(fw, &batchSignalFake{}, []Source{BaseSeverity{}, KEV{}})
+		_, err := svc.EnrichBatch(context.Background(), rows)
+		require.NoError(t, err)
+		require.Equal(t, 1, fw.reads, "page of %d: one KEV read", n)
+	}
+	fw := &fakeFindingWriter{}
+	svc := NewService(fw, &batchSignalFake{}, []Source{BaseSeverity{}, KEV{}})
+	f := batchFindings(1)[0]
+	f.CheckID = "CVE-2026-00001"
+	_, err := svc.Enrich(context.Background(), f)
+	require.NoError(t, err)
+	require.Equal(t, 1, fw.reads, "a single enrich reads its flag once")
 }
 
 func TestEnrichBatchInterruptedEvaluationPublishesNothing(t *testing.T) {

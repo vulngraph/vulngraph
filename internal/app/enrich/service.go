@@ -28,10 +28,11 @@ type FindingWriter interface {
 	// RecordEnrichment is the ONLY write of the enrich:"output" fields; every
 	// finding reader LEFT JOINs finding_enrichment.
 	RecordEnrichment(ctx context.Context, enrichments []finding.Enrichment) error
-	// ByIDs re-reads a CVE finding just before the write, so a KnownExploited
-	// flag the KEV refresh wrote after this enrich's read is carried forward
-	// instead of overwritten (see knownExploitedSince).
-	ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
+	// KnownExploited re-reads the stored flag of CVE findings just before the
+	// write, so a flag the KEV refresh wrote after this enrich's read is carried
+	// forward instead of overwritten (see knownExploitedSince). It reads only
+	// finding_enrichment, never the wide findings rows.
+	KnownExploited(ctx context.Context, ids []string) (map[string]bool, error)
 }
 
 // SignalRepo persists and reads back the per-source score breakdown.
@@ -204,9 +205,25 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 	}
 	page := withPageMemo(ctx)
 	s.preloadPage(page, []finding.Finding{f})
-	prepared, err := s.prepare(page, f, s.scoringSources(ctx, []finding.Finding{f}))
+	sources := s.scoringSources(ctx, []finding.Finding{f})
+	prepared, err := s.prepare(page, f, sources)
 	if err != nil {
 		return Score{}, err
+	}
+	// The KEV refresh may have flagged this finding after the job-start read.
+	// Writing f as-is would overwrite that flag with false (the enrichment row
+	// is one argMax version), so re-read it first and, if it is now flagged,
+	// re-run with the flag: KEV changes the score floor and the must-fix class,
+	// not just the stored bit. EnrichBatch makes the same check once a page.
+	flagged, err := s.knownExploitedSince(ctx, f)
+	if err != nil {
+		return Score{}, fmt.Errorf("Enrich: %w", err)
+	}
+	if flagged {
+		f.KnownExploited = true
+		if prepared, err = s.prepare(page, f, sources); err != nil {
+			return Score{}, err
+		}
 	}
 	if err := s.persist(ctx, []preparedEnrichment{prepared}); err != nil {
 		return Score{}, err
@@ -356,20 +373,6 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 		}
 	}
 
-	// The KEV refresh may have flagged this finding after the job-start read.
-	// Writing f as-is would overwrite that flag with false (the enrichment row
-	// is one argMax version), so re-read it first and, if it is now flagged,
-	// re-run with the flag: KEV changes the score floor and the must-fix class,
-	// not just the stored bit.
-	flagged, err := s.knownExploitedSince(ctx, f)
-	if err != nil {
-		return preparedEnrichment{}, fmt.Errorf("Enrich: %w", err)
-	}
-	if flagged {
-		f.KnownExploited = true
-		return s.prepare(ctx, f, sources)
-	}
-
 	// Writers extend their budget to finish valid computed rows. A cancelled
 	// source/assessment is not a valid partial measurement to publish under that
 	// fresh budget; leave the previous result intact so the job can retry.
@@ -393,16 +396,11 @@ func (s *Service) knownExploitedSince(ctx context.Context, f finding.Finding) (b
 	if f.KnownExploited || findingCVE(f) == "" {
 		return false, nil
 	}
-	stored, err := s.findings.ByIDs(ctx, []string{f.ID})
+	flagged, err := s.findings.KnownExploited(ctx, []string{f.ID})
 	if err != nil {
 		return false, fmt.Errorf("re-read known_exploited: %w", err)
 	}
-	for _, st := range stored {
-		if st.ID == f.ID && st.KnownExploited {
-			return true, nil
-		}
-	}
-	return false, nil
+	return flagged[f.ID], nil
 }
 
 // Factors returns the per-source score breakdown recorded for a finding — the

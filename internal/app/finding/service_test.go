@@ -117,6 +117,28 @@ func (f *fakeRepo) ByResourceIDs(_ context.Context, ids []string) ([]Finding, er
 	return out, nil
 }
 
+func (f *fakeRepo) OpenPrivescCounts(ctx context.Context, ids []string) (map[string]int, error) {
+	rows, _ := f.ByResourceIDs(ctx, ids)
+	out := map[string]int{}
+	for _, fnd := range rows {
+		if fnd.Type == PrivescType && !fnd.Resolved() && !fnd.AlertOnly() {
+			out[fnd.ResourceID]++
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) KnownExploited(ctx context.Context, ids []string) (map[string]bool, error) {
+	rows, _ := f.ByIDs(ctx, ids)
+	out := map[string]bool{}
+	for _, fnd := range rows {
+		if fnd.KnownExploited {
+			out[fnd.ID] = true
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) RankResources(ctx context.Context, sel RankSelect) ([]RankedResource, error) {
 	ranked, _ := f.RiskiestResources(ctx, sel.Limit)
 	out := make([]RankedResource, len(ranked))

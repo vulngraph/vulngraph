@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -80,6 +81,79 @@ func TestProcessEnrichment_PreloadsTheGraphPageOnce(t *testing.T) {
 	require.Equal(t, [][]string{{"r1", "r2"}}, graph.preloads)
 	require.Zero(t, graph.unpaged, "every graph read carries the page")
 	require.True(t, scorer.paged, "scoring reads the page")
+}
+
+// privescPagedGraph answers PrivescBucket from a page its preload read once,
+// and counts the reads a finding makes for its resource alone.
+type privescPagedGraph struct {
+	stubGraphOnly
+	mu       sync.Mutex
+	preloads int
+	alone    int
+}
+
+type privescPageKey struct{}
+
+func (g *privescPagedGraph) PreloadPrivescPage(ctx context.Context, _ []string) context.Context {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.preloads++
+	return context.WithValue(ctx, privescPageKey{}, true)
+}
+
+func (g *privescPagedGraph) PrivescBucket(ctx context.Context, _ string) (string, error) {
+	if ctx.Value(privescPageKey{}) == nil {
+		g.mu.Lock()
+		g.alone++
+		g.mu.Unlock()
+	}
+	return "0", nil
+}
+
+// countingReader counts the finding reads a page makes.
+type countingReader struct {
+	batchWorkReader
+	mu    sync.Mutex
+	reads int
+}
+
+func (r *countingReader) ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error) {
+	r.mu.Lock()
+	r.reads++
+	r.mu.Unlock()
+	return r.batchWorkReader.ByIDs(ctx, ids)
+}
+
+func (r *countingReader) BySourceIDs(ctx context.Context, source string, ids []string) ([]finding.Finding, error) {
+	r.mu.Lock()
+	r.reads++
+	r.mu.Unlock()
+	return r.batchWorkReader.BySourceIDs(ctx, source, ids)
+}
+
+// However many findings a page holds on one package, it makes a bounded
+// number of finding reads (the hydrate, and the resolution recheck of the
+// alertable ones) and one privesc read; no finding reads its resource alone.
+func TestProcessEnrichment_FindingReadsAreBoundedPerPage(t *testing.T) {
+	for _, n := range []int{1, 10, enrich.MaxBatchFindings} {
+		rows := make([]finding.Finding, n)
+		inputs := make([]enrichwork.Input, n)
+		for i := range rows {
+			sev := finding.SeverityHigh
+			if i%2 == 0 {
+				sev = finding.SeverityCritical // alertable: rechecked after scoring
+			}
+			rows[i] = finding.Finding{ID: fmt.Sprintf("f%03d", i), Source: "osv", Severity: sev, ResourceID: "pkg:deb/example/lib@1.0"}
+			inputs[i] = enrichwork.Input{ID: rows[i].ID, Source: rows[i].Source}
+		}
+		reader := &countingReader{batchWorkReader: batchWorkReader{fakeFetcher: newFakeFetcher(rows...)}}
+		graph := &privescPagedGraph{}
+		w := &EnrichWorker{findings: reader, enrich: &batchWorkScorer{}, graph: graph, now: func() time.Time { return gateNow }}
+		require.NoError(t, (&batchEnrichmentProcessor{worker: w, findings: reader}).processAll(t, t.Context(), inputs))
+		require.Equal(t, 2, reader.reads, "page of %d: one hydrate and one recheck", n)
+		require.Equal(t, 1, graph.preloads, "page of %d: one privesc read", n)
+		require.Zero(t, graph.alone, "page of %d: no finding reads its resource alone", n)
+	}
 }
 
 // The in-process engine does not batch: no page is read.

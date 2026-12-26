@@ -599,7 +599,7 @@ postgres:
 
 clickhouse:
   enabled: true
-  image: clickhouse/clickhouse-server:26.8-alpine@sha256:31d60795ca6ac748a20712b5d8d047e415c44d370a86e89a63cd251b0eaed9e9
+  image: clickhouse/clickhouse-server:26.8.69.10-alpine@sha256:d585c7e83b80e882b2cb9b84f964e9aa2a3a012a3670c916ddb22fd4872eef6c
   # Data volume. 50Gi fits a small estate; see deploy/README.md "Sizing" before
   # first install. Growing it later needs a storage class with
   # allowVolumeExpansion (the system-log TTLs in clickhouse-config.yaml keep

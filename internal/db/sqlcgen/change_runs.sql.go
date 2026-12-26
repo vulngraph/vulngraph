@@ -71,9 +71,11 @@ type MarkChangeRunsVisibleRow struct {
 	OriginMs    int64
 }
 
-// A rebuild that started after a run's writes landed serves them.
-func (q *Queries) MarkChangeRunsVisible(ctx context.Context, startedAt time.Time) ([]MarkChangeRunsVisibleRow, error) {
-	rows, err := q.db.Query(ctx, markChangeRunsVisible, startedAt)
+// A rebuild whose load-set marker read came after a run's writes landed
+// serves them. read_at is that read's database clock (load_set.sql
+// GetLoadSetState), the clock synced_at is stamped on: never a worker's.
+func (q *Queries) MarkChangeRunsVisible(ctx context.Context, readAt time.Time) ([]MarkChangeRunsVisibleRow, error) {
+	rows, err := q.db.Query(ctx, markChangeRunsVisible, readAt)
 	if err != nil {
 		return nil, err
 	}

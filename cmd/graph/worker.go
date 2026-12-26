@@ -570,7 +570,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	refresher := engineRefresher(graphDB, engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics), refreshCounter, loadSetSvc,
 		parseDuration(getenv("GRAPH_PARTIAL_REFRESH_INTERVAL")))
 	truths := workerTruths(pool, ch, assetSvc, findingSvc, signalRepo, reasonCache, suppressSvc, noteSvc, connectorSvc, epssCache, ownerTagKeys(getenv))
+	scoredLines := jobs.NewScoredLines()
 	client, err := jobs.NewClient(pool, jobs.Deps{
+		ScoredLines:          scoredLines,
 		Capacity:             capacity,
 		RespondWorkers:       respondWorkers,
 		Metrics:              metrics,
@@ -681,6 +683,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 
 	log.FromContext(ctx).Info().Msg("graph worker started")
+	// A quiet worker still logs a run's folded finding_scored tail.
+	safego(ctx, "scored-lines", func() { scoredLines.Run(ctx) })
 
 	// Turn the partial-correlate invalidations sync completions record in
 	// Postgres into a few CorrelateArgs jobs per burst — see
@@ -729,6 +733,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	stopCtx, cancel := context.WithTimeout(context.Background(), jobs.WorkerStopTimeout)
 	defer cancel()
 	stopErr := client.Stop(stopCtx)
+	// Pages scored up to the stop are still folded: log them before exiting.
+	scoredLines.Flush(context.WithoutCancel(ctx))
 	if refresher != nil {
 		// The engine's replica row is deleted before the process exits (at
 		// most 5 s), so tracked refreshes do not wait for a replica that is gone.

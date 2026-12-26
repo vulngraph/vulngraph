@@ -313,3 +313,10 @@ func TestEngineAdapters_DefaultIsInProcess(t *testing.T) {
 	_, batched = r.graphCtx.(jobs.GraphPagePreloader)
 	require.True(t, batched)
 }
+
+// Each client timeout outlasts the engine's own deadline for that call, so a
+// slow read answers as the engine's 504, not as a client timeout.
+func TestRemoteEngine_ClientOutlastsTheEngineDeadline(t *testing.T) {
+	require.Greater(t, remoteEnrichTimeout, graphstore.EnrichContextDeadline)
+	require.Greater(t, remoteWalkTimeout, graphstore.BlastWalkDeadline)
+}

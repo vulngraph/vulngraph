@@ -14,8 +14,9 @@ import (
 
 // Instances that tie on the top score resolve to the smallest id in both query
 // forms, whatever order their rows were written in; a lower-scored instance
-// never wins on its id alone. The cluster's title, severity and fix come from
-// that same instance.
+// never wins on its id alone. The cluster's severity and fix come from that
+// same instance; its title is the one every instance shares (clusterTitle),
+// here the prefix of "Tied finding 0" … "Tied finding c".
 func TestCHRepo_ClustersTopFindingTieBreak(t *testing.T) {
 	ctx := context.Background()
 	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
@@ -69,7 +70,7 @@ func TestCHRepo_ClustersTopFindingTieBreak(t *testing.T) {
 				require.Equal(t, 4, got.Instances)
 				require.Equal(t, 4, got.Remediations)
 				require.Equal(t, want.ID, got.TopFindingID)
-				require.Equal(t, want.Title, got.Title)
+				require.Equal(t, "Tied finding", got.Title, "the shared prefix, not the top instance's own title")
 				require.Equal(t, want.Severity, got.Severity)
 				require.Equal(t, want.Remediation, got.Remediation)
 			}

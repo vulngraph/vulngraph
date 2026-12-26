@@ -38,9 +38,10 @@ const syncPathUnread = "unread"
 // LoadSetMarker reports the load-set marker. The worker wiring adapts
 // *loadset.Service to it.
 type LoadSetMarker interface {
-	// LoadSetState returns the marker version and whether any write intent is
-	// open (a write in flight, or one whose writer died before completing).
-	LoadSetState(ctx context.Context) (version uint64, writesOpen bool, err error)
+	// LoadSetState returns the marker version, whether any write intent is
+	// open (a write in flight, or one whose writer died before completing), and
+	// when it was read on the marker store's clock.
+	LoadSetState(ctx context.Context) (version uint64, writesOpen bool, readAt time.Time, err error)
 }
 
 // SyncIfLoadSetChanged is the worker's sync entry point. It reads the marker
@@ -68,11 +69,10 @@ type LoadSetMarker interface {
 func (s *Service) SyncIfLoadSetChanged(ctx context.Context, marker LoadSetMarker, assets AssetSource, edges EdgeSource, signals SignalSource) (err error) {
 	start := time.Now()
 	logger := log.FromContext(ctx)
-	readAt := time.Now()
-	version, writesOpen, markerErr := marker.LoadSetState(ctx)
+	version, writesOpen, readAt, markerErr := marker.LoadSetState(ctx)
 	if markerErr != nil {
 		logger.Warn().Err(markerErr).Msg("graphstore: load-set marker unreadable — reading the load set")
-		version = 0
+		version, readAt = 0, time.Time{}
 	}
 	full := markerErr != nil || !s.loadSetUnchanged(version, writesOpen, start)
 	logger.Info().Uint64("load_set_version", version).Bool("writes_open", writesOpen).Bool("reads_load_set", full).
@@ -82,7 +82,7 @@ func (s *Service) SyncIfLoadSetChanged(ctx context.Context, marker LoadSetMarker
 		if err != nil {
 			ev = logger.Warn().Err(err)
 		} else {
-			s.syncReadAt.Store(readAt.UnixNano())
+			s.syncReadAt.Store(unixNanos(readAt))
 		}
 		ev.Uint64("load_set_version", s.lastLoadVersion.Load()).Dur("elapsed", time.Since(start)).
 			Msg("graphstore: graph rebuild finished")

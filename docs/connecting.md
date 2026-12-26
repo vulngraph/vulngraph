@@ -157,12 +157,13 @@ for), never postpones a sync: the account keeps its periodic schedule, and those
 counted as `unread` in `graph_change_probe_scopes_total`. `graph_change_latency_seconds` measures every
 sync run from its origin to four stages: its findings recorded (`findings_recorded`), the first partial
 correlate over the assets it changed (`partial_correlated`), the first graph rebuild that read the load-set marker
-after its writes landed (`graph_visible`), and its findings scored (`finding_scored`). The `origin` label says where the
+after its writes landed (`graph_visible`, both times read on the Postgres clock), and its findings scored (`finding_scored`). The `origin` label says where the
 clock starts: `cloudtrail` is the probed CloudTrail event time, only for a sync that read every changed scope
 in full; `webhook` is the webhook's arrival; `sync` is the sync's own start, for a periodic or manual sync,
 which measures the pipeline but not the time since the change. Filter on `origin` in a dashboard or alert: `origin="cloudtrail"` is what the metric measured before. Each run is named in the logs by
 `sync_run_id` (its River job id), from `connector sync started` to the scored findings' `change latency`
-lines.
+lines. A run's `finding_scored` line folds its pages into at most one line per 30 seconds; the last
+pages are logged within a minute even when nothing else is scored, and at the latest when the worker stops.
 
 ### Refresh an EC2 security group after a rule change
 

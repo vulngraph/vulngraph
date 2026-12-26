@@ -131,8 +131,9 @@ type Service struct {
 	emptyConfirmed  atomic.Bool  // two consecutive sweeps built the same empty graph: an empty estate, not a blip
 	lastBuiltAt     atomic.Int64 // unix-nanos of the last successful build (sync or snapshot)
 	// syncReadAt is when the last successful SyncIfLoadSetChanged read the
-	// load-set marker (unix nanos): every write that completed before it is
-	// in the graph that sync left. See SyncReadAt.
+	// load-set marker (unix nanos, the marker store's clock; 0 when that read
+	// failed): every write that completed before it is in the graph that sync
+	// left. See SyncReadAt.
 	syncReadAt    atomic.Int64
 	reachComplete atomic.Bool // last build fetched every reach edge type and all assets untruncated (obs gauge)
 	// reachUntil is when the exposure sweep behind the served graph leaves the
@@ -282,15 +283,25 @@ func (s *Service) EdgeLoadStats() (loaded, droppedNotLoaded, droppedEndpoint int
 
 // LastBuiltAt returns the wall-clock time of the last successful build, or the
 // zero time if the graph has never been built. Used for staleness observability.
-// SyncReadAt is when the last successful sync read the load-set marker, so
-// a write that completed before it is in the served graph; zero before the
-// first. It is after the sync's admission wait, which a job's own start is not.
+// SyncReadAt is when the last successful sync read the load-set marker, on
+// the marker store's (the database's) clock, so a write stamped on that clock
+// before it is in the served graph; zero before the first and after a sync
+// whose marker read failed. It is after the sync's admission wait, which a
+// job's own start is not.
 func (s *Service) SyncReadAt() time.Time {
 	ns := s.syncReadAt.Load()
 	if ns == 0 {
 		return time.Time{}
 	}
 	return time.Unix(0, ns)
+}
+
+// unixNanos is t in unix nanoseconds, 0 for the zero time.
+func unixNanos(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
 }
 
 func (s *Service) LastBuiltAt() time.Time {

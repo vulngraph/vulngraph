@@ -42,8 +42,10 @@ type remoteEngine struct {
 
 const (
 	// remoteEnrichTimeout bounds one enrich-context call; a call that fails
-	// is retried once (Service Connect may route it to another replica).
-	remoteEnrichTimeout = 2 * time.Second
+	// is retried once (Service Connect may route it to another replica). It is
+	// above the server's own 2 s deadline (graphstore.EnrichContextDeadline),
+	// so a slow read answers as the server's 504, not a client timeout.
+	remoteEnrichTimeout = 2500 * time.Millisecond
 	// remoteWalkTimeout bounds one respond blast walk.
 	remoteWalkTimeout = 5 * time.Second
 	// remoteMaxResponseBytes bounds a response read: a page of 128 nodes is a

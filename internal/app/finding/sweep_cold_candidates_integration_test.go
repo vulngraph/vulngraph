@@ -4,42 +4,21 @@ package finding
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vulngraph/vulngraph/internal/db"
 )
 
 func TestColdSweepCandidatesKeepLatestStateAndSeekProgress(t *testing.T) {
-	dsn, adminDSN := os.Getenv("TEST_CLICKHOUSE_URL"), os.Getenv("TEST_CLICKHOUSE_ADMIN_URL")
-	if dsn == "" || adminDSN == "" {
-		t.Skip("requires isolated migrated ClickHouse and merge-test admin")
-	}
+	ch, admin := isolatedFindingDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	ch, err := db.NewCH(ctx, dsn, 2)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ch.Close() })
-	admin, err := db.NewCH(ctx, adminDSN, 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
 	for _, table := range []string{"findings", "finding_enrichment"} {
-		require.NoError(t, admin.Exec(ctx, "SELECT throwIf(count()!=0,'isolated table must be empty') FROM "+table))
 		require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES "+table))
 	}
 	prefix := "cold-candidates-" + uuid.NewString() + "-"
-	t.Cleanup(func() {
-		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
-		defer done()
-		for _, table := range []string{"findings", "finding_enrichment"} {
-			require.NoError(t, admin.Exec(cleanup, "SYSTEM START MERGES "+table))
-			require.NoError(t, admin.Exec(cleanup, "DELETE FROM "+table+" WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
-		}
-	})
 	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	version := base
 	repo := NewCHRepo(ch, WithClock(func() time.Time { return version }))

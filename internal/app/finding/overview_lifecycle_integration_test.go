@@ -4,44 +4,22 @@ package finding
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vulngraph/vulngraph/internal/db"
 )
 
 // Use an isolated database: unfiltered Summary deliberately counts every source.
 // Distinct source/id identities share one enrichment ID and one List identity.
 func TestOverviewLatestLifecycle(t *testing.T) {
-	dsn := os.Getenv("TEST_CLICKHOUSE_URL")
-	adminDSN := os.Getenv("TEST_CLICKHOUSE_ADMIN_URL")
-	if dsn == "" || adminDSN == "" {
-		t.Skip("requires isolated migrated ClickHouse and merge-test admin")
-	}
+	ch, admin := isolatedFindingDB(t)
 	ctx := t.Context()
-	ch, err := db.NewCH(ctx, dsn, 2)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ch.Close() })
-	admin, err := db.NewCH(ctx, adminDSN, 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
 	for _, table := range []string{"findings", "finding_enrichment"} {
-		require.NoError(t, admin.Exec(ctx, "SELECT throwIf(count() != 0, 'isolated table must be empty') FROM "+table))
 		require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES "+table))
 	}
 	prefix := "overview-" + uuid.NewString() + "-"
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		for _, table := range []string{"findings", "finding_enrichment"} {
-			require.NoError(t, admin.Exec(cleanup, "SYSTEM START MERGES "+table))
-			require.NoError(t, admin.Exec(cleanup, "DELETE FROM "+table+" WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
-		}
-	})
 	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	version := base
 	repo := NewCHRepo(ch, WithClock(func() time.Time { return version }))
@@ -81,9 +59,12 @@ func TestOverviewLatestLifecycle(t *testing.T) {
 	enrich("resolved", 95, "page", "app", "tag", "prod", 2)
 	enrich("reopened", 80, "page", "infra", "tag", "staging", 2)
 	enrich("orphan", 100, "page", "orphan", "tag", "prod", 2)
+	// Unenriched is every open finding with no band: "missing" was never
+	// enriched and "cleared" holds a latest enrichment with no verdict. Neither
+	// may read as scored; no fixture writes a must-fix class.
 	want := Summary{Total: 6, BySeverity: map[Severity]int{SeverityLow: 2, SeverityHigh: 2, SeverityMedium: 1, SeverityCritical: 1},
-		ByBand: map[string]int{"page": 3, "monitor": 1}, ByOwner: map[string]int{"app": 2, OwnerUnowned: 1, "": 2, "infra": 1},
-		ByEnvironment: map[string]int{"prod": 2, "unknown": 1, "": 2, "staging": 1}}
+		ByBand: map[string]int{"page": 3, "monitor": 1}, Unenriched: 2, ByOwner: map[string]int{"app": 2, OwnerUnowned: 1, "": 2, "infra": 1},
+		ByEnvironment: map[string]int{"prod": 2, "unknown": 1, "": 2, "staging": 1}, ByMustFixClass: map[string]int{"": 6}}
 	assertReads := func() {
 		t.Helper()
 		got, err := repo.Summary(ctx, Filter{})
@@ -92,13 +73,14 @@ func TestOverviewLatestLifecycle(t *testing.T) {
 		alpha, err := repo.Summary(ctx, Filter{Source: "alpha"})
 		require.NoError(t, err)
 		require.Equal(t, Summary{Total: 4, BySeverity: map[Severity]int{SeverityLow: 2, SeverityHigh: 1, SeverityMedium: 1},
-			ByBand: map[string]int{"page": 1, "monitor": 1}, ByOwner: map[string]int{"app": 1, OwnerUnowned: 1, "": 2},
-			ByEnvironment: map[string]int{"prod": 1, "unknown": 1, "": 2}}, alpha)
+			ByBand: map[string]int{"page": 1, "monitor": 1}, Unenriched: 2, ByOwner: map[string]int{"app": 1, OwnerUnowned: 1, "": 2},
+			ByEnvironment: map[string]int{"prod": 1, "unknown": 1, "": 2}, ByMustFixClass: map[string]int{"": 4}}, alpha)
 		beta, err := repo.Summary(ctx, Filter{Source: "beta"})
 		require.NoError(t, err)
 		require.Equal(t, 2, beta.Total)
 		require.Equal(t, map[Severity]int{SeverityCritical: 1, SeverityHigh: 1}, beta.BySeverity)
 		require.Equal(t, map[string]int{"page": 2}, beta.ByBand)
+		require.Zero(t, beta.Unenriched)
 		var all []Finding
 		filter := Filter{SortByScore: true, Limit: 2}
 		for range 4 {
@@ -140,6 +122,6 @@ func TestOverviewLatestLifecycle(t *testing.T) {
 	assertReads()
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	_, err = repo.Summary(canceled, Filter{})
+	_, err := repo.Summary(canceled, Filter{})
 	require.ErrorIs(t, err, context.Canceled)
 }

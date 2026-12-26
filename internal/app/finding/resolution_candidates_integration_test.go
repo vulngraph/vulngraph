@@ -5,34 +5,17 @@ package finding
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vulngraph/vulngraph/internal/db"
 )
 
 func TestResolutionCandidatesLatestLifecycle(t *testing.T) {
-	if os.Getenv("TEST_CLICKHOUSE_URL") == "" || os.Getenv("TEST_CLICKHOUSE_ADMIN_URL") == "" {
-		t.Skip("requires isolated migrated ClickHouse")
-	}
+	ch, admin := isolatedFindingDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	ch, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_URL"), 2)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ch.Close() })
-	admin, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_ADMIN_URL"), 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
-	require.NoError(t, admin.Exec(ctx, "SELECT throwIf(count()!=0,'requires empty isolated findings') FROM findings"))
 	require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES findings"))
-	t.Cleanup(func() {
-		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
-		defer done()
-		require.NoError(t, admin.Exec(cleanup, "SYSTEM START MERGES findings"))
-		require.NoError(t, admin.Exec(cleanup, "DELETE FROM findings WHERE startsWith(id,'resolution-test-') SETTINGS mutations_sync=1"))
-	})
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	version := base
 	r := NewCHRepo(ch, WithClock(func() time.Time { return version }))

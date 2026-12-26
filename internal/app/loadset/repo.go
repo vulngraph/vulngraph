@@ -31,7 +31,7 @@ func (r *PGRepo) State(ctx context.Context) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("State: %w", err)
 	}
-	return State{Version: uint64(row.Version), WritesOpen: row.WritesOpen}, nil
+	return State{Version: uint64(row.Version), WritesOpen: row.WritesOpen, ReadAt: row.ReadAt}, nil
 }
 
 // locked runs fn in a transaction holding the version row's lock, which is

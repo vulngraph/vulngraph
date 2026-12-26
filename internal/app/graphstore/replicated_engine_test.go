@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -28,10 +29,10 @@ type sharedLoadSet struct {
 	partial   int64
 }
 
-func (s *sharedLoadSet) LoadSetState(context.Context) (uint64, bool, error) {
+func (s *sharedLoadSet) LoadSetState(context.Context) (uint64, bool, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.version, false, nil
+	return s.version, false, time.Now(), nil
 }
 
 func (s *sharedLoadSet) ListAll(context.Context, asset.SyncProjection) (asset.AssetSyncResult, error) {

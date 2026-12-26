@@ -249,9 +249,9 @@ func TestAllJobArgsMatchesDeclaredKinds(t *testing.T) {
 // River's producer fetches by QUEUE alone (river@v0.39.0 producer.go:758 passes
 // only Queue to JobGetAvailable), so consuming a queue means racing every other
 // consumer for every kind on it. Win a race for a kind you have no worker for and
-// River resolves it to rescueOnlyWorker, which errors immediately and burns an
-// attempt; at MaxAttempts 1 the job is simply discarded, and the pod that COULD
-// have run it never sees it. Failing fast even makes the wrong pod likely to win.
+// River resolves it to rescueOnlyWorker, which hands it back a minute later with
+// an error line: the pod that COULD have run it waits for every such loss, and
+// the wrong pod, never busy with it, is likely to win again.
 //
 // A union-of-all-queues check structurally cannot see any of that: it asks
 // whether SOME client consumes the queue, which stays true while kinds on it are
@@ -407,7 +407,7 @@ func TestNoProducerAllowlistHasNoStaleEntries(t *testing.T) {
 // The per-pod queue guards above check a FULLY wired deployment, because a dep
 // gates a worker and its producer together — so they cannot see a dep the binary
 // simply forgot to pass. An unwired dependency can leave enqueued jobs with
-// only rescueOnlyWorker, which discards them at MaxAttempts 1.
+// only rescueOnlyWorker, which hands them back forever.
 var depsNotWiredOnTheWorker = map[string]string{}
 
 func TestWorkerWiresEveryJobsDep(t *testing.T) {

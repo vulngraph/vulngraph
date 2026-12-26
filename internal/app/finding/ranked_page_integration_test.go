@@ -5,13 +5,11 @@ package finding
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/stretchr/testify/require"
-	"github.com/vulngraph/vulngraph/internal/db"
 )
 
 // rankedPageFixture is an isolated findings store with merges stopped, so every
@@ -26,29 +24,12 @@ type rankedPageFixture struct {
 
 func newRankedPageFixture(t *testing.T) *rankedPageFixture {
 	t.Helper()
-	if os.Getenv("TEST_CLICKHOUSE_URL") == "" || os.Getenv("TEST_CLICKHOUSE_ADMIN_URL") == "" {
-		t.Skip("requires isolated migrated ClickHouse")
-	}
+	ch, admin := isolatedFindingDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
-	ch, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_URL"), 2)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ch.Close() })
-	admin, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_ADMIN_URL"), 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
 	for _, table := range []string{"findings", "finding_enrichment"} {
-		require.NoError(t, admin.Exec(ctx, "SELECT throwIf(count()!=0,'requires empty isolated tables') FROM "+table))
 		require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES "+table))
 	}
-	t.Cleanup(func() {
-		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
-		defer done()
-		for _, table := range []string{"findings", "finding_enrichment"} {
-			require.NoError(t, admin.Exec(cleanup, "SYSTEM START MERGES "+table))
-			require.NoError(t, admin.Exec(cleanup, "DELETE FROM "+table+" WHERE startsWith(id,'ranked-test-') SETTINGS mutations_sync=1"))
-		}
-	})
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	fx := &rankedPageFixture{t: t, ctx: ctx, base: base, version: base}
 	fx.r = NewCHRepo(ch, WithClock(func() time.Time { return fx.version }))

@@ -118,10 +118,10 @@ type fakeLoadSetMarker struct {
 	err     error
 }
 
-func (m *fakeLoadSetMarker) LoadSetState(context.Context) (uint64, bool, error) {
+func (m *fakeLoadSetMarker) LoadSetState(context.Context) (uint64, bool, time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.version, false, m.err
+	return m.version, false, time.Now(), m.err
 }
 
 func (m *fakeLoadSetMarker) bump() {

@@ -3,42 +3,22 @@
 package finding
 
 import (
-	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vulngraph/vulngraph/internal/db"
 )
 
 // A re-observation is compared with the stored latest version, and a changed
 // batch is paged back by key — through the real tables, both id transports and
 // a second write of the same batch.
 func TestFindingObservationChangesAgainstClickHouse(t *testing.T) {
-	dsn := os.Getenv("TEST_CLICKHOUSE_URL")
-	if dsn == "" || os.Getenv("TEST_CLICKHOUSE_ADMIN_URL") == "" {
-		t.Skip("requires isolated migrated ClickHouse")
-	}
+	ch, _ := isolatedFindingDB(t)
 	ctx := t.Context()
-	ch, err := db.NewCH(ctx, dsn, 2)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ch.Close() })
-	// The application user cannot delete; cleanup runs as the fixture admin.
-	admin, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_ADMIN_URL"), 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
 	prefix := "finding-changes-" + uuid.NewString() + "-"
 	batch := prefix + "batch"
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		require.NoError(t, admin.Exec(cleanup, "DELETE FROM findings WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
-		require.NoError(t, admin.Exec(cleanup, "DELETE FROM finding_changes WHERE startsWith(batch,?) SETTINGS mutations_sync=1", prefix))
-	})
 	clock := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	repo := NewCHRepo(ch, WithClock(func() time.Time { clock = clock.Add(time.Second); return clock }))
 	svc := NewService(repo)

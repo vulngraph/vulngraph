@@ -2,21 +2,24 @@ package jobs
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // rescueOnlyWorker teaches a client about a job kind whose queue it never
 // consumes. River's leader-elected JobRescuer permanently DISCARDS any stuck
 // job whose kind is missing from the leader's worker registry, and every
 // queue-consuming client is electable — so a pod that doesn't know a kind can
-// silently destroy another pod's jobs. Work is unreachable because this
-// client doesn't consume the kind's queue; the error is a tripwire in case
-// that ever changes.
+// silently destroy another pod's jobs. Work is unreachable while this client
+// doesn't consume the kind's queue (TestEveryPresetWorksEveryKindOnItsLanes).
+// If that ever changes, a fetched job is handed back, not failed: an error
+// would consume an attempt and discard the job at its last one, though another
+// pod could run it. The snooze does not count an attempt, and the error line is
+// the tripwire.
 //
 // It embeds the kind's REAL worker (a zero value — only its Timeout and
 // NextRetry are ever called) so the rescuer applies that worker's Timeout. The
@@ -28,8 +31,14 @@ type rescueOnlyWorker[T river.JobArgs] struct {
 	river.Worker[T]
 }
 
-func (rescueOnlyWorker[T]) Work(_ context.Context, job *river.Job[T]) error {
-	return fmt.Errorf("rescueOnlyWorker: job kind %q is not workable on this pod", job.Args.Kind())
+// rescueOnlyHandBack is how long a job fetched by a pod that cannot work it
+// waits before it is available again, to any consumer of its queue.
+const rescueOnlyHandBack = time.Minute
+
+func (rescueOnlyWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
+	log.FromContext(ctx).Error().Str("kind", job.Args.Kind()).Int64("job_id", job.ID).
+		Msg("rescueOnlyWorker: job kind is not workable on this pod; handed back for a pod that can run it")
+	return river.JobSnooze(rescueOnlyHandBack)
 }
 
 // rescueRegistration is one kind's rescue-only fill-in. timeout is what the

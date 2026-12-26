@@ -692,6 +692,11 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://graph:graph@localhost:5432/graph?sslmode=disable
           TEST_CLICKHOUSE_URL: clickhouse://graph:graph@localhost:9000/graph
+          # The compose graph user is an admin. Tests that read whole tables
+          # (internal/app/finding isolatedFindingDB) create, migrate and drop a
+          # database of their own with it, and fail rather than skip on CI
+          # without it.
+          TEST_CLICKHOUSE_ADMIN_URL: clickhouse://graph:graph@localhost:9000/graph
 
   # ── Release stack, least-privilege users ───────────────────────────────
   # The integration job uses the root docker-compose.yml's admin users. This

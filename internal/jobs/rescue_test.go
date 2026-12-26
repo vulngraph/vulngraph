@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,4 +111,19 @@ func TestRescueOnlyWorkerReportsRealTimeout(t *testing.T) {
 		require.Equal(t, timeout, regs[kind].timeout, "rescue-only %q must report its real worker's Timeout", kind)
 	}
 
+}
+
+// A pod that fetches a kind it cannot work hands the job back without
+// spending an attempt, so it is never discarded for want of a worker here.
+func TestRescueOnlyWorkerHandsTheJobBack(t *testing.T) {
+	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
+	job := &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Attempt: 3, MaxAttempts: 3}}
+	out := captureLog(t, func() {
+		err := w.Work(t.Context(), job)
+		var snooze *river.JobSnoozeError
+		require.ErrorAs(t, err, &snooze)
+		assert.Equal(t, rescueOnlyHandBack, snooze.Duration)
+	})
+	assert.Contains(t, out, `"kind":"refresh_osv"`)
+	assert.Contains(t, out, "not workable on this pod")
 }

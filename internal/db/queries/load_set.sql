@@ -1,5 +1,8 @@
 -- name: GetLoadSetState :one
-SELECT version, EXISTS (SELECT 1 FROM load_set_writes WHERE open)::boolean AS writes_open
+-- read_at is the database clock at the read, the clock change_runs.synced_at
+-- is stamped on, so the two compare without skew.
+SELECT version, EXISTS (SELECT 1 FROM load_set_writes WHERE open)::boolean AS writes_open,
+    now()::timestamptz AS read_at
 FROM load_set_version WHERE id;
 
 -- name: LockLoadSetVersion :one

@@ -140,9 +140,9 @@ func engineSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *
 // graphstore needn't import the loadset domain.
 type loadSetMarker struct{ svc *loadset.Service }
 
-func (m loadSetMarker) LoadSetState(ctx context.Context) (uint64, bool, error) {
+func (m loadSetMarker) LoadSetState(ctx context.Context) (uint64, bool, time.Time, error) {
 	st, err := m.svc.State(ctx)
-	return st.Version, st.WritesOpen, err
+	return st.Version, st.WritesOpen, st.ReadAt, err
 }
 
 // graphSignalSource adapts finding.Service to graphstore.SignalSource, mapping

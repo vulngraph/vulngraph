@@ -347,7 +347,9 @@ func (m *Metrics) RegisterSources(s Sources) {
 // Registry exposes the underlying registry (for promhttp.HandlerFor).
 func (m *Metrics) Registry() *prometheus.Registry { return m.reg }
 
-// ObserveJob records one finished job execution. status is "ok" or "error".
+// ObserveJob records one finished job execution. status is ok, error,
+// snoozed, deferred, or rescue_only (a kind handed back by a process with no
+// worker for it; internal/jobs/rescue.go).
 func (m *Metrics) ObserveJob(queue, worker, status string, seconds float64) {
 	if m == nil {
 		return

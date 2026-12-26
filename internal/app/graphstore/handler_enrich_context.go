@@ -19,8 +19,13 @@ import (
 // as an unavailable engine and answers from ClickHouse, so enrichment never
 // queues on the engine.
 const (
-	enrichLaneSlots       = 16
-	enrichContextDeadline = 2 * time.Second
+	enrichLaneSlots = 16
+	// EnrichContextDeadline bounds one enrich-context read on the engine.
+	EnrichContextDeadline = 2 * time.Second
+	// BlastWalkDeadline bounds one blast walk, under the caller's own 5 s
+	// (cmd/graph remoteWalkTimeout), so a slow walk answers 504 from the
+	// engine instead of reading as a client timeout.
+	BlastWalkDeadline = 4 * time.Second
 	// enrichContextMaxBody bounds a lane request body, well above a page of
 	// 128 ids and its repository sets; a larger one is refused with 413.
 	enrichContextMaxBody int64 = 1 << 20
@@ -62,7 +67,7 @@ func (h *Handler) EnrichContext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(r.Context(), enrichContextDeadline)
+	ctx, cancel := context.WithTimeout(r.Context(), EnrichContextDeadline)
 	defer cancel()
 	resp, err := h.svc.EnrichContext(ctx, h.engine, req)
 	if err != nil {
@@ -88,10 +93,11 @@ func (h *Handler) BlastWalk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	// An in-memory walk, bounded by BlastWalkMaxNodes rather than a deadline.
-	resp, err := h.svc.BlastWalkWire(h.engine, req)
+	ctx, cancel := context.WithTimeout(r.Context(), BlastWalkDeadline)
+	defer cancel()
+	resp, err := h.svc.BlastWalkWire(ctx, h.engine, req)
 	if err != nil {
-		writeLaneError(r.Context(), w, err)
+		writeLaneError(ctx, w, err)
 		return
 	}
 	writeJSON(w, resp)

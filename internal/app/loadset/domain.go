@@ -48,6 +48,8 @@ type State struct {
 	// WritesOpen reports an intent with no completed write yet: a write in
 	// flight, or one whose writer died.
 	WritesOpen bool
+	// ReadAt is when the state was read, on the database clock.
+	ReadAt time.Time
 }
 
 // Row is one writer's stored state.

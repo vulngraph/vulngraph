@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -110,4 +113,55 @@ func TestRescueOnlyWorkerReportsRealTimeout(t *testing.T) {
 		require.Equal(t, timeout, regs[kind].timeout, "rescue-only %q must report its real worker's Timeout", kind)
 	}
 
+}
+
+// A pod that fetches a kind it cannot work hands the job back without
+// spending an attempt, so it is never discarded for want of a worker here. It
+// logs the first hand-back and every rescueOnlyLogEvery-th, counted on its own
+// hand-backs only.
+func TestRescueOnlyWorkerHandsTheJobBack(t *testing.T) {
+	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
+	for done, logged := range map[int]bool{0: true, 1: false, rescueOnlyLogEvery - 1: true, rescueOnlyLogEvery: false} {
+		job := &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Attempt: 3, MaxAttempts: 3,
+			Metadata: []byte(fmt.Sprintf(`{"snoozes":%d,"output":{"rescue_hand_backs":%d}}`, done*3, done))}}
+		out := captureLog(t, func() {
+			err := w.Work(t.Context(), job)
+			var snooze *river.JobSnoozeError
+			require.ErrorAs(t, err, &snooze)
+			assert.Equal(t, rescueOnlyHandBack, snooze.Duration)
+			require.ErrorIs(t, err, errRescueOnly)
+		})
+		lines := logLinesWith(out, "handed back for a pod that can run it")
+		if logged {
+			require.Len(t, lines, 1, done)
+			assert.Contains(t, lines[0], `"kind":"refresh_osv"`, done)
+			assert.Contains(t, lines[0], fmt.Sprintf(`"hand_backs":%d`, done+1), done)
+		} else {
+			assert.Empty(t, lines, done)
+		}
+	}
+}
+
+// The cap counts the stub's own hand-backs, never River's shared snoozes: a
+// healthy job that capacity admission, lane leases or its own worker snoozed
+// hundreds of times is handed back, not failed. Past 60 of the stub's own,
+// no pod has taken the job: it fails as a real error, which spends an attempt
+// and reaches River's retry and discard, the error handler and the job error
+// alarms, instead of being handed back forever.
+func TestRescueOnlyWorkerFailsTheJobPastTheCap(t *testing.T) {
+	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
+	handedBack := []string{"", "{}", "not json", `{"snoozes":500}`, `{"snoozes":500,"output":"partial_inventory"}`,
+		fmt.Sprintf(`{"snoozes":500,"output":{"rescue_hand_backs":%d}}`, rescueOnlyMaxHandBacks-1)}
+	for _, metadata := range handedBack {
+		err := w.Work(t.Context(), &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Metadata: []byte(metadata)}})
+		var snooze *river.JobSnoozeError
+		require.ErrorAs(t, err, &snooze, metadata)
+	}
+	for _, n := range []int{rescueOnlyMaxHandBacks, rescueOnlyMaxHandBacks + 5} {
+		metadata := fmt.Sprintf(`{"snoozes":%d,"output":{"rescue_hand_backs":%d}}`, n, n)
+		err := w.Work(t.Context(), &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Metadata: []byte(metadata)}})
+		require.ErrorIs(t, err, errRescueOnly)
+		var snooze *river.JobSnoozeError
+		require.False(t, errors.As(err, &snooze), "a capped job is failed, not snoozed again")
+	}
 }

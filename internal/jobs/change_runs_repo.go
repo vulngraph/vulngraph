@@ -60,8 +60,8 @@ func (r changeRunsRepo) Correlated(ctx context.Context, runIDs []int64) ([]chang
 	return out, nil
 }
 
-func (r changeRunsRepo) Visible(ctx context.Context, startedAt time.Time) ([]changeRun, error) {
-	rows, err := sqlcgen.New(r.pool).MarkChangeRunsVisible(ctx, startedAt)
+func (r changeRunsRepo) Visible(ctx context.Context, readAt time.Time) ([]changeRun, error) {
+	rows, err := sqlcgen.New(r.pool).MarkChangeRunsVisible(ctx, readAt)
 	if err != nil {
 		return nil, fmt.Errorf("changeRuns.Visible: %w", err)
 	}

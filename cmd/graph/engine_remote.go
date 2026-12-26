@@ -42,8 +42,10 @@ type remoteEngine struct {
 
 const (
 	// remoteEnrichTimeout bounds one enrich-context call; a call that fails
-	// is retried once (Service Connect may route it to another replica).
-	remoteEnrichTimeout = 2 * time.Second
+	// is retried once (Service Connect may route it to another replica). It is
+	// above the server's own 2 s deadline (graphstore.EnrichContextDeadline),
+	// so a slow read answers as the server's 504, not a client timeout.
+	remoteEnrichTimeout = 2500 * time.Millisecond
 	// remoteWalkTimeout bounds one respond blast walk.
 	remoteWalkTimeout = 5 * time.Second
 	// remoteMaxResponseBytes bounds a response read: a page of 128 nodes is a
@@ -250,9 +252,10 @@ func (r *remoteEngine) enrichContext(ctx context.Context, req graphstore.EnrichC
 }
 
 // call posts req and decodes the answer into out. A transport error, a
-// timeout, a 5xx other than 503, or a 503 from a replica that has not built a
-// graph (another may have) is retried once; any other 503 (a full lane) and
-// 409 (the graph moved) fall back at once.
+// timeout, a 5xx other than 503 and 504, or a 503 from a replica that has not
+// built a graph (another may have) is retried once; any other 503 (a full
+// lane), 504 (the engine's own deadline passed: a retry would wait it out
+// again) and 409 (the graph moved) fall back at once.
 func (r *remoteEngine) call(ctx context.Context, client *http.Client, path string, req, out any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -297,6 +300,8 @@ func (r *remoteEngine) post(ctx context.Context, client *http.Client, path strin
 		return explore.NotReadyReplica(resp), fmt.Errorf("RPC %s: %w", path, errRemoteNotReady)
 	case resp.StatusCode == http.StatusConflict:
 		return false, fmt.Errorf("RPC %s: %w", path, errRemoteGenerationMoved)
+	case resp.StatusCode == http.StatusGatewayTimeout:
+		return false, fmt.Errorf("RPC %s: %w: HTTP %d", path, errRemoteUnavailable, resp.StatusCode)
 	case resp.StatusCode >= 500:
 		return true, fmt.Errorf("RPC %s: %w: HTTP %d", path, errRemoteUnavailable, resp.StatusCode)
 	default:

@@ -243,15 +243,23 @@ type WireEdge struct {
 const BlastWalkMaxNodes = 500
 
 // BlastWalkWire walks req on the served graph, reading the generation before
-// and after as EnrichContext does.
-func (s *Service) BlastWalkWire(engine string, req BlastWalkRequest) (BlastWalkResponse, error) {
+// and after as EnrichContext does. The walk is in memory and bounded by
+// BlastWalkMaxNodes; ctx's deadline is checked before and after each attempt,
+// so an answer past it is a timeout, not a late reply its caller has given up on.
+func (s *Service) BlastWalkWire(ctx context.Context, engine string, req BlastWalkRequest) (BlastWalkResponse, error) {
 	maxNodes := req.MaxNodes
 	if maxNodes <= 0 || maxNodes > BlastWalkMaxNodes {
 		maxNodes = BlastWalkMaxNodes
 	}
 	for range 2 {
+		if err := ctx.Err(); err != nil {
+			return BlastWalkResponse{}, fmt.Errorf("BlastWalkWire: %w", err)
+		}
 		gen, _ := s.SignalGeneration()
 		w := WalkBlast(s, req.SeedID, req.MaxDepth, maxNodes)
+		if err := ctx.Err(); err != nil {
+			return BlastWalkResponse{}, fmt.Errorf("BlastWalkWire: %w", err)
+		}
 		if after, _ := s.SignalGeneration(); after == gen {
 			resp := wireWalk(w)
 			resp.EnrichContextPin = EnrichContextPin{Engine: engine, Generation: gen}

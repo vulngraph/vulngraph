@@ -556,9 +556,11 @@ type EnrichCache struct {
 }
 
 type EnrichLogicVersion struct {
-	ID        bool
-	Version   string
-	AppliedAt time.Time
+	ID               bool
+	Version          string
+	AppliedAt        time.Time
+	RetriggerVersion string
+	Retriggers       int32
 }
 
 type EnrichmentPending struct {

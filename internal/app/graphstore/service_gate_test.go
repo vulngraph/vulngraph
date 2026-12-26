@@ -17,11 +17,12 @@ import (
 type stubMarker struct {
 	version uint64
 	open    bool
+	readAt  time.Time
 	err     error
 }
 
-func (m *stubMarker) LoadSetState(context.Context) (uint64, bool, error) {
-	return m.version, m.open, m.err
+func (m *stubMarker) LoadSetState(context.Context) (uint64, bool, time.Time, error) {
+	return m.version, m.open, m.readAt, m.err
 }
 
 // countingAssets counts whole-load-set reads: the cost the gate exists to avoid.
@@ -67,6 +68,19 @@ func TestGate_FirstSyncReadsTheLoadSet(t *testing.T) {
 	f := newGateFixture(t)
 	assert.True(t, f.sync(t), "a process that has loaded nothing has nothing to compare the marker with")
 	assert.Equal(t, syncPathFull, f.svc.LastSyncPath())
+}
+
+// SyncReadAt is the marker store's own clock at the read, never this
+// process's, and a sync whose marker read failed leaves no reading.
+func TestGate_SyncReadAtIsTheMarkerStoresClock(t *testing.T) {
+	f := newGateFixture(t)
+	dbClock := time.Now().Add(-time.Hour) // a database clock an hour behind this process
+	f.marker.readAt = dbClock
+	require.True(t, f.sync(t))
+	assert.True(t, f.svc.SyncReadAt().Equal(dbClock))
+	f.marker.err = errors.New("marker down")
+	f.sync(t)
+	assert.True(t, f.svc.SyncReadAt().IsZero(), "no marker read, no reading")
 }
 
 func TestGate_UnchangedMarkerSkipsTheReadAndStillRefreshesSignals(t *testing.T) {

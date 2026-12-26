@@ -24,7 +24,9 @@ WHERE run_id = ANY(@run_ids::bigint[]) AND correlated_at IS NULL
 RETURNING run_id, connector_id, origin, origin_ms;
 
 -- name: MarkChangeRunsVisible :many
--- A rebuild that started after a run's writes landed serves them.
+-- A rebuild whose load-set marker read came after a run's writes landed
+-- serves them. read_at is that read's database clock (load_set.sql
+-- GetLoadSetState), the clock synced_at is stamped on: never a worker's.
 UPDATE change_runs SET visible_at = now()
-WHERE synced_at IS NOT NULL AND visible_at IS NULL AND synced_at < @started_at::timestamptz
+WHERE synced_at IS NOT NULL AND visible_at IS NULL AND synced_at < @read_at::timestamptz
 RETURNING run_id, connector_id, origin, origin_ms;

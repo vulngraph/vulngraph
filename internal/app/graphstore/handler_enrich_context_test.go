@@ -1,12 +1,14 @@
 package graphstore
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -145,4 +147,20 @@ func TestEnrichContext_SignalsOnlySkipsTheBlastWalk(t *testing.T) {
 			require.NotEqual(t, BlastStatusNotRead, n.Blast.Status, name)
 		}
 	}
+}
+
+// A blast walk past its deadline answers the server's 504, not a late reply:
+// the caller's own timeout is longer, so it reads the engine's answer.
+func TestBlastWalk_PastItsDeadlineIsAGatewayTimeout(t *testing.T) {
+	h := NewHandler(openSeededGraph(t))
+	mux := http.NewServeMux()
+	h.Register(mux)
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/internal/graph/blast-walk", strings.NewReader(`{"seed_id":"a"}`))
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusGatewayTimeout, rec.Code, rec.Body.String())
+	ok := postLane(t, h, "/internal/graph/blast-walk", `{"seed_id":"a"}`)
+	require.Equal(t, http.StatusOK, ok.Code, "within its deadline the walk answers")
 }

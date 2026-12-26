@@ -90,7 +90,7 @@ type EngineReplicaRegistry interface {
 
 // LoadSetVersionReader reports the load-set marker (internal/app/loadset).
 type LoadSetVersionReader interface {
-	LoadSetState(ctx context.Context) (version uint64, writesOpen bool, err error)
+	LoadSetState(ctx context.Context) (version uint64, writesOpen bool, readAt time.Time, err error)
 }
 
 // GraphRefreshRequester is how a correlate asks the graph engines to refresh.
@@ -294,9 +294,9 @@ func (r *EngineRefresher) covered() (int64, bool) {
 // marker are read BEFORE the sync, so a request recorded while it runs is not
 // mistaken for covered.
 func (r *EngineRefresher) refreshHeld(ctx context.Context) error {
-	start := time.Now()
+	readBefore := r.syncReadAt()
 	full, partial, reqErr := r.counter.RefreshRequested(ctx)
-	version, _, markErr := r.marker.LoadSetState(ctx)
+	version, _, _, markErr := r.marker.LoadSetState(ctx)
 	syncCtx, cancel := engineSyncContext(ctx, r.state)
 	defer cancel()
 	if err := r.syncer.Sync(syncCtx); err != nil {
@@ -319,7 +319,7 @@ func (r *EngineRefresher) refreshHeld(ctx context.Context) error {
 	r.lastSync, r.partialAt = r.now(), time.Time{}
 	r.mu.Unlock()
 	r.heartbeat(ctx)
-	r.observeVisible(ctx, start)
+	r.observeVisible(ctx, readBefore)
 	return nil
 }
 
@@ -330,21 +330,31 @@ func (r *EngineRefresher) measureVisibility(metrics *obs.Metrics, runs changeRun
 }
 
 // observeVisible counts a run visible when its writes landed before this sync
-// read the load-set marker, after its admission wait (SyncReadAt). Without a
-// reading, the sync's start, which can only count fewer runs visible.
-func (r *EngineRefresher) observeVisible(ctx context.Context, start time.Time) {
-	if r.runs == nil {
+// read the load-set marker, after its admission wait (SyncReadAt). Both are
+// database-clock times: change_runs.synced_at is stamped by Postgres, and so
+// is the marker read, so worker clock skew cannot move a run either way. A
+// sync with no reading of its own (the marker unreadable, or SyncReadAt no
+// later than readBefore, the reading before it ran) measures nothing: the
+// runs wait for the next sync that has one.
+func (r *EngineRefresher) observeVisible(ctx context.Context, readBefore time.Time) {
+	if r.runs == nil || r.state == nil {
 		return
 	}
-	visibleFrom := start
-	if r.state != nil {
-		if at := r.state.SyncReadAt(); at.After(start) {
-			visibleFrom = at
-		}
+	visibleFrom := r.state.SyncReadAt()
+	if visibleFrom.IsZero() || !visibleFrom.After(readBefore) {
+		return
 	}
 	observeRunsReached(ctx, r.metrics, obs.ChangeStageGraphVisible, time.Now(), func(ctx context.Context) ([]changeRun, error) {
 		return r.runs.Visible(ctx, visibleFrom)
 	})
+}
+
+// syncReadAt is the state's last marker reading, zero without a state.
+func (r *EngineRefresher) syncReadAt() time.Time {
+	if r.state == nil {
+		return time.Time{}
+	}
+	return r.state.SyncReadAt()
 }
 
 // heartbeat records that this replica is live and what it covers, so a
@@ -428,7 +438,7 @@ func (r *EngineRefresher) due(ctx context.Context) (bool, string) {
 	if r.state.NodeCount() > 0 {
 		return false, ""
 	}
-	version, _, err := r.marker.LoadSetState(ctx)
+	version, _, _, err := r.marker.LoadSetState(ctx)
 	r.mu.Lock()
 	marked := r.marked
 	r.mu.Unlock()

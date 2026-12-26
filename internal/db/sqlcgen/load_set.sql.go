@@ -31,19 +31,23 @@ func (q *Queries) DeleteLoadSetWrite(ctx context.Context, key string) error {
 }
 
 const getLoadSetState = `-- name: GetLoadSetState :one
-SELECT version, EXISTS (SELECT 1 FROM load_set_writes WHERE open)::boolean AS writes_open
+SELECT version, EXISTS (SELECT 1 FROM load_set_writes WHERE open)::boolean AS writes_open,
+    now()::timestamptz AS read_at
 FROM load_set_version WHERE id
 `
 
 type GetLoadSetStateRow struct {
 	Version    int64
 	WritesOpen bool
+	ReadAt     time.Time
 }
 
+// read_at is the database clock at the read, the clock change_runs.synced_at
+// is stamped on, so the two compare without skew.
 func (q *Queries) GetLoadSetState(ctx context.Context) (GetLoadSetStateRow, error) {
 	row := q.db.QueryRow(ctx, getLoadSetState)
 	var i GetLoadSetStateRow
-	err := row.Scan(&i.Version, &i.WritesOpen)
+	err := row.Scan(&i.Version, &i.WritesOpen, &i.ReadAt)
 	return i, err
 }
 

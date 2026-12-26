@@ -10,6 +10,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/obs"
 )
 
@@ -54,6 +55,31 @@ func TestChangeRunsRepo_StagesMeasureEachRunOnce(t *testing.T) {
 	var kept int
 	require.NoError(t, f.pool.QueryRow(ctx, "SELECT count(*) FROM change_runs WHERE run_id = 2").Scan(&kept))
 	require.Zero(t, kept, "a run older than a day is dropped")
+}
+
+// A run is visible to a rebuild whose load-set marker read came after its
+// synced stamp, both on the Postgres clock: the marker reading is the cutoff
+// the engine refresher passes to Visible.
+func TestChangeRunsRepo_VisibleComparesTheDatabaseClock(t *testing.T) {
+	ctx := t.Context()
+	f := newCorrelatePendingFixture(t, ctx)
+	runs := changeRunsFor(f.pool)
+	marker := loadset.NewPGRepo(f.pool)
+	now := time.Now()
+	require.NoError(t, runs.Record(ctx, changeRun{ID: 11, ConnectorID: "conn-a", Origin: obs.ChangeOriginSync, OriginMs: now.UnixMilli()}))
+	require.NoError(t, runs.Record(ctx, changeRun{ID: 12, ConnectorID: "conn-b", Origin: obs.ChangeOriginSync, OriginMs: now.UnixMilli()}))
+	require.NoError(t, runs.Synced(ctx, 11))
+	read, err := marker.State(ctx)
+	require.NoError(t, err)
+	require.NoError(t, runs.Synced(ctx, 12))
+	var dbNow time.Time
+	require.NoError(t, f.pool.QueryRow(ctx, "SELECT now()").Scan(&dbNow))
+	require.False(t, read.ReadAt.IsZero())
+	require.False(t, read.ReadAt.After(dbNow), "the reading is the database's clock")
+	visible, err := runs.Visible(ctx, read.ReadAt)
+	require.NoError(t, err)
+	require.Len(t, visible, 1, "only the run synced before the marker read")
+	require.Equal(t, int64(11), visible[0].ID)
 }
 
 // A sync run's id rides on its correlate invalidations into the partial the

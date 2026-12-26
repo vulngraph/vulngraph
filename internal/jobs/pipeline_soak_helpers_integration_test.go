@@ -320,6 +320,40 @@ type soakReport struct {
 
 var soakQueues = []string{queueSync, queueEnrich, queueCorrelate, queueGraph}
 
+// soakUnproducedKinds are the kinds on soakQueues the soak has no real worker
+// for, each because nothing the soak runs enqueues it: its client schedules no
+// periodic jobs, takes no admin action and runs no CI-access rule.
+var soakUnproducedKinds = map[string]bool{
+	DiscoverAWSOrgsArgs{}.Kind():         true, // the periodic enqueuer, which the soak does not run
+	EnqueueSyncsArgs{}.Kind():            true, // periodic
+	VerifyCIRoleArgs{}.Kind():            true, // correlate's CI-access rule, not in the soak's rule set
+	RefreshBaseImagesArgs{}.Kind():       true, // enqueued by refresh_osv and refresh_image_vuln runs that find something; the soak's are offline no-ops
+	RefreshDistroAdvisoriesArgs{}.Kind(): true, // periodic
+	RefreshMalFeedArgs{}.Kind():          true, // periodic
+	RefreshSCCArgs{}.Kind():              true, // periodic
+	RefreshVMVulnArgs{}.Kind():           true, // periodic
+	RunSavedQueriesArgs{}.Kind():         true, // periodic
+}
+
+// requireSoakWorksItsQueues holds the soak to the rule production's pods keep
+// (TestEachPodOnlyConsumesQueuesItCanWork): River fetches by queue alone, so a
+// kind on a consumed queue with only a rescue-only worker is locked, failed on
+// its tripwire and discarded at its last attempt — a red soak about a job the
+// soak never meant to run. A kind the soak cannot work must be one it never
+// enqueues, listed in soakUnproducedKinds.
+func requireSoakWorksItsQueues(t *testing.T, rescueOnly map[string]bool) {
+	t.Helper()
+	for kind, queue := range queueOfKind() {
+		if slices.Contains(soakQueues, queue) && rescueOnly[kind] {
+			require.Truef(t, soakUnproducedKinds[kind],
+				"the soak consumes queue %q but has no worker for %q: register its worker as production does, or list it in soakUnproducedKinds if the soak never enqueues it", queue, kind)
+		}
+	}
+	for kind := range soakUnproducedKinds {
+		require.Truef(t, rescueOnly[kind], "soakUnproducedKinds lists %q, which the soak now works", kind)
+	}
+}
+
 func soakQueueCounts(ctx context.Context, pool *pgxpool.Pool) (map[string]int, int, error) {
 	// envelopeQueueStatesQ: an enrich_batch wakeup cancelled only because a
 	// proven higher-priority successor replaced it is neither work nor a failure.

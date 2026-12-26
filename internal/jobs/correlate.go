@@ -399,7 +399,9 @@ type EngineState interface {
 	Ready() bool
 	NodeCount() int64
 	// SyncReadAt is when the last successful graph sync read the load-set
-	// marker, after its admission wait; zero before the first.
+	// marker, after its admission wait, on the database clock (the clock
+	// change_runs.synced_at is stamped on). It is zero before the first
+	// reading and after a sync whose marker read failed.
 	SyncReadAt() time.Time
 }
 

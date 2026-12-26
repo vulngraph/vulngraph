@@ -173,8 +173,10 @@ func TestRemoteEngine_FailureIsUnknownNeverZero(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":503,"detail":"` + graphstore.EnrichLaneFullMessage + `"}`))
 		}, remoteFallbackBusy, 1},
 		"server error": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, remoteFallbackUnavailable, 2},
-		"timeout":      {slow, remoteFallbackUnavailable, 2},
-		"bad body":     {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }, remoteFallbackUnavailable, 1},
+		// The engine's own deadline passed: a retry would only wait it out again.
+		"engine deadline": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGatewayTimeout) }, remoteFallbackUnavailable, 1},
+		"timeout":         {slow, remoteFallbackUnavailable, 2},
+		"bad body":        {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }, remoteFallbackUnavailable, 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -312,4 +314,11 @@ func TestEngineAdapters_DefaultIsInProcess(t *testing.T) {
 	require.Nil(t, r.population)
 	_, batched = r.graphCtx.(jobs.GraphPagePreloader)
 	require.True(t, batched)
+}
+
+// Each client timeout outlasts the engine's own deadline for that call, so a
+// slow read answers as the engine's 504, not as a client timeout.
+func TestRemoteEngine_ClientOutlastsTheEngineDeadline(t *testing.T) {
+	require.Greater(t, remoteEnrichTimeout, graphstore.EnrichContextDeadline)
+	require.Greater(t, remoteWalkTimeout, graphstore.BlastWalkDeadline)
 }

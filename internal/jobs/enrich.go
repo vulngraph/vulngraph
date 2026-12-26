@@ -122,7 +122,7 @@ type EnrichWorker struct {
 	sweep    CorrelationSweep    // nil => correlation state omitted from fingerprint
 	coverage *stickySBOMCoverage // nil => repository SBOM coverage omitted from fingerprint
 	metrics  *obs.Metrics        // nil => change latency not measured
-	scored   *scoredLines        // nil => one finding_scored line per run per page
+	scored   *ScoredLines        // nil => one finding_scored line per run per page
 }
 
 // CorrelationSweep reports whether a current correlation sweep stands behind

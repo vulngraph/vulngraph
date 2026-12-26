@@ -60,12 +60,12 @@ func (m *memoryChangeRuns) Correlated(_ context.Context, ids []int64) ([]changeR
 	return out, m.err
 }
 
-func (m *memoryChangeRuns) Visible(_ context.Context, startedAt time.Time) ([]changeRun, error) {
+func (m *memoryChangeRuns) Visible(_ context.Context, readAt time.Time) ([]changeRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []changeRun
 	for id, at := range m.synced {
-		if at.Before(startedAt) && !m.visible[id] {
+		if at.Before(readAt) && !m.visible[id] {
 			m.visible[id] = true
 			out = append(out, m.runs[id])
 		}
@@ -160,7 +160,7 @@ func TestScoredLineNamesTheRunAndItsConnector(t *testing.T) {
 	}
 	metrics := obs.New()
 	out := captureLog(t, func() {
-		(*scoredLines)(nil).observe(t.Context(), metrics, scoredSamples(inputs), now)
+		(*ScoredLines)(nil).observe(t.Context(), metrics, scoredSamples(inputs), now)
 	})
 	lines := logLinesWith(out, "change latency: change to finding scored")
 	require.Len(t, lines, 3, "one line per run, none per finding")
@@ -188,7 +188,7 @@ func TestScoredLinesFoldARunsPages(t *testing.T) {
 		}
 		return out
 	}
-	lines := newScoredLines()
+	lines := NewScoredLines()
 	metrics := obs.New()
 	out := captureLog(t, func() {
 		for i := range 500 {
@@ -209,6 +209,53 @@ func TestScoredLinesFoldARunsPages(t *testing.T) {
 	require.Contains(t, got[0], `"count":25472`)
 	require.Contains(t, got[1], `"sync_run_id":8`)
 	require.Equal(t, uint64(500*128+1), histogramCount(t, metrics))
+}
+
+// A run's folded tail is logged on a quiet worker, once its interval has
+// passed and never sooner, and what is still folded at stop is logged by Flush.
+func TestScoredLinesFlushWithoutAnotherPage(t *testing.T) {
+	start := time.Now()
+	sample := []changeRun{{ID: 7, ConnectorID: "conn-a", Origin: obs.ChangeOriginSync, OriginMs: start.Add(-time.Minute).UnixMilli()}}
+	lines := NewScoredLines()
+	metrics := obs.New()
+	out := captureLog(t, func() {
+		lines.observe(t.Context(), metrics, sample, start)
+		lines.observe(t.Context(), metrics, sample, start.Add(time.Second))
+		lines.flushDue(t.Context(), start.Add(lines.every-time.Millisecond))
+	})
+	require.Len(t, logLinesWith(out, "finding scored"), 1, "the tail waits for its interval")
+	out = captureLog(t, func() { lines.flushDue(t.Context(), start.Add(lines.every)) })
+	got := logLinesWith(out, "finding scored")
+	require.Len(t, got, 1, "a quiet worker logs the folded tail once its interval has passed")
+	require.Contains(t, got[0], `"count":1`)
+	out = captureLog(t, func() { lines.flushDue(t.Context(), start.Add(3*lines.every)) })
+	require.Empty(t, logLinesWith(out, "finding scored"), "nothing folded, nothing logged")
+
+	lines.observe(t.Context(), metrics, sample, start.Add(4*lines.every))
+	out = captureLog(t, func() {
+		lines.observe(t.Context(), metrics, sample, start.Add(4*lines.every+time.Second))
+		lines.Flush(t.Context())
+	})
+	got = logLinesWith(out, "finding scored")
+	require.Len(t, got, 1, "Flush logs the fold at stop, interval or not")
+	require.Contains(t, got[0], `"sync_run_id":7`)
+	out = captureLog(t, func() { lines.Flush(t.Context()) })
+	require.Empty(t, logLinesWith(out, "finding scored"))
+}
+
+// Run ticks the flush until its context ends.
+func TestScoredLinesRunFlushesOnItsTick(t *testing.T) {
+	lines := NewScoredLines()
+	lines.every = 10 * time.Millisecond
+	sample := []changeRun{{ID: 9, Origin: obs.ChangeOriginSync, OriginMs: time.Now().Add(-time.Minute).UnixMilli()}}
+	out := captureLog(t, func() {
+		lines.observe(t.Context(), obs.New(), sample, time.Now())
+		lines.observe(t.Context(), obs.New(), sample, time.Now())
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		lines.Run(ctx)
+	})
+	require.Len(t, logLinesWith(out, "finding scored"), 2, "the first page at once, the folded second on a tick")
 }
 
 func histogramCount(t *testing.T, metrics *obs.Metrics) uint64 {
@@ -254,10 +301,12 @@ func TestGraphRebuildMeasuresVisibleRuns(t *testing.T) {
 	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 8, ConnectorID: "conn-a", Origin: obs.ChangeOriginCloudTrail, OriginMs: now.Add(-time.Hour).UnixMilli()}))
 	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 9, ConnectorID: "conn-b", Origin: obs.ChangeOriginSync, OriginMs: now.UnixMilli()}))
 	require.NoError(t, runs.Synced(t.Context(), 8))
-	e := &fakeEngine{nodes: 1, err: func(int64) error {
-		require.NoError(t, runs.Synced(t.Context(), 9)) // landed while this sync read
+	e := &fakeEngine{nodes: 1}
+	e.err = func(int64) error {
+		e.setReadAt(time.Now())
+		require.NoError(t, runs.Synced(t.Context(), 9)) // landed after this sync read the marker
 		return nil
-	}}
+	}
 	r := newTestRefresher(e, &fakeRefreshCounter{}, &fakeLoadSetMarker{})
 	r.measureVisibility(obs.New(), runs)
 	out := captureLog(t, func() { require.NoError(t, r.Refresh(t.Context())) })
@@ -265,6 +314,33 @@ func TestGraphRebuildMeasuresVisibleRuns(t *testing.T) {
 	require.Len(t, lines, 1)
 	require.Contains(t, lines[0], `"sync_run_id":8`)
 	require.Contains(t, lines[0], `"origin":"cloudtrail"`)
+}
+
+// Visibility compares the run's synced stamp only with the sync's own marker
+// reading, both on the database clock. A sync that leaves no reading of its
+// own (its marker read failed, so SyncReadAt is zero or still the previous
+// sync's) measures nothing, rather than falling back to this process's clock;
+// the next sync with a reading measures the run.
+func TestGraphRebuildWithoutItsOwnMarkerReadMeasuresNothing(t *testing.T) {
+	runs := newMemoryChangeRuns()
+	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 4, ConnectorID: "conn-a", Origin: obs.ChangeOriginSync, OriginMs: time.Now().UnixMilli()}))
+	require.NoError(t, runs.Synced(t.Context(), 4))
+	previous := time.Now().Add(time.Hour) // a database clock an hour ahead, read by an earlier sync
+	e := &fakeEngine{nodes: 1, readAt: previous}
+	r := newTestRefresher(e, &fakeRefreshCounter{}, &fakeLoadSetMarker{})
+	r.measureVisibility(obs.New(), runs)
+	out := captureLog(t, func() { require.NoError(t, r.Refresh(t.Context())) })
+	require.Empty(t, logLinesWith(out, "graph visible"), "the earlier sync's reading is not this sync's")
+	e.setReadAt(time.Time{})
+	out = captureLog(t, func() { require.NoError(t, r.Refresh(t.Context())) })
+	require.Empty(t, logLinesWith(out, "graph visible"), "no reading, no measurement")
+
+	e.err = func(int64) error {
+		e.setReadAt(previous.Add(time.Second))
+		return nil
+	}
+	out = captureLog(t, func() { require.NoError(t, r.Refresh(t.Context())) })
+	require.Contains(t, logLineWith(t, out, "graph visible"), `"sync_run_id":4`)
 }
 
 func logLinesWith(out, msg string) []string {

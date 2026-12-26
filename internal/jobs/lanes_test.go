@@ -106,6 +106,31 @@ func TestEachPresetConsumesExactlyItsQueues(t *testing.T) {
 	}
 }
 
+// Under every GRAPH_LANES preset, each kind routed to a queue the process
+// consumes has a real worker there. River fetches by queue alone, so a kind
+// left to its rescue-only stub would be fetched and handed back by a process
+// that can never run it.
+func TestEveryPresetWorksEveryKindOnItsLanes(t *testing.T) {
+	for _, setting := range []string{"", laneAll, lanePresetControl, "engine", "sync", "enrich", "respond"} {
+		for name, scanDisabled := range map[string]bool{"scanner separate": true, "all-in-one": false} {
+			t.Run(setting+"/"+name, func(t *testing.T) {
+				workers := river.NewWorkers()
+				registerRealWorkers(workers, nil, fullyWiredDeps(scanDisabled))
+				real := registeredKinds(workers)
+				lanes, err := ParseLanes(setting)
+				require.NoError(t, err)
+				got, err := lanes.clientConfig(addRescueOnlyWorkers(workers), fullConfig())
+				require.NoError(t, err)
+				for kind, queue := range queueOfKind() {
+					if _, consumed := got.queues[queue]; consumed {
+						assert.Truef(t, real[kind], "GRAPH_LANES=%q consumes %q, which carries %q, with no real worker for it", setting, queue, kind)
+					}
+				}
+			})
+		}
+	}
+}
+
 // Only a process holding every control lane may lead River. Every other one
 // disables leader election and carries no periodic jobs, which River requires
 // and which keeps one schedule in the deployment.

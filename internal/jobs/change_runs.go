@@ -116,9 +116,10 @@ type changeRunStore interface {
 	// Correlated marks the runs a partial correlate covered and returns those
 	// it was the first to cover.
 	Correlated(ctx context.Context, runIDs []int64) ([]changeRun, error)
-	// Visible marks the synced runs whose writes landed before startedAt and
-	// returns those not visible before.
-	Visible(ctx context.Context, startedAt time.Time) ([]changeRun, error)
+	// Visible marks the synced runs whose writes landed before readAt, a
+	// rebuild's load-set marker read on the database clock, and returns those
+	// not visible before.
+	Visible(ctx context.Context, readAt time.Time) ([]changeRun, error)
 }
 
 // recordChangeRun stores the run's origin before the sync offers anything
@@ -255,24 +256,28 @@ const scoredLineEvery = 30 * time.Second
 // logged.
 const scoredLineRuns = 1024
 
-// scoredLines folds a run's finding_scored samples across pages into at most
+// ScoredLines folds a run's finding_scored samples across pages into at most
 // one line per run per scoredLineEvery. A run's first page is logged at once;
-// what its later pages add is logged with the first page any run scores after
-// the interval, and last_at says when the run's last folded sample was
-// scored. The metric is observed per finding regardless. nil logs each page.
-type scoredLines struct {
+// what its later pages add is logged when its interval has passed, by the next
+// page any run scores or by Run's tick on a quiet worker, and Flush logs what
+// is still folded when the worker stops. last_at says when the run's last
+// folded sample was scored. The metric is observed per finding regardless.
+// nil logs each page.
+type ScoredLines struct {
 	mu      sync.Mutex
 	every   time.Duration
 	pending map[int64]*runLatency
 	logged  map[int64]time.Time
 }
 
-func newScoredLines() *scoredLines {
-	return &scoredLines{every: scoredLineEvery, pending: map[int64]*runLatency{}, logged: map[int64]time.Time{}}
+// NewScoredLines is the worker's fold of finding_scored lines. The worker runs
+// its Run for the process lifetime and calls Flush once its client has stopped.
+func NewScoredLines() *ScoredLines {
+	return &ScoredLines{every: scoredLineEvery, pending: map[int64]*runLatency{}, logged: map[int64]time.Time{}}
 }
 
 // observe measures a scored page's samples and logs the runs that are due.
-func (l *scoredLines) observe(ctx context.Context, metrics *obs.Metrics, samples []changeRun, now time.Time) {
+func (l *ScoredLines) observe(ctx context.Context, metrics *obs.Metrics, samples []changeRun, now time.Time) {
 	runs := measureChangeLatency(metrics, obs.ChangeStageScored, samples, now)
 	if l == nil {
 		for _, r := range runs {
@@ -288,10 +293,51 @@ func (l *scoredLines) observe(ctx context.Context, metrics *obs.Metrics, samples
 			l.pending[r.run.ID] = &r
 		}
 	}
-	flushAll := len(l.pending) > scoredLineRuns
+	due := l.takeDue(now, len(l.pending) > scoredLineRuns)
+	l.mu.Unlock()
+	logScoredLines(ctx, due)
+}
+
+// Run logs the folded runs whose interval has passed, every interval, until
+// ctx is done: a run's tail is logged within two intervals of its last page
+// even when no other page is scored. It still logs at most one line per run
+// per interval.
+func (l *ScoredLines) Run(ctx context.Context) {
+	ticker := time.NewTicker(l.every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			l.flushDue(ctx, now)
+		}
+	}
+}
+
+// Flush logs every folded run now, whatever its interval: the worker calls it
+// once its client has stopped, so no scored page's line is lost at shutdown.
+func (l *ScoredLines) Flush(ctx context.Context) {
+	l.mu.Lock()
+	due := l.takeDue(time.Now(), true)
+	l.mu.Unlock()
+	logScoredLines(ctx, due)
+}
+
+func (l *ScoredLines) flushDue(ctx context.Context, now time.Time) {
+	l.mu.Lock()
+	due := l.takeDue(now, false)
+	l.mu.Unlock()
+	logScoredLines(ctx, due)
+}
+
+// takeDue removes and returns the folded runs due at now (all of them with
+// all), and forgets the runs whose last line is an interval old with nothing
+// folded since. l.mu must be held.
+func (l *ScoredLines) takeDue(now time.Time, all bool) []runLatency {
 	var due []runLatency
 	for id, p := range l.pending {
-		if at, ok := l.logged[id]; flushAll || !ok || now.Sub(at) >= l.every {
+		if at, ok := l.logged[id]; all || !ok || now.Sub(at) >= l.every {
 			due = append(due, *p)
 			delete(l.pending, id)
 			l.logged[id] = now
@@ -302,8 +348,11 @@ func (l *scoredLines) observe(ctx context.Context, metrics *obs.Metrics, samples
 			delete(l.logged, id)
 		}
 	}
-	l.mu.Unlock()
 	slices.SortFunc(due, func(a, b runLatency) int { return cmp.Compare(a.run.ID, b.run.ID) })
+	return due
+}
+
+func logScoredLines(ctx context.Context, due []runLatency) {
 	for _, r := range due {
 		logRunLatency(ctx, obs.ChangeStageScored, r)
 	}

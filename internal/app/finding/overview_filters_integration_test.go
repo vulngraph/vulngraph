@@ -3,8 +3,6 @@
 package finding
 
 import (
-	"context"
-	"os"
 	"testing"
 	"time"
 
@@ -200,27 +198,9 @@ func TestRetirementUsesCurrentResource(t *testing.T) {
 
 func isolatedFindingVersions(t *testing.T, label string) (*db.CH, string, time.Time) {
 	t.Helper()
-	dsn, adminDSN := os.Getenv("TEST_CLICKHOUSE_URL"), os.Getenv("TEST_CLICKHOUSE_ADMIN_URL")
-	if dsn == "" || adminDSN == "" {
-		t.Skip("requires isolated migrated ClickHouse and cleanup admin")
-	}
-	ctx := t.Context()
-	ch, err := db.NewCH(ctx, dsn, 2)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ch.Close() })
-	admin, err := db.NewCH(ctx, adminDSN, 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
+	ch, admin := isolatedFindingDB(t)
 	prefix := label + uuid.NewString() + "-"
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		require.NoError(t, admin.Exec(ctx, "SYSTEM START MERGES findings"))
-		for _, table := range []string{"findings", "finding_enrichment"} {
-			require.NoError(t, admin.Exec(ctx, "DELETE FROM "+table+" WHERE startsWith(id,?) SETTINGS mutations_sync=1", prefix))
-		}
-	})
-	require.NoError(t, admin.Exec(ctx, "SYSTEM STOP MERGES findings"))
+	require.NoError(t, admin.Exec(t.Context(), "SYSTEM STOP MERGES findings"))
 	base := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
 	return ch, prefix, base
 }

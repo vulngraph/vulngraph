@@ -397,6 +397,10 @@ type Deps struct {
 	// Lanes are the queues this process consumes (GRAPH_LANES). The zero value
 	// is every lane, today's single-worker topology.
 	Lanes Lanes
+	// ScoredLines folds the enrich worker's finding_scored lines (NewScoredLines).
+	// The process runs its Run and calls its Flush after the client stops. Nil
+	// logs one line per run per scored page.
+	ScoredLines *ScoredLines
 	// RespondWorkers is the respond queue's concurrency (GRAPH_RESPOND_WORKERS).
 	// Zero is defaultRespondWorkers.
 	RespondWorkers int
@@ -491,7 +495,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		cache: deps.EnrichCache, maxAge: deps.EnrichMaxAge,
 		graph: deps.GraphContext, now: time.Now, notify: noticeDeliverer(deps.Notify),
 		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets), coverage: repoSBOMCoverage(deps.Assets),
-		metrics: deps.Metrics, scored: newScoredLines(),
+		metrics: deps.Metrics, scored: deps.ScoredLines,
 	}, deps.Findings)
 	// metrics is not optional in practice: without it recordSweepPhase silently
 	// no-ops and the sweep-effectiveness signal — the whole point of which is that

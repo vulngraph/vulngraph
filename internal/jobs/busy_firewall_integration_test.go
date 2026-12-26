@@ -125,12 +125,11 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 		waitJob(partialID)
 		// Drive the normal full correlate tick. An inventory acknowledgement does
 		// not certify publication; observe the user-facing query across worker RPC.
+		// An untracked sweep queues no graph_rebuild: it requests a refresh, which
+		// this test's requester syncs before the job completes.
 		correlateJob, err := client.Insert(ctx, CorrelateArgs{}, nil)
 		require.NoError(t, err)
 		waitJob(correlateJob.Job.ID)
-		var rebuildID int64
-		require.NoError(t, pool.QueryRow(ctx, "SELECT max(id) FROM river_job WHERE kind='graph_rebuild' AND id>$1", correlateJob.Job.ID).Scan(&rebuildID))
-		waitJob(rebuildID)
 		assertExposure("target", wantOpen)
 		assertExposure("control", true)
 	}

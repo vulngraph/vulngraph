@@ -31,9 +31,9 @@ func TestRoleIdentityTargetUnproven(t *testing.T) {
 	}{
 		{"role attaches to a user, no takeover", "aws-privesc-03", "iam_role", allowActions("iam:AttachUserPolicy"), roleUserTargetUnproven},
 		{"role puts a user policy, no takeover", "aws-privesc-05", "iam_role", allowActions("iam:PutUserPolicy"), roleUserTargetUnproven},
-		{"role creates a user, no credentials", "aws-privesc-20", "iam_role", allowActions("iam:CreateUser", "iam:AttachUserPolicy"), roleUserTargetUnproven},
-		{"role attaches to a user, mints its key", "aws-privesc-03", "iam_role", allowActions("iam:AttachUserPolicy", "iam:CreateAccessKey"), ""},
-		{"role attaches to a user, sets its password", "aws-privesc-03", "iam_role", allowActions("iam:AttachUserPolicy", "iam:UpdateLoginProfile"), ""},
+		{"role creates a user, no sign-in", "aws-privesc-20", "iam_role", allowActions("iam:CreateUser", "iam:AttachUserPolicy"), roleUserTargetUnproven},
+		{"role attaches to a user, then takes it over", "aws-privesc-03", "iam_role", allowActions("iam:AttachUserPolicy", "iam:CreateAccessKey"), ""},
+		{"role attaches to a user, sets its sign-in", "aws-privesc-03", "iam_role", allowActions("iam:AttachUserPolicy", "iam:UpdateLoginProfile"), ""},
 		{"role creates a user with a login", "aws-privesc-20", "iam_role", allowActions("iam:CreateUser", "iam:AttachUserPolicy", "iam:CreateLoginProfile"), ""},
 		{"role attaches to a group, no takeover", "aws-privesc-21", "iam_role", allowActions("iam:AttachGroupPolicy"), roleGroupTargetUnproven},
 		{"role puts a group policy, takeover but no membership", "aws-privesc-22", "iam_role", allowActions("iam:PutGroupPolicy", "iam:CreateAccessKey"), roleGroupTargetUnproven},

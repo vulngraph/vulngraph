@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// MetaServiceAccountsComplete is written "true" on a k8s_cluster whose
+// connector listed every namespace's ServiceAccounts in its last sweep. Absent,
+// a ServiceAccount the trust names may exist unread, so the cluster does not
+// vouch that none federates into a role.
+const MetaServiceAccountsComplete = "service_accounts_complete"
+
 // TrustsEKSOIDC reports whether an IAM role whose trust policy federates by
 // federatedTrust ("oidc", "saml" or "") to provider, the role's
 // federated_trust and federated_provider metadata, federates to an EKS

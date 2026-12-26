@@ -30,8 +30,10 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 	}
 	cluster := func(issuer string, seen time.Time) asset.Asset {
 		return asset.Asset{ID: "k8s/" + issuer, Type: "k8s_cluster", LastSeen: seen, FirstDiscoveredAt: fixtureSweepView.Add(-24 * time.Hour),
-			Metadata: map[string]string{"oidc_issuer": issuer}}
+			Metadata: map[string]string{"oidc_issuer": issuer, asset.MetaServiceAccountsComplete: "true"}}
 	}
+	partial := cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE", fixtureSweepView.Add(-time.Hour))
+	delete(partial.Metadata, asset.MetaServiceAccountsComplete)
 	fresh, stale := fixtureSweepView.Add(-time.Hour), fixtureSweepView.Add(-graphschema.EdgeFreshnessWindow-time.Hour)
 	type row struct {
 		name     string
@@ -43,6 +45,8 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 	rows := []row{
 		{name: "EKS trust, its cluster read and no ServiceAccount federates in", role: role("r", "oidc", eksProvider), want: ReachNone,
 			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE/", fresh)}},
+		{name: "EKS trust, its cluster read but a ServiceAccount list failed", role: role("r", "oidc", eksProvider), want: ReachUnknown,
+			clusters: []asset.Asset{partial}},
 		{name: "EKS trust, its cluster's read is stale", role: role("r", "oidc", eksProvider), want: ReachUnknown,
 			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE", stale)}},
 		{name: "EKS trust, another cluster read", role: role("r", "oidc", eksProvider), want: ReachUnknown,
@@ -85,11 +89,13 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 	}
 }
 
-// A k8s_cluster naming its issuer is loaded, so the snapshot path, which
-// rebuilds the overlay from the loaded assets, sees the read cluster too.
+// A k8s_cluster naming its issuer whose ServiceAccounts were all listed is
+// loaded, so the snapshot path, which rebuilds the overlay from the loaded
+// assets, sees the read cluster too.
 func TestFilterEngineAssets_KeepsClustersNamingAnIssuer(t *testing.T) {
 	kept := filterEngineAssets([]asset.Asset{
-		{ID: "named", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE"}},
+		{ID: "named", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE", asset.MetaServiceAccountsComplete: "true"}},
+		{ID: "partial", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE"}},
 		{ID: "bare", Type: "k8s_cluster"},
 	}, nil)
 	require.Len(t, kept, 1)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 )
 
 // The asset page reads reach from the worker's graph with the reason the
@@ -30,7 +32,12 @@ func TestEngineReach_ReadsReasonAndFailsLoudly(t *testing.T) {
 		"engine down": {``, http.StatusInternalServerError, asset.GraphReach{Hops: asset.GraphReachUnknown}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req graphstore.EnrichContextRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				if !req.SignalsOnly {
+					t.Errorf("the page's reach read must not ask for a blast walk")
+				}
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))

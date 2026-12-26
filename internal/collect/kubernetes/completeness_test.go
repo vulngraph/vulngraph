@@ -10,6 +10,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -93,6 +94,38 @@ func TestCollect_ServiceAccountError_DoesNotSuppressSiblingClaims(t *testing.T) 
 	// one depends only on NetworkPolicies succeeding everywhere.
 	_, ok = completedScope(res, "cluster/namespaces")
 	require.True(t, ok, "an SA failure is unrelated to the k8s_namespace enumeration")
+}
+
+// The cluster asset claims its ServiceAccounts read only when every
+// namespace's list succeeded. The graph treats a role trusted by a cluster
+// that claims it, with no ServiceAccount federating in, as measured
+// unreachable; a partial list would hide the ServiceAccount that does.
+func TestCollect_ServiceAccountsCompleteOnlyWhenEveryNamespaceListed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		errs map[string]error
+		want bool
+	}{
+		"every namespace listed": {nil, true},
+		"one namespace failed":   {map[string]error{"app": errors.New("throttled")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeK8sPerNamespace{fakeK8s: fakeK8s{namespaces: namespaces("app", "billing")}, saErrByNS: tc.errs}
+			res, err := (&Collector{newClient: func(context.Context, map[string]string) (k8sAPI, string, error) {
+				return fake, "prod", nil
+			}}).Collect(context.Background(), nil)
+			require.NoError(t, err)
+			var cluster *asset.Asset
+			for i := range res.Assets {
+				if res.Assets[i].Type == "k8s_cluster" {
+					cluster = &res.Assets[i]
+				}
+			}
+			require.NotNil(t, cluster)
+			got, ok := cluster.Metadata[asset.MetaServiceAccountsComplete]
+			require.Equal(t, tc.want, ok && got == "true")
+			require.Equal(t, tc.want, ok, "a partial list leaves the key absent, never false-but-present")
+		})
+	}
 }
 
 // A NetworkPolicy failure in ONE namespace drops the k8s_namespace claim for

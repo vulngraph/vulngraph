@@ -17,9 +17,9 @@ import (
 // signalsFor serves it ReachUnknown, never ReachNone.
 //
 // A cluster is read when a k8s_cluster the connector wrote names the role's
-// issuer and was seen within the edge freshness window of the sweep's view
-// (readClusterIssuers): its ServiceAccounts were listed, so a role none of
-// them federates into is measured unreachable through it.
+// issuer, claims every namespace's ServiceAccounts listed, and was seen within
+// the edge freshness window of the sweep's view (readClusterIssuers): a role
+// none of them federates into is measured unreachable through it.
 //
 // federated_provider names the first provider the trust recognises, so a role
 // trusted by a read cluster and an unread one is judged by the first.
@@ -62,8 +62,12 @@ func readClusterIssuers(assets []asset.Asset, view time.Time) map[string]bool {
 	return out
 }
 
-// readCluster reports a k8s_cluster that names its OIDC issuer.
-// filterEngineAssets keeps one so the snapshot path sees it too.
+// readCluster reports a k8s_cluster that names its OIDC issuer and whose
+// connector listed every namespace's ServiceAccounts
+// (asset.MetaServiceAccountsComplete): a partial list leaves a ServiceAccount
+// the trust names unread. filterEngineAssets keeps one so the snapshot path
+// sees it too.
 func readCluster(a asset.Asset) bool {
-	return a.Type == "k8s_cluster" && asset.NormalizedIssuer(a.Metadata["oidc_issuer"]) != ""
+	return a.Type == "k8s_cluster" && asset.NormalizedIssuer(a.Metadata["oidc_issuer"]) != "" &&
+		a.Metadata["service_accounts_complete"] == "true"
 }

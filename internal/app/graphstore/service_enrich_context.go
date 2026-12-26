@@ -43,6 +43,10 @@ type EnrichContextRequest struct {
 	BlastDepth int               `json:"blast_depth"`
 	RepoSets   [][]string        `json:"repo_sets,omitempty"`
 	Pin        *EnrichContextPin `json:"pin,omitempty"`
+	// SignalsOnly skips the blast walk: each node's Blast is BlastStatusNotRead.
+	// The asset page reads only reach, and a walk per page view would take
+	// the enrich lane's time from enrichment.
+	SignalsOnly bool `json:"signals_only,omitempty"`
 }
 
 // EnrichContextResponse is the page's graph context, every answer read from
@@ -92,6 +96,8 @@ const (
 	BlastStatusSeedMissing = "seed_missing"
 	BlastStatusUnwalkable  = "unwalkable"
 	BlastStatusError       = "error"
+	// BlastStatusNotRead: the request asked for signals only (SignalsOnly).
+	BlastStatusNotRead = "not_read"
 )
 
 // EnrichBlast is BlastRadiusMeasure's answer on the wire. A missing seed is
@@ -175,7 +181,11 @@ func (s *Service) enrichContextAt(ctx context.Context, req EnrichContextRequest)
 		} else {
 			node.Signals = wireSignals(sig)
 		}
-		node.Blast = enrichBlast(s.BlastRadiusMeasure(ctx, id, req.BlastDepth))
+		if req.SignalsOnly {
+			node.Blast = EnrichBlast{Status: BlastStatusNotRead}
+		} else {
+			node.Blast = enrichBlast(s.BlastRadiusMeasure(ctx, id, req.BlastDepth))
+		}
 		resp.Nodes[id] = node
 	}
 	for i, repos := range req.RepoSets {

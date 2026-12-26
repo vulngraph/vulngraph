@@ -163,6 +163,10 @@ func collectCluster(ctx context.Context, client k8sAPI, clusterName string) (col
 	// namespaces got their asset emitted" is the only thing this scope can
 	// truthfully mean.
 	namespacesFullyEnumerated := true
+	// serviceAccountsRead is whether every namespace's ServiceAccount list
+	// succeeded; only then does the cluster asset claim it
+	// (asset.MetaServiceAccountsComplete).
+	serviceAccountsRead := true
 	var namespaceAssetCount int
 	var podCount int
 
@@ -190,6 +194,7 @@ func collectCluster(ctx context.Context, client k8sAPI, clusterName string) (col
 			log.FromContext(ctx).Warn().Err(saErr).Str("namespace", nsName).
 				Msg("k8s serviceaccount collection skipped")
 			result.Partial = true
+			serviceAccountsRead = false
 		} else {
 			// ListServiceAccounts exhausts every page (see client.go), so a
 			// nil error IS the whole namespace's ServiceAccount
@@ -479,6 +484,9 @@ func collectCluster(ctx context.Context, client k8sAPI, clusterName string) (col
 	// namespacesFullyEnumerated's doc comment above the loop.
 	if namespacesFullyEnumerated {
 		result.MarkComplete("cluster/namespaces", []string{"k8s_namespace"}, namespaceAssetCount)
+	}
+	if serviceAccountsRead {
+		result.Assets[clusterIdx].Metadata[asset.MetaServiceAccountsComplete] = "true"
 	}
 	maps.Copy(result.Assets[clusterIdx].Metadata, controlPlaneSignals(kubeSystemPods))
 	if cms, err := client.ListConfigMaps(ctx, "kube-system"); err != nil {

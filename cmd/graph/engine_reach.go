@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 )
 
 // engineReach reads one asset's internet reach from the remote graph engine,
@@ -15,9 +15,15 @@ import (
 type engineReach struct{ engine *remoteEngine }
 
 func (e engineReach) InternetReach(ctx context.Context, id string) (asset.GraphReach, error) {
-	n, err := e.engine.node(ctx, id, graphschema.BlastDepthBySeed)
+	// Signals only: the page uses no blast count, and a walk per view would
+	// take enrich-context lane time from enrichment.
+	resp, err := e.engine.enrichContext(ctx, graphstore.EnrichContextRequest{IDs: []string{id}, SignalsOnly: true})
 	if err != nil {
 		return asset.GraphReach{Hops: asset.GraphReachUnknown}, fmt.Errorf("InternetReach: %w", err)
+	}
+	n, ok := resp.Nodes[id]
+	if !ok {
+		return asset.GraphReach{Hops: asset.GraphReachUnknown}, fmt.Errorf("InternetReach: remote graph engine: no answer for %q", id)
 	}
 	if n.Signals == nil {
 		return asset.GraphReach{Hops: asset.GraphReachUnknown}, fmt.Errorf("InternetReach: remote: %s", n.SignalsError)

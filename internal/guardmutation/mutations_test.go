@@ -4154,7 +4154,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncMetadataKeysCoverNodeLoader", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/metadata_keys.go",
-		Old:  "\t\"storage_encrypted\",   // RDS encryption (assetEncrypted)\n",
+		Old:  "\t\"storage_encrypted\", // RDS encryption (assetEncrypted)\n",
 		New:  "",
 		Why: "an under-declared projection key does not error — the bulk sync stops asking ClickHouse for it, the " +
 			"loader reads \"\", and the graph column silently takes the zero value. Dropping storage_encrypted marks " +
@@ -16332,6 +16332,34 @@ var mutations = []Mutation{
 		Old:  "\tresp.InternetReach = asset.ReadInternetReach(ctx, h.assetReach, a.ID)\n",
 		New:  "",
 		Why:  "get_asset_context shows exposure_tier none alone for an asset whose graph reach is not measured",
+	},
+	{
+		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach_federated.go",
+		Old:  " &&\n\t\ta.Metadata[\"service_accounts_complete\"] == \"true\"\n",
+		New:  "\n",
+		Why:  "a cluster whose ServiceAccount list failed in one namespace vouches that no pod can enter the role, so an IRSA role trusted there reads measured unreachable",
+	},
+	{
+		Guard: "TestCollect_ServiceAccountsCompleteOnlyWhenEveryNamespaceListed", Pkg: "./internal/collect/kubernetes",
+		File: "internal/collect/kubernetes/kubernetes.go",
+		Old:  "\t\t\tresult.Partial = true\n\t\t\tserviceAccountsRead = false\n",
+		New:  "\t\t\tresult.Partial = true\n",
+		Why:  "a cluster whose ServiceAccount list failed in a namespace claims every ServiceAccount read",
+	},
+	{
+		Guard: "TestEKSSettle_RefusedReadDropsServiceAccountsComplete", Pkg: "./internal/collect/kubernetes",
+		File: "internal/collect/kubernetes/eks_session.go",
+		Old:  "\t\t\t\tdelete(res.Assets[i].Metadata, asset.MetaServiceAccountsComplete)\n",
+		New:  "\t\t\t\tdelete(res.Assets[i].Metadata, asset.MetaServiceAccountsComplete+\"_\")\n",
+		Why:  "a remote EKS sweep refused a read and still claims every ServiceAccount listed",
+	},
+	{
+		Guard: "TestEnrichContext_SignalsOnlySkipsTheBlastWalk", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/service_enrich_context.go",
+		Old:  "\t\tif req.SignalsOnly {\n",
+		New:  "\t\tif false && req.SignalsOnly {\n",
+		Why:  "every asset page view runs a blast walk on the worker's enrich lane, which can starve enrichment",
 	},
 }
 

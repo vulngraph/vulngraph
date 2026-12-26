@@ -47,12 +47,14 @@ var SyncMetadataKeys = []string{
 	"public",              // config-level public exposure (assetPublic)
 	"public_access",       // public tier: confirmed vs possible (assetPublicTier)
 	"publicly_accessible", // RDS/CloudSQL network reachability
-	"storage_encrypted",   // RDS encryption (assetEncrypted)
-	"target_type",         // target group's target kind (reach_targets.go)
-	"targets",             // target group registrations; absent = unread (reach_targets.go)
-	"trust_entry",         // identity trust node
-	"version",             // package node
-	"vpc_id",              // VPC a target group's candidates share (reach_targets.go)
+	// k8s_cluster listed every ServiceAccount (reach_federated.go)
+	"service_accounts_complete",
+	"storage_encrypted", // RDS encryption (assetEncrypted)
+	"target_type",       // target group's target kind (reach_targets.go)
+	"targets",           // target group registrations; absent = unread (reach_targets.go)
+	"trust_entry",       // identity trust node
+	"version",           // package node
+	"vpc_id",            // VPC a target group's candidates share (reach_targets.go)
 }
 
 // SyncProjection is what the bulk sync asks asset readers to materialise: the

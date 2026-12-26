@@ -181,6 +181,19 @@ func TestApplyDriftFindings(t *testing.T) {
 		require.Equal(t, 80, got[0].MaxScore)
 		require.True(t, got[1].FindingsKnown)
 		require.Zero(t, got[1].FindingsCount)
+		require.True(t, got[0].ScoreKnown)
+		require.True(t, got[1].ScoreKnown, "no open findings is a known 0")
+	})
+	t.Run("every finding unscored: the 0 score is unmeasured", func(t *testing.T) {
+		rows := []driftFindingRow{{id: "vol", cnt: 1, unscored: 1}, {id: "i", cnt: 2, score: 40, unscored: 1}}
+		got := applyDriftFindings([]DriftEvent{{AssetID: "vol"}, {AssetID: "i"}}, rows, true)
+		require.Equal(t, 1, got[0].FindingsCount)
+		require.False(t, got[0].ScoreKnown, "a never-enriched finding is not risk 0")
+		require.True(t, got[1].ScoreKnown)
+		require.Contains(t, findingsForAssets, "AS unscored")
+	})
+	t.Run("lookup failed: the score is unknown too", func(t *testing.T) {
+		require.False(t, applyDriftFindings([]DriftEvent{{AssetID: "a"}}, nil, false)[0].ScoreKnown)
 	})
 }
 

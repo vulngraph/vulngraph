@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -277,7 +278,10 @@ func (r *PGRepo) CollectingAsset(ctx context.Context, assetID string) ([]string,
 // On conflict (same connector+asset): if hash changed, rotates curr→prev, bumps
 // change_count, and updates last_changed_at; otherwise just refreshes curr values.
 // An unread public IP ($8) keeps the stored address, so drift never reports
-// the loss of an exposure the collector simply could not see.
+// the loss of an exposure the collector simply could not see. A stored name
+// that was only the asset's ID standing in for one ($10, idPlaceholderNames)
+// rotates to the new name, not to prev_name: an account ID resolving to its
+// alias is a name the collector learned, not a rename to confirm.
 const upsertAssetHashEntry = `
 INSERT INTO connector_asset_hashes
     (connector_id, asset_id, hash, first_seen_at, last_changed_at, curr_public_ip, curr_name, prev_public_ip, prev_name, change_count, asset_type, region, account_id)
@@ -291,7 +295,8 @@ ON CONFLICT (connector_id, asset_id) DO UPDATE SET
     account_id      = $9,
     last_changed_at = CASE WHEN connector_asset_hashes.hash != $3 THEN now()                              ELSE connector_asset_hashes.last_changed_at END,
     prev_public_ip  = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_public_ip ELSE connector_asset_hashes.prev_public_ip  END,
-    prev_name       = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_name      ELSE connector_asset_hashes.prev_name        END,
+    prev_name       = CASE WHEN connector_asset_hashes.hash != $3 AND connector_asset_hashes.curr_name = ANY($10::text[]) THEN $5
+                           WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_name      ELSE connector_asset_hashes.prev_name        END,
     change_count    = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.change_count + 1 ELSE connector_asset_hashes.change_count   END
 `
 
@@ -313,7 +318,7 @@ func (r *PGRepo) UpsertAssetHashEntries(ctx context.Context, connectorID string,
 	batch := &pgx.Batch{}
 	for _, origIdx := range order {
 		e := entries[seen[entries[origIdx].AssetID]]
-		batch.Queue(upsertAssetHashEntry, connectorID, e.AssetID, e.Hash, e.PubIP, e.AssetName, e.AssetType, e.Region, e.PubIPUnread, e.AccountID)
+		batch.Queue(upsertAssetHashEntry, connectorID, e.AssetID, e.Hash, e.PubIP, e.AssetName, e.AssetType, e.Region, e.PubIPUnread, e.AccountID, idPlaceholderNames(e.AssetID))
 	}
 	br := r.pool.SendBatch(ctx, batch)
 	defer func() { _ = br.Close() }()
@@ -323,6 +328,17 @@ func (r *PGRepo) UpsertAssetHashEntries(ctx context.Context, connectorID string,
 		}
 	}
 	return nil
+}
+
+// idPlaceholderNames is what a collector names an asset it has no name for:
+// the ID itself ("i-0abc") or its last segment ("aws:111111111111" names the
+// account "111111111111").
+func idPlaceholderNames(assetID string) []string {
+	names := []string{assetID}
+	if i := strings.LastIndexAny(assetID, ":/"); i >= 0 && i < len(assetID)-1 {
+		names = append(names, assetID[i+1:])
+	}
+	return names
 }
 
 func (r *PGRepo) DeleteAssetHashes(ctx context.Context, connectorID string, ids []string) error {

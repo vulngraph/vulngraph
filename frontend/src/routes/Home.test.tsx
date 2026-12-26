@@ -418,15 +418,32 @@ test("a signal row whose instances carry different fixes does not show one as th
 test("Home counts new exposures from their own read, not the capped feed", async () => {
   const sighting = { ...driftData.events[0], kind: "new_asset", asset_id: "i-new", asset_name: "new-host" };
   server.use(
-    ...baseHandlers(),
     http.get("/api/drift/events", ({ request }) => {
       if (new URL(request.url).searchParams.get("kind") === "new_exposure") return HttpResponse.json({ ...driftData, truncated: false });
       return HttpResponse.json({ events: Array.from({ length: 200 }, (_, i) => ({ ...sighting, asset_id: `i-${i}` })), truncated: true });
     }),
+    ...baseHandlers(),
   );
   renderApp("/");
   expect(await screen.findByText("1 newly exposed")).toBeInTheDocument();
   expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
+});
+
+// A feed the server cut below the 200 limit (truncated) is a floor: the tile
+// and the Recent changes note say "+" and capped, never an exact count.
+test("Home marks a truncated drift feed as capped even below 200", async () => {
+  const sighting = { ...driftData.events[0], kind: "new_asset", asset_id: "i-new", asset_name: "new-host" };
+  // The first matching handler wins, so the drift override goes before the base set.
+  server.use(
+    http.get("/api/drift/events", ({ request }) => {
+      if (new URL(request.url).searchParams.get("kind") === "new_exposure") return HttpResponse.json({ events: [], truncated: false });
+      return HttpResponse.json({ events: Array.from({ length: 145 }, (_, i) => ({ ...sighting, asset_id: `i-${i}` })), truncated: true });
+    }),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("145+")).toBeInTheDocument();
+  expect(screen.getByText(/145\+ inventory and exposure changes in the last 24 hours \(capped/)).toBeInTheDocument();
 });
 
 // Home's Urgent card is the Urgent tab's count and opens that tab; the top

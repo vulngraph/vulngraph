@@ -27,7 +27,7 @@ import {
 // Everything here is server-computed, and MCP get_cost_summary returns the
 // same four bodies: billed spend (/api/cost/summary, ACTUAL, from Cost
 // Explorer), idle-resource savings (/api/cost/opportunities, ESTIMATED, list
-// prices), the state of billing collection (/api/cost/status) with each
+// prices; MCP pages its items), the state of billing collection (/api/cost/status) with each
 // collected connector's spend anomalies (/api/cost/anomalies), and billed
 // resources carrying serious findings (/api/findings/cost-at-risk, a COUNT at
 // the server's default floor, the high band). Missing data is "unknown" or

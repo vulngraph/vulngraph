@@ -322,6 +322,11 @@ type exposureResp struct {
 	// none), present only when EdgeKnown.
 	EdgeKnown bool   `json:"edge_known"`
 	EdgeTier  string `json:"edge_tier,omitempty"`
+	// PublicAccess is the public-access verdict (asset.PublicAccessOf):
+	// observed, possible, or absent for neither. The page's pills and badge
+	// read it, so they say what the stored must-fix reason and score factor
+	// say.
+	PublicAccess string `json:"public_access,omitempty"`
 	// PrivilegeTier is the CIEM privilege tier of an identity resource
 	// (admin, can_escalate_to_admin, high, standard), or unknown when its
 	// permissions were not fully read. Absent for a resource that is not an
@@ -490,6 +495,7 @@ func ToResponse(fc FindingContext) Response {
 			InternetReachable:  internetReachable(fc),
 			EdgeKnown:          fc.Exposure.EdgeKnown,
 			EdgeTier:           edgeTier(fc.Exposure),
+			PublicAccess:       fc.Exposure.PublicAccess(),
 			PrivilegeTier:      fc.PrivilegeTier,
 		},
 		Blast: blastResp{

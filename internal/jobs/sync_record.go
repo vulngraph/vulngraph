@@ -116,23 +116,26 @@ func shuttingDown(ctx context.Context) bool {
 // success does not move. Only a cancellation qualifies, and only one that is
 // the whole failure (onlyCanceled): a deadline, or a real failure joined with
 // the cancellation, stays an error, as does any failure while the process is
-// up.
+// up. River cancels a job on stop with a cause (its "stop initiated"), and a
+// driver that returns context.Cause leaves that cause as the leaf, not
+// context.Canceled, so the context's own cause counts as the cancellation too.
 func interruptedOutcome(ctx context.Context, runErr error) error {
-	if runErr == nil || !errors.Is(ctx.Err(), context.Canceled) || !shuttingDown(ctx) || !onlyCanceled(runErr) {
+	if runErr == nil || !errors.Is(ctx.Err(), context.Canceled) || !shuttingDown(ctx) || !onlyCanceled(runErr, context.Cause(ctx)) {
 		return runErr
 	}
 	return fmt.Errorf("%w: %w", connector.ErrSyncInterrupted, runErr)
 }
 
 // onlyCanceled reports whether every branch of err's tree ends in
-// context.Canceled: a wrapped cancellation does, an errors.Join (or a
-// multi-%w) of a cancellation and a real failure does not.
-func onlyCanceled(err error) bool {
+// context.Canceled or in cause, the cancelled context's cause: a wrapped
+// cancellation does, an errors.Join (or a multi-%w) of a cancellation and a
+// real failure does not.
+func onlyCanceled(err, cause error) bool {
 	for err != nil {
 		if multi, ok := err.(interface{ Unwrap() []error }); ok {
 			branches := multi.Unwrap()
 			for _, b := range branches {
-				if !onlyCanceled(b) {
+				if !onlyCanceled(b, cause) {
 					return false
 				}
 			}
@@ -140,7 +143,7 @@ func onlyCanceled(err error) bool {
 		}
 		next := errors.Unwrap(err)
 		if next == nil {
-			return errors.Is(err, context.Canceled)
+			return errors.Is(err, context.Canceled) || (cause != nil && errors.Is(err, cause))
 		}
 		err = next
 	}

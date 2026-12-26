@@ -49,8 +49,12 @@ type DriftEvent struct {
 	// findings lookup failed: FindingsCount and MaxScore are then 0 because
 	// nothing was read, not because the asset has no open findings.
 	FindingsCount int  `json:"findings_count"` // open findings on this asset
-	MaxScore      int  `json:"max_score"`      // worst enriched score (0 = none)
+	MaxScore      int  `json:"max_score"`      // worst enriched score
 	FindingsKnown bool `json:"findings_known"`
+	// ScoreKnown is false when MaxScore measures nothing: the lookup failed,
+	// or every open finding on the asset is unscored (never enriched), whose
+	// 0 is not "risk 0". No open findings is a known 0.
+	ScoreKnown bool `json:"score_known"`
 	// Change context — what changed and why
 	Why      string `json:"why,omitempty"`       // human-readable explanation
 	OldValue string `json:"old_value,omitempty"` // previous state (for changes)
@@ -229,7 +233,8 @@ func (r *CHRepo) ReadDrift(ctx context.Context, q DriftQuery) (DriftRead, error)
 const findingsForAssets = `
 SELECT resource_id,
     count()          AS cnt,
-    max(inner_score) AS max_score
+    max(inner_score) AS max_score,
+    countIf(inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored
 FROM (
     SELECT resource_id, id
     FROM findings
@@ -238,7 +243,7 @@ FROM (
     HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 ) legacy
 LEFT JOIN (
-    SELECT id, argMax(score, enriched_at) AS inner_score
+    SELECT id, argMax(score, enriched_at) AS inner_score, max(enriched_at) AS inner_enriched_at
     FROM finding_enrichment
     WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s))
     GROUP BY id
@@ -267,7 +272,7 @@ func (r *CHRepo) enrichWithFindings(ctx context.Context, events []DriftEvent) []
 	if err := r.ch.Select(ctx, func(rs driver.Rows) error {
 		for rs.Next() {
 			var rr driftFindingRow
-			if err := rs.Scan(&rr.id, &rr.cnt, &rr.score); err != nil {
+			if err := rs.Scan(&rr.id, &rr.cnt, &rr.score, &rr.unscored); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			rows = append(rows, rr)
@@ -281,9 +286,10 @@ func (r *CHRepo) enrichWithFindings(ctx context.Context, events []DriftEvent) []
 }
 
 type driftFindingRow struct {
-	id    string
-	cnt   uint64
-	score uint8
+	id       string
+	cnt      uint64
+	score    uint8
+	unscored uint64
 }
 
 // applyDriftFindings stamps each event with its finding count and worst
@@ -295,10 +301,11 @@ func applyDriftFindings(events []DriftEvent, rows []driftFindingRow, known bool)
 		idx[rr.id] = rr
 	}
 	for i := range events {
-		events[i].FindingsKnown = known
+		events[i].FindingsKnown, events[i].ScoreKnown = known, known
 		if rr, ok := idx[events[i].AssetID]; ok {
 			events[i].FindingsCount = int(rr.cnt)
 			events[i].MaxScore = int(rr.score)
+			events[i].ScoreKnown = known && rr.unscored < rr.cnt
 		}
 		events[i].Why = whyDriftEvent(events[i])
 	}

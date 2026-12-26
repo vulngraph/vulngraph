@@ -66,7 +66,7 @@ function PanelBody({ findingId, onClose }: { findingId: string; onClose: () => v
                 <ScoreBadge score={f.score} band={f.score_band} />
                 <SeverityBadge severity={f.severity} />
                 {f.known_exploited && <KevBadge />}
-                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} publicAccess={observedPublicAccess(f.exposure)} possibleAccess={possiblePublicAccess(f.exposure)} />
+                <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.exposure?.public_access} />
                 <OwnerBadge finding={f} />
                 <EnvironmentBadge env={f.environment} />
                 <ExposureEvidence exposure={f.exposure} />
@@ -218,18 +218,17 @@ export function askAIAboutFinding(f: FindingContext): void {
   });
 }
 
-// observedPublicAccess is internet_facing unless the exposure edges grade the
-// resource only possible: an exposure finding's check can see a public endpoint
-// that the exposure rules grade possible, and that is never "observed".
+// observedPublicAccess and possiblePublicAccess read the server's one
+// public-access verdict (exposure.public_access, asset.PublicAccessOf), the
+// rule the stored must-fix reason and score factor use, so the pills never
+// contradict them. An exposure finding's check can see a public endpoint that
+// the exposure rules grade possible, and that is never "observed".
 export function observedPublicAccess(exposure?: FindingContext["exposure"]): boolean {
-  if (!exposure?.internet_facing) return false;
-  return !(exposure.edge_known && exposure.edge_tier === "possible");
+  return exposure?.public_access === "observed";
 }
 
-// possiblePublicAccess: an exposure finding on a resource whose own exposure
-// edges grade it possible, not confirmed.
 export function possiblePublicAccess(exposure?: FindingContext["exposure"]): boolean {
-  return !!exposure?.internet_facing && !observedPublicAccess(exposure);
+  return exposure?.public_access === "possible";
 }
 
 export function ExposureEvidence({ exposure }: { exposure?: FindingContext["exposure"] }) {
@@ -238,7 +237,7 @@ export function ExposureEvidence({ exposure }: { exposure?: FindingContext["expo
   return <>
     {possible
       ? <Pill label="public access possible (not confirmed)" className="border-amber/30 bg-amber/10 text-amber" />
-      : exposure.internet_facing
+      : observedPublicAccess(exposure)
       ? <Pill label="public access observed" className="border-amber/30 bg-amber/10 text-amber" />
       : exposure.internet_reachable && <Pill label="modeled internet path" className="border-amber/30 bg-amber/10 text-amber" />}
     {exposure.privesc_peer_finding && <Pill label="privilege-escalation finding" className="border-amber/30 bg-amber/10 text-amber" />}

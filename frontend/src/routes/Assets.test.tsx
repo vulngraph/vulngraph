@@ -116,6 +116,21 @@ test("an unread part says unknown, never zero or none", async () => {
   expect(zlib.queryByText(/0 images/)).not.toBeInTheDocument();
 });
 
+test("an asset whose findings are all unscored reads not scored yet, never a risk", async () => {
+  const vol = { ...ec2, id: "vol-1", name: "data-vol", type: "ebs_volume", risk_known: false, finding_count: 0, max_score: 0, risk_band: undefined,
+    risk_unknown_reason: "no open finding on it is scored yet, so its risk is unmeasured" };
+  const img = { ...base, id: "image/sha256:bb", name: "app-image", type: "container_image", kind: "software", provider: "", region: "global",
+    risk_known: false, risk_unknown_reason: "an image's findings are keyed to the packages it ships" };
+  serve(() => ({ items: [vol, img], sort: "last_seen" }));
+
+  renderApp("/investigate/assets?kind=all");
+
+  const row = within((await screen.findByText("data-vol")).closest("tr")!);
+  expect(row.getByText("not scored yet")).toBeInTheDocument();
+  expect(row.queryByText("see packages")).not.toBeInTheDocument();
+  expect(within(screen.getByText("app-image").closest("tr")!).getByText("see packages")).toBeInTheDocument();
+});
+
 test("a package says where it is installed and folds its source package's binaries", async () => {
   serve(() => ({ items: [openssl], sort: "risk", rank_window: 1, rank_truncated: false }));
 

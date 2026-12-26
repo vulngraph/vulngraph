@@ -130,18 +130,29 @@ func (k KEV) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, err
 // medium and 0 for high/critical (which already have sufficient base).
 // New intelligence domains are required to be separate Sources; this
 // follows that pattern rather than hard-coding into BaseSeverity.
-type ExposureType struct{}
+//
+// Exposure words the factor by the public-access verdict (publicAccess): the
+// points are the same either way, but a check that saw an endpoint the
+// exposure rules grade possible is not called observed. Nil words it by the
+// check alone.
+type ExposureType struct {
+	Exposure ExposureTierReader
+}
 
 func (ExposureType) Name() string { return sourceExposureType }
 
-func (ExposureType) Evaluate(_ context.Context, f finding.Finding) (Factor, bool, error) {
+func (e ExposureType) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
 	if !exposureTypeCovers(f) {
 		return Factor{}, false, nil
+	}
+	detail := exposureTypeObservedDetail
+	if publicAccess(ctx, e.Exposure, f) == asset.PublicAccessPossibly {
+		detail = exposureTypePossibleDetail
 	}
 	return Factor{
 		Source: sourceExposureType,
 		Points: 12,
-		Detail: "observed public endpoint or grant on the resource",
+		Detail: detail,
 	}, true, nil
 }
 
@@ -271,17 +282,17 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
-	if isCodeFinding(f) && !isCIDefinitionFinding(f) {
-		// A finding declared in code (an IaC manifest, a code-scanning hit)
-		// sits on the github_repo, whose only edges are its CI graph: its
-		// workflows, App token scopes and OIDC roles. That graph is not the
-		// blast radius of a DaemonSet manifest or a vulnerable dependency, so
-		// the family is scored by severity and its signal floor (SignalFloor),
-		// as that factor says; the deployed resource it declares carries its
-		// own finding and blast radius. A finding in the CI itself (a
-		// workflow's code injection or untrusted checkout) does reach that
-		// graph, and is scored on it.
-		return Factor{Source: sourceBlastRadius, Detail: codeFindingBlastDetail(f.Source)}, true, nil
+	if why := finding.RepoBlastNotItsOwn(f); why != "" {
+		// A leaked secret or a finding declared in code (an IaC manifest, a
+		// code-scanning hit) sits on the github_repo, whose only edges are its
+		// CI graph: its workflows, App token scopes and OIDC roles. That graph
+		// is not what a leaked key unlocks, nor the blast radius of a
+		// DaemonSet manifest or a vulnerable dependency, so the family is
+		// scored by severity and its signal floor (SignalFloor), as that
+		// factor says. A finding in the CI itself (a workflow's code
+		// injection or untrusted checkout) does reach that graph, and is
+		// scored on it.
+		return Factor{Source: sourceBlastRadius, Detail: "not scored: " + why}, true, nil
 	}
 	c, err := b.measure(ctx, f.ResourceID)
 	if errors.Is(err, asset.ErrBlastStale) {

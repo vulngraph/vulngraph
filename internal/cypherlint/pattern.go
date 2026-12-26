@@ -27,6 +27,7 @@ type relPat struct {
 	types       []name
 	props       []mapEntry
 	left, right bool // written <- and -> respectively
+	varLen      bool // a *min..max range: each hop's endpoints are not the pattern's
 }
 
 // chain is one path pattern: nodes[i] -rels[i]- nodes[i+1].
@@ -152,6 +153,9 @@ func parseRel(toks []token, i int) (relPat, int, bool) {
 			}
 		}
 		for i < len(toks) && !toks[i].is("{") && !toks[i].is("]") { // *1..3 range
+			if toks[i].is("*") {
+				r.varLen = true
+			}
 			i++
 		}
 		if punctAt(toks, i, "{") {

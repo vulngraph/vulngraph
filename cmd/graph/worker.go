@@ -290,7 +290,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	signalRepo := enrich.NewSignalCHRepo(ch)
 	enrichSvc := enrich.NewService(findingSvc, signalRepo, []enrich.Source{
 		enrich.BaseSeverity{},
-		enrich.ExposureType{},                   // medium exposure findings boosted to the high band
+		enrich.ExposureType{Exposure: assetSvc}, // medium exposure findings boosted to the high band
 		enrich.CriticalFloor{},                  // context-independent criticals (root access key) → page band floor
 		enrich.SignalFloor{},                    // secrets/web-vulns/IaC on edge-less resource types → out of monitor
 		enrich.HygieneCeiling{},                 // IAM hygiene/optimization advisories (right-size, rotate, disable-if-unused) capped below page band

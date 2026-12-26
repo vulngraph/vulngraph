@@ -157,7 +157,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		n.InternetHops = explore.ReachDistance{}
 		if cached, ok := s.nodeSignalsCache.Load(n.ID); ok {
 			sig := s.servedReach(cached.(NodeSignals))
-			n.MaxScore = sig.MaxScore
+			n.MaxScore, n.MaxScoreKnown = sig.MaxScore, maxScoreKnown(n.Type, true)
 			n.HasKEV = sig.HasKEV
 			n.Exploitable = sig.Exploitable
 			n.Exposed = sig.Exposed
@@ -282,7 +282,7 @@ func kevPackageSeeds(signals map[string]NodeSignals) *packageSeedSet {
 			continue
 		}
 		count++
-		n := explore.Node{ID: id, Type: "package", HasKEV: true, MaxScore: sig.MaxScore}
+		n := explore.Node{ID: id, Type: "package", HasKEV: true, MaxScore: sig.MaxScore, MaxScoreKnown: true}
 		if len(seeds) == inventorySeedLimit && less(n, seeds[len(seeds)-1]) >= 0 {
 			continue
 		}

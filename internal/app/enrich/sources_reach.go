@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -74,7 +75,7 @@ func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 			return Factor{}, false, nil
 		}
 		detail := modeledReachDetail(hops)
-		if publicAccessObserved(ctx, r.Exposure, f) {
+		if publicAccess(ctx, r.Exposure, f) == asset.PublicAccessObserved {
 			detail = observedExposureDetail
 		}
 		return Factor{

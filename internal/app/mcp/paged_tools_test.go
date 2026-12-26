@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/costdata"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 )
 
@@ -38,6 +39,7 @@ var pagedCalls = []pagedCall{
 	{"get_review_queue", map[string]any{"limit": 1}},
 	{"list_drift_events", map[string]any{"limit": 1}},
 	{"list_finding_clusters", map[string]any{"limit": 1}},
+	{"get_cost_summary", map[string]any{"limit": 1}},
 }
 
 // pagedToolsHandler registers every paged tool over fakes that return at
@@ -49,7 +51,9 @@ func pagedToolsHandler() *Handler {
 	dec := newDecisionFixture(fakeTrail{events: trailEvents(3)}, fakeQueue{items: queueItems()})
 	drift := &fakeDrift{read: asset.DriftRead{Events: driftEvents(), Truncated: true, Next: asset.DriftKey{At: time.Now(), AssetID: "a3"}}}
 	clusters := fakeClusters{clusters: sampleClusters(), total: 40, gotSource: new(string), log: &reads{}}
-	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift).WithFindingClusters(clusters)
+	cost := fakeCostStatus{log: &reads{}, savings: costdata.OpportunityReport{Items: []costdata.Opportunity{{AssetID: "vol-1", Type: "ebs_volume"}}}}
+	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift).WithFindingClusters(clusters).
+		WithCostSummary(cost, &fakeCostAtRisk{log: &reads{}}, cost, cost)
 }
 
 // Every paged tool's cursor pages a list the result really holds at its top

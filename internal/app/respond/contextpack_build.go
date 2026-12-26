@@ -52,6 +52,12 @@ func (s *Service) buildContextPack(ctx context.Context, f finding.Finding, br as
 type packInputs struct {
 	peers      []finding.Finding
 	peersKnown bool
+	// flagPeers are the resource's CSPM findings, read when peers filled its
+	// cap: every exposure flag comes from one, so a host with hundreds of CVE
+	// findings still has its flags measured (flagPeersKnown: the read
+	// completed below its own cap).
+	flagPeers      []finding.Finding
+	flagPeersKnown bool
 	// edgeTier/edgeKnown/edgeUnknown are the exposure tier (exposureEdgeTier);
 	// unread for a package, whose exposure is rolled up from its workloads.
 	edgeTier    string
@@ -61,6 +67,9 @@ type packInputs struct {
 	supply    *SupplyChainPath
 	deps      []asset.Edge
 	depsKnown bool
+	// members is a security group's members' exposure (memberExposure);
+	// read after deps, only when groupMembersApply.
+	members groupMembers
 }
 
 // seedInputs is what a pack reads from the blast walk's result.
@@ -109,7 +118,10 @@ func (s *Service) readPackInputs(ctx context.Context, f finding.Finding, prefetc
 				return
 			}
 			in.peers = peers
-		}, unknown: func() { in.peers, in.peersKnown = nil, false }})
+			if len(peers) >= finding.DefaultLimit {
+				in.flagPeers, in.flagPeersKnown = s.flagPeers(ctx, f.ResourceID)
+			}
+		}, unknown: func() { in.peers, in.peersKnown, in.flagPeers, in.flagPeersKnown = nil, false, nil, false }})
 	}
 	if !isPackageFinding(f) {
 		reads = append(reads, bestEffortRead{name: "exposure", read: func() {
@@ -125,6 +137,12 @@ func (s *Service) readPackInputs(ctx context.Context, f finding.Finding, prefetc
 		in.deps, in.depsKnown = s.dependentsOf(ctx, f.ResourceID)
 	}, unknown: func() { in.deps, in.depsKnown = nil, false }})
 	readAll(ctx, reads...)
+	if groupMembersApply(f, in) {
+		// The members are the group's dependents, so this read follows them.
+		readAll(ctx, bestEffortRead{name: "group members", read: func() {
+			in.members = s.memberExposure(ctx, f.ResourceID, in.deps)
+		}, unknown: func() { in.members = groupMembers{} }})
+	}
 	return in
 }
 
@@ -186,10 +204,17 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 	if pack.Exposure.EdgeTier == asset.PublicAccessConfirmed {
 		pack.Exposure.InternetFacing = true
 	}
-	if peers := in.peers; len(peers) > 0 {
-		if len(peers) >= finding.DefaultLimit {
-			peersKnown = false
+	pack.Exposure.MemberTier, pack.Exposure.MemberExposed, pack.Exposure.MemberComplete = in.members.tier, in.members.exposed, in.members.complete
+	if len(in.peers) >= finding.DefaultLimit {
+		// The page is cut, so the flags rest on the CSPM read alone.
+		peersKnown = peersKnown && in.flagPeersKnown
+		for _, p := range in.flagPeers {
+			if p.ID != f.ID && !p.Resolved() {
+				pack.Exposure.applyPeerFlags(p, f.ResourceID)
+			}
 		}
+	}
+	if peers := in.peers; len(peers) > 0 {
 		// Collect all peers (excluding self), sort by score descending so the
 		// highest-risk co-located findings land in the capped slice.
 		all := make([]finding.Finding, 0, len(peers))
@@ -210,14 +235,7 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 					Title:     truncate(p.Title, 60),
 				})
 			}
-			switch {
-			case enrich.ConfirmsResourceExposure(p, f.ResourceID):
-				pack.Exposure.InternetFacing = true
-			case enrich.ConfirmsPublicRepository(p, f.ResourceID):
-				pack.Exposure.PublicRepository = true
-			case p.Type == "ciem_privesc":
-				pack.Exposure.PrivescPeer = true
-			}
+			pack.Exposure.applyPeerFlags(p, f.ResourceID)
 		}
 	}
 	pack.Exposure.PeersKnown = peersKnown
@@ -270,6 +288,33 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 	pack.Impact = assessImpact(pack, seed, in.deps, in.depsKnown)
 
 	return pack
+}
+
+// applyPeerFlags sets the exposure flag a current peer finding on resourceID
+// carries, if any.
+func (e *ExposureFlags) applyPeerFlags(p finding.Finding, resourceID string) {
+	switch {
+	case enrich.ConfirmsResourceExposure(p, resourceID):
+		e.InternetFacing = true
+	case enrich.ConfirmsPublicRepository(p, resourceID):
+		e.PublicRepository = true
+	case p.Type == "ciem_privesc" && p.ResourceID == resourceID:
+		e.PrivescPeer = true
+	}
+}
+
+// flagPeers reads the resource's CSPM findings, the only source of an exposure
+// flag (an exposure check, a public repository, a ciem_privesc path), for a
+// resource whose full peer read hit its cap on other findings. known is false
+// when this read failed or hit the cap too.
+func (s *Service) flagPeers(ctx context.Context, resourceID string) ([]finding.Finding, bool) {
+	peers, err := s.peers.List(ctx, finding.Filter{ResourceID: resourceID, Source: "cspm", Limit: finding.DefaultLimit})
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("resource_id", resourceID).
+			Msg("respond: exposure peer findings query failed — exposure flags unmeasured")
+		return nil, false
+	}
+	return peers, len(peers) < finding.DefaultLimit
 }
 
 // bestEffortRead is one read a pack takes, and what it reports when the read

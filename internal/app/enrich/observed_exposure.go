@@ -8,45 +8,58 @@ import (
 )
 
 // ExposureTierReader reads a resource's internet-exposure tier by the rule the
-// finding detail's "public access observed" uses (respond's context pack reads
-// the same method). asset.Service implements it.
+// finding detail's public-access pills use (respond's context pack reads the
+// same method). asset.Service implements it.
 type ExposureTierReader interface {
 	ExposureAssessByID(ctx context.Context, id string) (string, asset.ExposureUnknown, error)
 }
 
-// publicAccessObserved reports observed (not modeled) public access on the
-// finding's resource: its own check established a public endpoint or grant
-// (isExposure), or the resource carries a confirmed exposed_to_internet edge.
-// A nil reader, a failed read or an unknown tier is not an observation.
-func publicAccessObserved(ctx context.Context, r ExposureTierReader, f finding.Finding) bool {
-	if isExposure(f) {
-		return true
+// publicAccess is asset.PublicAccessOf for the finding's resource: its own
+// check's observation (isExposure) weighed against the resource's exposure
+// tier. A nil reader, a failed read or an unknown tier is an unread tier,
+// which leaves the check's own observation standing and adds none.
+func publicAccess(ctx context.Context, r ExposureTierReader, f finding.Finding) string {
+	tier, known := "", false
+	if r != nil && f.ResourceID != "" {
+		t, why, err := r.ExposureAssessByID(ctx, f.ResourceID)
+		tier, known = t, err == nil && why == ""
 	}
-	if r == nil || f.ResourceID == "" {
-		return false
-	}
-	tier, why, err := r.ExposureAssessByID(ctx, f.ResourceID)
-	return err == nil && why == "" && tier == asset.PublicAccessConfirmed
+	return asset.PublicAccessOf(isExposure(f), tier, known)
 }
 
-// ObservedExposureNoExploitEvidence is the routine reason for a finding with
-// observed public access and no exploitability evidence. The must-fix lens
-// promotes on exploitability, and public access alone is not that, so the class
-// stays routine; but the bare "no exploitability evidence" reason would hide that
-// the resource is open to the internet now, so this one says both.
-const ObservedExposureNoExploitEvidence = "public access observed, but no exploitability evidence (no KEV, no privilege-escalation path), so not promoted; the score carries the exposure"
+// ObservedExposureNoExploitEvidence and PossibleExposureNoExploitEvidence are
+// the routine reasons for a finding with observed or possible public access
+// and no exploitability evidence (finding.MustFixReasonPublicAccess*).
+const (
+	ObservedExposureNoExploitEvidence = finding.MustFixReasonPublicAccessObserved
+	PossibleExposureNoExploitEvidence = finding.MustFixReasonPublicAccessPossible
+)
 
-// observedExposureReason swaps the routine no-exploitability reason for
-// ObservedExposureNoExploitEvidence when public access was observed. Every
-// other class and reason passes through.
+// observedExposureReason swaps the routine no-exploitability reason for the
+// one naming the resource's public access, observed or possible. Every other
+// class and reason passes through.
 func observedExposureReason(ctx context.Context, r ExposureTierReader, f finding.Finding, class, reason string) string {
-	if class != MustFixRoutine || reason != NoExploitabilityEvidence || !publicAccessObserved(ctx, r, f) {
+	if class != MustFixRoutine || reason != NoExploitabilityEvidence {
 		return reason
 	}
-	return ObservedExposureNoExploitEvidence
+	switch publicAccess(ctx, r, f) {
+	case asset.PublicAccessObserved:
+		return ObservedExposureNoExploitEvidence
+	case asset.PublicAccessPossibly:
+		return PossibleExposureNoExploitEvidence
+	}
+	return reason
 }
 
 // observedExposureDetail is the direct-exposure reach factor's detail when
 // public access was observed, so the factor does not call observed evidence a
 // modeled path.
 const observedExposureDetail = "public access observed (directly internet-facing)"
+
+// The exposure type factor's details, by the public-access verdict: a check
+// that saw a public endpoint on a resource the exposure rules grade possible
+// is not an observation.
+const (
+	exposureTypeObservedDetail = "observed public endpoint or grant on the resource"
+	exposureTypePossibleDetail = "public endpoint or grant on the resource, graded possible (not confirmed) by the exposure rules"
+)

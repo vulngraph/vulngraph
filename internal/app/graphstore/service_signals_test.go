@@ -58,6 +58,30 @@ func kevIDs(t *testing.T, svc *Service) []string {
 	return ids
 }
 
+// An image read max_score 0 in Cypher while its packages carried findings
+// scoring 55: its vulnerabilities are keyed to the packages, which the graph
+// does not roll in, so its max_score is unknown, never a measured 0. A
+// resource whose risk is its own findings reads its max_score as known.
+func TestMaxScoreKnown_ImageRiskIsHeldByItsPackages(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "svc-1", Name: "web", Type: "ecs_service", Provider: "aws"},
+		{ID: "img-1", Name: "web-image", Type: "container_image", Provider: "aws"},
+	}
+	edges := []asset.Edge{{SrcID: "svc-1", SrcType: "ecs_service", DstID: "img-1", DstType: "container_image",
+		EdgeType: "runs_image", Properties: map[string]string{}}}
+	svc, err := Open(64, 0, "")
+	require.NoError(t, err)
+	t.Cleanup(svc.Close)
+	require.NoError(t, svc.SyncFromSources(context.Background(), 0, stubAssets{assets}, stubEdges{edges}, stubSignals{map[string]NodeSignals{}}))
+	res, err := svc.RunCypher(context.Background(), `MATCH (n:Asset) WHERE n.id IN ['svc-1', 'img-1'] RETURN n`, 10, 10)
+	require.NoError(t, err)
+	known := map[string]bool{}
+	for _, n := range res.Nodes {
+		known[n.ID] = n.MaxScoreKnown
+	}
+	require.Equal(t, map[string]bool{"svc-1": true, "img-1": false}, known)
+}
+
 func cachedSignals(t *testing.T, svc *Service, id string) NodeSignals {
 	t.Helper()
 	v, ok := svc.nodeSignalsCache.Load(id)

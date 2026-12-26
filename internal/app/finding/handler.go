@@ -90,6 +90,10 @@ type findingResponse struct {
 	// read it together with enrichment_state.
 	MustFixClass  string `json:"must_fix_class"`
 	MustFixReason string `json:"must_fix_reason,omitempty"`
+	// PublicAccess is the public-access verdict enrichment stored with a
+	// routine class (PublicAccessShown): observed, possible, or absent. A list
+	// row's badge reads it instead of calling an exposed resource not urgent.
+	PublicAccess string `json:"public_access,omitempty"`
 
 	// Lifecycle. last_recorded_at is when the finding's observation was last
 	// written (finding.Finding.LastRecordedAt): it can trail the latest sync that
@@ -188,6 +192,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			EnrichmentState: f.EnrichmentStateAt(now), EnrichedAt: lifecycleTime(f.EnrichedAt),
 			SafetyClass: f.SafetyClass, Dependents: f.Dependents, Unused: f.Unused, FixTarget: f.FixTarget,
 			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(),
+			PublicAccess:   f.PublicAccessShown(),
 			LastRecordedAt: lifecycleTime(f.LastRecordedAt), ResolvedAt: lifecycleTime(f.ResolvedAt),
 			ResolutionReason: f.ResolutionReason,
 			OwnerTeam:        f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,

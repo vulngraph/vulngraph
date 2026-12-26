@@ -229,7 +229,7 @@ function askAI(a: AssetRow) {
 function RiskCell({ a }: { a: AssetRow }) {
   if (!a.risk_known) {
     return <span className="text-[11px] text-text-3" title={a.risk_unknown_reason || "The finding rollup could not be read"}>
-      {a.risk_unknown_reason ? "see packages" : "unknown"}
+      {!a.risk_unknown_reason ? "unknown" : a.type === "container_image" ? "see packages" : "not scored yet"}
     </span>;
   }
   if (a.finding_count === 0) return <span className="text-[11px] text-text-3" title="No open findings">—</span>;

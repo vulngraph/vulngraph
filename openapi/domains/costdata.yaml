@@ -128,7 +128,8 @@ components:
           resources exist and none could be priced), and `monthly_is_floor` is
           true when the real figure can only be higher. Vulngraph never acts on
           these (ADR 087): `action` is guidance for a person. MCP
-          get_cost_summary returns this same body as `savings`.
+          get_cost_summary returns this body as `savings`, with `items` paged
+          apart as `savings_items` and counted in `items_total`.
         responses:
           '200':
             description: Savings opportunities.

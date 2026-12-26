@@ -62,7 +62,7 @@ func TestBlastSeedTypeLabelsWithoutATypeColumnHoldOneType(t *testing.T) {
 
 // unmodeledExits have attack exits, but none to what they front:
 // graphschema declares them unwalkable with the reason.
-var unmodeledExits = map[string]bool{"elastic_ip": true}
+var unmodeledExits = map[string]bool{"elastic_ip": true, "api_gateway": true}
 
 // TestBlastSinkTypesMatchProducers: every asset type the producers emit is
 // walkable exactly when some walked edge leads an attacker out of it to

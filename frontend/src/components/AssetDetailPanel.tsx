@@ -361,14 +361,22 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
   }
 
   const worstFinding = topFindings.reduce((max, f) => Math.max(max, f.score ?? 0), 0);
-  const findingTotal = a?.finding_count ?? topFindings.length;
+  // An unmeasured rollup's finding_count is no count: the loaded list stands
+  // in, at least that many while more pages remain, and its worst score is no
+  // measured worst.
+  const loadedFindings = findings.data?.pages.reduce((n, p) => n + p.items.length, 0) ?? 0;
+  const riskKnown = !!a?.risk_known;
+  const findingTotal = riskKnown ? a!.finding_count : loadedFindings;
+  const totalText = `${findingTotal}${!riskKnown && findings.hasNextPage ? "+" : ""} finding${findingTotal !== 1 ? "s" : ""}`;
   const findingsSummary = findings.isLoading
     ? "Loading…"
     : findings.isError
       ? "Findings unavailable"
-      : findingTotal === 0
+      : findingTotal === 0 && !findings.hasNextPage
       ? "No findings"
-      : `${findingTotal} finding${findingTotal !== 1 ? "s" : ""}${worstFinding > 0 ? ` · worst ${worstFinding}` : ""}`;
+      : riskKnown
+      ? `${totalText}${worstFinding > 0 ? ` · worst ${worstFinding}` : ""}`
+      : `${totalText} · risk not measured`;
 
   // The count is the server's (reachable), the one MCP and the finding page
   // state; the list below only names the first few.
@@ -516,7 +524,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                     <ScoreBadge score={f.score} band={f.score_band} />
                   )}
                   <SeverityBadge severity={f.severity} />
-                  <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
+                  <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.public_access} />
                   <span
                     className="min-w-0 flex-1 truncate text-[12px] text-text-2"
                     title={f.title}
@@ -570,6 +578,11 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
             </Disclosure>
 
             {/* Change history — collapsed by default, matches AssetDetail.tsx */}
+            {changes.isError && (
+              <Disclosure label="Change history" summary="not read">
+                <ErrorNote message="Change history not read: this asset's changes are unknown, not none." />
+              </Disclosure>
+            )}
             {changeItems.length > 0 && (
               <Disclosure
                 label="Change history"

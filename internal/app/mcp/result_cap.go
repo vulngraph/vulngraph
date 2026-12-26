@@ -70,6 +70,9 @@ type resultShape struct {
 	// unit is the entry key whose distinct values limit counts (accounts for
 	// list_note_suggestions); empty when limit counts entries.
 	unit string
+	// count is the top-level member that counts the entries of the paged
+	// list; a cut rewrites it to the kept count.
+	count string
 	// narrow, when set, is the tool's own narrowing advice for a call.
 	narrow func(args map[string]any) string
 }
@@ -77,7 +80,7 @@ type resultShape struct {
 // shapeOf is the shape of one call of t. A form of the tool its cursor does not
 // page (pagesFor "") takes neither cursor nor limit.
 func shapeOf(t tool, callArgs map[string]any) resultShape {
-	s := resultShape{args: map[string]bool{}, set: map[string]bool{}, callArgs: callArgs, pages: t.pages, unit: t.pageUnit, narrow: t.narrow}
+	s := resultShape{args: map[string]bool{}, set: map[string]bool{}, callArgs: callArgs, pages: t.pages, unit: t.pageUnit, count: t.pageCount, narrow: t.narrow}
 	props, _ := t.InputSchema["properties"].(map[string]any)
 	for k := range props {
 		s.args[k] = true

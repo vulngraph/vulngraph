@@ -484,3 +484,48 @@ func TestWhereText(t *testing.T) {
 	assert.Equal(t, "a, b, c and 2 more", listSome([]string{"a", "b", "c", "d", "e"}))
 	assert.Equal(t, "Fix it now.", firstSentence("Fix it now. Then check."))
 }
+
+// A security group's exposure line names its exposed member instead of
+// "unknown: no exposure rule covers this kind of resource".
+func TestWhere_SecurityGroupNamesItsExposedMember(t *testing.T) {
+	fc := FindingContext{ContextPack: respond.ContextPack{
+		Finding: finding.Finding{Source: "cspm", ResourceType: "security_group", ResourceID: "sg-1", Title: "SSH open to the world"},
+		Exposure: respond.ExposureFlags{PeersKnown: true, EdgeUnknown: asset.ExposureUnknownNotEvaluated,
+			MemberTier: asset.PublicAccessConfirmed, MemberExposed: []string{"i-1"}},
+		Blast: respond.BlastSummary{Known: true},
+	}}
+	w := buildWhere(fc, false)
+	assert.Equal(t, WhereYes, w.Exposure.State)
+	assert.Equal(t, "yes: a resource in the group is internet-exposed (confirmed)", w.Exposure.Text)
+	assert.Equal(t, []WhereLink{{Label: "i-1", Kind: WhereLinkAsset, ID: "i-1"}}, w.Exposure.Links)
+
+	fc.Exposure.MemberTier, fc.Exposure.MemberComplete = asset.PublicAccessPossible, true
+	assert.Equal(t, "possibly: a resource in the group allows internet access, but no path is confirmed", buildWhere(fc, false).Exposure.Text)
+	fc.Exposure.MemberComplete = false
+	assert.Equal(t, "possibly: a resource in the group allows internet access (not every member was read)", buildWhere(fc, false).Exposure.Text,
+		"a partial read claims nothing about the members it did not read")
+
+	fc.Exposure.MemberTier, fc.Exposure.MemberExposed = "", nil
+	assert.Equal(t, WhereUnknown, buildWhere(fc, false).Exposure.State, "no exposed member is still unknown")
+}
+
+// A package whose must-fix reason rests on a modeled internet path, run by
+// workloads the lineage read grades possible, is possibly exposed: the modeled
+// path can rest on a possible-tier entry alone, so it is never a confident yes.
+func TestWhere_PackageOnPossibleTierWithModeledPathIsPossible(t *testing.T) {
+	fc := installed(asset.Locations{Images: images("2.0")})
+	fc.Finding.MustFixClass = "must_fix"
+	fc.Finding.MustFixReason = "vulnerable package deployed to a workload with a modeled internet path (supply-chain lineage)"
+	require.True(t, transitivelyReachable(fc.Finding), "the reason is the one the audit saw")
+	fc.SupplyChain = &respond.SupplyChainPath{ExposureKnown: true, ExposureTier: asset.PublicAccessPossible,
+		Workloads: []respond.WorkloadSummary{{ID: "svc/api"}}}
+	fc.Exposure = respond.ExposureFlags{PeersKnown: true, EdgeKnown: true, EdgeTier: asset.PublicAccessPossible}
+
+	w := buildWhere(fc, false)
+	assert.Equal(t, WherePossible, w.Exposure.State)
+	assert.Equal(t, "possibly: a workload running it allows internet access, but no path is confirmed", w.Exposure.Text)
+
+	fc.SupplyChain.ExposureTier = respond.ExposureModeledPath
+	fc.Exposure.EdgeTier = respond.ExposureModeledPath
+	assert.Equal(t, WhereYes, buildWhere(fc, false).Exposure.State, "a path no graded tier contradicts still reads yes")
+}

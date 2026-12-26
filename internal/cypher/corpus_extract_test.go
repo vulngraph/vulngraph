@@ -214,7 +214,7 @@ func dspmCorpus(t *testing.T) []corpusEntry {
 	ev.values["dspmVaultPredicate"] = "(a.type IN [" + strings.Join(quoted, ", ") + "])"
 
 	var out []corpusEntry
-	for _, name := range []string{"dspmAttrQuery", "dspmClassQuery", "dspmTotalQuery"} {
+	for _, name := range []string{"dspmAttrQuery", "dspmClassQuery", "dspmConfidenceQuery", "dspmTotalQuery"} {
 		out = append(out, corpusEntry{name, ev.mustEval(t, name)})
 	}
 	template := sprintfTemplate(t, f, "dspmStoresQuery")

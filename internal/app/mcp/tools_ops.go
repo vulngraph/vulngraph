@@ -36,10 +36,12 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 		Name:        "list_drift_events",
 		Annotations: annRead,
 		pages:       "events",
+		pageCount:   "returned",
 		Description: "Inventory changes (new assets, new exposures, removed exposures, changed assets) within a lookback window, newest first, as GET /api/drift/events, " +
-			"each with its open-finding count (findings_known false means the findings were not read, not that there are none). " +
+			"each with its open-finding count (findings_known false means the findings were not read, not that there are none) and worst score (score_known false means max_score measures nothing: unread, or every open finding is unscored yet). " +
 			"One page at a time: pass next_cursor back as cursor for the next page, present while the window holds more; until ends the window at a time, and kind narrows the read itself, so the limit applies to that kind alone. " +
 			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means more changes exist than are shown: page on with next_cursor. " +
+			"A page over the response cap is shortened: returned is then the events kept, and next_cursor is left out (response_truncated.next_cursor_dropped) because it would skip the dropped events, so follow its how_to_page rather than stopping. " +
 			"For a credential limited to some accounts, only events of those accounts are returned.",
 		InputSchema: objSchema(map[string]any{
 			"since":  strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 24h, max 720h)"),

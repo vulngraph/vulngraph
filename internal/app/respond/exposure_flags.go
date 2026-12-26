@@ -18,9 +18,11 @@ type ExposureFlags struct {
 	// resource: its source is disclosed. It is never folded into
 	// InternetFacing, since a public repository is not a reachable runtime.
 	PublicRepository bool
-	// PeersKnown means the peer read completed below its result cap, or
-	// the finding has no resource to query. Positive flags still stand when
-	// another peer might have gone unobserved.
+	// PeersKnown means the flag-bearing peers were all read: the peer read
+	// completed below its result cap, or, when it hit the cap, the CSPM-only
+	// read (the only findings that carry a flag) did; or the finding has no
+	// resource to query. Positive flags still stand when another peer might
+	// have gone unobserved.
 	PeersKnown bool
 	// EdgeTier is the strongest tier on the resource's exposed_to_internet
 	// edges (asset.PublicAccessConfirmed, PublicAccessPossible), or
@@ -36,6 +38,15 @@ type ExposureFlags struct {
 	// sweep, and keeps every other reason as context (fingerprintParts). Not
 	// served: EdgeKnown says it is unknown to a reader.
 	EdgeUnknown asset.ExposureUnknown `json:"-"`
+	// MemberTier is, for a security group no exposure rule grades, the
+	// strongest exposure claim among its members (confirmed or possible) and
+	// MemberExposed the members at it: what the group's rules expose. ""
+	// says nothing, since membership edges do not model every member.
+	// MemberComplete says every member the membership edges name was read;
+	// false, a possible tier is no statement about the rest.
+	MemberTier     string   `json:"-"`
+	MemberExposed  []string `json:"-"`
+	MemberComplete bool     `json:"-"`
 }
 
 // Measured reports whether both evidence sources were read, so that the absence
@@ -48,12 +59,18 @@ func (e ExposureFlags) PossiblyExposed() bool {
 	return e.EdgeKnown && e.EdgeTier == asset.PublicAccessPossible
 }
 
-// ObservedPublicAccess reports public access a reader may call observed:
-// InternetFacing, unless the resource's exposure edges grade it only possible.
-// An exposure finding's check can see a public endpoint that the exposure
-// rules, weighing what guards it, grade possible; that is then possible.
+// PublicAccess is asset.PublicAccessOf over these flags: observed, possible
+// or "". An exposure finding's check can see a public endpoint that the
+// exposure rules, weighing what guards it, grade possible; that is then
+// possible, as enrichment's stored reason and factor say.
+func (e ExposureFlags) PublicAccess() string {
+	return asset.PublicAccessOf(e.InternetFacing, e.EdgeTier, e.EdgeKnown)
+}
+
+// ObservedPublicAccess reports public access a reader may call observed
+// (PublicAccess).
 func (e ExposureFlags) ObservedPublicAccess() bool {
-	return e.InternetFacing && !e.PossiblyExposed()
+	return e.PublicAccess() == asset.PublicAccessObserved
 }
 
 // ExposureModeledPath is the rolled-up exposure tier of a package whose
@@ -74,7 +91,7 @@ func (e ExposureFlags) ModeledReach() bool {
 // "false" for "the identity is not privileged".
 func (e ExposureFlags) Observations() (internetFacing, privescPeer string) {
 	switch {
-	case e.InternetFacing:
+	case e.ObservedPublicAccess():
 		internetFacing = "true"
 	case e.PossiblyExposed():
 		internetFacing = "possible"

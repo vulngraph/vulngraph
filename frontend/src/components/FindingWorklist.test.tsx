@@ -41,3 +41,26 @@ test("the must-fix evidence column is kept at phone width; only Resource drops",
   const resource = screen.getAllByTitle(base.resource_id)[0].closest("td")!;
   expect(resource).toHaveClass("vg-col-optional");
 });
+
+// A routine finding on an exposed resource reads what enrichment stored for it,
+// as the finding page does, never "Not urgent".
+test("a list row's urgency badge carries the stored public-access verdict", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings", () =>
+      HttpResponse.json({
+        items: [
+          { ...base, id: "f1", title: "ALB is internet-facing", must_fix_class: "routine", public_access: "possible" },
+          { ...base, id: "f2", title: "Lambda URL is public", must_fix_class: "routine", public_access: "observed" },
+          { ...base, id: "f3", title: "Bucket versioning off", must_fix_class: "routine" },
+        ],
+        next_cursor: "",
+      }),
+    ),
+  );
+  renderApp("/investigate/findings");
+
+  expect(await screen.findByText(/Possibly exposed · no exploit evidence/)).toBeInTheDocument();
+  expect(screen.getByText(/^Exposed · no exploit evidence/)).toBeInTheDocument();
+  expect(screen.getAllByText(/Not urgent/)).toHaveLength(1);
+});

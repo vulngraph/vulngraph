@@ -2828,7 +2828,7 @@ export interface paths {
         };
         /**
          * Idle resources priced as estimated monthly savings
-         * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this same body as `savings`.
+         * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this body as `savings`, with `items` paged apart as `savings_items` and counted in `items_total`.
          */
         get: operations["listCostOpportunities"];
         put?: never;
@@ -2938,9 +2938,9 @@ export interface components {
             domain?: string;
             /** @description The graph's stored base score before propagation, not the asset's risk: the correlate sweep raises it to 80 (critical) or 60 (high) from the asset's worst open finding, and CIEM raises it from privilege-escalation paths; otherwise it is 0, including for an asset whose worst finding is medium. The asset's risk is max_score. */
             graph_base_score: number;
-            /** @description False when the finding rollup could not be read, or for a container image whose package findings were not rolled in (every list row; risk_unknown_reason says so); finding_count, max_score and risk_band are then unmeasured, never 0. */
+            /** @description False when the finding rollup could not be read, for a container image whose package findings were not rolled in (every list row), or when every open finding on the asset is unscored (never enriched); risk_unknown_reason names the last two. finding_count, max_score and risk_band are then unmeasured: they are sent as 0 and empty, never a partial rollup, and mean nothing. */
             risk_known: boolean;
-            /** @description Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them. */
+            /** @description Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them; or no open finding on the asset is scored yet. */
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
@@ -3085,7 +3085,7 @@ export interface components {
             rank_window?: number;
             /** @description The ranking stopped at its window, the top 2000 of the type, else the kind, filtered (estate-wide with neither): lower-ranked assets are not in the order or the selection. Always true for an account-limited MCP caller, since the ranking is read across accounts. */
             rank_truncated?: boolean;
-            /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk. A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
+            /** @description Beside a ranking or a finding filter (kev, must_fix, risk_band, min_risk), the asset types it cannot place by their risk, among those the kind and type filters can list (absent on a list that holds none of them). A container image's findings sit on the packages it ships, so its place reflects only its own findings, and a filter does not select an image by the KEV or must-fix findings its packages carry. */
             rank_unranked_types?: string[];
             /** @description An environment or owner filter read its bound of rows before the page filled; next_cursor continues the scan and a short page is not the end. */
             scan_partial?: boolean;
@@ -3669,10 +3669,12 @@ export interface components {
             created_at_source?: string;
             /** @description Open findings on this asset. Meaningful only when findings_known is true. */
             findings_count: number;
-            /** @description Worst enriched score (0 = none). Meaningful only when findings_known is true. */
+            /** @description Worst enriched score. Meaningful only when score_known is true. */
             max_score: number;
             /** @description False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. */
             findings_known: boolean;
+            /** @description False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0. True with findings_count 0 is a measured 0. */
+            score_known: boolean;
             /** @description Human-readable explanation of the change. */
             why?: string;
             old_value?: string;
@@ -4096,6 +4098,11 @@ export interface components {
             /** @description Compact "why you must fix this now" evidence, e.g. "internet-reachable (2 hops) · KEV · blast 42". */
             must_fix_reason?: string;
             /**
+             * @description With a routine must_fix_class: the public-access verdict enrichment stored (observed or possible, by the same rule as the finding context's exposure.public_access), so a list row does not call an exposed resource not urgent. Absent otherwise.
+             * @enum {string}
+             */
+            public_access?: "observed" | "possible";
+            /**
              * Format: date-time
              * @description When the finding's observation was last written: on first detection, on any change, and otherwise at most once every 24 hours while re-observations change nothing. Not a per-sync heartbeat: a finding the latest sync re-confirmed can read up to about a day older, so use the connector's last_success_at for source freshness. Absent until first written.
              */
@@ -4477,6 +4484,11 @@ export interface components {
                  * @enum {string}
                  */
                 edge_tier?: "confirmed" | "possible" | "reachable" | "none";
+                /**
+                 * @description The one public-access verdict: observed (a confirmed exposure tier, or an exposure check the exposure rules did not grade down) or possible (the exposure rules grade the resource possible, even when a check saw a public endpoint). Absent for neither. The stored must-fix reason and the exposure score factor use the same rule.
+                 * @enum {string}
+                 */
+                public_access?: "observed" | "possible";
                 /** @description The CIEM privilege tier of an identity resource, graded from its own permissions: admin, can_escalate_to_admin, high or standard. unknown means its permissions were not fully read or evaluated. Absent for a resource that is not an identity. Only standard means the identity is not privileged. */
                 privilege_tier?: string;
             };
@@ -5956,8 +5968,10 @@ export interface components {
             score?: number;
             /** @description True when score is the graph risk read from the node's own score column. Absent is unknown: a label with no score column, a Package (whose score is a finding score), or a read that does not carry the graph score. Show unknown, never 0. */
             score_known?: boolean;
-            /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. */
+            /** @description Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. Omitted at 0: read it with max_score_known. */
             max_score?: number;
+            /** @description True when max_score is the node's worst finding score, so an omitted max_score is a measured 0. Absent is unknown, never clean: a label with no max_score column, or a container image, whose vulnerabilities are keyed to the packages it ships and are not rolled into the graph. */
+            max_score_known?: boolean;
             /** @description Count of privilege-escalation (ciem_privesc) findings on the asset. */
             privesc_count?: number;
             /**
@@ -6236,12 +6250,13 @@ export interface components {
                 /** @description Stores with no sensitive class. */
                 internal: number;
             };
+            /** @description How sensitivity was reached for the sensitive stores only, each store once at its strongest sensitive class, so asserted + inferred + unknown = stores.sensitive. Credential vaults are not counted here, unlike classes[].asserted, and classes[] counts a store once per class. */
             confidence: {
                 /** @description Class came from an operator tag or the resource type. */
                 asserted: number;
                 /** @description Class came from a resource-name pattern — a lead, not a finding. */
                 inferred: number;
-                /** @description Edge with no confidence recorded. */
+                /** @description Store with no confidence recorded on any of its sensitive classes. */
                 unknown: number;
             };
             exposure: {

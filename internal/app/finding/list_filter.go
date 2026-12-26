@@ -92,10 +92,10 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		}
 		f.MinScore = uint8(n)
 	}
-	for _, id := range strings.Split(q.Get("ids"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			f.IDIn = append(f.IDIn, id)
-		}
+	f.IDIn = splitIDs(q.Get("ids"))
+	if q.Has("ids") && len(f.IDIn) == 0 {
+		// "," or " , " names no finding: dropping the filter would return every one.
+		return Filter{}, errors.New("ids names no finding id; omit it to apply no ids filter")
 	}
 	if len(f.IDIn) > MaxFindingIDs {
 		return Filter{}, fmt.Errorf("ids names at most %d finding ids", MaxFindingIDs)
@@ -162,21 +162,35 @@ func parseCheckFilters(q url.Values, f *Filter) error {
 		f.Provider = p
 	}
 	f.Search = strings.TrimSpace(q.Get("q"))
+	if q.Get("q") != "" && f.Search == "" {
+		// A blank search searches nothing; dropping it would return every finding.
+		return errors.New("q is only whitespace; omit it to search nothing")
+	}
 	if len(f.Search) > maxSearchLen {
 		return fmt.Errorf("q must be at most %d characters", maxSearchLen)
 	}
 	if f.Search != "" && utf8.RuneCountInString(f.Search) < minSearchLen {
 		return fmt.Errorf("q must be at least %d characters", minSearchLen)
 	}
-	for _, id := range strings.Split(q.Get("checks"), ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			f.CheckIDIn = append(f.CheckIDIn, id)
-		}
+	f.CheckIDIn = splitIDs(q.Get("checks"))
+	if q.Has("checks") && len(f.CheckIDIn) == 0 {
+		return errors.New("checks names no check id; omit it to apply no checks filter")
 	}
 	if len(f.CheckIDIn) > maxCheckIDs {
 		return fmt.Errorf("checks names at most %d check ids", maxCheckIDs)
 	}
 	return nil
+}
+
+// splitIDs reads a comma-separated id list, dropping blank entries.
+func splitIDs(raw string) []string {
+	var out []string
+	for _, id := range strings.Split(raw, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // NextCursor is the resume token for the page just read, or "" on the last

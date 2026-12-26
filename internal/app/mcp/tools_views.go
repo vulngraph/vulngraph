@@ -50,13 +50,16 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			"truncated true means more checks exist than items: page on with cursor (next_cursor of the previous page, present while more remain). The counts come first. " +
 			"Optional source narrows it. Not available to a credential limited to some accounts: the groups cover the whole estate.",
 		InputSchema: objSchema(map[string]any{
-			"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical)"),
+			"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical); an unknown source is refused with the known ones"),
 			"limit":  intProp(fmt.Sprintf("max checks returned (1-%d, default %d)", maxRowLimit, defaultRowLimit)),
 			"cursor": strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			source, err := optionalString(args, "source")
 			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			if err := enumArg(args, "source", finding.KnownSources()); err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
 			limit, err := rowLimit(args)

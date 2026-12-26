@@ -155,6 +155,23 @@ func TestEnrich_BeliefCarriesThePageFloor(t *testing.T) {
 	require.False(t, bf.in.PageFloor, "no page floor without a page-level source")
 }
 
+// A fleet-canonical package copy of a KEV is capped below page so the fleets
+// carry the page once each. Its belief must follow the cap, not confirm the
+// copy at critical on a page floor its score does not have.
+func TestEnrich_BeliefDropsAPageFloorTheRootCauseCapOverrode(t *testing.T) {
+	bf := &fakeBeliefFormer{}
+	rootCause := fakeSource{name: "supply_chain_exposure", factor: Factor{Source: "supply_chain_exposure", RootCause: true}, applied: true}
+	svc := NewService(&fakeFindingWriter{}, &fakeSignalRepo{}, []Source{BaseSeverity{}, KEV{}, rootCause}, WithBeliefFormer(bf))
+	f := finding.Finding{ID: "f-pkg", CheckID: "CVE-2021-44228", KnownExploited: true, ResourceID: "pkg:deb/ubuntu/openssl@3.0.2",
+		ResourceType: "package", Severity: finding.SeverityHigh}
+
+	score, err := svc.Enrich(context.Background(), f)
+	require.NoError(t, err)
+	require.NotEqual(t, BandPage, score.Band)
+	require.True(t, bf.called)
+	require.False(t, bf.in.PageFloor, "the root-cause cap overrode the KEV page floor")
+}
+
 func TestEnrich_KEVReReadErrorFailsEnrich(t *testing.T) {
 	fw := &fakeFindingWriter{readErr: errors.New("ch down")}
 	svc := NewService(fw, &fakeSignalRepo{}, nil)

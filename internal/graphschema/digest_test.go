@@ -14,7 +14,10 @@ import (
 // 16500: the IamRole admin signal (is_admin, admin_known).
 // 16650: admin_unless_scp beside it.
 // 16654: the merged batch's library notes.
-const digestCharCap = 16654
+// 16941: internet_hops says a possible-tier exposure reads 1, and which
+// exposure edge to match instead (ExposedToInternetK8sWorkload on a K8sWorkload);
+// max_score is not a container image's risk.
+const digestCharCap = 16941
 
 func TestDigestSizeCap(t *testing.T) {
 	assert.LessOrEqual(t, len(Digest()), digestCharCap, "the agent digest outgrew its cap")

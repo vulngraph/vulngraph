@@ -173,11 +173,11 @@ export function Home() {
       (b.detected_at > a.detected_at ? 1 : -1)
     )
     .slice(0, 6);
-  // /api/drift/events hard-caps at 200 with no total field returned — a length
-  // of exactly 200 is the cap being hit, not a true count, so it's disclosed
+  // /api/drift/events returns no total: a page the server cut (truncated, which
+  // it can set below the 200 limit) is a floor, not a count, so it's disclosed
   // with a "+" rather than presented as an exact population.
   const driftTotal = allDrift.length;
-  const driftAtCap = driftTotal >= 200;
+  const driftAtCap = Boolean(drift.data?.truncated) || driftTotal >= 200;
   const newExposures = exposures.data?.events.length ?? 0;
   const exposuresLabel = !exposures.data
     ? exposures.isError ? "newly exposed: unknown" : undefined
@@ -379,7 +379,7 @@ export function Home() {
         <section>
           <SectionHeader
             title="Recent changes"
-            note={`${fmt(driftTotal)}${driftAtCap ? "+" : ""} inventory and exposure change${driftTotal !== 1 ? "s" : ""} in the last 24 hours${driftAtCap ? " (capped at 200)" : ""}`}
+            note={`${fmt(driftTotal)}${driftAtCap ? "+" : ""} inventory and exposure change${driftTotal !== 1 ? "s" : ""} in the last 24 hours${driftAtCap ? " (capped: open Drift for every change)" : ""}`}
             linkLabel="View all changes"
             href="/investigate/drift"
           />

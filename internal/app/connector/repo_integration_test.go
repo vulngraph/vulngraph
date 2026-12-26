@@ -427,6 +427,45 @@ func TestPGRepo_UnreadPublicIPKeepsTheStoredAddress(t *testing.T) {
 	require.Equal(t, "20.1.2.3", prev)
 }
 
+// An account whose stored name was its ID resolving to its alias is no rename:
+// prev_name takes the alias, so drift reads no name change. A later real
+// rename still rotates as usual.
+func TestPGRepo_PlaceholderNameResolvingIsNoRename(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(NewPGRepo(pool), cipher)
+	suffix := time.Now().Format("150405.000000")
+	c, err := svc.Create(ctx, TypeAWS, "alias-"+suffix, map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", c.ID)
+		require.NoError(t, err)
+	})
+	id := "aws:111111111111"
+	names := func() (curr, prev string) {
+		require.NoError(t, pool.QueryRow(ctx,
+			"SELECT curr_name, prev_name FROM connector_asset_hashes WHERE connector_id = $1 AND asset_id = $2",
+			c.ID, id).Scan(&curr, &prev))
+		return curr, prev
+	}
+
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{{AssetID: id, Hash: "h1", AssetName: "111111111111"}}))
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{{AssetID: id, Hash: "h2", AssetName: "example-staging"}}))
+	curr, prev := names()
+	require.Equal(t, "example-staging", curr)
+	require.Equal(t, curr, prev, "an ID resolving to its alias is not a rename")
+
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{{AssetID: id, Hash: "h3", AssetName: "example-prod"}}))
+	curr, prev = names()
+	require.Equal(t, "example-prod", curr)
+	require.Equal(t, "example-staging", prev, "a real rename still rotates")
+}
+
 func TestPGRepo_DiskScanMode(t *testing.T) {
 	ctx := context.Background()
 	dsn := os.Getenv("CONNECTOR_TEST_PG_DSN")

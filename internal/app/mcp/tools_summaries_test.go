@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -280,7 +283,12 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	rest := costdata.NewHandler(costSvc{fakeCostStatus{statuses: statuses, spend: spend, savings: savings, log: &reads{}}})
 	require.Equal(t, restBody(t, rest.Status, "/api/cost/status"), any(got["collection"]), "collection is GET /api/cost/status")
 	require.Equal(t, restBody(t, rest.Summary, "/api/cost/summary"), any(got["spend"]), "spend is GET /api/cost/summary")
-	require.Equal(t, restBody(t, rest.OpportunitiesList, "/api/cost/opportunities"), any(got["savings"]), "savings is GET /api/cost/opportunities")
+	restSavings := restBody(t, rest.OpportunitiesList, "/api/cost/opportunities").(map[string]any)
+	require.Equal(t, restSavings["items"], got["savings_items"], "savings_items is the REST items")
+	delete(restSavings, "items")
+	restSavings["items_total"] = float64(2)
+	require.Equal(t, any(restSavings), got["savings"], "savings is GET /api/cost/opportunities without its items")
+	require.NotContains(t, got, "next_cursor", "both items fit one page")
 	require.Equal(t, asMap(t, finding.NewCostAtRiskResponse(risk.res)), got["cost_at_risk"])
 
 	sp := got["spend"].(map[string]any)
@@ -292,7 +300,7 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	require.Equal(t, "estimated", sv["kind"])
 	require.EqualValues(t, 1, sv["not_priced"])
 	require.Equal(t, true, sv["monthly_is_floor"], "an unpriced item makes the total a floor")
-	item := sv["items"].([]any)[1].(map[string]any)
+	item := got["savings_items"].([]any)[1].(map[string]any)
 	require.NotContains(t, item, "monthly_usd", "an unpriced item carries no dollar figure, never $0")
 	require.Equal(t, "/investigate/assets/vol-1", item["asset_path"])
 
@@ -325,6 +333,65 @@ func TestGetCostSummary_ConnectorPanels(t *testing.T) {
 	require.NotContains(t, plain, "snapshots")
 
 	for _, args := range []map[string]any{{"days": 7}, {"connector_id": "c1", "days": 366}, {"connector_id": "c1", "days": -1}} {
+		requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", args), codeInvalidParams)
+	}
+}
+
+// The prod shape: ~500 idle resources made the savings list alone over the
+// response cap, and the cap showed nothing at all. The list is paged apart,
+// so every call answers in full, and paging reads every item once.
+func TestGetCostSummary_ALargeSavingsListIsPagedUnderTheCap(t *testing.T) {
+	const n = 500
+	items := make([]costdata.Opportunity, n)
+	for i := range items {
+		items[i] = costdata.Opportunity{
+			AssetID: fmt.Sprintf("arn:aws:ec2:us-east-1:111111111111:volume/vol-%05d", i), Name: strings.Repeat("n", 40),
+			Type: "ebs_volume", Region: "us-east-1", AccountID: "111111111111", Reason: "unattached_volume",
+			Evidence: strings.Repeat("e", 200), Action: strings.Repeat("a", 150), Priced: true, MonthlyUSD: float64(n - i),
+			PriceBasis: "gp3 list price", Owner: "example-team", OwnerKnown: true, Environment: "dev",
+		}
+	}
+	savings := costdata.OpportunityReport{Items: items, Priced: n, MonthlyKnown: true, MonthlyUSD: 1, PricingBasis: costdata.PricingBasis}
+	h := costSummaryHandler(fakeCostStatus{savings: savings, log: &reads{}}, &fakeCostAtRisk{log: &reads{}})
+
+	whole, err := json.Marshal(costdata.NewOpportunitiesResponse(savings))
+	require.NoError(t, err)
+	require.Greater(t, len(whole), maxResultBytes, "the whole list is over the cap, as in prod")
+
+	seen := map[string]bool{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		require.Less(t, pages, n, "paging ends")
+		args := map[string]any{"limit": maxSavingsLimit}
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", args))
+		require.NotContains(t, got, truncatedKey, "a page of the maximum fits the cap")
+		require.Contains(t, got, "spend")
+		require.EqualValues(t, n, got["savings"].(map[string]any)["items_total"])
+		for _, it := range got["savings_items"].([]any) {
+			id := it.(map[string]any)["asset_id"].(string)
+			require.False(t, seen[id], "%s read twice", id)
+			seen[id] = true
+		}
+		next, _ := got["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	require.Len(t, seen, n, "every idle resource is read once")
+
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", nil))
+	require.Len(t, got["savings_items"], defaultSavingsLimit)
+	require.Equal(t, strconv.Itoa(defaultSavingsLimit), got["next_cursor"])
+
+	past := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"cursor": "9999"}))
+	require.Empty(t, past["savings_items"])
+	require.EqualValues(t, n, past["savings"].(map[string]any)["items_total"], "past the end still says how many exist")
+
+	for _, args := range []map[string]any{{"limit": maxSavingsLimit + 1}, {"limit": -1}, {"cursor": "x"}} {
 		requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", args), codeInvalidParams)
 	}
 }

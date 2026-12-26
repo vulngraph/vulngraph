@@ -245,21 +245,22 @@ func nodeSignalByID(q GraphQuerier, id string) (explore.Node, bool, error) {
 				continue
 			}
 			n := explore.Node{
-				ID:           strVal(vals[0]),
-				Name:         strVal(vals[1]),
-				Type:         strVal(vals[2]),
-				Provider:     strVal(vals[3]),
-				Region:       strVal(vals[4]),
-				AccountID:    strVal(vals[5]),
-				Score:        intVal(vals[6]),
-				ScoreKnown:   table != NodePackage,
-				Exposed:      intVal(vals[7]) != 0,
-				HasKEV:       intVal(vals[8]) != 0,
-				Exploitable:  intVal(vals[9]) != 0,
-				ToxicCombo:   intVal(vals[10]) != 0,
-				MaxScore:     intVal(vals[11]),
-				PrivescCount: intVal(vals[12]),
-				InternetHops: clampInternetHops(vals[13]),
+				ID:            strVal(vals[0]),
+				Name:          strVal(vals[1]),
+				Type:          strVal(vals[2]),
+				Provider:      strVal(vals[3]),
+				Region:        strVal(vals[4]),
+				AccountID:     strVal(vals[5]),
+				Score:         intVal(vals[6]),
+				ScoreKnown:    table != NodePackage,
+				Exposed:       intVal(vals[7]) != 0,
+				HasKEV:        intVal(vals[8]) != 0,
+				Exploitable:   intVal(vals[9]) != 0,
+				ToxicCombo:    intVal(vals[10]) != 0,
+				MaxScore:      intVal(vals[11]),
+				MaxScoreKnown: maxScoreKnown(strVal(vals[2]), vals[11] != nil),
+				PrivescCount:  intVal(vals[12]),
+				InternetHops:  clampInternetHops(vals[13]),
 			}
 			return n, true, nil
 		}
@@ -327,6 +328,14 @@ func encryptionState(m map[string]any) string {
 	}
 }
 
+// maxScoreKnown reports whether a node's max_score is its worst finding
+// score: the column was projected (a failed rollup aborts the sync, so a
+// loaded value was read), and the type's risk is not held by the packages it
+// ships (asset.RiskHeldByPackages), which the rollup keys to the packages.
+func maxScoreKnown(assetType string, projected bool) bool {
+	return projected && !asset.RiskHeldByPackages(assetType)
+}
+
 // readSignals maps the six projected signal columns (INT32 0/1 for the flags) from
 // a column/property map into the explore.Node. Works for both row.GetAsMap output
 // (matchSeed, neighbors — aliased to schema names) and explore.NodeValue.Properties (execCypher).
@@ -336,6 +345,7 @@ func readSignals(n *explore.Node, m map[string]any) {
 	n.Exploitable = intVal(m["exploitable"]) != 0
 	n.ToxicCombo = intVal(m["toxic_combo"]) != 0
 	n.MaxScore = intVal(m["max_score"])
+	n.MaxScoreKnown = maxScoreKnown(n.Type, m["max_score"] != nil)
 	n.PrivescCount = intVal(m["privesc_count"])
 	n.Encryption = encryptionState(m)
 	n.Public = intVal(m["public"]) != 0

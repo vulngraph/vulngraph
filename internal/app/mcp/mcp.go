@@ -179,6 +179,10 @@ type tool struct {
 	// pageUnit is the entry key whose distinct values limit counts, when limit
 	// does not count entries (list_note_suggestions counts accounts).
 	pageUnit string
+	// pageCount is the top-level result member that counts the paged list's
+	// entries; when the response cap shortens that list, it is rewritten to
+	// the entries kept, so it never disagrees with the list.
+	pageCount string
 	// pagesFor names the list a call's form pages, or "" for a form that
 	// takes no cursor or limit. narrow, when set, is the truncation advice on
 	// how to narrow a call, built from its own arguments; nil names the
@@ -305,13 +309,19 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			fmt.Sprint(maxContextLineage) + " of each (repo_ids_truncated and workloads_truncated say more exist); and a skills hint (names of investigation skills that may fit; skills_known false means not read). Use this to judge whether a finding is real and what it can reach.",
 		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			id, _ := args["finding_id"].(string)
+			id, err := optionalString(args, "finding_id")
+			if err != nil {
+				return nil, fmt.Errorf("get_finding_context: %w", err)
+			}
+			if id == "" {
+				return nil, fmt.Errorf("get_finding_context: %w: finding_id is required", errInvalidParams)
+			}
 			fc, err := findingCtx.Context(ctx, id)
 			if errors.Is(err, finding.ErrNotFound) {
 				return nil, errNotFound("finding", id)
 			}
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("get_finding_context: %w", err)
 			}
 			return h.withSkillHints(ctx, fc), nil
 		},

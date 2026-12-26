@@ -1,6 +1,7 @@
 package graphstore
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -211,7 +212,19 @@ func TestFilterEngineAssetsFollowsTheLoadRule(t *testing.T) {
 	for _, clause := range []string{"query-traversed edge", "graph base score above 0", "world-open security group", "always-kept type", "elastic_ip"} {
 		require.Contains(t, graphschema.LoadRule, clause)
 	}
-	for _, typ := range []string{"s3_bucket", "iam_role", "github_repo", "container_image", "rds_instance", "acm_certificate", "gcp_secret"} {
-		require.Truef(t, alwaysKeepTypes[typ], "the rule names %s's kind as always kept", typ)
+	// The rule names the always-kept types exactly: "databases" and "secrets"
+	// read as every database and secret, and an Aurora cluster count of 0 in
+	// Cypher then read as none in the estate.
+	_, rest, ok := strings.Cut(graphschema.LoadRule, "always-kept type: ")
+	require.True(t, ok, "the rule lists the always-kept types")
+	listed, _, ok := strings.Cut(rest, ". ")
+	require.True(t, ok)
+	named := strings.FieldsFunc(strings.ReplaceAll(listed, " and ", ", "), func(r rune) bool { return r == ',' || r == ' ' })
+	want := make([]string, 0, len(alwaysKeepTypes))
+	for typ := range alwaysKeepTypes {
+		if !graphschema.IsSentinelNodeType(typ) {
+			want = append(want, typ)
+		}
 	}
+	require.ElementsMatch(t, want, named, "the rule's always-kept types are alwaysKeepTypes")
 }

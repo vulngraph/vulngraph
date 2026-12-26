@@ -50,6 +50,7 @@ Open http://localhost:8080, sign in with the password it prints, and add the bun
 explore a fictional AWS account in a few minutes. The [getting started guide](https://docs.vulngraph.ai/getting-started/)
 has every step, including your own cloud, an LLM and production. Read [sizing and measured limits](https://docs.vulngraph.ai/performance/sizing/)
 before choosing production resources, and the [pipeline benchmarks](https://docs.vulngraph.ai/pipeline-benchmarks/) for validation.
+For production on Kubernetes or AWS ECS, or a one-off scan, see [choosing a deployment](https://docs.vulngraph.ai/deployment-options/).
 
 **Quick scan, no database.** Install the CLI, then check one account from the command line ([quick scan](https://docs.vulngraph.ai/quick-scan/)):
 

@@ -180,7 +180,9 @@ never starts an external scan or changes cloud resources.
 
 ## 6. Production
 
-The Compose stack is for evaluation. For production use the Helm chart:
+The Compose stack is for evaluation. For production use the Helm chart, as below, or on AWS without
+Kubernetes the [ECS Fargate module](../deploy/terraform/aws-ecs/README.md); [Choosing a deployment](deployment-options.md)
+compares them.
 
 1. Follow the [deploy quickstart](../deploy/README.md#quickstart): generate the secrets once and keep them.
 2. Start from the hardened values overlay, [`deploy/helm-values/hardened.yaml`](../deploy/helm-values/hardened.yaml).

@@ -352,6 +352,25 @@ type CostSnapshot struct {
 	Metric      string
 }
 
+type CostUsageSnapshot struct {
+	ConnectorID string
+	AccountID   string
+	Family      string
+	UsageType   string
+	CostUsd     pgtype.Numeric
+	UsageQty    pgtype.Numeric
+	PeriodDate  pgtype.Date
+	CollectedAt time.Time
+}
+
+type CostUsageStatus struct {
+	ConnectorID string
+	Outcome     string
+	AttemptAt   time.Time
+	WindowStart pgtype.Date
+	WindowEnd   pgtype.Date
+}
+
 type DecisionExecution struct {
 	DecisionID     string
 	FindingID      string

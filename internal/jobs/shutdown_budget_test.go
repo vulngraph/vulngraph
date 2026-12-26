@@ -11,16 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// closeMargin is left for what runs after Stop and the flush: closing the graph engine
+// closeMargin is left for what runs after Stop: closing the graph engine
 // (its WAL checkpoint), the ClickHouse and Postgres pools, tracing.
 const closeMargin = 5 * time.Second
 
 var gracePeriodRE = regexp.MustCompile(`(?m)^\s*terminationGracePeriodSeconds:\s*(\d+)\s*$`)
 
 // TestShutdownFitsTerminationGracePeriod: Kubernetes SIGKILLs a pod at its
-// grace period, so a shutdown that does not fit loses whatever runs last — on
-// the worker, the correlate coalescer's final flush (Stop 30s + flush 10s ran
-// against a 30s grace period).
+// grace period, so a shutdown that does not fit loses whatever runs last: the
+// hard-cancel drain that writes cancelled jobs' completions.
 func TestShutdownFitsTerminationGracePeriod(t *testing.T) {
 	for _, tc := range []struct {
 		file   string

@@ -121,8 +121,17 @@ func TestCorrelateFollowup_RunningSnapshotCannotAbsorbLateChange(t *testing.T) {
 		t.Fatal("first source not captured")
 	}
 	barrier.revision.Store(1)
-	require.NoError(t, enqueueCorrelateFollowup(t.Context(), client, client))
-	require.NoError(t, enqueueCorrelateFollowup(t.Context(), client, client))
+	// The coalescer's full follow-up: enqueue unless a pending full covers it.
+	followup := func() {
+		covered, err := pendingFullCorrelate(t.Context(), client)
+		require.NoError(t, err)
+		if !covered {
+			_, err = client.Insert(t.Context(), CorrelateArgs{}, nil)
+			require.NoError(t, err)
+		}
+	}
+	followup()
+	followup()
 	require.Equal(t, 2, count(CorrelateArgs{}.Kind())["{}"], "one running plus one pending follow-up")
 	release.Do(func() { close(barrier.release) })
 	select {

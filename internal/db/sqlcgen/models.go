@@ -327,6 +327,12 @@ type ConnectorUnreachableScope struct {
 	Since       time.Time
 }
 
+type CorrelatePending struct {
+	AssetID     string
+	FirstSeenAt time.Time
+	LastSeenAt  time.Time
+}
+
 type CostCollectRun struct {
 	ID      bool
 	Enabled bool

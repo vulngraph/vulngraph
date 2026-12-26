@@ -105,11 +105,11 @@ func runAWSProtocolEstate(t *testing.T, mode string) {
 	client, err := NewClient(pool, deps)
 	require.NoError(t, err)
 	require.NoError(t, client.Start(ctx))
-	stop := make(chan struct{})
+	coalescerCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); RunCorrelateCoalescer(ctx, stop, client) }()
+	go func() { defer close(stopped); RunCorrelateCoalescer(coalescerCtx, pool, client) }()
 	defer func() {
-		close(stop)
+		stop()
 		<-stopped
 		stopCtx, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()

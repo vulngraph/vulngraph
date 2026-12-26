@@ -119,7 +119,7 @@ func checkBusyFirewallDelivery(t *testing.T, client *river.Client[pgx.Tx], conns
 		waitJob(ids[0])
 		assertFindings(wantOpen)
 		// Flush the coalesced changes and wait for the real partial worker.
-		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
+		flushCorrelatePendingNow(t, ctx, pool, client)
 		var partialID int64
 		require.NoError(t, pool.QueryRow(ctx, "SELECT max(id) FROM river_job WHERE kind='correlate' AND id>$1 AND jsonb_array_length(args->'changed_ids')>0", ids[0]).Scan(&partialID))
 		waitJob(partialID)

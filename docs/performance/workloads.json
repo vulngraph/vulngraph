@@ -4322,6 +4322,7 @@
         "module:internal/app/correlate/withdrawals.go",
         "module:internal/jobs/correlate.go",
         "module:internal/jobs/correlate_coalescer.go",
+        "module:internal/jobs/correlate_pending_repo.go",
         "module:internal/jobs/loadset_keys.go"
       ],
       "next_action": "Bounded source/context/output replay replaces the production 600k row refusal; retain component latency tradeoffs and the current-source million-asset mixed diagnostic. Complete populated-rule, no-swap, aged, multi-replica and full-profile freshness/resource acceptance."
@@ -6810,6 +6811,7 @@
         "module:internal/db/sqlcgen/code_fix.sql.go",
         "module:internal/db/sqlcgen/compliance_exception.sql.go",
         "module:internal/db/sqlcgen/connector.sql.go",
+        "module:internal/db/sqlcgen/correlate_pending.sql.go",
         "module:internal/db/sqlcgen/db.go",
         "module:internal/db/sqlcgen/decision_execution.sql.go",
         "module:internal/db/sqlcgen/decision_verdicts.sql.go",
@@ -6932,6 +6934,7 @@
         "migration:migrations/postgres/00060_graph_fidelity_refusal.sql",
         "migration:migrations/postgres/00061_enrichment_pending_first_admitted_at.sql",
         "migration:migrations/postgres/00062_cost_usage_snapshots.sql",
+        "migration:migrations/postgres/00063_correlate_pending.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

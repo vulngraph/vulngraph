@@ -290,7 +290,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Sweep: blast, Counter: blast, Provider: blast}}), values: map[string]soakEnrichmentValue{}}
 	observed.skipObservation = r.Dense != nil
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &envelopeSyncWorker{SyncWorker: &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()}, trace: trace})
+	river.AddWorker(workers, &envelopeSyncWorker{SyncWorker: &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default(), pending: newCorrelatePendingRepo(pool)}, trace: trace})
 	registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: &envelopeEnricher{soakEnricher: observed, trace: trace}, findings: newEnrichFindingFetcher(findings), cache: cache, graph: envelopeGraphContext{graph}}, findings)
 	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, assets: inv, findings: findings, enrichCache: cache, engine: syncGraph, findingsList: findings, derivedAssets: inv, loadSet: inv})
 	river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
@@ -308,7 +308,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 	riverCtx, stopRiver := soakRiverContext(ctx)
 	defer stopRiver()
 	require.NoError(t, client.Start(riverCtx))
-	coalesceStop := make(chan struct{})
+	coalescerCtx, stopCoalescer := context.WithCancel(ctx)
 	var coalescers errgroup.Group
 	coalescers.Go(func() (err error) {
 		defer func() {
@@ -316,14 +316,14 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 				err = fmt.Errorf("coalescer panic: %v", p)
 			}
 		}()
-		RunCorrelateCoalescer(ctx, coalesceStop, client)
+		RunCorrelateCoalescer(coalescerCtx, pool, client)
 		return nil
 	})
 	defer func() {
 		stopCtx, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()
 		require.NoError(t, client.StopAndCancel(stopCtx))
-		close(coalesceStop)
+		stopCoalescer()
 		require.NoError(t, coalescers.Wait())
 	}()
 	stopReads := envelopeReads(t, ctx, inv, findings, graph, trace, r)
@@ -381,7 +381,7 @@ func TestConnectorMemoryEnvelope(t *testing.T) {
 		_, err = client.Insert(ctx, EngineRebuildArgs{}, nil)
 		require.NoError(t, err)
 		envelopeDrain(t, ctx, pool, ch, trace, r)
-		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
+		flushCorrelatePendingNow(t, ctx, pool, client)
 		envelopeDrain(t, ctx, pool, ch, trace, r)
 		if wave == 4 {
 			_, err = client.Insert(ctx, InventoryRetirementArgs{}, nil)
@@ -529,14 +529,15 @@ func envelopeDrain(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db
 		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM enrichment_pending").Scan(&invalidations))
 		counts["finding_invalidations"] = invalidations
 		pending += invalidations
-		buffered, full, age := partialCorrelateCoalescer.buf.state()
-		flushing := partialCorrelateCoalescer.flushing.Load()
-		trace.write(map[string]any{"event": "queues", "counts": counts, "buffered_changed_ids": buffered, "buffered_full": full, "buffer_age_seconds": age.Seconds(), "coalescer_flushing": flushing})
+		var buffered int
+		var age float64
+		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*), coalesce(extract(epoch FROM now() - min(first_seen_at)), 0)::float8 FROM correlate_pending").Scan(&buffered, &age))
+		trace.write(map[string]any{"event": "queues", "counts": counts, "buffered_changed_ids": buffered, "buffer_age_seconds": age})
 		if envelopeDense(ctx) != nil {
 			require.Zero(t, failed, "dense diagnostic stops at a terminal failed background job")
 		}
 		envelopeCheckCorrelationLimit(t, ctx, pool, ch, trace, report)
-		if pending == 0 && buffered == 0 && !full && flushing == 0 {
+		if pending == 0 && buffered == 0 {
 			return failed
 		}
 		select {

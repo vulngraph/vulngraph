@@ -131,7 +131,7 @@ func TestPipelineSoak(t *testing.T) {
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
 	newClient := func() *river.Client[pgx.Tx] {
 		workers := river.NewWorkers()
-		river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()})
+		river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default(), pending: newCorrelatePendingRepo(pool)})
 		// Enrichment is registered and admitted as production does
 		// (jobs.NewClient): findings coalesce into enrichwork pages scored
 		// by the enrich_batch worker, not one finding a job.
@@ -253,7 +253,7 @@ func TestPipelineSoak(t *testing.T) {
 		waitSoakQueues(t, ctx, pool, []string{queueSync}, r.MaxPending)
 		// Exercise the real coalescer after the writes, then the full sweep that
 		// covers batches above its targeted-correlation limit.
-		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
+		flushCorrelatePendingNow(t, ctx, pool, client)
 		_, err = client.Insert(ctx, CorrelateArgs{}, fullCorrelateOpts())
 		require.NoError(t, err)
 		completed := waitSoakDrained(t, ctx, pool, r.MaxPending)

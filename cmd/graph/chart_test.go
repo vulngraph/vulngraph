@@ -117,7 +117,7 @@ func TestChartImageHonoursDigest(t *testing.T) {
 		require.NotContains(t, string(body), "Values.image.repository", "%s builds the graph image reference itself, bypassing image.digest", f)
 		uses += strings.Count(string(body), `include "graph.image"`)
 	}
-	require.Equal(t, 5, uses, "serve, migrate, worker, scanner and node-posture each run the graph image")
+	require.Equal(t, 6, uses, "serve, migrate, worker, engine, scanner and node-posture each run the graph image")
 
 	img, ok := chartValues(t)["image"].(map[string]any)
 	require.True(t, ok)

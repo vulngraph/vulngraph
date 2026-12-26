@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,12 +22,6 @@ func workerLanes(ctx context.Context, getenv func(string) string) (jobs.Lanes, e
 	}
 	log.FromContext(ctx).Info().Str("graph_lanes", lanes.Setting()).Strs("lanes", lanes.Queues()).
 		Bool("leader_candidate", lanes.Electable()).Msg("worker: lanes")
-	if slices.Contains(lanes.Queues(), "graph") && !lanes.Electable() {
-		// A correlate requests a graph rebuild only where it holds the graph in
-		// process, so a graph lane split from control is rebuilt only at boot.
-		log.FromContext(ctx).Warn().Str("graph_lanes", lanes.Setting()).
-			Msg("worker: the graph lane runs without control; the graph is rebuilt only at boot until it runs as control,engine")
-	}
 	return lanes, nil
 }
 

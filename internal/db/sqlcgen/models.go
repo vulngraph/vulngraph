@@ -634,6 +634,12 @@ type GithubRepoDerivation struct {
 	StoredAt          time.Time
 }
 
+type GraphEngineReplica struct {
+	EngineID string
+	Covered  int64
+	SeenAt   time.Time
+}
+
 type GraphFidelityRefusal struct {
 	ID            int16
 	Assets        int32
@@ -643,6 +649,13 @@ type GraphFidelityRefusal struct {
 	RefusedAt     time.Time
 	Reason        string
 	UpdatedAt     time.Time
+}
+
+type GraphRefreshRequest struct {
+	ID               int16
+	Requested        int64
+	PartialRequested int64
+	RequestedAt      pgtype.Timestamptz
 }
 
 type ImageScanState struct {

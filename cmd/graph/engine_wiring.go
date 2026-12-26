@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
+	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 	"github.com/vulngraph/vulngraph/internal/obs"
@@ -67,4 +69,35 @@ func workerRemoteEngine(ctx context.Context, getenv func(string) string, graphDB
 	log.FromContext(ctx).Info().Str("graph_rpc_url", url).
 		Msg("worker: graph engine is remote — enrichment and respond read it over the internal RPC")
 	return newRemoteEngine(url, getenv("GRAPH_RPC_SECRET"), metrics.ObserveRemoteGraphFallback)
+}
+
+// engineRefresher keeps this process's graph current, or is nil when the
+// process holds no graph. partialEvery is GRAPH_PARTIAL_REFRESH_INTERVAL; zero
+// keeps the default (jobs.DefaultPartialRefreshInterval).
+func engineRefresher(graphDB *graphstore.Service, syncFn jobs.EngineSyncer, repo *graphstore.PGRefreshRequestRepo, marker *loadset.Service, partialEvery time.Duration) *jobs.EngineRefresher {
+	if graphDB == nil {
+		return nil
+	}
+	return jobs.NewEngineRefresher(syncFn, graphDB, repo, loadSetMarker{marker}, repo).WithPartialRefreshInterval(partialEvery)
+}
+
+// bootEngine loads the graph, then runs engineRefreshLoop for the life of the
+// process. A snapshot (the local file, or the S3 mirror's) serves in seconds
+// and the loop's first poll catches it up to ClickHouse. Without a usable one
+// the build runs inline, so the readiness probe has a graph to serve, and the
+// loop retries a failed build until one succeeds.
+func bootEngine(ctx context.Context, graphDB *graphstore.Service, refresher *jobs.EngineRefresher, signals graphstore.SignalSource) {
+	// Registered as live (covering nothing yet) before the first build, and
+	// while building or failing, and deregistered on shutdown, so a tracked
+	// refresh waits for exactly the replicas that serve or will serve the graph.
+	safego(ctx, "graph-engine-heartbeat", func() { refresher.RunHeartbeat(ctx) })
+	if err := graphDB.LoadFromSnapshot(ctx, signals); err == nil {
+		log.FromContext(ctx).Info().Msg("worker: graph engine warm-started from snapshot — refreshing to current topology in background")
+	} else {
+		log.FromContext(ctx).Info().Err(err).Str("snapshot_source", "rebuild").Msg("worker: snapshot unavailable — loading from ClickHouse")
+		if err := refresher.Refresh(ctx); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("worker: initial graph engine sync failed — retrying in background")
+		}
+	}
+	safego(ctx, "graph-engine-refresh-loop", func() { refresher.Run(ctx) })
 }

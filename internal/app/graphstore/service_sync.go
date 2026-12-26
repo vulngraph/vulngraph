@@ -272,6 +272,9 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 		if refreshed {
 			s.lastDigest.Store(&dig)
 			s.lastBuiltAt.Store(time.Now().UnixNano())
+			// The topology matched, so an empty graph is the same empty graph a
+			// second time: an empty estate, as on the no-op path above.
+			s.emptyConfirmed.Store(s.nodeCount.Load() == 0)
 			s.reachUntil.Store(reachClaimUntil(edgeRes.ExposureSweptAt))
 			s.fidelity.publishedShape(cand)
 			s.clearRefusal(ctx)

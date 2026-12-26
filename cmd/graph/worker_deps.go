@@ -94,63 +94,6 @@ func severityAdjudicator(ctx context.Context, getenv func(string) string, ch *db
 	return adj, nil
 }
 
-// retryEngineSync keeps rebuilding the worker's in-memory graph with capped backoff
-// until it reports Ready() (or ctx is cancelled). It's the safety net for a
-// failed initial load: without it the worker would sit unready — serve's
-// Cypher failing and its graph views on the ClickHouse BFS fallback — until
-// the next correlate sweep (up to 30 min). A correlate sweep that succeeds first satisfies the loop, so
-// the two never fight for long (SyncFromSources serialises on the swap lock).
-func retryEngineSync(ctx context.Context, svc *graphstore.Service, syncFn jobs.EngineSyncer) {
-	if svc == nil || syncFn == nil {
-		return
-	}
-	backoff := 5 * time.Second
-	const maxBackoff = 2 * time.Minute
-	for !svc.Ready() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		if svc.Ready() {
-			return
-		}
-		if err := syncFn.Sync(ctx); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Dur("next_retry", backoff).
-				Msg("worker: background graph engine resync failed — will retry")
-			backoff = min(backoff*2, maxBackoff)
-			continue
-		}
-	}
-	log.FromContext(ctx).Info().Msg("worker: background graph engine resync succeeded — graph ready")
-}
-
-// refreshEngineAfterWarmStart runs a single background sync after a snapshot
-// warm-start to catch the graph up to the current ClickHouse topology. The
-// snapshot already satisfies readiness, so this is best-effort with light retry
-// (a correlate sweep would refresh it anyway, just later).
-func refreshEngineAfterWarmStart(ctx context.Context, syncFn jobs.EngineSyncer) {
-	if syncFn == nil {
-		return
-	}
-	backoff := 5 * time.Second
-	const maxBackoff = 2 * time.Minute
-	for attempt := 0; attempt < 5; attempt++ {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		if err := syncFn.Sync(ctx); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Msg("worker: post-warm-start graph engine refresh failed — will retry")
-			backoff = min(backoff*2, maxBackoff)
-			continue
-		}
-		log.FromContext(ctx).Info().Msg("worker: graph engine refreshed to current topology after warm-start")
-		return
-	}
-}
-
 // beliefFormer adapts belief.Service to enrich.BeliefFormer, mapping the enrich
 // primitive inputs to belief.SeverityInputs (keeps enrich independent of belief).
 type beliefFormer struct{ svc *belief.Service }
@@ -191,14 +134,6 @@ func engineSyncFn(svc *graphstore.Service, assetSvc *asset.Service, findingSvc *
 		defer end()
 		return svc.SyncIfLoadSetChanged(ctx, loadSetMarker{marker}, assetSvc, assetSvc, signals)
 	})
-}
-
-// engineState returns nil, not a typed nil, when the graph engine is disabled.
-func engineState(svc *graphstore.Service) jobs.EngineState {
-	if svc == nil {
-		return nil
-	}
-	return svc
 }
 
 // loadSetMarker adapts loadset.Service to graphstore.LoadSetMarker, so

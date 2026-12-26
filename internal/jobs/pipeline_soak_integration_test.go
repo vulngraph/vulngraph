@@ -136,8 +136,8 @@ func TestPipelineSoak(t *testing.T) {
 		// (jobs.NewClient): findings coalesce into enrichwork pages scored
 		// by the enrich_batch worker, not one finding a job.
 		registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache}, findings)
-		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, engine: syncGraph})
-		river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
+		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, refresh: syncRequester{syncGraph}})
+		river.AddWorker(workers, &EngineRebuildWorker{refresh: trackedRefreshFn(syncGraph)})
 		addRescueOnlyWorkers(workers)
 		queues := map[string]river.QueueConfig{}
 		for _, name := range soakQueues {

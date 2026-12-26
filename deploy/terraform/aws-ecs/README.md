@@ -141,6 +141,43 @@ The worker's container limit is `worker_memory` minus 256 MiB, left for the Serv
 does most of the heavy work: size it with your provider, and watch its memory and the worker's after the
 first full sync.
 
+## Replicated graph engine (optional)
+
+`engine_service_enabled = true` moves the graph out of the worker into an **engine** service, so a deploy
+or one task's crash no longer takes the graph down. Off by default; nothing changes until you set it.
+
+- **engine**: `engine_desired_count` tasks (default 2, at least 2) running only the graph lane
+  (`GRAPH_LANES=engine`). Each builds and serves its own copy of the graph from ClickHouse and refreshes
+  it when a correlate sweep asks, through the Postgres counter `graph_refresh_requests`; the replicas need
+  no coordination. Default size 2 vCPU / 8 GB (`engine_cpu`, `engine_memory`) with
+  `engine_graph_memory_mb = 4096`: size against the build peak (the load set plus the old and new graph
+  during a swap), then re-measure (ADR 071).
+- **Health check and deploys.** The container health check is liveness, `/graph healthcheck worker-live`
+  (HTTP 200 from `/internal/graph/live` while the process serves its RPC; interval 10 s, 3 retries, start
+  period 60 s), so a long first build or an emptied estate never gets the task killed in a loop. A deploy
+  replaces one task at a time (minimum 100%, maximum 150%), with circuit-breaker rollback. ECS cannot wait
+  for readiness (`/internal/graph/ready`, a built graph), so a new task can take traffic while it builds: it
+  answers 503 with `X-Graph-Ready: false`, and serve and the worker ask once more, usually reaching the
+  other replica, before reading it as an unavailable engine (ClickHouse fallback). **Remaining window:** the
+  second task is replaced as soon as the first new one is live, so without the snapshot bucket both
+  replicas can be building at once for up to one cold build; with it, each warm-starts in seconds.
+- **Placement**: Fargate spreads the service's tasks across the availability zones of `private_subnet_ids`,
+  so give it subnets in two zones.
+- **Service Connect**: the engine service publishes `graph-engine-internal:8090`, the name serve and the
+  worker already use, and the worker stops publishing it. The worker runs
+  `GRAPH_LANES=control,sync,enrich,respond` and reads the graph over the RPC.
+- **Identity**: engine tasks use the worker's task role and security group, because the internal RPC
+  also serves serve's live AWS reads (connector roles trust the worker's identity) and the role holds the
+  snapshot bucket grant. A security group rule lets the worker reach the engine tasks on 8090.
+- **Snapshots**: with `graph_snapshot_bucket_enabled`, each engine task gets `GRAPH_SNAPSHOT_S3_BUCKET`,
+  `GRAPH_SNAPSHOT_S3_PREFIX` and `GRAPH_SNAPSHOT_KMS_KEY_ID`, warm-starts from the manifest and publishes
+  after its own full builds; the manifest's conditional writes keep two replicas from overwriting each
+  other with an older build.
+- **Cost**: two 2 vCPU / 8 GB tasks are about $190 a month at the list prices below, while the worker can
+  shrink by the graph's share of its memory.
+
+Run the migrate task first: the engine needs migration 00067 (`graph_refresh_requests`).
+
 ## Cost
 
 Approximate monthly cost of what the module runs, at AWS **list prices in us-east-1 when this was written**

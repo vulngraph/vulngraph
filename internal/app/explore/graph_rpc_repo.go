@@ -62,6 +62,9 @@ type EngineRPCRepo struct {
 	secret    string       // GRAPH_RPC_SECRET; sent as EngineRPCAuthHeader when non-empty
 	client    *http.Client // EngineRPCTimeout
 	cypher    *http.Client // EngineRPCCypherTimeout
+	// replicas is the build time each engine replica last reported, so the
+	// status shows the oldest graph any of them may be serving.
+	replicas *engineReplicas
 }
 
 // WithHealthURL routes only health reads to a status service that can reach
@@ -76,10 +79,11 @@ func (r *EngineRPCRepo) WithHealthURL(url string) *EngineRPCRepo {
 // enforcement disabled).
 func NewEngineRPCRepo(baseURL, secret string) *EngineRPCRepo {
 	return &EngineRPCRepo{
-		baseURL: strings.TrimSuffix(baseURL, "/"),
-		secret:  secret,
-		client:  safenet.NewInternal(EngineRPCTimeout),
-		cypher:  safenet.NewInternal(EngineRPCCypherTimeout),
+		baseURL:  strings.TrimSuffix(baseURL, "/"),
+		secret:   secret,
+		client:   safenet.NewInternal(EngineRPCTimeout),
+		cypher:   safenet.NewInternal(EngineRPCCypherTimeout),
+		replicas: newEngineReplicas(),
 	}
 }
 
@@ -165,16 +169,29 @@ func unclassifiedRPCFailure(ctx context.Context, err error) bool {
 		!errors.Is(err, ErrQueryTimeout) && !errors.Is(err, ErrWaitingForMigrations) && !errors.Is(err, ErrScopeNotApplied)
 }
 
+// doPost sends one RPC. A 503 from a replica that has not built a graph yet
+// is asked once more: behind one address another replica may be ready, and
+// only its answer, or a second refusal, is the engine's.
 func (r *EngineRPCRepo) doPost(ctx context.Context, client *http.Client, path string, body []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.baseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	r.setAuth(req)
-	resp, err := client.Do(req)
-	if err != nil {
-		return transportError(ctx, path, err)
+	var resp *http.Response
+	var req *http.Request
+	for attempt := 0; ; attempt++ {
+		var err error
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, r.baseURL+path, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		r.setAuth(req)
+		resp, err = client.Do(req)
+		if err != nil {
+			return transportError(ctx, path, err)
+		}
+		r.replicas.observe(resp.Header)
+		if attempt > 0 || !NotReadyReplica(resp) || ctx.Err() != nil {
+			break
+		}
+		_ = resp.Body.Close()
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -299,6 +316,12 @@ func (r *EngineRPCRepo) GraphHealth(ctx context.Context) (GraphHealth, error) {
 	}
 	if s.LastBuilt != nil {
 		h.LastBuiltAt = *s.LastBuilt
+		// Replicas can be a rebuild apart: report the oldest graph any replica
+		// heard from recently may be serving, so staleness is never averaged
+		// away by whichever one answered.
+		if oldest := r.replicas.oldest(); !oldest.IsZero() && oldest.Before(h.LastBuiltAt) {
+			h.LastBuiltAt = oldest
+		}
 	}
 	return h, nil
 }
@@ -318,6 +341,7 @@ func (r *EngineRPCRepo) get(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("GET %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	r.replicas.observe(resp.Header)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,8 +23,10 @@ import (
 
 // fakeS3 is an in-memory bucket with S3's conditional-write semantics: a PUT
 // with If-None-Match: * fails with 412 when the key exists, and one with
-// If-Match fails with 412 unless the key's current ETag matches.
+// If-Match fails with 412 unless the key's current ETag matches. Each call is
+// atomic, as S3's are, so concurrent writers interleave between calls.
 type fakeS3 struct {
+	mu      sync.Mutex
 	objects map[string][]byte
 	etags   map[string]string
 	puts    []*s3.PutObjectInput
@@ -43,6 +46,8 @@ func (f *fakeS3) set(key string, body []byte) {
 }
 
 func (f *fakeS3) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	body, ok := f.objects[aws.ToString(in.Key)]
 	if !ok {
 		return nil, &types.NoSuchKey{}
@@ -56,6 +61,8 @@ func (f *fakeS3) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*
 	if err != nil {
 		return nil, err
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.puts = append(f.puts, in)
 	if f.beforePut != nil {
 		f.beforePut(key)

@@ -310,3 +310,40 @@ variable "graph_snapshot_noncurrent_days" {
   type        = number
   default     = 7
 }
+
+# --- Graph engine service ----------------------------------------------------
+
+variable "engine_service_enabled" {
+  description = "Run the graph in its own service of engine replicas (GRAPH_LANES=engine), each building and serving its own copy, instead of inside the worker: a deploy or one task's crash then leaves the graph up. The worker holds no graph and reads it over Service Connect. See docs/architecture-scaling.md."
+  type        = bool
+  default     = false
+}
+
+variable "engine_desired_count" {
+  description = "Engine tasks. Two or more, in different availability zones (private_subnet_ids must span two), so one can be replaced while another serves."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.engine_desired_count >= 2
+    error_message = "engine_desired_count must be at least 2: a single engine task is a single point of failure again."
+  }
+}
+
+variable "engine_cpu" {
+  description = "Fargate CPU units per engine task."
+  type        = number
+  default     = 2048
+}
+
+variable "engine_memory" {
+  description = "Memory per engine task, in MiB. Size it against the graph build peak, not the node count (ADR 071): the load set plus the old and new graph during a swap. The container's hard limit is this minus 256 MiB for the Service Connect proxy."
+  type        = number
+  default     = 8192
+}
+
+variable "engine_graph_memory_mb" {
+  description = "GRAPH_MEMORY_MB on the engine tasks."
+  type        = number
+  default     = 4096
+}

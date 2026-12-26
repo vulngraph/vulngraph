@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
@@ -92,24 +93,56 @@ func NewHandler(svc *Service) *Handler {
 
 // Register mounts all internal graph routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /internal/graph/cypher", h.Cypher)
-	mux.HandleFunc("POST /internal/graph/seed", h.Seed)
-	mux.HandleFunc("POST /internal/graph/neighbors", h.Neighbors)
-	mux.HandleFunc("GET /internal/graph/queries", h.ListQueries)
+	mux.HandleFunc("POST /internal/graph/cypher", h.stamp(h.Cypher))
+	mux.HandleFunc("POST /internal/graph/seed", h.stamp(h.Seed))
+	mux.HandleFunc("POST /internal/graph/neighbors", h.stamp(h.Neighbors))
+	mux.HandleFunc("GET /internal/graph/queries", h.stamp(h.ListQueries))
 	// The job workers' batched reads, for a worker that does not hold the
 	// graph: one call per enrich page, one per respond blast walk.
-	mux.HandleFunc("POST /internal/graph/enrich-context", h.EnrichContext)
-	mux.HandleFunc("POST /internal/graph/blast-walk", h.BlastWalk)
-	mux.HandleFunc("POST /internal/graph/queries/{name}", h.RunQuery)
+	mux.HandleFunc("POST /internal/graph/enrich-context", h.stamp(h.EnrichContext))
+	mux.HandleFunc("POST /internal/graph/blast-walk", h.stamp(h.BlastWalk))
+	mux.HandleFunc("POST /internal/graph/queries/{name}", h.stamp(h.RunQuery))
 	// Readiness: 200 once the initial graph sync has completed; 503 while still
 	// loading. Used by the Kubernetes readinessProbe so the serve pod only routes
-	// The graph engine traffic after the graph is actually queryable.
+	// The graph engine traffic after the graph is actually queryable. It is the
+	// one route served without the secret, so it carries no build stamp.
 	mux.HandleFunc("GET /internal/graph/ready", h.Ready)
+	// Liveness: 200 while the process serves the RPC, built or not. The
+	// container health check uses it, so a long first build or an emptied
+	// estate is never mistaken for a dead process; routing keeps /ready.
+	mux.HandleFunc("GET /internal/graph/live", h.Live)
 	// Stats: node counts for the serve pod's /api/graph/stats.
-	mux.HandleFunc("GET /internal/graph/stats", h.Stats)
+	mux.HandleFunc("GET /internal/graph/stats", h.stamp(h.Stats))
 	// Health: build state (ready, node count, last build time) for the serve
 	// pod's /api/graph/{status,stats}; reads swap-time state, never queries.
-	mux.HandleFunc("GET /internal/graph/health", h.Health)
+	mux.HandleFunc("GET /internal/graph/health", h.stamp(h.Health))
+}
+
+// stamp names this engine process, the graph generation it serves and when
+// that graph was last built on every response, so a caller reaching several
+// engine replicas through one address can report the oldest graph among them
+// (explore.EngineBuiltAtHeader). A graph never built sends no build time.
+func (h *Handler) stamp(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.svc == nil { // a handler test exercising request validation alone
+			next(w, r)
+			return
+		}
+		gen, _ := h.svc.SignalGeneration()
+		hdr := w.Header()
+		hdr.Set(explore.EngineIDHeader, h.engine)
+		hdr.Set(explore.EngineGenerationHeader, strconv.FormatUint(gen, 10))
+		hdr.Set(explore.EngineReadyHeader, strconv.FormatBool(h.svc.Ready()))
+		if t := h.svc.LastBuiltAt(); !t.IsZero() {
+			hdr.Set(explore.EngineBuiltAtHeader, strconv.FormatInt(t.UnixNano(), 10))
+		}
+		next(w, r)
+	}
+}
+
+// Live returns 200: the process is up and serving its internal RPC.
+func (h *Handler) Live(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
 }
 
 // Ready returns 200 once the in-memory graph has completed its initial sync from
@@ -362,7 +395,7 @@ func newInternalServer(h http.Handler) *http.Server {
 }
 
 // requireRPCSecret enforces the shared secret on every route except the
-// readiness probe (the kubelet cannot send the header). Empty secret =
+// readiness and liveness probes (the kubelet cannot send the header). Empty secret =
 // enforcement disabled (the startup warning already fired). Constant-time
 // compare so a wrong secret can't be timing-probed.
 func requireRPCSecret(secret string, next http.Handler) http.Handler {
@@ -370,7 +403,7 @@ func requireRPCSecret(secret string, next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/internal/graph/ready" {
+		if r.URL.Path == "/internal/graph/ready" || r.URL.Path == "/internal/graph/live" {
 			next.ServeHTTP(w, r)
 			return
 		}

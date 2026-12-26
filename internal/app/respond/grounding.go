@@ -59,11 +59,17 @@ var containedClaim = regexp.MustCompile(`(?i)\b(?:blast[- ]radius|reach|damage\s
 // unprivilegedClaim matches prose that states an identity holds no privilege.
 var unprivilegedClaim = regexp.MustCompile(`(?i)\b(?:not|non|un|isn't|is not)[- ]?privileged\b|\bno (?:elevated |special )?privileges?\b|\blow[- ]privilege\b`)
 
+// noDependentsClaim matches prose that states nothing relies on the resource:
+// "nothing depends on it", "no dependents", "0 dependents", "nothing relies on
+// it", "no other assets depend on it".
+var noDependentsClaim = regexp.MustCompile(`(?i)\b(?:nothing|no\s+one|nobody)\s+(?:else\s+)?(?:depends|relies|routes)\s+(?:on|to)\b|\b(?:no|zero|0)\s+(?:known\s+|other\s+|inbound\s+)?dependen(?:ts|cies)\b|\bno\s+(?:other\s+)?(?:assets?|resources?|services?|workloads?)\s+(?:depend|rel(?:y|ies))\s+on\b`)
+
 // unmeasuredClaims returns a concern for each claim the rationale makes about
 // a signal the context left unmeasured: a zero blast radius beside an
 // unmeasured walk, a small or contained one beside a walk that is only a floor
-// (an AWS identity's unmodelled grants), and an identity called unprivileged without the standard
-// tier that would say so.
+// (an AWS identity's unmodelled grants), nothing depending on a resource whose
+// dependents are unknown or only a floor, and an identity called unprivileged
+// without the standard tier that would say so.
 func unmeasuredClaims(text string, pack ContextPack) []string {
 	var concerns []string
 	if !pack.Blast.Known && zeroBlastClaim.MatchString(text) {
@@ -72,10 +78,27 @@ func unmeasuredClaims(text string, pack ContextPack) []string {
 	if pack.Blast.Known && pack.Blast.LowerBound != "" && (zeroBlastClaim.MatchString(text) || containedClaim.MatchString(text)) {
 		concerns = append(concerns, "rationale describes the blast radius as small or contained, but it is only a floor: "+pack.Blast.LowerBound)
 	}
+	if measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; !measuredNoDependents && noDependentsClaim.MatchString(text) {
+		concerns = append(concerns, "rationale says nothing depends on the resource, but its dependents were not measured as zero: "+dependentsState(pack.Impact))
+	}
 	if pack.PrivilegeTier != "" && pack.PrivilegeTier != "standard" && unprivilegedClaim.MatchString(text) {
 		concerns = append(concerns, "rationale calls the identity unprivileged, but its privilege tier is "+pack.PrivilegeTier)
 	}
 	return concerns
+}
+
+// dependentsState says what the context measured about dependents, for a
+// concern that contradicts it.
+func dependentsState(imp ImpactAssessment) string {
+	switch {
+	case !imp.DependentsKnown && imp.DependentsUnknownReason != "":
+		return "unknown (" + imp.DependentsUnknownReason + ")"
+	case !imp.DependentsKnown:
+		return "unknown"
+	case imp.DependentsLowerBound:
+		return fmt.Sprintf("at least %d", imp.Dependents)
+	}
+	return fmt.Sprintf("%d", imp.Dependents)
 }
 
 // groundingCorpus concatenates every identifier the pack surfaces to the prompt

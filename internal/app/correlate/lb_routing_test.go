@@ -45,6 +45,34 @@ func routes(g Graph) map[string]string {
 	return out
 }
 
+// AWS registers Lambda and ALB targets with AvailabilityZone "all", so the
+// collector writes them "<arn>@all". Looking the ARN up with the suffix on
+// missed every one: an NLB in front of an ALB, or an ALB in front of a
+// function, drew no edge and the target read measured unreachable.
+func TestLoadBalancerRouting_AllZoneARNTargets(t *testing.T) {
+	const alb = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:loadbalancer/app/inner/3"
+	for _, tc := range []struct {
+		name, targetType, target, want string
+		dst                            asset.Asset
+	}{
+		{"alb", "alb", alb + "@all", alb, asset.Asset{ID: alb, Type: "load_balancer"}},
+		{"lambda", "lambda", testFn + "@all", testFn, asset.Asset{ID: testFn, Type: "lambda_function"}},
+		{"qualified lambda", "lambda", testFn + ":live@all", testFn, asset.Asset{ID: testFn, Type: "lambda_function"}},
+		{"plain lambda", "lambda", testFn, testFn, asset.Asset{ID: testFn, Type: "lambda_function"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewGraph([]asset.Asset{
+				lbAsset(testNLB, "network", "sg-0lb",
+					`[{"port":443,"protocol":"TCP","forward":"open","target_groups":["`+testTG+`"]}]`),
+				sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+				tgAsset(testTG, tc.targetType, tc.target, testNLB),
+				tc.dst,
+			})
+			require.Equal(t, map[string]string{testNLB + "->" + tc.want: "443"}, routes(g))
+		})
+	}
+}
+
 // No collector read target registrations, so nothing linked a load balancer
 // to the instances, IPs and Lambdas behind it: they read measured unreachable.
 func TestLoadBalancerRouting_RegisteredTargets(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
 
@@ -32,6 +33,35 @@ func TestToResponse_ExposureKnownness(t *testing.T) {
 			}
 		})
 	}
+
+	// A security group has no exposure rule of its own; where's exposure line
+	// rests on its members. The block said edge_known false, which the tool
+	// doc called a failed read, beside where's "yes ... (confirmed)".
+	for name, tc := range map[string]struct {
+		exposure respond.ExposureFlags
+		want     string
+	}{
+		"group with a confirmed member": {
+			respond.ExposureFlags{EdgeUnknown: asset.ExposureUnknownNotEvaluated, MemberTier: asset.PublicAccessConfirmed, MemberExposed: []string{"i-1"}},
+			`"edge_known":false,"edge_unknown_reason":"no exposure rule covers this kind of resource (security group)","member_tier":"confirmed"`,
+		},
+		"failed read": {
+			respond.ExposureFlags{EdgeUnknown: asset.ExposureUnknownReadFailed},
+			`"edge_known":false,"edge_unknown_reason":"the exposure read failed"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := FindingContext{ContextPack: respond.ContextPack{
+				Finding: finding.Finding{ResourceType: "security_group"}, Exposure: tc.exposure,
+			}}
+			data, err := json.Marshal(ToResponse(fc).Exposure)
+			require.NoError(t, err)
+			require.Contains(t, string(data), tc.want)
+		})
+	}
+	known, err := json.Marshal(ToResponse(FindingContext{ContextPack: respond.ContextPack{Exposure: respond.ExposureFlags{EdgeKnown: true}}}).Exposure)
+	require.NoError(t, err)
+	require.NotContains(t, string(known), "edge_unknown_reason", "a measured exposure has no unknown reason")
 
 	lineage := func(sc respond.SupplyChainPath) *repositoryLineageResp {
 		return ToResponse(FindingContext{ContextPack: respond.ContextPack{SupplyChain: &sc}}).RepositoryLineage

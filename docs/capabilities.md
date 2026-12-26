@@ -612,9 +612,12 @@ urgent rather than safe.
 was seen in the last seven days, nothing in the graph depends on it, its tags classify it as
 non-production, and the reach walk measured no internet path to it.
 "Nothing depends on it" is a measurement only for a type whose dependents the graph models in full
-(a role, a load balancer, a Kubernetes workload, a secret, a package). A security group's members,
+(a role, a Kubernetes workload, a secret, a package). A security group's members,
 an instance's DNS records, an ingress's or an image's runners are only partly modelled (a VPC endpoint
-in the group, a load balancer target group, an image-packaged Lambda have no edge), so for those types
+in the group, a load balancer target group, an image-packaged Lambda have no edge). So is what points
+at a load balancer or a public address: DNS outside the connected zones, a CloudFront or other CDN
+origin, a Global Accelerator endpoint, a Kubernetes ingress hostname or a client holding the address
+has no edge, and the dependents line names that gap. For those types
 a count of dependents is a floor, shown as "at least N", and 0 is unknown. For a type nothing models
 (a bucket, an IAM user) dependents are unknown. Neither is ever graded safe on a 0: it is "verify first". An unknown environment or
 reach is "verify first", never safe. Exposure checks, and findings on identities (the root

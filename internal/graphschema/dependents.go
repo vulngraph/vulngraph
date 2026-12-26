@@ -59,9 +59,9 @@ var DependentEdgeTypes = []string{
 // DependentFloorTypes entry instead. graphstore's
 // TestDependentTypesMatchProducers pins both sets to the producer triples.
 var DependentTargetTypes = []string{
-	// dns_points_to: correlate.dnsPointsToTargetTypes and the Cloudflare tunnel
-	// collector.
-	"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip", "cloudflare_tunnel",
+	// dns_points_to: the Cloudflare tunnel collector, which reads every route
+	// the tunnel's own account sends to it.
+	"cloudflare_tunnel",
 	// executes_as, can_assume, has_role, federated_access: the workload and
 	// trust correlators.
 	"iam_role", "gcp_service_account", "azure_service_principal", "azure_managed_identity",
@@ -87,6 +87,13 @@ var DependentFloorTypes = []string{
 	// reads; a VPC endpoint, an EFS mount target or an EKS control-plane
 	// interface in the group has no edge.
 	"security_group",
+	// dns_points_to (correlate.dnsPointsToTargetTypes) reaches a public address
+	// only from a DNS zone the inventory holds. A record in an unconnected
+	// account or DNS provider, a CloudFront or other CDN origin, a Global
+	// Accelerator endpoint, a Kubernetes ingress hostname or a client holding
+	// the address has no edge, so a DNS read of one private zone measured
+	// nothing about the rest (DependentGap names them).
+	"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip",
 	// dns_points_to resolves a record to these, but a load balancer target
 	// group, an API gateway's integrations or an ingress's backends forwarding
 	// to them have no edge.
@@ -121,3 +128,17 @@ func DependentsModelled(assetType string) bool { return dependentTargetTypeSet[a
 // DependentsFloor reports whether the dependents the graph holds for an asset
 // of this type are only some of them. See DependentFloorTypes.
 func DependentsFloor(assetType string) bool { return dependentFloorTypeSet[assetType] }
+
+// publicAddressTypes are the DependentFloorTypes reached from outside the
+// estate: what points at them is mostly not inventoried.
+var publicAddressTypes = sliceToSet([]string{"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip"})
+
+// DependentGap names, for a public address, what may point at it with no edge
+// in the graph: the reason its dependents read unknown or "at least N". Empty
+// for any other type.
+func DependentGap(assetType string) string {
+	if !publicAddressTypes[assetType] {
+		return ""
+	}
+	return "DNS records outside the connected zones, CDN origins (CloudFront), Global Accelerator endpoints, Kubernetes ingress hostnames and clients holding the address carry no edge to it"
+}

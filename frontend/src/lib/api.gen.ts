@@ -4558,8 +4558,15 @@ export interface components {
                 privesc_peer_finding?: boolean;
                 /** @description A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime. */
                 public_repository?: boolean;
-                /** @description The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'. */
+                /** @description The resource's exposed_to_internet edges were read and graded. When false, internet_facing false is unmeasured, not 'not exposed'; edge_unknown_reason says why. */
                 edge_known?: boolean;
+                /** @description Why edge_known is false: the read failed, no exposure rule covers this kind of resource (a security group), no recent sweep evaluated it, and so on. Absent when edge_known is true. */
+                edge_unknown_reason?: string;
+                /**
+                 * @description For a group no exposure rule grades (a security group), the strongest exposure among its members. The where.exposure line rests on it when the group has no exposure edge of its own. Absent when no member claims exposure.
+                 * @enum {string}
+                 */
+                member_tier?: "confirmed" | "possible";
                 /**
                  * @description Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true. reachable (a package only) means no workload running it showed an exposure edge but its must-fix verdict rests on a modeled internet path to one.
                  * @enum {string}
@@ -4687,7 +4694,7 @@ export interface components {
                 dependents_known: boolean;
                 /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001). */
                 dependents_lower_bound: boolean;
-                /** @description Beside dependents_known false, why, when it is the blast walk's own reason (for example "the resource is not in the graph yet"). */
+                /** @description Beside dependents_known false, why, when it is the blast walk's own reason (for example "the resource is not in the graph yet"), or, for a load balancer or public address, what points at it with no edge in the graph (DNS outside the connected zones, CDN origins, Global Accelerator endpoints, Kubernetes ingress hostnames). */
                 dependents_unknown_reason?: string;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;

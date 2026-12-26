@@ -14,9 +14,10 @@
 package identity
 
 import (
-	"net/url"
 	"strings"
 	"time"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 // PrincipalClass is what an AWS IAM user row actually is. The classes are
@@ -182,29 +183,10 @@ func ClassifyRole(r Role, assumedByWorkload bool) RoleClass {
 }
 
 // TrustsEKSOIDC reports whether the role's trust federates to an EKS
-// cluster's OIDC provider (IRSA): the provider is
-// arn:aws:iam::<acct>:oidc-provider/oidc.eks.<region>.amazonaws.com[.cn]/id/<id>,
-// or that issuer URL. federated_provider names one IdP, so a role trusting a
-// SAML provider beside its EKS issuer is not seen here; it is counted under
-// its SAML federation instead.
+// cluster's OIDC provider (IRSA): asset.TrustsEKSOIDC over its federated
+// trust and provider, the rule the graph's reach overlay applies too.
 func TrustsEKSOIDC(r Role) bool {
-	if r.FederatedTrust != "oidc" {
-		return false
-	}
-	p := strings.ToLower(strings.TrimSpace(r.FederatedProvider))
-	if i := strings.Index(p, ":oidc-provider/"); i >= 0 {
-		p = p[i+len(":oidc-provider/"):]
-	}
-	if !strings.Contains(p, "://") {
-		p = "https://" + p
-	}
-	u, err := url.Parse(p)
-	if err != nil {
-		return false
-	}
-	host := u.Hostname()
-	return strings.HasPrefix(host, "oidc.eks.") &&
-		(strings.HasSuffix(host, ".amazonaws.com") || strings.HasSuffix(host, ".amazonaws.com.cn"))
+	return asset.TrustsEKSOIDC(r.FederatedTrust, r.FederatedProvider)
 }
 
 // IsSSORole reports whether a role name is an IAM Identity Center landing role.

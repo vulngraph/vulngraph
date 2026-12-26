@@ -34,6 +34,8 @@ var SyncMetadataKeys = []string{
 	"encryption",          // S3 SSE algorithm (assetEncrypted)
 	"expires_at",          // certificate expiry
 	"expiring_soon",       // certificate expiry
+	"federated_provider",  // IamRole trust's IdP: an EKS OIDC issuer (reach_federated.go)
+	"federated_trust",     // IamRole trust's IdP kind (reach_federated.go)
 	"grants_admin",        // trust/permission node
 	"ingress",             // security-group ingress rules (securityGroupPublicTier)
 	"ingress_rules",       // security-group ingress rule count: "0" is read and empty

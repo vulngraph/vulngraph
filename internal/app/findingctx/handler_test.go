@@ -81,7 +81,7 @@ func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	pack := respond.ContextPack{Finding: f}
 	data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privesc_peer_finding":false,"public_repository":false,"internet_reachable":true,"edge_known":false}`, string(data))
+	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privesc_peer_finding":false,"public_repository":false,"internet_reachable":true,"edge_known":false,"edge_unknown_reason":"its internet exposure was not read"}`, string(data))
 }
 
 // A public repository discloses source; it is not public access to a running

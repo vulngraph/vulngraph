@@ -13904,8 +13904,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSync_ReachNoneNeedsExposureEvidence", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach.go",
-		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] {\n",
-		New:  "\t} else if o.uncorrelated[id] || o.behindUnread[id] {\n",
+		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
+		New:  "\t} else if o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
 		Why:  "an asset whose own metadata claims an exposure no edge draws is served as unreachable, beside an exposure tier that says unknown",
 	},
 	{
@@ -14373,8 +14373,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSync_ReachNoneNeedsExposureEvidence", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach.go",
-		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] {\n",
-		New:  "\t} else if o.claimed[id] || o.behindUnread[id] {\n",
+		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
+		New:  "\t} else if o.claimed[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
 		Why:  "an asset first seen after the sweep's view, whose edges no sweep has drawn, reads as unreachable",
 	},
 	{
@@ -16213,6 +16213,76 @@ var mutations = []Mutation{
 		Old:  "\t\tif err == nil && id == \"\" {\n\t\t\terr = errEmptyFindingID\n\t\t}\n",
 		New:  "",
 		Why:  "a stranded job naming no finding is admitted as an empty finding id instead of being skipped",
+	},
+	{
+		Guard: "TestAssessImpact_PublicAddressDependentsNeverAMeasuredZero", Pkg: "./internal/app/respond",
+		File: "internal/graphschema/dependents.go",
+		Old:  "\t\"cloudflare_tunnel\",\n",
+		New:  "\t\"cloudflare_tunnel\", \"load_balancer\",\n",
+		Why:  "an internet-facing load balancer whose DNS was barely inventoried reads a measured 0 dependents, and the reasoner calls a change to it low-risk",
+	},
+	{
+		Guard: "TestGroundingConcerns_UnmeasuredClaims", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/grounding.go",
+		Old:  "\tif measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; ",
+		New:  "\tif measuredNoDependents := pack.Impact.DependentsKnown; ",
+		Why:  "a rationale saying nothing depends on a resource whose dependents are only a floor raises no concern",
+	},
+	{
+		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach.go",
+		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
+		New:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] {\n",
+		Why:  "a role only pods of an unread EKS cluster can enter is served measured unreachable, and its privesc findings are demoted for no internet path",
+	},
+	{
+		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach_federated.go",
+		Old:  "\t\tif e.EdgeType == \"federated_access\" && e.SrcType == \"k8s_service_account\" {\n",
+		New:  "\t\tif e.EdgeType == \"federated_access\" {\n",
+		Why:  "a repository federating into an EKS-trusted role reads as the cluster being read, so the role is served measured unreachable",
+	},
+	{
+		Guard: "TestRun_SeedListAtTheCapIsTruncated", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/service.go",
+		Old:  "\tres := Result{Nodes: seeds, Truncated: len(seeds) >= maxNodes}\n",
+		New:  "\tres := Result{Nodes: seeds}\n",
+		Why:  "a seed-only spec that fills max_nodes reports truncated false, so a count read off it looks complete",
+	},
+	{
+		Guard: "TestLoadBalancerRouting_AllZoneARNTargets", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/lb_routing.go",
+		Old:  "\t\t\tif a, ok := g.AssetByID(strings.TrimSuffix(id, \"@all\")); ok && a.Type == \"load_balancer\" {\n",
+		New:  "\t\t\tif a, ok := g.AssetByID(id); ok && a.Type == \"load_balancer\" {\n",
+		Why:  "an NLB in front of an ALB draws no routes_to edge, so the ALB reads measured unreachable and the NLB's blast radius a known 1",
+	},
+	{
+		Guard: "TestLoadBalancerRouting_AllZoneARNTargets", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/lb_routing.go",
+		Old:  "\tarn = strings.TrimSuffix(arn, \"@all\")\n",
+		New:  "",
+		Why:  "an ALB in front of a Lambda function draws no routes_to edge, so the function reads measured unreachable",
+	},
+	{
+		Guard: "TestLocations_IncompleteImageSetLeavesStaleEdgesUnknown", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_locations.go",
+		Old:  "\t\tif unconfirmedRunner(w, e.DstID) {\n",
+		New:  "\t\tif false && unconfirmedRunner(w, e.DstID) {\n",
+		Why:  "an ECS service that resolved only some running digests reads every earlier deployment's image as running, known",
+	},
+	{
+		Guard: "TestCollectECSResources_UnattributedImagesRecorded", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/ecs.go",
+		Old:  "\t\t\tmeta[asset.MetaRunningImageIDs] = strings.Join(slices.Compact(ids), \",\")\n",
+		New:  "",
+		Why:  "an incomplete ECS image set names no resolved images, so the reader cannot tell this deployment's images from earlier ones",
+	},
+	{
+		Guard: "TestToResponse_ExposureKnownness", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\t\tEdgeUnknownReason:  edgeUnknownReason(fc),\n",
+		New:  "",
+		Why:  "a security group's exposure block says edge_known false, which the tool doc calls a failed read, beside where's confirmed exposure",
 	},
 }
 

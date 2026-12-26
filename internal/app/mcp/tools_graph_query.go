@@ -133,7 +133,7 @@ func (h *Handler) blastAnswer(ctx context.Context, spec explore.GraphQuerySpec) 
 }
 
 const graphQueryDescription = "Answer a natural-language question about the asset graph: translates it to a query and runs it, returning matching assets + relationships. " +
-	"Every result says what ran: translation_path bfs_spec (a traversal spec, in spec: it seeds by id, type and provider only and returns every seed it matched; " +
+	"Every result says what ran: translation_path bfs_spec (a traversal spec, in spec: it seeds by id, type and provider only and returns every seed it matched, up to max_nodes, with truncated true when the seeds fill it; " +
 	"a traversal never expands through the internet node or another sentinel), " +
 	"blast_walk (a blast-radius question about one asset: the walk get_asset_context runs, with its blast_radius_* summary in blast) " +
 	"or nl_cypher (model-written Cypher, in cypher; spec_skipped says why the spec path did not answer, e.g. a relationship question seeded by type). " +

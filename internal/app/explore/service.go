@@ -148,7 +148,10 @@ func (s *Service) Run(ctx context.Context, spec GraphQuerySpec) (Result, error) 
 		return Result{}, ErrNoSeed
 	}
 
-	res := Result{Nodes: seeds}
+	// A seed list that fills the budget may have left matches out: the engine
+	// caps the read at maxNodes and cannot say whether more exist, so a full
+	// list is a floor, never the complete count.
+	res := Result{Nodes: seeds, Truncated: len(seeds) >= maxNodes}
 	seen := make(map[string]bool, len(seeds))
 	frontier := make([]string, 0, len(seeds))
 	for _, n := range seeds {

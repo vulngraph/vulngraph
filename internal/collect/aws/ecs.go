@@ -311,6 +311,15 @@ func (sw *ecsSweep) addService(s ecstypes.Service, clusterARN string, taskDef *e
 		n := tasks.unresolved[serviceName]
 		if n > 0 {
 			meta["running_images_unresolved"] = strconv.Itoa(n)
+			// The stored edges stay (the set is not claimed complete), so the
+			// images this sweep did see are named: the reader treats any other
+			// stored edge as running-unknown, never as running.
+			ids := make([]string, 0, len(images))
+			for _, img := range images {
+				ids = append(ids, collect.ImageAssetID(img.Digest))
+			}
+			slices.Sort(ids)
+			meta[asset.MetaRunningImageIDs] = strings.Join(slices.Compact(ids), ",")
 		}
 		// The cluster's running tasks were all listed and described, and each
 		// of this service's containers resolved a digest, so its runs_image

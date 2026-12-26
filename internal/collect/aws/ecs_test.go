@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -335,11 +336,21 @@ func TestCollectECSResources_HostNetworkedExposureUnknown(t *testing.T) {
 // standalone tasks (Group "family:...") on the cluster, unresolved digests on
 // the service.
 func TestCollectECSResources_UnattributedImagesRecorded(t *testing.T) {
-	assets, _, _, err := collectECSResources(context.Background(), ecsTestFake(), "eu-west-1", "1", time.Now())
+	assets, edges, _, err := collectECSResources(context.Background(), ecsTestFake(), "eu-west-1", "1", time.Now())
 	require.NoError(t, err)
 	byType := byTypeOf(assets)
 	require.Equal(t, "1", byType["ecs_cluster"][0].Metadata["standalone_tasks"])
 	require.Equal(t, "1", byType["ecs_service"][0].Metadata["running_images_unresolved"])
+	// The set is incomplete, so the stored edges stay; the images this sweep
+	// resolved are named so a reader can tell them from an earlier deployment's.
+	var resolved []string
+	for _, e := range edges {
+		if e.EdgeType == "runs_image" {
+			resolved = append(resolved, e.DstID)
+		}
+	}
+	require.NotEmpty(t, resolved)
+	require.Equal(t, strings.Join(resolved, ","), byType["ecs_service"][0].Metadata[asset.MetaRunningImageIDs])
 
 	// Task listing failed: nothing is known, so neither key is written.
 	fake := ecsTestFake()
@@ -349,4 +360,5 @@ func TestCollectECSResources_UnattributedImagesRecorded(t *testing.T) {
 	byType = byTypeOf(assets)
 	require.NotContains(t, byType["ecs_cluster"][0].Metadata, "standalone_tasks")
 	require.NotContains(t, byType["ecs_service"][0].Metadata, "running_images_unresolved")
+	require.NotContains(t, byType["ecs_service"][0].Metadata, asset.MetaRunningImageIDs)
 }

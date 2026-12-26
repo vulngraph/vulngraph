@@ -22,6 +22,24 @@ const (
 	MetaPushedAt   = "pushed_at"
 )
 
+// MetaRunningImageIDs is written on a workload whose running image set is
+// incomplete: some running container resolved no digest. Its runs_image set is
+// then not claimed complete, so its stored edges stay (the unresolved container
+// may run one of them), and this key lists the images the sweep did resolve. A
+// stored edge to any other image is an earlier deployment's or the unresolved
+// container's, and which is unknown. Absent, every edge was re-read. It is a
+// hashed key, unlike the running_images_complete claim marker, so the row is
+// rewritten whenever the set changes.
+const MetaRunningImageIDs = "running_image_ids"
+
+// unconfirmedRunner reports a runs_image edge from w to imageID that the
+// workload's latest sweep did not re-read: w's image set is incomplete and
+// imageID is not among the images it resolved.
+func unconfirmedRunner(w Asset, imageID string) bool {
+	ids, incomplete := w.Metadata[MetaRunningImageIDs]
+	return incomplete && !slices.Contains(strings.Split(ids, ","), imageID)
+}
+
 const (
 	// DefaultLocationImages and MaxLocationImages bound how many images one
 	// locations read returns; a package shipped in more is reported truncated.

@@ -168,9 +168,16 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 		return fmt.Errorf("Locations: hydrate workloads: %w", err)
 	}
 	byImage := map[string][]RunningWorkload{}
+	unconfirmed := map[string]bool{}
 	for _, e := range edges {
 		w, ok := workloads[e.SrcID]
 		if !ok || (len(accountIn) > 0 && !slices.Contains(accountIn, w.AccountID)) {
+			continue
+		}
+		if unconfirmedRunner(w, e.DstID) {
+			// Kept because the set is incomplete, not because it was seen:
+			// neither running nor stopped is measured.
+			unconfirmed[e.DstID] = true
 			continue
 		}
 		byImage[e.DstID] = append(byImage[e.DstID], RunningWorkload{
@@ -185,10 +192,20 @@ func (s *Service) attachRunning(ctx context.Context, out *Locations, accountIn [
 		sort.Slice(running, func(a, b int) bool { return running[a].ID < running[b].ID })
 		out.Images[i].RunningCount = len(running)
 		out.Images[i].RunningKnown = runningKnown(len(running), truncated, inv)
+		if len(running) == 0 && unconfirmed[out.Images[i].ID] {
+			out.Images[i].RunningKnown = false
+			if out.RunningGap == "" {
+				out.RunningGap = unconfirmedRunnerGap
+			}
+		}
 		out.Images[i].Running = running[:min(len(running), maxRunningShown)]
 	}
 	return nil
 }
+
+// unconfirmedRunnerGap is the RunningGap of an image whose only runners did
+// not resolve every running container's digest (unconfirmedRunner).
+const unconfirmedRunnerGap = "a workload linked to this image did not resolve every running container's image digest, so whether it still runs this image is unknown"
 
 // runningKnown is ClassifyDeploy for one image, so "runs on nothing" here and
 // repository_lineage's deploy_state agree: zero workloads is a measurement only

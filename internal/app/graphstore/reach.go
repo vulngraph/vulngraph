@@ -166,6 +166,10 @@ type reachOverlay struct {
 	// through a target group whose registrations were not read
 	// (reach_targets.go): not reaching one is no measurement either.
 	behindUnread map[string]bool
+	// eksTrustUnread are the IAM roles an EKS cluster's pods may enter whose
+	// ServiceAccounts no Kubernetes connector read (reach_federated.go): not
+	// reaching one is no measurement either.
+	eksTrustUnread map[string]bool
 }
 
 // newReachOverlay derives the overlay from the edge slice. This is the ONLY place
@@ -188,15 +192,16 @@ func newReachOverlay(assets []asset.Asset, edges []asset.Edge, view time.Time) r
 	}
 	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops),
 		identityDropped: dropped, claimed: claimed, uncorrelated: uncorrelated,
-		behindUnread: behindUnreadTargets(assets, hops)}
+		behindUnread: behindUnreadTargets(assets, hops), eksTrustUnread: eksTrustUnread(assets, edges)}
 }
 
 // signalsFor overlays the topology-derived fields onto a resource's finding-derived
 // signals. notReached is ReachNone when the edge fetch was complete and ReachUnknown
 // when it was not (fail open — see streamNodeRows). A node whose own metadata
 // claims an exposure no edge draws is unknown either way, and so is one first
-// seen after the sweep's view, and one a reached load balancer may forward to
-// through an unread target group. rollup is the whole finding
+// seen after the sweep's view, one a reached load balancer may forward to
+// through an unread target group, and a role pods of an unread EKS cluster
+// may enter. rollup is the whole finding
 // rollup s came from: toxic_combo reads the privesc count of the identities the
 // node executes as, not its own.
 func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]NodeSignals, notReached int) NodeSignals {
@@ -207,7 +212,7 @@ func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]Nod
 		if h == beyondReach {
 			s.InternetHops = ReachUnknown
 		}
-	} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] {
+	} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {
 		s.InternetHops = ReachUnknown
 	} else {
 		s.InternetHops = notReached

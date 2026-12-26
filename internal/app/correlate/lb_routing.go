@@ -114,7 +114,9 @@ func indexLBRouting(g *Graph, a asset.Asset) {
 // the reach overlay serves the instances in the group's VPC as unknown
 // (graphstore/reach_targets.go). One registered with AvailabilityZone "all"
 // ("@all") lies outside the group's VPC, and a group with no recorded VPC
-// places no address, so neither is resolved.
+// places no address, so neither is resolved. A Lambda or ALB target carries
+// "@all" too (AWS registers both with AvailabilityZone "all"); it names the
+// asset by ARN, so the suffix is dropped before the lookup.
 func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 	out := slices.Clone(g.lbRouting.servicesByTG[tg.ID])
 	for _, id := range splitValues(tg.Metadata["targets"]) {
@@ -136,7 +138,7 @@ func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 				out = append(out, a)
 			}
 		case "alb":
-			if a, ok := g.AssetByID(id); ok && a.Type == "load_balancer" {
+			if a, ok := g.AssetByID(strings.TrimSuffix(id, "@all")); ok && a.Type == "load_balancer" {
 				out = append(out, a)
 			}
 		}
@@ -144,9 +146,11 @@ func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 	return out
 }
 
-// unqualifiedLambdaARN drops an alias or version from a function ARN: the
-// function asset is keyed by the unqualified ARN.
+// unqualifiedLambdaARN drops the collector's "@all" suffix and an alias or
+// version from a function ARN: the function asset is keyed by the unqualified
+// ARN.
 func unqualifiedLambdaARN(arn string) string {
+	arn = strings.TrimSuffix(arn, "@all")
 	if parts := strings.Split(arn, ":"); len(parts) > 7 {
 		return strings.Join(parts[:7], ":")
 	}

@@ -276,6 +276,7 @@ The graph tab falls back to a ClickHouse traversal when the worker is unreachabl
 | Variable | Process | Default | Format | Sensitive | Description |
 |---|---|---|---|---|---|
 | `METRICS_PORT` | all | unset (no metrics listener) | port number | No | Serves Prometheus `/metrics` on this port. Pod-internal; do not expose it through the ingress. |
+| `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` | worker | unset (nothing sent to AWS) | CloudWatch namespace, such as `Vulngraph/Jobs` | No | Publishes the job-queue autoscaling metrics (per-lane queue age and depth, enrichment pending age and depth) to CloudWatch every minute with `PutMetricData`. Credentials come from the ambient chain (task role, IRSA, instance profile) and the region from `AWS_REGION`; with the namespace set and no region the worker refuses to start. See [Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling) for the metrics and the IAM. |
 | `PPROF_PORT` | worker | unset | port number | Yes (heap and goroutine dumps) | Serves `net/http/pprof` on `127.0.0.1:<port>` only. Reach it with `kubectl port-forward`. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | all | unset (tracing off) | URL | No | Enables OTLP/HTTP trace export. The exporter also honors the other standard `OTEL_*` variables (headers, protocol, and so on). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | all | unset | URL | No | Trace-specific endpoint; either this or the one above enables tracing. |

@@ -5,8 +5,11 @@ SELECT rows_pending, bytes_pending FROM enrichment_pending_shards WHERE shard = 
 SELECT finding_id, source FROM enrichment_pending WHERE finding_id = ANY(@ids::text[]);
 
 -- name: UpsertPendingEnrichmentBatch :exec
-INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms)
-SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority, unnest(@change_origins::bigint[])
+-- first_admitted_at is set on admission and deliberately absent from the
+-- conflict update: a re-admission bumps revision but keeps the earliest
+-- admission, so the pending age never resets while the work still waits.
+INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms, first_admitted_at)
+SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority, unnest(@change_origins::bigint[]), now()
 ON CONFLICT (finding_id) DO UPDATE SET
     source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
     priority = least(enrichment_pending.priority, EXCLUDED.priority),
@@ -63,3 +66,12 @@ WHERE s.shard = delta.shard;
 
 -- name: PendingEnrichmentDepth :one
 SELECT coalesce(sum(rows_pending), 0)::bigint FROM enrichment_pending_shards;
+
+-- name: PendingEnrichmentBacklog :many
+-- One row per shard holding pending work: its row count, its oldest admission
+-- and the database's clock, so the age is measured on one clock. The table is
+-- bounded (64 shards x 512 rows), so the scan is small.
+SELECT shard, count(*)::bigint AS pending_rows,
+       min(first_admitted_at)::timestamptz AS oldest_admitted_at,
+       now()::timestamptz AS read_at
+FROM enrichment_pending GROUP BY shard ORDER BY shard;

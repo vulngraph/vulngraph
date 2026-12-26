@@ -5297,6 +5297,7 @@
         "module:internal/jobs/obs.go",
         "module:internal/jobs/package_departure.go",
         "module:internal/jobs/periodic.go",
+        "module:internal/jobs/queue_lanes.go",
         "module:internal/jobs/routing.go",
         "module:internal/jobs/stats.go",
         "module:internal/jobs/switches.go",
@@ -5491,6 +5492,7 @@
         "module:cmd/graph/worker_feeds.go",
         "module:cmd/graph/worker_metrics.go",
         "module:cmd/graph/worker_pprof.go",
+        "module:cmd/graph/worker_queue_metrics.go",
         "module:cmd/graph/worker_snapshot.go",
         "module:cmd/graph/score_marker.go",
         "module:cmd/graph/workload_blast.go"
@@ -6899,6 +6901,7 @@
         "migration:migrations/postgres/00058_reasoning_cache_logic_version.sql",
         "migration:migrations/postgres/00059_reasoning_cache_evidence_fingerprint.sql",
         "migration:migrations/postgres/00060_graph_fidelity_refusal.sql",
+        "migration:migrations/postgres/00061_enrichment_pending_first_admitted_at.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

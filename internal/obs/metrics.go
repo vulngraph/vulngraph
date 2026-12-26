@@ -59,6 +59,8 @@ type Metrics struct {
 	deletion deletionMetrics
 	// change is the change-to-finding latency — see metrics_change_latency.go.
 	change changeMetrics
+	// queuePublish is the queue-metrics publisher's — see metrics_queue_publish.go.
+	queuePublish queuePublishMetrics
 
 	checkEvaluable  *prometheus.GaugeVec
 	checkApplicable *prometheus.GaugeVec
@@ -186,6 +188,7 @@ func New() *Metrics {
 		}, []string{"channel_id", "event_type", "status"}),
 		deletion:          newDeletionMetrics(),
 		change:            newChangeMetrics(),
+		queuePublish:      newQueuePublishMetrics(),
 		baseImageRunning:  newBaseImageRunning(),
 		packageDepartures: newPackageDepartures(),
 		malFeedSkipped:    newMalFeedSkipped(),
@@ -193,6 +196,7 @@ func New() *Metrics {
 	}
 	reg.MustRegister(m.deletion.collectors()...)
 	reg.MustRegister(m.change.collectors()...)
+	reg.MustRegister(m.queuePublish.collectors()...)
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),

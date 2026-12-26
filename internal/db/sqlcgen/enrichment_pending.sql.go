@@ -7,6 +7,7 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 )
 
 const ackPendingEnrichment = `-- name: AckPendingEnrichment :many
@@ -182,6 +183,48 @@ func (q *Queries) LockEnrichmentShards(ctx context.Context, shards []int16) ([]E
 	return items, nil
 }
 
+const pendingEnrichmentBacklog = `-- name: PendingEnrichmentBacklog :many
+SELECT shard, count(*)::bigint AS pending_rows,
+       min(first_admitted_at)::timestamptz AS oldest_admitted_at,
+       now()::timestamptz AS read_at
+FROM enrichment_pending GROUP BY shard ORDER BY shard
+`
+
+type PendingEnrichmentBacklogRow struct {
+	Shard            int16
+	PendingRows      int64
+	OldestAdmittedAt time.Time
+	ReadAt           time.Time
+}
+
+// One row per shard holding pending work: its row count, its oldest admission
+// and the database's clock, so the age is measured on one clock. The table is
+// bounded (64 shards x 512 rows), so the scan is small.
+func (q *Queries) PendingEnrichmentBacklog(ctx context.Context) ([]PendingEnrichmentBacklogRow, error) {
+	rows, err := q.db.Query(ctx, pendingEnrichmentBacklog)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PendingEnrichmentBacklogRow
+	for rows.Next() {
+		var i PendingEnrichmentBacklogRow
+		if err := rows.Scan(
+			&i.Shard,
+			&i.PendingRows,
+			&i.OldestAdmittedAt,
+			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pendingEnrichmentDepth = `-- name: PendingEnrichmentDepth :one
 SELECT coalesce(sum(rows_pending), 0)::bigint FROM enrichment_pending_shards
 `
@@ -286,8 +329,8 @@ func (q *Queries) SaveEnrichmentScan(ctx context.Context, arg SaveEnrichmentScan
 }
 
 const upsertPendingEnrichmentBatch = `-- name: UpsertPendingEnrichmentBatch :exec
-INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms)
-SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::smallint[]), $4, unnest($5::bigint[])
+INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms, first_admitted_at)
+SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::smallint[]), $4, unnest($5::bigint[]), now()
 ON CONFLICT (finding_id) DO UPDATE SET
     source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
     priority = least(enrichment_pending.priority, EXCLUDED.priority),
@@ -307,6 +350,9 @@ type UpsertPendingEnrichmentBatchParams struct {
 	ChangeOrigins []int64
 }
 
+// first_admitted_at is set on admission and deliberately absent from the
+// conflict update: a re-admission bumps revision but keeps the earliest
+// admission, so the pending age never resets while the work still waits.
 func (q *Queries) UpsertPendingEnrichmentBatch(ctx context.Context, arg UpsertPendingEnrichmentBatchParams) error {
 	_, err := q.db.Exec(ctx, upsertPendingEnrichmentBatch,
 		arg.Ids,

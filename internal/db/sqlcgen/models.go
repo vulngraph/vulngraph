@@ -502,12 +502,13 @@ type EnrichLogicVersion struct {
 }
 
 type EnrichmentPending struct {
-	FindingID      string
-	Source         string
-	Shard          int16
-	Priority       int16
-	Revision       int64
-	ChangeOriginMs int64
+	FindingID       string
+	Source          string
+	Shard           int16
+	Priority        int16
+	Revision        int64
+	ChangeOriginMs  int64
+	FirstAdmittedAt time.Time
 }
 
 type EnrichmentPendingShard struct {

@@ -21,6 +21,20 @@ func (r *Repo) Depth(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
+// Backlog reads every shard's pending rows and oldest admission age. Any
+// error returns no Backlog, so a failed read never reads as an empty queue.
+func (r *Repo) Backlog(ctx context.Context) (Backlog, error) {
+	rows, err := sqlcgen.New(r.pool).PendingEnrichmentBacklog(ctx)
+	if err != nil {
+		return Backlog{}, fmt.Errorf("Backlog: %w", err)
+	}
+	shards := make([]ShardBacklog, 0, len(rows))
+	for _, row := range rows {
+		shards = append(shards, shardBacklog(row.Shard, row.PendingRows, row.OldestAdmittedAt, row.ReadAt))
+	}
+	return newBacklog(shards), nil
+}
+
 // ForwardStranded admits the legacy per-finding jobs of kind that have been
 // available for longer than staleFor, each at its own priority, and deletes
 // each job in the transaction that admits its finding. River fetches by

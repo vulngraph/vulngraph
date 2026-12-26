@@ -1,7 +1,7 @@
 // Short clips of single screens. Each scene is a list of steps; `node clips.mjs
 // <scene>` records one, `PROBE=1` saves a still after each step instead.
 import { readFileSync } from 'node:fs';
-import { open, record, encode, glide } from './lib.mjs';
+import { open, record, encode, step } from './lib.mjs';
 
 const base = process.env.BASE ?? 'http://localhost:8080';
 const cookie = readFileSync(process.env.COOKIE, 'utf8').trim();
@@ -42,41 +42,6 @@ export const SCENES = {
     ['reveal', p => p.locator('#blast-radius'), 'start'], ['hold', 3600]],
   github: ['/investigate/graph', ['hold', 800], ['cypher', GITHUB_Q], ['hold', 1200], ['click', role('button', 'Fullscreen')], ['hold', 3800]],
 };
-
-async function step(page, s, rec) {
-  const [kind, arg] = s;
-  if (kind === 'hold') return page.waitForTimeout(arg);
-  if (kind === 'goto') {
-    // A full page load stalls the screenshot loop, so move within the single-page app.
-    await page.evaluate(path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate')); }, arg);
-    await page.waitForLoadState('networkidle');
-    return page.waitForTimeout(800);
-  }
-  if (kind === 'scroll') { await page.evaluate(y => window.scrollBy({ top: y, behavior: 'smooth' }), arg); return page.waitForTimeout(900); }
-  if (kind === 'reveal') {
-    const target = arg(page);
-    await target.waitFor({ timeout: 6000 });
-    await target.evaluate((el, block) => el.scrollIntoView({ block, behavior: 'smooth' }), s[2] ?? 'center');
-    return page.waitForTimeout(1200);
-  }
-  if (kind === 'cypher') {
-    const ed = page.locator('textarea').first();
-    await glide(page, ed); await ed.fill(''); await ed.pressSequentially(arg, { delay: 3 });
-    const run = page.getByRole('button', { name: 'Run query' });
-    await glide(page, run); await run.click();
-    return page.waitForTimeout(1500);
-  }
-  const target = arg(page);
-  await target.waitFor({ timeout: 6000 });
-  await target.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
-  await glide(page, target);
-  // Measured before the click: the control may be gone afterwards.
-  const b = await target.boundingBox();
-  await target.click();
-  // Move off the control so the pointer does not cover what was clicked.
-  if (b) await page.mouse.move(Math.min(b.x + b.width + 40, 1240), b.y + b.height + 34, { steps: 8 });
-  await page.waitForTimeout(500);
-}
 
 const name = process.argv[2];
 const [path, ...steps] = SCENES[name];

@@ -32,13 +32,38 @@ gives each frame its own 256-colour palette.
 
    ```sh
    cd scripts/record-gifs
-   npm install --no-save playwright && npx playwright install chromium
+   npm ci && npx playwright install chromium
    cargo install gifski        # or: brew install gifski
    COOKIE=/tmp/vulngraph-cookie OUT=../../docs/images/hero-dark.gif node hero.mjs
    ```
 
 `BASE` selects another address (default `http://localhost:8080`) and `GIFSKI`
 another gifski binary.
+
+## In GitHub Actions
+
+The **Record screenshots** workflow (`.github/workflows/record-screenshots.yaml`, run by hand) does all of
+this on a runner: it boots `deploy/docker-compose`, adds the demo connector, waits for the graph and a
+correlation sweep, runs `stills.mjs` and the `clips.mjs` scenes it is given, and uploads the images as the
+`screenshots` artifact. With `open_pr` it also commits them to the `docs/refresh-screenshots` pull request.
+It sets no LLM and has no cluster, so it does not record the hero, the runtime clips or the disk-scan clip.
+
+```sh
+gh workflow run record-screenshots.yaml -R vulngraph/vulngraph --ref main -f open_pr=true
+```
+
+## Stills
+
+`stills.mjs` saves the docs and website screenshots of single screens (`STILLS` names each one: the
+page, the steps of a `clips.mjs` scene, and the layout height or `full`) at a 1280 px layout and 2x pixels,
+without the pointer. It changes no state and needs no LLM. The workflow also copies
+`assets-internet-facing-dark` and `supply-chain-dark` to the website's `assets/assets.png` and
+`assets/supply-chain.png`.
+
+```sh
+COOKIE=/tmp/vulngraph-cookie OUT_DIR=stills node stills.mjs                 # all of them
+COOKIE=/tmp/vulngraph-cookie OUT_DIR=stills node stills.mjs overview-dark   # one
+```
 
 ## Clips for the examples page
 
@@ -128,7 +153,7 @@ Say so wherever the GIF is used: it is not a raw screen capture.
 
 - Frames are captured as full-quality JPEG screenshots because PNG capture is
   about three times slower and samples motion too coarsely. They are converted
-  back to PNG with `sips` on macOS and ImageMagick (`magick`) elsewhere. Only
-  the macOS path has been run.
+  back to PNG with `sips` on macOS and ImageMagick elsewhere (`magick`, or
+  ImageMagick 6's `mogrify` on Ubuntu, which the workflow uses).
 - Check the result in the rendered README on GitHub, in both themes, before
   committing it. Keep the file under about 10 MB.

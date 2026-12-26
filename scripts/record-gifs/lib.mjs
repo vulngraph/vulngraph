@@ -2,7 +2,7 @@
 // frames onto a fixed clock and encodes them with gifski.
 import { chromium } from 'playwright';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 export async function open({ base, cookie, width = 1280, height = 800 }) {
   const [name, value] = cookie.split('=');
@@ -61,7 +61,9 @@ export function encode(frames, out, { fps = 12, width = 1600, quality = 100, tai
   frames.forEach((f, i) => writeFileSync(`${dir}/jpg/${i}.jpg`, f.data));
   const jpgs = frames.map((_, i) => `${dir}/jpg/${i}.jpg`);
   if (process.platform === 'darwin') execFileSync('sips', ['-s', 'format', 'png', ...jpgs, '--out', dir], { stdio: 'ignore' });
-  else execFileSync('magick', ['mogrify', '-format', 'png', '-path', dir, ...jpgs], { stdio: 'ignore' });
+  // ImageMagick 7 is `magick mogrify`; Ubuntu's ImageMagick 6 has only `mogrify`.
+  else if (spawnSync('magick', ['-version']).status === 0) execFileSync('magick', ['mogrify', '-format', 'png', '-path', dir, ...jpgs], { stdio: 'ignore' });
+  else execFileSync('mogrify', ['-format', 'png', '-path', dir, ...jpgs], { stdio: 'ignore' });
   const t0 = frames[0].t, t1 = frames[frames.length - 1].t + tail;
   const files = [];
   let j = 0;
@@ -92,4 +94,42 @@ export function labelHidden(page, labels, nodes) {
     const hit = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
     return L.length !== labels.length || L.some((l, i) => N.some(n => hit(l, n)) || L.slice(i + 1).some(m => hit(l, m)));
   }, [labels, nodes]);
+}
+
+// One scene step: ['hold', ms], ['goto', path], ['scroll', px], ['reveal', locate, block?],
+// ['cypher', query], ['press', key], ['dblclick', locate], or ['click', locate]. locate takes the page.
+export async function step(page, s) {
+  const [kind, arg] = s;
+  if (kind === 'hold') return page.waitForTimeout(arg);
+  if (kind === 'goto') {
+    // A full page load stalls the screenshot loop, so move within the single-page app.
+    await page.evaluate(path => { history.pushState({}, '', path); dispatchEvent(new PopStateEvent('popstate')); }, arg);
+    await page.waitForLoadState('networkidle');
+    return page.waitForTimeout(800);
+  }
+  if (kind === 'press') { await page.keyboard.press(arg); return page.waitForTimeout(800); }
+  if (kind === 'scroll') { await page.evaluate(y => window.scrollBy({ top: y, behavior: 'smooth' }), arg); return page.waitForTimeout(900); }
+  if (kind === 'reveal') {
+    const target = arg(page);
+    await target.waitFor({ timeout: 6000 });
+    await target.evaluate((el, block) => el.scrollIntoView({ block, behavior: 'smooth' }), s[2] ?? 'center');
+    return page.waitForTimeout(1200);
+  }
+  if (kind === 'cypher') {
+    const ed = page.locator('textarea').first();
+    await glide(page, ed); await ed.fill(''); await ed.pressSequentially(arg, { delay: 3 });
+    const run = page.getByRole('button', { name: 'Run query' });
+    await glide(page, run); await run.click();
+    return page.waitForTimeout(1500);
+  }
+  const target = arg(page);
+  await target.waitFor({ timeout: 6000 });
+  await target.evaluate(el => el.scrollIntoView({ block: 'nearest' }));
+  await glide(page, target);
+  // Measured before the click: the control may be gone afterwards.
+  const b = await target.boundingBox();
+  if (kind === 'dblclick') await target.dblclick(); else await target.click();
+  // Move off the control so the pointer does not cover what was clicked.
+  if (b) await page.mouse.move(Math.min(b.x + b.width + 40, 1240), b.y + b.height + 34, { steps: 8 });
+  await page.waitForTimeout(500);
 }

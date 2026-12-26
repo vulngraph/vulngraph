@@ -74,14 +74,34 @@ func TestEngineGraphCtx_FoundUsesEngineSignalsDirectly(t *testing.T) {
 	require.Zero(t, fallbackAssets.calls, "a found node must not pay for a ClickHouse fallback")
 }
 
+// stubExposedFallback answers ClickHouse exposure: every id is exposed when
+// exposed is set, or only the ids in exposedIDs. calls counts single reads;
+// batches records each page read's ids.
 type stubExposedFallback struct {
-	exposed bool
-	calls   int
+	exposed    bool
+	exposedIDs map[string]bool
+	err        error
+	calls      int
+	batches    [][]string
 }
 
-func (s *stubExposedFallback) IsExposedEdge(context.Context, string) (bool, error) {
+func (s *stubExposedFallback) IsExposedEdge(_ context.Context, id string) (bool, error) {
 	s.calls++
-	return s.exposed, nil
+	return s.exposed || s.exposedIDs[id], s.err
+}
+
+func (s *stubExposedFallback) ConfirmedExposureIDs(_ context.Context, ids []string) ([]string, error) {
+	s.batches = append(s.batches, ids)
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []string
+	for _, id := range ids {
+		if s.exposed || s.exposedIDs[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // stubFindingsFallback counts the open privesc findings among findings, as

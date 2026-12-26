@@ -39,7 +39,10 @@ func TestResolutionCandidatesLatestLifecycle(t *testing.T) {
 	write := func(id, source, resource string, offset int, resolved time.Time) {
 		t.Helper()
 		version = base.Add(time.Duration(offset) * time.Second)
-		require.NoError(t, r.Upsert(ctx, []Finding{{ID: "resolution-test-" + id, Source: source, Type: "type-" + id,
+		// Each write is stamped at its own offset, as if by another process: one
+		// repo never stamps behind its own last write (version).
+		at := version
+		require.NoError(t, NewCHRepo(ch, WithClock(func() time.Time { return at })).Upsert(ctx, []Finding{{ID: "resolution-test-" + id, Source: source, Type: "type-" + id,
 			CheckID: "check-" + id, ResourceID: resource, Severity: SeverityHigh, Title: "preserve title",
 			Metadata: map[string]string{"preserve": "metadata"}, ResolvedAt: resolved, DetectedAt: base}}))
 	}

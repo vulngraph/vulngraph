@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -133,6 +134,11 @@ func effectiveLimit(requested int) int {
 type CHRepo struct {
 	ch  *db.CH
 	now func() time.Time // synced_at source; injectable for deterministic tests
+	// lastVersion is the last synced_at an Upsert stamped (version), and
+	// clockStepLogged whether a clock step back has been logged.
+	versionMu       sync.Mutex
+	lastVersion     time.Time
+	clockStepLogged bool
 	// checkMembers is OpenByChecks' per-check cap (MaxCheckMembers).
 	checkMembers int
 }
@@ -189,7 +195,7 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 	ctx, cancel := db.WithWriteBudget(ctx, findingWriteBudget)
 	defer cancel()
 	findings = lastPerIdentity(ctx, findings)
-	now := r.now()
+	now := r.version(ctx)
 	for start := 0; start < len(findings); {
 		end := dbutil.CHWriteBatchEnd(findings, start, findingWriteBytes)
 		chunk := findings[start:end]
@@ -214,6 +220,36 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 	}
 	return nil
 }
+
+// version is the synced_at of one Upsert: the clock, moved one nanosecond
+// past the previous Upsert's when the clock has not advanced (a coarse or
+// stepped-back clock), so this repo never stamps two writes with the same
+// version. A version names one row of an identity: readers that cache a row
+// by (source, id, synced_at) rely on it (ADR 115).
+//
+// The order is per CHRepo; production builds one per process (serve.go,
+// worker.go). Two processes are ordered only by their clocks, as before. When
+// the clock steps back, versions run ahead of it, one nanosecond a write,
+// until it catches up; a step of more than versionClockStep is logged once,
+// since every write until then is stamped ahead of the wall clock.
+func (r *CHRepo) version(ctx context.Context) time.Time {
+	r.versionMu.Lock()
+	defer r.versionMu.Unlock()
+	v := r.now()
+	if !v.After(r.lastVersion) {
+		if lead := r.lastVersion.Sub(v); lead > versionClockStep && !r.clockStepLogged {
+			r.clockStepLogged = true
+			log.FromContext(ctx).Warn().Dur("lead", lead).
+				Msg("finding: the clock stepped back; synced_at runs ahead of it until it catches up")
+		}
+		v = r.lastVersion.Add(time.Nanosecond)
+	}
+	r.lastVersion = v
+	return v
+}
+
+// versionClockStep is how far the clock may step back before version logs it.
+const versionClockStep = time.Second
 
 // lastPerIdentity keeps the last row of each (source, id) in the call.
 //

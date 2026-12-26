@@ -49,8 +49,10 @@ func TestEnrichmentCheckPageLatestProjection(t *testing.T) {
 	require.NoError(t, r.Upsert(ctx, []Finding{f}))
 	older := f
 	older.CheckID, older.Severity, older.Metadata = "late-old", SeverityLow, nil
-	version = base.Add(time.Second)
-	require.NoError(t, r.Upsert(ctx, []Finding{older}))
+	// A late write of an older version comes from another process, whose
+	// repo has its own clock (a repo never stamps behind its own last write).
+	late := NewCHRepo(ch, WithClock(func() time.Time { return base.Add(time.Second) }))
+	require.NoError(t, late.Upsert(ctx, []Finding{older}))
 	require.NoError(t, r.UpsertEnrichment(ctx, []Enrichment{
 		{ID: f.ID, Score: 99, KnownExploited: true, EnrichedAt: base},
 		{ID: f.ID, Score: 0, KnownExploited: false, EnrichedAt: base.Add(3 * time.Second)},

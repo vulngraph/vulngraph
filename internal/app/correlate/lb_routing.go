@@ -81,9 +81,9 @@ func (LoadBalancerRouting) Edges(g Graph) iter.Seq[asset.Edge] {
 
 // lbRoutingIndex holds the inputs LoadBalancerRouting joins.
 type lbRoutingIndex struct {
-	targetGroups         []asset.Asset                  // lb_target_group, in view order
-	servicesByTG         map[string][]asset.Asset       // target group ARN → ecs_service registered in it
-	instancesByPrivateIP map[privateIPKey][]asset.Asset // (account, VPC, private IPv4) → instance
+	targetGroups []asset.Asset            // lb_target_group, in view order
+	servicesByTG map[string][]asset.Asset // target group ARN → ecs_service registered in it
+	instanceIPs  asset.PrivateAddrIndex   // (account, VPC, private IPv4) → instance ids
 }
 
 // indexLBRouting files one asset into the routing index (called by NewGraph).
@@ -100,31 +100,21 @@ func indexLBRouting(g *Graph, a asset.Asset) {
 			idx.servicesByTG[tg] = append(idx.servicesByTG[tg], a)
 		}
 	case "ec2_instance":
-		vpc := a.Metadata["vpc_id"]
-		if vpc == "" {
-			return // a private address means nothing outside its VPC
-		}
-		for _, ip := range splitValues(a.PrivateIP) {
-			if idx.instancesByPrivateIP == nil {
-				idx.instancesByPrivateIP = map[privateIPKey][]asset.Asset{}
-			}
-			k := privateIPKey{account: a.AccountID, vpc: vpc, ip: ip}
-			idx.instancesByPrivateIP[k] = append(idx.instancesByPrivateIP[k], a)
-		}
+		idx.instanceIPs.Add(a.ID, a.AccountID, a.Metadata["vpc_id"], a.PrivateIP,
+			a.Metadata["private_ips"], a.Metadata["ipv4_prefixes"])
 	}
 }
 
-// privateIPKey places a private address: the same 10.0.1.5 is a different
-// host in every VPC, and VPCs in different accounts can overlap.
-type privateIPKey struct{ account, vpc, ip string }
-
 // tgTargets resolves a target group to the inventory assets it forwards to.
-// An IP target is matched to an instance's private address in the group's own
-// account and VPC only. One that is no instance's (an awsvpc ECS task)
-// resolves to nothing: the ECS service is reached through its own
-// target_groups instead. One registered with AvailabilityZone "all" ("@all")
-// lies outside the group's VPC, and a group with no recorded VPC places no
-// address, so neither is resolved.
+// An IP target is matched, in the group's own account and VPC only, to the
+// instance whose network interfaces hold the address: its primary, a
+// secondary address (an EKS pod's, from the VPC CNI) or a delegated prefix.
+// One that is no instance's (an awsvpc ECS task, a Fargate pod) resolves to
+// nothing here: the ECS service is reached through its own target_groups, and
+// the reach overlay serves the instances in the group's VPC as unknown
+// (graphstore/reach_targets.go). One registered with AvailabilityZone "all"
+// ("@all") lies outside the group's VPC, and a group with no recorded VPC
+// places no address, so neither is resolved.
 func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 	out := slices.Clone(g.lbRouting.servicesByTG[tg.ID])
 	for _, id := range splitValues(tg.Metadata["targets"]) {
@@ -135,7 +125,11 @@ func tgTargets(g Graph, tg asset.Asset) []asset.Asset {
 			}
 		case "ip":
 			if vpc := tg.Metadata["vpc_id"]; vpc != "" && !strings.HasSuffix(id, "@all") {
-				out = append(out, g.lbRouting.instancesByPrivateIP[privateIPKey{account: tg.AccountID, vpc: vpc, ip: id}]...)
+				for _, iid := range g.lbRouting.instanceIPs.Owners(tg.AccountID, vpc, id) {
+					if a, ok := g.AssetByID(iid); ok {
+						out = append(out, a)
+					}
+				}
 			}
 		case "lambda":
 			if a, ok := g.AssetByID(unqualifiedLambdaARN(id)); ok && a.Type == "lambda_function" {

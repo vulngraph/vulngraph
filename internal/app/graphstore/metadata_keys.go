@@ -37,8 +37,10 @@ var SyncMetadataKeys = []string{
 	"grants_admin",        // trust/permission node
 	"ingress",             // security-group ingress rules (securityGroupPublicTier)
 	"ingress_rules",       // security-group ingress rule count: "0" is read and empty
+	"ipv4_prefixes",       // instance's delegated prefixes an IP target resolves into (reach_targets.go)
 	"is_admin",            // IamRole admin signal, read only beside admin_known
 	"load_balancer_arns",  // target group's balancers (reach_targets.go)
+	"private_ips",         // instance's interface addresses an IP target resolves to (reach_targets.go)
 	"public",              // config-level public exposure (assetPublic)
 	"public_access",       // public tier: confirmed vs possible (assetPublicTier)
 	"publicly_accessible", // RDS/CloudSQL network reachability

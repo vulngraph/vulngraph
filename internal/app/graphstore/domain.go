@@ -217,7 +217,7 @@ var SchemaVersion = registryFingerprint()
 
 // schemaLoadRevision is bumped for a loading-set change the registry and the
 // DDL do not show.
-const schemaLoadRevision = "11" // 11: unread target groups are loaded, and their projected keys (10 is #352's)
+const schemaLoadRevision = "12" // 12: IP target groups are loaded, and instances' private_ips/ipv4_prefixes projected (11: unread target groups)
 
 func registryFingerprint() string {
 	h := sha256.New()

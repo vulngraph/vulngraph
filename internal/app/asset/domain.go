@@ -722,11 +722,11 @@ const (
 )
 
 // unloggedMetadataKeys are never written to the change log: the credential
-// keys (the 7-year asset_change_log must not hold what no response serves) and
+// keys (the 7-year asset_change_log must not hold what no response serves),
 // the alert-read coverage, which describes a sweep, not a change to the
-// resource.
+// resource, and an instance's pod-churned secondary addresses.
 var unloggedMetadataKeys = append(slices.Clone(CredentialMetadataKeys),
-	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaCodeScanningAlertsReadAt,
+	MetaCodeScanningAlerts, MetaCodeScanningAlertsReason, MetaCodeScanningAlertsReadAt, MetaPrivateIPs, MetaIPv4Prefixes,
 	MetaSecretScanningAlerts, MetaSecretScanningAlertsReason, MetaSecretScanningAlertsReadAt, MetaReadScope)
 
 // loggedMetadataKey reports whether a metadata key's changes belong in the change log.

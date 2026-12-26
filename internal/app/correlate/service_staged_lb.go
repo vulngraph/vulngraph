@@ -56,12 +56,16 @@ func (s *Service) runStagedLBRouting(ctx context.Context, snapshot stagedView, r
 	return runner.run(rule, input)
 }
 
+// vpcPlace places a private address: the same 10.0.1.5 is a different host in
+// every VPC, and VPCs in different accounts can overlap.
+type vpcPlace struct{ account, vpc string }
+
 // lbTargetNames are the rows the target groups of a snapshot can resolve to,
 // keyed as tgTargets and indexLBRouting key them.
 type lbTargetNames struct {
 	groups    map[string]bool
 	instances map[string]bool
-	ips       map[privateIPKey]bool
+	ips       map[vpcPlace][]string // (account, VPC) → the IP targets named in it
 	functions map[string]bool
 }
 
@@ -70,7 +74,7 @@ func (n lbTargetNames) empty() bool { return len(n.groups) == 0 }
 // lbNamedTargets collects, from the target groups among rows, every id and
 // address their targets name.
 func lbNamedTargets(rows []asset.Asset) lbTargetNames {
-	n := lbTargetNames{groups: map[string]bool{}, instances: map[string]bool{}, ips: map[privateIPKey]bool{}, functions: map[string]bool{}}
+	n := lbTargetNames{groups: map[string]bool{}, instances: map[string]bool{}, ips: map[vpcPlace][]string{}, functions: map[string]bool{}}
 	for _, tg := range rows {
 		if tg.Type != "lb_target_group" {
 			continue
@@ -82,7 +86,8 @@ func lbNamedTargets(rows []asset.Asset) lbTargetNames {
 				n.instances[id] = true
 			case "ip":
 				if vpc := tg.Metadata["vpc_id"]; vpc != "" && !strings.HasSuffix(id, "@all") {
-					n.ips[privateIPKey{account: tg.AccountID, vpc: vpc, ip: id}] = true
+					k := vpcPlace{account: tg.AccountID, vpc: vpc}
+					n.ips[k] = append(n.ips[k], id)
 				}
 			case "lambda":
 				n.functions[unqualifiedLambdaARN(id)] = true
@@ -105,11 +110,12 @@ func (n lbTargetNames) names(a asset.Asset) bool {
 		if n.instances[a.ID] {
 			return true
 		}
-		if vpc := a.Metadata["vpc_id"]; vpc != "" {
-			for _, ip := range splitValues(a.PrivateIP) {
-				if n.ips[privateIPKey{account: a.AccountID, vpc: vpc, ip: ip}] {
-					return true
-				}
+		vpc := a.Metadata["vpc_id"]
+		var held asset.PrivateAddrIndex
+		held.Add(a.ID, a.AccountID, vpc, a.PrivateIP, a.Metadata["private_ips"], a.Metadata["ipv4_prefixes"])
+		for _, ip := range n.ips[vpcPlace{account: a.AccountID, vpc: vpc}] {
+			if len(held.Owners(a.AccountID, vpc, ip)) > 0 {
+				return true
 			}
 		}
 	case "lambda_function":

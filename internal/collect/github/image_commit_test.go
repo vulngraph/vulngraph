@@ -274,6 +274,12 @@ func TestCommitPrefix(t *testing.T) {
 		"v1.2.3-4-gabc1234": "abc1234", "main-abc1234": "abc1234", "release_abc1234": "abc1234",
 		"feature-x-0123abcdef": "0123abcdef", "1.2.3-1234567": "", "build-20240611": "", "1.2.3": "",
 		"sha256-abc1234def": "", "1.2.3-abc1234-dirty": "",
+		// A monorepo build stamps the full commit first and the image after
+		// it; only a full SHA counts in that place.
+		"c2cd4f9fa09437cfc9c0557622ea969b1822da67-ai-gateway": "c2cd4f9fa09437cfc9c0557622ea969b1822da67",
+		"c2cd4f9fa09437cfc9c0557622ea969b1822da67_web.2":      "c2cd4f9fa09437cfc9c0557622ea969b1822da67",
+		"c2cd4f9fa09437cfc9c0557622ea969b1822da6-web":         "", strings.Repeat("1", 40) + "-web": "",
+		"C2CD4F9FA09437CFC9C0557622EA969B1822DA67-web": "", "c2cd4f9fa09437cfc9c0557622ea969b1822da67-": "",
 	} {
 		got, ok := asset.CommitPrefix(tag)
 		require.Equal(t, want, got, tag)

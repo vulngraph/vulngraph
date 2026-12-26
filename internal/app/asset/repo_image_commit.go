@@ -33,6 +33,10 @@ const (
 // reads its own escapes.
 const commitTagRE = `:(?:(?:v?[0-9]+(?:[.][0-9]+)+(?:[-+.][0-9A-Za-z]+)*|[A-Za-z][0-9A-Za-z._-]*)[-_+.])?(?:sha-|g)?([0-9a-f]{7,40})$`
 
+// leadingCommitTagRE is the ClickHouse spelling of leadingCommitRE, on the
+// whole image name.
+const leadingCommitTagRE = `:([0-9a-f]{40})[-_.][0-9A-Za-z._-]+$`
+
 // currentImageCommitChecks selects the images one connector (the ? argument)
 // holds a current commit check of: a match within imageCommitMatchRecheck, a
 // miss within imageCommitMissRecheck (imageCommitUndatedRecheck when the push
@@ -59,9 +63,11 @@ var selectImageTagCandidates = `SELECT id, latest_name, pushed FROM (
 			JSONExtractString(metadata, '` + MetaPushedAt + `') != '') AS pushed
 	FROM assets
 	WHERE type = 'container_image' AND ` + inventoryReadCond + ` AND id IN (
-		SELECT id FROM assets WHERE type = 'container_image' AND match(name, '` + commitTagRE + `'))
+		SELECT id FROM assets WHERE type = 'container_image'
+			AND (match(name, '` + commitTagRE + `') OR match(name, '` + leadingCommitTagRE + `')))
 	GROUP BY id
-) WHERE match(extract(latest_name, '` + commitTagRE + `'), '[a-f]')
+) WHERE (match(extract(latest_name, '` + commitTagRE + `'), '[a-f]')
+		OR match(extract(latest_name, '` + leadingCommitTagRE + `'), '[a-f]'))
 	AND id NOT IN (` + currentImageCommitChecks + `)
 ORDER BY sipHash64(id, intDiv(toUnixTimestamp(now()), ` + strconv.Itoa(int(imageCommitRotation.Seconds())) + `))
 LIMIT ?`

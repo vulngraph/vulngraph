@@ -6306,6 +6306,7 @@
         "module:internal/app/asset/owner_alias.go",
         "module:internal/app/asset/service_owner_config.go",
         "module:internal/app/asset/packages_of.go",
+        "module:internal/app/asset/private_addr.go",
         "module:internal/app/asset/purge.go",
         "module:internal/app/asset/repo.go",
         "module:internal/app/asset/repo_idle.go",

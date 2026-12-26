@@ -403,10 +403,10 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 	// Stale-scan reaping runs as a worker-owned ticker (cmd/graph/worker.go), not
 	// a River periodic — see the note in scan.go.
 	if cfg.EPSS {
-		// RunOnStart: true — EPSS is populated ONLY by this periodic and its catalog
-		// lives in memory, lost on every restart, so it MUST re-fetch on boot: unlike
-		// KEV/OSV/SCC (whose findings are durable in ClickHouse), a missed boot fetch
-		// here leaves the in-memory catalog empty until the next interval elapses.
+		// RunOnStart: true — EPSS's catalog lives in memory, lost on every restart.
+		// The worker also downloads it in-process at boot (cmd/graph workerEPSS),
+		// because this singleton's boot run can be deduplicated against a copy the
+		// previous process left behind; this periodic keeps the catalog current.
 		// Fire on every boot, offset 10 min past the sync/correlate/graph-engine-rebuild boot
 		// storm.
 		periodic = append(periodic, river.NewPeriodicJob(

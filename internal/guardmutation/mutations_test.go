@@ -15222,8 +15222,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReenrichWorker_KEVFindingsFirst", Pkg: "./internal/jobs",
 		File: "internal/jobs/reenrich.go",
-		Old:  "\t\topts.Priority = enrichSweepPriority\n",
-		New:  "",
+		Old:  "\t\treturn enrichSweepPriority\n",
+		New:  "\t\treturn reenrichPriority\n",
 		Why:  "the KEV walk's jobs wait behind the whole corpus pass at the lowest priority",
 	},
 	// ── A package shipped in images says so ────────────────────────────────
@@ -15500,6 +15500,28 @@ var mutations = []Mutation{
 		Old:  "Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits + 1,",
 		New:  "Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits,",
 		Why:  "a converged walk waits on a busy queue without spending its drain budget, so it never counts the stale findings",
+	},
+	// ── Batch-mode re-enrichment admits where the batch worker reads ───────
+	{
+		Guard: "TestReenrichWorker_BatchModeAdmitsThroughPendingNotRiver", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich_queue.go",
+		Old:  "\t\treturn pendingReenrichQueue{pending: pending, client: client}\n",
+		New:  "\t\treturn riverReenrichQueue{client: client}\n",
+		Why:  "per-finding jobs below the batch wakeups' priority are never fetched, and their count stalls the pass at its ceiling",
+	},
+	{
+		Guard: "TestReenrichWorker_BatchModePartialAdmissionKeepsTheRest", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\tnext := nextRound(args, cutoff, false, ids[admitted-1])\n",
+		New:  "\tnext := nextRound(args, cutoff, false, ids[len(ids)-1])\n",
+		Why:  "a full shard refuses the tail of a page and the cursor passes it, so those findings keep the old logic for the whole walk",
+	},
+	{
+		Guard: "TestWorkerEPSS_BootedWorkerEnrichSeesLoadedCatalog", Pkg: "./cmd/graph",
+		File: "cmd/graph/worker_epss.go",
+		Old:  "\t\tsafego(ctx, \"worker-epss-boot-load\", func() { loadEPSS(ctx, fetcher, cache, epssBootRetryInterval) })\n",
+		New:  "",
+		Why:  "the worker's catalog waits on a River singleton that may never reach this process, and every CVE finding scores with EPSS unmeasured",
 	},
 	{
 		Guard: "TestEnrichWorker_SkipsAlertOnly", Pkg: "./internal/jobs",

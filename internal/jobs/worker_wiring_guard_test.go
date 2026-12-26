@@ -112,6 +112,7 @@ var workerFieldAllowlist = map[string]string{
 	"ProfileScheduleWorker.now":     "nil-safe injectable clock, defaults to time.Now() — see Work's nowFn fallback",
 	"SavedQueryWorker.now":          "nil-safe injectable clock, defaults to time.Now() — see Work's nowFn fallback",
 	"ReenrichWorker.clock":          "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
+	"ReenrichWorker.pending":        "nil-safe test seam: nil reads the enrichwork repo the middleware puts in the context — see pendingFrom",
 	"KEVWorker.now":                 "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
 	"Worker.now":                    "enrichwork.Worker: nil-safe injectable clock, defaults to time.Now() — see pageFits",
 	"DiskScanPlanWorker.now":        "nil-safe injectable clock, defaults to time.Now() — see clock()",

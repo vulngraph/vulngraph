@@ -182,6 +182,17 @@ func (q *Queries) LockEnrichmentShards(ctx context.Context, shards []int16) ([]E
 	return items, nil
 }
 
+const pendingEnrichmentDepth = `-- name: PendingEnrichmentDepth :one
+SELECT coalesce(sum(rows_pending), 0)::bigint FROM enrichment_pending_shards
+`
+
+func (q *Queries) PendingEnrichmentDepth(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, pendingEnrichmentDepth)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const pendingEnrichmentPage = `-- name: PendingEnrichmentPage :many
 SELECT finding_id, source, revision, change_origin_ms FROM enrichment_pending
 WHERE shard = $1 ORDER BY priority, revision LIMIT $2

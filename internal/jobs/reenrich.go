@@ -39,8 +39,9 @@ const (
 	reenrichRoundDelay = 5 * time.Minute
 	// reenrichQueueCeiling skips a round when the enrich queue is already deeper than
 	// this, so the pass never dumps a full corpus's worth of jobs onto a backlogged
-	// worker (enrich.go's sweepHasCapacity guards the same risk). Must stay below
-	// jobListMaxFirst or the depth probe can never observe it as reached.
+	// worker (enrich.go's sweepHasCapacity guards the same risk). In batch mode
+	// the depth is the pending table's (reenrichQueue). Must stay below
+	// jobListMaxFirst or the River depth probe can never observe it as reached.
 	reenrichQueueCeiling = 8_000
 	// reenrichCorpusHigh is the design ceiling on the open-finding corpus that the
 	// round budget is sized for. Raise it if a deployment's open-finding count
@@ -177,6 +178,9 @@ type ReenrichWorker struct {
 	cache    fullPassMarker
 	// clock is injectable so tests can assert cutoff handling without sleeping.
 	clock func() time.Time
+	// pending replaces the enrichwork repo the middleware puts in the context,
+	// so tests can drive batch mode without Postgres. Nil in production.
+	pending func(context.Context) reenrichPending
 }
 
 func (w *ReenrichWorker) Timeout(_ *river.Job[ReenrichAllArgs]) time.Duration {
@@ -194,8 +198,17 @@ func (w *ReenrichWorker) Work(ctx context.Context, job *river.Job[ReenrichAllArg
 	if w.findings == nil {
 		return nil // full-pass re-enrichment not wired in this deployment
 	}
+	next, err := w.round(ctx, job.Args)
+	if err != nil || next == nil {
+		return err
+	}
+	return w.schedule(ctx, *next)
+}
+
+// round does one round's work and returns the continuation to schedule, or
+// nil when the pass ends here.
+func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*ReenrichAllArgs, error) {
 	logger := log.FromContext(ctx)
-	args := job.Args
 
 	// The version this chain is converging toward has moved on — restart as a
 	// fresh pass against the CURRENT version instead of continuing to chase a
@@ -225,47 +238,56 @@ func (w *ReenrichWorker) Work(ctx context.Context, job *river.Job[ReenrichAllArg
 		// corpus genuinely has not converged.
 		logger.Error().Int("round", round).Time("cutoff", cutoff).
 			Msg("reenrich: hit the round backstop without converging — corpus NOT fully reprocessed")
-		return nil
+		return nil, nil
 	}
 	if args.Skips >= reenrichMaxSkips {
 		logger.Error().Int("round", round).Int("skips", args.Skips).Time("cutoff", cutoff).
 			Msg("reenrich: enrich queue has been saturated for hours — pass abandoned, corpus NOT fully reprocessed")
-		return nil
+		return nil, nil
 	}
 
-	// Backpressure before adding work. Fail-open on a missing client (unit tests
-	// driving the worker directly), matching enqueueEnrich's contract.
-	if client, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
-		depth, derr := enrichQueueDepth(ctx, client, reenrichQueueCeiling)
+	// Backpressure before adding work, measured on the backlog this round
+	// joins. Fail-open without a queue (unit tests driving the worker
+	// directly), matching enqueueEnrich's contract.
+	queue := w.queue(ctx)
+	if queue != nil {
+		depth, derr := queue.depth(ctx, reenrichQueueCeiling)
 		if derr != nil || depth >= reenrichQueueCeiling {
 			logger.Warn().Int("queue_depth", depth).Int("round", round).Int("skips", args.Skips).Err(derr).
 				Msg("reenrich: enrich queue too deep — skipping this round, will retry")
-			return w.schedule(ctx, nextRound(args, cutoff, true, args.AfterID))
+			next := nextRound(args, cutoff, true, args.AfterID)
+			return &next, nil
 		}
 	}
 
 	ids, err := w.page(ctx, args, cutoff)
 	if err != nil {
-		return fmt.Errorf("ReenrichWorker: %w", err)
+		return nil, fmt.Errorf("ReenrichWorker: %w", err)
 	}
 	if len(ids) == 0 && !args.Corpus {
 		// Every known-exploited finding is enqueued: walk the whole corpus
 		// from the start, under the same cutoff.
 		next := nextRound(args, cutoff, false, "")
 		next.Corpus = true
-		return w.schedule(ctx, next)
+		return &next, nil
 	}
 	if len(ids) == 0 {
-		return w.converge(ctx, args, cutoff)
+		return w.converge(ctx, queue, args, cutoff)
 	}
 
-	enqueued := w.enqueue(ctx, ids, args.Corpus || args.StaleWalk)
+	admitted := w.enqueue(ctx, queue, ids, args.Corpus || args.StaleWalk)
 	logger.Info().
-		Int("round", round).Int("candidates", len(ids)).Int("enqueued", enqueued).
+		Int("round", round).Int("candidates", len(ids)).Int("enqueued", admitted).
 		Time("cutoff", cutoff).
 		Msg("reenrich: round enqueued")
-
-	return w.schedule(ctx, nextRound(args, cutoff, false, ids[len(ids)-1]))
+	if admitted == 0 {
+		// Nothing landed: keep the cursor so the next round retries this page.
+		next := nextRound(args, cutoff, true, args.AfterID)
+		return &next, nil
+	}
+	// The cursor advances only past what was admitted.
+	next := nextRound(args, cutoff, false, ids[admitted-1])
+	return &next, nil
 }
 
 // page is the round's walk: the known-exploited findings, then the corpus
@@ -288,34 +310,35 @@ func (w *ReenrichWorker) page(ctx context.Context, args ReenrichAllArgs, cutoff 
 // stale until it runs); until then the round re-checks later. Findings still
 // stale are then walked by id, never the whole corpus again, at most
 // reenrichMaxRestarts times; the pass is marked complete only with none left.
-func (w *ReenrichWorker) converge(ctx context.Context, args ReenrichAllArgs, cutoff time.Time) error {
+func (w *ReenrichWorker) converge(ctx context.Context, queue reenrichQueue, args ReenrichAllArgs, cutoff time.Time) (*ReenrichAllArgs, error) {
 	logger := log.FromContext(ctx)
 	if w.cache == nil {
-		return nil
+		return nil, nil
 	}
-	if client, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil && args.DrainWaits < reenrichMaxDrainWaits {
-		depth, derr := enrichQueueDepth(ctx, client, reenrichDrainedDepth)
+	if queue != nil && args.DrainWaits < reenrichMaxDrainWaits {
+		depth, derr := queue.depth(ctx, reenrichDrainedDepth)
 		if derr != nil || depth >= reenrichDrainedDepth {
 			logger.Info().Int("queue_depth", depth).Int("drain_waits", args.DrainWaits).Err(derr).
 				Msg("reenrich: walk converged; waiting for its enrich jobs to drain before counting stale findings")
-			return w.schedule(ctx, drainWait(args, cutoff))
+			next := drainWait(args, cutoff)
+			return &next, nil
 		}
 	}
 	stale, err := w.cache.StaleLogic(ctx)
 	if err != nil {
-		return fmt.Errorf("ReenrichWorker: %w", err)
+		return nil, fmt.Errorf("ReenrichWorker: %w", err)
 	}
 	if stale > 0 {
 		if args.Restarts >= reenrichMaxRestarts {
 			logger.Error().Int("stale", stale).Int("restarts", args.Restarts).
 				Msg("reenrich: findings still carry an older logic version after every stale walk — corpus NOT fully reprocessed")
-			return nil
+			return nil, nil
 		}
 		logger.Warn().Int("stale", stale).Int("restarts", args.Restarts).
 			Msg("reenrich: walk converged but findings still carry an older logic version — walking those findings")
 		next := nextRound(args, cutoff, false, "")
 		next.StaleWalk, next.Restarts = true, args.Restarts+1
-		return w.schedule(ctx, next)
+		return &next, nil
 	}
 	logger.Info().Int("rounds", args.Round).Str("logic_version", enrichcache.LogicVersion).
 		Msg("reenrich: full corpus pass complete — every open finding reprocessed")
@@ -325,7 +348,7 @@ func (w *ReenrichWorker) converge(ctx context.Context, args ReenrichAllArgs, cut
 		// on the next boot, which is safe.
 		logger.Error().Err(err).Msg("reenrich: pass converged but recording the logic version failed")
 	}
-	return nil
+	return nil, nil
 }
 
 // drainWait is the round that re-checks a converged walk later: the same
@@ -374,16 +397,21 @@ func nextRound(cur ReenrichAllArgs, cutoff time.Time, skipped bool, lastID strin
 // capacity reserved for fresh changes (enrichwork.shardLimits).
 const reenrichPriority = enrichSweepPriority + 1
 
-// reenrichInsertParams builds the per-finding InsertMany params for a round, each
-// at reenrichPriority. Pulled out as its own pure function so the priority can be
-// asserted on directly without needing a real river client in a test.
-func reenrichInsertParams(ids []string, corpus bool) []river.InsertManyParams {
-	opts := &river.InsertOpts{Priority: reenrichPriority}
+// reenrichPriorityFor is a round's priority. A known-exploited finding's stale
+// band is the one a person acts on first: it waits only behind fresh changes,
+// level with the drift sweep.
+func reenrichPriorityFor(corpus bool) int {
 	if !corpus {
-		// A known-exploited finding's stale band is the one a person acts on
-		// first: it waits only behind fresh changes, level with the drift sweep.
-		opts.Priority = enrichSweepPriority
+		return enrichSweepPriority
 	}
+	return reenrichPriority
+}
+
+// reenrichInsertParams builds the per-finding InsertMany params for a round.
+// Pulled out as its own pure function so the priority can be asserted on
+// directly without needing a real river client in a test.
+func reenrichInsertParams(ids []string, corpus bool) []river.InsertManyParams {
+	opts := &river.InsertOpts{Priority: reenrichPriorityFor(corpus)}
 	params := make([]river.InsertManyParams, 0, len(ids))
 	for _, id := range ids {
 		params = append(params, river.InsertManyParams{Args: EnrichArgs{FindingID: id}, InsertOpts: opts})
@@ -391,25 +419,20 @@ func reenrichInsertParams(ids []string, corpus bool) []river.InsertManyParams {
 	return params
 }
 
-// enqueue inserts an enrich job per finding and returns how many landed. A single
-// failed insert is logged and skipped rather than failing the round: the next round
-// will see the finding again, because its enriched_at is still behind the cutoff.
-// That self-healing is why this can afford to be best-effort.
-func (w *ReenrichWorker) enqueue(ctx context.Context, ids []string, corpus bool) int {
-	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
-	if err != nil {
-		log.FromContext(ctx).Error().Err(err).Msg("reenrich: no river client in context")
+// enqueue admits a round's findings and returns how many leading ids landed.
+// A failed admission is logged rather than failing the round: the round keeps
+// its cursor past only what landed, so the next round retries the rest.
+func (w *ReenrichWorker) enqueue(ctx context.Context, queue reenrichQueue, ids []string, corpus bool) int {
+	if queue == nil {
+		log.FromContext(ctx).Error().Msg("reenrich: no river client in context")
 		return 0
 	}
-	params := reenrichInsertParams(ids, corpus)
-	// One bounded InsertMany avoids a round trip per finding.
-	inserted, err := client.InsertMany(ctx, params)
+	admitted, err := queue.admit(ctx, ids, corpus)
 	if err != nil {
-		log.FromContext(ctx).Error().Err(err).Int("batch", len(ids)).
-			Msg("reenrich: batch enqueue failed — these findings retry next round")
-		return 0
+		log.FromContext(ctx).Error().Err(err).Int("batch", len(ids)).Int("admitted", admitted).
+			Msg("reenrich: batch enqueue failed — the rest retry next round")
 	}
-	return len(inserted)
+	return admitted
 }
 
 // schedule queues the continuation after the pacing delay. A failure here ENDS the

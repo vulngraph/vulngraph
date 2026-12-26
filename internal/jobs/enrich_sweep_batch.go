@@ -47,6 +47,7 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 	if err := repo.Wake(ctx, client); err != nil {
 		return err
 	}
+	forwardStrandedEnrich(ctx, repo, client)
 	cold := job != nil && job.Args.BackfillOnly
 	mode, priority := "drift", enrichSweepPriority
 	if cold {
@@ -189,6 +190,37 @@ func (w *EnrichSweepWorker) workBatchSweep(ctx context.Context, job *river.Job[E
 		}
 	}
 	return river.JobSnooze(100 * time.Millisecond)
+}
+
+// strandedEnrichAfter is how long a per-finding enrich job may sit available
+// before the sweep forwards it. A job River does fetch is forwarded by
+// EnrichWorker within seconds, so only one queued below the batch wakeups'
+// priority, which River never fetches, waits this long.
+const strandedEnrichAfter = 10 * time.Minute
+
+// forwardStrandedEnrich admits stranded per-finding enrich jobs to the pending
+// table, each at its own priority, and deletes them in the same transaction.
+// Before re-enrichment admitted through the pending table, its rounds queued
+// such jobs below every batch wakeup, and the sweep is what recovers them.
+// A failure leaves them queued for the next sweep, so it is logged, not fatal.
+func forwardStrandedEnrich(ctx context.Context, repo *enrichwork.Repo, client *river.Client[pgx.Tx]) {
+	n, err := repo.ForwardStranded(ctx, client, EnrichArgs{}.Kind(), strandedEnrichAfter, enrichArgsFindingID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Int("forwarded", n).
+			Msg("enrich sweep: forwarding stranded enrich jobs failed; the next sweep retries the rest")
+		return
+	}
+	if n > 0 {
+		log.FromContext(ctx).Info().Int("forwarded", n).Msg("enrich sweep: forwarded stranded enrich jobs to pending enrichment")
+	}
+}
+
+func enrichArgsFindingID(encoded []byte) (string, error) {
+	var args EnrichArgs
+	if err := json.Unmarshal(encoded, &args); err != nil {
+		return "", fmt.Errorf("enrichArgsFindingID: %w", err)
+	}
+	return args.FindingID, nil
 }
 
 func saveSourceSweep(ctx context.Context, repo *enrichwork.Repo, client *river.Client[pgx.Tx], mode string, progress *enrichwork.Progress, cursor sourceSweepCursor, inputs []enrichwork.Input, priority int) error {

@@ -218,7 +218,7 @@ var SchemaVersion = registryFingerprint()
 
 // schemaLoadRevision is bumped for a loading-set change the registry and the
 // DDL do not show.
-const schemaLoadRevision = "13" // 13: IamRole federated_trust/federated_provider and k8s_cluster oidc_issuer/service_accounts_complete projected, k8s clusters naming an issuer loaded (12: IP target groups are loaded, and instances' private_ips/ipv4_prefixes projected; 11: unread target groups)
+const schemaLoadRevision = "14" // 14: runs_image edges an incomplete ECS image set did not re-read are not loaded, running_image_ids projected; 13: IamRole federated_trust/federated_provider and k8s_cluster oidc_issuer/service_accounts_complete projected, k8s clusters naming an issuer loaded (12: IP target groups are loaded, and instances' private_ips/ipv4_prefixes projected; 11: unread target groups)
 
 func registryFingerprint() string {
 	h := sha256.New()

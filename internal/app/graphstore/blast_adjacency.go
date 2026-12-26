@@ -66,6 +66,10 @@ type blastAdjacency struct {
 	// far endpoint was pruned (filterEngineAssets). Their out-lists are a lower
 	// bound, so a walk through one is not a measurement of what they reach.
 	pruned map[string]bool
+	// unconfirmed holds the loaded nodes whose edges of some type were not all
+	// re-read (unconfirmedSources): confirmedEdges dropped the rest, so a walk
+	// through one counts a lower bound (graphschema.BlastUnconfirmedNote).
+	unconfirmed map[string]bool
 }
 
 // buildBlastAdjacency builds the retained adjacency from the exact
@@ -121,7 +125,13 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			out[e.DstID] = append(out[e.DstID], blastNeighbor{id: e.SrcID, edgeType: e.EdgeType, reversed: true})
 		}
 	}
-	return &blastAdjacency{out: out, meta: meta, pruned: pruned}
+	unconfirmed := unconfirmedSources(assets)
+	for id := range unconfirmed {
+		if _, loaded := meta[id]; !loaded {
+			delete(unconfirmed, id)
+		}
+	}
+	return &blastAdjacency{out: out, meta: meta, pruned: pruned, unconfirmed: unconfirmed}
 }
 
 // nodeIDs is the membership side of the reach cache. Reuse the adjacency's
@@ -183,7 +193,7 @@ func (s *Service) TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asse
 		return nil, nil, false, false
 	}
 	for _, id := range ids {
-		if adj.pruned[id] {
+		if adj.pruned[id] || adj.unconfirmed[id] {
 			lowerBound = true
 			break
 		}
@@ -270,12 +280,18 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 	return n, a.lowerBound(seen), nil
 }
 
-// lowerBound is asset.BlastLowerBound over the types of the nodes in seen.
+// lowerBound is asset.BlastLowerBound over the types of the nodes in seen,
+// or graphschema.BlastUnconfirmedNote when seen holds an unconfirmed source.
 func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
+	unconfirmed := false
 	for id := range seen {
 		if why := asset.BlastLowerBound(a.meta[id].typ); why != "" {
 			return why
 		}
+		unconfirmed = unconfirmed || a.unconfirmed[id]
+	}
+	if unconfirmed {
+		return graphschema.BlastUnconfirmedNote
 	}
 	return ""
 }

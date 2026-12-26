@@ -178,6 +178,17 @@ test.each([
   else expect(screen.queryByText(/empty graph rather than an empty match/)).not.toBeInTheDocument();
 });
 
+test("a cypher answer's warnings show with its result", async () => {
+  const note = "across the estate (not narrowed to this question's filters), 2 roles have admin policies";
+  server.use(
+    meHandler("viewer"),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false, warnings: [note] })),
+  );
+  renderApp("/investigate/graph");
+  fireEvent.click((await screen.findAllByRole("button", { name: /High-risk exposed/ }))[0]);
+  expect(await screen.findByText(note)).toBeInTheDocument();
+});
+
 async function runExposedQueryAsTable(body: object) {
   server.use(
     meHandler("viewer"),

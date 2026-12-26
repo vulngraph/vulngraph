@@ -66,14 +66,18 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 	}
 	result := ciem.AnalyzeIAMAssets(ctx, input)
 	// An assume-chain path into another account's role is decided against
-	// what that account's connector already read and graded. A failed read
-	// leaves those verdicts unknown.
+	// what that account's connector already read: its trust policy refutes
+	// (a second analysis with those rows, only when one was read), its grade
+	// proves. A failed read leaves those verdicts unknown.
 	if ids := result.ExternalTargetIDs(); len(ids) > 0 {
 		if stored, err := store.ByIDs(ctx, ids); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Int("principals", len(ids)).
 				Msg("ciem: assume-chain targets outside this connector could not be read; their escalation verdicts stay unknown")
 			result.ExternalTargetsUnread()
 		} else {
+			if ciem.TrustPolicyRead(stored) {
+				result = ciem.AnalyzeIAMAssetsWith(ctx, input, stored)
+			}
 			result.ResolveExternalTargets(stored)
 		}
 	}

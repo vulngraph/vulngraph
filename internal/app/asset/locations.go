@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // ErrNoLocations is returned for an asset whose install locations are not
@@ -29,15 +31,15 @@ const (
 // stored edge to any other image is an earlier deployment's or the unresolved
 // container's, and which is unknown. Absent, every edge was re-read. It is a
 // hashed key, unlike the running_images_complete claim marker, so the row is
-// rewritten whenever the set changes.
-const MetaRunningImageIDs = "running_image_ids"
+// rewritten whenever the set changes. The runs_image registry entry declares
+// it (graphschema ConfirmedBy), so the graph load applies the same rule.
+const MetaRunningImageIDs = graphschema.RunningImageIDsKey
 
 // unconfirmedRunner reports a runs_image edge from w to imageID that the
 // workload's latest sweep did not re-read: w's image set is incomplete and
 // imageID is not among the images it resolved.
 func unconfirmedRunner(w Asset, imageID string) bool {
-	ids, incomplete := w.Metadata[MetaRunningImageIDs]
-	return incomplete && !slices.Contains(strings.Split(ids, ","), imageID)
+	return graphschema.UnconfirmedEdge("runs_image", w.Metadata, imageID)
 }
 
 const (

@@ -159,6 +159,29 @@ func readOnlySCP(t *testing.T) asset.Asset {
 	return memberSCPAsset(t, `{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`)
 }
 
+// A cross-account sts:AssumeRole target another connector read, with a
+// trust policy that refuses the holder, refutes the path in the sweep.
+func TestAnalyzeIAM_OtherConnectorsTrustRefutesAssumeChain(t *testing.T) {
+	vendor := "arn:aws:iam::999999999999:role/vendor"
+	holder := asset.Asset{ID: "arn:aws:iam::111:role/hopper", Type: "iam_role", Provider: asset.ProviderAWS, AccountID: "111",
+		Metadata: map[string]string{"permission_boundary_complete": "true",
+			"policies": `[{"name":"hop","type":"identity","document":"{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"` + vendor + `\"}]}"}]`}}
+	stored := asset.Asset{ID: vendor, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: "999999999999",
+		Metadata: map[string]string{"trust_policy": `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::999999999999:role/other"},"Action":"sts:AssumeRole"}]}`}}
+	hasChain := func(store scpStore) bool {
+		_, res, _, err := analyzeIAM(t.Context(), store, []asset.Asset{holder})
+		require.NoError(t, err)
+		for _, f := range res.Findings {
+			if f.RuleID == "aws-privesc-15" {
+				return true
+			}
+		}
+		return false
+	}
+	require.True(t, hasChain(scpStore{}), "an unread target leaves the path unknown")
+	require.False(t, hasChain(scpStore{prior: []asset.Asset{stored}}), "a refusing trust its own connector read refutes it")
+}
+
 // Failed org reads retain candidates, but do not turn missing restrictions into
 // admin proof or a clean finding lifecycle. Holding a prior low tier would also
 // conceal a newly granted escalation permission during the failed read.

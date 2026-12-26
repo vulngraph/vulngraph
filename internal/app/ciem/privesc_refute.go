@@ -77,12 +77,24 @@ func refuteAssumeChains(d detectedPaths, idx *proofIndex) []PrivescResult {
 }
 
 // trustRefuses reports a target of rule that source cannot become: the rule
-// needs the target's trust (needsTrust), and its trust policy was read and
-// admits source by no principal, wildcard or account delegation. An unread
-// trust policy is unknown, never a refusal.
+// needs the target's trust (needsTrust), and its trust policy was read, by
+// this sweep or by the connector that owns it (external), and admits source
+// by no principal, wildcard or account delegation. An unread trust policy is
+// unknown, never a refusal.
 func (idx *proofIndex) trustRefuses(rule, target, source string) bool {
-	a, inSweep := idx.byID[target]
-	return inSweep && needsTrust[rule] && trustAdmits(a, source) == admissionRefused
+	a, read := idx.byID[target]
+	if !read {
+		a, read = idx.external[target]
+	}
+	return read && needsTrust[rule] && trustAdmits(a, source) == admissionRefused
+}
+
+// TrustPolicyRead reports whether any IAM principal in stored carries a read
+// trust policy: only then can AnalyzeIAMAssetsWith refute a path into one.
+func TrustPolicyRead(stored []asset.Asset) bool {
+	return slices.ContainsFunc(stored, func(a asset.Asset) bool {
+		return isIAMAsset(a.Type) && a.Metadata["trust_policy"] != ""
+	})
 }
 
 // gaps names what an assume-chain verdict could not measure. Empty means
@@ -101,7 +113,13 @@ func (pp pendingProof) gaps(idx *proofIndex) []string {
 	for _, t := range pp.targets {
 		a, inSweep := idx.byID[t]
 		if !inSweep {
-			out = append(out, t+" was not read")
+			switch ext, read := idx.external[t]; {
+			case idx.trustRefuses(pp.rule, t, pp.source):
+			case read && ext.Metadata["trust_policy"] != "":
+				out = append(out, t+" is in another account, and its trust policy, read by its own connector, does not refuse this principal")
+			default:
+				out = append(out, t+" was not read")
+			}
 			continue
 		}
 		if idx.trustRefuses(pp.rule, t, pp.source) {

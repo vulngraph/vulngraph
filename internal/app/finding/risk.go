@@ -47,10 +47,18 @@ type ResourceSignals struct {
 }
 
 // signalsByResource rolls every current finding up per resource into the signal
-// set the graph projects onto asset nodes. Inner GROUP BY on (source, id) collapses
+// set the graph projects onto asset nodes. The inner GROUP BY collapses
 // ReplacingMergeTree versions without FINAL — avoids a full-table merge scan on a
 // WHERE-less query. The outer aggregate is per resource_id. One query feeds the
 // whole graph rebuild.
+//
+// The latest row of each finding decides its resource, type and resolution:
+// resource_id is argMax'd, never a group key, so a finding that moved off a
+// resource does not keep counting there while its stale rows linger. The
+// direct half groups by id alone, under any source, as OpenPrivescCounts and
+// the hydrated readers do, so the graph's privesc count agrees with theirs.
+// The supply-chain halves filter on one source, where (source, id) is the
+// same key and keeps the aggregation in table order.
 //
 // Two signal sources are unioned:
 //  1. Direct: finding.resource_id → asset (CSPM, nuclei, CIEM)
@@ -74,8 +82,8 @@ type ResourceSignals struct {
 // finding_enrichment is never touched by a producer, so reading from it here
 // is correct for those rows too, not just future writes.
 const signalsByResource = `
--- Direct signals: resource_id matches the asset directly.
--- Inner query collapses RMT versions per (source, id); outer aggregates per resource.
+-- Direct signals: the latest resource_id matches the asset directly.
+-- Inner query collapses RMT versions per id; outer aggregates per resource.
 SELECT resource_id,
     max(max_score)                      AS max_score,
     max(has_kev)                        AS has_kev,
@@ -83,20 +91,22 @@ SELECT resource_id,
     sum(exploit_cnt)                    AS exploitable_count,
     ''                                  AS cve_id
 FROM (
-    SELECT legacy.resource_id AS resource_id,
+    SELECT legacy.cur_resource AS resource_id,
         fe.score AS max_score,
         fe.known_exploited AS has_kev,
         toUInt64(legacy.type = 'ciem_privesc') AS privesc_cnt,
         toUInt64(legacy.type = 'nuclei'
             AND legacy.severity IN ('high', 'critical')) AS exploit_cnt
     FROM (
-        SELECT id, resource_id,
+        SELECT id,
+            argMax(resource_id, synced_at) AS cur_resource,
             argMax(type, synced_at)     AS type,
             argMax(severity, synced_at) AS severity
         FROM findings
-        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
-        GROUP BY source, id, resource_id
-        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        WHERE ` + NotAlertOnlyCond + `
+        GROUP BY id
+        HAVING cur_resource != ''
+            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,
@@ -117,15 +127,16 @@ SELECT e.src_id                       AS resource_id,
     ''                                AS cve_id
 FROM graph_edges e
 INNER JOIN (
-    SELECT legacy.resource_id AS resource_id,
+    SELECT legacy.cur_resource AS resource_id,
         max(fe.score) AS score,
         max(fe.known_exploited) AS known_exploited
     FROM (
-        SELECT id, resource_id
+        SELECT id, argMax(resource_id, synced_at) AS cur_resource
         FROM findings
-        WHERE resource_id != '' AND source = 'supply_chain'
-        GROUP BY source, id, resource_id
-        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        WHERE source = 'supply_chain'
+        GROUP BY source, id
+        HAVING cur_resource != ''
+            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,
@@ -134,7 +145,7 @@ INNER JOIN (
         FROM finding_enrichment GROUP BY id
     ) fe ON legacy.id = fe.id
     WHERE fe.known_exploited = 1
-    GROUP BY legacy.resource_id
+    GROUP BY legacy.cur_resource
 ) f ON e.dst_id = f.resource_id
 -- Repeated edge versions cannot change max(). Aggregate the small package side
 -- before joining; DISTINCT over every membership would build millions of groups.
@@ -156,18 +167,20 @@ SELECT resource_id,
     toUInt64(0)                             AS exploitable_count,
     argMax(latest_check_id, cve_max_score)  AS cve_id
 FROM (
-    SELECT legacy.resource_id AS resource_id,
+    SELECT legacy.cur_resource AS resource_id,
         fe.score AS cve_max_score,
         fe.known_exploited AS has_kev,
         legacy.latest_check_id AS latest_check_id
     FROM (
-        SELECT id, resource_id,
+        SELECT id,
+            argMax(resource_id, synced_at) AS cur_resource,
             argMax(check_id, synced_at) AS latest_check_id
         FROM findings
-        WHERE resource_id != '' AND source = 'supply_chain'
+        WHERE source = 'supply_chain'
             AND check_id LIKE 'CVE-%'
-        GROUP BY source, id, resource_id
-        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        GROUP BY source, id
+        HAVING cur_resource != ''
+            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,

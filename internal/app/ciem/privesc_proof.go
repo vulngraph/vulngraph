@@ -204,11 +204,16 @@ type proofIndex struct {
 	// identityAdmin marks principals whose own identity policies already grant
 	// everything: a chain inside their account is moot.
 	identityAdmin map[string]bool
+	// external are principals outside the sweep that another connector
+	// already read (AnalyzeIAMAssetsWith): their read trust policy refutes
+	// an sts:AssumeRole target as one in the sweep does (trustRefuses).
+	external map[string]asset.Asset
 }
 
 func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier, perms map[string][]EffectivePermission) *proofIndex {
 	idx := &proofIndex{byID: map[string]asset.Asset{}, tiers: tiers, perms: perms,
-		roleAccounts: map[string]bool{}, escalates: map[string]bool{}, identityAdmin: map[string]bool{}}
+		roleAccounts: map[string]bool{}, escalates: map[string]bool{}, identityAdmin: map[string]bool{},
+		external: map[string]asset.Asset{}}
 	for _, a := range assets {
 		if isIAMAsset(a.Type) {
 			idx.byID[a.ID] = a

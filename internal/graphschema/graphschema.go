@@ -186,6 +186,9 @@ type EdgeType struct {
 	// moves — the shape a load-set regression or a collector bug would produce.
 	// See EdgeTypeParityStat.ExpiredShareStepChange.
 	ExpiredShareStepBudget float64
+	// ConfirmedBy names the source metadata key that, when present, lists the
+	// destinations the source's latest sweep re-read (UnconfirmedEdge).
+	ConfirmedBy string
 }
 
 // Rel describes one graph engine rel table.
@@ -527,8 +530,8 @@ var EdgeTypes = []EdgeType{
 		Doc: "runtime package inventory; queried on demand from ClickHouse, with reach evaluated on its running workload"},
 	{Type: "holds_image", Rel: "HoldsImage", Tier: TierBulk, Dir: DirNone, Doc: "VM disk inventory contains this image digest. Execution is unknown; use runs_image for workload usage."},
 	{Type: "runs_image", Rel: "RunsImage", Tier: TierCritical, Inherit: true, Weight: defaultWeight, Dir: DirReverse,
-		Reroutes: []string{"RunsImageAsset"},
-		Doc:      "workload (k8s pod, ECS service, Cloud Run service) runs this container image (Inherit: the image's contents are the workload's own attack surface, not a hop away from it). Loaded and expand-traversable: it is the ONLY link from a container_image back to a running workload, so it is what answers \"which workloads run the image that contains package X\". Asset-labelled sources (ecs_service, cloudrun_service) reroute to RunsImageAsset in buildEdgeRows."},
+		Reroutes: []string{"RunsImageAsset"}, ConfirmedBy: RunningImageIDsKey,
+		Doc: "workload (k8s pod, ECS service, Cloud Run service) runs this container image (Inherit: the image's contents are the workload's own attack surface, not a hop away from it). Loaded and expand-traversable: it is the ONLY link from a container_image back to a running workload, so it is what answers \"which workloads run the image that contains package X\". Asset-labelled sources (ecs_service, cloudrun_service) reroute to RunsImageAsset in buildEdgeRows."},
 	// DirReverse — contents: a workload that holds a plaintext credential is a
 	// higher-value target than one that does not. The exposed_secret node carries
 	// only a rule id, a fingerprint and a location, never the value.

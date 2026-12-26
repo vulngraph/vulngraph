@@ -64,7 +64,10 @@ import "time"
 // v11: an sts:AssumeRole target whose read trust policy refuses the holder is
 // refuted whatever else of it was read and in any account, so it is never an
 // unmeasured gap, and no can_escalate_to edge is written to it.
-const LogicVersion = "v11"
+// v12: so is one in another connector's account, when that connector read its
+// trust policy; one it read whose trust does not refuse says so rather than
+// "was not read".
+const LogicVersion = "v12"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged

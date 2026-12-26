@@ -92,7 +92,7 @@ components:
             description: Query result with nodes, edges, and truncation flag.
             content:
               application/json:
-                schema: { $ref: '#/components/schemas/GraphResult' }
+                schema: { $ref: '#/components/schemas/CypherResult' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '422': { $ref: '../openapi.yaml#/components/responses/UnprocessableEntity' }
@@ -663,6 +663,21 @@ components:
             type: object
             additionalProperties: true
         result_rows: { type: integer, minimum: 0, description: "Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0." }
+    CypherResult:
+      description: A Cypher query's result plus the notes it cannot carry on its own.
+      allOf:
+        - $ref: '#/components/schemas/GraphResult'
+        - type: object
+          properties:
+            warnings:
+              type: array
+              description: >
+                What the answer leaves out. A query filtering on the AWS role and
+                user admin signal (admin_known, is_admin, admin_unless_scp) says
+                how many principals hold admin policies while only their unread
+                SCPs keep the verdict unconfirmed, or that the count could not be
+                read. Absent when there is nothing to say.
+              items: { type: string }
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.

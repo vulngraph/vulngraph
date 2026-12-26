@@ -76,6 +76,15 @@ type PrivescFinding struct {
 // raw detected paths. The caller folds these scores into the observation before writing it; BFS then propagates
 // the risk outward to adjacent nodes.
 func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult {
+	return AnalyzeIAMAssetsWith(ctx, assets, nil)
+}
+
+// AnalyzeIAMAssetsWith is AnalyzeIAMAssets with external: principals outside
+// the sweep that their own connector already read (the stored rows of
+// ExternalTargetIDs). Only their trust policies are weighed here, so an
+// sts:AssumeRole path into another account's role that refuses the holder is
+// refuted as one in the sweep is; proving into them is ResolveExternalTargets.
+func AnalyzeIAMAssetsWith(ctx context.Context, assets, external []asset.Asset) AnalysisResult {
 	logger := log.FromContext(ctx)
 	result := AnalysisResult{scoring: map[string]scoringInput{}}
 
@@ -168,6 +177,11 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 		}
 	}
 	result.proof = newProofIndex(assets, tierByAsset, permsByAsset)
+	for _, a := range external {
+		if _, inSweep := result.proof.byID[a.ID]; !inSweep && isIAMAsset(a.Type) {
+			result.proof.external[a.ID] = a
+		}
+	}
 
 	// Detect every principal's paths first: whether an assume-chain path is
 	// refuted depends on whether its targets can escalate on their own.

@@ -299,6 +299,8 @@ export type ComplianceFrameworkList = Schemas["ComplianceFrameworkList"];
 export type ComplianceFramework = Schemas["ComplianceFramework"];
 export type ComplianceRequirement = Schemas["ComplianceRequirement"];
 export type GraphResult = Schemas["GraphResult"];
+// POST /api/graph/cypher's answer: a GraphResult plus the notes it carries.
+export type CypherResult = Schemas["CypherResult"];
 export type NLResult = Schemas["NLResult"];
 export type GraphStatus = Schemas["GraphStatus"];
 export type GraphStats = Schemas["GraphStats"];

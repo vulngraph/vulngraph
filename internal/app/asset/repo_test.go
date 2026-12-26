@@ -147,6 +147,10 @@ func TestNonInventoryTypesCoversEveryDeclaredProducer(t *testing.T) {
 var assetReadersRequiringLiveness = map[string]string{
 	"assetSummary":    assetSummary,
 	"estateIaCGroups": estateIaCGroups,
+	// FindByExactName backs ResolveID: a role that stopped being collected
+	// still resolves (cloud types are not ephemeral), but a declaration that
+	// shares its name must not resolve in its place.
+	"assetIDsByName": assetIDsByName,
 }
 
 // livenessExemptAssetQueries are the query values in this package that read the
@@ -171,7 +175,6 @@ var livenessExemptAssetQueries = map[string]string{
 	"selectChangeLog":            "reads asset_change_log, a plain append-only audit log — not the assets table",
 	"assetArgMaxSelect":          "the shared by-name SELECT prefix; the gate belongs to whichever reader composes it",
 	"derivedVersionsByIDs":       "the source of selectAssetsByIDs, behind GetAsset and ByIDs. GetAsset is a by-id detail read. An asset page reached from a link, an alert or a finding must still render for a resource that has stopped being collected — that is exactly when an operator needs to see last_seen. Absence here would be a 404 that looks like the asset never existed.",
-	"selectAssetByName":          "FindByExactName backs ResolveID, the same detail read as GetAsset's by-id case — a finding's blast-radius resolution must still find a role that has stopped being collected, not silently treat it as absent.",
 	"selectHydratedAssets":       "hydrates only explicitly selected current-version keys; shared by bounded inventory pages and the complete graph source read.",
 	"listAllForSyncKeys":         "narrow full-inventory selection with the graph liveness predicate; asserted by TestListAllForSyncAppliesEphemeralLiveness.",
 	"selectAssetPage":            "hydrates only the composite keys selected by listQuery, whose liveness and derived-score predicates are asserted below.",

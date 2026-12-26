@@ -6352,6 +6352,11 @@ export interface components {
         TranslateRequest: {
             natural_language: string;
         };
+        /** @description A Cypher query's result plus the notes it cannot carry on its own. */
+        CypherResult: components["schemas"]["GraphResult"] & {
+            /** @description What the answer leaves out. A query filtering on the AWS role and user admin signal (admin_known, is_admin, admin_unless_scp) says how many principals hold admin policies while only their unread SCPs keep the verdict unconfirmed, or that the count could not be read. Absent when there is nothing to say. */
+            warnings?: string[];
+        };
         CypherIssue: {
             /** @description Byte offset of the issue in the query. */
             pos: number;
@@ -11208,7 +11213,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GraphResult"];
+                    "application/json": components["schemas"]["CypherResult"];
                 };
             };
             400: components["responses"]["BadRequest"];

@@ -43,3 +43,42 @@ func TestAnalyze_RefusingTrustWritesNoEscalationEdge(t *testing.T) {
 	}
 	require.Equal(t, []string{arn("open")}, dsts)
 }
+
+// An sts:AssumeRole path into another connector's role is refuted by that
+// connector's read of its trust policy, as one in the sweep is: no finding,
+// no can_escalate_to edge. A trust it read that does not refuse, or one it did
+// not read, leaves the path unknown, and only the unread one says "was not
+// read".
+func TestAnalyzeWith_OtherConnectorsTrustRefutes(t *testing.T) {
+	const acct = "111111111111"
+	vendor := "arn:aws:iam::999999999999:role/vendor"
+	holder := "arn:aws:iam::" + acct + ":role/hopper-far"
+	source := roleAsset(holder, map[string]string{"permission_boundary_complete": "true"},
+		identityPolicy(`{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"`+vendor+`\"}`))
+	source.AccountID = acct
+	org := orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true})
+	in := []asset.Asset{source, org}
+	stored := func(trust map[string]string) []asset.Asset {
+		return []asset.Asset{{ID: vendor, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: "999999999999", Metadata: trust}}
+	}
+
+	refusing := stored(trustNaming("arn:aws:iam::999999999999:role/someone-else", ""))
+	require.True(t, TrustPolicyRead(refusing))
+	res := AnalyzeIAMAssetsWith(t.Context(), in, refusing)
+	for _, f := range res.Findings {
+		require.False(t, f.PrincipalID == holder && f.RuleID == "aws-privesc-15", "a refusing trust read by its own connector refutes the path")
+	}
+	edges, _ := EscalationEdges(in, res.Paths)
+	require.Empty(t, edges)
+
+	admitting := stored(trustNaming(holder, ""))
+	f := findingFor(t, AnalyzeIAMAssetsWith(t.Context(), in, admitting), holder, "aws-privesc-15")
+	require.Equal(t, EscalationUnknown, f.Escalation)
+	require.Contains(t, f.EscalationDetail, vendor+" is in another account, and its trust policy, read by its own connector, does not refuse")
+
+	unread := stored(map[string]string{})
+	require.False(t, TrustPolicyRead(unread))
+	f = findingFor(t, AnalyzeIAMAssetsWith(t.Context(), in, unread), holder, "aws-privesc-15")
+	require.Equal(t, EscalationUnknown, f.Escalation)
+	require.Contains(t, f.EscalationDetail, vendor+" was not read")
+}

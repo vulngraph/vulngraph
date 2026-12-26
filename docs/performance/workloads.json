@@ -5294,6 +5294,7 @@
         "module:internal/jobs/client.go",
         "module:internal/jobs/client_scanner.go",
         "module:internal/jobs/feeds.go",
+        "module:internal/jobs/lanes.go",
         "module:internal/jobs/obs.go",
         "module:internal/jobs/package_departure.go",
         "module:internal/jobs/periodic.go",
@@ -6954,7 +6955,8 @@
         "module:cmd/graph/serve.go",
         "module:cmd/graph/serve_adapters.go",
         "module:cmd/graph/worker.go",
-        "module:cmd/graph/worker_aws_events.go"
+        "module:cmd/graph/worker_aws_events.go",
+        "module:cmd/graph/worker_lanes.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6973,6 +6975,7 @@
       "entries": [
         "module:internal/jobs/capacity.go",
         "module:internal/jobs/client.go",
+        "module:internal/jobs/leader_wait.go",
         "module:internal/jobs/rescue.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

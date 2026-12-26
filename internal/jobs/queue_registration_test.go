@@ -181,7 +181,18 @@ type (
 // defect; the fully-wired one is where the property has to hold.
 func workerPod(t *testing.T, scanDisabled bool) pod {
 	t.Helper()
-	deps := Deps{
+	workers := river.NewWorkers()
+	registerRealWorkers(workers, nil, fullyWiredDeps(scanDisabled))
+	name := "worker"
+	if scanDisabled {
+		name = "worker(SCAN_WORKER_DISABLED)"
+	}
+	return newPod(name, workers)
+}
+
+// fullyWiredDeps is the worker's Deps with every optional dependency present.
+func fullyWiredDeps(scanDisabled bool) Deps {
+	return Deps{
 		Connectors: &connector.Service{}, Assets: &asset.Service{}, Findings: &finding.Service{},
 		Intel: &intel.Service{}, Adjudicator: &belief.Adjudicator{}, DriftAnalysis: enabledDriftService(),
 		ImageVuln: stubImageVuln{}, SCC: stubSCC{},
@@ -193,13 +204,6 @@ func workerPod(t *testing.T, scanDisabled bool) pod {
 		DiskScan:           &DiskScanDeps{},
 		ScanWorkerDisabled: scanDisabled,
 	}
-	workers := river.NewWorkers()
-	registerRealWorkers(workers, nil, deps)
-	name := "worker"
-	if scanDisabled {
-		name = "worker(SCAN_WORKER_DISABLED)"
-	}
-	return newPod(name, workers)
 }
 
 // scannerPod builds the isolated scanner client's registration from the SAME

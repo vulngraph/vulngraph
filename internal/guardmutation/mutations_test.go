@@ -3958,6 +3958,22 @@ var mutations = []Mutation{
 		Why: "a grace period shorter than River's stop plus the coalescer's final flush gets the worker " +
 			"SIGKILLed mid-flush, losing buffered partial-correlate enqueues on every deploy",
 	},
+	{
+		Guard: "TestUnsetLanesKeepTodaysClient", Pkg: "./internal/jobs",
+		File: "internal/jobs/lanes.go",
+		Old:  "\tif l.queues == nil {\n\t\treturn rescueOnly\n\t}\n\tout := maps.Clone(rescueOnly)\n",
+		New:  "\tout := maps.Clone(rescueOnly)\n",
+		Why: "with GRAPH_LANES unset the worker would consume no queue at all: every Compose, Helm and ECS " +
+			"deployment would start, log, and never run a job",
+	},
+	{
+		Guard: "TestOnlyControlProcessesLeadAndRunPeriodics", Pkg: "./internal/jobs",
+		File: "internal/jobs/lanes.go",
+		Old:  "\t\treturn laneClientConfig{queues: queues, leaderElectionDisabled: true}, nil\n",
+		New:  "\t\treturn laneClientConfig{queues: queues}, nil\n",
+		Why: "a sync or enrich process would stand for River leader: a Spot reclaim moves leadership and " +
+			"re-fires every RunOnStart periodic, and the singleton lanes lose their one stable leader",
+	},
 
 	// ── enrichment repair reachability ──────────────────────────────────
 	{

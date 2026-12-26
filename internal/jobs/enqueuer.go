@@ -31,7 +31,7 @@ func NewEnqueuer(client *river.Client[pgx.Tx]) *Enqueuer { return &Enqueuer{clie
 
 // EnqueueSync inserts an immediate sync for one connector.
 func (e *Enqueuer) EnqueueSync(ctx context.Context, connectorID string) error {
-	if _, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: connectorID}, nil); err != nil {
+	if _, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: connectorID, Trigger: syncTriggerManual}, nil); err != nil {
 		return fmt.Errorf("EnqueueSync: %w", err)
 	}
 	return nil
@@ -74,7 +74,7 @@ func (e *Enqueuer) ScheduleChange(ctx context.Context, id string, notBefore time
 	if notBefore.After(time.Now()) {
 		opts = &river.InsertOpts{ScheduledAt: notBefore}
 	}
-	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id}, opts)
+	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id, Trigger: syncTriggerWebhook}, opts)
 	if err != nil {
 		return false, fmt.Errorf("schedule connector change: %w", err)
 	}

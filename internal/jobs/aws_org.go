@@ -54,7 +54,7 @@ func (w *DiscoverAWSOrgsWorker) Work(ctx context.Context, _ *river.Job[DiscoverA
 	if len(created) > 0 {
 		client := river.ClientFromContext[pgx.Tx](ctx)
 		for _, id := range created {
-			if _, insErr := client.Insert(ctx, SyncConnectorArgs{ConnectorID: id}, nil); insErr != nil {
+			if _, insErr := client.Insert(ctx, SyncConnectorArgs{ConnectorID: id, Trigger: syncTriggerPeriodic}, nil); insErr != nil {
 				log.FromContext(ctx).Warn().Err(insErr).Str("connector_id", id).
 					Msg("aws_org: first sync of a new child not enqueued; the next sync sweep picks it up")
 			}

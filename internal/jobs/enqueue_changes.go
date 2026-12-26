@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -262,7 +261,7 @@ func scheduleChangeSync(ctx context.Context, client changeSyncClient, metrics *o
 	if at.After(now) {
 		opts = &river.InsertOpts{ScheduledAt: at}
 	}
-	res, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: t.connector.ID, ChangedAt: t.write.At.UnixMilli(), ChangedScopes: t.scopes}, opts)
+	res, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: t.connector.ID, ChangedAt: t.write.At.UnixMilli(), ChangedScopes: t.scopes, Trigger: syncTriggerCloudTrail}, opts)
 	if err != nil {
 		return fmt.Errorf("scheduleChangeSync: %s: %w", t.connector.ID, err)
 	}
@@ -300,40 +299,4 @@ func readChangedScopes(changed, read, unread []string) bool {
 		}
 	}
 	return true
-}
-
-type changeOriginKey struct{}
-
-// withChangeOrigin marks the work under ctx as caused by a cloud change at ms
-// (unix milliseconds), so the findings it offers for enrichment carry it and
-// their scoring can be measured from the change (obs.ChangeStageScored).
-func withChangeOrigin(ctx context.Context, ms int64) context.Context {
-	if ms <= 0 {
-		return ctx
-	}
-	return context.WithValue(ctx, changeOriginKey{}, ms)
-}
-
-// changeOriginFrom is ctx's change origin, 0 when the work has none.
-func changeOriginFrom(ctx context.Context) int64 {
-	ms, _ := ctx.Value(changeOriginKey{}).(int64)
-	return ms
-}
-
-// observeChangeLatency records one change reaching stage now, and logs it.
-func observeChangeLatency(ctx context.Context, metrics *obs.Metrics, stage string, origins []int64, now time.Time) {
-	var lags []float64
-	for _, ms := range origins {
-		if ms > 0 {
-			lag := now.Sub(time.UnixMilli(ms)).Seconds()
-			metrics.ObserveChangeLatency(stage, lag)
-			lags = append(lags, lag)
-		}
-	}
-	if len(lags) == 0 {
-		return
-	}
-	log.FromContext(ctx).Info().Str("stage", stage).Int("samples", len(lags)).
-		Float64("min_seconds", slices.Min(lags)).Float64("max_seconds", slices.Max(lags)).
-		Msg("change latency: CloudTrail change to " + strings.ReplaceAll(stage, "_", " "))
 }

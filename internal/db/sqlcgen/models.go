@@ -183,6 +183,17 @@ type AwsOrgAccount struct {
 	StatusChangedAt  time.Time
 }
 
+type ChangeRun struct {
+	RunID        int64
+	ConnectorID  string
+	Origin       string
+	OriginMs     int64
+	CreatedAt    time.Time
+	SyncedAt     pgtype.Timestamptz
+	CorrelatedAt pgtype.Timestamptz
+	VisibleAt    pgtype.Timestamptz
+}
+
 type CodeFixLink struct {
 	ID                string
 	FindingID         string
@@ -331,6 +342,9 @@ type CorrelatePending struct {
 	AssetID     string
 	FirstSeenAt time.Time
 	LastSeenAt  time.Time
+	RunID       int64
+	RunOrigin   string
+	RunOriginMs int64
 }
 
 type CostCollectRun struct {
@@ -527,13 +541,16 @@ type EnrichLogicVersion struct {
 }
 
 type EnrichmentPending struct {
-	FindingID       string
-	Source          string
-	Shard           int16
-	Priority        int16
-	Revision        int64
-	ChangeOriginMs  int64
-	FirstAdmittedAt time.Time
+	FindingID         string
+	Source            string
+	Shard             int16
+	Priority          int16
+	Revision          int64
+	ChangeOriginMs    int64
+	FirstAdmittedAt   time.Time
+	ChangeRunID       int64
+	ChangeOrigin      string
+	ChangeConnectorID string
 }
 
 type EnrichmentPendingShard struct {

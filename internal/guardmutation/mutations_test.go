@@ -544,8 +544,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapacityMiddlewareDefersBeforeCollectorAndPreservesRealErrors", Pkg: "./internal/jobs",
 		File: "internal/jobs/capacity.go",
-		Old:  "\t\terr = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), func(work context.Context) error {\n\t\t\treturn inner(withCancelSource(work))\n\t\t})\n",
-		New:  "\t\t_, _ = class, latestStart\n\t\terr = inner(withCancelSource(ctx))\n",
+		Old:  "\t\terr = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), admit)\n",
+		New:  "\t\t_ = latestStart\n\t\terr = admit(ctx)\n",
 		Why:  "bypassing admission lets a collector allocate its complete Result while resource pressure says to wait",
 	},
 	{

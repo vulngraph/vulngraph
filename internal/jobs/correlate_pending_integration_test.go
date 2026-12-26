@@ -31,10 +31,12 @@ type correlatePendingFixture struct {
 func newCorrelatePendingFixture(t *testing.T, ctx context.Context) correlatePendingFixture {
 	t.Helper()
 	pool, schema := capacityFairnessPool(t, ctx)
-	data, err := migrations.FS.ReadFile("postgres/00063_correlate_pending.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
-	require.NoError(t, err)
+	for _, file := range []string{"postgres/00063_correlate_pending.sql", "postgres/00065_change_runs.sql"} {
+		data, err := migrations.FS.ReadFile(file)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
+		require.NoError(t, err)
+	}
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema})
 	require.NoError(t, err)
 	return correlatePendingFixture{pool: pool, repo: newCorrelatePendingRepo(pool), client: client}
@@ -93,7 +95,7 @@ func (f correlatePendingFixture) correlateJobs(t *testing.T) [][]string {
 func TestCorrelatePending_CrashMidFlushLosesNothing(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
-	require.NoError(t, f.repo.Add(ctx, []string{"b", "a", "b"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"b", "a", "b"}, changeRun{}))
 	f.age(t, correlateCoalesceQuiet, correlateCoalesceQuiet)
 
 	tx, err := f.pool.Begin(ctx)
@@ -123,7 +125,7 @@ func TestCorrelatePending_CrashMidFlushLosesNothing(t *testing.T) {
 func TestCorrelatePending_ConcurrentWriters(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
-	require.NoError(t, f.repo.Add(ctx, []string{"shared-0"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"shared-0"}, changeRun{}))
 	f.age(t, 30*time.Second, 30*time.Second)
 
 	const writers, perWriter = 16, 200
@@ -146,7 +148,7 @@ func TestCorrelatePending_ConcurrentWriters(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- f.repo.Add(ctx, batch)
+			errs <- f.repo.Add(ctx, batch, changeRun{})
 		}()
 	}
 	wg.Wait()
@@ -168,7 +170,7 @@ func TestCorrelatePending_ConcurrentWriters(t *testing.T) {
 func TestCorrelatePending_WriteDuringClaimStaysPending(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
-	require.NoError(t, f.repo.Add(ctx, []string{"a", "b"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"a", "b"}, changeRun{}))
 	f.age(t, correlateCoalesceQuiet, correlateCoalesceQuiet)
 
 	tx, err := f.pool.Begin(ctx)
@@ -177,7 +179,7 @@ func TestCorrelatePending_WriteDuringClaimStaysPending(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, claimed)
 	written := make(chan error, 1)
-	go func() { written <- f.repo.Add(ctx, []string{"b", "c"}) }()
+	go func() { written <- f.repo.Add(ctx, []string{"b", "c"}, changeRun{}) }()
 	select {
 	case err := <-written:
 		t.Fatalf("the write of a claimed row must wait for the claim, returned %v", err)
@@ -195,7 +197,7 @@ func TestCorrelatePending_WriteDuringClaimStaysPending(t *testing.T) {
 func TestCorrelatePending_OneCoalescerDrainsAtATime(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
-	require.NoError(t, f.repo.Add(ctx, []string{"a"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"a"}, changeRun{}))
 	f.age(t, correlateCoalesceQuiet, correlateCoalesceQuiet)
 
 	first, err := f.pool.Begin(ctx)
@@ -222,7 +224,7 @@ func TestCorrelatePending_TimingSemantics(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
 
-	require.NoError(t, f.repo.Add(ctx, []string{"a", "b"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"a", "b"}, changeRun{}))
 	require.NoError(t, f.repo.flush(ctx, f.client))
 	require.Empty(t, f.correlateJobs(t), "a batch still collecting is held")
 	require.Equal(t, []string{"a", "b"}, f.pending(t))
@@ -232,7 +234,7 @@ func TestCorrelatePending_TimingSemantics(t *testing.T) {
 	require.Equal(t, [][]string{{"a", "b"}}, f.correlateJobs(t), "a quiet batch on an idle lane flushes")
 
 	// The lane is busy with that partial, which covers nothing new.
-	require.NoError(t, f.repo.Add(ctx, []string{"c"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"c"}, changeRun{}))
 	f.age(t, correlateCoalesceQuiet, correlateCoalesceQuiet)
 	require.NoError(t, f.repo.flush(ctx, f.client))
 	require.Len(t, f.correlateJobs(t), 1, "a busy lane holds a batch younger than the maximum wait")
@@ -243,7 +245,7 @@ func TestCorrelatePending_TimingSemantics(t *testing.T) {
 
 	_, err := f.client.Insert(ctx, CorrelateArgs{}, nil)
 	require.NoError(t, err)
-	require.NoError(t, f.repo.Add(ctx, []string{"d"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"d"}, changeRun{}))
 	f.age(t, correlateCoalesceQuiet, correlateCoalesceQuiet)
 	require.NoError(t, f.repo.flush(ctx, f.client))
 	require.Len(t, f.correlateJobs(t), 3, "a pending full sweep covers the batch")
@@ -254,7 +256,7 @@ func TestCorrelatePending_TimingSemantics(t *testing.T) {
 func TestCorrelatePending_OverflowPromotesToFull(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
-	require.NoError(t, f.repo.Add(ctx, makeBatchIDs(maxPartialCorrelateIDs+5)))
+	require.NoError(t, f.repo.Add(ctx, makeBatchIDs(maxPartialCorrelateIDs+5), changeRun{}))
 	require.NoError(t, f.repo.flush(ctx, f.client))
 	require.Equal(t, [][]string{{}}, f.correlateJobs(t))
 	// The ids past the claim are covered by the still-pending follow-up.
@@ -270,7 +272,7 @@ func TestCorrelatePending_OverflowPromotesToFull(t *testing.T) {
 func TestRunCorrelateCoalescer_DrainsOnTickAndStopsOnCancel(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
-	require.NoError(t, f.repo.Add(ctx, []string{"a"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"a"}, changeRun{}))
 	f.age(t, correlateCoalesceQuiet, correlateCoalesceQuiet)
 
 	loopCtx, cancel := context.WithCancel(ctx)
@@ -281,7 +283,7 @@ func TestRunCorrelateCoalescer_DrainsOnTickAndStopsOnCancel(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return len(f.correlateJobs(t)) == 1 }, 3*correlateCoalesceInterval, 100*time.Millisecond)
 
-	require.NoError(t, f.repo.Add(ctx, []string{"b"}))
+	require.NoError(t, f.repo.Add(ctx, []string{"b"}, changeRun{}))
 	cancel()
 	<-done
 	require.Equal(t, []string{"b"}, f.pending(t), "what arrives after the stop waits for the next coalescer")

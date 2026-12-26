@@ -1,9 +1,21 @@
 -- name: UpsertCorrelatePending :exec
 -- The ids arrive sorted and distinct, so concurrent writers lock rows in one
--- order. A re-invalidation keeps first_seen_at and moves last_seen_at.
-INSERT INTO correlate_pending (asset_id, first_seen_at, last_seen_at)
-SELECT id, now(), now() FROM unnest(@ids::text[]) AS id ORDER BY id
-ON CONFLICT (asset_id) DO UPDATE SET last_seen_at = now();
+-- order. A re-invalidation keeps first_seen_at and moves last_seen_at. The
+-- row keeps one run: a measured origin (cloudtrail, webhook) over a sync's own
+-- start over none, and the earlier of the same kind (as enrichwork.preferChange).
+INSERT INTO correlate_pending (asset_id, first_seen_at, last_seen_at, run_id, run_origin, run_origin_ms)
+SELECT id, now(), now(), @run_id, @run_origin, @run_origin_ms FROM unnest(@ids::text[]) AS id ORDER BY id
+ON CONFLICT (asset_id) DO UPDATE SET
+    last_seen_at = now(),
+    run_id = CASE WHEN (CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) > (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END)
+        OR ((CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) = (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END) AND EXCLUDED.run_origin_ms < correlate_pending.run_origin_ms)
+        THEN EXCLUDED.run_id ELSE correlate_pending.run_id END,
+    run_origin = CASE WHEN (CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) > (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END)
+        OR ((CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) = (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END) AND EXCLUDED.run_origin_ms < correlate_pending.run_origin_ms)
+        THEN EXCLUDED.run_origin ELSE correlate_pending.run_origin END,
+    run_origin_ms = CASE WHEN (CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) > (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END)
+        OR ((CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) = (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END) AND EXCLUDED.run_origin_ms < correlate_pending.run_origin_ms)
+        THEN EXCLUDED.run_origin_ms ELSE correlate_pending.run_origin_ms END;
 
 -- name: TryLockCorrelatePending :one
 -- One coalescer drains at a time across every process; the lock is released
@@ -26,4 +38,4 @@ DELETE FROM correlate_pending
 WHERE asset_id IN (
     SELECT asset_id FROM correlate_pending ORDER BY asset_id LIMIT @claim_limit FOR UPDATE SKIP LOCKED
 )
-RETURNING asset_id;
+RETURNING asset_id, run_id;

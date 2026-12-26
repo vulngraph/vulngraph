@@ -70,6 +70,19 @@ const (
 	flushFull                                // one full follow-up replaces them
 )
 
+func (a correlateFlushAction) String() string {
+	switch a {
+	case flushDrop:
+		return "covered_by_pending_full"
+	case flushPartial:
+		return "partial"
+	case flushFull:
+		return "full"
+	default:
+		return "hold"
+	}
+}
+
 // planCorrelateFlush decides what to do with claimed, given the pending stats
 // and the correlate lane. A pending full job can cover writes committed before
 // this lookup; a RUNNING full job may already have captured its source and

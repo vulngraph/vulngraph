@@ -15,24 +15,29 @@ DELETE FROM correlate_pending
 WHERE asset_id IN (
     SELECT asset_id FROM correlate_pending ORDER BY asset_id LIMIT $1 FOR UPDATE SKIP LOCKED
 )
-RETURNING asset_id
+RETURNING asset_id, run_id
 `
+
+type ClaimCorrelatePendingRow struct {
+	AssetID string
+	RunID   int64
+}
 
 // SKIP LOCKED leaves a row a writer is re-invalidating for the next flush, so
 // the claim never waits on a sync.
-func (q *Queries) ClaimCorrelatePending(ctx context.Context, claimLimit int32) ([]string, error) {
+func (q *Queries) ClaimCorrelatePending(ctx context.Context, claimLimit int32) ([]ClaimCorrelatePendingRow, error) {
 	rows, err := q.db.Query(ctx, claimCorrelatePending, claimLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ClaimCorrelatePendingRow
 	for rows.Next() {
-		var asset_id string
-		if err := rows.Scan(&asset_id); err != nil {
+		var i ClaimCorrelatePendingRow
+		if err := rows.Scan(&i.AssetID, &i.RunID); err != nil {
 			return nil, err
 		}
-		items = append(items, asset_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -85,14 +90,38 @@ func (q *Queries) TryLockCorrelatePending(ctx context.Context) (bool, error) {
 }
 
 const upsertCorrelatePending = `-- name: UpsertCorrelatePending :exec
-INSERT INTO correlate_pending (asset_id, first_seen_at, last_seen_at)
-SELECT id, now(), now() FROM unnest($1::text[]) AS id ORDER BY id
-ON CONFLICT (asset_id) DO UPDATE SET last_seen_at = now()
+INSERT INTO correlate_pending (asset_id, first_seen_at, last_seen_at, run_id, run_origin, run_origin_ms)
+SELECT id, now(), now(), $1, $2, $3 FROM unnest($4::text[]) AS id ORDER BY id
+ON CONFLICT (asset_id) DO UPDATE SET
+    last_seen_at = now(),
+    run_id = CASE WHEN (CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) > (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END)
+        OR ((CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) = (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END) AND EXCLUDED.run_origin_ms < correlate_pending.run_origin_ms)
+        THEN EXCLUDED.run_id ELSE correlate_pending.run_id END,
+    run_origin = CASE WHEN (CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) > (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END)
+        OR ((CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) = (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END) AND EXCLUDED.run_origin_ms < correlate_pending.run_origin_ms)
+        THEN EXCLUDED.run_origin ELSE correlate_pending.run_origin END,
+    run_origin_ms = CASE WHEN (CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) > (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END)
+        OR ((CASE WHEN EXCLUDED.run_origin_ms = 0 THEN 0 WHEN EXCLUDED.run_origin = 'sync' THEN 1 ELSE 2 END) = (CASE WHEN correlate_pending.run_origin_ms = 0 THEN 0 WHEN correlate_pending.run_origin = 'sync' THEN 1 ELSE 2 END) AND EXCLUDED.run_origin_ms < correlate_pending.run_origin_ms)
+        THEN EXCLUDED.run_origin_ms ELSE correlate_pending.run_origin_ms END
 `
 
+type UpsertCorrelatePendingParams struct {
+	RunID       int64
+	RunOrigin   string
+	RunOriginMs int64
+	Ids         []string
+}
+
 // The ids arrive sorted and distinct, so concurrent writers lock rows in one
-// order. A re-invalidation keeps first_seen_at and moves last_seen_at.
-func (q *Queries) UpsertCorrelatePending(ctx context.Context, ids []string) error {
-	_, err := q.db.Exec(ctx, upsertCorrelatePending, ids)
+// order. A re-invalidation keeps first_seen_at and moves last_seen_at. The
+// row keeps one run: a measured origin (cloudtrail, webhook) over a sync's own
+// start over none, and the earlier of the same kind (as enrichwork.preferChange).
+func (q *Queries) UpsertCorrelatePending(ctx context.Context, arg UpsertCorrelatePendingParams) error {
+	_, err := q.db.Exec(ctx, upsertCorrelatePending,
+		arg.RunID,
+		arg.RunOrigin,
+		arg.RunOriginMs,
+		arg.Ids,
+	)
 	return err
 }

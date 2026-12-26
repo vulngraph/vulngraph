@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // River's global rescue age is measured from the database fetch. Long-running
@@ -63,8 +64,7 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 			if execution == 0 {
 				execution = river.JobTimeoutDefault
 			}
-			horizon := m.rescueHorizon(registration)
-			rescueDeadline := job.AttemptedAt.Add(horizon - min(time.Minute, horizon/10))
+			rescueDeadline := attemptRescueDeadline(*job.AttemptedAt, rescueHorizon(m.rescueAfter, registration))
 			latestStart = rescueDeadline.Add(-execution)
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(withHardStop(ctx, rescueDeadline), rescueDeadline)
@@ -72,9 +72,20 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 		}
 		// The lease context, before River's job timeout: a sync's write window
 		// follows its cancellations (withCancelSource).
-		err = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), func(work context.Context) error {
+		asked := time.Now()
+		admitted := false
+		admit := func(work context.Context) error {
+			admitted = true
+			if waited := time.Since(asked); waited >= admissionWaitLogAfter {
+				log.FromContext(ctx).Info().Str("kind", job.Kind).Int64("job_id", job.ID).Str("class", string(class)).
+					Dur("waited", waited).Msg("job admitted after waiting for worker capacity")
+			}
 			return inner(withCancelSource(work))
-		})
+		}
+		err = m.controller.RunKeyedBefore(ctx, class, latestStart, heldKey(job), admit)
+		if !admitted && errors.Is(err, worklimit.ErrDeferred) {
+			logAdmissionDeferral(ctx, m.controller.Status(), job, class, latestStart, time.Since(asked))
+		}
 	} else {
 		err = inner(ctx)
 	}
@@ -86,14 +97,41 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 	return err
 }
 
+// logAdmissionDeferral says why a job leaves without running. River counts
+// the attempt as running the whole time and the job logs nothing, so a job
+// that waited out its latest start is a warning. A refusal before it (memory
+// pressure, stale telemetry, a headroom cooldown) recurs every RetryAfter
+// while the pressure lasts, and the capacity state line already reports the
+// pressure, so it is a debug line.
+func logAdmissionDeferral(ctx context.Context, status worklimit.Status, job *rivertype.JobRow, class worklimit.Class, latestStart time.Time, waited time.Duration) {
+	logger := log.FromContext(ctx)
+	ev, msg := logger.Debug(), "job deferred by worker capacity; snoozing"
+	if !latestStart.IsZero() && !time.Now().Before(latestStart) {
+		ev, msg = logger.Warn(), "job not admitted before its latest start; snoozing"
+	}
+	ev.Str("kind", job.Kind).Int64("job_id", job.ID).Str("class", string(class)).Dur("waited", waited).
+		Str("capacity_state", status.State).Str("capacity_reason", status.Reason).Msg(msg)
+}
+
+// admissionWaitLogAfter is the admission wait worth a line: shorter waits
+// are the normal turn-taking of a busy worker.
+const admissionWaitLogAfter = time.Minute
+
 // rescueHorizon is how long after its fetch an attempt of this kind may be
-// rescued: a short kind's own age, else River's. Admission and the hard stop
-// end inside it, so a live attempt is never rescued.
-func (m *capacityMiddleware) rescueHorizon(reg rescueRegistration) time.Duration {
+// rescued: a short kind's own age, else River's (rescueAfter or the kind's
+// timeout). Admission and the hard stop end inside it, so a live attempt is
+// never rescued.
+func rescueHorizon(rescueAfter time.Duration, reg rescueRegistration) time.Duration {
 	if reg.rescueAge > 0 {
 		return reg.rescueAge
 	}
-	return max(m.rescueAfter, reg.timeout)
+	return max(rescueAfter, reg.timeout)
+}
+
+// attemptRescueDeadline is when an attempt fetched at attemptedAt must have
+// stopped: a little before it may be rescued.
+func attemptRescueDeadline(attemptedAt time.Time, horizon time.Duration) time.Time {
+	return attemptedAt.Add(horizon - min(time.Minute, horizon/10))
 }
 
 // heldKey names the work whose memory use repeats between executions: one

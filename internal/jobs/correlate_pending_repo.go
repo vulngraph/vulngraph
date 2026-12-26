@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // correlatePendingWriteTimeout bounds a sync's invalidation write on a
@@ -19,9 +20,10 @@ import (
 const correlatePendingWriteTimeout = 5 * time.Second
 
 // correlateInvalidations is where a sync completion records the asset ids it
-// changed, for the coalescer to turn into partial correlates.
+// changed, for the coalescer to turn into partial correlates. run is the
+// sync run that changed them and its change origin (zero when none).
 type correlateInvalidations interface {
-	Add(ctx context.Context, ids []string) error
+	Add(ctx context.Context, ids []string, run changeRun) error
 }
 
 // correlatePendingRepo is the Postgres store behind the correlate coalescer
@@ -36,11 +38,11 @@ func newCorrelatePendingRepo(pool *pgxpool.Pool) *correlatePendingRepo {
 // Add records ids as pending. They are sorted and deduplicated first so
 // concurrent writers lock rows in the same order, and written in chunks of
 // maxPartialCorrelateIDs so one large sync is several bounded statements.
-func (r *correlatePendingRepo) Add(ctx context.Context, ids []string) error {
+func (r *correlatePendingRepo) Add(ctx context.Context, ids []string, run changeRun) error {
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	q := sqlcgen.New(r.pool)
 	for chunk := range slices.Chunk(ids, maxPartialCorrelateIDs) {
-		if err := q.UpsertCorrelatePending(ctx, chunk); err != nil {
+		if err := q.UpsertCorrelatePending(ctx, sqlcgen.UpsertCorrelatePendingParams{RunID: run.ID, RunOrigin: run.Origin, RunOriginMs: run.OriginMs, Ids: chunk}); err != nil {
 			return fmt.Errorf("correlatePendingRepo.Add: %w", err)
 		}
 	}
@@ -92,14 +94,14 @@ func flushCorrelatePendingTx(ctx context.Context, tx pgx.Tx, client correlateCli
 	}
 	// The claim comes before the queue checks, as the in-memory drain did: a
 	// pending full sweep seen after the claim covers every claimed row.
-	ids, err := q.ClaimCorrelatePending(ctx, maxPartialCorrelateIDs+1)
+	claimed, err := q.ClaimCorrelatePending(ctx, maxPartialCorrelateIDs+1)
 	if err != nil {
 		return false, fmt.Errorf("correlate flush: claim: %w", err)
 	}
-	if len(ids) == 0 {
+	if len(claimed) == 0 {
 		return false, nil
 	}
-	slices.Sort(ids)
+	ids, runIDs := claimedIDs(claimed)
 	action, err := planCorrelateFlush(ctx, stats, ids, client)
 	if err != nil {
 		return false, err
@@ -108,16 +110,32 @@ func flushCorrelatePendingTx(ctx context.Context, tx pgx.Tx, client correlateCli
 	case flushHold:
 		return false, nil
 	case flushDrop:
-		return true, nil
 	case flushFull:
 		if _, err := client.InsertTx(ctx, tx, CorrelateArgs{}, nil); err != nil {
 			return false, fmt.Errorf("correlate flush: enqueue full follow-up: %w", err)
 		}
-		return true, nil
 	default:
-		if _, err := client.InsertTx(ctx, tx, CorrelateArgs{ChangedIDs: ids}, nil); err != nil {
+		if _, err := client.InsertTx(ctx, tx, CorrelateArgs{ChangedIDs: ids, RunIDs: runIDs}, nil); err != nil {
 			return false, fmt.Errorf("correlate flush: enqueue partial of %d ids: %w", len(ids), err)
 		}
-		return true, nil
 	}
+	log.FromContext(ctx).Info().Str("action", action.String()).Int("changed_ids", len(ids)).
+		Ints64("sync_run_ids", runIDs).Msg("correlate coalescer: flushed")
+	return true, nil
+}
+
+// claimedIDs splits a claim into its sorted asset ids and the distinct sync
+// runs behind them, at most maxCorrelateRunIDs of them (the lowest, so the
+// oldest runs). A row with no run names none.
+func claimedIDs(claimed []sqlcgen.ClaimCorrelatePendingRow) (ids []string, runIDs []int64) {
+	ids = make([]string, len(claimed))
+	for i, row := range claimed {
+		ids[i] = row.AssetID
+		if row.RunID > 0 {
+			runIDs = append(runIDs, row.RunID)
+		}
+	}
+	slices.Sort(ids)
+	runIDs = slices.Compact(slices.Sorted(slices.Values(runIDs)))
+	return ids, runIDs[:min(len(runIDs), maxCorrelateRunIDs)]
 }

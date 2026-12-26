@@ -130,15 +130,17 @@ func TestPlanCorrelateFlush_UnknownLaneHolds(t *testing.T) {
 type recordingInvalidations struct {
 	mu        sync.Mutex
 	ids       [][]string
+	runs      []int64
 	ctxErr    []error
 	remaining []time.Duration
 	err       error
 }
 
-func (r *recordingInvalidations) Add(ctx context.Context, ids []string) error {
+func (r *recordingInvalidations) Add(ctx context.Context, ids []string, run changeRun) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ids = append(r.ids, ids)
+	r.runs = append(r.runs, run.ID)
 	r.ctxErr = append(r.ctxErr, ctx.Err())
 	deadline, _ := ctx.Deadline()
 	r.remaining = append(r.remaining, time.Until(deadline))
@@ -152,8 +154,9 @@ func TestSyncEnqueuePartialCorrelate_WritesOnDetachedContext(t *testing.T) {
 	w := &SyncWorker{pending: rec}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.NoError(t, w.enqueuePartialCorrelate(ctx, []string{"a"}))
+	require.NoError(t, w.enqueuePartialCorrelate(ctx, []string{"a"}, changeRun{ID: 42}))
 	require.Equal(t, [][]string{{"a"}}, rec.ids)
+	require.Equal(t, []int64{42}, rec.runs, "the invalidation names the sync run")
 	require.NoError(t, rec.ctxErr[0], "the write must not inherit the job's cancellation")
 	require.Positive(t, rec.remaining[0])
 	require.LessOrEqual(t, rec.remaining[0], correlatePendingWriteTimeout)
@@ -161,14 +164,14 @@ func TestSyncEnqueuePartialCorrelate_WritesOnDetachedContext(t *testing.T) {
 
 func TestSyncEnqueuePartialCorrelate_ReturnsWriteError(t *testing.T) {
 	w := &SyncWorker{pending: &recordingInvalidations{err: errors.New("pg down")}}
-	require.ErrorContains(t, w.enqueuePartialCorrelate(t.Context(), []string{"a"}), "pg down")
+	require.ErrorContains(t, w.enqueuePartialCorrelate(t.Context(), []string{"a"}, changeRun{ID: 1}), "pg down")
 }
 
 func TestSyncEnqueuePartialCorrelate_NothingToRecord(t *testing.T) {
 	rec := &recordingInvalidations{}
-	require.NoError(t, (&SyncWorker{pending: rec}).enqueuePartialCorrelate(t.Context(), nil))
+	require.NoError(t, (&SyncWorker{pending: rec}).enqueuePartialCorrelate(t.Context(), nil, changeRun{ID: 1}))
 	require.Empty(t, rec.ids)
-	require.NoError(t, (&SyncWorker{}).enqueuePartialCorrelate(t.Context(), []string{"a"}), "no store wired")
+	require.NoError(t, (&SyncWorker{}).enqueuePartialCorrelate(t.Context(), []string{"a"}, changeRun{ID: 1}), "no store wired")
 }
 
 func makeBatchIDs(n int) []string {

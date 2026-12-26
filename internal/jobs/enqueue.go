@@ -138,7 +138,7 @@ func (w *EnqueueWorker) Work(ctx context.Context, _ *river.Job[EnqueueSyncsArgs]
 			}
 			continue
 		}
-		if _, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: c.ID}, nil); err != nil {
+		if _, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: c.ID, Trigger: syncTriggerPeriodic}, nil); err != nil {
 			return fmt.Errorf("Work: enqueue sync for %s: %w", c.ID, err)
 		}
 		enqueued++

@@ -5447,7 +5447,9 @@
         "module:internal/jobs/sync_edge_sets.go",
         "module:internal/jobs/sync_hash_account.go",
         "module:internal/jobs/sync_hash_entries.go",
-        "module:internal/jobs/sync_window.go"
+        "module:internal/jobs/sync_window.go",
+        "module:internal/jobs/change_runs.go",
+        "module:internal/jobs/change_runs_repo.go"
       ],
       "next_action": "Timestamp-history batching has exact100k SyncWorker component evidence in sync-history.md. Measure remaining observation/edge write amplification, provider transport, concurrent connectors and downstream freshness/resource/recovery scenarios before full-profile credit."
     },
@@ -6853,7 +6855,8 @@
         "module:internal/db/sqlcgen/runtime_event_expectation.sql.go",
         "module:internal/db/sqlcgen/skill.sql.go",
         "module:internal/db/sqlcgen/owner_settings.sql.go",
-        "module:internal/db/sqlcgen/suppress.sql.go"
+        "module:internal/db/sqlcgen/suppress.sql.go",
+        "module:internal/db/sqlcgen/change_runs.sql.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6947,6 +6950,8 @@
         "migration:migrations/postgres/00062_cost_usage_snapshots.sql",
         "migration:migrations/postgres/00063_correlate_pending.sql",
         "migration:migrations/postgres/00064_lane_leases.sql",
+        "migration:migrations/postgres/00065_change_runs.sql",
+        "migration:migrations/postgres/00066_enrichment_pending_change_run.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

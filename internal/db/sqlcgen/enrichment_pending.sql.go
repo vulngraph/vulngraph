@@ -103,12 +103,17 @@ func (q *Queries) GetEnrichmentScan(ctx context.Context, mode string) (GetEnrich
 }
 
 const getPendingEnrichmentInputs = `-- name: GetPendingEnrichmentInputs :many
-SELECT finding_id, source FROM enrichment_pending WHERE finding_id = ANY($1::text[])
+SELECT finding_id, source, change_origin_ms, change_run_id, change_origin, change_connector_id
+FROM enrichment_pending WHERE finding_id = ANY($1::text[])
 `
 
 type GetPendingEnrichmentInputsRow struct {
-	FindingID string
-	Source    string
+	FindingID         string
+	Source            string
+	ChangeOriginMs    int64
+	ChangeRunID       int64
+	ChangeOrigin      string
+	ChangeConnectorID string
 }
 
 func (q *Queries) GetPendingEnrichmentInputs(ctx context.Context, ids []string) ([]GetPendingEnrichmentInputsRow, error) {
@@ -120,7 +125,14 @@ func (q *Queries) GetPendingEnrichmentInputs(ctx context.Context, ids []string) 
 	var items []GetPendingEnrichmentInputsRow
 	for rows.Next() {
 		var i GetPendingEnrichmentInputsRow
-		if err := rows.Scan(&i.FindingID, &i.Source); err != nil {
+		if err := rows.Scan(
+			&i.FindingID,
+			&i.Source,
+			&i.ChangeOriginMs,
+			&i.ChangeRunID,
+			&i.ChangeOrigin,
+			&i.ChangeConnectorID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -237,7 +249,7 @@ func (q *Queries) PendingEnrichmentDepth(ctx context.Context) (int64, error) {
 }
 
 const pendingEnrichmentPage = `-- name: PendingEnrichmentPage :many
-SELECT finding_id, source, revision, change_origin_ms FROM enrichment_pending
+SELECT finding_id, source, revision, change_origin_ms, change_run_id, change_origin, change_connector_id FROM enrichment_pending
 WHERE shard = $1 ORDER BY priority, revision LIMIT $2
 `
 
@@ -247,10 +259,13 @@ type PendingEnrichmentPageParams struct {
 }
 
 type PendingEnrichmentPageRow struct {
-	FindingID      string
-	Source         string
-	Revision       int64
-	ChangeOriginMs int64
+	FindingID         string
+	Source            string
+	Revision          int64
+	ChangeOriginMs    int64
+	ChangeRunID       int64
+	ChangeOrigin      string
+	ChangeConnectorID string
 }
 
 func (q *Queries) PendingEnrichmentPage(ctx context.Context, arg PendingEnrichmentPageParams) ([]PendingEnrichmentPageRow, error) {
@@ -267,6 +282,9 @@ func (q *Queries) PendingEnrichmentPage(ctx context.Context, arg PendingEnrichme
 			&i.Source,
 			&i.Revision,
 			&i.ChangeOriginMs,
+			&i.ChangeRunID,
+			&i.ChangeOrigin,
+			&i.ChangeConnectorID,
 		); err != nil {
 			return nil, err
 		}
@@ -329,30 +347,35 @@ func (q *Queries) SaveEnrichmentScan(ctx context.Context, arg SaveEnrichmentScan
 }
 
 const upsertPendingEnrichmentBatch = `-- name: UpsertPendingEnrichmentBatch :exec
-INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms, first_admitted_at)
-SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::smallint[]), $4, unnest($5::bigint[]), now()
+INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms, change_run_id, change_origin, change_connector_id, first_admitted_at)
+SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::smallint[]), $4,
+       unnest($5::bigint[]), unnest($6::bigint[]), unnest($7::text[]), unnest($8::text[]), now()
 ON CONFLICT (finding_id) DO UPDATE SET
     source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
     priority = least(enrichment_pending.priority, EXCLUDED.priority),
-    change_origin_ms = CASE
-        WHEN enrichment_pending.change_origin_ms = 0 THEN EXCLUDED.change_origin_ms
-        WHEN EXCLUDED.change_origin_ms = 0 THEN enrichment_pending.change_origin_ms
-        ELSE least(enrichment_pending.change_origin_ms, EXCLUDED.change_origin_ms)
-    END,
+    change_origin_ms = EXCLUDED.change_origin_ms,
+    change_run_id = EXCLUDED.change_run_id,
+    change_origin = EXCLUDED.change_origin,
+    change_connector_id = EXCLUDED.change_connector_id,
     revision = nextval('enrichment_pending_revision')
 `
 
 type UpsertPendingEnrichmentBatchParams struct {
-	Ids           []string
-	Sources       []string
-	Shards        []int16
-	Priority      int16
-	ChangeOrigins []int64
+	Ids              []string
+	Sources          []string
+	Shards           []int16
+	Priority         int16
+	ChangeOrigins    []int64
+	ChangeRuns       []int64
+	ChangeKinds      []string
+	ChangeConnectors []string
 }
 
 // first_admitted_at is set on admission and deliberately absent from the
 // conflict update: a re-admission bumps revision but keeps the earliest
 // admission, so the pending age never resets while the work still waits.
+// The change columns are written as given: Enqueue has already merged them
+// with the pending row's under the shard lock (enrichwork.preferChange).
 func (q *Queries) UpsertPendingEnrichmentBatch(ctx context.Context, arg UpsertPendingEnrichmentBatchParams) error {
 	_, err := q.db.Exec(ctx, upsertPendingEnrichmentBatch,
 		arg.Ids,
@@ -360,6 +383,9 @@ func (q *Queries) UpsertPendingEnrichmentBatch(ctx context.Context, arg UpsertPe
 		arg.Shards,
 		arg.Priority,
 		arg.ChangeOrigins,
+		arg.ChangeRuns,
+		arg.ChangeKinds,
+		arg.ChangeConnectors,
 	)
 	return err
 }

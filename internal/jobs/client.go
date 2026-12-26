@@ -456,11 +456,12 @@ func newWorkerRegistry(pool *pgxpool.Pool, deps Deps) (*river.Workers, map[strin
 // before the rescue-only fill-in blurs the two together (see newPod in
 // queue_registration_test.go).
 func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) {
+	runs := changeRunsFor(pool)
 	river.AddWorker(workers, &SyncWorker{
 		pool: pool, connectors: deps.Connectors, registry: deps.Registry, assets: deps.Assets,
 		findings: deps.Findings, checks: deps.Checks, metrics: deps.Metrics,
 		forget: deps.Forget, suppressions: suppressionCarrier(deps.Suppress),
-		inventory: deps.inventoryOverlay(), pending: newCorrelatePendingRepo(pool),
+		inventory: deps.inventoryOverlay(), pending: newCorrelatePendingRepo(pool), runs: runs,
 	})
 	// baseSyncInterval mirrors buildPeriodicJobs' own SYNC_INTERVAL-or-default
 	// fallback, so an operator override scales EnqueueWorker's backoff schedule
@@ -480,7 +481,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		cache: deps.EnrichCache, maxAge: deps.EnrichMaxAge,
 		graph: deps.GraphContext, now: time.Now, notify: noticeDeliverer(deps.Notify),
 		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets), coverage: repoSBOMCoverage(deps.Assets),
-		metrics: deps.Metrics,
+		metrics: deps.Metrics, scored: newScoredLines(),
 	}, deps.Findings)
 	// metrics is not optional in practice: without it recordSweepPhase silently
 	// no-ops and the sweep-effectiveness signal — the whole point of which is that
@@ -522,11 +523,12 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		derivedAssets: deps.Assets,
 		ciAccess:      deps.CIAccessPending,
 		metrics:       deps.Metrics,
+		runs:          runs,
 	})
 	if deps.LiveAWS != nil && deps.Connectors != nil && deps.Assets != nil && deps.Findings != nil {
 		river.AddWorker(workers, NewVerifyCIRoleWorker(deps.LiveAWS, deps.Connectors, deps.Assets, deps.Findings))
 	}
-	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync, engineState: deps.EngineState})
+	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync, engineState: deps.EngineState, metrics: deps.Metrics, runs: runs})
 	// Always registered, like the dangling sweep: the periodic is unconditional.
 	river.AddWorker(workers, &SuppressionExpiryWorker{
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),

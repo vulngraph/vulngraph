@@ -130,7 +130,11 @@ type Service struct {
 	nodeCount       atomic.Int64 // asset count in the live graph; 0 = empty/never-built
 	emptyConfirmed  atomic.Bool  // two consecutive sweeps built the same empty graph: an empty estate, not a blip
 	lastBuiltAt     atomic.Int64 // unix-nanos of the last successful build (sync or snapshot)
-	reachComplete   atomic.Bool  // last build fetched every reach edge type and all assets untruncated (obs gauge)
+	// syncReadAt is when the last successful SyncIfLoadSetChanged read the
+	// load-set marker (unix nanos): every write that completed before it is
+	// in the graph that sync left. See SyncReadAt.
+	syncReadAt    atomic.Int64
+	reachComplete atomic.Bool // last build fetched every reach edge type and all assets untruncated (obs gauge)
 	// reachUntil is when the exposure sweep behind the served graph leaves the
 	// edge freshness window (unix-nanos; 0 = no sweep stood behind it). Past
 	// it, a node the build measured as not reached is served as unknown
@@ -278,6 +282,17 @@ func (s *Service) EdgeLoadStats() (loaded, droppedNotLoaded, droppedEndpoint int
 
 // LastBuiltAt returns the wall-clock time of the last successful build, or the
 // zero time if the graph has never been built. Used for staleness observability.
+// SyncReadAt is when the last successful sync read the load-set marker, so
+// a write that completed before it is in the served graph; zero before the
+// first. It is after the sync's admission wait, which a job's own start is not.
+func (s *Service) SyncReadAt() time.Time {
+	ns := s.syncReadAt.Load()
+	if ns == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
+
 func (s *Service) LastBuiltAt() time.Time {
 	ns := s.lastBuiltAt.Load()
 	if ns == 0 {

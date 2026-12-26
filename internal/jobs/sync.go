@@ -41,6 +41,10 @@ type SyncConnectorArgs struct {
 	// probe's request and keeps its own, earlier, change.
 	ChangedAt     int64    `json:"changed_at,omitempty"`
 	ChangedScopes []string `json:"changed_scopes,omitempty"`
+	// Trigger is what asked for the sync (syncTrigger*), for its logs and its
+	// change origin. Not part of the unique key: a queued sync absorbs a later
+	// request and keeps its own trigger.
+	Trigger string `json:"trigger,omitempty"`
 }
 
 func (SyncConnectorArgs) Kind() string { return "sync_connector" }
@@ -96,6 +100,9 @@ type SyncWorker struct {
 	// pending records changed assets for the correlate coalescer; nil records
 	// none.
 	pending correlateInvalidations
+	// runs records the run's change origin for the stages after it; nil
+	// records none.
+	runs changeRunStore
 }
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
@@ -107,13 +114,17 @@ func (SyncWorker) Timeout(_ *river.Job[SyncConnectorArgs]) time.Duration {
 }
 
 func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]) error {
-	logger := log.FromContext(ctx)
+	runID, attempt := syncRun(job)
+	// Every line under the sync names the run, its callees' included.
+	ctx = log.WithSyncRun(ctx, runID)
+	logger := log.FromContext(ctx).With().Str("trigger", syncTrigger(job.Args)).Logger()
 	start := time.Now()
 
 	c, err := w.connectors.Get(ctx, job.Args.ConnectorID)
 	if err != nil {
 		return fmt.Errorf("Work: load connector: %w", err)
 	}
+	logger = logger.With().Str("connector_type", string(c.Type)).Logger()
 
 	// A connector disabled after this job was enqueued must not run — cancel
 	// rather than sync, so disabled accounts can't occupy the shared workers.
@@ -167,6 +178,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			return river.JobCancel(errors.New("AWS event connector disabled"))
 		}
 	}
+	logger.Info().Str("connector_id", c.ID).Int("attempt", attempt).Msg("connector sync started")
 	collector, err := w.registry.For(c.Type)
 	if err != nil {
 		// No collector for this type yet — record it and stop. Retrying won't help.
@@ -187,7 +199,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if job.Args.TrackRefresh {
 			return queueRefreshStage(ctx, CorrelateArgs{ChangedIDs: ids, RefreshID: job.ID})
 		}
-		return w.enqueuePartialCorrelate(ctx, ids)
+		return w.enqueuePartialCorrelate(ctx, ids, changeRun{ID: runID})
 	}
 	if c.Type == connector.TypeKubernetes {
 		if err := w.connectors.ReserveKubernetesInventory(ctx, c); err != nil {
@@ -210,7 +222,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		cfg[collect.PriorityScopesConfigKey] = strings.Join(job.Args.ChangedScopes, ",")
 	}
 	var phases syncPhases
-	defer phases.log(logger, c.ID, start)
+	defer phases.log(&logger, c.ID, start)
 	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
 	if deferral := syncDeferral(ctx, runErr); deferral != nil {
 		return deferredSync(ctx, c.ID, deferral)
@@ -218,16 +230,19 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// What was read is written in a window of its own (sync_window.go).
 	ctx, window := openWriteWindow(ctx, time.Now())
 	defer window.close()
-	// A sync a probe asked for measures the change only once it has read
-	// every changed scope; one that did not cannot say the change reached
-	// its findings. Measured, its offered findings carry the change.
+	// A sync a probe asked for measures from the change only once it has read
+	// every changed scope; one that did not cannot say the change reached its
+	// findings, and measures from its own start like any other sync. Its
+	// offered findings carry the origin and the run.
 	measured := runErr == nil && job.Args.ChangedAt > 0 && readChangedScopes(job.Args.ChangedScopes, res.ReadScopes, res.UnreadScopes)
-	if measured {
-		ctx = withChangeOrigin(ctx, job.Args.ChangedAt)
-	} else if job.Args.ChangedAt > 0 {
+	if !measured && job.Args.ChangedAt > 0 {
 		logger.Info().Str("connector_id", c.ID).Strs("changed_scopes", job.Args.ChangedScopes).
 			Msg("change latency not measured: the sync did not read every changed scope in full")
 	}
+	run := changeRun{ID: runID, ConnectorID: c.ID}
+	run.Origin, run.OriginMs = syncChangeOrigin(job, measured, start)
+	recordChangeRun(ctx, w.runs, run)
+	ctx = withChangeOrigin(ctx, run)
 	// What the collector returned is in memory from here: its findings until
 	// they are recorded (sync_findings.go), the rest until this job returns.
 	// Tell admission the peak, so it does not start more large syncs than the
@@ -632,7 +647,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			for id := range changedAssetIDs {
 				ids = append(ids, id)
 			}
-			if err := w.enqueuePartialCorrelate(ctx, ids); err != nil {
+			markRunSynced(ctx, w.runs, runID)
+			if err := w.enqueuePartialCorrelate(ctx, ids, run); err != nil {
 				// The sync's writes landed; only the prompt partial correlate is
 				// lost. The next full correlate sweep covers these assets.
 				logger.Error().Err(err).Str("connector_id", c.ID).Int("changed_ids", len(ids)).
@@ -691,12 +707,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		Bool("skipped", skipped).
 		Dur("elapsed", time.Since(start)).
 		Msg("connector synced")
-	if measured {
-		lag := time.Since(time.UnixMilli(job.Args.ChangedAt))
-		w.metrics.ObserveChangeLatency(obs.ChangeStageRecorded, lag.Seconds())
-		logger.Info().Str("connector_id", c.ID).Float64("latency_seconds", lag.Seconds()).
-			Msg("change latency: CloudTrail change to findings recorded")
-	}
+	observeChangeLatency(ctx, w.metrics, obs.ChangeStageRecorded, []changeRun{run}, time.Now())
 	if job.Args.ConnectorReceipt {
 		if partial {
 			return river.RecordOutput(ctx, "partial_inventory")

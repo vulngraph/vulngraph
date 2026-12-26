@@ -15,6 +15,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect/aws"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
+	"github.com/vulngraph/vulngraph/internal/obs"
 )
 
 type probeStore struct {
@@ -136,7 +137,7 @@ func TestScheduleChangeSync_HoldsTheFloorAndNeverDisplacesThePeriodicSync(t *tes
 	require.NoError(t, scheduleChangeSync(t.Context(), client, nil, trigger("c1", recent), 2*time.Hour, now))
 	require.NoError(t, scheduleChangeSync(t.Context(), client, nil, trigger("c2", old), 2*time.Hour, now))
 	require.NoError(t, scheduleChangeSync(t.Context(), client, nil, trigger("c3", recent), 8*time.Minute, now))
-	require.Equal(t, SyncConnectorArgs{ConnectorID: "c1", ChangedAt: write.At.UnixMilli(), ChangedScopes: []string{"eu-west-1"}}, client.args[0])
+	require.Equal(t, SyncConnectorArgs{ConnectorID: "c1", ChangedAt: write.At.UnixMilli(), ChangedScopes: []string{"eu-west-1"}, Trigger: syncTriggerCloudTrail}, client.args[0])
 	require.Equal(t, recent.Add(changeSyncFloor), client.opts[0].ScheduledAt, "a busy account syncs at most once per floor")
 	require.Nil(t, client.opts[1], "an account synced long ago syncs now")
 	require.Equal(t, recent.Add(8*time.Minute), client.opts[2].ScheduledAt, "with SYNC_INTERVAL under the floor, the periodic due time wins")
@@ -162,9 +163,10 @@ func TestReadChangedScopes_UnknownIsNotMeasured(t *testing.T) {
 // sync offers, through the change batch and its successors, so the scoring
 // worker can measure from it.
 func TestChangeOriginRidesWithOfferedFindings(t *testing.T) {
-	ctx := withChangeOrigin(t.Context(), 1234)
-	require.Equal(t, int64(1234), changeOriginFrom(ctx))
-	require.Zero(t, changeOriginFrom(withChangeOrigin(t.Context(), 0)), "no probe, no origin")
+	run := changeRun{ID: 77, ConnectorID: "conn-a", Origin: obs.ChangeOriginSync, OriginMs: 1234}
+	ctx := withChangeOrigin(t.Context(), run)
+	require.Equal(t, run, changeOriginFrom(ctx))
+	require.Zero(t, changeOriginFrom(withChangeOrigin(t.Context(), changeRun{ID: 77})), "no origin, nothing carried")
 
 	queue := &originQueue{memoryChangeQueue: newMemoryChangeQueue(pendingCapacity)}
 	repo := newChangeFindingRepo()
@@ -172,6 +174,8 @@ func TestChangeOriginRidesWithOfferedFindings(t *testing.T) {
 		New: []finding.ObservedRef{{ID: "new-1", Source: "cspm"}},
 	}, "batch")
 	require.Equal(t, []int64{1234}, queue.origins)
+	require.Equal(t, []int64{77}, queue.runs, "a new finding names the sync run")
+	require.Equal(t, []string{"sync/conn-a"}, queue.kinds, "and its origin and connector")
 
 	refs := make([]finding.ObservedRef, enrichChangesSlicePages*enrichwork.MaxRequestRows+1)
 	for i := range refs {
@@ -180,11 +184,14 @@ func TestChangeOriginRidesWithOfferedFindings(t *testing.T) {
 	require.NoError(t, repo.RecordChanges(t.Context(), "wave", refs))
 	queue = &originQueue{memoryChangeQueue: newMemoryChangeQueue(len(refs))}
 	require.NoError(t, (&EnrichChangesWorker{changes: finding.NewService(repo)}).admitSlice(t.Context(),
-		&river.Job[EnrichChangesArgs]{Args: EnrichChangesArgs{Batch: "wave", ChangedAt: 1234}}, queue))
-	for _, origin := range queue.origins {
+		&river.Job[EnrichChangesArgs]{Args: EnrichChangesArgs{Batch: "wave", ChangedAt: 1234, RunID: 77, Origin: obs.ChangeOriginSync, ConnectorID: "conn-a"}}, queue))
+	for i, origin := range queue.origins {
 		require.Equal(t, int64(1234), origin)
+		require.Equal(t, int64(77), queue.runs[i], "a changed finding names the sync run")
+		require.Equal(t, "sync/conn-a", queue.kinds[i])
 	}
 	require.Equal(t, int64(1234), queue.successors[0].ChangedAt, "the successor keeps the origin")
+	require.Equal(t, run, argsChange(queue.successors[0]), "and the run")
 }
 
 // A tick that runs out of time leaves the remaining accounts to the next tick
@@ -205,11 +212,15 @@ func TestEachConnector_StopsStartingWhenTheTickEnds(t *testing.T) {
 type originQueue struct {
 	*memoryChangeQueue
 	origins []int64
+	runs    []int64
+	kinds   []string
 }
 
 func (q *originQueue) Admit(ctx context.Context, inputs []enrichwork.Input) error {
 	for _, input := range inputs {
 		q.origins = append(q.origins, input.ChangedAt)
+		q.runs = append(q.runs, input.RunID)
+		q.kinds = append(q.kinds, input.Origin+"/"+input.ConnectorID)
 	}
 	return q.memoryChangeQueue.Admit(ctx, inputs)
 }

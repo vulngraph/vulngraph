@@ -18,7 +18,7 @@ func (e *Enqueuer) RequestGroupRefresh(ctx context.Context, connectorID, account
 	if !change.Valid() {
 		return 0, errors.New("invalid security group identity")
 	}
-	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: connectorID, SecurityGroupChange: &change, TrackRefresh: true}, nil)
+	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: connectorID, SecurityGroupChange: &change, TrackRefresh: true, Trigger: syncTriggerManual}, nil)
 	if err != nil {
 		return 0, fmt.Errorf("enqueue group refresh: %w", err)
 	}
@@ -31,7 +31,7 @@ func (e *Enqueuer) RequestGroupRefresh(ctx context.Context, connectorID, account
 // RequestConnectorRefresh shares the ordinary full-sync unique key. A future
 // untracked job can reread the connector but cannot supply a graph receipt.
 func (e *Enqueuer) RequestConnectorRefresh(ctx context.Context, id string) (int64, error) {
-	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id, ConnectorReceipt: true}, nil)
+	r, err := e.client.Insert(ctx, SyncConnectorArgs{ConnectorID: id, ConnectorReceipt: true, Trigger: syncTriggerManual}, nil)
 	if err != nil {
 		return 0, fmt.Errorf("enqueue connector refresh: %w", err)
 	}

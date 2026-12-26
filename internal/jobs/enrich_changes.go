@@ -53,8 +53,13 @@ type EnrichChangesArgs struct {
 	Batch string `json:"batch"`
 	After string `json:"after,omitempty"`
 	// ChangedAt is the change origin of the sync that recorded the batch
-	// (changeOriginFrom), 0 when none; admitted findings carry it.
-	ChangedAt int64 `json:"changed_at,omitempty"`
+	// (changeOriginFrom), 0 when none; RunID, Origin and ConnectorID are that
+	// sync's run, the origin's kind and its connector. Admitted findings carry
+	// all four.
+	ChangedAt   int64  `json:"changed_at,omitempty"`
+	RunID       int64  `json:"sync_run_id,omitempty"`
+	Origin      string `json:"origin,omitempty"`
+	ConnectorID string `json:"connector_id,omitempty"`
 }
 
 func (EnrichChangesArgs) Kind() string { return "enrich_changes" }
@@ -95,7 +100,8 @@ func (q pendingChangeQueue) Admit(ctx context.Context, inputs []enrichwork.Input
 }
 
 func (q pendingChangeQueue) Start(ctx context.Context, batch string) error {
-	if _, err := q.client.Insert(ctx, EnrichChangesArgs{Batch: batch, ChangedAt: changeOriginFrom(ctx)}, nil); err != nil {
+	o := changeOriginFrom(ctx)
+	if _, err := q.client.Insert(ctx, EnrichChangesArgs{Batch: batch, ChangedAt: o.OriginMs, RunID: o.ID, Origin: o.Origin, ConnectorID: o.ConnectorID}, nil); err != nil {
 		return fmt.Errorf("Start: %w", err)
 	}
 	return nil
@@ -182,7 +188,7 @@ func enqueueObservedChanges(ctx context.Context, recorder findingChangeRecorder,
 func offerObservedChanges(ctx context.Context, queue changeQueue, recorder findingChangeRecorder, changes finding.ObservedChanges, batch string) {
 	origin := changeOriginFrom(ctx)
 	admitUnenriched(ctx, queue, len(changes.New), func(i int) enrichwork.Input {
-		return enrichwork.Input{ID: changes.New[i].ID, Source: changes.New[i].Source, ChangedAt: origin}
+		return origin.stamp(enrichwork.Input{ID: changes.New[i].ID, Source: changes.New[i].Source})
 	})
 	if len(changes.Changed) > 0 {
 		if err := recorder.RecordFindingChanges(ctx, batch, changes.Changed); err != nil {
@@ -256,7 +262,7 @@ func (w *EnrichChangesWorker) admitSlice(ctx context.Context, job *river.Job[Enr
 	if full {
 		delay = enrichChangesFullDelay
 	}
-	if err := queue.Continue(ctx, job, EnrichChangesArgs{Batch: job.Args.Batch, After: next, ChangedAt: job.Args.ChangedAt}, delay); err != nil {
+	if err := queue.Continue(ctx, job, EnrichChangesArgs{Batch: job.Args.Batch, After: next, ChangedAt: job.Args.ChangedAt, RunID: job.Args.RunID, Origin: job.Args.Origin, ConnectorID: job.Args.ConnectorID}, delay); err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}
 	return nil
@@ -273,7 +279,7 @@ func admitChangedFindings(ctx context.Context, reader changedFindingReader, args
 			return next, false, fmt.Errorf("admitChangedFindings: %w", err)
 		}
 		err = admitEnrichmentKeys(ctx, len(page), func(i int) (enrichwork.Input, bool) {
-			return enrichwork.Input{ID: page[i].ID, Source: page[i].Source, ChangedAt: args.ChangedAt}, true
+			return argsChange(args).stamp(enrichwork.Input{ID: page[i].ID, Source: page[i].Source}), true
 		}, func(end int, inputs []enrichwork.Input) error {
 			if err := queue.Admit(ctx, inputs); err != nil {
 				return err

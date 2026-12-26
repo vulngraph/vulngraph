@@ -10,12 +10,14 @@ import (
 )
 
 type fakeEngineState struct {
-	ready bool
-	nodes int64
+	ready  bool
+	nodes  int64
+	readAt time.Time
 }
 
-func (f fakeEngineState) Ready() bool      { return f.ready }
-func (f fakeEngineState) NodeCount() int64 { return f.nodes }
+func (f fakeEngineState) Ready() bool           { return f.ready }
+func (f fakeEngineState) NodeCount() int64      { return f.nodes }
+func (f fakeEngineState) SyncReadAt() time.Time { return f.readAt }
 
 // A partial's rebuild is a full heavy phase, so it is requested only while the
 // graph has nothing to serve.

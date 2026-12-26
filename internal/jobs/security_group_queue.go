@@ -29,7 +29,7 @@ func ReceiveAWSRuleEvent(ctx context.Context, queue ruleEventQueue, url *string,
 			if hint.Region != region {
 				return 0, fmt.Errorf("rule event outside queue region")
 			}
-			inserted, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: id, SecurityGroupChange: &hint}, nil)
+			inserted, err := client.Insert(ctx, SyncConnectorArgs{ConnectorID: id, SecurityGroupChange: &hint, Trigger: syncTriggerCloudTrail}, nil)
 			if err != nil {
 				return 0, fmt.Errorf("queue scoped sync: %w", err)
 			}

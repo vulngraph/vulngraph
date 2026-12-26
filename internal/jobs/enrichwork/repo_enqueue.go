@@ -20,7 +20,7 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 	var shards []int16
 	var ids, sources []string
 	var inputShards []int16
-	var origins []int64
+	var changes []Input // each id's change, merged below with the pending row's
 	for shard := int16(0); shard < Shards; shard++ {
 		batch := groups[shard]
 		if len(batch) == 0 {
@@ -31,7 +31,7 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 			ids = append(ids, input.ID)
 			sources = append(sources, input.Source)
 			inputShards = append(inputShards, shard)
-			origins = append(origins, input.ChangedAt)
+			changes = append(changes, input)
 		}
 	}
 	q := sqlcgen.New(tx)
@@ -47,12 +47,17 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 		return fmt.Errorf("Enqueue: prior inputs: %w", err)
 	}
 	old := make(map[string]string, len(prior))
+	pendingChange := make(map[string]Input, len(prior))
 	for _, row := range prior {
 		old[row.FindingID] = row.Source
+		pendingChange[row.FindingID] = Input{ChangedAt: row.ChangeOriginMs, RunID: row.ChangeRunID, Origin: row.ChangeOrigin, ConnectorID: row.ChangeConnectorID}
 	}
 	var rowsDelta, bytesDelta [Shards]int32
 	for i, id := range ids {
 		shard := inputShards[i]
+		if pending, ok := pendingChange[id]; ok && preferChange(pending, changes[i]) {
+			changes[i] = withChangeOf(changes[i], pending)
+		}
 		if source, exists := old[id]; exists {
 			if source != "" && sources[i] != "" && source != sources[i] {
 				return fmt.Errorf("Enqueue: source changed for deterministic finding ID")
@@ -84,7 +89,14 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 		adjust.BytesDeltas = append(adjust.BytesDeltas, bytesDelta[shard])
 		wake = append(wake, river.InsertManyParams{Args: EnrichBatchArgs{Shard: shard}, InsertOpts: &river.InsertOpts{Priority: priority}})
 	}
-	if err := q.UpsertPendingEnrichmentBatch(ctx, sqlcgen.UpsertPendingEnrichmentBatchParams{Ids: ids, Sources: sources, Shards: inputShards, Priority: int16(priority), ChangeOrigins: origins}); err != nil {
+	params := sqlcgen.UpsertPendingEnrichmentBatchParams{Ids: ids, Sources: sources, Shards: inputShards, Priority: int16(priority)}
+	for _, c := range changes {
+		params.ChangeOrigins = append(params.ChangeOrigins, c.ChangedAt)
+		params.ChangeRuns = append(params.ChangeRuns, c.RunID)
+		params.ChangeKinds = append(params.ChangeKinds, c.Origin)
+		params.ChangeConnectors = append(params.ChangeConnectors, c.ConnectorID)
+	}
+	if err := q.UpsertPendingEnrichmentBatch(ctx, params); err != nil {
 		return fmt.Errorf("Enqueue: pending rows: %w", err)
 	}
 	if err := q.AdjustEnrichmentShards(ctx, adjust); err != nil {

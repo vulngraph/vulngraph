@@ -225,6 +225,13 @@ func TestFirstRecorded_Name(t *testing.T) {
 		{"no name before", "lb-1", "", true},
 		{"a real rename", "i-0abc1234", "web-1", false},
 		{"a name that is only part of the id's number", "aws:123456789012", "9012", false},
+		{"volume known by its id", "vol-0abc1234", "vol-0abc1234", true},
+		// An id that embeds the real name is no placeholder: the name equal
+		// to its tail is the resource's name, and a change to it is a rename.
+		{"a role named as its ARN's tail", "arn:aws:iam::123456789012:role/deploy", "deploy", false},
+		{"a function named as its ARN's tail", "arn:aws:lambda:us-east-1:123456789012:function:api", "api", false},
+		{"an asset of a type with no id fallback named its id", "lb-1", "lb-1", false},
+		{"a GCP project named by its number", "gcp:123456789012", "123456789012", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := FieldChange{AssetID: tc.id, Field: "name", OldValue: tc.old, NewValue: "web-2"}

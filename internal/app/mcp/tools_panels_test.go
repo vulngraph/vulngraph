@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +160,44 @@ func TestGetDSPMSummary_PagesTheLensStores(t *testing.T) {
 		args["cursor"] = next
 	}
 	require.Equal(t, []string{"store-0", "store-1", "store-2", "store-3", "store-4"}, seen)
+
+	// Stores too large for a page of the limit: the page is cut store by store
+	// under the response cap, next_cursor names the first store left out, and
+	// no edge of a cut store remains, so following the cursor reads every store
+	// exactly once.
+	var big explore.Result
+	for i := range 60 {
+		id := fmt.Sprintf("big-%02d", i)
+		big.Nodes = append(big.Nodes, explore.Node{ID: id, Type: "s3_bucket", Name: strings.Repeat("x", 4000)})
+		big.Edges = append(big.Edges, explore.Edge{SrcID: id, DstID: "dataclass:pii", EdgeType: "ContainsData"})
+	}
+	big.Nodes = append(big.Nodes, explore.Node{ID: "dataclass:pii", Type: "data_class"})
+	hb := newHandler().WithDSPMSummary(fakeRunner{res: big, log: &reads{}}).WithCypherLimit(unlimited{})
+	seen = nil
+	args = map[string]any{"lens": "all", "limit": maxDSPMStoreLimit}
+	for range 60 {
+		got := fencedBody(t, callTool(t, viewerCtx(), hb, "get_dspm_summary", args))
+		require.NotContains(t, got, truncatedKey, "the page is cut before the response cap has to")
+		page := got["stores"].([]any)
+		require.Less(t, len(page), 60, "60 stores of 4 KB do not fit one answer")
+		ids := map[string]bool{}
+		for _, s := range page {
+			id := s.(map[string]any)["id"].(string)
+			ids[id] = true
+			seen = append(seen, id)
+		}
+		for _, e := range got["edges"].([]any) {
+			require.True(t, ids[e.(map[string]any)["src_id"].(string)], "an edge of a cut store is dropped with it")
+		}
+		next, ok := got["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		args["cursor"] = next
+	}
+	require.Len(t, seen, 60)
+	require.Equal(t, "big-00", seen[0])
+	require.Equal(t, "big-59", seen[59])
 
 	for name, bad := range map[string]map[string]any{
 		"limit 0":             {"lens": "all", "limit": 0},

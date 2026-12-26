@@ -43,6 +43,12 @@ func (s *DriftSource) Recent(ctx context.Context, since time.Duration, limit int
 	return s.Read(ctx, DriftQuery{Since: since, Limit: limit})
 }
 
+// RecentKind is Recent narrowed to one kind by the queries themselves, so the
+// limit applies to that kind alone.
+func (s *DriftSource) RecentKind(ctx context.Context, since time.Duration, limit int, kind DriftKind) (DriftRead, error) {
+	return s.Read(ctx, DriftQuery{Since: since, Limit: limit, Kind: kind})
+}
+
 // Read is one page of the drift feed: q.After continues it, and the read's
 // Next is where the following page starts.
 func (s *DriftSource) Read(ctx context.Context, q DriftQuery) (DriftRead, error) {

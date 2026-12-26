@@ -3,6 +3,7 @@ package overview
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,10 +62,31 @@ type fakeDrift struct {
 	events    []asset.DriftEvent
 	truncated bool
 	err       error
+	byKind    map[asset.DriftKind]asset.DriftRead
+	kindErr   error
 }
 
 func (f fakeDrift) Recent(context.Context, time.Duration, int) (asset.DriftRead, error) {
 	return asset.DriftRead{Events: f.events, Truncated: f.truncated}, f.err
+}
+
+// RecentKind answers a kind's own read from byKind when set (a capped feed
+// whose other kinds the feed left out), else from the feed's events of that
+// kind, cut when the feed was.
+func (f fakeDrift) RecentKind(_ context.Context, _ time.Duration, _ int, kind asset.DriftKind) (asset.DriftRead, error) {
+	if f.err != nil {
+		return asset.DriftRead{}, f.err
+	}
+	if r, ok := f.byKind[kind]; ok {
+		return r, f.kindErr
+	}
+	var out []asset.DriftEvent
+	for _, e := range f.events {
+		if e.Kind == kind {
+			out = append(out, e)
+		}
+	}
+	return asset.DriftRead{Events: out, Truncated: f.truncated && len(out) > 0}, f.kindErr
 }
 
 type fakeSuppressions struct {
@@ -338,6 +360,46 @@ func TestGet_TruncatedDriftReadIsALowerBound(t *testing.T) {
 			require.LessOrEqual(t, len(ov.Changes.Events), MaxChangeEvents)
 		})
 	}
+}
+
+// A capped feed of first sightings holds none of the changes. Each kind is
+// counted from its own read, as the Drift page's chips and Home are, so MCP's
+// get_estate_overview and the UI give the same counts; the change the cap left
+// out leads the events, and a name read for the first time ranks with first
+// sightings, below it.
+func TestGet_CappedDriftFeedCountsEachKindFromItsOwnRead(t *testing.T) {
+	src, _ := goodSources()
+	sightings := make([]asset.DriftEvent, driftFetchLimit)
+	for i := range sightings {
+		sightings[i] = asset.DriftEvent{Kind: asset.DriftKindNewAsset, AssetID: fmt.Sprintf("snap-%03d", i), DetectedAt: t0}
+	}
+	changed := []asset.DriftEvent{
+		{Kind: asset.DriftKindChanged, AssetID: "aws:123456789012", AssetName: "staging", Field: "name", FirstRecorded: true, DetectedAt: t0},
+		{Kind: asset.DriftKindChanged, AssetID: "i-0abc1234", AssetName: "web-2", Field: "name", DetectedAt: t0.Add(-time.Minute)},
+	}
+	src.Drift = fakeDrift{events: sightings, truncated: true, byKind: map[asset.DriftKind]asset.DriftRead{
+		asset.DriftKindNewAsset:        {Events: sightings, Truncated: true},
+		asset.DriftKindChanged:         {Events: changed},
+		asset.DriftKindNewExposure:     {},
+		asset.DriftKindRemovedExposure: {},
+	}}
+	now := t0
+	ov, err := newTestService(src, &now).Get(context.Background())
+	require.NoError(t, err)
+	// The UI's chips: new_asset from its own (cut) read, changed from its own.
+	require.Equal(t, map[string]int{"new_asset": driftFetchLimit, "changed": 2}, ov.Changes.ByKind)
+	require.True(t, ov.Changes.CountsAtLeast, "the new_asset read was cut")
+	require.Equal(t, "i-0abc1234", ov.Changes.Events[0].AssetID, "the rename the cap left out leads")
+	ranked := ChangesSection{Known: true, ByKind: map[string]int{"changed": 1}, Events: []ChangeEvent{{Kind: "changed", Asset: "staging", AssetID: "aws:123456789012", Field: "name", FirstRecorded: true}}}
+	require.Contains(t, ranked.line(), "name first recorded, not a rename")
+	for _, e := range ov.Changes.Events[1:] {
+		require.Equal(t, "new_asset", e.Kind, "a first-recorded name ranks with first sightings")
+	}
+
+	src.Drift = fakeDrift{events: sightings, truncated: true, kindErr: errors.New("store down")}
+	ov, err = newTestService(src, &now).Get(context.Background())
+	require.NoError(t, err)
+	require.False(t, ov.Changes.Known, "a failed kind read is unknown, never a count of 0")
 }
 
 func TestGet_ChangesErrorIsWrappedOnce(t *testing.T) {

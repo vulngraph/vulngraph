@@ -3419,7 +3419,7 @@ export interface components {
             new_value: string;
             /** Format: date-time */
             changed_at: string;
-            /** @description A tag or metadata key no earlier sync recorded (old_value empty), or a name replacing a placeholder (no name, the asset's id, or the id's last ':' part): it may be newly collected, so it is not a change to the resource. */
+            /** @description A tag or metadata key no earlier sync recorded (old_value empty), or a name replacing a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, or an AWS account aws:<number> named by its number: it may be newly collected, so it is not a change to the resource. */
             first_recorded: boolean;
         };
         AssetChangeList: {
@@ -3775,7 +3775,7 @@ export interface components {
             new_value?: string;
             /** @description What field changed. */
             field?: string;
-            /** @description True on a name change from a placeholder (no name, the asset's id, or the id's last ':' part, such as a cloud account named by its number): the first time a name was read, not a rename. Absent otherwise. */
+            /** @description True on a name change from a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, or an AWS account aws:<number> named by its number: the first time a name was read, not a rename. Absent otherwise. */
             first_recorded?: boolean;
         };
         DriftEventList: {

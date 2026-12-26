@@ -460,6 +460,9 @@ func whyDriftEvent(e DriftEvent) string {
 			return fmt.Sprintf("Asset's public IP changed from %q to %q — verify this reassignment was expected.", e.OldValue, e.NewValue)
 		case "name":
 			if e.FirstRecorded {
+				if e.OldValue == "" {
+					return fmt.Sprintf("Name %q recorded for the first time (it had no name before) — not a rename.", e.NewValue)
+				}
 				return fmt.Sprintf("Name %q recorded for the first time (it was known only by its id, %q) — not a rename.", e.NewValue, e.OldValue)
 			}
 			if e.ImageTagMoved() {

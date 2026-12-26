@@ -144,6 +144,7 @@ func TestARNResourceID(t *testing.T) {
 		"arn:aws:lambda:eu-west-1:123:function:my-fn":           "my-fn",
 		"arn:aws:iam::123:role/path/to/Admin":                   "Admin",
 		"arn:aws:s3:::my-bucket":                                "my-bucket",
+		"arn:aws:s3:::my-bucket/logs/report.csv":                "my-bucket",
 		"arn:aws:elasticloadbalancing:r:1:loadbalancer/app/x/y": "y",
 	} {
 		got, ok := ARNResourceID(arn)

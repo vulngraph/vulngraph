@@ -291,6 +291,7 @@ func TestClassifyHashChange_FirstRecordedName(t *testing.T) {
 		{"instance named by its id", "i-0abc1234", "i-0abc1234", "ip-10-0-0-1.ec2.internal", true},
 		{"account named by its number", "aws:123456789012", "123456789012", "staging", true},
 		{"a real rename", "i-0abc1234", "web-1", "web-2", false},
+		{"no name before", "lb-1", "", "web", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := DriftEvent{AssetID: tc.id, AssetName: tc.cur, PublicIP: "1.1.1.1"}
@@ -301,6 +302,7 @@ func TestClassifyHashChange_FirstRecordedName(t *testing.T) {
 			if tc.first {
 				require.Contains(t, why, "recorded for the first time")
 				require.NotContains(t, why, "renamed")
+				require.NotContains(t, why, `its id, ""`, "an empty old name is not called the id")
 			} else {
 				require.Contains(t, why, "renamed")
 			}

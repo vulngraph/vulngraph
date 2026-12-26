@@ -74,6 +74,7 @@ type Repo interface {
 	ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error)
 	WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error
 	ChangeLog(ctx context.Context, assetID string, limit int) ([]FieldChange, error)
+	LastLoggedValues(ctx context.Context, ids, fields []string) (map[string]map[string]string, error)
 	PurgeAccount(ctx context.Context, provider, accountID string) (int, error)
 	AssetIDsByAccount(ctx context.Context, provider, accountID string) ([]string, error)
 	PurgeEdgesForAssets(ctx context.Context, ids []string) (int, error)
@@ -122,6 +123,17 @@ func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now}
 // WriteChangeLog records per-field asset changes (drift timeline source).
 func (s *Service) WriteChangeLog(ctx context.Context, connectorID string, changes []FieldChange) error {
 	return s.repo.WriteChangeLog(ctx, connectorID, changes)
+}
+
+// LastReadValues returns, per asset id, the newest logged value of each
+// metadata field ("meta:<key>"), for the keys a sync did not read
+// (UnknownWhenAbsent): the value a later read is diffed against.
+func (s *Service) LastReadValues(ctx context.Context, ids, fields []string) (map[string]map[string]string, error) {
+	out, err := s.repo.LastLoggedValues(ctx, ids, fields)
+	if err != nil {
+		return nil, fmt.Errorf("LastReadValues: %w", err)
+	}
+	return out, nil
 }
 
 // ChangeLog returns an asset's field-change history, newest first. Rows an

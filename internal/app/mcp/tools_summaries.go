@@ -8,6 +8,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -120,6 +121,12 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 				return nil, fmt.Errorf("get_dspm_summary: stores: %w", err)
 			}
 			page := explore.SliceDSPMStores(stores, offset, limit)
+			// Cut the page here, store by store, so next_cursor names the first
+			// store left out and no class or edge of a cut store remains: the
+			// response cap would drop the cursor and keep the cut stores' edges.
+			if n := fitDSPMStores(sum, page); n < len(page.Stores) {
+				page = explore.SliceDSPMStores(stores, offset, n)
+			}
 			out := map[string]any{
 				"summary": sum, "lens": lens, "stores": page.Stores, "classes": page.Classes, "edges": page.Edges,
 				"store_count": len(page.Stores), "ranked_stores": page.Ranked, "truncated": stores.Truncated,
@@ -136,9 +143,53 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 // get_dspm_summary's store page size: the whole 500-store ranking was over
 // maxResultBytes, and with no way to ask for less the cap showed nothing.
 const (
-	defaultDSPMStoreLimit = 100
-	maxDSPMStoreLimit     = 200
+	defaultDSPMStoreLimit = 50
+	maxDSPMStoreLimit     = 100
 )
+
+// dspmPageSlack is room left under maxResultBytes for the page's counts,
+// keys and the summary's framing.
+const dspmPageSlack = 4 << 10
+
+// fitDSPMStores is how many of the page's stores, in rank order, fit under
+// maxResultBytes beside the summary, each with its edges and the classes it
+// is the first to carry. At least one is kept, so a page always advances; a
+// single store over the cap is then the response cap's to report.
+func fitDSPMStores(sum any, page explore.DSPMStorePage) int {
+	size := jsonSize(sum) + dspmPageSlack
+	edgesOf := map[string][]explore.Edge{}
+	for _, e := range page.Edges {
+		edgesOf[e.SrcID] = append(edgesOf[e.SrcID], e)
+	}
+	classes := map[string]explore.Node{}
+	for _, c := range page.Classes {
+		classes[c.ID] = c
+	}
+	counted := map[string]bool{}
+	for i, n := range page.Stores {
+		size += jsonSize(n) + 1
+		for _, e := range edgesOf[n.ID] {
+			size += jsonSize(e) + 1
+			if c, ok := classes[e.DstID]; ok && !counted[e.DstID] {
+				counted[e.DstID] = true
+				size += jsonSize(c) + 1
+			}
+		}
+		if size > maxResultBytes && i > 0 {
+			return i
+		}
+	}
+	return len(page.Stores)
+}
+
+// jsonSize is the length of v marshalled; 0 when it does not marshal.
+func jsonSize(v any) int {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
 
 // dspmOffset reads get_dspm_summary's cursor, the rank of the page's first
 // store. A cursor that is not one is invalid params, never the first page.

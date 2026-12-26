@@ -337,6 +337,9 @@ func (f *fakeRepo) WriteChangeLog(_ context.Context, _ string, _ []FieldChange) 
 func (f *fakeRepo) ChangeLog(_ context.Context, _ string, _ int) ([]FieldChange, error) {
 	return nil, nil
 }
+func (f *fakeRepo) LastLoggedValues(context.Context, []string, []string) (map[string]map[string]string, error) {
+	return nil, nil
+}
 
 func (f *fakeRepo) PackageRiskByRunner(context.Context) (map[string]uint8, error) { return nil, nil }
 

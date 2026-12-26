@@ -3,6 +3,8 @@ package asset
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -43,13 +45,31 @@ func FirstRecorded(c FieldChange) bool {
 	return c.OldValue == "" && (strings.HasPrefix(c.Field, "meta:") || strings.HasPrefix(c.Field, "tag:"))
 }
 
+// placeholderIDName matches the ids a collector also writes as the name when
+// the resource has none: the AWS EC2-family resources the collector names
+// nameTag(tags, id) (an instance, volume, snapshot, VPC, subnet, network ACL,
+// transit gateway, Elastic IP allocation, spot fleet request, VPN connection
+// or Client VPN endpoint, all keyed by their bare id), and an AWS account
+// "aws:<number>", named by its number until its alias is read (accountAsset).
+var (
+	placeholderIDName = regexp.MustCompile(`^(i|vol|snap|vpc|subnet|acl|tgw|eipalloc|sfr|vpn|cvpn-endpoint)-[0-9a-f]+$`)
+	awsAccountID      = regexp.MustCompile(`^aws:([0-9]{12})$`)
+)
+
 // PlaceholderName reports whether name is no name at all for the asset with
-// this id: empty, the id itself (an EC2 instance before its Name tag or host
-// name was read), or the id's last ":" part (a cloud account "aws:<number>"
-// named by its number before its alias was read). Replacing it is the first
-// time a name was recorded, never a rename.
+// this id: empty, or the fallback its collector writes when the resource has
+// no name (placeholderIDName). Replacing it is the first time a name was
+// recorded, never a rename. A name that merely equals some other id's tail
+// is a real name.
 func PlaceholderName(id, name string) bool {
-	return name == "" || name == id || strings.HasSuffix(id, ":"+name)
+	if name == "" {
+		return true
+	}
+	if name == id && placeholderIDName.MatchString(id) {
+		return true
+	}
+	m := awsAccountID.FindStringSubmatch(id)
+	return m != nil && m[1] == name
 }
 
 // HistoryComplete reports whether a change history holds no gap row.
@@ -225,6 +245,43 @@ var unknownWhenAbsentKeys = map[string][]string{
 // is written only when read, so its absence means not read, never removed.
 func UnknownWhenAbsent(assetType, k string) bool {
 	return slices.Contains(unknownWhenAbsentKeys[assetType], k)
+}
+
+// UnreadBefore returns the change-log fields ("meta:<key>") of the keys next
+// read that old lacks only because an earlier sync did not read them
+// (UnknownWhenAbsent). Diffed against old's "" they would read as first
+// recorded, hiding a change from the value last read (enabled, unread,
+// disabled): their old value is the last one the change log holds.
+func UnreadBefore(old, next Asset) []string {
+	var out []string
+	for _, k := range unknownWhenAbsentKeys[next.Type] {
+		_, inOld := old.Metadata[k]
+		if _, inNext := next.Metadata[k]; inNext && !inOld {
+			out = append(out, "meta:"+k)
+		}
+	}
+	return out
+}
+
+// WithLastRead returns old with the last-read values (by change-log field)
+// of the keys it lacks, to diff next against. old is never modified.
+func WithLastRead(old Asset, last map[string]string) Asset {
+	if len(last) == 0 {
+		return old
+	}
+	meta := maps.Clone(old.Metadata)
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	for field, v := range last {
+		if k, ok := strings.CutPrefix(field, "meta:"); ok {
+			if _, present := meta[k]; !present {
+				meta[k] = v
+			}
+		}
+	}
+	old.Metadata = meta
+	return old
 }
 
 // diffMaps returns the union of keys whose values differ between two maps,

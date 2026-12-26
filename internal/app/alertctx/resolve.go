@@ -97,7 +97,9 @@ func planARN(p plan, arn string) plan {
 // ARN's own account, so arn:aws:iam::111:role/deploy never finds another
 // account's "deploy". An S3 ARN names no account; its bucket name is matched
 // among buckets only. Any other ARN without an account gets no such lookup.
-// Mirrors asset.arnPred, the Assets search.
+// Mirrors asset.arnPred, the Assets search. It is a derived match, ranked
+// below the whole ARN (ConfHigh, not exact): the asset keyed by the ARN itself
+// wins outright, and ResolveOne treats two bare-id matches as ambiguous.
 func arnResourceLookup(parts []string, arn string) (lookup, bool) {
 	res, ok := asset.ARNResourceID(arn)
 	if !ok || len(parts) < 6 {
@@ -113,7 +115,7 @@ func arnResourceLookup(parts []string, arn string) (lookup, bool) {
 	default:
 		return lookup{}, false
 	}
-	return lookup{matchType: MatchARN, conf: ConfExact, ids: []string{res}, accept: accept}, true
+	return lookup{matchType: MatchARN, conf: ConfHigh, ids: []string{res}, accept: accept}, true
 }
 
 func planIP(p plan, addr netip.Addr) plan {

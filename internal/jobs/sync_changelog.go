@@ -3,6 +3,8 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -65,6 +67,11 @@ func (w *SyncWorker) diffChangeLogChunk(ctx context.Context, connectorID string,
 	for _, a := range oldAssets {
 		oldByID[a.ID] = a
 	}
+	lastRead, lastReadErr := w.lastReadValues(ctx, ids, oldByID, newByID)
+	if lastReadErr != nil {
+		log.FromContext(ctx).Warn().Err(lastReadErr).Str("connector_id", connectorID).
+			Msg("sync: change-log last-read lookup failed; history gaps recorded for the keys an earlier sync did not read")
+	}
 	var out []asset.FieldChange
 	for _, id := range ids {
 		next, ok := newByID[id]
@@ -76,7 +83,45 @@ func (w *SyncWorker) diffChangeLogChunk(ctx context.Context, connectorID string,
 			out = append(out, asset.HistoryGap(id, "the asset's earlier version could not be read, so this sweep's changes to it were not recorded"))
 			continue
 		}
+		if len(asset.UnreadBefore(old, next)) > 0 {
+			if lastReadErr != nil {
+				out = append(out, asset.HistoryGap(id, "the value an earlier sync last read for a setting the previous sync did not read could not be looked up, so this sweep's changes to it were not recorded"))
+				continue
+			}
+			old = asset.WithLastRead(old, lastRead[id])
+		}
 		out = append(out, asset.DiffFields(old, next)...)
 	}
 	return out
+}
+
+// lastReadValues looks up, for the keys a sync before this one did not read
+// (asset.UnreadBefore), the value last read, so enabled → unread → disabled
+// logs enabled → disabled rather than a first recording. No such key, no read.
+func (w *SyncWorker) lastReadValues(ctx context.Context, ids []string, oldByID, newByID map[string]asset.Asset) (map[string]map[string]string, error) {
+	var need []string
+	fields := map[string]bool{}
+	for _, id := range ids {
+		old, okOld := oldByID[id]
+		next, okNext := newByID[id]
+		if !okOld || !okNext {
+			continue
+		}
+		unread := asset.UnreadBefore(old, next)
+		if len(unread) == 0 {
+			continue
+		}
+		need = append(need, id)
+		for _, f := range unread {
+			fields[f] = true
+		}
+	}
+	if len(need) == 0 {
+		return nil, nil
+	}
+	out, err := w.assets.LastReadValues(ctx, need, slices.Sorted(maps.Keys(fields)))
+	if err != nil {
+		return nil, fmt.Errorf("lastReadValues: %w", err)
+	}
+	return out, nil
 }

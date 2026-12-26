@@ -17,7 +17,7 @@ one appears in the response, resolved or not.
 | Identifier | `match_type` | `confidence` | Notes |
 |---|---|---|---|
 | Asset id | `id` | `exact` | |
-| IAM / other ARN | `arn` | `exact` | Matches the asset keyed by the ARN, or the asset keyed by its resource id alone in the ARN's own account (an EC2 instance `i-...`, a security group `sg-...`), as the Assets search does. An S3 ARN names no account: its bucket name matches among buckets only. |
+| IAM / other ARN | `arn` | `exact` or `high` | `exact` for the asset keyed by the whole ARN. `high` for the asset keyed by its resource id alone in the ARN's own account (an EC2 instance `i-...`, a security group `sg-...`), as the Assets search matches it; the whole ARN wins when both exist. An S3 ARN names no account: its bucket (the resource up to the first `/`) matches among buckets only. |
 | STS assumed-role session ARN | `arn` | `exact` or `high` | Collapses to the role ARN (`normalized` shows it). A role under a path (`/service-role/`) has an id the session ARN cannot reproduce, so it also matches by role name within the same account (`high`). |
 | EC2 instance id (`i-...`) | `instance_id` | `exact` | |
 | Public IP | `ip` | `high` | |

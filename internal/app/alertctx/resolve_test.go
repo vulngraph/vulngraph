@@ -119,7 +119,7 @@ func TestPlanFor_ARNResource(t *testing.T) {
 			p := planFor(tc.arn)
 			require.Len(t, p.lookups, 2)
 			l := p.lookups[1]
-			assert.Equal(t, ConfExact, l.conf)
+			assert.Equal(t, ConfHigh, l.conf, "a bare-id match ranks below the whole ARN")
 			assert.Equal(t, tc.want, l.accept(tc.asset))
 		})
 	}

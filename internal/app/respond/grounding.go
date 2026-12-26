@@ -68,29 +68,65 @@ var noDependentsClaim = regexp.MustCompile(`(?i)\b(?:nothing|no\s+one|nobody)\s+
 // read within.
 var claimSentence = regexp.MustCompile(`[.!?;:\n]+`)
 
-// hedgeBefore is a word that, earlier in the same sentence, makes what follows
-// a thing to check or a possibility, not a statement: "confirm that nothing
-// relies on the listener", "it may have no dependents".
-var hedgeBefore = regexp.MustCompile(`(?i)\b(?:confirm|verify|check|ensure|make\s+sure|validate|ask|whether|if|unless|assuming|may|might|could|cannot|can't)\b`)
+// clauseBreak ends the clause a hedge can govern: a comma, or a causal
+// connective. "It cannot disrupt anything because nothing depends on it"
+// states the claim as its reason; nothing before "because" hedges it.
+var clauseBreak = regexp.MustCompile(`(?i),|\b(?:since|because|as|so|given|therefore|thus|hence)\b`)
 
-// unmeasuredSaid is a sentence that says the signal was not measured: "whether
-// anything depends on it could not be read".
-var unmeasuredSaid = regexp.MustCompile(`(?i)\b(?:unknown|unmeasured|unclear|uncertain|not\s+(?:been\s+)?(?:measured|read|known|determined)|could\s+not\s+(?:be\s+)?(?:fully\s+)?(?:read|measured|determined))\b`)
+// verifyVerb, anywhere in the claim's clause, makes the claim a thing to
+// check: "confirm with the owner that the exposure is intentional and that
+// nothing relies on the listener".
+var verifyVerb = regexp.MustCompile(`(?i)\b(?:confirm|verify|check|ensure|make\s+sure|validate|ask)\b`)
+
+// modalHedge, within the few words just before the claim, makes it a
+// possibility: "it may have no dependents", "check whether it has no
+// dependents". Further back it governs something else ("this may be deleted
+// now, as nothing depends on it").
+var modalHedge = regexp.MustCompile(`(?i)\b(?:whether|if|unless|assuming|may|might|could)\b`)
+
+// modalReach is how many words before the claim a modalHedge governs it.
+const modalReach = 3
+
+// dependentsUnmeasured is a sentence that says the dependents were not
+// measured: "whether anything depends on it could not be read", "its
+// dependents were not measured". An unmeasured phrase about anything else
+// ("the owner is unknown") does not qualify the claim.
+var dependentsUnmeasured = regexp.MustCompile(`(?i)\b(?:dependen\w*|depends|relies|reliance|relying|in\s+use)\b[^.;:]{0,60}?\b(?:unknown|unmeasured|unclear|uncertain|not\s+(?:been\s+)?(?:fully\s+)?(?:measured|read|known|determined)|could\s+not\s+(?:be\s+)?(?:fully\s+)?(?:read|measured|determined))\b` +
+	`|\b(?:unknown|unmeasured|unclear|uncertain)\s+(?:\w+\s+){0,2}(?:dependen\w*|reliance)\b`)
 
 // assertsNoDependents reports a sentence that STATES nothing depends on the
-// resource. An instruction to verify it, a possibility, or a sentence that
-// says dependents were not measured is no such claim: a rationale advising
-// "confirm that nothing relies on the HTTP listener" beside dependents it
-// called unreadable raised a false concern.
+// resource. An instruction to verify it, a possibility the hedge governs, or
+// a sentence that says the dependents were not measured is no such claim: a
+// rationale advising "confirm that nothing relies on the HTTP listener"
+// beside dependents it called unreadable raised a false concern.
 func assertsNoDependents(text string) bool {
 	for _, s := range claimSentence.Split(text, -1) {
 		for _, loc := range noDependentsClaim.FindAllStringIndex(s, -1) {
-			if !hedgeBefore.MatchString(s[:loc[0]]) && !unmeasuredSaid.MatchString(s) {
-				return true
+			if hedged(s[:loc[0]]) {
+				continue
 			}
+			// The claim itself names dependents; only the rest of the
+			// sentence can say they were not measured.
+			if dependentsUnmeasured.MatchString(s[:loc[0]] + " … " + s[loc[1]:]) {
+				continue
+			}
+			return true
 		}
 	}
 	return false
+}
+
+// hedged reports whether the words before a claim, in its own clause, make it
+// a thing to check or a possibility.
+func hedged(before string) bool {
+	if breaks := clauseBreak.FindAllStringIndex(before, -1); len(breaks) > 0 {
+		before = before[breaks[len(breaks)-1][1]:]
+	}
+	if verifyVerb.MatchString(before) {
+		return true
+	}
+	words := strings.Fields(before)
+	return modalHedge.MatchString(strings.Join(words[max(0, len(words)-modalReach):], " "))
 }
 
 // unmeasuredClaims returns a concern for each claim the rationale makes about

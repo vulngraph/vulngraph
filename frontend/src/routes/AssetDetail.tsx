@@ -26,7 +26,7 @@ import { ClusterCoverageBanner } from "../components/KubernetesCoverage";
 import { identityRiskNote } from "../lib/findingSignals";
 import { blastHeading, blastWalkDirection, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
 import { GraphRetrying } from "../components/GraphRetrying";
-import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
+import { blastHeadingCount } from "../lib/blastFloor";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
@@ -287,7 +287,7 @@ export function AssetDetail() {
           <div ref={blastRef} id="blast-radius" className="mb-2 mt-6 flex items-center gap-3 scroll-mt-16">
             <h2 className="font-display text-sm text-text">
               {blastHeading(blastDir, isPackage, 0).title}
-              <span className="ml-2 text-[11px] text-text-3">{blast.data ? blastHeadingCount(blast.data, blastDir === "attack", blastHeading(blastDir, isPackage, blast.data.reachable, reachedByInternet).count) : "—"}</span>
+              <span className="ml-2 text-[11px] text-text-3">{blast.data ? blastHeadingCount(blastDir, blast.data, blastHeading(blastDir, isPackage, blast.data.reachable, reachedByInternet).count, reachedByInternet) : "—"}</span>
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
@@ -448,13 +448,6 @@ function isIdentityAsset(type?: string): boolean {
   return ["iam_user", "iam_role", "gcp_service_account", "service_account"].includes(type);
 }
 
-// blastHeadingCount is the count beside the blast heading. A floor reads "at
-// least N"; a zero floor of the outward walk is no answer, so it reads
-// unmeasured, never "at least 0".
-function blastHeadingCount(b: { reachable: number; lower_bound?: boolean; truncated?: boolean }, outward: boolean, count: string): string {
-  if (outward && b.reachable === 0 && b.lower_bound) return BLAST_ZERO_FLOOR;
-  return `${b.lower_bound || b.truncated ? "at least " : ""}${count}`;
-}
 // adminLabel states an AWS role's or user's admin signal. An unread policy,
 // boundary or SCP leaves it unknown, which is never shown as "no". A narrow
 // Deny an admin holds (a region lock, a CloudTrail guardrail) is named.

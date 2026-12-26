@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +156,21 @@ func TestGetAsset_NonVM400(t *testing.T) {
 	rec := serve(t, h.GetAsset, "GET", "/api/assets/sg-1/disk-scan", "GET /api/assets/{id}/disk-scan", "", adminCtx())
 	require.Equal(t, 400, rec.Code)
 	require.Contains(t, rec.Body.String(), "not a VM")
+}
+
+// The asset page shows the disk scan panel only for the types the backend
+// answers for. OCI instances carry package findings (frontend lib/locations.ts
+// VM_TYPES) but disk scanning reads no OCI volume, so they are in neither.
+func TestFrontendDiskScanVMTypesMatch(t *testing.T) {
+	src, err := os.ReadFile("../../../frontend/src/components/DiskScanPanel.tsx")
+	require.NoError(t, err)
+	m := regexp.MustCompile(`const VM_TYPES = \[([^\]]*)\]`).FindSubmatch(src)
+	require.NotNil(t, m, "VM_TYPES not found in DiskScanPanel.tsx")
+	var fe []string
+	for _, s := range regexp.MustCompile(`"([a-z_0-9]+)"`).FindAllSubmatch(m[1], -1) {
+		fe = append(fe, string(s[1]))
+	}
+	require.ElementsMatch(t, VMTypes, fe)
 }
 
 func TestIsVM(t *testing.T) {

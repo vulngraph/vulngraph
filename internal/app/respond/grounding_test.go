@@ -118,6 +118,14 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 		{"no dependents said as could not be read", depsUnknown, "Its dependents could not be read, so no dependents is not established.", false},
 		{"a claim in another sentence than the hedge", depsUnknown, "Confirm the owner. Nothing depends on it.", true},
 		{"a claim before a later hedge", depsUnknown, "Nothing depends on it, so confirm the change window with the owner.", true},
+		// A hedge word that governs something else does not hedge the claim.
+		{"a claim given as the reason, after cannot", depsUnknown, "It cannot disrupt anything because nothing depends on it.", true},
+		{"a claim after since, with could earlier", depsUnknown, "Removing it could be done safely since no other services depend on it.", true},
+		{"a claim after a comma clause, with may earlier", depsUnknown, "This may be deleted now, as nothing depends on it.", true},
+		{"an unknown owner is not unknown dependents", depsUnknown, "The owner is unknown, but nothing depends on it, so remove it.", true},
+		{"a conditional clause before the claim", depsUnknown, "If left in place it costs money, and nothing relies on it.", true},
+		{"a verify verb in an earlier clause", depsUnknown, "Confirm the change window with the owner, because nothing depends on it.", true},
+		{"a verify verb before since", depsUnknown, "Check the logs since nothing relies on it.", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

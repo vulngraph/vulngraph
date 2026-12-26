@@ -20,6 +20,7 @@ import { detectionRows, factorsAsOfLabel, regionRows } from "../lib/findingSigna
 import { expiryBounds, expiryToISO } from "../lib/expiry";
 import { ExpiryPicker } from "./SuppressionExpiry";
 import { EnvironmentBadge, OwnerBadge } from "./Ownership";
+import { isZeroFloor } from "../lib/blastFloor";
 
 // FindingDetailPanel — the slide-over for the app's core object. Findings are the
 // one entity that had no panel, so every worklist row (Urgent, Quick wins, the
@@ -328,6 +329,8 @@ export function SafeToFixSection({ finding: f, className = "" }: { finding: Find
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-2">
         {f.impact?.dependents_known === false ? (
           <span className="text-amber">dependents unknown</span>
+        ) : isZeroFloor(f.impact?.dependents, f.impact?.dependents_lower_bound) ? (
+          <span className="text-amber">dependents unmeasured: none found among what was read, but that is a lower bound</span>
         ) : (
           <span>
             {f.impact?.dependents_lower_bound ? "at least " : ""}

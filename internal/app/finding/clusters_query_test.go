@@ -2,6 +2,7 @@ package finding
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,36 +82,57 @@ func TestParseClusterFilter_Limit(t *testing.T) {
 	}
 }
 
+// titlesOf is what the cluster query aggregates over instance titles: the
+// min and max title, and the min and max of the byte-reversed titles.
+func titlesOf(titles ...string) sharedTitles {
+	rev := make([]string, len(titles))
+	for i, s := range titles {
+		rev[i] = reverseBytes(s)
+	}
+	return sharedTitles{lo: slices.Min(titles), hi: slices.Max(titles), revLo: slices.Min(rev), revHi: slices.Max(rev)}
+}
+
 // A vm_vuln cluster of three resources took its top instance's title, naming
-// one AMI and "1 instance". The title is the prefix every instance shares,
-// with no per-member count or dangling connector.
+// one AMI and "1 instance". The title is what every instance shares: the
+// prefix and the suffix, joined by "…", with no per-member count or dangling
+// connector; too little shared falls back to the top title and the count.
 func TestClusterTitle(t *testing.T) {
 	const check = "CVE-2026-42508"
 	for _, tc := range []struct {
-		name, top, lo, hi, want string
+		name   string
+		titles []string
+		want   string
 	}{
-		{"one title throughout", "Public bucket", "Public bucket", "Public bucket", "Public bucket"},
-		{"fleets on different AMIs",
+		{"one title throughout", []string{"Alpha", "Alpha"}, "Alpha"},
+		{"fleets on different AMIs", []string{
 			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-0a)",
 			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-05)",
 			"CVE-2026-42508 in snapd 2.78 on 2 instances (ami 1/ami-0d)",
-			"CVE-2026-42508 in snapd 2.78"},
-		{"same count, different AMI",
-			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-0a)",
-			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-05)",
-			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-0d)",
-			"CVE-2026-42508 in snapd 2.78"},
-		{"versions differ mid-word",
+		}, "CVE-2026-42508 in snapd 2.78"},
+		{"versions differ mid-word", []string{
 			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami a)",
 			"CVE-2026-42508 in snapd 2.77 on 3 instances (ami b)",
-			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami a)",
-			"CVE-2026-42508 in snapd"},
-		{"one title a prefix of another", "S3 bucket is public", "S3 bucket is public", "S3 bucket is public on 2 buckets", "S3 bucket is public"},
-		{"nothing shared", "Alpha", "Alpha", "Beta", check},
-		{"only a connector shared", "on a", "on a", "on b", check},
+		}, "CVE-2026-42508 in snapd"},
+		{"a name in the middle", []string{
+			"EKS cluster prod-a has GuardDuty findings but is not in inventory",
+			"EKS cluster dev-b has GuardDuty findings but is not in inventory",
+		}, "EKS cluster … has GuardDuty findings but is not in inventory"},
+		{"an image reference in the middle", []string{
+			"Container image registry/app:1.2 could not be scanned",
+			"Container image registry/web:3.4 could not be scanned",
+		}, "Container image … could not be scanned"},
+		{"a trailing version is kept", []string{
+			"Host web-1 runs openssl 1.1.1",
+			"Host web-2 runs openssl 1.1.1",
+		}, "Host … runs openssl 1.1.1"},
+		{"a suffix only", []string{"web-1 runs openssl 1.1.1", "db-2 runs openssl 1.1.1"}, "… runs openssl 1.1.1"},
+		{"one title runs on from another", []string{"S3 bucket is public", "S3 bucket is public on 2 buckets"}, "S3 bucket is public"},
+		{"nothing shared", []string{"Alpha", "Beta"}, "Alpha (3 resources)"},
+		{"one word shared", []string{"Public bucket a", "Public role b"}, "Alpha (3 resources)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, clusterTitle(tc.top, check, tc.lo, tc.hi))
+			require.Equal(t, tc.want, clusterTitle("Alpha", check, 3, titlesOf(tc.titles...)))
 		})
 	}
+	require.Equal(t, check+" (2 resources)", clusterTitle("", check, 2, titlesOf("a x", "b y")), "no top title falls back to the check id")
 }

@@ -122,7 +122,7 @@ function spendCard(q: Q<CostSpendSummary>) {
       `${shortDate(s.window_start)} to ${shortDate(s.window_end)} · ${SPEND_BASIS_SHORT}`,
       `${s.accounts_billed} AWS ${s.accounts_billed === 1 ? "account" : "accounts"} · ${s.connectors_reporting} of ${s.connectors_total} connectors reporting${
         s.connectors_not_priced ? ` · ${s.connectors_not_priced} not priced` : ""
-      }${s.connectors_stale ? ` · ${s.connectors_stale} last collection failed, showing older spend` : ""}`,
+      }${s.connectors_stale ? ` · ${s.connectors_stale} latest collection did not complete, showing older spend` : ""}`,
       `AWS Cost Explorer · collected ${timeAgo(s.last_collected_at)}`,
     ],
   };

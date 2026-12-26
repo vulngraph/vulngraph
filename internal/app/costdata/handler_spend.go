@@ -162,9 +162,10 @@ func NewSpendResponse(s SpendSummary) SpendResponse {
 			ConnectorID: c.ConnectorID, Name: c.Name, AccountID: c.AccountID, AccountKnown: c.AccountKnown,
 			Outcome: c.Outcome, Priced: c.Priced, Accounts: c.Accounts, LatestDate: date(c.LatestDate),
 		}
-		// A connector whose latest collection failed (a store_error included:
-		// it fetched but wrote nothing) is not reporting: the spend it holds is
-		// from an older run. One with no recorded attempt keeps what it stored.
+		// A connector whose latest collection did not complete (a failure,
+		// store_error included, or not_attempted when the run ran out of
+		// time) is not reporting: the spend it holds is from an older run.
+		// One with no recorded attempt keeps what it stored.
 		switch {
 		case !c.Priced:
 			out.ConnectorsUnpriced++

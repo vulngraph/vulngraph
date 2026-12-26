@@ -220,8 +220,8 @@ func (h *Handler) WithAssetDetail(d AssetDetailSource, r AssetRiskReader) *Handl
 }
 
 // WithAssetInternetReach serves the graph's internet reach in the asset block
-// (internet_reach), as GET /api/assets/{id} does. Without it the field is
-// absent.
+// (internet_reach), as GET /api/assets/{id} does. Without it the reach is
+// not_measured: no graph engine is connected.
 func (h *Handler) WithAssetInternetReach(r asset.ReachReader) *Handler {
 	h.assetReach = r
 	return h

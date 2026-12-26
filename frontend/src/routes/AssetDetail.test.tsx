@@ -235,6 +235,24 @@ test("a zero blast radius that is a lower bound reads unmeasured on an identity"
   expect(screen.getByText(/its reach is unmeasured, not zero/)).toBeInTheDocument();
 });
 
+// The reached-by walk rendered "at least 0 assets reach it" from a floor of 0.
+test("a zero floor on the reached-by walk reads unmeasured", async () => {
+  const fn = { ...asset, id: "fn-2", name: "worker", type: "lambda_function" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/fn-2", () => HttpResponse.json(fn)),
+    http.get("/api/assets/fn-2/blast-radius", () =>
+      HttpResponse.json({ seed_id: "fn-2", max_depth: 2, reachable: 0, truncated: false, assets: [fn], sentinels: [], edges: [],
+        lower_bound: true, lower_bound_reason: "identities whose policies grant access to it are not modelled" }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp("/investigate/assets/fn-2");
+  fireEvent.click(await screen.findByRole("button", { name: "Reached by" }));
+  expect(await screen.findByText("unmeasured: nothing modelled reaches it, but that is a lower bound")).toBeInTheDocument();
+  expect(screen.queryByText(/at least 0/)).not.toBeInTheDocument();
+});
+
 test("the header states a reach the graph could not measure beside exposure none", async () => {
   const summary = "internet reach not measured: a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance";
   for (const [reach, shown] of [

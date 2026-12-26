@@ -33,7 +33,8 @@ func TestReadInternetReach(t *testing.T) {
 		reader ReachReader
 		want   *InternetReachResponse
 	}{
-		{"no graph engine wired", nil, nil},
+		{"no graph engine wired", nil,
+			&InternetReachResponse{State: ReachStateNotMeasured, Reason: reachWhyNoEngine, Summary: "internet reach not measured: " + reachWhyNoEngine}},
 		{"behind an unresolved load balancer", fakeReach{reach: GraphReach{Hops: GraphReachUnknown, Reason: behindUnreadLB}},
 			&InternetReachResponse{State: ReachStateNotMeasured, Reason: behindUnreadLB, Summary: "internet reach not measured: " + behindUnreadLB}},
 		{"unknown with no reason", fakeReach{reach: GraphReach{Hops: GraphReachUnknown}},
@@ -72,5 +73,6 @@ func TestGet_InternetReachBesideExposure(t *testing.T) {
 	body := get(NewHandler(NewService(repo), nil).WithInternetReach(fakeReach{reach: GraphReach{Hops: GraphReachUnknown, Reason: behindUnreadLB}}))
 	require.JSONEq(t, `{"state":"not_measured","reason":"`+behindUnreadLB+`","summary":"internet reach not measured: `+behindUnreadLB+`"}`, string(body["internet_reach"]))
 
-	require.NotContains(t, get(NewHandler(NewService(repo), nil)), "internet_reach", "no graph engine wired: no claim either way")
+	require.JSONEq(t, `{"state":"not_measured","reason":"`+reachWhyNoEngine+`","summary":"internet reach not measured: `+reachWhyNoEngine+`"}`,
+		string(get(NewHandler(NewService(repo), nil))["internet_reach"]), "no graph engine wired: unknown, never absent")
 }

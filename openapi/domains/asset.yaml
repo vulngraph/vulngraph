@@ -615,10 +615,11 @@ components:
         internet_reach:
           type: object
           description: >-
-            Single-asset read only: the graph's internet reach, beside exposure_tier. Absent when no
-            graph engine is connected. not_measured is unknown, never none: the graph could not decide
-            whether a path reaches the asset (for example a reachable load balancer forwards through a
-            target group whose targets were not read or did not resolve), or the engine could not be read.
+            Single-asset read only (absent on list rows): the graph's internet reach, beside
+            exposure_tier. not_measured is unknown, never none: the graph could not decide whether a
+            path reaches the asset (for example a reachable load balancer forwards through a target
+            group whose targets were not read or did not resolve), the engine could not be read, or no
+            graph engine is connected.
           required: [state, summary]
           properties:
             state: { type: string, enum: [reachable, not_reachable, not_measured] }

@@ -3166,7 +3166,7 @@ export interface components {
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
-            /** @description Single-asset read only: the graph's internet reach, beside exposure_tier. Absent when no graph engine is connected. not_measured is unknown, never none: the graph could not decide whether a path reaches the asset (for example a reachable load balancer forwards through a target group whose targets were not read or did not resolve), or the engine could not be read. */
+            /** @description Single-asset read only (absent on list rows): the graph's internet reach, beside exposure_tier. not_measured is unknown, never none: the graph could not decide whether a path reaches the asset (for example a reachable load balancer forwards through a target group whose targets were not read or did not resolve), the engine could not be read, or no graph engine is connected. */
             internet_reach?: {
                 /** @enum {string} */
                 state: "reachable" | "not_reachable" | "not_measured";
@@ -7393,7 +7393,7 @@ export interface components {
             connectors_reporting: number;
             /** @description Enabled AWS connectors with no stored spend in the window. */
             connectors_not_priced: number;
-            /** @description Enabled AWS connectors with stored spend whose latest collection failed (store_error included: fetched but not written), so the spend shown is from an older collection. Not counted in connectors_reporting. */
+            /** @description Enabled AWS connectors with stored spend whose latest collection did not complete: it failed (store_error included: fetched but not written) or the run's time budget ran out before it (not_attempted), so the spend shown is from an older collection. Not counted in connectors_reporting. */
             connectors_stale: number;
             daily: {
                 /** Format: date */

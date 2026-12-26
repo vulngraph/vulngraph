@@ -38,6 +38,7 @@ const (
 // Why reach was not measured when the engine gave no reason of its own.
 const (
 	reachWhyReadFailed = "the graph engine could not be read"
+	reachWhyNoEngine   = "no graph engine is connected"
 	reachWhyUnknown    = "the graph could not decide whether an internet path reaches it"
 )
 
@@ -53,13 +54,13 @@ type InternetReachResponse struct {
 }
 
 // ReadInternetReach is the internet_reach of the single-asset read, shared by
-// GET /api/assets/{id} and get_asset_context. A nil reader (no graph engine
-// wired) returns nil, which leaves the field out. A failed read, and a reach
-// the engine could not measure, is not_measured with its reason, never absent
-// and never not_reachable.
+// GET /api/assets/{id} and get_asset_context. No graph engine wired, a failed
+// read, and a reach the engine could not measure are all not_measured with
+// the reason, never absent and never not_reachable: an absent reach beside
+// exposure_tier none read as "Not internet-exposed" alone.
 func ReadInternetReach(ctx context.Context, r ReachReader, id string) *InternetReachResponse {
 	if r == nil {
-		return nil
+		return notMeasuredReach(reachWhyNoEngine)
 	}
 	reach, err := r.InternetReach(ctx, id)
 	if err != nil {

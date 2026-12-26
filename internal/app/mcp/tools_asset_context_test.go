@@ -302,5 +302,7 @@ func TestGetAssetContext_InternetReachBesideExposure(t *testing.T) {
 	require.Equal(t, want.Summary, got["summary"], "the same wording as GET /api/assets/{id}")
 
 	plain := fencedBody(t, callTool(t, viewerCtx(), newHandler(), "get_asset_context", map[string]any{"asset_id": "i-1"}))["asset"].(map[string]any)
-	require.NotContains(t, plain, "internet_reach")
+	noEngine := plain["internet_reach"].(map[string]any)
+	require.Equal(t, asset.ReachStateNotMeasured, noEngine["state"], "no graph engine: unknown, as GET /api/assets/{id} says")
+	require.Equal(t, asset.ReadInternetReach(context.Background(), nil, "i-1").Summary, noEngine["summary"])
 }

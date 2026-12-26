@@ -327,7 +327,7 @@ test("a connector whose last collection failed is not counted as reporting", asy
   );
   renderApp("/investigate/cost");
   expect(
-    await screen.findByText(/0 of 2 connectors reporting · 1 not priced · 1 last collection failed, showing older spend/),
+    await screen.findByText(/0 of 2 connectors reporting · 1 not priced · 1 latest collection did not complete, showing older spend/),
   ).toBeInTheDocument();
 });
 

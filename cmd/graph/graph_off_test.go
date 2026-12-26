@@ -12,6 +12,9 @@ func TestWorkerGraphOffWarning(t *testing.T) {
 	require.Contains(t, msg, "GRAPH_RPC_PORT unset")
 	require.Contains(t, msg, "internet-reach")
 	require.Contains(t, msg, "saved-query")
+	remote := workerGraphOffWarning(envFrom(map[string]string{"GRAPH_RPC_URL": "http://graph-engine:8090"}))
+	require.Contains(t, remote, "graph engine remote")
+	require.Contains(t, remote, "saved-query")
 }
 
 func TestServeGraphOffWarning(t *testing.T) {

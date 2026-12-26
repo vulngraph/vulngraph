@@ -22,6 +22,8 @@ func TestRPCBodiesAreSizeLimited(t *testing.T) {
 		"/internal/graph/seed":                   `{"ids":[` + ids + `]}`,
 		"/internal/graph/neighbors":              `{"ids":[` + ids + `]}`,
 		"/internal/graph/queries/exposed_assets": `{"params":{"id":` + ids + `}}`,
+		"/internal/graph/enrich-context":         `{"ids":[` + ids + `]}`,
+		"/internal/graph/blast-walk":             `{"seed_id":` + ids + `}`,
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))

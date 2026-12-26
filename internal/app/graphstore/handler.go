@@ -34,10 +34,15 @@ const rpcMaxBodyBytes int64 = 8 << 20
 // decodeRPCBody decodes a size-capped JSON body into v. It reports whether
 // the handler may go on; an oversize body is answered with 413 here.
 func decodeRPCBody(w http.ResponseWriter, r *http.Request, v any) (ok bool, err error) {
-	err = json.NewDecoder(http.MaxBytesReader(w, r.Body, rpcMaxBodyBytes)).Decode(v)
+	return decodeRPCBodyLimit(w, r, v, rpcMaxBodyBytes)
+}
+
+// decodeRPCBodyLimit is decodeRPCBody with its own size cap.
+func decodeRPCBodyLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) (ok bool, err error) {
+	err = json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		errs.WriteHTTPErrorCtx(r.Context(), w, fmt.Sprintf("request body exceeds %d bytes", rpcMaxBodyBytes), http.StatusRequestEntityTooLarge)
+		errs.WriteHTTPErrorCtx(r.Context(), w, fmt.Sprintf("request body exceeds %d bytes", limit), http.StatusRequestEntityTooLarge)
 		return false, err
 	}
 	return true, err
@@ -75,9 +80,15 @@ func writeQueryError(w http.ResponseWriter, r *http.Request, err error, msg stri
 // and called by explore.EngineRPCRepo in the serve pod via safenet.NewInternal.
 type Handler struct {
 	svc *Service
+	// engine names this process in a generation pin (EnrichContextPin).
+	engine string
+	// enrichLane holds the enrich-context lane's slots.
+	enrichLane chan struct{}
 }
 
-func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc, engine: newEngineID(), enrichLane: make(chan struct{}, enrichLaneSlots)}
+}
 
 // Register mounts all internal graph routes on mux.
 func (h *Handler) Register(mux *http.ServeMux) {
@@ -85,6 +96,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /internal/graph/seed", h.Seed)
 	mux.HandleFunc("POST /internal/graph/neighbors", h.Neighbors)
 	mux.HandleFunc("GET /internal/graph/queries", h.ListQueries)
+	// The job workers' batched reads, for a worker that does not hold the
+	// graph: one call per enrich page, one per respond blast walk.
+	mux.HandleFunc("POST /internal/graph/enrich-context", h.EnrichContext)
+	mux.HandleFunc("POST /internal/graph/blast-walk", h.BlastWalk)
 	mux.HandleFunc("POST /internal/graph/queries/{name}", h.RunQuery)
 	// Readiness: 200 once the initial graph sync has completed; 503 while still
 	// loading. Used by the Kubernetes readinessProbe so the serve pod only routes

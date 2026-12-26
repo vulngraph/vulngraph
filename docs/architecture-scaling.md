@@ -17,8 +17,9 @@ not opt in.
   (sync, enrich, respond, correlate, graph, cost and others; `internal/jobs/routing.go`), and holds the
   in-memory graph. By default exactly one worker runs, consuming every lane.
 - **The graph engine** is the worker's `graph` role: it rebuilds the graph from ClickHouse and is its only
-  writer. serve reaches it over the internal RPC (`GRAPH_RPC_URL`). When the graph is unavailable,
-  traversal reads fall back to a breadth-first walk in ClickHouse; raw Cypher returns an error
+  writer. serve reaches it over the internal RPC (`GRAPH_RPC_URL`), and so can a worker that does not
+  hold the graph ([Remote graph](#remote-graph)). When the graph is unavailable, traversal reads fall
+  back to a breadth-first walk in ClickHouse; raw Cypher returns an error
   ([Architecture](architecture.md)).
 - **The snapshot store** lets a restarted worker warm-load the graph instead of rebuilding it. Today it is
   a file on local disk (`GRAPH_SNAPSHOT_PATH`, a PVC in Helm). Object storage (S3, GCS) is **planned**.
@@ -61,10 +62,55 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   `leader_candidate`.
 
 What can be split today: one worker on `control,engine` with the graph engine (`GRAPH_RPC_PORT`), and
-any number of `sync`, `enrich` or `respond` workers with `GRAPH_RPC_PORT` unset. Those read graph
-context from ClickHouse, as a worker does while its graph is down. An `engine` process without
+any number of `sync`, `enrich` or `respond` workers with `GRAPH_RPC_PORT` unset. Give those workers
+`GRAPH_RPC_URL` and `GRAPH_RPC_SECRET` and they read the graph engine over the internal RPC
+([Remote graph](#remote-graph)); without them they read graph context from ClickHouse, as a worker does
+while its graph is down. An `engine` process without
 `control` is rebuilt only at boot (the worker warns): a correlate sweep requests a rebuild only where
 the graph is in process, until rebuilds are pulled by the engine (planned).
+
+## Remote graph
+
+A worker that does not hold the graph (`GRAPH_RPC_PORT` unset) and names one (`GRAPH_RPC_URL`, with
+`GRAPH_RPC_SECRET`) reads the graph engine of the worker that does, over the same internal RPC and
+secret serve uses. A worker that holds the graph keeps reading it in process, whatever else is set;
+that is the default, and nothing changes for a deployment that does not split its workers. At startup
+the worker logs `worker: graph engine is remote`.
+
+- **One call per enrich page.** Before an enrich page (up to 128 findings) is fingerprinted, the worker
+  sends its distinct resource ids to `POST /internal/graph/enrich-context` and gets, for each, the node
+  signals (exposure, privilege-escalation count, internet hops) and the blast-radius count. Every
+  fingerprint, reach and blast read of the page is answered from that reply. A supply-chain finding's
+  deployment exposure, and a resource the page did not name, are one more call each.
+- **One graph per page.** The reply names the engine process and its graph generation, and the engine
+  reads the generation before and after answering, so a rebuild cannot land in the middle of a reply.
+  A later call for the same page is pinned to that generation: once the graph has changed, the engine
+  refuses it (409) instead of answering from the new graph.
+- **Respond** asks `POST /internal/graph/blast-walk` for the decision's blast radius: the engine runs the
+  same in-memory walk and returns its members, and the worker then checks the correlation sweep and reads
+  the members' rows from ClickHouse, as it does in process.
+- **Bounds.** A request carries at most 128 ids (2 KiB each) and 32 repository sets of at most 500 ids,
+  in a body of at most 1 MiB; a larger request is refused with 400 or 413. A walk holds at most 500
+  assets. The worker reads at most 4 MiB of a reply. The engine runs these calls in their own lane of 16
+  slots per process, apart from the Cypher pool, and a page read has 2 seconds on the engine.
+
+| when the engine | the worker |
+|---|---|
+| does not answer (connection refused, a timeout of 2 seconds, a 5xx other than 503) | retries once, then answers as an unavailable engine |
+| answers 503 (not ready, or its lane is full) | answers as an unavailable engine at once |
+| refuses a pinned call (409, the graph changed) | answers that read as an unavailable engine |
+| holds no node for a resource | reads it as missing: blast radius from ClickHouse, internet reach unknown |
+
+"An unavailable engine" means what it means in process: exposure, privilege-escalation counts, blast
+radius, deployment exposure and respond's blast walk read ClickHouse, and internet reach, which has no
+ClickHouse fallback, stays unknown. No failure reads as 0 or as clean. A page whose first call fails
+answers every read that way without calling again, so a down engine costs a page one call.
+`graph_enrich_remote_graph_fallbacks_total{reason}` counts the calls that did not answer (`unavailable`,
+`busy`, `not_ready`, `generation_moved`).
+
+What stays with the graph: saved-query detections and rebuilds (the `engine` lane), and the drift sweep's
+skip when the graph's signals have not changed, which a remote worker cannot see, so its drift sweep
+always runs.
 
 **Shutdown.** Every lane set stops the same way: River's 20-second soft stop for in-flight jobs, a
 10-second drain, then the correlate coalescer's final flush. The existing grace periods (Helm 50 s,
@@ -100,7 +146,8 @@ systemd units, one per process (`graph serve`, `graph worker`, a `graph migrate`
 Keep exactly one worker holding the control lanes and the graph.
 
 Available: extra `graph worker` processes on `sync`, `enrich` or `respond` beside one worker on
-`control,engine` ([Lanes](#lanes)).
+`control,engine` ([Lanes](#lanes)), reading its graph over the internal RPC when they set
+`GRAPH_RPC_URL` ([Remote graph](#remote-graph)).
 
 Planned: a separate Auto Scaling group per role (`engine`, then `sync`, `enrich` and `respond` pools),
 each instance setting `GRAPH_LANES`, with snapshots in S3.

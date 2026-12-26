@@ -69,6 +69,7 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 		return 0, err
 	}
 	stop := b.prepareStop(ctx)
+	ctx = b.worker.preloadGraphPage(ctx, rows)
 	preparedScorer, peers := b.worker.preparePeers(ctx, rows)
 	scorer, ok := preparedScorer.(batchEnricher)
 	if !ok {
@@ -114,6 +115,36 @@ func (b *batchEnrichmentProcessor) ProcessEnrichment(ctx context.Context, inputs
 	}
 	observeChangeLatency(ctx, b.worker.metrics, obs.ChangeStageScored, origins, b.clock())
 	return done, nil
+}
+
+// GraphPagePreloader is a GraphContextProvider that reads a whole page's
+// graph context in one call (a remote graph engine). The context it returns
+// carries the answers to every graph read the page's findings make, from one
+// graph generation; a failed read leaves them all answering as an
+// unavailable engine.
+type GraphPagePreloader interface {
+	PreloadGraphPage(ctx context.Context, resourceIDs []string) context.Context
+}
+
+// preloadGraphPage reads the page's graph context when the provider can
+// batch it; the in-process engine reads each finding's as it goes.
+func (w *EnrichWorker) preloadGraphPage(ctx context.Context, rows []finding.Finding) context.Context {
+	p, ok := w.graph.(GraphPagePreloader)
+	if !ok {
+		return ctx
+	}
+	seen := make(map[string]bool, len(rows))
+	ids := make([]string, 0, len(rows))
+	for _, f := range rows {
+		if f.ResourceID != "" && !seen[f.ResourceID] {
+			seen[f.ResourceID] = true
+			ids = append(ids, f.ResourceID)
+		}
+	}
+	if len(ids) == 0 {
+		return ctx
+	}
+	return p.PreloadGraphPage(ctx, ids)
 }
 
 func (b *batchEnrichmentProcessor) clock() time.Time {

@@ -3,10 +3,16 @@ package main
 // workerGraphOffWarning names what the worker runs without when the graph
 // engine is not configured, or returns "" when it is. Logged once at startup:
 // without it a source checkout that never set GRAPH_RPC_PORT reads as a
-// fully featured worker.
+// fully featured worker. A worker that names another's engine (GRAPH_RPC_URL)
+// reads it remotely, and says what it still runs without.
 func workerGraphOffWarning(getenv func(string) string) string {
 	if getenv("GRAPH_RPC_PORT") != "" {
 		return ""
+	}
+	if getenv("GRAPH_RPC_URL") != "" {
+		return "worker: graph engine remote (GRAPH_RPC_PORT unset, GRAPH_RPC_URL set): enrichment and respond read " +
+			"the graph over the internal RPC and read ClickHouse, or leave internet reach unknown, when it does not answer; " +
+			"saved-query detections fail and this worker serves no graph RPC (docs/architecture-scaling.md#remote-graph)"
 	}
 	return "worker: graph engine off (GRAPH_RPC_PORT unset): no internet-reach scoring signal, " +
 		"saved-query detections fail, and serve has no graph RPC; " +

@@ -4485,17 +4485,39 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestEngineBlastProvider_UnwalkableSeedDefersToClickHouse", Pkg: "./cmd/graph",
-		File: "cmd/graph/engine_blast.go",
+		File: "internal/app/graphstore/blast_walk.go",
 		Old:  "\tif asset.BlastUnwalkable(seed.Type, seedID) != nil {",
 		New:  "\tif false {",
 		Why:  "an Elastic IP's DNS-record neighbours in the retained adjacency are reported as its blast radius",
 	},
 	{
 		Guard: "TestEngineBlastProvider_SentinelsAreNotAssets", Pkg: "./cmd/graph",
-		File: "cmd/graph/engine_blast.go",
+		File: "internal/app/graphstore/blast_walk.go",
 		Old:  "\t\t\tif graphschema.IsSentinelNodeType(n.Type) {\n\t\t\t\tsentinels = append(sentinels, n)",
 		New:  "\t\t\tif graphschema.IsSentinelNodeType(n.Type) && false {\n\t\t\t\tsentinels = append(sentinels, n)",
 		Why:  "the engine walk counts sentinel nodes as assets while the ClickHouse walk does not, so the two disagree",
+	},
+	// ── The remote graph engine (enrich-context RPC) ─────────────────────
+	{
+		Guard: "TestRemoteEngine_ParityWithInProcess", Pkg: "./cmd/graph",
+		File: "internal/app/graphstore/service_enrich_context.go",
+		Old:  "\t\treturn EnrichBlast{Status: BlastStatusSeedMissing}\n",
+		New:  "\t\treturn EnrichBlast{Status: BlastStatusOK}\n",
+		Why:  "a seed the remote engine does not hold reads as a measured blast radius of 0, so ClickHouse is never asked",
+	},
+	{
+		Guard: "TestRemoteEngine_FailureIsUnknownNeverZero", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_remote.go",
+		Old:  "\tif err != nil {\n\t\treturn graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, nil\n",
+		New:  "\tif err != nil {\n\t\treturn graphstore.NodeSignals{}, nil\n",
+		Why:  "a remote engine that did not answer reads as a node that is not exposed and directly internet-facing, a clean answer from no data",
+	},
+	{
+		Guard: "TestRemoteEngine_GenerationPinning", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_remote.go",
+		Old:  "\t\treq.Pin = pin\n\t}\n\tresp, err := r.enrichContext(ctx, req)\n\tif err != nil {\n\t\treturn graphstore.EnrichNode{}, err",
+		New:  "\t\t_ = pin\n\t}\n\tresp, err := r.enrichContext(ctx, req)\n\tif err != nil {\n\t\treturn graphstore.EnrichNode{}, err",
+		Why:  "a read a page did not hold is answered from a newer graph, so one page is scored against two generations",
 	},
 	{
 		Guard: "TestBlastRadiusCount_UnwalkableSeedIsUnmeasured", Pkg: "./internal/app/graphstore",

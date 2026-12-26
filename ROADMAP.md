@@ -64,7 +64,8 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 - **Disk scanning, second pass.** GCP existing snapshots, an image-baseline scan shared by instances from one
   image, LVM, and data volumes. The first pass is documented in [`docs/capabilities.md`](docs/capabilities.md).
 - **Split the worker's roles.** Building on `GRAPH_LANES` (available: it chooses which lanes a worker
-  process takes), the graph engine as its own role that other processes reach over RPC, graph snapshots in object storage (S3, GCS) so a
+  process takes) and the remote graph (available: enrich and respond workers read the graph engine over
+  RPC), the graph engine as its own replicated role, graph snapshots in object storage (S3, GCS) so a
   restart causes no graph outage, and sync, enrich and respond pools that autoscale, with sync work split
   per account. Unset settings keep today's single worker. The tiers are in
   [`docs/architecture-scaling.md`](docs/architecture-scaling.md).

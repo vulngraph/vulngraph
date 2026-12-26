@@ -35,6 +35,7 @@ type Metrics struct {
 	sweepLast     *prometheus.GaugeVec
 	reasonCache   *prometheus.CounterVec
 	blastFallback *prometheus.CounterVec
+	remoteGraph   *prometheus.CounterVec
 
 	costCollect      *prometheus.CounterVec
 	costLastSuccess  *prometheus.GaugeVec
@@ -125,6 +126,10 @@ func New() *Metrics {
 			Namespace: namespace, Subsystem: "enrich", Name: "blast_engine_fallbacks_total",
 			Help: "Enrichment blast-radius counts the graph engine handed to the ClickHouse walk, by reason: seed_unloaded (the seed is not in the engine, or its count may be short: the walk crossed a neighbour pruned at load, or it counted 0, which ClickHouse confirms) or engine_error. Each is one ClickHouse walk per finding enriched (scoring and must-fix share it). A rise in seed_unloaded is ClickHouse load moving off the engine; engine_error means the engine count is failing.",
 		}, []string{"reason"}),
+		remoteGraph: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "enrich", Name: "remote_graph_fallbacks_total",
+			Help: "Calls from a worker without the graph to the remote graph engine (GRAPH_RPC_URL) that did not answer, by reason: unavailable (transport error, timeout or 5xx, after one retry), busy (the engine's enrich-context lane was full), not_ready (the engine has no graph yet) or generation_moved (the graph changed under the page). Each unanswered page reads its graph inputs from ClickHouse, or leaves them unknown where there is no ClickHouse fallback (internet reach). A sustained rate means the split enrich pool is running on the slower ClickHouse path.",
+		}, []string{"reason"}),
 		checkEvaluable: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: namespace, Subsystem: "check", Name: "evaluable_ratio",
 			Help: "Fraction of the assets a CSPM check applies to whose collected metadata lets its predicate reach a conclusion at all. 1 = the check sees everything it grades; 0 = it is blind and its silence means nothing — without this, a blind check looks exactly like a clean estate. Alert on a sustained drop, and read it with graph_check_applicable_assets — a ratio over a handful of assets is not evidence. Reported as 1 when nothing applies (idle, not blind).",
@@ -201,7 +206,7 @@ func New() *Metrics {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.jobRuns, m.jobDuration, m.rebuildDur, m.feedRefresh, m.adjudication, m.consistency,
-		m.sweepOutcome, m.sweepLast, m.checkEvaluable, m.checkApplicable, m.reasonCache, m.blastFallback,
+		m.sweepOutcome, m.sweepLast, m.checkEvaluable, m.checkApplicable, m.reasonCache, m.blastFallback, m.remoteGraph,
 		m.correlateSweeps, m.correlateLastFull, m.correlateViewRows, m.correlateViewCap,
 		m.correlateBufferUsed, m.correlateBufferLimit,
 		m.engineSync, m.graphTierEmpty, m.enginePhase,
@@ -370,6 +375,15 @@ func (m *Metrics) ObserveBlastEngineFallback(reason string) {
 		return
 	}
 	m.blastFallback.WithLabelValues(reason).Inc()
+}
+
+// ObserveRemoteGraphFallback counts one remote graph engine call that did
+// not answer, by reason.
+func (m *Metrics) ObserveRemoteGraphFallback(reason string) {
+	if m == nil {
+		return
+	}
+	m.remoteGraph.WithLabelValues(reason).Inc()
 }
 
 // ObserveReasonCacheLookup records one respond.Service.planFor call. hit is

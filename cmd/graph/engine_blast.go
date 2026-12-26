@@ -8,7 +8,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
-	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -153,21 +152,21 @@ func (g *engineGraphCtx) PrivescBucket(ctx context.Context, resourceID string) (
 // fall-back decisions above are unit-testable. *graphstore.Service and
 // *asset.Service satisfy blastGraph/blastAssets.
 type engineBlastProvider struct {
-	graph  blastGraph
+	graph blastGraph
+	// remote, when set, walks on the engine behind the internal RPC instead of
+	// graph (a worker that does not hold the graph).
+	remote blastWalker
 	assets blastAssets
 }
 
-// blastGraph is the retained-adjacency surface engineBlastProvider needs.
+// blastGraph is the retained-adjacency surface engineBlastProvider walks.
 // *graphstore.Service satisfies it.
-type blastGraph interface {
-	// BlastSeed resolves seedID to its asset representation, or ok=false when
-	// seedID is not a loaded node (pruned, unknown, or no build has completed
-	// yet) — the caller falls back to the ClickHouse BFS.
-	BlastSeed(seedID string) (asset.Asset, bool)
-	// TryBlastExpand returns the outbound edges and reached-node assets for
-	// the given frontier, or ok=false when the retained adjacency has not been
-	// built yet — the caller falls back to the ClickHouse BFS.
-	TryBlastExpand(ids []string) (edges []asset.Edge, nodes []asset.Asset, lowerBound, ok bool)
+type blastGraph = graphstore.BlastAdjacencyReader
+
+// blastWalker is a retained-adjacency walk run where the graph is.
+// *remoteEngine satisfies it.
+type blastWalker interface {
+	BlastWalk(ctx context.Context, seedID string, maxDepth int) (graphstore.BlastWalk, error)
 }
 
 // blastAssets is the ClickHouse surface engineBlastProvider falls back to.
@@ -201,95 +200,69 @@ func (k *engineBlastProvider) ResolveID(ctx context.Context, identifier string) 
 // — acceptable for the reasoning decide path, and unchanged from the graph-engine-backed
 // path this replaces.
 func (k *engineBlastProvider) BlastRadius(ctx context.Context, seedID string, maxDepth int) (asset.BlastRadius, error) {
-	// A seed MISS is not "no blast radius": the retained adjacency is built
-	// from the same filtered node set the graph engine was, and filterEngineAssets prunes
-	// every asset with no retention edge and no risk score — a real population
-	// that can still carry open findings. Returning the walk's empty result for
-	// those would hand respond.Decide a typeless one-asset blast radius with a
-	// nil error, silently under-reporting exposure for a live compromise.
-	// Delegate to the ClickHouse BFS instead — the authoritative answer.
-	seed, ok := k.graph.BlastSeed(seedID)
-	if !ok {
+	w, err := k.walk(ctx, seedID, maxDepth)
+	if err != nil {
+		// The remote engine did not answer: the same as an adjacency that is
+		// not built yet, which ClickHouse answers.
+		log.FromContext(ctx).Warn().Err(err).Str("seed_id", seedID).
+			Msg("engine_blast: remote graph engine unavailable, falling back to CH BFS")
+		return k.assets.BlastRadius(ctx, seedID, maxDepth)
+	}
+	switch w.Outcome {
+	case graphstore.BlastWalkSeedMissing:
+		// A seed MISS is not "no blast radius": the retained adjacency is built
+		// from the same filtered node set the graph engine was, and filterEngineAssets prunes
+		// every asset with no retention edge and no risk score — a real population
+		// that can still carry open findings. Returning the walk's empty result for
+		// those would hand respond.Decide a typeless one-asset blast radius with a
+		// nil error, silently under-reporting exposure for a live compromise.
+		// Delegate to the ClickHouse BFS instead — the authoritative answer.
 		log.FromContext(ctx).Debug().Str("seed_id", seedID).
 			Msg("engine_blast: seed not in the retained adjacency (pruned, unknown, or not yet built), falling back to CH BFS")
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
-	}
-	// A seed type no walk can leave has no reach to measure here. ClickHouse
-	// owns that answer (asset.ErrBlastUnwalkable), so the two paths cannot
-	// disagree about it.
-	if asset.BlastUnwalkable(seed.Type, seedID) != nil {
+	case graphstore.BlastWalkUnwalkable:
+		// A seed type no walk can leave has no reach to measure here. ClickHouse
+		// owns that answer (asset.ErrBlastUnwalkable), so the two paths cannot
+		// disagree about it.
 		return k.assets.BlastRadius(ctx, seedID, maxDepth)
-	}
-	if maxDepth <= 0 {
-		maxDepth = graphschema.BlastDepthFor(seed.Type)
-	}
-
-	// Iterative expansion at depth maxDepth over the retained in-memory
-	// adjacency — a couple of map lookups per hop, far cheaper than the
-	// sequential per-node CH BFS it replaces.
-	seen := map[string]bool{seedID: true}
-	frontier := []string{seedID}
-	allAssets := []asset.Asset{seed}
-	var allEdges []asset.Edge
-	var sentinels []asset.Asset
-
-	for depth := 0; depth < maxDepth && len(frontier) > 0; depth++ {
-		kEdges, kNodes, lowerBound, ok := k.graph.TryBlastExpand(frontier)
-		if !ok {
-			log.FromContext(ctx).Warn().
-				Str("seed_id", seedID).Int("depth", depth).
-				Msg("engine_blast: retained adjacency unavailable mid-walk, falling back to CH BFS")
-			return k.assets.BlastRadius(ctx, seedID, maxDepth)
-		}
-		if lowerBound {
-			// The adjacency dropped an edge to a pruned asset here, so what it
-			// reaches is a lower bound. ClickHouse holds the pruned assets; when
-			// it fails too the walk errors and the radius is unmeasured, never
-			// a count that reads as complete.
-			log.FromContext(ctx).Debug().Str("seed_id", seedID).Int("depth", depth).
-				Msg("engine_blast: adjacency lost neighbours to pruning, falling back to CH BFS")
-			return k.assets.BlastRadius(ctx, seedID, maxDepth)
-		}
-
-		var nextFrontier []string
-		for _, n := range kNodes {
-			if seen[n.ID] {
-				continue
-			}
-			seen[n.ID] = true
-			nextFrontier = append(nextFrontier, n.ID)
-			if graphschema.IsSentinelNodeType(n.Type) {
-				sentinels = append(sentinels, n)
-				continue
-			}
-			allAssets = append(allAssets, n)
-			if len(allAssets) >= engineBlastMaxNodes {
-				return k.correlated(ctx, asset.BlastRadius{
-					SeedID: seedID, Assets: allAssets, Edges: allEdges, Sentinels: sentinels,
-					MaxDepth: maxDepth, Truncated: true,
-				})
-			}
-		}
-
-		allEdges = append(allEdges, kEdges...)
-		frontier = nextFrontier
-	}
-
-	// A seed with no walkable neighbour is "touches nothing" only if the
-	// topology that produced it is complete. The retained adjacency drops edges
-	// whose far endpoint was pruned, so its empty answer can contradict the
-	// authoritative ClickHouse graph (two for the finding context, zero for the
-	// decision). ClickHouse confirms it; when the seed is missing there too the
-	// walk errors, and the caller reports the radius as unmeasured.
-	if len(allAssets) == 1 {
+	case graphstore.BlastWalkUnavailable:
+		log.FromContext(ctx).Warn().
+			Str("seed_id", seedID).Int("depth", w.StopDepth).
+			Msg("engine_blast: retained adjacency unavailable mid-walk, falling back to CH BFS")
+		return k.assets.BlastRadius(ctx, seedID, w.Depth)
+	case graphstore.BlastWalkLowerBound:
+		// The adjacency dropped an edge to a pruned asset, so what it reaches
+		// is a lower bound. ClickHouse holds the pruned assets; when it fails
+		// too the walk errors and the radius is unmeasured, never a count that
+		// reads as complete.
+		log.FromContext(ctx).Debug().Str("seed_id", seedID).Int("depth", w.StopDepth).
+			Msg("engine_blast: adjacency lost neighbours to pruning, falling back to CH BFS")
+		return k.assets.BlastRadius(ctx, seedID, w.Depth)
+	case graphstore.BlastWalkSeedOnly:
+		// A seed with no walkable neighbour is "touches nothing" only if the
+		// topology that produced it is complete. The retained adjacency drops edges
+		// whose far endpoint was pruned, so its empty answer can contradict the
+		// authoritative ClickHouse graph (two for the finding context, zero for the
+		// decision). ClickHouse confirms it; when the seed is missing there too the
+		// walk errors, and the caller reports the radius as unmeasured.
 		log.FromContext(ctx).Debug().Str("seed_id", seedID).
 			Msg("engine_blast: adjacency found no neighbours, confirming with the CH BFS")
-		return k.assets.BlastRadius(ctx, seedID, maxDepth)
+		return k.assets.BlastRadius(ctx, seedID, w.Depth)
+	case graphstore.BlastWalkTruncated, graphstore.BlastWalkComplete:
+		return k.correlated(ctx, w.Radius)
 	}
+	// An outcome this build does not know (a newer engine): ClickHouse answers.
+	return k.assets.BlastRadius(ctx, seedID, maxDepth)
+}
 
-	return k.correlated(ctx, asset.BlastRadius{
-		SeedID: seedID, Assets: allAssets, Edges: allEdges, Sentinels: sentinels, MaxDepth: maxDepth,
-	})
+// walk is the retained-adjacency walk: over the internal RPC when the engine
+// is remote, else beside the graph — a couple of map lookups per hop, far
+// cheaper than the sequential per-node CH BFS it replaces.
+func (k *engineBlastProvider) walk(ctx context.Context, seedID string, maxDepth int) (graphstore.BlastWalk, error) {
+	if k.remote != nil {
+		return k.remote.BlastWalk(ctx, seedID, maxDepth)
+	}
+	return graphstore.WalkBlast(k.graph, seedID, maxDepth, engineBlastMaxNodes), nil
 }
 
 // correlated returns an adjacency walk only when a current correlation sweep
@@ -348,7 +321,13 @@ func (k *engineBlastProvider) hydrateMembers(ctx context.Context, br *asset.Blas
 // fall back to CH. DeployedWorkloadExposed uses a typed Cypher query that
 // traverses the DeploysTo rel table.
 type engineDeployGraph struct {
-	graph *graphstore.Service
+	graph deployGraph
+}
+
+// deployGraph is the engine's deploys_to exposure read. *graphstore.Service
+// and *remoteEngine satisfy it.
+type deployGraph interface {
+	DeployedWorkloadExposed(ctx context.Context, repoIDs []string) (anyDeployed, anyExposed bool, err error)
 }
 
 // DeployedExposure returns whether any workload is deployed from the given repos

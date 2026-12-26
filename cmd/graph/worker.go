@@ -276,21 +276,22 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// fact before demoting a refuted candidate — a single source's evidence alone
 	// must never demote (see sources_takeover_probe.go).
 	takeoverResolver := enrich.NewNetResolver(3 * time.Second)
-	var respondBlast respond.BlastRadiusProvider = assetSvc
-	// SupplyChainExposure: graph engine Neighbors replaces 2 sequential CH edge hops
-	// (deploys_to + exposed_to_internet) when the graph engine is available.
-	var supplyChainEngine enrich.EngineDeployGraph
-	// Reach provider for the must-fix reachability signal: reads the
-	// transitive internet_hops node signal from the graph engine. Nil when the graph engine is off → the
-	// InternetReach source and must-fix classifier no-op (fail-open).
-	var reachProvider enrich.ReachProvider
-	if graphDB != nil {
-		blastSource.Counter = engineBlastCounter{graph: graphDB} // graph engine primary for scoring (single count query)
-		blastSource.Graph = graphDB
-		respondBlast = &engineBlastProvider{graph: graphDB, assets: assetSvc}
-		supplyChainEngine = &engineDeployGraph{graph: graphDB}
-		reachProvider = &engineGraphCtx{graph: graphDB} // only InternetHops is used
+	// The graph engine reads: in process, or over the internal RPC on a worker
+	// that does not hold the graph. SupplyChainExposure's deploys_to read
+	// replaces 2 sequential CH edge hops; the reach provider (internet_hops) is
+	// nil without an engine, and InternetReach and must-fix then no-op.
+	engine := newEngineAdapters(graphDB, workerRemoteEngine(ctx, getenv, graphDB, metrics), assetSvc, findingSvc)
+	if engine.counter != nil {
+		blastSource.Counter = engine.counter
 	}
+	if engine.population != nil {
+		blastSource.Graph = engine.population
+	}
+	var respondBlast respond.BlastRadiusProvider = assetSvc
+	if engine.respondBlast != nil {
+		respondBlast = engine.respondBlast
+	}
+	supplyChainEngine, reachProvider := engine.deploy, engine.reach
 	// supplyChainExposure is registered both as a scoring Source (below) and as
 	// the must-fix classifier's SupplyChainReachProvider (WithSupplyChainReach):
 	// package purl → dependent repos → deploys_to → internet exposure. One
@@ -615,16 +616,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		ExposedAssets:          assetSvc,
 		ExposedFindings:        findingSvc,
 		EnrichCacheInvalidator: enrichcache.NewService(enrichcache.NewPGRepo(pool)),
-		GraphContext: func() jobs.GraphContextProvider {
-			if graphDB != nil {
-				return &engineGraphCtx{
-					graph:            graphDB,
-					assetsFallback:   assetSvc,
-					findingsFallback: findingSvc,
-				}
-			}
-			return &graphCtxSvc{assets: assetSvc, findings: findingSvc}
-		}(),
+
+		// The engine reads behind the enrichment fingerprint (newEngineAdapters).
+		GraphContext:  engine.graphCtx,
 		EngineSync:    engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics),
 		EngineState:   engineState(graphDB),
 		LoadSet:       assetSvc,

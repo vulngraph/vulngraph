@@ -245,6 +245,9 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	if sr.fetched && sr.err == nil {
 		ctx = asset.WithCurrentRow(ctx, seed)
 	}
+	// The public-access verdict the exposure factor, the reach factor and the
+	// routine reason all state is read once, over this row (publicAccess).
+	ctx = withExposureMemo(ctx, seed, sr.fetched && sr.err == nil)
 
 	factors, unmeasured, awaitingSweep := s.gather(ctx, f, sources)
 	score := Aggregate(factors)

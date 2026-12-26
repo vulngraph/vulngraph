@@ -202,6 +202,13 @@ var mutations = []Mutation{
 		Old:  "INDEX idx_edge_type edge_type TYPE set(128) GRANULARITY 1", New: "INDEX idx_edge_type edge_type TYPE set(64) GRANULARITY 1",
 		Why: "a fresh install recreates graph_edges from a definition that no longer matches migration 2",
 	},
+	{
+		Guard: "TestDateTime64StrictBoundsAreDateTime64", Pkg: "./migrations/clickhouse",
+		File: "internal/graphschema/graphschema.go",
+		Old:  `"synced_at > toDateTime64(now(), 9) - INTERVAL 48 HOUR"`,
+		New:  `"synced_at > now() - INTERVAL 48 HOUR"`,
+		Why:  "the edge freshness cutoff binds as a whole-second DateTime again, and ClickHouse 26.3 to 26.8.36.2 skips the parts holding edges stamped in the second after it, so every graph_edges reader loses live edges",
+	},
 	{Guard: "TestChangeCasesCoverInventoryConnectors", Pkg: "./internal/jobs", File: "internal/jobs/change_cases_test.go", Old: "\t{\n\t\tkind: connector.TypeAzure, provider: \"azure\", assetType: \"security_group\",\n\t\tfield: \"ingress\", before: `[{\"protocol\":\"tcp\",\"from_port\":22,\"to_port\":22,\"cidrs\":[\"*\"],\"access\":\"allow\",\"priority\":100}]`, after: \"[]\",\n\t\tconfig:    map[string]string{\"subscription_id\": \"test-subscription\"},\n\t\tcheck:     \"azure-nsg-ssh-not-open-internet\",\n\t\tbenchmark: \"cis-azure-foundations\", control: \"7.2\",\n\t},", New: "", Why: "removing Azure from the exercised cases leaves a public inventory connector without lifecycle coverage", MutatesTest: true},
 	{
 		Guard: "TestFetch_IntegrityAndSemanticValidationAreSeparate", Pkg: "./internal/intel/updateinfo",

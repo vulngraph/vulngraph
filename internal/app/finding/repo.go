@@ -483,7 +483,7 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	if f.Unenriched {
 		// enriched_at is unset (zero DateTime) until a finding is scored. This
 		// selects the never-enriched backlog the enrich sweep backfills.
-		havingConds = append(havingConds, "enriched_at < toDateTime('2000-01-01 00:00:00')")
+		havingConds = append(havingConds, "enriched_at < toDateTime64('2000-01-01 00:00:00', 3)")
 	}
 	if f.StaleFirst {
 		// The never-enriched backlog is Unenriched's job (score=0 sentinel); StaleFirst

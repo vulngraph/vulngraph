@@ -92,7 +92,7 @@ var producerEdges = []producerEdge{
 	// Regenerate with:
 	//   SELECT edge_type, src_type, dst_type, count() FROM (
 	//     SELECT src_id, src_type, dst_id, dst_type, edge_type FROM graph_edges
-	//     WHERE synced_at > now() - INTERVAL 48 HOUR
+	//     WHERE synced_at > toDateTime64(now(), 9) - INTERVAL 48 HOUR
 	//     GROUP BY src_id, src_type, dst_id, dst_type, edge_type)
 	//   GROUP BY edge_type, src_type, dst_type
 	//

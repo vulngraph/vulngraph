@@ -27,7 +27,7 @@ Liveness = a fresh `synced_at`. Three moving parts:
    asset write + enrich pipeline, but edges are always written. RMT dedups
    re-inserted rows on merge.
 2. **Every `graph_edges` reader applies `graphschema.EdgeFreshnessCond`**
-   (`synced_at > now() - INTERVAL 48 HOUR`): the Ladybug sync fetch, blast-radius
+   (`synced_at > toDateTime64(now(), 9) - INTERVAL 48 HOUR`): the Ladybug sync fetch, blast-radius
    and lineage lookups, the exposed-filter subquery, explore's ClickHouse
    fallback, and the finding risk rollup. 48h = 24× the 2h collector cadence;
    a connector outage degrades slowly and `graph_connector_stale` alerts long

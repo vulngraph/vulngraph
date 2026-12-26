@@ -2,7 +2,10 @@ package connector
 
 import (
 	"context"
+	"errors"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +42,47 @@ func (f *fakeRepo) VerifyKubernetesCluster(_ context.Context, id, scope, uid str
 	}
 	f.k8sUIDs[scope] = uid
 	return nil
+}
+
+func (f *fakeRepo) KubernetesScopes(context.Context) ([]KubernetesScopeState, error) {
+	out := make([]KubernetesScopeState, 0, len(f.k8sOwners))
+	for scope, owner := range f.k8sOwners {
+		out = append(out, KubernetesScopeState{Scope: scope, ConnectorID: owner, KubeSystemUID: f.k8sUIDs[scope]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Scope < out[j].Scope })
+	return out, nil
+}
+
+// A scope's state is its owner's: a deleted owner reads as no connector, a
+// disabled one as disabled, and a failing one carries its health and error.
+func TestKubernetesScopeStatesJoinTheOwner(t *testing.T) {
+	repo := newFakeRepo()
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(repo, cipher)
+	ctx := t.Context()
+	healthy, err := svc.Create(ctx, TypeKubernetes, "healthy", map[string]string{"cluster_name": "a"}, "")
+	require.NoError(t, err)
+	failing, err := svc.Create(ctx, TypeKubernetes, "failing", map[string]string{"cluster_name": "b"}, "")
+	require.NoError(t, err)
+	gone, err := svc.Create(ctx, TypeKubernetes, "gone", map[string]string{"cluster_name": "c"}, "")
+	require.NoError(t, err)
+	for _, c := range []Connector{healthy, failing, gone} {
+		require.NoError(t, svc.ReserveKubernetesInventory(ctx, c))
+	}
+	require.NoError(t, svc.VerifyKubernetesInventory(ctx, healthy, "a", "uid-a"))
+	require.NoError(t, svc.RecordSync(ctx, healthy.ID, nil, time.Now(), false, false))
+	require.NoError(t, svc.RecordSync(ctx, failing.ID, errors.New("list pods: forbidden"), time.Now(), false, false))
+	require.NoError(t, svc.Delete(ctx, gone.ID))
+
+	states, err := svc.KubernetesScopeStates(ctx)
+	require.NoError(t, err)
+	require.Len(t, states, 3)
+	require.Equal(t, KubernetesScopeState{Scope: "a", KubeSystemUID: "uid-a", ConnectorID: healthy.ID, ConnectorName: "healthy", Enabled: true, Health: HealthOK}, states[0])
+	require.Equal(t, failing.ID, states[1].ConnectorID)
+	require.Equal(t, HealthError, states[1].Health)
+	require.Contains(t, states[1].SyncError, "forbidden")
+	require.Equal(t, KubernetesScopeState{Scope: "c"}, states[2], "a deleted owner is no connector, not a healthy one")
 }
 
 func TestKubernetesInventoryNamespaceSurvivesConnectorRecreation(t *testing.T) {

@@ -21,6 +21,7 @@ const assetDeletionRetention = 180 * 24 * time.Hour
 // Repo is the connector storage the service needs. It deals only in ciphertext.
 type Repo interface {
 	HasKubernetesInventoryScope(context.Context, string) (bool, error)
+	KubernetesScopes(context.Context) ([]KubernetesScopeState, error)
 	QuarantinedKubernetesPods(context.Context, string, string) ([]string, error)
 	UnclaimedKubernetes(context.Context) ([]storedConnector, error)
 	ReserveKubernetesScope(context.Context, string, string) error

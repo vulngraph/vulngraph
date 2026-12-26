@@ -290,7 +290,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				"environment and account_environments are the operator's declaration (prod, staging or dev for the whole connector, and per account id), which the sync stamps on the connector's assets; empty when none. " +
 				"Metadata only: never configuration or credentials. Open to any signed-in role, not just the live-cloud role, and not audited; " +
 				"use it to find the connector_id for live_aws_describe or get_cloudtrail_events. " +
-				"Not available to a credential limited to some accounts." + connectorDetailDescription,
+				"Not available to a credential limited to some accounts." + connectorDetailDescription + connectorCoverageDescription,
 			InputSchema: objSchema(map[string]any{
 				"org_connector_id": strProp("optional: an aws_org connector's id, to also return its member accounts"),
 			}),
@@ -307,6 +307,7 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 					return nil, fmt.Errorf("list_connectors: %w", err)
 				}
 				result := connectorRows(ctx, connectors, all)
+				h.addUncoveredClusters(ctx, result)
 				if orgID != "" {
 					accts, err := h.orgAccounts(ctx, orgID)
 					if err != nil {

@@ -144,7 +144,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// the graph engine sync below can skip reading a load set nothing changed.
 	loadSetSvc := loadset.NewService(loadset.NewPGRepo(pool))
 	assetSvc := asset.NewService(assetRepo).WithDeletionProofs(connectorSvc).WithLoadSetMarker(loadSetSvc).
-		WithConnectorNames(connectorNames(connectorSvc)).
+		WithConnectorNames(connectorNames(connectorSvc)).WithKubernetesScopes(kubernetesScopes(connectorSvc)).
 		WithOwnerConfig(ownerconfig.NewService(ownerconfig.NewPGRepo(pool), ownerTagKeys(getenv))) // enrich stores alias-folded owners
 
 	// Which default-on outbound feeds this pod runs; logs once what is off. The

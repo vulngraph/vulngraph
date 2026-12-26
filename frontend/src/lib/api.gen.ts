@@ -187,6 +187,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/kubernetes-coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a Kubernetes connector reads inside each managed cluster
+         * @description Derived on every read, never stored. An EKS, GKE, AKS or OKE cluster is covered only when a k8s_cluster a Kubernetes connector wrote proves the same physical cluster (the OIDC issuer, or for GKE the issuer naming the cluster), that connector owns the scope with the same verified kube-system UID, is enabled, its last sync is healthy, and the listing is current. A matching cluster_name alone proves nothing. Uncovered clusters come first: their workloads, pods, RBAC and images were not read, which is unknown, never "runs nothing". The asset page, the Connectors and Posture pages, MCP get_asset_context and list_connectors read the same rows.
+         */
+        get: operations["getKubernetesCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/finding-counts": {
         parameters: {
             query?: never;
@@ -3108,6 +3128,37 @@ export interface components {
                 [key: string]: number;
             };
         };
+        KubernetesCoverageRow: {
+            cluster_id: string;
+            name: string;
+            /** @description eks_cluster, gke_cluster, azure_aks_cluster or oci_oke_cluster. */
+            type: string;
+            account_id: string;
+            region: string;
+            covered: boolean;
+            /** @enum {string} */
+            state: "covered" | "no_connector" | "listing_failed" | "connector_disabled";
+            /** @description Absent when covered: "no Kubernetes connector for this cluster", "connector present but last listing failed or partial" or "connector disabled". */
+            reason?: string;
+            /** @description What was observed. */
+            detail: string;
+            /** @description What to do; absent when covered. */
+            guidance?: string;
+            /** @description The Kubernetes connector the state is about, when one maps. */
+            connector_id?: string;
+            connector_name?: string;
+            /** @description The cluster_name prefix of its Kubernetes asset IDs, when a listing maps. */
+            scope?: string;
+        };
+        KubernetesCoverage: {
+            clusters: components["schemas"]["KubernetesCoverageRow"][];
+            /** @description Managed clusters in the report, before any filter. */
+            total: number;
+            /** @description Managed clusters no Kubernetes connector reads inside, before any filter. */
+            uncovered: number;
+            /** @description The cluster read hit its cap; more clusters exist and are not listed. */
+            truncated: boolean;
+        };
         AssetFindingCounts: {
             /** @description False when the finding rollup could not be read: counts is then empty, and every asset's findings are unmeasured, never 0. */
             known: boolean;
@@ -4168,11 +4219,11 @@ export interface components {
             };
             /** @description Open findings with no score band yet (awaiting enrichment): total minus the sum of by_band. */
             unenriched: number;
-            /** @description Open findings per resolved owner team, each alias group (Settings → Ownership) counted under its canonical name — the owner facet. `unowned` counts findings whose owner resolved to nobody; the empty-string key counts findings whose owner has not been resolved yet (kept apart from unowned on purpose). */
+            /** @description Open findings per resolved owner team, each alias group (Settings → Ownership) counted under its canonical name — the owner facet. `unowned` counts findings whose owner resolved to nobody; the `not_enriched` key counts findings whose owner has not been resolved yet because enrichment has not stamped it (kept apart from unowned on purpose; not a filter value). */
             by_owner: {
                 [key: string]: number;
             };
-            /** @description Open findings per classified environment (prod, staging, dev, unknown); the empty-string key counts findings not yet stamped. */
+            /** @description Open findings per classified environment (prod, staging, dev, unknown); the `not_enriched` key counts findings enrichment has not stamped yet (not a filter value, and not `unknown`, which is a classified verdict). */
             by_environment: {
                 [key: string]: number;
             };
@@ -6098,7 +6149,10 @@ export interface components {
             reason: string;
             /** Format: date-time */
             observed_at: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the current limited period began; absent when the worker is not limited (never the zero time).
+             */
             limited_since?: string;
             /**
              * Format: int64
@@ -7580,6 +7634,34 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getKubernetesCoverage: {
+        parameters: {
+            query?: {
+                /** @description Keep only this cluster. */
+                cluster_id?: string;
+                /** @description true keeps only uncovered clusters. */
+                uncovered?: "true" | "false";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each managed cluster's coverage, uncovered first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesCoverage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getAssetFindingCounts: {

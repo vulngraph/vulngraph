@@ -191,7 +191,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	assetSvc := asset.NewService(assetCHRepo).WithLoadSetMarker(loadset.NewService(loadset.NewPGRepo(pool)))
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithKubernetesTester(eksTester{}).WithOrgDiscoverer(newAWSOrgDiscoverer()).
 		WithAudit(adminAudit)
-	assetSvc.WithDeletionProofs(connectorSvc).WithConnectorNames(connectorNames(connectorSvc))
+	assetSvc.WithDeletionProofs(connectorSvc).WithConnectorNames(connectorNames(connectorSvc)).
+		WithKubernetesScopes(kubernetesScopes(connectorSvc))
 	// Settings → Ownership: stored owner tag keys and alias groups, consulted
 	// by every owner resolution, filter and facet on this pod.
 	ownerCfgSvc := ownerconfig.NewService(ownerconfig.NewPGRepo(pool), ownerTagKeys(getenv)).WithAudit(adminAudit)
@@ -596,7 +597,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc, costdataSvc, costdataSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
-		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList)
+		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList).
+		WithClusterCoverage(assetSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)

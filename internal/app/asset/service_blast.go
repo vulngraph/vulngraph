@@ -42,7 +42,7 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	result := BlastRadius{SeedID: seedID, Assets: []Asset{seed}, MaxDepth: maxDepth}
 	if dir == DirAttack {
 		if err := BlastUnwalkable(seed.Type, seedID); err != nil {
-			return result, fmt.Errorf("BlastRadius: %w", err)
+			return result, fmt.Errorf("BlastRadius: %w", s.clusterBlastUnwalkable(ctx, seed, err))
 		}
 	}
 	walk, err := s.walkBlastRadius(ctx, seedID, maxDepth, dir)

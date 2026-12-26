@@ -22,6 +22,7 @@ import { InstalledIn } from "../components/InstalledIn";
 import { PackageFindings } from "../components/PackageFindings";
 import { AdvisoryCheckNote } from "../components/AdvisoryCheckNote";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
+import { ClusterCoverageBanner } from "../components/KubernetesCoverage";
 import { identityRiskNote } from "../lib/findingSignals";
 import { blastHeading, blastWalkDirection, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
 import { GraphRetrying } from "../components/GraphRetrying";
@@ -158,6 +159,7 @@ export function AssetDetail() {
             );
           })()}
           {asset.data.type === "github_repo" && <AlertCoverageNote metadata={asset.data.metadata} />}
+          <ClusterCoverageBanner assetId={asset.data.id} assetType={asset.data.type} />
           <AdvisoryCheckNote check={asset.data.advisory_check} />
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <Card>

@@ -52,6 +52,7 @@ export const defaultHandlers = [
   http.get("/api/policy", () => HttpResponse.json({ id: "default", suggest_threshold: 70, action_rules: {}, updated_at: "2026-01-01T00:00:00Z", updated_by: "system" })),
   http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
   http.get("/api/assets/summary", () => HttpResponse.json({ total: 0, by_provider: {}, by_type: {} })),
+  http.get("/api/assets/kubernetes-coverage", () => HttpResponse.json({ clusters: [], total: 0, uncovered: 0, truncated: false })),
   // A graph result's table view reads finding counts for its nodes: none by default.
   http.post("/api/assets/finding-counts", async ({ request }) => {
     const { ids } = (await request.json()) as { ids: string[] };

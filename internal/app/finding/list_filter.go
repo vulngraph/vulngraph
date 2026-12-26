@@ -55,6 +55,13 @@ func ParseListFilter(q url.Values) (Filter, error) {
 		Owner:       asset.NormalizeOwner(q.Get("owner")),
 		Environment: q.Get("environment"),
 	}
+	// safe and must_fix select a class; only true does. A false would read as
+	// "not this class" yet return every finding, so it is refused.
+	for _, k := range []string{"safe", "must_fix"} {
+		if q.Has(k) && q.Get(k) != "true" {
+			return Filter{}, fmt.Errorf("%s takes only true; omit it for no filter (must_fix_class selects another class)", k)
+		}
+	}
 	if raw := q.Get("severity"); raw != "" {
 		sev, ok := ParseSeverity(raw)
 		if !ok {

@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `575f3dfebc0daab8`.
+Schema fingerprint: `01b00523661da9c9`.
 
 ## Query rules
 
@@ -39,7 +39,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `has_kev` | flag | 1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none |  |
 | `exploitable` | flag | 1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed |  |
 | `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
-| `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings. Not a container_image's risk: its package findings are not rolled in (an image node returns null) |  |
+| `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings. A container_image's own findings only, not its packages' (a whole image node reads null) |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure itself reads 1: find every exposed asset by its ExposedToInternet edge (ExposedToInternetK8sWorkload on a K8sWorkload), not internet_hops = 0 | -2, -1, 0, 1, 2, 3 |
 | `encrypted` | int | encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm | 0, 1, 2 |
@@ -100,7 +100,7 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 | `has_kev` | flag | 1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none |  |
 | `exploitable` | flag | 1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed |  |
 | `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
-| `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings. Not a container_image's risk: its package findings are not rolled in (an image node returns null) |  |
+| `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings. A container_image's own findings only, not its packages' (a whole image node reads null) |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure itself reads 1: find every exposed asset by its ExposedToInternet edge (ExposedToInternetK8sWorkload on a K8sWorkload), not internet_hops = 0 | -2, -1, 0, 1, 2, 3 |
 | `trust_entry` | string | who can assume the role, from its trust policy: public = wildcard, mixed, federated = IdP or OIDC only (human SSO and machine OIDC alike), cross_account, same_account, service = AWS services only; empty when not collected. Not a compensating control | public, mixed, federated, cross_account, same_account, service |
@@ -127,7 +127,7 @@ Asset types: `k8s_pod`, `k8s_deployment`, `k8s_daemonset`, `k8s_statefulset`, `k
 | `has_kev` | flag | 1 = an open finding on it is a CISA known-exploited vulnerability (KEV), 0 = none |  |
 | `exploitable` | flag | 1 = an active scan confirmed a high or critical exposure on it, 0 = not confirmed |  |
 | `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
-| `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings. Not a container_image's risk: its package findings are not rolled in (an image node returns null) |  |
+| `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings. A container_image's own findings only, not its packages' (a whole image node reads null) |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
 | `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure itself reads 1: find every exposed asset by its ExposedToInternet edge (ExposedToInternetK8sWorkload on a K8sWorkload), not internet_hops = 0 | -2, -1, 0, 1, 2, 3 |
 

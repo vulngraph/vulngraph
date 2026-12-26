@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/explore"
@@ -18,6 +19,26 @@ const toolValidateCypher = "validate_cypher"
 // errCypherReadOnly is run_cypher's refusal of a query the read-only guard
 // rejects: the caller's mistake, answered as invalid params.
 var errCypherReadOnly = errors.New("only single read-only queries are permitted")
+
+// maxScoreRead matches a query that reads or filters the max_score property.
+var maxScoreRead = regexp.MustCompile(`\.max_score\b|\bmax_score\s*:`)
+
+// imageMaxScoreWarning is the warning for a query that reads max_score where
+// a container_image can be among the nodes: an image node's property holds
+// only its own findings' worst score, not the findings on the packages it
+// ships, so a projection or filter of it is not the image's risk (a node
+// returned whole maps it to null).
+const imageMaxScoreWarning = "max_score on a container_image is the worst score of the image's own findings only: " +
+	"the findings on the packages it ships are not rolled in, so a projected or filtered a.max_score is not the image's risk " +
+	"(a node returned whole reads null for it); get_asset_context's max_score includes its package findings"
+
+// cypherWarnings are the query-text warnings run_cypher and validate_cypher add.
+func cypherWarnings(q string) []string {
+	if maxScoreRead.MatchString(q) && (strings.Contains(q, "Asset") || strings.Contains(q, "container_image")) {
+		return []string{imageMaxScoreWarning}
+	}
+	return nil
+}
 
 // validateIssue is one validate_cypher finding on the wire.
 type validateIssue struct {
@@ -38,7 +59,7 @@ func (h *Handler) registerValidateCypher() {
 		Description: "Check a Cypher query before run_cypher, without running it: the read-only guard plus a schema check " +
 			"for unknown labels, relationships and properties, relationships that are not loaded, a relationship used against " +
 			"its direction, an unescaped `Group`, the package labels Cypher cannot query, and flags compared to true/false. " +
-			"Returns {ok, errors:[{pos, line, col, code, message, hint}]}. ok means no problem was found, not that rows exist.",
+			"Returns {ok, errors:[{pos, line, col, code, message, hint}]}, and warnings when the query reads something that does not mean what it looks like (max_score on a container_image). ok means no problem was found, not that rows exist.",
 		InputSchema: objSchema(map[string]any{
 			"query": strProp("Cypher query to check"),
 		}, "query"),
@@ -55,7 +76,11 @@ func (h *Handler) registerValidateCypher() {
 			for _, is := range res.Errors {
 				issues = append(issues, validateIssue(is))
 			}
-			return map[string]any{"ok": res.OK, "errors": issues}, nil
+			out := map[string]any{"ok": res.OK, "errors": issues}
+			if w := cypherWarnings(q); len(w) > 0 {
+				out["warnings"] = w
+			}
+			return out, nil
 		},
 	})
 }
@@ -126,7 +151,7 @@ func (h *Handler) registerRunCypher(runner GraphCypher) {
 					out["empty_result_hints"] = hints
 				}
 			}
-			if w := h.prunedCoverage(ctx, runner, queryTypes(q)); len(w) > 0 {
+			if w := append(cypherWarnings(q), h.prunedCoverage(ctx, runner, queryTypes(q))...); len(w) > 0 {
 				out["warnings"] = w
 			}
 			if id, _ := args["example_id"].(string); id != "" {

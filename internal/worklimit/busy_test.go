@@ -1,6 +1,7 @@
 package worklimit
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -74,4 +75,17 @@ func TestBusyClearsOnceNothingWaitsForASlot(t *testing.T) {
 	sample.At = sample.At.Add(RetryAfter + time.Second)
 	c.Refresh()
 	require.Equal(t, "ready", c.Status().State)
+}
+
+// omitempty does not omit a zero time.Time, so a worker that was never
+// limited served limited_since 0001-01-01T00:00:00Z, which reads as a date.
+func TestStatus_LimitedSinceAbsentWhenNotLimited(t *testing.T) {
+	b, err := json.Marshal(Status{State: "ready"})
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "limited_since")
+
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	b, err = json.Marshal(Status{State: "throttled", LimitedSince: since})
+	require.NoError(t, err)
+	require.Contains(t, string(b), `"limited_since":"2026-12-01T00:00:00Z"`)
 }

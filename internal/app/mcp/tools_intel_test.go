@@ -70,7 +70,9 @@ func TestListPhishingCandidates_MatchesRESTShapeAndKeepsTheTrueTotal(t *testing.
 	h := newHandler().WithIntel(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_phishing_candidates", map[string]any{"status": "confirmed"}))
-	require.Equal(t, asMap(t, intel.NewCandidatesResponse(f.cands, 120)), got)
+	want := asMap(t, intel.NewCandidatesResponse(f.cands, 120))
+	want["monitoring"] = true
+	require.Equal(t, want, got)
 	require.Equal(t, intel.StatusConfirmed, *f.gotStatus)
 	require.EqualValues(t, 120, got["total"], "total is the population for the status, not the page")
 	require.Len(t, got["candidates"], 1)
@@ -134,4 +136,19 @@ func TestIntelTools_RefusedToAccountLimitedCallers(t *testing.T) {
 	h := newHandler().WithIntel(sampleIntel())
 	requireRefusedWhenScoped(t, h, scopedViewer(), "list_intel_domains", nil)
 	requireRefusedWhenScoped(t, h, scopedViewer(), "list_phishing_candidates", nil)
+}
+
+// With no monitored domain the CT-log scan has nothing to match, so total 0
+// is "not running", never "no phishing domains"; a failed domains read is
+// an error, never "not running".
+func TestListPhishingCandidates_NotMonitoringSaysSo(t *testing.T) {
+	var status intel.CandidateStatus
+	h := newHandler().WithIntel(fakeIntel{gotStatus: &status, log: &reads{}})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_phishing_candidates", nil))
+	require.Equal(t, false, got["monitoring"])
+	require.Equal(t, notMonitoringReason, got["monitoring_reason"])
+	require.EqualValues(t, 0, got["total"])
+
+	broken := newHandler().WithIntel(fakeIntel{domErr: errors.New("pg down"), gotStatus: &status, log: &reads{}})
+	requireToolError(t, callTool(t, viewerCtx(), broken, "list_phishing_candidates", nil))
 }

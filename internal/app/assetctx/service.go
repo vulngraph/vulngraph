@@ -3,6 +3,7 @@ package assetctx
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -255,6 +256,11 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		}
 		findingsPart += ")"
 		riskPart = findingRiskPart(raw, !tally.complete)
+		if len(raw) > 0 && asset.RiskHeldByPackages(a.Type) {
+			// An image's own findings are not its risk: the findings on the
+			// packages it ships are, and they are counted apart.
+			riskPart = "own findings only, not the image's risk: " + riskPart
+		}
 	}
 
 	if asset.HasPackageList(a.Type) {
@@ -281,15 +287,17 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 // worst enriched finding score (max_score). The stored Asset.RiskScore is the
 // graph's severity floor, 0 below high, so printing it as "risk score 0/100"
 // beside a scored medium finding reads as "no risk". An unenriched finding
-// (score 0) is not a measured 0 either.
+// (never enriched) is not a measured 0 either, but an enriched one scored 0
+// is: enrichment state, not the score, says which.
 func findingRiskPart(fs []finding.Finding, atLeast bool) string {
 	if len(fs) == 0 {
 		return "no findings on the asset"
 	}
+	now := time.Now()
 	var worst uint8
 	enriched := false
 	for _, f := range fs {
-		if f.Score > 0 {
+		if f.Score > 0 || f.EnrichmentStateAt(now) != finding.StateNeverEnriched {
 			enriched = true
 			worst = max(worst, f.Score)
 		}

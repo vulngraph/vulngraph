@@ -503,7 +503,7 @@ components:
             throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back.
         reason: { type: string, description: 'Current constraint and operator guidance; capacity estimates are not minimum sizing promises.' }
         observed_at: { type: string, format: date-time }
-        limited_since: { type: string, format: date-time }
+        limited_since: { type: string, format: date-time, description: 'When the current limited period began; absent when the worker is not limited (never the zero time).' }
         memory_limit_bytes: { type: integer, format: int64, description: 'Actual cgroup RAM limit; zero when explicitly unlimited.' }
         memory_used_bytes: { type: integer, format: int64, description: 'Whole cgroup memory, including native memory and charged file cache.' }
         required_free_bytes: { type: integer, format: int64, description: 'Additional native headroom requested by a blocked replacement build.' }

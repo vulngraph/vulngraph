@@ -48,6 +48,23 @@ func TestParseListFilter_MustFixClass(t *testing.T) {
 	}
 }
 
+// safe and must_fix take only true: must_fix=false returned must-fix findings
+// as if it meant "not must-fix".
+func TestParseListFilter_ClassFlagsTakeOnlyTrue(t *testing.T) {
+	for _, raw := range []string{"must_fix=false", "safe=false", "must_fix=", "safe=1"} {
+		q, err := url.ParseQuery(raw)
+		require.NoError(t, err)
+		_, err = ParseListFilter(q)
+		require.Error(t, err, raw)
+	}
+	q, err := url.ParseQuery("must_fix=true&safe=true")
+	require.NoError(t, err)
+	f, err := ParseListFilter(q)
+	require.NoError(t, err)
+	require.True(t, f.MustFixOnly)
+	require.True(t, f.SafeOnly)
+}
+
 // An ids value that names no id once split and trimmed is refused, as an empty
 // one is: a caller passing an empty cluster's ids would get every finding.
 func TestParseListFilter_IDsNamingNothingIsAnError(t *testing.T) {

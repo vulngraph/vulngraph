@@ -6487,6 +6487,7 @@
         "module:internal/app/mcp/live_arn.go",
         "module:internal/app/mcp/live_aws.go",
         "module:internal/app/mcp/live_aws_elb.go",
+        "module:internal/app/mcp/asset_trim.go",
         "module:internal/app/mcp/live_aws_errors.go",
         "module:internal/app/mcp/live_rpc_client.go",
         "module:internal/app/mcp/live_rpc_handler.go",

@@ -16,8 +16,8 @@ type SummaryResponse struct {
 	ByBand     map[string]int `json:"by_band"`
 	// Unenriched counts findings with no band yet: total minus every band.
 	Unenriched int `json:"unenriched"`
-	// Owner/environment facets: "" is the not-yet-resolved bucket, "unowned"
-	// the resolved-to-nobody one (see finding.Summary).
+	// Owner/environment facets: SummaryNotEnrichedKey is the not-yet-resolved
+	// bucket (stored ""), "unowned" the resolved-to-nobody one.
 	ByOwner       map[string]int `json:"by_owner"`
 	ByEnvironment map[string]int `json:"by_environment"`
 	// ByMustFixClass counts findings per must-fix class; the findings with no
@@ -40,7 +40,7 @@ type SummaryResponse struct {
 func NewSummaryResponse(sum Summary) SummaryResponse {
 	resp := SummaryResponse{
 		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand, Unenriched: sum.Unenriched,
-		ByOwner: countsOrEmpty(sum.ByOwner), ByEnvironment: countsOrEmpty(sum.ByEnvironment),
+		ByOwner: namedCounts(sum.ByOwner), ByEnvironment: namedCounts(sum.ByEnvironment),
 		ByMustFixClass: classCounts(sum.ByMustFixClass),
 		QuickWins:      sum.QuickWins, StaleLogic: sum.StaleLogic,
 		RuntimeAlerts: sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),
@@ -76,11 +76,20 @@ func classCounts(m map[string]int) map[string]int {
 	return out
 }
 
-// countsOrEmpty keeps a facet an object on the wire even when nothing was
-// counted — the contract declares a map, never null.
-func countsOrEmpty(m map[string]int) map[string]int {
-	if m == nil {
-		return map[string]int{}
+// SummaryNotEnrichedKey names the owner and environment facets' bucket of
+// findings enrichment has not stamped yet (stored ""): a blank key read as an
+// unlabelled row. It is not a filter value; list_findings has none for it.
+const SummaryNotEnrichedKey = "not_enriched"
+
+// namedCounts is an owner or environment facet on the wire: always an object
+// (the contract declares a map, never null), its "" bucket named.
+func namedCounts(m map[string]int) map[string]int {
+	out := make(map[string]int, len(m))
+	for k, n := range m {
+		if k == "" {
+			k = SummaryNotEnrichedKey
+		}
+		out[k] += n
 	}
-	return m
+	return out
 }

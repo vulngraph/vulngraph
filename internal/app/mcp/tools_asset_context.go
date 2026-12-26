@@ -241,6 +241,9 @@ func (h *Handler) WithAssetAdvisoryChecks(r asset.AdvisoryCheckReader) *Handler 
 type assetDetail struct {
 	asset.AssetResponse
 	FirstDiscoveredAt *time.Time `json:"first_discovered_at"`
+	// MetadataOmitted names the metadata keys left out to keep the asset
+	// readable under the response cap (trimMetadata).
+	MetadataOmitted []string `json:"metadata_omitted,omitempty"`
 }
 
 // assetDetail builds the asset block. An account-limited caller gets no owner:
@@ -278,5 +281,7 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	}
 	risk = asset.FoldPackageRisk(ctx, h.assetPackageRisk, a, risk, riskKnown)
 	resp := asset.ApplyAdvisoryCheck(ctx, h.assetAdvisories, a, asset.NewDetailResponse(a, risk, riskKnown, owner, tier))
-	return assetDetail{AssetResponse: resp, FirstDiscoveredAt: first}
+	out := assetDetail{AssetResponse: resp, FirstDiscoveredAt: first}
+	out.Metadata, out.MetadataOmitted = trimMetadata(out.Metadata, detailMetadataBudget)
+	return out
 }

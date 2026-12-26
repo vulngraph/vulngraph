@@ -60,6 +60,11 @@ type AssetRowResponse struct {
 	// ExcludedRegion: its collecting connector's admin excluded the asset's
 	// region, so the row is last known, not re-read and not retired.
 	ExcludedRegion bool `json:"excluded_region,omitempty"`
+	// AdvisoryCheckUnread: a package or github_repo row whose risk_known is
+	// true covers its finding rollup only. Whether it, or its SBOM packages,
+	// were checked against advisories is read on the single-asset read
+	// (ApplyAdvisoryCheck), whose risk_known is false when they were not.
+	AdvisoryCheckUnread bool `json:"advisory_check_unread,omitempty"`
 }
 
 type whyResponse struct {
@@ -201,6 +206,7 @@ func rowResponse(it ListedAsset, names map[string]string) AssetRowResponse {
 		ExcludedRegion: it.ExcludedRegion,
 	}
 	out.ExposureTier = it.Exposure
+	out.AdvisoryCheckUnread = out.RiskKnown && advisoryCheckApplies(it.Type)
 	if it.OwnerKnown {
 		o := it.Owner
 		out.Owner = &ownerResponse{Team: o.Team, Source: o.Source, Confidence: o.Confidence, Evidence: o.Evidence}

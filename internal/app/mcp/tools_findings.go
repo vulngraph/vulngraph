@@ -55,11 +55,11 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"owner":            strProp("only findings of this resolved owner team, matched across the team's alias group (Settings → Ownership) and without an email domain, or 'unowned' for findings whose owner resolved to nobody"),
 			"environment":      strProp("only findings on assets of this environment: prod, staging, dev or unknown"),
 			"min_score":        intProp("only findings with an enriched score of at least this, 0 to 100"),
-			"must_fix":         boolProp("only findings classed must-fix: the UI's Urgent tab (the same as must_fix_class must_fix)"),
+			"must_fix":         boolProp("true: only findings classed must-fix, the UI's Urgent tab (the same as must_fix_class must_fix). false is refused, never 'not must-fix': omit it, or pass must_fix_class"),
 			"must_fix_class":   strProp("only findings of this urgency class: must_fix (the Urgent tab), elevated, unproven (a privilege-escalation path whose escalation was not measured, ranked below elevated), contained, controlled, routine, or unknown (no class: never enriched, or its evidence was missing); an empty value is an error"),
 			"category":         strProp("only findings of this type, the Findings page's type filter: privesc, k8s, exposure, dns, cert, vulnerability, network or audit"),
 			"q":                strProp("the Findings page's search: text in the title, check or resource (2-200 characters)"),
-			"safe":             boolProp("only findings classed safe to fix; with min_score 50 it is the UI's Quick wins tab"),
+			"safe":             boolProp("true: only findings classed safe to fix; with min_score 50 it is the UI's Quick wins tab. false is refused, never 'not safe': omit it"),
 			"include_resolved": boolProp("also return findings that have been resolved (default false)"),
 			"sort":             strProp("score (highest enriched score first, the default) or detected (newest first: by first_detected_at, when the finding first appeared, not by the last re-observation)"),
 			"limit":            intProp(fmt.Sprintf("page size (1-%d, default %d)", maxFindingsLimit, defaultFindingsLimit)),
@@ -73,7 +73,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			if err := enumArg(args, "source", finding.KnownSources()); err != nil {
 				return nil, fmt.Errorf("list_findings: %w", err)
 			}
-			if q.Get("limit") == "" || q.Get("limit") == "0" { // absent or 0 means the default
+			if !q.Has("limit") {
 				q.Set("limit", strconv.Itoa(defaultFindingsLimit))
 			}
 			if n, _ := strconv.Atoi(q.Get("limit")); n < 1 || n > maxFindingsLimit {
@@ -88,6 +88,10 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			}
 			if sort := q.Get("sort"); sort != "" && sort != "score" && sort != "detected" {
 				return nil, fmt.Errorf("list_findings: %w: sort must be score or detected", errInvalidParams)
+			}
+			if q.Get("live_only") == "true" && q.Get("check_id") == "" {
+				// The REST list also takes checks; this tool names only check_id.
+				return nil, fmt.Errorf("list_findings: %w: live_only needs check_id", errInvalidParams)
 			}
 			f, err := finding.ParseListFilter(q)
 			if err != nil {
@@ -172,7 +176,7 @@ func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
 	h.register(tool{
 		Name:        "get_findings_summary",
 		Annotations: annRead,
-		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment and by must-fix class (the \"" + finding.MustFixClassUnknown + "\" key is findings with no class: never enriched, or their evidence was missing, the value list_findings must_fix_class takes for them; must_fix is the Urgent tab's count), quick_wins (the Quick wins tab's count: safe to fix, pipeline band or above), " +
+		Description: "The counts the Findings and Home pages show: open findings in total, by severity, by score band, by owner team, by environment (in both, the \"" + finding.SummaryNotEnrichedKey + "\" key is findings enrichment has not stamped yet, not a filter value) and by must-fix class (the \"" + finding.MustFixClassUnknown + "\" key is findings with no class: never enriched, or their evidence was missing, the value list_findings must_fix_class takes for them; must_fix is the Urgent tab's count), quick_wins (the Quick wins tab's count: safe to fix, pipeline band or above), " +
 			"and unenriched (findings with no score yet: a score of 0 there is not a measurement). runtime_alerts are counted apart and are not in total. " +
 			"The counts are a snapshot read at computed_at, at most a few minutes old. Optional source narrows it. " +
 			"Not available to a credential limited to some accounts: the counts cover the whole estate.",

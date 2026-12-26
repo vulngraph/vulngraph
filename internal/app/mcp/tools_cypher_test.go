@@ -320,3 +320,22 @@ func TestRunCypher_ImageMaxScoreIsUnknown(t *testing.T) {
 	require.Contains(t, n, "max_score")
 	require.Nil(t, n["max_score"])
 }
+
+// A row projection or filter of max_score on images read their own findings'
+// score with no word that it is not the image's risk, though a node returned
+// whole maps it to null: both tools warn, and a query with no max_score or
+// no Asset does not.
+func TestCypherTools_WarnOnImageMaxScore(t *testing.T) {
+	q := "MATCH (a:Asset {type:'container_image'}) WHERE a.max_score >= 50 RETURN a.id, a.max_score"
+	h := cypherHandler(resultCypher{explore.Result{Columns: []string{"a.id", "a.max_score"}, Rows: []map[string]any{{"a.id": "image/sha256:0example", "a.max_score": 82}}}})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": q})
+	require.Contains(t, out["warnings"], imageMaxScoreWarning)
+
+	v := validateCypherCall(t, newHandler(), q)
+	require.Equal(t, true, v["ok"])
+	require.Contains(t, v["warnings"], imageMaxScoreWarning)
+
+	for _, quiet := range []string{"MATCH (a:Asset) RETURN a LIMIT 1", "MATCH (r:IamRole) RETURN r.max_score LIMIT 1"} {
+		require.NotContains(t, validateCypherCall(t, newHandler(), quiet), "warnings", quiet)
+	}
+}

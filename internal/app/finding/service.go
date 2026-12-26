@@ -25,10 +25,12 @@ type Repo interface {
 	Get(ctx context.Context, id string) (Finding, error)
 	ByIDs(ctx context.Context, ids []string) ([]Finding, error)
 	ByResourceIDs(ctx context.Context, ids []string) ([]Finding, error)
-	// OpenPrivescCounts and KnownExploited are the enrich page's narrow reads:
-	// a few columns, never the wide findings rows.
+	// OpenPrivescCounts, KnownExploited, OpenByChecks and ResolutionStates are
+	// the enrich page's narrow reads: a few columns, never the wide findings rows.
 	OpenPrivescCounts(ctx context.Context, resourceIDs []string) (map[string]int, error)
 	KnownExploited(ctx context.Context, ids []string) (map[string]bool, error)
+	OpenByChecks(ctx context.Context, source string, checkIDs, metadataKeys []string) (map[string]CheckListing, error)
+	ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error)
 	OpenKeysByConnector(ctx context.Context, source, connectorID string) ([]OpenKey, error)
 	OpenCheckIDs(ctx context.Context, source string, excl []ExcludedScope) (OpenChecks, error)
 	OpenResourcesByCheck(ctx context.Context, checkIDs []string, excl []ExcludedScope) (map[string][]string, error)

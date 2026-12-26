@@ -113,8 +113,9 @@ func (g *privescPagedGraph) PrivescBucket(ctx context.Context, _ string) (string
 // countingReader counts the finding reads a page makes.
 type countingReader struct {
 	batchWorkReader
-	mu    sync.Mutex
-	reads int
+	mu       sync.Mutex
+	reads    int
+	rechecks int
 }
 
 func (r *countingReader) ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error) {
@@ -131,9 +132,18 @@ func (r *countingReader) BySourceIDs(ctx context.Context, source string, ids []s
 	return r.batchWorkReader.BySourceIDs(ctx, source, ids)
 }
 
+func (r *countingReader) ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error) {
+	r.mu.Lock()
+	r.reads++
+	r.rechecks++
+	r.mu.Unlock()
+	return r.batchWorkReader.ResolutionStates(ctx, ids)
+}
+
 // However many findings a page holds on one package, it makes a bounded
 // number of finding reads (the hydrate, and the resolution recheck of the
-// alertable ones) and one privesc read; no finding reads its resource alone.
+// alertable ones, which reads their resolution, not their rows) and one
+// privesc read; no finding reads its resource alone.
 func TestProcessEnrichment_FindingReadsAreBoundedPerPage(t *testing.T) {
 	for _, n := range []int{1, 10, enrich.MaxBatchFindings} {
 		rows := make([]finding.Finding, n)
@@ -151,6 +161,7 @@ func TestProcessEnrichment_FindingReadsAreBoundedPerPage(t *testing.T) {
 		w := &EnrichWorker{findings: reader, enrich: &batchWorkScorer{}, graph: graph, now: func() time.Time { return gateNow }}
 		require.NoError(t, (&batchEnrichmentProcessor{worker: w, findings: reader}).processAll(t, t.Context(), inputs))
 		require.Equal(t, 2, reader.reads, "page of %d: one hydrate and one recheck", n)
+		require.Equal(t, 1, reader.rechecks, "page of %d: the recheck is the narrow resolution read", n)
 		require.Equal(t, 1, graph.preloads, "page of %d: one privesc read", n)
 		require.Zero(t, graph.alone, "page of %d: no finding reads its resource alone", n)
 	}

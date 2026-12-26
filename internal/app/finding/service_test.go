@@ -128,6 +128,37 @@ func (f *fakeRepo) OpenPrivescCounts(ctx context.Context, ids []string) (map[str
 	return out, nil
 }
 
+func (f *fakeRepo) OpenByChecks(_ context.Context, source string, checkIDs, keys []string) (map[string]CheckListing, error) {
+	out := map[string]CheckListing{}
+	for _, c := range checkIDs {
+		out[c] = CheckListing{}
+	}
+	for _, fnd := range f.stored {
+		l, asked := out[fnd.CheckID]
+		if !asked || fnd.Source != source || fnd.Resolved() {
+			continue
+		}
+		meta := map[string]string{}
+		for _, k := range keys {
+			if v, ok := fnd.Metadata[k]; ok {
+				meta[k] = v
+			}
+		}
+		l.Members = append(l.Members, CheckMember{ID: fnd.ID, CheckID: fnd.CheckID, ScoreBand: fnd.ScoreBand, Metadata: meta})
+		out[fnd.CheckID] = l
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error) {
+	rows, _ := f.ByIDs(ctx, ids)
+	out := map[string]bool{}
+	for _, fnd := range rows {
+		out[fnd.ID] = fnd.Resolved()
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) KnownExploited(ctx context.Context, ids []string) (map[string]bool, error) {
 	rows, _ := f.ByIDs(ctx, ids)
 	out := map[string]bool{}

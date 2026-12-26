@@ -92,6 +92,8 @@ var alertOnlyExempt = map[string]string{
 	"app/finding/repo_observation.go:storedObservationsByIDs":                   "write path, by id: the change gate of RecordObserved reads the stored alert-only row",
 	"app/finding/repo_read.go:selectFindingByID":                                "one finding by id: the detail page shows a runtime alert",
 	"app/finding/repo_read.go:selectFindingsArgMax":                             "the finding list and ByIDs: lists show runtime alerts, and promotion dedupes through ByIDs",
+	"app/finding/repo_enrich_reads.go:openByChecksQ":                            "keyed by a caller's source (vm_vuln, base_image), never the alert-only one: the same rows List by source and check returns",
+	"app/finding/repo_enrich_reads.go:resolutionStatesQ":                        "by id, the enrich recheck ByIDs answered: it rechecks the ids the page just scored, which are never alert-only",
 	"app/finding/repo_resource_counts.go:openCountsByResource":                  "investigate_resource's count of the findings it lists from byResourceIDsQuery: an asset's findings include its runtime alerts (ADR 103), so the total must too",
 	"app/finding/repo_read.go:byResourceIDsQuery":                               "an asset's findings include its runtime alerts; the lifecycle callers act by id and enqueueEnrich drops alert-only findings",
 	"app/finding/repo_read.go:openKeysByConnectorQ":                             "keyed by one source and one connector's provenance tag; an alert-only finding carries no connector tag",

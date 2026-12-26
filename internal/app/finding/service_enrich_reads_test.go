@@ -26,6 +26,42 @@ func (r *narrowRepo) KnownExploited(context.Context, []string) (map[string]bool,
 	return r.flags, r.err
 }
 
+func (r *narrowRepo) OpenByChecks(context.Context, string, []string, []string) (map[string]CheckListing, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return map[string]CheckListing{"CVE-1": {Members: []CheckMember{{ID: "fl-1"}}}}, nil
+}
+
+func (r *narrowRepo) ResolutionStates(context.Context, []string) (map[string]bool, error) {
+	return r.flags, r.err
+}
+
+func TestOpenByChecksAndResolutionStates(t *testing.T) {
+	ctx := context.Background()
+	keys := []string{"package_finding_id"}
+
+	got, err := NewService(&narrowRepo{err: errors.New("must not be called")}).OpenByChecks(ctx, "vm_vuln", nil, keys)
+	require.NoError(t, err, "no checks reads nothing")
+	require.Empty(t, got)
+	got, err = NewService(&narrowRepo{}).OpenByChecks(ctx, "vm_vuln", []string{"CVE-1"}, keys)
+	require.NoError(t, err)
+	require.Equal(t, []CheckMember{{ID: "fl-1"}}, got["CVE-1"].Members)
+	got, err = NewService(&narrowRepo{err: errors.New("ch down")}).OpenByChecks(ctx, "vm_vuln", []string{"CVE-1"}, keys)
+	require.Error(t, err)
+	require.Nil(t, got, "a failed listing is never an empty one")
+
+	states, err := NewService(&narrowRepo{err: errors.New("must not be called")}).ResolutionStates(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, states)
+	states, err = NewService(&narrowRepo{flags: map[string]bool{"f1": true}}).ResolutionStates(ctx, []string{"f1", "gone"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"f1": true}, states)
+	states, err = NewService(&narrowRepo{err: errors.New("ch down")}).ResolutionStates(ctx, []string{"f1"})
+	require.Error(t, err)
+	require.Nil(t, states, "an unread state is never \"open\"")
+}
+
 func TestOpenPrivescCounts(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -93,4 +129,19 @@ func TestEnrichReadQueriesStayNarrow(t *testing.T) {
 	require.Contains(t, openPrivescCountsQ, "cur_type = '"+PrivescType+"'", "the latest row's type decides")
 	require.Contains(t, openPrivescCountsQ, "cur_resolved < toDateTime('2000-01-01 00:00:00')", "the latest row's resolution decides")
 	require.NotContains(t, knownExploitedQ, "findings ", "the flag lives in finding_enrichment only")
+
+	for name, q := range map[string]string{"by_checks": openByChecksQ, "resolution": resolutionStatesQ} {
+		require.NotContains(t, q, "FINAL", name)
+		for _, wide := range []string{"title", "description", "remediation"} {
+			require.NotContains(t, q, wide, name)
+		}
+	}
+	require.NotContains(t, resolutionStatesQ, "tags", "the recheck reads the resolution only")
+	require.Contains(t, openByChecksQ, "mapFilter((mk, mv) -> has(?, mk), tags)", "only the named metadata keys leave the server")
+	require.Equal(t, 3, strings.Count(openByChecksQ, "%[1]s"), "the check list binds three times")
+	require.Contains(t, openByChecksQ, "WHERE source = ? AND id IN (SELECT id FROM findings WHERE source = ? AND check_id IN (%[1]s))",
+		"the source prunes by primary key before the latest row is chosen, as List does")
+	require.Contains(t, openByChecksQ, "HAVING cur_check IN (%[1]s) AND cur_resolved < toDateTime('2000-01-01 00:00:00')",
+		"the latest row's check and resolution decide")
+	require.Contains(t, openByChecksQ, "LIMIT ? BY m.cur_check", "each check's listing is bounded")
 }

@@ -68,19 +68,18 @@ func (s SupplyChainExposure) vmDeployExposure(ctx context.Context, vmEdges []ass
 // trail of the advisory) but stops scoring and classifying the same hosts a
 // second time. When an image or a dependent repo also runs it, the package
 // finding keeps its full evaluation for that side.
-const (
-	vmVulnSource = "vm_vuln"
-	// fleetListPageLimit pages the fleet-finding read at List's max.
-	fleetListPageLimit = 200
-	// maxFleetListPages bounds that read. Stopping early only under-counts
-	// coverage, which keeps the package finding's own evaluation.
-	maxFleetListPages = 10
-)
+const vmVulnSource = "vm_vuln"
 
-// FleetFindingLister lists findings by source and check. finding.Service
-// satisfies it.
+// fleetMetaKeys are the only metadata keys the fleet check reads of a vm_vuln
+// finding.
+var fleetMetaKeys = []string{"package_finding_id", "affected_instances"}
+
+// FleetFindingLister lists the open findings of a source by check, narrowly:
+// the named metadata keys and the score band, never the whole row (a page's
+// fleet check hydrated every vm_vuln finding of each CVE it met, title,
+// description and all tags included). finding.Service satisfies it.
 type FleetFindingLister interface {
-	List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
+	OpenByChecks(ctx context.Context, source string, checkIDs, metadataKeys []string) (map[string]finding.CheckListing, error)
 }
 
 // FleetCanonical reports whether the package finding f is carried entirely by
@@ -130,53 +129,88 @@ func (s SupplyChainExposure) fleetCovers(ctx context.Context, f finding.Finding,
 	return ok, cov.instances, err
 }
 
+// vmOnly reports whether the runners are VMs and nothing else, every one of
+// them read: the only case the fleet findings can carry the package.
+func (r packageRunners) vmOnly() bool {
+	return !r.truncated && len(r.repos) == 0 && len(r.images) == 0 && len(r.vms) > 0
+}
+
 // fleetCoverage is what the open fleet findings derived from f cover: how many
-// instances, and the lowest band any of them currently holds.
+// instances, and the lowest band any of them currently holds. A capped fleet
+// listing never covers: an unlisted fleet may hold a lower band.
 func (s SupplyChainExposure) fleetCoverage(ctx context.Context, f finding.Finding, r packageRunners) (bool, fleetCover, error) {
-	if r.truncated || len(r.repos) > 0 || len(r.images) > 0 || len(r.vms) == 0 {
+	if !r.vmOnly() {
 		return false, fleetCover{}, nil
 	}
 	cov, err := s.fleetInstances(ctx, f)
 	if err != nil {
 		return false, fleetCover{}, err
 	}
-	return cov.instances >= len(r.vms), cov, nil
+	return !cov.truncated && cov.instances >= len(r.vms), cov, nil
 }
 
 type fleetCover struct {
 	instances int
 	minBand   Band
+	truncated bool
 }
 
 // fleetInstances sums affected_instances over the open fleet findings derived
 // from f (their package_finding_id). A VM belongs to one fleet, so the sum is a
 // distinct-host count.
 func (s SupplyChainExposure) fleetInstances(ctx context.Context, f finding.Finding) (fleetCover, error) {
-	var cov fleetCover
+	l, err := pageFleets{s.Fleets}.open(ctx, vmVulnSource, f.CheckID, fleetMetaKeys)
+	if err != nil {
+		return fleetCover{}, fmt.Errorf("fleetInstances: %w", err)
+	}
+	cov := fleetCover{truncated: l.Truncated}
 	seen := false
-	cursor := ""
-	for range maxFleetListPages {
-		page, err := pageFleets{s.Fleets}.List(ctx, finding.Filter{Source: vmVulnSource, CheckID: f.CheckID, Limit: fleetListPageLimit, Cursor: cursor})
-		if err != nil {
-			return fleetCover{}, fmt.Errorf("fleetInstances: %w", err)
+	for _, ff := range l.Members {
+		if ff.Metadata["package_finding_id"] != f.ID {
+			continue
 		}
-		for _, ff := range page {
-			if ff.Metadata["package_finding_id"] != f.ID {
-				continue
-			}
-			if n, err := strconv.Atoi(ff.Metadata["affected_instances"]); err == nil && n > 0 {
-				cov.instances += n
-			}
-			if b := Band(ff.ScoreBand); !seen || bandRank(b) < bandRank(cov.minBand) {
-				cov.minBand, seen = b, true
-			}
+		if n, err := strconv.Atoi(ff.Metadata["affected_instances"]); err == nil && n > 0 {
+			cov.instances += n
 		}
-		if len(page) < fleetListPageLimit {
-			break
+		if b := Band(ff.ScoreBand); !seen || bandRank(b) < bandRank(cov.minBand) {
+			cov.minBand, seen = b, true
 		}
-		cursor = finding.EncodeCursor(page[len(page)-1], false)
 	}
 	return cov, nil
+}
+
+// preloadPage reads the fleet listings of every CVE on the page whose package
+// only VMs run, in one OpenByChecks, so no finding lists its CVE alone. The
+// runner reads it makes are the ones FleetCanonical makes next, shared through
+// the page memo. A failed listing is every one of its checks' answer for this
+// page, as each check's own read would have failed; a failed runner read
+// leaves that finding to read for itself.
+func (s SupplyChainExposure) preloadPage(ctx context.Context, rows []finding.Finding) {
+	if s.Fleets == nil {
+		return
+	}
+	var checks []string
+	seen := map[string]bool{}
+	for _, f := range rows {
+		if !isSupplyChainPackage(f) || seen[f.CheckID] {
+			continue
+		}
+		if r, err := s.runnersOf(ctx, f.ResourceID); err != nil || !r.vmOnly() {
+			continue
+		}
+		seen[f.CheckID] = true
+		checks = append(checks, f.CheckID)
+	}
+	if len(checks) == 0 {
+		return
+	}
+	listings, err := s.Fleets.OpenByChecks(ctx, vmVulnSource, checks, fleetMetaKeys)
+	if err != nil {
+		err = fmt.Errorf("fleet listings: %w", err)
+	}
+	for _, c := range checks {
+		pagePrime(ctx, s.Fleets, opOpenByChecks, checkListingKey(vmVulnSource, c, fleetMetaKeys), listings[c], err)
+	}
 }
 
 func fleetCanonicalDetail(instances int) string {

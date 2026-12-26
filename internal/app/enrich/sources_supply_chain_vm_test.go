@@ -97,15 +97,58 @@ type fakeFleetLister struct {
 	err      error
 }
 
-func (f fakeFleetLister) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
+func (f fakeFleetLister) OpenByChecks(_ context.Context, source string, checks, keys []string) (map[string]finding.CheckListing, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	var out []finding.Finding
-	for _, x := range f.findings {
-		if x.Source == flt.Source && x.CheckID == flt.CheckID {
-			out = append(out, x)
+	return checkListings(f.findings, source, checks, keys), nil
+}
+
+// checkListings is what finding.Service.OpenByChecks answers over rows.
+func checkListings(rows []finding.Finding, source string, checks, keys []string) map[string]finding.CheckListing {
+	out := map[string]finding.CheckListing{}
+	for _, c := range checks {
+		out[c] = finding.CheckListing{}
+	}
+	for _, x := range rows {
+		l, asked := out[x.CheckID]
+		if !asked || x.Source != source || x.Resolved() {
+			continue
 		}
+		meta := map[string]string{}
+		for _, k := range keys {
+			if v, ok := x.Metadata[k]; ok {
+				meta[k] = v
+			}
+		}
+		l.Members = append(l.Members, finding.CheckMember{ID: x.ID, CheckID: x.CheckID, ScoreBand: x.ScoreBand, Metadata: meta})
+		out[x.CheckID] = l
+	}
+	return out
+}
+
+// A capped fleet listing never covers the package: an unlisted fleet may
+// hold fewer instances or a lower band.
+func TestFleetCoverage_TruncatedListingNeverCovers(t *testing.T) {
+	pkg := pkgFinding()
+	pkg.ID, pkg.CheckID = "pkg-f", "CVE-2023-0286"
+	g := fakeLineage{into: map[string][]asset.Edge{pkg.ResourceID: {{SrcID: "i-a", SrcType: "ec2_instance", DstID: pkg.ResourceID, EdgeType: "runs_package"}}}}
+	fleet := finding.CheckMember{ID: "fl-1", CheckID: pkg.CheckID, ScoreBand: string(BandPage),
+		Metadata: map[string]string{"package_finding_id": pkg.ID, "affected_instances": "5"}}
+	for _, truncated := range []bool{false, true} {
+		s := SupplyChainExposure{Graph: g, Fleets: cappedFleets{finding.CheckListing{Members: []finding.CheckMember{fleet}, Truncated: truncated}}}
+		canonical, _, err := s.FleetCanonical(context.Background(), pkg)
+		require.NoError(t, err)
+		require.Equal(t, !truncated, canonical, "truncated=%v", truncated)
+	}
+}
+
+type cappedFleets struct{ listing finding.CheckListing }
+
+func (c cappedFleets) OpenByChecks(_ context.Context, _ string, checks, _ []string) (map[string]finding.CheckListing, error) {
+	out := map[string]finding.CheckListing{}
+	for _, check := range checks {
+		out[check] = c.listing
 	}
 	return out, nil
 }

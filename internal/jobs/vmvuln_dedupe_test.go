@@ -63,12 +63,22 @@ func (l edgeLineage) AnyConfirmedExposure(ctx context.Context, ids []string) (bo
 // would after RecordObserved.
 type recordedFleets struct{ fs *fakeVMVulnFindings }
 
-func (r recordedFleets) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
-	var out []finding.Finding
+func (r recordedFleets) OpenByChecks(_ context.Context, source string, checks, keys []string) (map[string]finding.CheckListing, error) {
+	out := map[string]finding.CheckListing{}
+	for _, c := range checks {
+		out[c] = finding.CheckListing{}
+	}
 	for _, f := range r.fs.recorded {
-		if f.Source == flt.Source && f.CheckID == flt.CheckID {
-			out = append(out, f)
+		l, asked := out[f.CheckID]
+		if !asked || f.Source != source || f.Resolved() {
+			continue
 		}
+		meta := map[string]string{}
+		for _, k := range keys {
+			meta[k] = f.Metadata[k]
+		}
+		l.Members = append(l.Members, finding.CheckMember{ID: f.ID, CheckID: f.CheckID, ScoreBand: f.ScoreBand, Metadata: meta})
+		out[f.CheckID] = l
 	}
 	return out, nil
 }

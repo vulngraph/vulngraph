@@ -333,6 +333,26 @@ type OpenKey struct {
 	Type   string
 }
 
+// CheckMember is one open finding OpenByChecks lists: its id, its latest
+// check, the metadata keys the caller named (no other key is read) and its
+// current score band.
+type CheckMember struct {
+	ID        string
+	CheckID   string
+	ScoreBand string
+	Metadata  map[string]string
+}
+
+// CheckListing is OpenByChecks' answer for one check. Truncated means the
+// listing stopped at MaxCheckMembers: Members is then a subset, never the set.
+type CheckListing struct {
+	Members   []CheckMember
+	Truncated bool
+}
+
+// MaxCheckMembers bounds the members OpenByChecks lists per check.
+const MaxCheckMembers = 2000
+
 // ResolutionCandidate contains the fields used to decide whether a current
 // check finding can be resolved. It is not a replacement observation.
 type ResolutionCandidate struct {

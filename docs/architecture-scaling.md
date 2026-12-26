@@ -224,12 +224,23 @@ many of its findings share a resource:
 | hydrate | once per source on the page | the page's findings, every column scoring uses |
 | privilege-escalation counts | once per page, for the resources the graph cannot answer (a package, a resource not loaded) | six narrow columns (`id`, `source`, `resource_id`, `type`, `resolved_at`, `synced_at`) of the resources' `ciem_privesc` findings |
 | known-exploited flags | once per page, just before the scores are written | `finding_enrichment.known_exploited` of the page's CVE findings; never the `findings` rows |
-| resolution recheck | once per page, for its alertable findings | those findings |
+| fleet listings | once per page, for the CVEs of its package findings that only VMs run | the open `vm_vuln` findings of those CVEs: `id`, `check_id`, `resolved_at`, two `tags` keys (`package_finding_id`, `affected_instances`) and the `finding_enrichment` score band |
+| resolution recheck | once per page, for its alertable findings | whether each one's latest row is resolved (`resolved_at`), never the row |
 
-The two narrow reads replace per-finding ones: each CVE finding re-read its whole row for one flag,
-and each finding on a package re-read every finding on that package to count its privilege-escalation
-findings (a package carries thousands of CVE findings and no `ciem_privesc` one). A failed narrow read
-is unmeasured for the page's fingerprints and an error for the KEV recheck, never "none".
+The narrow reads replace per-finding ones: each CVE finding re-read its whole row for one flag,
+each finding on a package re-read every finding on that package to count its privilege-escalation
+findings (a package carries thousands of CVE findings and no `ciem_privesc` one), and each package
+finding that only VMs run listed its CVE's `vm_vuln` fleet findings through the finding list, a key
+read and a full hydrate (title, description, remediation, every tag) of each fleet finding. A failed
+narrow read is unmeasured for the page's fingerprints and for the fleet check, and an error for the
+KEV and resolution rechecks, never "none". A CVE with more than 2,000 open fleet findings is read as a
+capped listing, which never carries the package finding.
+
+Measured on production before the fleet and recheck reads changed (30 minutes, about 3,120 enriched
+findings a minute): the fleet listings' hydrate was 58% of all ClickHouse bytes read, about 8 a page
+at 54 MB each, plus the same number of 4 MB key reads; the recheck read 37 to 73 MB a call. The page's
+one fleet read is about 80 MB for 8 or 65 CVEs and about 29 MB for one; the recheck reads about 4 MB
+for 30 findings.
 
 **Next step if this is not enough: enrich state in worker memory.** The worker that holds the graph
 could keep the per-finding inputs enrichment reads every page (a finding's resource, type, check,
@@ -241,15 +252,37 @@ truth that every reader outside enrichment uses. A page would then read ClickHou
 own findings and to recheck before alerting. It is not built: the narrow reads cut the enrich path's
 ClickHouse bytes by more than ten times, which leaves the headroom it needs.
 
-**Smaller `findings` granules (not done).** `findings` keeps `index_granularity` 8192, and its rows are
-wide (`title`, `description`, `remediation`, `tags`), so a granule holds about 3,000 to 5,000 rows and an
-id lookup that the bloom index narrows to one granule per part still decodes all of them. A rebuild
-with `index_granularity` 1024 would cut that by about eight times. It needs a new table, a copy, and an
-exchange while syncs keep writing, so rows written during the copy must be carried over (or writes
-paused), and every reader of `findings` must be checked against the new table before the exchange,
-keeping `ORDER BY (source, id)`, the TTL and the three bloom indexes. With the per-finding reads gone the
-enrich path no longer makes single-id `findings` reads, so the rebuild is left for when another reader
-needs it.
+**Smaller `findings` granules (not done).** `findings` keeps `index_granularity` 8192. Its rows average
+about 1.2 KB uncompressed, most of it `tags` (a `vm_vuln` granule's `tags` alone is about 6 MB), so a
+granule holds a full 8,192 rows, and a read that the primary key and the bloom indexes narrow to a few
+ids still decodes every column it selects for every row of each granule they sit in. That is now the
+floor of every narrow read that touches `tags`: the page's fleet read decodes about 80 MB for 34 fleet
+findings, and the page hydrate about 54 MB for 40 findings, because both land in most of `vm_vuln`'s
+granules. `index_granularity` (and `index_granularity_bytes`) cannot be changed on an existing table,
+so a smaller granule means a rebuild. With 1,024 rows a granule, a read of a few ids decodes about an
+eighth as much; a read that lands in most granules of a source gains less.
+
+Plan, for when it is worth a maintenance window:
+
+1. Create `findings_g1024` from `SHOW CREATE TABLE findings` with `index_granularity = 1024` and
+   everything else unchanged: the replacing engine on `synced_at`, `ORDER BY (source, id)`, the
+   365-day TTL, `enable_block_offset_column`, and the `idx_resource_id`, `idx_id` and `idx_check_id`
+   bloom indexes. Refuse to run if a dependent view or a pending mutation exists (as migration 00003
+   does).
+2. Note `T0 = now64(9)`, then `INSERT INTO findings_g1024 SELECT * FROM findings`. Syncs keep writing
+   `findings` during the copy.
+3. `EXCHANGE TABLES findings AND findings_g1024`. New writes go to the new table from here.
+4. Carry over what was written during the copy: `INSERT INTO findings SELECT * FROM findings_g1024
+   WHERE synced_at >= T0 - INTERVAL 1 MINUTE`. A row copied twice is the same `(source, id,
+   synced_at)` version, which the engine and every argMax reader collapse, so the overlap is harmless.
+5. Check the two tables agree (`uniqExact(id)` and `max(synced_at)` per source, read through the
+   argMax form), then drop the old one.
+
+The step to get right is 4: a write that lands in the old table after the exchange would be lost,
+so the carry-over must run after every in-flight insert into the old table has finished (a
+synchronous detach drains them, as in migration 00003). Until then, the bigger lever is reading
+`tags` less: the fleet read needs two of its keys, and materialized columns for those two would let
+it skip the map entirely.
 
 ## Tiers
 

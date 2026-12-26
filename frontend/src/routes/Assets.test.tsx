@@ -86,8 +86,10 @@ test("a row explains its risk, owner, account, environment and exposure", async 
   const row = (await screen.findByText("web")).closest("tr")!;
   const cells = within(row);
   expect(cells.getByText("86")).toBeInTheDocument();
-  expect(cells.getByText("worst finding")).toBeInTheDocument();
-  expect(cells.getByText(/4 findings/)).toBeInTheDocument();
+  // What the number means is said once, on the header, not on every row.
+  expect(cells.queryByText(/worst finding/i)).not.toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "Risk" })).toHaveAttribute("title", expect.stringMatching(/worst open finding/));
+  expect(cells.getByText("4 findings")).toBeInTheDocument();
   expect(cells.getByText("OpenSSH regreSSHion")).toBeInTheDocument();
   expect(cells.getByText("CVE-2024-6387")).toBeInTheDocument();
   expect(cells.getByText("must fix")).toBeInTheDocument();
@@ -128,7 +130,41 @@ test("an asset whose findings are all unscored reads not scored yet, never a ris
   const row = within((await screen.findByText("data-vol")).closest("tr")!);
   expect(row.getByText("not scored yet")).toBeInTheDocument();
   expect(row.queryByText("see packages")).not.toBeInTheDocument();
+  // The unmeasured count is unknown, never the 0 the server sends for it.
+  expect(row.getByText("unknown")).toHaveAttribute("title", vol.risk_unknown_reason);
+  expect(row.queryByText(/0 findings/)).not.toBeInTheDocument();
+  expect(row.queryByText("none")).not.toBeInTheDocument();
   expect(within(screen.getByText("app-image").closest("tr")!).getByText("see packages")).toBeInTheDocument();
+});
+
+// The counts sat under the badge in a narrow column, so "·" wrapped onto a
+// line of its own. Each unit is now unbreakable and owns its separator.
+test("the finding counts are their own column, each unit unbroken, with the floor marker", async () => {
+  const floor = { ...ec2, id: "i-3", name: "big", finding_count: 24572, why: { ...ec2.why, issues: 10881, issues_at_least: true } };
+  serve(() => ({ items: [floor], sort: "last_seen" }));
+
+  renderApp("/investigate/assets");
+
+  const row = within((await screen.findByText("big")).closest("tr")!);
+  const findings = row.getByText("24,572 findings");
+  const cves = row.getByText("· 10,881+ CVEs");
+  expect(findings).toHaveClass("whitespace-nowrap");
+  expect(cves).toHaveClass("whitespace-nowrap");
+  expect(findings.closest("td")).toBe(cves.closest("td"));
+  expect(findings.closest("td")).not.toBe(row.getByText("86").closest("td"));
+  expect(row.queryByText("·")).not.toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "Findings" })).toHaveClass("text-right");
+});
+
+test("a long urgency reason is clamped to two lines with all of it on hover", async () => {
+  serve(() => ({ items: [ec2], sort: "last_seen" }));
+
+  renderApp("/investigate/assets");
+
+  const row = within((await screen.findByText("web")).closest("tr")!);
+  const detail = row.getByTestId("why-detail");
+  expect(detail).toHaveClass("line-clamp-2");
+  expect(detail).toHaveAttribute("title", "CVE-2024-6387 · KEV · must fix · Possibly internet-exposed · internet-reachable · KEV · blast 12");
 });
 
 test("a package says where it is installed and folds its source package's binaries", async () => {

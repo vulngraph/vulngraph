@@ -95,7 +95,7 @@ var (
 	// shipped to Go. %d is the staleness threshold in days (never user input;
 	// ClickHouse INTERVAL takes a literal, not a bind parameter).
 	identityNativeWorkloads = `SELECT provider, type, uniqExact(id) AS n,
-		uniqExactIf(id, last_seen < now() - INTERVAL %d DAY) AS stale
+		uniqExactIf(id, last_seen < toDateTime64(now(), 9) - INTERVAL %d DAY) AS stale
 		FROM assets FINAL
 		WHERE type IN ('gcp_service_account', 'k8s_service_account', 'azure_service_principal')
 		  AND ` + asset.InventoryReadCond + `

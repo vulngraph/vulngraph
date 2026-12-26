@@ -299,7 +299,12 @@ func ExpiredShareStepBudgets() map[string]float64 {
 // asset.EphemeralLivenessCond: it drops k8s_pod/container/k8s_job rows more
 // than 72h older than the newest k8s_pod row, so edges over those types stop
 // being re-stamped (a partial correlate's by-ID load applies no such gate).
-const EdgeFreshnessCond = "synced_at > now() - INTERVAL 48 HOUR"
+//
+// The cutoff is now() widened to DateTime64(9), synced_at's own type, so its
+// value is still whole seconds. ClickHouse 26.3 to 26.8.36.2 (upstream issue
+// 127270) skips a part whose synced_at falls in the second after a bare
+// DateTime cutoff, which hides live edges from every reader.
+const EdgeFreshnessCond = "synced_at > toDateTime64(now(), 9) - INTERVAL 48 HOUR"
 
 // EdgeFreshnessWindow is the age EdgeFreshnessCond cuts off at, for Go callers
 // that judge an asset's freshness by the same rule (TestEdgeFreshnessWindowMatchesCond).

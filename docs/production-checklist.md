@@ -414,6 +414,23 @@ Run `graph migrate` against the release's databases. The worker starts by
 itself within about 30 seconds of it finishing; no restart is needed. The
 worker stays Ready-false and is not restarted while it waits.
 
+### ClickHouse version
+
+Run ClickHouse 26.8.36.3 or later when you bring your own server. From 26.3
+(upstream PR 98410) until the fix (PR 123999, backported to 26.8 in PR 127394;
+issue 127270), ClickHouse can skip data parts when a `DateTime64` column is
+compared with `<` or `>` against a `DateTime` or integer bound, so a
+read or a `DELETE` misses rows in the last second before the bound. All of
+26.3 and every 26.8 release before 26.8.36.3 (up to 26.8.36.2) are affected.
+Vulngraph binds every bound that part pruning can use as a `DateTime64` of the
+column's precision, so its queries are
+correct on any version, and `TestDateTime64StrictBoundsAreDateTime64` keeps new
+ones that way. Earlier Vulngraph releases could, on an affected server, have
+hidden live graph edges stamped in the second after the 48-hour freshness
+cutoff, and a superseded-edge `DELETE` could have left old edge versions behind.
+Nothing needs repairing: the edges are re-stamped on the next sweep, and the
+table TTL clears any version a delete left.
+
 ## 12. Monitoring and alerts
 
 The overlay turns on `metrics.enabled`, which serves `/metrics` and adds the

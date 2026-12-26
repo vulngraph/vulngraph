@@ -8,7 +8,32 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/memory"
+	"github.com/vulngraph/vulngraph/internal/policy"
 )
+
+// The decision for a leaked secret recorded the repository's CI reach as the
+// key's: 21 known, or a known 0 that reads "touches nothing". It is unknown,
+// and the pack the reasoner reads says why.
+func TestDecide_RepoFindingsDoNotInheritTheRepositoryReach(t *testing.T) {
+	rsn := &packReasoner{}
+	svc := NewService(
+		rsn,
+		fakeGate{decision: policy.Decision{Escalate: true}},
+		fakeConfidence{band: memory.BandInsufficient},
+		&typedSeedBlast{seedType: "github_repo", reach: 21},
+		&fakeAudit{}, newFakeCache(), nil, nil,
+	)
+	f := finding.Finding{ID: "f-secret", Source: "ghas_secrets", CheckID: "aws_access_key_id",
+		ResourceID: "example-org/example-repo", ResourceType: "github_repo"}
+	d, err := svc.Decide(context.Background(), f)
+	require.NoError(t, err)
+	assert.False(t, d.BlastRadiusKnown)
+	assert.Zero(t, d.BlastRadius)
+	require.Equal(t, 1, rsn.n)
+	assert.False(t, rsn.got.Blast.Known)
+	assert.Equal(t, finding.LeakedSecretBlastReason, rsn.got.Blast.UnmeasuredReason)
+}
 
 // A leaked AWS key read "no: reaches no other asset" and a leaked OAuth
 // client secret "reaches 21 other assets (19 GitHub workflows, ...)": both

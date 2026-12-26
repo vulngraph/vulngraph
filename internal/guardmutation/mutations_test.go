@@ -4239,15 +4239,21 @@ var mutations = []Mutation{
 		File: "internal/graphschema/blast.go",
 		Old:  "\tif !exitLabels[LabelForAssetType(assetType)] {",
 		New:  "\tif false && !exitLabels[LabelForAssetType(assetType)] {",
-		Why:  "a Subnet seed, which no walked relationship leads out of, loses the reason it has no blast radius of its own",
+		Why:  "a Package, Subnet or CloudAccount seed, which no walked relationship leads out of, reads as walkable",
 	},
 	{
 		Guard: "TestBlastUnwalkedReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\tif !blastExitTypes[assetType] {",
-		New:  "\tif false && !blastExitTypes[assetType] {",
-		Why: "an EKS cluster, a CloudFront distribution or an RDS cluster, which no producer connects onward, " +
-			"reads blast radius 0 as measured: \"No outbound reach\"",
+		Old:  "\t\"eks_cluster\":               \"a cluster's node groups, nodes, workloads and cluster role are not recorded as its edges, so its reach cannot be measured\",\n",
+		New:  "",
+		Why:  "an EKS cluster, whose only edge is its exposure, reads blast radius 0 as measured: \"No outbound reach\"",
+	},
+	{
+		Guard: "TestDecide_RepoFindingsDoNotInheritTheRepositoryReach", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\t\tbr, blastKnown = s.findingBlast(ctx, f)\n",
+		New:  "\t\tbr, blastKnown = s.blastRadiusFor(ctx, f.ResourceID)\n",
+		Why:  "the decision for a leaked AWS key records blast radius 0 known: the repository's CI graph, not what the key unlocks",
 	},
 	{
 		Guard: "TestBlastRadius_WalkNeverExpandsThroughASentinel", Pkg: "./internal/app/asset",
@@ -14121,7 +14127,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastLowerBoundReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"iam_role\": awsIdentityUnmodelled,\n",
+		Old:  "\t\"iam_role\":  awsIdentityUnmodelled,\n",
 		New:  "",
 		Why:  "an AWS role's blast radius, which models only its secret and assume edges, reads as a full measurement",
 	},

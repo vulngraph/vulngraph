@@ -99,9 +99,6 @@ func TestBlastSinkTypesMatchProducers(t *testing.T) {
 			assert.Empty(t, why, "%s has an attack exit but reads unwalkable", typ)
 		} else {
 			assert.NotEmpty(t, why, "%s has no attack exit but reads walkable: declare it in graphschema.blastSinkTypes", typ)
-			// The fallback is for types no producer connects at all; a type a
-			// producer emits says why it has no reach of its own.
-			assert.NotEqual(t, graphschema.BlastNotModelledReason, why, "%s: declare why in graphschema.blastSinkTypes", typ)
 		}
 	}
 }

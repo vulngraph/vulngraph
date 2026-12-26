@@ -159,10 +159,11 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v31: v27 and v30 were cut on separate branches; v31 holds both, so a
 // finding enriched under either re-enriches once.
 // v32: a leaked secret scores no blast radius either: what the credential
-// unlocks is not modelled, and its repository's CI graph is not it. An asset
-// type no producer gives an onward attacker edge (an EKS or ECS cluster, an
-// RDS or DocumentDB cluster, a CloudFront distribution, an API gateway, an
-// IAM group) reads its blast radius unmeasured, never a measured 0.
+// unlocks is not modelled, and its repository's CI graph is not it. An EKS
+// or ECS cluster, an RDS or DocumentDB cluster, a CloudFront distribution
+// and an API gateway, whose onward relationships are not recorded, read
+// their blast radius unmeasured, never a measured 0. An IAM group's radius
+// is a lower bound, as a user's is.
 const LogicVersion = "v32"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.

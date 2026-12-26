@@ -43,6 +43,51 @@ type Input struct {
 	// in unix milliseconds; 0 is no known change. It is carried only to
 	// measure change-to-finding latency and never affects scoring or order.
 	ChangedAt int64
+	// RunID is the sync run (its River job id) whose change origin ChangedAt
+	// is, Origin that origin's kind (cloudtrail, webhook or OriginSync) and
+	// ConnectorID the run's connector; zero when none. They move with
+	// ChangedAt: whichever change is kept (preferChange), all four are.
+	RunID       int64
+	Origin      string
+	ConnectorID string
+}
+
+// OriginSync is the origin kind of a sync's own start: it measures the
+// pipeline, not the time since a change, so any measured origin is kept over
+// it (obs.ChangeOriginSync names the same kind).
+const OriginSync = "sync"
+
+// changeRank orders the change an input carries: a measured origin (a
+// CloudTrail write, a webhook; a pending row from before origin kinds, which
+// was a CloudTrail one) over a sync's own start over none.
+func changeRank(in Input) int {
+	switch {
+	case in.ChangedAt <= 0:
+		return 0
+	case in.Origin == OriginSync:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// preferChange reports whether a's change is kept over b's: the better kind,
+// then the earlier change of the same kind. A periodic sync's start must not
+// hide the CloudTrail write a later sync measures, or the cloudtrail latency
+// loses its slowest samples; and a later write of the same kind must not
+// shorten the latency measured from an earlier one.
+func preferChange(a, b Input) bool {
+	ra, rb := changeRank(a), changeRank(b)
+	if ra != rb {
+		return ra > rb
+	}
+	return ra > 0 && a.ChangedAt < b.ChangedAt
+}
+
+// withChangeOf is in carrying src's change.
+func withChangeOf(in, src Input) Input {
+	in.ChangedAt, in.RunID, in.Origin, in.ConnectorID = src.ChangedAt, src.RunID, src.Origin, src.ConnectorID
+	return in
 }
 
 type Pending struct {

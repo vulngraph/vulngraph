@@ -68,12 +68,19 @@ type leaseMiddleware struct {
 	ttl        time.Duration
 	renewEvery time.Duration
 	busy       time.Duration
+	// rescueAfter and kinds give an attempt's rescue horizon (rescueHorizon):
+	// the lease is renewed no longer than that, so a holder whose job ignores
+	// its cancellation lets the lane go instead of renewing it until the
+	// process exits. A zero rescueAfter renews for as long as the job runs.
+	rescueAfter time.Duration
+	kinds       map[string]rescueRegistration
 }
 
 func newLeaseMiddleware(pool *pgxpool.Pool) *leaseMiddleware {
 	return &leaseMiddleware{
 		leases: &laneLeaseRepo{pool: pool}, lanes: singletonLanes,
 		ttl: laneLeaseTTL, renewEvery: laneLeaseRenewEvery, busy: laneLeaseBusySnooze,
+		rescueAfter: capacityRescueAfter, kinds: capacityJobKinds,
 	}
 }
 
@@ -100,7 +107,16 @@ func (m *leaseMiddleware) Work(ctx context.Context, job *rivertype.JobRow, inner
 			log.FromContext(ctx).Warn().Err(err).Str("lane", job.Queue).Msg("lane lease release failed")
 		}
 	}()
-	work, cancel := context.WithCancelCause(ctx)
+	bounded := ctx
+	if m.rescueAfter > 0 && job.AttemptedAt != nil {
+		// River would rescue the attempt past this, and the capacity middleware
+		// stops its work by then; a renewal past it holds the lane for a job
+		// that should already have stopped.
+		var stop context.CancelFunc
+		bounded, stop = context.WithDeadline(ctx, attemptRescueDeadline(*job.AttemptedAt, rescueHorizon(m.rescueAfter, m.kinds[job.Kind])))
+		defer stop()
+	}
+	work, cancel := context.WithCancelCause(bounded)
 	defer cancel(nil)
 	renewed := make(chan struct{})
 	go func() {

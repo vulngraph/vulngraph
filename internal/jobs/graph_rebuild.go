@@ -8,6 +8,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -59,9 +60,25 @@ type EngineRebuildWorker struct {
 	engine EngineSyncer // nil disables the worker (guard in Work)
 	// engineState tells an empty graph from a built one; nil is read as unknown.
 	engineState EngineState
+	metrics     *obs.Metrics   // nil = graph visibility not measured
+	runs        changeRunStore // nil = graph visibility not measured
 }
 
 func (w *EngineRebuildWorker) engineNeedsBuild() bool { return engineStateNeedsBuild(w.engineState) }
+
+// visibleFrom is when the rebuild read the load-set marker: writes that
+// landed before it are in the graph it left, including the ones that landed
+// while it waited for admission. Without a reading, the job's start, which
+// can only count fewer runs visible, never more.
+func (w *EngineRebuildWorker) visibleFrom(start time.Time) time.Time {
+	if w.engineState == nil {
+		return start
+	}
+	if at := w.engineState.SyncReadAt(); at.After(start) {
+		return at
+	}
+	return start
+}
 
 // The job's budget is split so that waiting for admission cannot use up the
 // time the build needs. graphAdmission outlasts the longest light job (a disk
@@ -119,6 +136,12 @@ func (w *EngineRebuildWorker) Work(ctx context.Context, job *river.Job[EngineReb
 		return fmt.Errorf("EngineRebuildWorker: %w", err)
 	}
 	logger.Info().Dur("elapsed", time.Since(start)).Msg("in-memory graph rebuilt after correlation")
+	if w.runs != nil {
+		visibleFrom := w.visibleFrom(start)
+		observeRunsReached(ctx, w.metrics, obs.ChangeStageGraphVisible, time.Now(), func(ctx context.Context) ([]changeRun, error) {
+			return w.runs.Visible(ctx, visibleFrom)
+		})
+	}
 	if job != nil && job.Args.RefreshID != 0 {
 		return river.RecordOutput(ctx, "worker_graph_ready")
 	}

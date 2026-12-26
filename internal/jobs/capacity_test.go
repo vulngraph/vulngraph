@@ -86,7 +86,7 @@ func TestManagedKindsHaveExecutionAndAdmissionTime(t *testing.T) {
 				execution = river.JobTimeoutDefault
 			}
 			require.Positive(t, execution, kind)
-			require.Less(t, execution, mw.rescueHorizon(reg)-time.Minute, kind)
+			require.Less(t, execution, rescueHorizon(mw.rescueAfter, reg)-time.Minute, kind)
 		}
 	}
 }

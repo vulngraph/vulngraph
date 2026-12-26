@@ -58,3 +58,19 @@ func TestRequestIDFromContext(t *testing.T) {
 		t.Errorf("RequestIDFromContext = %q, want req-7", got)
 	}
 }
+
+// A sync run's id reaches every line logged under it, its callees' included.
+func TestFromContext_AttachesSyncRunID(t *testing.T) {
+	var buf bytes.Buffer
+	zlog.Logger = zerolog.New(&buf)
+
+	vglog.FromContext(vglog.WithSyncRun(context.Background(), 4242)).Info().Msg("synced")
+	if out := buf.String(); !strings.Contains(out, `"sync_run_id":4242`) {
+		t.Errorf("missing sync_run_id in log: %s", out)
+	}
+	buf.Reset()
+	vglog.FromContext(vglog.WithSyncRun(context.Background(), 0)).Info().Msg("plain")
+	if out := buf.String(); strings.Contains(out, "sync_run_id") {
+		t.Errorf("a zero run must not be logged: %s", out)
+	}
+}

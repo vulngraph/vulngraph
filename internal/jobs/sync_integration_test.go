@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -16,6 +17,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/obs"
 )
 
 const (
@@ -67,9 +69,31 @@ func TestSyncWorker_Work_EndToEnd(t *testing.T) {
 	registry := collect.NewRegistry()
 	registry.Register(connector.TypeGitHub, stubCollector{assetID: assetID})
 
+	runs := newMemoryChangeRuns()
+	pending := &recordingInvalidations{}
 	w := &SyncWorker{connectors: connSvc, registry: registry, assets: assetSvc,
-		findings: findingSvc, checks: checks.Default()}
-	require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{Args: SyncConnectorArgs{ConnectorID: created.ID}}))
+		findings: findingSvc, checks: checks.Default(), runs: runs, pending: pending}
+	start := time.Now()
+	out := captureLog(t, func() {
+		require.NoError(t, w.Work(ctx, &river.Job[SyncConnectorArgs]{
+			JobRow: &rivertype.JobRow{ID: 4242, Attempt: 1},
+			Args:   SyncConnectorArgs{ConnectorID: created.ID, Trigger: syncTriggerManual},
+		}))
+	})
+
+	// The run is named from its first line to its last, and carried on.
+	started := logLineWith(t, out, "connector sync started")
+	require.Contains(t, started, `"sync_run_id":4242`)
+	require.Contains(t, started, `"trigger":"manual"`)
+	require.Contains(t, started, `"connector_type":"github"`)
+	require.Contains(t, logLineWith(t, out, "connector synced"), `"sync_run_id":4242`)
+	run := runs.runs[4242]
+	require.Equal(t, created.ID, run.ConnectorID)
+	require.Equal(t, obs.ChangeOriginSync, run.Origin, "a manual sync measures from its own start")
+	require.GreaterOrEqual(t, run.OriginMs, start.UnixMilli())
+	require.Contains(t, runs.synced, int64(4242), "its changed writes landed")
+	require.Equal(t, []int64{4242}, pending.runs, "its correlate invalidation names the run")
+	require.Contains(t, logLineWith(t, out, "change latency: change to findings recorded"), `"sync_run_id":4242`)
 
 	// Asset was ingested...
 	got, err := assetSvc.Get(ctx, assetID)

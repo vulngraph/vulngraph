@@ -40,6 +40,7 @@ var pendingMigrations = []string{
 	"postgres/00012_enrichment_pending.sql",
 	"postgres/00045_enrichment_pending_change_origin.sql",
 	"postgres/00061_enrichment_pending_first_admitted_at.sql",
+	"postgres/00066_enrichment_pending_change_run.sql",
 }
 
 func pendingStore(t *testing.T) (*Repo, string) {
@@ -646,11 +647,44 @@ func TestChangeOriginKeepsTheEarliestChange(t *testing.T) {
 	page, err := repo.Page(ctx, shardFor(id))
 	require.NoError(t, err)
 	require.Zero(t, page[0].ChangedAt, "routine work has no change to measure")
-	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 2000}, {ID: id, ChangedAt: 3000}}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 2000, RunID: 7}, {ID: id, ChangedAt: 3000, RunID: 8}}, 1))
 	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id}}, 3))
-	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 5000}}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 5000, RunID: 9}}, 1))
 	page, err = repo.Page(ctx, shardFor(id))
 	require.NoError(t, err)
 	require.Equal(t, int64(2000), page[0].ChangedAt)
+	require.Equal(t, int64(7), page[0].RunID, "the run of the kept origin is kept with it")
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: 1000, RunID: 10}}, 1))
+	page, err = repo.Page(ctx, shardFor(id))
+	require.NoError(t, err)
+	require.Equal(t, int64(1000), page[0].ChangedAt)
+	require.Equal(t, int64(10), page[0].RunID, "an earlier origin brings its own run")
 	require.Error(t, repo.Enqueue(ctx, client, []Input{{ID: id, ChangedAt: -1}}, 1))
+}
+
+// A periodic sync at 10:05 admits a finding, then a CloudTrail-measured sync
+// at 10:10 re-admits it before it is scored: the pending row keeps the
+// CloudTrail change, its run, kind and connector, or the cloudtrail latency
+// would lose exactly its slowest samples behind the periodic sync's start.
+func TestChangeOriginPrefersAMeasuredChange(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	client := pendingClient(t, repo, schema, nil)
+	at := func(hhmm string) int64 {
+		tm, err := time.Parse("2006-01-02 15:04", "2026-12-26 "+hhmm)
+		require.NoError(t, err)
+		return tm.UnixMilli()
+	}
+	id := "origin-2"
+	periodic := Input{ID: id, Source: "cspm", ChangedAt: at("10:05"), RunID: 1, Origin: OriginSync, ConnectorID: "conn-a"}
+	cloudtrail := Input{ID: id, Source: "cspm", ChangedAt: at("10:10"), RunID: 2, Origin: "cloudtrail", ConnectorID: "conn-a"}
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{periodic}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{cloudtrail}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, Source: "cspm", ChangedAt: at("09:00"), RunID: 3, Origin: OriginSync, ConnectorID: "conn-b"}}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id, Source: "cspm", ChangedAt: at("10:20"), RunID: 4, Origin: "webhook", ConnectorID: "conn-b"}}, 1))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: id}}, 3))
+	page, err := repo.Page(ctx, shardFor(id))
+	require.NoError(t, err)
+	require.Equal(t, cloudtrail, page[0].Input)
 }

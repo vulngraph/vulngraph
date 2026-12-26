@@ -42,7 +42,8 @@ func correlateQueueDepth(ctx context.Context, client jobLister) (int, error) {
 // (correlate_coalescer.go) batches all of them into one CorrelateArgs job
 // covering the union of changed IDs per burst (see correlateCoalesceQuiet),
 // rather than one job per sync completion landing on the single-worker
-// correlate queue.
+// correlate queue. run is the sync run and its change origin, for the
+// partial's log and latency.
 //
 // The write runs on a context detached from the job's, bounded by
 // correlatePendingWriteTimeout: the sync's own writes have already landed,
@@ -50,13 +51,13 @@ func correlateQueueDepth(ctx context.Context, client jobLister) (int, error) {
 // what it changed. The domain writes are ClickHouse, so a crash between them
 // and this write loses the invalidation; the full correlate sweep is the
 // backstop (ADR 002).
-func (w *SyncWorker) enqueuePartialCorrelate(ctx context.Context, changedIDs []string) error {
+func (w *SyncWorker) enqueuePartialCorrelate(ctx context.Context, changedIDs []string, run changeRun) error {
 	if w.pending == nil || len(changedIDs) == 0 {
 		return nil
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), correlatePendingWriteTimeout)
 	defer cancel()
-	if err := w.pending.Add(writeCtx, changedIDs); err != nil {
+	if err := w.pending.Add(writeCtx, changedIDs, run); err != nil {
 		return fmt.Errorf("enqueuePartialCorrelate: %w", err)
 	}
 	return nil

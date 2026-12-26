@@ -54,8 +54,8 @@ func groupInputs(inputs []Input, priority int) (map[int16][]Input, error) {
 		if len(input.ID) > 1024 {
 			return nil, fmt.Errorf("Enqueue: finding ID exceeds 1024 bytes")
 		}
-		if input.ChangedAt < 0 {
-			return nil, fmt.Errorf("Enqueue: negative change origin")
+		if input.ChangedAt < 0 || input.RunID < 0 {
+			return nil, fmt.Errorf("Enqueue: negative change origin or run")
 		}
 		bytes += len(input.ID) + len(input.Source)
 		if bytes > MaxRequestBytes {
@@ -68,8 +68,8 @@ func groupInputs(inputs []Input, priority int) (map[int16][]Input, error) {
 		if input.Source == "" {
 			input.Source = previous.Source
 		}
-		if exists && previous.ChangedAt != 0 && (input.ChangedAt == 0 || previous.ChangedAt < input.ChangedAt) {
-			input.ChangedAt = previous.ChangedAt
+		if exists && preferChange(previous, input) {
+			input = withChangeOf(input, previous)
 		}
 		unique[input.ID] = input
 	}
@@ -94,7 +94,10 @@ func (r *Repo) Page(ctx context.Context, shard int16) ([]Pending, error) {
 	}
 	out := make([]Pending, len(rows))
 	for i, row := range rows {
-		out[i] = Pending{Input: Input{ID: row.FindingID, Source: row.Source, ChangedAt: row.ChangeOriginMs}, Revision: row.Revision}
+		out[i] = Pending{Input: Input{
+			ID: row.FindingID, Source: row.Source,
+			ChangedAt: row.ChangeOriginMs, RunID: row.ChangeRunID, Origin: row.ChangeOrigin, ConnectorID: row.ChangeConnectorID,
+		}, Revision: row.Revision}
 	}
 	return out, nil
 }

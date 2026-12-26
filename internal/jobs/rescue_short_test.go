@@ -31,7 +31,7 @@ func TestRescueAgesPerKind(t *testing.T) {
 		} else {
 			require.Equal(t, age, reg.rescueAge, kind)
 		}
-		require.Equal(t, age, mw.rescueHorizon(reg), "the capacity horizon is the rescue age for %s", kind)
+		require.Equal(t, age, rescueHorizon(mw.rescueAfter, reg), "the capacity horizon is the rescue age for %s", kind)
 	}
 	require.Equal(t, want, shortRescueAges())
 }

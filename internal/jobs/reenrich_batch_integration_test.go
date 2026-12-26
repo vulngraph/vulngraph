@@ -27,7 +27,7 @@ func TestReenrichBatchModeAdmitsPastStrandedJobsAndTheSweepForwardsThem(t *testi
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	pool, schema := capacityFairnessPool(t, ctx)
-	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql", "postgres/00061_enrichment_pending_first_admitted_at.sql"} {
+	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql", "postgres/00061_enrichment_pending_first_admitted_at.sql", "postgres/00066_enrichment_pending_change_run.sql"} {
 		data, err := migrations.FS.ReadFile(file)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])

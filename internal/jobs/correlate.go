@@ -66,7 +66,14 @@ type EnrichCacheInvalidator interface {
 type CorrelateArgs struct {
 	RefreshID  int64    `json:"refresh_id,omitempty"`
 	ChangedIDs []string `json:"changed_ids,omitempty"`
+	// RunIDs are the sync runs whose changes a partial covers, for its log and
+	// its change latency; at most maxCorrelateRunIDs.
+	RunIDs []int64 `json:"sync_run_ids,omitempty"`
 }
+
+// maxCorrelateRunIDs bounds the runs one partial names. A coalesced burst
+// rarely holds more; past it the remaining runs are not measured.
+const maxCorrelateRunIDs = 256
 
 func (CorrelateArgs) Kind() string { return "correlate" }
 
@@ -79,9 +86,25 @@ func (CorrelateArgs) Kind() string { return "correlate" }
 // fresh ticks pile in behind it. One retry absorbs a genuine transient blip;
 // past that the failure is structural and must SURFACE rather than grind.
 // Same reasoning as RefreshImageVulnArgs.InsertOpts.
-func (CorrelateArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: queueCorrelate, MaxAttempts: 2}
+//
+// An untracked partial runs at priority 2, behind full sweeps. A full sweep
+// waiting for worker capacity snoozes, which moves its scheduled_at behind
+// every partial queued meanwhile; at one priority River then fetched each of
+// those first, each waiting for its own turn at capacity, and a full sweep
+// waited behind the whole backlog (2026-12-26: 173 minutes without one). A
+// full sweep covers the partials' changes too. A tracked refresh is a person
+// waiting, so its partial keeps the default.
+func (a CorrelateArgs) InsertOpts() river.InsertOpts {
+	opts := river.InsertOpts{Queue: queueCorrelate, MaxAttempts: 2}
+	if len(a.ChangedIDs) > 0 && a.RefreshID == 0 {
+		opts.Priority = partialCorrelatePriority
+	}
+	return opts
 }
+
+// partialCorrelatePriority is an untracked partial's River priority; full
+// sweeps keep River's default, 1.
+const partialCorrelatePriority = 2
 
 // correlateBootDelay holds the boot sweep back until the deploy's sync wave has
 // written its first rows, so correlate does not join syncs, enrich and the
@@ -176,6 +199,7 @@ type CorrelateWorker struct {
 	derivedAssets DerivedAssetStore           // nil = finding scoring disabled
 	ciAccess      PendingCIVerifier           // nil = verify_ci_role enqueue disabled
 	metrics       *obs.Metrics                // nil = correlate sweep metrics disabled
+	runs          changeRunStore              // nil = partial change latency not measured
 }
 
 // Timeout overrides River's default 1-minute job timeout. Correlate + the graph engine sync
@@ -191,7 +215,7 @@ func (w *CorrelateWorker) Work(ctx context.Context, job *river.Job[CorrelateArgs
 		if err := validateCorrelateIDs(job.Args.ChangedIDs); err != nil {
 			return err
 		}
-		if err := w.workPartial(ctx, job.Args.ChangedIDs); err != nil {
+		if err := w.workPartial(ctx, job.Args.ChangedIDs, job.Args.RunIDs); err != nil {
 			return err
 		}
 		if job.Args.RefreshID != 0 {
@@ -254,7 +278,7 @@ func (w *CorrelateWorker) sweep(ctx context.Context, complete bool, run func(con
 	return n, runErr
 }
 
-func (w *CorrelateWorker) workPartial(ctx context.Context, changedIDs []string) error {
+func (w *CorrelateWorker) workPartial(ctx context.Context, changedIDs []string, runIDs []int64) error {
 	start := time.Now()
 	n, err := w.sweep(ctx, false, func(ctx context.Context) (int, error) {
 		return w.correlate.PartialCorrelate(ctx, changedIDs)
@@ -267,8 +291,14 @@ func (w *CorrelateWorker) workPartial(ctx context.Context, changedIDs []string) 
 	log.FromContext(ctx).Info().
 		Int("edges", n).
 		Int("changed_ids", len(changedIDs)).
+		Ints64("sync_run_ids", runIDs).
 		Dur("elapsed", time.Since(start)).
 		Msg("partial correlation complete")
+	if w.runs != nil && len(runIDs) > 0 {
+		observeRunsReached(ctx, w.metrics, obs.ChangeStagePartialCorrelated, time.Now(), func(ctx context.Context) ([]changeRun, error) {
+			return w.runs.Correlated(ctx, runIDs)
+		})
+	}
 	return nil
 }
 
@@ -379,6 +409,9 @@ func insertEngineRebuild(ctx context.Context) error {
 type EngineState interface {
 	Ready() bool
 	NodeCount() int64
+	// SyncReadAt is when the last successful graph sync read the load-set
+	// marker, after its admission wait; zero before the first.
+	SyncReadAt() time.Time
 }
 
 // engineNeedsBuild is true unless the graph is built and holds nodes. An

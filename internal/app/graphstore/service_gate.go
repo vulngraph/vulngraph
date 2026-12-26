@@ -61,14 +61,33 @@ type LoadSetMarker interface {
 // asset row, edge, asset risk score (finding-risk generation and package risk
 // included) is load-set content, and each of their writers moves the marker.
 // Finding signals are not load-set content; RefreshSignals re-reads them.
-func (s *Service) SyncIfLoadSetChanged(ctx context.Context, marker LoadSetMarker, assets AssetSource, edges EdgeSource, signals SignalSource) error {
+//
+// It logs the marker version it starts from and the version the graph holds
+// when it finishes, so a sync run's writes (which move the marker) can be
+// traced to the rebuild that served them.
+func (s *Service) SyncIfLoadSetChanged(ctx context.Context, marker LoadSetMarker, assets AssetSource, edges EdgeSource, signals SignalSource) (err error) {
 	start := time.Now()
-	version, writesOpen, err := marker.LoadSetState(ctx)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("graphstore: load-set marker unreadable — reading the load set")
-		return s.SyncFromSources(ctx, 0, assets, edges, signals)
+	logger := log.FromContext(ctx)
+	readAt := time.Now()
+	version, writesOpen, markerErr := marker.LoadSetState(ctx)
+	if markerErr != nil {
+		logger.Warn().Err(markerErr).Msg("graphstore: load-set marker unreadable — reading the load set")
+		version = 0
 	}
-	if !s.loadSetUnchanged(version, writesOpen, start) {
+	full := markerErr != nil || !s.loadSetUnchanged(version, writesOpen, start)
+	logger.Info().Uint64("load_set_version", version).Bool("writes_open", writesOpen).Bool("reads_load_set", full).
+		Msg("graphstore: graph rebuild started")
+	defer func() {
+		ev := logger.Info()
+		if err != nil {
+			ev = logger.Warn().Err(err)
+		} else {
+			s.syncReadAt.Store(readAt.UnixNano())
+		}
+		ev.Uint64("load_set_version", s.lastLoadVersion.Load()).Dur("elapsed", time.Since(start)).
+			Msg("graphstore: graph rebuild finished")
+	}()
+	if full {
 		return s.SyncFromSources(ctx, version, assets, edges, signals)
 	}
 	err = s.RefreshSignals(ctx, signals)

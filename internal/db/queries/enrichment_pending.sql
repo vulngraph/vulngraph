@@ -2,22 +2,25 @@
 SELECT rows_pending, bytes_pending FROM enrichment_pending_shards WHERE shard = @shard FOR UPDATE;
 
 -- name: GetPendingEnrichmentInputs :many
-SELECT finding_id, source FROM enrichment_pending WHERE finding_id = ANY(@ids::text[]);
+SELECT finding_id, source, change_origin_ms, change_run_id, change_origin, change_connector_id
+FROM enrichment_pending WHERE finding_id = ANY(@ids::text[]);
 
 -- name: UpsertPendingEnrichmentBatch :exec
 -- first_admitted_at is set on admission and deliberately absent from the
 -- conflict update: a re-admission bumps revision but keeps the earliest
 -- admission, so the pending age never resets while the work still waits.
-INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms, first_admitted_at)
-SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority, unnest(@change_origins::bigint[]), now()
+-- The change columns are written as given: Enqueue has already merged them
+-- with the pending row's under the shard lock (enrichwork.preferChange).
+INSERT INTO enrichment_pending (finding_id, source, shard, priority, change_origin_ms, change_run_id, change_origin, change_connector_id, first_admitted_at)
+SELECT unnest(@ids::text[]), unnest(@sources::text[]), unnest(@shards::smallint[]), @priority,
+       unnest(@change_origins::bigint[]), unnest(@change_runs::bigint[]), unnest(@change_kinds::text[]), unnest(@change_connectors::text[]), now()
 ON CONFLICT (finding_id) DO UPDATE SET
     source = CASE WHEN EXCLUDED.source <> '' THEN EXCLUDED.source ELSE enrichment_pending.source END,
     priority = least(enrichment_pending.priority, EXCLUDED.priority),
-    change_origin_ms = CASE
-        WHEN enrichment_pending.change_origin_ms = 0 THEN EXCLUDED.change_origin_ms
-        WHEN EXCLUDED.change_origin_ms = 0 THEN enrichment_pending.change_origin_ms
-        ELSE least(enrichment_pending.change_origin_ms, EXCLUDED.change_origin_ms)
-    END,
+    change_origin_ms = EXCLUDED.change_origin_ms,
+    change_run_id = EXCLUDED.change_run_id,
+    change_origin = EXCLUDED.change_origin,
+    change_connector_id = EXCLUDED.change_connector_id,
     revision = nextval('enrichment_pending_revision');
 
 -- name: AdjustEnrichmentShard :exec
@@ -26,7 +29,7 @@ SET rows_pending = rows_pending + @rows_delta, bytes_pending = bytes_pending + @
 WHERE shard = @shard;
 
 -- name: PendingEnrichmentPage :many
-SELECT finding_id, source, revision, change_origin_ms FROM enrichment_pending
+SELECT finding_id, source, revision, change_origin_ms, change_run_id, change_origin, change_connector_id FROM enrichment_pending
 WHERE shard = @shard ORDER BY priority, revision LIMIT @page_limit;
 
 -- name: AckPendingEnrichment :many

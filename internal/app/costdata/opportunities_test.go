@@ -86,7 +86,7 @@ func TestPriceOpportunities_RanksAndCountsHonestly(t *testing.T) {
 	require.True(t, rep.MonthlyIsFloor)
 	require.Equal(t, PricingBasis, rep.PricingBasis)
 
-	resp := NewOpportunitiesResponse(rep)
+	resp := NewOpportunitiesResponse(rep, OpportunityQuery{})
 	require.Equal(t, KindEstimated, resp.Kind)
 	require.NotNil(t, resp.MonthlyUSD)
 	require.True(t, resp.MonthlyIsFloor)
@@ -110,7 +110,7 @@ func TestPriceOpportunities_UnknownIsNotZero(t *testing.T) {
 			rep := priceOpportunities(tc.in)
 			require.Equal(t, tc.known, rep.MonthlyKnown)
 			require.Equal(t, tc.floor, rep.MonthlyIsFloor)
-			resp := NewOpportunitiesResponse(rep)
+			resp := NewOpportunitiesResponse(rep, OpportunityQuery{})
 			require.Equal(t, tc.known, resp.MonthlyUSD != nil, "an unknown total is absent, never $0")
 			require.NotNil(t, resp.UnreadTypes)
 		})

@@ -1,10 +1,13 @@
 package costdata
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -175,6 +178,7 @@ type opportunityResponse struct {
 	Region          string   `json:"region"`
 	AccountID       string   `json:"account_id"`
 	Reason          string   `json:"reason"`
+	Category        string   `json:"category"`
 	Evidence        string   `json:"evidence"`
 	Action          string   `json:"action"`
 	Priced          bool     `json:"priced"`
@@ -187,51 +191,121 @@ type opportunityResponse struct {
 	LastSeen        string   `json:"last_seen,omitempty"`
 }
 
-// OpportunitiesResponse is GET /api/cost/opportunities and the savings half
-// of MCP get_cost_summary. Every dollar in it is an estimate. monthly_usd is
-// absent when no figure can be given; monthly_is_floor says the real figure
-// can only be higher.
-type OpportunitiesResponse struct {
-	Kind           string                `json:"kind"`
-	Source         string                `json:"source"`
-	PricingBasis   string                `json:"pricing_basis"`
-	Currency       string                `json:"currency"`
-	Period         string                `json:"period"`
-	MonthlyUSD     *float64              `json:"monthly_usd,omitempty"`
-	MonthlyIsFloor bool                  `json:"monthly_is_floor"`
-	Priced         int                   `json:"priced"`
-	NotPriced      int                   `json:"not_priced"`
-	Stale          int                   `json:"stale"`
-	Truncated      bool                  `json:"truncated"`
-	UnreadTypes    []string              `json:"unread_types"`
-	Items          []opportunityResponse `json:"items"`
+type opportunityGroupResponse struct {
+	Key            string   `json:"key"`
+	Count          int      `json:"count"`
+	Priced         int      `json:"priced"`
+	NotPriced      int      `json:"not_priced"`
+	MonthlyUSD     *float64 `json:"monthly_usd,omitempty"`
+	MonthlyIsFloor bool     `json:"monthly_is_floor"`
 }
 
-// NewOpportunitiesResponse shapes an OpportunityReport for the wire.
-func NewOpportunitiesResponse(r OpportunityReport) OpportunitiesResponse {
+// OpportunitiesResponse is GET /api/cost/opportunities and the savings half
+// of MCP get_cost_summary. Every dollar in it is an estimate. monthly_usd is
+// the grand total over every idle resource read, whatever the filter, and is
+// absent when no figure can be given; monthly_is_floor says the real figure
+// can only be higher. items_total and matched_monthly_usd are the count and
+// total of the items matching the filter (all of them, not only this page),
+// and groups their totals by group_by.
+type OpportunitiesResponse struct {
+	Kind                  string                     `json:"kind"`
+	Source                string                     `json:"source"`
+	PricingBasis          string                     `json:"pricing_basis"`
+	Currency              string                     `json:"currency"`
+	Period                string                     `json:"period"`
+	MonthlyUSD            *float64                   `json:"monthly_usd,omitempty"`
+	MonthlyIsFloor        bool                       `json:"monthly_is_floor"`
+	Priced                int                        `json:"priced"`
+	NotPriced             int                        `json:"not_priced"`
+	Stale                 int                        `json:"stale"`
+	Truncated             bool                       `json:"truncated"`
+	ReadLimit             int                        `json:"read_limit"`
+	UnreadTypes           []string                   `json:"unread_types"`
+	Sort                  string                     `json:"sort"`
+	GroupBy               string                     `json:"group_by,omitempty"`
+	ItemsTotal            int                        `json:"items_total"`
+	MatchedMonthlyUSD     *float64                   `json:"matched_monthly_usd,omitempty"`
+	MatchedMonthlyIsFloor bool                       `json:"matched_monthly_is_floor"`
+	Groups                []opportunityGroupResponse `json:"groups,omitempty"`
+	NextCursor            string                     `json:"next_cursor,omitempty"`
+	Items                 []opportunityResponse      `json:"items"`
+}
+
+// ParseOpportunityQuery reads the savings filters, sort, grouping and page
+// from a query string. No limit means every matching item.
+func ParseOpportunityQuery(v url.Values) (OpportunityQuery, error) {
+	q := OpportunityQuery{
+		Category: v.Get("category"), Reason: v.Get("reason"), AccountID: v.Get("account_id"),
+		Region: v.Get("region"), Type: v.Get("type"), Sort: v.Get("sort"), GroupBy: v.Get("group_by"),
+	}
+	if raw := v.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return OpportunityQuery{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidQuery, MaxSavingsPage)
+		}
+		q.Limit = n
+	}
+	if raw := v.Get("cursor"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return OpportunityQuery{}, fmt.Errorf("%w: cursor is not one this server issued", ErrInvalidQuery)
+		}
+		q.Offset = n
+	}
+	if err := q.Validate(); err != nil {
+		return OpportunityQuery{}, err
+	}
+	return q, nil
+}
+
+// NewOpportunitiesResponse shapes an OpportunityReport, narrowed and paged by
+// q (see SelectOpportunities), for the wire.
+func NewOpportunitiesResponse(r OpportunityReport, q OpportunityQuery) OpportunitiesResponse {
+	v := SelectOpportunities(r, q)
 	out := OpportunitiesResponse{
 		Kind: KindEstimated, Source: SavingSource, PricingBasis: r.PricingBasis,
 		Currency: "USD", Period: "month",
 		MonthlyIsFloor: r.MonthlyIsFloor, Priced: r.Priced, NotPriced: r.NotPriced, Stale: r.Stale,
-		Truncated:   r.Truncated,
-		UnreadTypes: append([]string{}, r.Unread...),
-		Items:       make([]opportunityResponse, len(r.Items)),
+		Truncated:             r.Truncated,
+		ReadLimit:             MaxSavingsPage,
+		UnreadTypes:           append([]string{}, r.Unread...),
+		Sort:                  cmp.Or(q.Sort, SortSavingDesc),
+		GroupBy:               q.GroupBy,
+		ItemsTotal:            v.Matched,
+		MatchedMonthlyIsFloor: v.MatchedIsFloor,
+		Items:                 make([]opportunityResponse, len(v.Items)),
 	}
 	if r.MonthlyKnown {
-		v := r.MonthlyUSD
-		out.MonthlyUSD = &v
+		total := r.MonthlyUSD
+		out.MonthlyUSD = &total
 	}
-	for i, o := range r.Items {
+	if v.MatchedKnown {
+		matched := v.MatchedUSD
+		out.MatchedMonthlyUSD = &matched
+	}
+	if v.NextOffset >= 0 {
+		out.NextCursor = strconv.Itoa(v.NextOffset)
+	}
+	for _, g := range v.Groups {
+		row := opportunityGroupResponse{Key: g.Key, Count: g.Count, Priced: g.Priced, NotPriced: g.NotPriced, MonthlyIsFloor: g.MonthlyIsFloor}
+		// A group with nothing priced has no figure, not $0.
+		if g.Priced > 0 || g.NotPriced == 0 {
+			usd := g.MonthlyUSD
+			row.MonthlyUSD = &usd
+		}
+		out.Groups = append(out.Groups, row)
+	}
+	for i, o := range v.Items {
 		row := opportunityResponse{
 			AssetID: o.AssetID, AssetPath: "/investigate/assets/" + url.PathEscape(o.AssetID),
 			Name: o.Name, Type: o.Type, Region: o.Region, AccountID: o.AccountID,
-			Reason: o.Reason, Evidence: o.Evidence, Action: o.Action,
+			Reason: o.Reason, Category: o.Category, Evidence: o.Evidence, Action: o.Action,
 			Priced: o.Priced, PriceBasis: o.PriceBasis, NotPricedReason: o.NotPricedReason,
 			Owner: o.Owner, OwnerKnown: o.OwnerKnown, Environment: o.Environment,
 		}
 		if o.Priced {
-			v := o.MonthlyUSD
-			row.MonthlyUSD = &v
+			usd := o.MonthlyUSD
+			row.MonthlyUSD = &usd
 		}
 		if !o.LastSeen.IsZero() {
 			row.LastSeen = o.LastSeen.UTC().Format(time.RFC3339)
@@ -254,8 +328,15 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 }
 
 // OpportunitiesList handles GET /api/cost/opportunities: idle resources
-// priced as estimated monthly savings.
+// priced as estimated monthly savings, filtered by category, reason,
+// account_id, region and type, sorted by sort, grouped by group_by and paged
+// by limit and cursor.
 func (h *Handler) OpportunitiesList(w http.ResponseWriter, r *http.Request) {
+	q, err := ParseOpportunityQuery(r.URL.Query())
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
 	rep, err := h.svc.Opportunities(r.Context())
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("cost savings opportunities failed")
@@ -266,5 +347,5 @@ func (h *Handler) OpportunitiesList(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to read savings opportunities"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewOpportunitiesResponse(rep))
+	writeJSON(r.Context(), w, http.StatusOK, NewOpportunitiesResponse(rep, q))
 }

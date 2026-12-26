@@ -2828,7 +2828,8 @@ export interface paths {
         };
         /**
          * Idle resources priced as estimated monthly savings
-         * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person. MCP get_cost_summary returns this body as `savings`, with `items` paged apart as `savings_items` and counted in `items_total`.
+         * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person.
+         *     The filters (`category`, `reason`, `account_id`, `region`, `type`, exact match) narrow `items`, `items_total`, `matched_monthly_usd` and `groups`; `monthly_usd` stays the grand total over every idle resource read. `group_by` adds per-group counts and totals over every matching item, not only the page. `limit` and `cursor` page `items` in `sort` order; without `limit` every matching item is returned. The read stops at `read_limit` (500): with `truncated` true every count and total is a floor. MCP get_cost_summary takes the same arguments and returns this body as `savings`, with `items` paged apart as `savings_items`.
          */
         get: operations["listCostOpportunities"];
         put?: never;
@@ -7016,6 +7017,11 @@ export interface components {
             account_id: string;
             /** @enum {string} */
             reason: "unattached_volume" | "unassociated_ip";
+            /**
+             * @description hygiene: orphaned or forgotten, billed while unused.
+             * @enum {string}
+             */
+            category: "hygiene";
             evidence: string;
             action: string;
             priced: boolean;
@@ -7043,9 +7049,39 @@ export interface components {
             period: "month";
             /**
              * Format: double
-             * @description Sum over priced items; absent when no figure can be given.
+             * @description Grand total over every priced idle resource read, whatever the filter; absent when no figure can be given.
              */
             monthly_usd?: number;
+            /** @description The most idle resources one read returns; truncated means more exist. */
+            read_limit: number;
+            /** @enum {string} */
+            sort: "saving_desc" | "saving_asc";
+            /** @enum {string} */
+            group_by?: "category" | "account" | "region" | "type" | "reason";
+            /** @description Idle resources matching the filter, across every page. */
+            items_total: number;
+            /**
+             * Format: double
+             * @description Sum over the priced matching items, across every page; absent when no figure can be given.
+             */
+            matched_monthly_usd?: number;
+            /** @description True when the matched total can only be higher: a match is unpriced, or the read is truncated, stale or missing types. */
+            matched_monthly_is_floor: boolean;
+            /** @description Present with group_by: totals per value over every matching item, largest saving first. A missing value is the group unknown. */
+            groups?: {
+                key: string;
+                count: number;
+                priced: number;
+                not_priced: number;
+                /**
+                 * Format: double
+                 * @description Absent when nothing in the group is priced.
+                 */
+                monthly_usd?: number;
+                monthly_is_floor: boolean;
+            }[];
+            /** @description Present while more matching items follow this page. */
+            next_cursor?: string;
             /** @description True when unpriced, stale, truncated or unread idle resources mean the real figure can only be higher. */
             monthly_is_floor: boolean;
             priced: number;
@@ -11854,7 +11890,26 @@ export interface operations {
     };
     listCostOpportunities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this category. hygiene: orphaned or forgotten resources, billed while unused. */
+                category?: "hygiene";
+                /** @description Only this idle reason. */
+                reason?: string;
+                /** @description Only this AWS account. */
+                account_id?: string;
+                /** @description Only this region. */
+                region?: string;
+                /** @description Only this asset type. */
+                type?: string;
+                /** @description saving_desc (default) or saving_asc by estimated monthly saving; unpriced items always come last. */
+                sort?: "saving_desc" | "saving_asc";
+                /** @description Adds groups: totals per value of this dimension over every matching item. */
+                group_by?: "category" | "account" | "region" | "type" | "reason";
+                /** @description Page size. Absent: every matching item. */
+                limit?: number;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11870,6 +11925,7 @@ export interface operations {
                     "application/json": components["schemas"]["CostOpportunities"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             503: components["responses"]["ServiceUnavailable"];
         };

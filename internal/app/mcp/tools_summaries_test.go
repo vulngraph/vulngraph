@@ -286,7 +286,6 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	restSavings := restBody(t, rest.OpportunitiesList, "/api/cost/opportunities").(map[string]any)
 	require.Equal(t, restSavings["items"], got["savings_items"], "savings_items is the REST items")
 	delete(restSavings, "items")
-	restSavings["items_total"] = float64(2)
 	require.Equal(t, any(restSavings), got["savings"], "savings is GET /api/cost/opportunities without its items")
 	require.NotContains(t, got, "next_cursor", "both items fit one page")
 	require.Equal(t, asMap(t, finding.NewCostAtRiskResponse(risk.res)), got["cost_at_risk"])
@@ -354,7 +353,7 @@ func TestGetCostSummary_ALargeSavingsListIsPagedUnderTheCap(t *testing.T) {
 	savings := costdata.OpportunityReport{Items: items, Priced: n, MonthlyKnown: true, MonthlyUSD: 1, PricingBasis: costdata.PricingBasis}
 	h := costSummaryHandler(fakeCostStatus{savings: savings, log: &reads{}}, &fakeCostAtRisk{log: &reads{}})
 
-	whole, err := json.Marshal(costdata.NewOpportunitiesResponse(savings))
+	whole, err := json.Marshal(costdata.NewOpportunitiesResponse(savings, costdata.OpportunityQuery{}))
 	require.NoError(t, err)
 	require.Greater(t, len(whole), maxResultBytes, "the whole list is over the cap, as in prod")
 
@@ -493,4 +492,41 @@ func TestGetLLMUsage_FailureIsAnError(t *testing.T) {
 	var month string
 	h := newHandler().WithLLMUsage(fakeLLMUsage{err: errors.New("ledger down"), gotMonth: &month, log: &reads{}})
 	requireToolError(t, callTool(t, adminCtx(), h, "get_llm_usage", nil))
+}
+
+// Whatever the Cost page can filter, sort or group, get_cost_summary can too,
+// with the same answer: the same arguments give the REST body's items,
+// groups and totals.
+func TestGetCostSummary_SavingsFiltersMatchREST(t *testing.T) {
+	savings := costdata.OpportunityReport{
+		MonthlyUSD: 9.65, MonthlyKnown: true, Priced: 3, PricingBasis: costdata.PricingBasis,
+		Items: []costdata.Opportunity{
+			{AssetID: "eip-1", Type: "elastic_ip", Reason: "unassociated_ip", Category: costdata.CategoryHygiene, AccountID: "111111111111", Region: "us-east-1", Priced: true, MonthlyUSD: 3.65},
+			{AssetID: "vol-1", Type: "ebs_volume", Reason: "unattached_volume", Category: costdata.CategoryHygiene, AccountID: "111111111111", Region: "eu-west-1", Priced: true, MonthlyUSD: 4},
+			{AssetID: "vol-2", Type: "ebs_volume", Reason: "unattached_volume", Category: costdata.CategoryHygiene, AccountID: "222222222222", Region: "eu-west-1", Priced: true, MonthlyUSD: 2},
+		},
+	}
+	st := fakeCostStatus{savings: savings, log: &reads{}}
+	h := costSummaryHandler(st, &fakeCostAtRisk{log: &reads{}})
+	rest := costdata.NewHandler(costSvc{st})
+
+	args := map[string]any{"account_id": "111111111111", "sort": "saving_asc", "group_by": "region", "limit": 1}
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", args))
+	restSavings := restBody(t, rest.OpportunitiesList, "/api/cost/opportunities?account_id=111111111111&sort=saving_asc&group_by=region&limit=1").(map[string]any)
+	require.Equal(t, restSavings["items"], got["savings_items"])
+	require.Equal(t, restSavings["next_cursor"], got["next_cursor"])
+	delete(restSavings, "items")
+	delete(restSavings, "next_cursor")
+	require.Equal(t, any(restSavings), got["savings"])
+
+	sv := got["savings"].(map[string]any)
+	require.EqualValues(t, 2, sv["items_total"], "the filter counts every match, not the page")
+	require.InDelta(t, 7.65, sv["matched_monthly_usd"], 1e-9)
+	require.InDelta(t, 9.65, sv["monthly_usd"], 1e-9, "the grand total ignores the filter")
+	require.Len(t, sv["groups"], 2)
+	require.Equal(t, "eip-1", got["savings_items"].([]any)[0].(map[string]any)["asset_id"], "smallest first")
+
+	for _, bad := range []map[string]any{{"sort": "name"}, {"group_by": "owner"}} {
+		requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", bad), codeInvalidParams)
+	}
 }

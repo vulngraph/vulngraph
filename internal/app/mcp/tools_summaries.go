@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -141,12 +140,12 @@ const (
 )
 
 // costSavings is GET /api/cost/opportunities with its items paged apart as
-// the result's savings_items. The Items field shadows the embedded one and is
-// never set, so the summary is the REST body minus items, plus items_total.
+// the result's savings_items and its cursor as the result's next_cursor. The
+// Items and NextCursor fields shadow the embedded ones and are never set.
 type costSavings struct {
 	costdata.OpportunitiesResponse
 	Items      any `json:"items,omitempty"`
-	ItemsTotal int `json:"items_total"`
+	NextCursor any `json:"next_cursor,omitempty"`
 }
 
 // WithCostSummary registers the read-only get_cost_summary tool.
@@ -164,8 +163,11 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
 			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
-			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
-			"at the list prices in pricing_basis. savings.items_total counts the idle resources listed; the read stops at 500, and savings.truncated true means more exist, so it is then a floor; savings_items is one page of them, largest saving first then the unpriced ones " +
+			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs; category hygiene: orphaned or forgotten, billed while unused) priced as ESTIMATED monthly savings (kind estimated) " +
+			"at the list prices in pricing_basis. The Cost page's filters narrow it: category, reason, account_id, region, type (exact match); sort saving_desc (default) or saving_asc (unpriced items always last); " +
+			"group_by category, account, region, type or reason adds savings.groups, each group's count, priced, not_priced, monthly_usd (absent when none is priced) and monthly_is_floor, over every matching item. " +
+			"savings.monthly_usd is the grand total over every idle resource whatever the filter; savings.items_total counts the matching ones and savings.matched_monthly_usd sums their priced ones (matched_monthly_is_floor true: it can only be higher). " +
+			"The read stops at read_limit (500), and savings.truncated true means more exist, so every count and total is then a floor; savings_items is one page of the matching items in sort order " +
 			fmt.Sprintf("(limit, default %d, at most %d; next_cursor, present while more remain, passed back as cursor reads the next page), ", defaultSavingsLimit, maxSavingsLimit) +
 			"each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
 			"savings.monthly_usd sums every priced item, not only this page, and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
@@ -180,6 +182,13 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"days":         intProp(fmt.Sprintf("with connector_id: snapshot window in days (1-%d, default %d)", maxCostDays, defaultCostDays)),
 			"limit":        intProp(fmt.Sprintf("savings_items page size (1-%d, default %d)", maxSavingsLimit, defaultSavingsLimit)),
 			"cursor":       strProp("next_cursor of the previous page, to read the next page of savings_items"),
+			"category":     strProp("savings filter: category (hygiene)"),
+			"reason":       strProp("savings filter: idle reason (unattached_volume, unassociated_ip)"),
+			"account_id":   strProp("savings filter: AWS account id"),
+			"region":       strProp("savings filter: region"),
+			"type":         strProp("savings filter: asset type (ebs_volume, elastic_ip)"),
+			"sort":         strProp("savings order: saving_desc (default) or saving_asc"),
+			"group_by":     strProp("savings grouping: category, account, region, type or reason"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			connectorID, err := optionalString(args, "connector_id")
@@ -208,14 +217,11 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if limit == 0 {
 				limit = defaultSavingsLimit
 			}
-			cursor, err := optionalString(args, "cursor")
+			q, err := savingsQuery(args)
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
-			offset, err := offsetCursor(cursor)
-			if err != nil {
-				return nil, fmt.Errorf("get_cost_summary: %w", err)
-			}
+			q.Limit = limit
 			report, err := status.Report(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
@@ -232,20 +238,18 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
-			savingsResp := costdata.NewOpportunitiesResponse(idle)
-			items := savingsResp.Items
 			// A cursor past the end (the list shrank since) is an empty page
 			// beside items_total.
-			page := items[min(offset, len(items)):min(offset+limit, len(items))]
+			savingsResp := costdata.NewOpportunitiesResponse(idle, q)
 			out := map[string]any{
 				"spend":         costdata.NewSpendResponse(billed),
-				"savings":       costSavings{OpportunitiesResponse: savingsResp, ItemsTotal: len(items)},
-				"savings_items": page,
+				"savings":       costSavings{OpportunitiesResponse: savingsResp},
+				"savings_items": savingsResp.Items,
 				"collection":    costdata.NewStatusResponse(report),
 				"cost_at_risk":  finding.NewCostAtRiskResponse(risk),
 			}
-			if end := offset + len(page); end < len(items) {
-				out["next_cursor"] = strconv.Itoa(end)
+			if savingsResp.NextCursor != "" {
+				out["next_cursor"] = savingsResp.NextCursor
 			}
 			if connectorID == "" {
 				return out, nil
@@ -263,6 +267,37 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 		},
 	})
 	return h
+}
+
+// savingsQuery reads get_cost_summary's savings filters, sort, grouping and
+// cursor, validated as GET /api/cost/opportunities validates them.
+func savingsQuery(args map[string]any) (costdata.OpportunityQuery, error) {
+	var q costdata.OpportunityQuery
+	fields := []struct {
+		name string
+		dst  *string
+	}{
+		{"category", &q.Category}, {"reason", &q.Reason}, {"account_id", &q.AccountID},
+		{"region", &q.Region}, {"type", &q.Type}, {"sort", &q.Sort}, {"group_by", &q.GroupBy},
+	}
+	for _, f := range fields {
+		v, err := optionalString(args, f.name)
+		if err != nil {
+			return costdata.OpportunityQuery{}, err
+		}
+		*f.dst = v
+	}
+	cursor, err := optionalString(args, "cursor")
+	if err != nil {
+		return costdata.OpportunityQuery{}, err
+	}
+	if q.Offset, err = offsetCursor(cursor); err != nil {
+		return costdata.OpportunityQuery{}, err
+	}
+	if err := q.Validate(); err != nil {
+		return costdata.OpportunityQuery{}, fmt.Errorf("%w: %w", errInvalidParams, err)
+	}
+	return q, nil
 }
 
 // LLMUsageReader reads the LLM spend summary. *llmusage.Service implements it.

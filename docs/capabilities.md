@@ -87,6 +87,20 @@ idle resources exist and none could be priced), and "≥ $X" when it can only be
 not priced, idle resources last seen over 48 hours ago (counted, not listed), a type not collected
 recently, or more than 500 idle resources.
 
+The opportunity list stays usable at thousands of rows. Every idle resource has a category; today
+all are **hygiene** (orphaned or forgotten resources, billed while nothing uses them), since
+rightsizing needs utilisation data Vulngraph does not collect. The list opens as a group table
+(by category, account, region, type or reason) with each group's resource count and estimated
+saving, computed by the server over every matching resource, not the rows loaded so far. Clicking a
+group narrows the list to it, and the active filters show as removable chips. Below the table, the
+matching resources load 50 at a time ("Load more"), sorted by estimated monthly saving, largest or
+smallest first; unpriced resources always come last. The header gives the matching count and total
+beside the grand total. Both read "at least" or "≥" when they can only be higher: when the 500-row
+read is truncated, or when a matching resource is unpriced, stale or of a type not collected
+recently. Export CSV downloads every matching resource. MCP `get_cost_summary` takes the same
+filters (`category`, `reason`, `account_id`, `region`, `type`), `sort` and `group_by`, and returns
+the same groups and totals.
+
 Cost snapshots are kept for 90 days.
 
 Not shown: spend by owner or environment (Cost Explorer is read per account and service, not per

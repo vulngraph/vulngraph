@@ -4152,6 +4152,7 @@
         "module:internal/app/respond/webhook.go",
         "module:internal/jobs/adjudicate.go",
         "module:internal/jobs/respond.go",
+        "module:internal/jobs/respond_workers.go",
         "module:internal/jobs/stale_reason.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

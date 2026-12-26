@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,7 +59,7 @@ func TestForwardStrandedAdmitsAtTheJobPriorityOnce(t *testing.T) {
 
 	n, err := repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
 	require.NoError(t, err)
-	require.Equal(t, 4, n)
+	require.Equal(t, Forwarded{Forwarded: 4}, n)
 
 	priorities := map[string]int{}
 	rows, err := repo.pool.Query(ctx, "SELECT finding_id, priority FROM enrichment_pending")
@@ -88,32 +89,78 @@ func TestForwardStrandedAdmitsAtTheJobPriorityOnce(t *testing.T) {
 
 	n, err = repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
 	require.NoError(t, err)
-	require.Zero(t, n, "a second run finds nothing left to forward")
+	require.Equal(t, Forwarded{}, n, "a second run finds nothing left to forward")
 	depth, err = repo.Depth(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 4, depth)
 }
 
-func TestForwardStrandedKeepsTheJobWhenItsShardIsFull(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+// In production one full shard rolled back every page, so none of 8,954
+// stranded jobs ever moved. A full shard now keeps only its own jobs on River:
+// the rest are forwarded across pages, a repeat run loses nothing, and once
+// the shard drains its jobs follow.
+func TestForwardStrandedAdmitsEveryShardWithRoomPastAFullOne(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	repo, schema := pendingStore(t)
 	client := strandedClient(t, repo, schema)
-	var inputs []Input
-	for i := 0; len(inputs) <= routineShardRows; i++ {
-		if id := fmt.Sprintf("full-%d", i); shardFor(id) == 0 {
-			inputs = append(inputs, Input{ID: id})
+	var filler []Input
+	var blocked, others []string
+	for i := 0; len(filler) < routineShardRows || len(blocked) < 3 || len(others) < PageRows+20; i++ {
+		id := fmt.Sprintf("job-%d", i)
+		switch {
+		case shardFor(id) != 0 && len(others) < PageRows+20:
+			others = append(others, id)
+		case shardFor(id) == 0 && len(filler) < routineShardRows:
+			filler = append(filler, Input{ID: id})
+		case shardFor(id) == 0 && len(blocked) < 3:
+			blocked = append(blocked, id)
 		}
 	}
-	require.NoError(t, repo.Enqueue(ctx, client, inputs[:routineShardRows], 2))
-	strand(t, ctx, repo, client, inputs[routineShardRows].ID, 3)
+	for start := 0; start < len(filler); start += PageRows {
+		require.NoError(t, repo.Enqueue(ctx, client, filler[start:min(start+PageRows, len(filler))], 2))
+	}
+	// The blocked jobs come first in id order, so the first page meets the
+	// full shard before any shard with room.
+	for _, id := range blocked {
+		strand(t, ctx, repo, client, id, 3)
+	}
+	for _, id := range others {
+		strand(t, ctx, repo, client, id, 3)
+	}
+	pendingOf := func(ids []string) int {
+		var n int
+		require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FROM enrichment_pending WHERE finding_id = ANY($1)", ids).Scan(&n))
+		return n
+	}
+	availableOf := func(ids []string) int {
+		var n int
+		require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FROM river_job WHERE kind = $1 AND state = 'available' AND args->>'id' = ANY($2)",
+			legacyFindingArgs{}.Kind(), ids).Scan(&n))
+		return n
+	}
 
-	_, err := repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
-	require.ErrorIs(t, err, ErrFull)
-	var state string
-	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT state FROM river_job WHERE kind = $1", legacyFindingArgs{}.Kind()).Scan(&state))
-	require.Equal(t, "available", state, "a refused admission rolls back the job's deletion")
-	depth, err := repo.Depth(ctx)
+	got, err := repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
 	require.NoError(t, err)
-	require.Equal(t, routineShardRows, depth)
+	require.Equal(t, Forwarded{Forwarded: len(others), Left: len(blocked)}, got)
+	require.Equal(t, len(others), pendingOf(others), "every shard with room admits its jobs, across pages")
+	require.Zero(t, availableOf(others))
+	require.Zero(t, pendingOf(blocked))
+	require.Equal(t, len(blocked), availableOf(blocked), "the full shard's jobs stay queued on River, not dropped")
+
+	got, err = repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
+	require.NoError(t, err)
+	require.Equal(t, Forwarded{Left: len(blocked)}, got, "a repeat run while the shard is full changes nothing")
+
+	// The batch worker drains the shard; the next run forwards what was left.
+	page, err := repo.Page(ctx, 0)
+	require.NoError(t, err)
+	done, err := repo.Ack(ctx, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: 0}}, page)
+	require.NoError(t, err)
+	require.False(t, done)
+	got, err = repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
+	require.NoError(t, err)
+	require.Equal(t, Forwarded{Forwarded: len(blocked)}, got)
+	require.Equal(t, len(blocked), pendingOf(blocked))
+	require.Zero(t, availableOf(blocked))
 }

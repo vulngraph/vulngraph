@@ -204,14 +204,17 @@ const strandedEnrichAfter = 10 * time.Minute
 // such jobs below every batch wakeup, and the sweep is what recovers them.
 // A failure leaves them queued for the next sweep, so it is logged, not fatal.
 func forwardStrandedEnrich(ctx context.Context, repo *enrichwork.Repo, client *river.Client[pgx.Tx]) {
-	n, err := repo.ForwardStranded(ctx, client, EnrichArgs{}.Kind(), strandedEnrichAfter, enrichArgsFindingID)
+	got, err := repo.ForwardStranded(ctx, client, EnrichArgs{}.Kind(), strandedEnrichAfter, enrichArgsFindingID)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Int("forwarded", n).
+		log.FromContext(ctx).Warn().Err(err).Int("forwarded", got.Forwarded).Int("left", got.Left).
 			Msg("enrich sweep: forwarding stranded enrich jobs failed; the next sweep retries the rest")
 		return
 	}
-	if n > 0 {
-		log.FromContext(ctx).Info().Int("forwarded", n).Msg("enrich sweep: forwarded stranded enrich jobs to pending enrichment")
+	if got.Forwarded > 0 || got.Left > 0 {
+		// Left counts the jobs whose shard was full: they stay queued on River
+		// until the shard's pending rows drain below the admission limit.
+		log.FromContext(ctx).Info().Int("forwarded", got.Forwarded).Int("left", got.Left).
+			Msg("enrich sweep: forwarded stranded enrich jobs to pending enrichment")
 	}
 }
 

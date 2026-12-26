@@ -51,7 +51,7 @@ func TestRunsImageCarriesTheImageReference(t *testing.T) {
 	require.Equal(t, "registry/app:v1", rows[RelRunsImage].rows[0]["image_ref"])
 
 	// And the COPY writer must look for it under that same key.
-	require.Equal(t, []relProp{{"image_ref", "image_ref"}}, engineRelSpec[RelRunsImage].prop)
+	require.Equal(t, []relProp{{"image_ref", "image_ref"}, {"confirmed", "confirmed"}}, engineRelSpec[RelRunsImage].prop)
 }
 
 // The identity-graph reroutes. All three carry the same shape as the earlier

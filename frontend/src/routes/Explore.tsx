@@ -3,7 +3,7 @@ import { GraphFreshness } from "../components/GraphFreshness";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { api, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
+import { api, type CypherResult, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
 import { useAssetSummary, useConnectors } from "../lib/queries";
 import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "../lib/graphStatus";
 import { Empty, ErrorNote } from "../components/ui";
@@ -155,7 +155,7 @@ export function Explore() {
   const [query, setQuery] = useState(DEFAULT_QUERY);
   const [activeChipId, setActiveChipId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [result, setResult] = useState<GraphResult | undefined>(undefined);
+  const [result, setResult] = useState<CypherResult | undefined>(undefined);
   const [saved, setSaved] = useState<SavedQuery[]>(loadSaved);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
   const [showDetections, setShowDetections] = useState(false);
@@ -179,7 +179,7 @@ export function Explore() {
   const ranWithoutConnector = ranExample ? missingConnector(ranExample, connectorTypes) : undefined;
 
   const runCypher = useMutation({
-    mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
+    mutationFn: (q: string) => api.post<CypherResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
     ...graphReadRetry,
     // The result on screen always belongs to the query that last ran: a failed
     // or rate-limited run must not leave the previous answer (often "0 nodes")
@@ -538,7 +538,7 @@ export function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEd
   return { nodes, edges, truncated: base.truncated, addresses_known: base.addresses_known && extraKnown, columns: base.columns, rows: base.rows };
 }
 
-function GraphResult({ result, notMeasured, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; notMeasured?: string; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
+function GraphResult({ result, notMeasured, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: CypherResult; notMeasured?: string; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
   const [extra, setExtra] = useState<{ nodes: GResultNode[]; edges: GResultEdge[]; known: boolean }>({ nodes: [], edges: [], known: true });
   const [expandingId, setExpandingId] = useState<string | null>(null);
@@ -620,6 +620,13 @@ function GraphResult({ result, notMeasured, graphNodeCount, centerId, navigate, 
       </div>
 
       {expand.isError && <ErrorNote message={(expand.error as Error).message} />}
+
+      {/* What the answer leaves out (an admin filter's unconfirmed admins): part of the answer, not a footnote. */}
+      {(result.warnings ?? []).map((w) => (
+        <div key={w} role="note" className="mb-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] text-amber">
+          {w}
+        </div>
+      ))}
 
       {merged.truncated && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber/30 bg-amber/10 px-3 py-2 text-[11px] text-amber">

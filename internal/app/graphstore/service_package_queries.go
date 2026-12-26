@@ -29,6 +29,9 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 	var seeds []explore.Node
 	var steps []explore.Traverse
 	var truncated bool
+	// runningUnknown are the hosts kept only through unconfirmed runs_image
+	// edges: their rows are returned, marked running unknown.
+	runningUnknown := map[string]bool{}
 	switch name {
 	case "package_source_repos", "package_running_workloads":
 		if params["name"] == "" {
@@ -65,6 +68,11 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		}
 		var err error
 		seeds, truncated, err = s.exposedPackageHosts(ctx, threshold)
+		for _, n := range seeds {
+			if n.RunningUnknown {
+				runningUnknown[n.ID] = true
+			}
+		}
 		if err != nil {
 			return explore.Result{}, err
 		}
@@ -101,7 +109,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		for _, e := range result.Edges {
 			hosts = append(hosts, e.SrcID)
 		}
-		inherited, err := s.imagesOfExposedWorkloads(ctx, hosts)
+		inherited, unconfirmed, err := s.imagesOfExposedWorkloads(ctx, hosts)
 		if err != nil {
 			return explore.Result{}, fmt.Errorf("runtime exposure: %w", err)
 		}
@@ -114,8 +122,12 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 			if sig.InternetHops == ReachUnknown {
 				result.Truncated = true
 			}
-			if sig.Exposed || inherited[e.SrcID] {
+			switch {
+			case sig.Exposed || inherited[e.SrcID]:
 				kept = append(kept, e)
+			case unconfirmed[e.SrcID]:
+				kept = append(kept, e)
+				runningUnknown[e.SrcID] = true
 			}
 		}
 		result.Edges = kept
@@ -154,6 +166,7 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 		if seed, ok := seedByID[n.ID]; ok {
 			n.Score = seed.Score
 		}
+		n.RunningUnknown = runningUnknown[n.ID]
 		n.InternetHops = explore.ReachDistance{}
 		if cached, ok := s.nodeSignalsCache.Load(n.ID); ok {
 			sig := s.servedReach(cached.(NodeSignals))
@@ -173,11 +186,19 @@ func (s *Service) runInventoryQuery(ctx context.Context, name string, params map
 // which never holds an exposure edge of its own: the workload running it does
 // (runs_image is Inherit in graphschema). A package host is therefore exposed
 // when it has confirmed direct exposure itself, or is an image run by a
-// workload that has. Downstream reachability does not qualify.
-var exposedPackageHostQueries = []string{
-	"MATCH (app:Asset) WHERE app.score >= %d AND app.exposed = 1 RETURN app ORDER BY app.score DESC, app.id LIMIT %d",
-	"MATCH (w:K8sWorkload)-[:RunsImage]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d",
-	"MATCH (w:Asset)-[:RunsImageAsset]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d",
+// workload that has. Downstream reachability does not qualify. An image an
+// exposed workload links only by an unconfirmed edge (confirmed = 'false') is
+// returned too, marked running unknown: it may run, and dropping it would read
+// as not exposed.
+var exposedPackageHostQueries = []struct {
+	q              string
+	runningUnknown bool
+}{
+	{q: "MATCH (app:Asset) WHERE app.score >= %d AND app.exposed = 1 RETURN app ORDER BY app.score DESC, app.id LIMIT %d"},
+	{q: "MATCH (w:K8sWorkload)-[r:RunsImage]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 AND coalesce(r.confirmed, '') <> 'false' RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d"},
+	{q: "MATCH (w:Asset)-[r:RunsImageAsset]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 AND coalesce(r.confirmed, '') <> 'false' RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d"},
+	{q: "MATCH (w:K8sWorkload)-[r:RunsImage]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 AND r.confirmed = 'false' RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d", runningUnknown: true},
+	{q: "MATCH (w:Asset)-[r:RunsImageAsset]->(app:Asset) WHERE app.score >= %d AND w.exposed = 1 AND r.confirmed = 'false' RETURN DISTINCT app ORDER BY app.score DESC, app.id LIMIT %d", runningUnknown: true},
 }
 
 // exposedPackageHosts returns the highest-scoring exposed package hosts at or
@@ -186,8 +207,10 @@ func (s *Service) exposedPackageHosts(ctx context.Context, threshold int) ([]exp
 	var hosts []explore.Node
 	seen := map[string]bool{}
 	truncated := false
-	for _, q := range exposedPackageHostQueries {
-		result, err := s.RunCypher(ctx, fmt.Sprintf(q, threshold, inventorySeedLimit+1), inventorySeedLimit+1, 1)
+	// The confirmed queries run first, so a host any of them returns is never
+	// marked running unknown.
+	for _, hq := range exposedPackageHostQueries {
+		result, err := s.RunCypher(ctx, fmt.Sprintf(hq.q, threshold, inventorySeedLimit+1), inventorySeedLimit+1, 1)
 		if err != nil {
 			return nil, false, err
 		}
@@ -195,6 +218,7 @@ func (s *Service) exposedPackageHosts(ctx context.Context, threshold int) ([]exp
 		for _, n := range result.Nodes {
 			if !seen[n.ID] {
 				seen[n.ID] = true
+				n.RunningUnknown = hq.runningUnknown
 				hosts = append(hosts, n)
 			}
 		}
@@ -212,31 +236,38 @@ func (s *Service) exposedPackageHosts(ctx context.Context, threshold int) ([]exp
 }
 
 // imagesOfExposedWorkloads reports which of ids are images run by a workload
-// with confirmed direct exposure.
-func (s *Service) imagesOfExposedWorkloads(ctx context.Context, ids []string) (map[string]bool, error) {
-	exposed := map[string]bool{}
+// with confirmed direct exposure (exposed), and which an exposed workload
+// links only by an unconfirmed edge (unconfirmed: whether it runs them is
+// unknown).
+func (s *Service) imagesOfExposedWorkloads(ctx context.Context, ids []string) (exposed, unconfirmed map[string]bool, err error) {
+	exposed, unconfirmed = map[string]bool{}, map[string]bool{}
 	if len(ids) == 0 {
-		return exposed, nil
+		return exposed, unconfirmed, nil
 	}
 	idList := make([]any, len(ids))
 	for i, id := range ids {
 		idList[i] = id
 	}
-	err := s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
-		for _, query := range []string{
-			"MATCH (w:K8sWorkload)-[:RunsImage]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 RETURN DISTINCT img.id AS id",
-			"MATCH (w:Asset)-[:RunsImageAsset]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 RETURN DISTINCT img.id AS id",
+	err = s.withRead(ctx, defaultQueryTimeout, func(q GraphQuerier) error {
+		for _, query := range []struct {
+			q    string
+			into map[string]bool
+		}{
+			{"MATCH (w:K8sWorkload)-[r:RunsImage]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 AND coalesce(r.confirmed, '') <> 'false' RETURN DISTINCT img.id AS id", exposed},
+			{"MATCH (w:Asset)-[r:RunsImageAsset]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 AND coalesce(r.confirmed, '') <> 'false' RETURN DISTINCT img.id AS id", exposed},
+			{"MATCH (w:K8sWorkload)-[r:RunsImage]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 AND r.confirmed = 'false' RETURN DISTINCT img.id AS id", unconfirmed},
+			{"MATCH (w:Asset)-[r:RunsImageAsset]->(img:Asset) WHERE img.id IN $ids AND w.exposed = 1 AND r.confirmed = 'false' RETURN DISTINCT img.id AS id", unconfirmed},
 		} {
-			if err := scanIDs(q, query, idList, exposed); err != nil {
+			if err := scanIDs(q, query.q, idList, query.into); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("imagesOfExposedWorkloads: %w", err)
+		return nil, nil, fmt.Errorf("imagesOfExposedWorkloads: %w", err)
 	}
-	return exposed, nil
+	return exposed, unconfirmed, nil
 }
 
 func scanIDs(q GraphQuerier, query string, ids []any, into map[string]bool) error {

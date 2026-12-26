@@ -16,6 +16,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/checks"
 )
 
@@ -42,7 +43,7 @@ func TestAnalyzeIAM_TierReachesChecks(t *testing.T) {
 	before := asset.ContentHash(swept[0])
 
 	// GCP only: fetchSCPAssets has no AWS account to read, so no store is needed.
-	_, res, partial, err := analyzeIAM(context.Background(), nil, swept)
+	_, res, partial, err := analyzeIAM(context.Background(), nil, nil, swept)
 	require.NoError(t, err)
 	require.Empty(t, partial)
 	require.NotEmpty(t, res.Tiers)
@@ -79,7 +80,7 @@ func TestAnalyzeIAM_FingerprintIncludesCurrentScoreWithoutRestampNoise(t *testin
 			}}}
 	}
 	first := observation(time.Now().Add(-time.Minute))
-	_, result, partial, err := analyzeIAM(t.Context(), nil, first)
+	_, result, partial, err := analyzeIAM(t.Context(), nil, nil, first)
 	require.NoError(t, err)
 	require.Empty(t, partial)
 	require.NotEmpty(t, result.ScoredAssets)
@@ -91,7 +92,7 @@ func TestAnalyzeIAM_FingerprintIncludesCurrentScoreWithoutRestampNoise(t *testin
 	require.NotEqual(t, asset.ConnectorFingerprint(withoutScore), asset.ConnectorFingerprint(first))
 	require.NotEqual(t, asset.ContentHash(withoutScore[0]), asset.ContentHash(first[0]))
 	repeat := observation(time.Now())
-	_, _, partial, err = analyzeIAM(t.Context(), nil, repeat)
+	_, _, partial, err = analyzeIAM(t.Context(), nil, nil, repeat)
 	require.NoError(t, err)
 	require.Empty(t, partial)
 	require.Equal(t, asset.ConnectorFingerprint(first), asset.ConnectorFingerprint(repeat))
@@ -159,13 +160,67 @@ func readOnlySCP(t *testing.T) asset.Asset {
 	return memberSCPAsset(t, `{"Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`)
 }
 
+// fakeOwners names the connector of each account and its latest sync.
+type fakeOwners struct {
+	accounts map[string]string
+	conns    map[string]connector.Connector
+}
+
+func (f fakeOwners) AWSConnectorAccounts(context.Context) (map[string]string, error) {
+	return f.accounts, nil
+}
+
+func (f fakeOwners) Get(_ context.Context, id string) (connector.Connector, error) {
+	c, ok := f.conns[id]
+	if !ok {
+		return connector.Connector{}, errors.New("no such connector")
+	}
+	return c, nil
+}
+
+// A cross-account sts:AssumeRole target another connector read recently, in
+// a sync that completed, with a trust policy that refuses the holder, refutes
+// the path in the sweep. A stale read, a failed sync or no owner refutes
+// nothing.
+func TestAnalyzeIAM_OtherConnectorsTrustRefutesAssumeChain(t *testing.T) {
+	vendor := "arn:aws:iam::999999999999:role/vendor"
+	holder := asset.Asset{ID: "arn:aws:iam::111:role/hopper", Type: "iam_role", Provider: asset.ProviderAWS, AccountID: "111",
+		Metadata: map[string]string{"permission_boundary_complete": "true",
+			"policies": `[{"name":"hop","type":"identity","document":"{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"` + vendor + `\"}]}"}]`}}
+	stored := func(seen time.Time) asset.Asset {
+		return asset.Asset{ID: vendor, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: "999999999999", LastSeen: seen,
+			Metadata: map[string]string{"trust_policy": `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::999999999999:role/other"},"Action":"sts:AssumeRole"}]}`}}
+	}
+	owners := func(status connector.SyncStatus) fakeOwners {
+		return fakeOwners{accounts: map[string]string{"999999999999": "conn-vendor"},
+			conns: map[string]connector.Connector{"conn-vendor": {ID: "conn-vendor", Enabled: true, SyncStatus: status}}}
+	}
+	hasChain := func(store scpStore, own accountSyncReader) bool {
+		_, res, _, err := analyzeIAM(t.Context(), store, own, []asset.Asset{holder})
+		require.NoError(t, err)
+		for _, f := range res.Findings {
+			if f.RuleID == "aws-privesc-15" {
+				return true
+			}
+		}
+		return false
+	}
+	recent := scpStore{prior: []asset.Asset{stored(time.Now().Add(-time.Hour))}}
+	require.True(t, hasChain(scpStore{}, owners(connector.SyncOK)), "an unread target leaves the path unknown")
+	require.False(t, hasChain(recent, owners(connector.SyncOK)), "a recent refusing trust its own connector read refutes it")
+	require.True(t, hasChain(scpStore{prior: []asset.Asset{stored(time.Now().Add(-48 * time.Hour))}}, owners(connector.SyncOK)),
+		"a read older than ciem.ExternalTrustMaxAge refutes nothing")
+	require.True(t, hasChain(recent, owners(connector.SyncError)), "a read by a connector whose latest sync failed refutes nothing")
+	require.True(t, hasChain(recent, nil), "with no owner to vouch for the read, nothing is refuted")
+}
+
 // Failed org reads retain candidates, but do not turn missing restrictions into
 // admin proof or a clean finding lifecycle. Holding a prior low tier would also
 // conceal a newly granted escalation permission during the failed read.
 func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.T) {
 	ctx := context.Background()
 	capped := []asset.Asset{awsRole("arn:role/known")}
-	_, _, partial, err := analyzeIAM(ctx, scpStore{scps: []asset.Asset{readOnlySCP(t)}}, capped)
+	_, _, partial, err := analyzeIAM(ctx, scpStore{scps: []asset.Asset{readOnlySCP(t)}}, nil, capped)
 	require.NoError(t, err)
 	require.Empty(t, partial)
 	require.Equal(t, ciem.TierStandard, capped[0].Metadata[ciem.MetaPrivilegeTier])
@@ -182,7 +237,7 @@ func TestAnalyzeIAM_SCPReadErrorRetainsCandidatesWithUnknownCoverage(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			swept := []asset.Asset{awsRole("arn:role/known"), awsRole("arn:role/new")}
-			_, res, partial, err := analyzeIAM(ctx, tc.store, swept)
+			_, res, partial, err := analyzeIAM(ctx, tc.store, nil, swept)
 			require.NoError(t, err)
 			require.Equal(t, tc.partial, partial != "")
 			if tc.partial {
@@ -233,7 +288,7 @@ func TestAnalyzeIAM_ObservedOrganizationAndServiceLinkedControls(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			swept := []asset.Asset{awsRole(tc.roleID)}
-			_, result, partial, err := analyzeIAM(context.Background(), scpStore{scps: []asset.Asset{tc.scp}}, swept)
+			_, result, partial, err := analyzeIAM(context.Background(), scpStore{scps: []asset.Asset{tc.scp}}, nil, swept)
 			require.NoError(t, err)
 			require.Empty(t, partial)
 			require.True(t, ciem.Graded(swept[0]))

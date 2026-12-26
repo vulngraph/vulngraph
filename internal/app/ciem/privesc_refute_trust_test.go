@@ -2,6 +2,7 @@ package ciem
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -42,4 +43,52 @@ func TestAnalyze_RefusingTrustWritesNoEscalationEdge(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{arn("open")}, dsts)
+}
+
+// An sts:AssumeRole path into another connector's role is refuted by that
+// connector's recent read of its trust policy, as one in the sweep is: no
+// finding, no can_escalate_to edge. A read trust that does not refuse, one read
+// too long ago or by a connector whose latest sync failed, or one not read,
+// leaves the path unknown, each saying which.
+func TestAnalyzeWith_OtherConnectorsTrustRefutes(t *testing.T) {
+	const acct, other = "111111111111", "999999999999"
+	vendor := "arn:aws:iam::" + other + ":role/vendor"
+	holder := "arn:aws:iam::" + acct + ":role/hopper-far"
+	source := roleAsset(holder, map[string]string{"permission_boundary_complete": "true"},
+		identityPolicy(`{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"`+vendor+`\"}`))
+	source.AccountID = acct
+	org := orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true})
+	in := []asset.Asset{source, org}
+	now := time.Now()
+	healthy := func(account string) bool { return account == other }
+	reads := func(trust map[string]string, seen time.Time, ok func(string) bool) ExternalReads {
+		return ExternalReads{Now: now, SyncHealthy: ok, Principals: []asset.Asset{
+			{ID: vendor, Type: "iam_role", Provider: asset.ProviderAWS, AccountID: other, Metadata: trust, LastSeen: seen}}}
+	}
+	refusingTrust := trustNaming("arn:aws:iam::"+other+":role/someone-else", "")
+
+	refusing := reads(refusingTrust, now.Add(-time.Hour), healthy)
+	require.True(t, TrustPolicyRead(refusing.Principals))
+	res := AnalyzeIAMAssetsWith(t.Context(), in, refusing)
+	for _, f := range res.Findings {
+		require.False(t, f.PrincipalID == holder && f.RuleID == "aws-privesc-15", "a recent refusing trust read by its own connector refutes the path")
+	}
+	edges, _ := EscalationEdges(in, res.Paths)
+	require.Empty(t, edges)
+
+	unknown := func(r ExternalReads, want string) {
+		t.Helper()
+		f := findingFor(t, AnalyzeIAMAssetsWith(t.Context(), in, r), holder, "aws-privesc-15")
+		require.Equal(t, EscalationUnknown, f.Escalation)
+		require.Contains(t, f.EscalationDetail, want)
+	}
+	unknown(reads(refusingTrust, now.Add(-30*time.Hour), healthy), vendor+": its trust policy was read 30h0m0s ago, too old to refute")
+	unknown(reads(refusingTrust, now.Add(-time.Hour), func(string) bool { return false }),
+		vendor+": the connector that read its trust policy did not complete its latest sync")
+	unknown(reads(refusingTrust, now.Add(-time.Hour), nil), "did not complete its latest sync")
+	unknown(reads(trustNaming(holder, ""), now.Add(-time.Hour), healthy),
+		vendor+" is in another account, and its trust policy, read by its own connector, does not refuse")
+	unread := reads(map[string]string{}, now, healthy)
+	require.False(t, TrustPolicyRead(unread.Principals))
+	unknown(unread, vendor+" was not read")
 }

@@ -3,12 +3,15 @@ package gcp
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"google.golang.org/api/dns/v1"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
 type dnsAPI interface {
@@ -44,18 +47,55 @@ func (c *gcpDNSClient) ListRecords(ctx context.Context, projectID, zone string) 
 	return records, nil
 }
 
-func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now time.Time) ([]asset.Asset, []asset.Edge, error) {
+// gcpDNSInventory is one project's Cloud DNS read. Superseded maps each id
+// the records were stored under before their id carried the record type
+// (legacyRecordID) to the ids that replace it: each old id names nothing any
+// more, so the sync worker retires the stored one and carries its findings'
+// suppressions and alert episodes to the new ids (collect.Result.Superseded).
+type gcpDNSInventory struct {
+	Assets     []asset.Asset
+	Edges      []asset.Edge
+	Superseded map[string][]string
+}
+
+// terminal is Superseded as the sync worker's proof (collect.Result.Superseded),
+// in id order. Each stored legacy id retires on any sweep, partial too; a
+// project with more of them than the sync's deletion cap retires them over
+// later sweeps once the cap's durable confirmation holds, its findings
+// already carried to the new ids.
+func (inv gcpDNSInventory) terminal() []collect.TerminalAsset {
+	out := make([]collect.TerminalAsset, 0, len(inv.Superseded))
+	for _, id := range slices.Sorted(maps.Keys(inv.Superseded)) {
+		out = append(out, collect.TerminalAsset{ID: id, AssetType: "dns_record", Region: "global", ReplacedBy: inv.Superseded[id]})
+	}
+	return out
+}
+
+// recordID is a record set's asset id. A record set is identified by its name
+// AND type (an A and an AAAA, or a TXT, at one name are separate sets), so
+// both are in the id, as in Route 53's.
+func recordID(projectID, zone, rrType, name string) string {
+	return fmt.Sprintf("%s/dns/%s/%s/%s", projectID, zone, rrType, name)
+}
+
+// legacyRecordID is the id a record set was stored under before recordID: the
+// name alone, so the sets sharing a name overwrote one another. It never
+// equals a recordID (a DNS name holds no "/").
+func legacyRecordID(projectID, zone, name string) string {
+	return fmt.Sprintf("%s/dns/%s/%s", projectID, zone, name)
+}
+
+func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now time.Time) (gcpDNSInventory, error) {
 	zones, err := client.ListZones(ctx, projectID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("collectGCPDNS: list zones: %w", err)
+		return gcpDNSInventory{}, fmt.Errorf("collectGCPDNS: list zones: %w", err)
 	}
 
-	var assets []asset.Asset
-	var edges []asset.Edge
+	var inv gcpDNSInventory
 	for _, zone := range zones {
 		zoneAssetID := fmt.Sprintf("gcp-zone:%s/%s", projectID, zone.Name)
 		zoneName := strings.TrimSuffix(zone.DnsName, ".")
-		assets = append(assets, asset.Asset{
+		inv.Assets = append(inv.Assets, asset.Asset{
 			Type:         "dns_zone",
 			ID:           zoneAssetID,
 			Name:         zoneName,
@@ -69,12 +109,17 @@ func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now tim
 
 		records, err := client.ListRecords(ctx, projectID, zone.Name)
 		if err != nil {
-			return nil, nil, fmt.Errorf("collectGCPDNS: list records zone %s: %w", zone.Name, err)
+			return gcpDNSInventory{}, fmt.Errorf("collectGCPDNS: list records zone %s: %w", zone.Name, err)
 		}
 		for _, rr := range records {
 			name := strings.TrimSuffix(rr.Name, ".")
-			id := fmt.Sprintf("%s/dns/%s/%s", projectID, zone.Name, rr.Name)
-			assets = append(assets, asset.Asset{
+			id := recordID(projectID, zone.Name, rr.Type, rr.Name)
+			if inv.Superseded == nil {
+				inv.Superseded = map[string][]string{}
+			}
+			legacy := legacyRecordID(projectID, zone.Name, rr.Name)
+			inv.Superseded[legacy] = append(inv.Superseded[legacy], id)
+			inv.Assets = append(inv.Assets, asset.Asset{
 				ID:        id,
 				Name:      name,
 				Type:      "dns_record",
@@ -92,7 +137,7 @@ func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now tim
 				DiscoveredAt: now,
 				LastSeen:     now,
 			})
-			edges = append(edges, asset.Edge{
+			inv.Edges = append(inv.Edges, asset.Edge{
 				SrcID:    id,
 				SrcType:  "dns_record",
 				DstID:    zoneAssetID,
@@ -101,7 +146,7 @@ func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now tim
 			})
 		}
 	}
-	return assets, edges, nil
+	return inv, nil
 }
 
 // newDNSClient builds a Cloud DNS client using Application Default Credentials:

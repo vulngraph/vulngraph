@@ -24,6 +24,10 @@ type recordedFindings struct {
 	changes finding.ObservedChanges
 	emitted map[string]bool
 	count   int
+	// moved and alerts carry a re-keyed resource's findings' suppressions
+	// and alert episodes (carryMovedFindings); nil carries none.
+	moved  map[string]string
+	alerts alertStateCarrier
 }
 
 // record stores found chunk by chunk and zeroes each chunk once it is stored,
@@ -48,6 +52,7 @@ func (r *recordedFindings) record(ctx context.Context, rec findingRecorder, carr
 			return fmt.Errorf("record findings: %w", err)
 		}
 		carrySuppressions(ctx, carrier, chunk)
+		carryMovedFindings(ctx, carrier, r.alerts, r.moved, chunk)
 		r.changes.Append(changes)
 		if r.emitted == nil {
 			r.emitted = make(map[string]bool, len(found))

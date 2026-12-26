@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -34,6 +35,42 @@ type assetReader interface {
 	ByIDs(ctx context.Context, ids []string) ([]asset.Asset, error)
 }
 
+// accountSyncReader names the connector that reads each AWS account, and
+// that connector's latest sync (*connector.Service).
+type accountSyncReader interface {
+	AWSConnectorAccounts(ctx context.Context) (map[string]string, error)
+	Get(ctx context.Context, id string) (connector.Connector, error)
+}
+
+// syncHealthy reports, for the accounts of stored, whether the enabled
+// connector that reads each completed its latest sync. Without owners, or when
+// they cannot be read, it trusts no account: a stored trust policy then
+// refutes nothing, and its path stays unknown.
+func syncHealthy(ctx context.Context, owners accountSyncReader, stored []asset.Asset) func(string) bool {
+	if owners == nil {
+		return nil
+	}
+	accounts, err := owners.AWSConnectorAccounts(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("ciem: connector accounts unread; stored trust policies refute nothing this sweep")
+		return nil
+	}
+	healthy := map[string]bool{}
+	for _, a := range stored {
+		id, ok := accounts[a.AccountID]
+		if !ok || healthy[a.AccountID] {
+			continue
+		}
+		c, err := owners.Get(ctx, id)
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("account_id", a.AccountID).Msg("ciem: connector unread; its stored trust policies refute nothing this sweep")
+			continue
+		}
+		healthy[a.AccountID] = c.Enabled && c.SyncStatus == connector.SyncOK
+	}
+	return func(account string) bool { return healthy[account] }
+}
+
 // analyzeIAM runs the CIEM engine over a sweep and stamps each identity's
 // privilege tier, and each AWS role's and user's admin signal, onto assets in
 // place. It runs BEFORE the fingerprint, diff and
@@ -46,7 +83,7 @@ type assetReader interface {
 // unread is set when the organization-evidence read failed, and says so for the
 // connector's note. Candidates remain visible, but the coverage and tier are
 // unknown and cannot resolve findings.
-func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([]asset.Asset, ciem.AnalysisResult, string, error) {
+func analyzeIAM(ctx context.Context, store assetReader, owners accountSyncReader, assets []asset.Asset) ([]asset.Asset, ciem.AnalysisResult, string, error) {
 	// SCPs are collected only by the management connector, so a member
 	// account's own sweep doesn't carry them. Fetch the aws_scp_set asset for
 	// each account present in this sweep and hand them to CIEM so it can cap
@@ -66,14 +103,20 @@ func analyzeIAM(ctx context.Context, store assetReader, assets []asset.Asset) ([
 	}
 	result := ciem.AnalyzeIAMAssets(ctx, input)
 	// An assume-chain path into another account's role is decided against
-	// what that account's connector already read and graded. A failed read
-	// leaves those verdicts unknown.
+	// what that account's connector already read: its trust policy refutes
+	// when read within ciem.ExternalTrustMaxAge by a connector whose latest
+	// sync completed (a second analysis with those rows, only when one was
+	// read), its grade proves. A failed read leaves those verdicts unknown.
 	if ids := result.ExternalTargetIDs(); len(ids) > 0 {
 		if stored, err := store.ByIDs(ctx, ids); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Int("principals", len(ids)).
 				Msg("ciem: assume-chain targets outside this connector could not be read; their escalation verdicts stay unknown")
 			result.ExternalTargetsUnread()
 		} else {
+			if ciem.TrustPolicyRead(stored) {
+				result = ciem.AnalyzeIAMAssetsWith(ctx, input, ciem.ExternalReads{
+					Principals: stored, SyncHealthy: syncHealthy(ctx, owners, stored), Now: time.Now()})
+			}
 			result.ResolveExternalTargets(stored)
 		}
 	}

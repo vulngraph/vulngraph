@@ -15,16 +15,21 @@ type ResourceCounts struct {
 }
 
 // openCountsByResource counts a resource's open findings by severity and
-// KEV in one read. The findings side collapses each id's versions by argMax
-// over the rows of the one resource (a filtered read, so never FINAL), and
-// drops resolved ones as List does; the enrichment side is scoped to the same
-// ids, so neither aggregates the table. Args: the resource id twice.
+// KEV in one read: the set byResourceIDsQuery lists, counted. The candidate
+// subquery prunes to ids that ever had a row on the resource; the findings
+// side then collapses ALL versions of each candidate by argMax (a filtered
+// read, so never FINAL) and keeps an id only while its latest row is still on
+// the resource and open, so a finding that moved off does not count while its
+// stale rows linger. The enrichment side is scoped to the same candidates, so
+// neither aggregates the table. Args: the resource id three times, in text
+// order (candidates, latest resource, enrichment scope).
 const openCountsByResource = `SELECT count() AS total, countIf(f.sev = 'critical') AS critical, countIf(fe.kev != 0) AS kev
 	FROM (
 		SELECT id, argMax(severity, synced_at) AS sev
-		FROM findings WHERE resource_id = ?
+		FROM findings WHERE id IN (SELECT id FROM findings WHERE resource_id = ?)
 		GROUP BY id
-		HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+		HAVING argMax(resource_id, synced_at) = ?
+			AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 	) f
 	LEFT JOIN (
 		SELECT id, argMax(known_exploited, enriched_at) AS kev
@@ -46,7 +51,7 @@ func (r *CHRepo) OpenCountsByResource(ctx context.Context, resourceID string) (R
 			return fmt.Errorf("scan: %w", err)
 		}
 		return rows.Err()
-	}, openCountsByResource, resourceID, resourceID)
+	}, openCountsByResource, resourceID, resourceID, resourceID)
 	if err != nil {
 		return ResourceCounts{}, fmt.Errorf("OpenCountsByResource: %w", err)
 	}

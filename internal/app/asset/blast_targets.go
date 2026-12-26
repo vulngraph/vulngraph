@@ -128,6 +128,14 @@ func (s *Service) blastLowerBound(ctx context.Context, dir Direction, seed Asset
 		if why := BlastLowerBoundOf(assets); why != "" {
 			return why, nil
 		}
+		// A workload whose image set was not all re-read: the graph engine
+		// skips its unconfirmed runs_image edges and says so, and this walk,
+		// which follows them, says the same rather than read as exact.
+		for _, a := range assets {
+			if graphschema.UnconfirmedSource(a.Metadata) {
+				return graphschema.BlastUnconfirmedNote, nil
+			}
+		}
 		why, err := s.unresolvedTargetFloor(ctx, assets)
 		if err != nil || why != "" {
 			return why, err

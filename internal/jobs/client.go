@@ -476,6 +476,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		findings: deps.Findings, checks: deps.Checks, metrics: deps.Metrics,
 		forget: deps.Forget, suppressions: suppressionCarrier(deps.Suppress),
 		inventory: deps.inventoryOverlay(), pending: newCorrelatePendingRepo(pool), runs: runs,
+		alerts: alertCarrierFor(deps.EnrichCache),
 	})
 	// baseSyncInterval mirrors buildPeriodicJobs' own SYNC_INTERVAL-or-default
 	// fallback, so an operator override scales EnqueueWorker's backoff schedule

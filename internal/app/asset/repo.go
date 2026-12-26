@@ -72,12 +72,6 @@ const (
 	// use selectAssetsByIDs, which also narrows the derivation tables.
 	assetArgMaxSelect = assetArgMaxColumns + ` FROM asset_versions_with_derivations`
 
-	// selectAssetByName reads every current row with an exact name match,
-	// newest first — an equality predicate, never a substring scan. See
-	// FindByExactName's doc comment for why this exists as its own query
-	// instead of routing through the free-text Search filter.
-	selectAssetByName = assetArgMaxSelect + ` WHERE name = ? GROUP BY id ORDER BY max(last_seen) DESC LIMIT ?`
-
 	// assetSummary and the List query are NOT here: both apply inventoryReadCond,
 	// which is built from quotedCSV at init, so they are vars (see below).
 
@@ -687,32 +681,6 @@ func (r *CHRepo) GetAsset(ctx context.Context, id string) (Asset, error) {
 		return Asset{}, ErrNotFound
 	}
 	return a, nil
-}
-
-// FindByExactName returns every asset whose name equals name exactly, newest
-// first, bounded by limit. WHERE name = ? is an equality predicate, not a
-// substring scan — see resolveCandidates' comment (service.go) for why
-// ResolveID needs this instead of the free-text Search fallback: an exact-name
-// requirement gains nothing from ILIKE's wildcard cost.
-func (r *CHRepo) FindByExactName(ctx context.Context, name string, limit int) ([]Asset, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	var out []Asset
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			a, err := scanAsset(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, a)
-		}
-		return nil
-	}, selectAssetByName, name, limit)
-	if err != nil {
-		return nil, fmt.Errorf("FindByExactName: %w", err)
-	}
-	return out, nil
 }
 
 // firstDiscoveredAt is the value written to the first_discovered_at column. A

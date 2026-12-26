@@ -92,7 +92,7 @@ components:
             description: Query result with nodes, edges, and truncation flag.
             content:
               application/json:
-                schema: { $ref: '#/components/schemas/GraphResult' }
+                schema: { $ref: '#/components/schemas/CypherResult' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '422': { $ref: '../openapi.yaml#/components/responses/UnprocessableEntity' }
@@ -625,6 +625,7 @@ components:
         public_tier: { type: integer, minimum: 0, maximum: 3, description: "Grades public: 0 not public, 1 possible (configuration permits it, e.g. S3 public-access-block missing/unlocked or a publicly accessible database), 2 confirmed (a public policy, ACL or IAM binding such as allUsers), 3 unknown (the exposure reads failed; neither public nor private)." }
         internet_hops: { type: integer, minimum: -2, maximum: 3, description: "Graph reach distance. -2 means unmeasured (also assumed for an omitted legacy field), -1 means no path within the measured depth, and 0–3 means reachable. Zero may be inherited and does not by itself prove direct public exposure." }
         trust_entry: { type: string, description: "IAM roles only — who can assume the role, from its trust policy: public (wildcard), mixed, federated (IdP-only: Okta/Identity Center/OIDC), cross_account, same_account, service." }
+        running_unknown: { type: boolean, description: "Supply-chain queries only: a container image an exposed workload links only by a runs_image edge its latest sweep did not re-read (an earlier deployment's image, or its unresolved container's), so whether the workload runs it is unknown. Absent when every link was re-read." }
     GraphEdge:
       type: object
       required: [src_id, dst_id, edge_type]
@@ -663,6 +664,24 @@ components:
             type: object
             additionalProperties: true
         result_rows: { type: integer, minimum: 0, description: "Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0." }
+    CypherResult:
+      description: A Cypher query's result plus the notes it cannot carry on its own.
+      allOf:
+        - $ref: '#/components/schemas/GraphResult'
+        - type: object
+          properties:
+            warnings:
+              type: array
+              description: >
+                What the answer leaves out. A query filtering on the AWS role and
+                user admin signal (admin_known, is_admin, admin_unless_scp) says
+                how many principals hold admin policies while only their unread
+                SCPs keep the verdict unconfirmed, or that the count could not be
+                read. A query naming RunsImage or RunsImageAsset says how many of
+                those edges are unconfirmed (confirmed = 'false': the workload's
+                latest sweep did not re-read them), or that the count could not be
+                read. Absent when there is nothing to say.
+              items: { type: string }
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.

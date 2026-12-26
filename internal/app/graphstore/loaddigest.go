@@ -147,6 +147,14 @@ func computeLoadDigest(
 	for i := range edges {
 		topo += edgeDigest(&edges[i])
 	}
+	// The blast adjacency's unconfirmed sources are Topo: a source can turn
+	// unconfirmed with no node column or loaded edge changing, and nothing
+	// rewrites the marker in place.
+	for id := range unconfirmedSources(assets) {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte("unconfirmed\x00" + id))
+		topo += mix64(h.Sum64())
+	}
 
 	// Mix in the shapes and the schema. Distinct multipliers so a row moving between
 	// the node and edge sets cannot cancel out.

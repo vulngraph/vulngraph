@@ -112,6 +112,10 @@ type Node struct {
 	// Okta/Identity Center/OIDC), "cross_account", "same_account", "service".
 	// Empty for non-role nodes. See collect/aws trustEntryClass.
 	TrustEntry string `json:"trust_entry,omitempty"`
+	// RunningUnknown marks a container image a supply-chain query returned
+	// because an exposed workload links it only by a runs_image edge its latest
+	// sweep did not re-read: whether the workload runs it is unknown.
+	RunningUnknown bool `json:"running_unknown,omitempty"`
 	// InternetHops is graph reach distance, independent of the Exposed flag.
 	// A zero-value node (including inventory fallbacks) carries unknown reach.
 	InternetHops ReachDistance `json:"internet_hops"`

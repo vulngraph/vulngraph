@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // SyncMetadataKeys declares every asset metadata key the graph engine loader reads. It is
@@ -58,7 +59,8 @@ var SyncMetadataKeys = []string{
 }
 
 // SyncProjection is what the bulk sync asks asset readers to materialise: the
-// metadata keys above, and no Tags at all.
+// metadata keys above plus every registry ConfirmedBy key (markConfirmed
+// reads those through graphschema, never by literal), and no Tags at all.
 //
 // Tags are skipped because nothing under internal/app/graphstore reads them —
 // the loader's column list (nodeCSVCols) has no tag column, and decoding them
@@ -68,7 +70,7 @@ var SyncMetadataKeys = []string{
 // through different queries, so this narrows only the graph's own read.
 func SyncProjection() asset.SyncProjection {
 	return asset.SyncProjection{
-		MetadataKeys:     SyncMetadataKeys,
+		MetadataKeys:     append(append([]string(nil), SyncMetadataKeys...), graphschema.ConfirmedByKeys()...),
 		SkipTags:         true,
 		EdgePropertyKeys: SyncEdgePropertyKeys(),
 	}

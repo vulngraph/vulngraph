@@ -6323,6 +6323,8 @@ export interface components {
             internet_hops?: number;
             /** @description IAM roles only — who can assume the role, from its trust policy: public (wildcard), mixed, federated (IdP-only: Okta/Identity Center/OIDC), cross_account, same_account, service. */
             trust_entry?: string;
+            /** @description Supply-chain queries only: a container image an exposed workload links only by a runs_image edge its latest sweep did not re-read (an earlier deployment's image, or its unresolved container's), so whether the workload runs it is unknown. Absent when every link was re-read. */
+            running_unknown?: boolean;
         };
         GraphEdge: {
             src_id: string;
@@ -6351,6 +6353,11 @@ export interface components {
         };
         TranslateRequest: {
             natural_language: string;
+        };
+        /** @description A Cypher query's result plus the notes it cannot carry on its own. */
+        CypherResult: components["schemas"]["GraphResult"] & {
+            /** @description What the answer leaves out. A query filtering on the AWS role and user admin signal (admin_known, is_admin, admin_unless_scp) says how many principals hold admin policies while only their unread SCPs keep the verdict unconfirmed, or that the count could not be read. A query naming RunsImage or RunsImageAsset says how many of those edges are unconfirmed (confirmed = 'false': the workload's latest sweep did not re-read them), or that the count could not be read. Absent when there is nothing to say. */
+            warnings?: string[];
         };
         CypherIssue: {
             /** @description Byte offset of the issue in the query. */
@@ -11208,7 +11215,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GraphResult"];
+                    "application/json": components["schemas"]["CypherResult"];
                 };
             };
             400: components["responses"]["BadRequest"];

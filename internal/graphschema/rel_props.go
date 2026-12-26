@@ -43,7 +43,13 @@ var (
 	relPropsManifestOwnership = []Prop{propConfidence, propProvenance,
 		{Name: "path", Type: PropString, Doc: "file in the repo that declares the resource"}}
 
-	relPropsImageRef = []Prop{{Name: "image_ref", Type: PropString, Doc: "the image reference the workload runs, as resolved by the collector"}}
+	propImageRef     = Prop{Name: "image_ref", Type: PropString, Doc: "the image reference the workload runs, as resolved by the collector"}
+	relPropsImageRef = []Prop{propImageRef}
+
+	// relPropsRunsImage carries the edge's confirmation (EdgeType.ConfirmedBy).
+	relPropsRunsImage = []Prop{propImageRef, {Name: PropConfirmed, Type: PropString, Values: []string{"true", "false"},
+		Doc: "false when the workload's latest sweep did not re-read this image (an earlier deployment's, or its unresolved container's): " +
+			"whether it runs is unknown, so a walk counts it as neither running nor stopped"}}
 
 	relPropsDNSMatched = []Prop{{Name: "matched", Type: PropString, Doc: "the DNS record value that resolved to the destination"}}
 

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,6 +90,32 @@ func TestAdminUnconfirmed_Note(t *testing.T) {
 	require.Contains(t, AdminUnconfirmed{Known: true, Users: 1}.Note(), "1 user has admin policies")
 	require.Empty(t, AdminUnconfirmed{Known: true}.Note())
 	require.Contains(t, AdminUnconfirmed{}.Note(), "could not be read")
+}
+
+// POST /api/graph/cypher carries the note MCP run_cypher does: an admin
+// filter says how many principals it cannot match, an unread count says so,
+// and any other query carries no warnings.
+func TestCypherHandler_CarriesUnconfirmedAdminWarning(t *testing.T) {
+	post := func(g *adminGraph, q string) []string {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"query": q})
+		rec := httptest.NewRecorder()
+		NewHandler(NewService(&fakeRepo{}), g).Cypher(rec, httptest.NewRequest(http.MethodPost, "/api/graph/cypher", strings.NewReader(string(body))))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var got struct {
+			Warnings []string `json:"warnings"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		return got.Warnings
+	}
+	counted := &adminGraph{rows: []map[string]any{{"type": "iam_role", "n": float64(2)}}}
+	require.Equal(t, []string{AdminUnconfirmed{Known: true, Roles: 2}.Note()}, post(counted, adminCypher))
+	require.Equal(t, []string{AdminUnconfirmed{}.Note()}, post(&adminGraph{err: errors.New("engine down")}, adminCypher),
+		"an unread count is a warning, never silence")
+	require.Empty(t, post(&adminGraph{}, adminCypher), "no unconfirmed admins: nothing to say")
+	plain := &adminGraph{rows: counted.rows}
+	require.Empty(t, post(plain, "MATCH (a:Asset) RETURN a LIMIT 5"))
+	require.NotContains(t, plain.ran, AdminUnconfirmedCountQuery, "a query without the admin filter costs no count")
 }
 
 func TestNL_CarriesUnconfirmedAdmins(t *testing.T) {

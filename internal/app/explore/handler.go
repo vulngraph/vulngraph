@@ -483,7 +483,37 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("graph cypher failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, h.withAddresses(r.Context(), res))
+	writeJSON(r.Context(), w, http.StatusOK, cypherResponse{
+		graphResultResponse: h.withAddresses(r.Context(), res),
+		Warnings:            cypherAnswerWarnings(r.Context(), h.cypher, req.Query),
+	})
+}
+
+// cypherResponse is POST /api/graph/cypher's answer: the result plus what it
+// cannot say on its own (cypherAnswerWarnings).
+type cypherResponse struct {
+	graphResultResponse
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// cypherAnswerWarnings are the notes a caller's Cypher answer carries, as
+// MCP run_cypher's do: an admin filter cannot match a principal whose admin
+// only its unread SCPs leave unconfirmed, so the answer says how many (or
+// that the count could not be read); and a query naming RunsImage or
+// RunsImageAsset says how many of those edges are unconfirmed.
+func cypherAnswerWarnings(ctx context.Context, runner CypherRunner, query string) []string {
+	var out []string
+	if AppliesIAMAdmin(CypherFilterText(query)) {
+		if note := UnconfirmedAdmins(ctx, runner).Note(); note != "" {
+			out = append(out, note)
+		}
+	}
+	if NamesConfirmedRel(query) {
+		if note := UnconfirmedRunsNote(ctx, runner); note != "" {
+			out = append(out, note)
+		}
+	}
+	return out
 }
 
 // graphSchemaResponse is GET /api/graph/schema: the registry export

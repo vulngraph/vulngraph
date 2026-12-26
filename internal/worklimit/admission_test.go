@@ -193,6 +193,33 @@ func TestHeavyWaitingForHeavyDoesNotReportThrottled(t *testing.T) {
 	require.Zero(t, s.Deferred, "waiting in process is not a deferral")
 }
 
+// A task with no cgroup CPU quota stays at the full cap, so it reached the
+// ready branch and read "memory and CPU are not limiting" with cpu_known false.
+// CPU is stated only as far as it was measured.
+func TestReadyReasonSaysCPUIsNotMeasuredWithoutTelemetry(t *testing.T) {
+	sample := &Sample{At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), MemoryKnown: true, MemoryLimit: 4 << 30, MemoryUsed: 256 << 20}
+	c := New(func() (Sample, error) { return *sample, nil })
+	c.now = func() time.Time { return sample.At }
+	c.Refresh()
+	defer admit(t, c, Graph, queued(t, c, Graph))()
+	refuse(t, c, Correlate, queued(t, c, Correlate))
+	c.Refresh()
+	s := c.Status()
+	require.Equal(t, "ready", s.State)
+	require.False(t, s.CPUKnown)
+	require.Contains(t, s.Reason, "waiting its turn")
+	require.Contains(t, s.Reason, "CPU is not measured")
+	require.NotContains(t, s.Reason, "CPU are not limiting")
+	require.NotContains(t, s.Reason, "CPU is not limiting")
+
+	for _, tc := range []struct {
+		known bool
+		want  string
+	}{{false, "CPU is not measured"}, {true, "CPU is not saturated"}} {
+		require.Equal(t, tc.want, cpuPhrase(tc.known, "not saturated"))
+	}
+}
+
 func TestResourceDrainReportsThrottledAndOrderingDoesNot(t *testing.T) {
 	c, sample := ampleController(t)
 	setUsed(c, sample, 3000*mib)

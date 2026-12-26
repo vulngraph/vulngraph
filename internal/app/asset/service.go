@@ -605,6 +605,20 @@ func (s *Service) AccountsByIDs(ctx context.Context, ids []string) (map[string]s
 	return out, nil
 }
 
+// TypesByIDs returns the type of each id that has an asset row; an id with
+// none is left out.
+func (s *Service) TypesByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+	types, err := s.repo.AccountTypesByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("TypesByIDs: %w", err)
+	}
+	out := make(map[string]string, len(types))
+	for id, at := range types {
+		out[id] = at.Type
+	}
+	return out, nil
+}
+
 // ExistingIDs returns the subset of ids that currently have an asset row — the
 // dangling-finding sweep uses it to distinguish a finding whose
 // resource still exists from one whose resource is gone.

@@ -80,3 +80,37 @@ func TestParseClusterFilter_Limit(t *testing.T) {
 		})
 	}
 }
+
+// A vm_vuln cluster of three resources took its top instance's title, naming
+// one AMI and "1 instance". The title is the prefix every instance shares,
+// with no per-member count or dangling connector.
+func TestClusterTitle(t *testing.T) {
+	const check = "CVE-2026-42508"
+	for _, tc := range []struct {
+		name, top, lo, hi, want string
+	}{
+		{"one title throughout", "Public bucket", "Public bucket", "Public bucket", "Public bucket"},
+		{"fleets on different AMIs",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-0a)",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-05)",
+			"CVE-2026-42508 in snapd 2.78 on 2 instances (ami 1/ami-0d)",
+			"CVE-2026-42508 in snapd 2.78"},
+		{"same count, different AMI",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-0a)",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-05)",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami 1/ami-0d)",
+			"CVE-2026-42508 in snapd 2.78"},
+		{"versions differ mid-word",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami a)",
+			"CVE-2026-42508 in snapd 2.77 on 3 instances (ami b)",
+			"CVE-2026-42508 in snapd 2.78 on 1 instance (ami a)",
+			"CVE-2026-42508 in snapd"},
+		{"one title a prefix of another", "S3 bucket is public", "S3 bucket is public", "S3 bucket is public on 2 buckets", "S3 bucket is public"},
+		{"nothing shared", "Alpha", "Alpha", "Beta", check},
+		{"only a connector shared", "on a", "on a", "on b", check},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, clusterTitle(tc.top, check, tc.lo, tc.hi))
+		})
+	}
+}

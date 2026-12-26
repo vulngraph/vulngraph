@@ -1,5 +1,6 @@
 import type { FindingContext } from "../lib/api";
 import { CONFIDENCE_BAND_TITLE, OUTCOME_META, describeAction, labelAction } from "../lib/actions";
+import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
 
 // ReasoningTrace renders the 7-step layered decision pipeline respond.Decide runs for
 // every finding: blast radius -> context -> reason -> confidence
@@ -44,6 +45,7 @@ export function blastStepDetail(r: Reasoning, live?: LiveBlast): string {
   // A floor (an AWS identity's unmodelled grants, a walk cut at its budget)
   // says so, a zero included: "0 reachable" on a role reads as touches nothing.
   const floor = r.blast_radius_lower_bound_reason;
+  if (floor && blast === 0) return `Blast radius ${BLAST_ZERO_FLOOR} (${floor})${when} — sizes the action and seeds the change fingerprint.${now}`;
   const count = `${floor ? "at least " : ""}${blast} reachable asset${blast === 1 ? "" : "s"}`;
   const why = floor ? ` (a lower bound: ${floor})` : "";
   return `${count}${when}${why} — sizes the action and seeds the change fingerprint.${now}`;

@@ -56,6 +56,7 @@ const notCollectedSpend = {
   connectors_total: 1,
   connectors_reporting: 0,
   connectors_not_priced: 1,
+  connectors_stale: 0,
   daily: [],
   services: [],
   accounts: [],
@@ -310,6 +311,24 @@ test("billed spend is labelled actual, with its source, period and unpriced acco
   // A week across a coverage change is not compared.
   expect(screen.getByText(/Not comparable: the accounts reporting changed/)).toBeInTheDocument();
   expect(screen.getByText("Amazon Simple Storage Service")).toBeInTheDocument();
+});
+
+// The headline read "9 of 9 connectors reporting" while one connector's last
+// collection had failed to store; the server now counts it as stale.
+test("a connector whose last collection failed is not counted as reporting", async () => {
+  useCost(
+    meHandler("viewer"),
+    costAtRiskHandler(),
+    costStatusHandler(true),
+    http.get("/api/cost/summary", () =>
+      HttpResponse.json({ ...collectedSpend, connectors_reporting: 0, connectors_not_priced: 1, connectors_stale: 1 }),
+    ),
+    connectorsHandler,
+  );
+  renderApp("/investigate/cost");
+  expect(
+    await screen.findByText(/0 of 2 connectors reporting · 1 not priced · 1 last collection failed, showing older spend/),
+  ).toBeInTheDocument();
 });
 
 test("no stored spend reads as unknown, never as $0", async () => {

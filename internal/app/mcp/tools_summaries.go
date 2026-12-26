@@ -264,7 +264,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"spend is GET /api/cost/summary: ACTUAL AWS spend from Cost Explorer (kind actual; basis states the metric: amortized cost without credits, refunds and tax, USD) over the last 30 stored days, " +
 			"by day, service and AWS account (each account counted once, whichever connector read it), with window_start/window_end and last_collected_at. " +
 			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
-			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
+			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them; connectors_stale counts those holding spend whose latest collection failed (each connector's outcome says how), so their spend is from an older collection, and connectors_reporting excludes both. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
 			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours, category hygiene (orphaned or forgotten, billed while unused), by reason: " +
 			"unattached_volume (EBS volume attached to nothing; priced per GB-month), unassociated_ip (Elastic IP; priced per hour), " +

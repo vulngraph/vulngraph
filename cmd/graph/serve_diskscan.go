@@ -91,6 +91,9 @@ func (a diskScanStamps) DiskScanStamp(ctx context.Context, id string) (state, ga
 		}
 		return "", "", fmt.Errorf("DiskScanStamp: %w", err)
 	}
+	if !diskscan.IsVM(as.Type) {
+		return "", "", fmt.Errorf("DiskScanStamp: %s is a %s: %w", id, as.Type, diskscan.ErrNotVM)
+	}
 	state, gap, err = a.scans.AssetState(ctx, as.Metadata[finding.ProvenanceConnectorKey], as.Metadata[asset.MetaDiskScan], as.Metadata[asset.MetaDiskScanGap])
 	if err != nil {
 		return "", "", fmt.Errorf("DiskScanStamp: %w", err)

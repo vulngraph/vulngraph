@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +73,8 @@ const topFindingIDExpr = `argMin(id, ` + topInstanceKey + `)`
 const clustersByCheck = `SELECT
 		check_id,
 		argMin(title, ` + topInstanceKey + `)    AS title,
+		min(title)                 AS title_min,
+		max(title)                 AS title_max,
 		argMin(severity, ` + topInstanceKey + `) AS severity,
 		source,
 		argMin(fix, ` + topInstanceKey + `)      AS remediation,
@@ -172,15 +175,18 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cl
 				fixes     uint64
 				proven    uint64
 				unproven  uint64
+				titleMin  string
+				titleMax  string
 			)
 			if err := rows.Scan(
-				&c.CheckID, &c.Title, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
+				&c.CheckID, &c.Title, &titleMin, &titleMax, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
 				&maxScore, &c.WorstBand, &instances, &resources, &kev, &c.LastDetected,
 				&c.GrantedBy, &proven, &unproven, &totalChecks,
 			); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			c.Severity = Severity(severity)
+			c.Title = clusterTitle(c.Title, c.CheckID, titleMin, titleMax)
 			c.MaxScore = maxScore
 			c.Instances = int(instances)
 			c.Resources = int(resources)
@@ -229,6 +235,60 @@ func clustersQuery(f Filter, page ClusterPage) (string, []any) {
 	}
 	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
 	return query, append(args, limit, offset)
+}
+
+// clusterTitle is the title every instance of a cluster shares. A per-resource
+// title ("CVE-X in snapd 2.78 on 1 instance (ami A)") taken from the top
+// instance alone named one AMI and "1 instance" on a row of three resources.
+// lo and hi are the lexicographic min and max titles, so their common prefix
+// is the prefix of every title. It is cut back to whole words, before an
+// unclosed "(", and stripped of a trailing count ("1 instance" describes one
+// member, never the row) and a dangling connector ("on", "in" ...); with
+// nothing shared it is the check id. One title throughout is kept as it is.
+func clusterTitle(top, checkID, lo, hi string) string {
+	if lo == hi {
+		return top
+	}
+	n := 0
+	for n < len(lo) && n < len(hi) && lo[n] == hi[n] {
+		n++
+	}
+	wordEnd := func(s string) bool { return n == len(s) || s[n] == ' ' }
+	p := lo[:n]
+	if !wordEnd(lo) || !wordEnd(hi) {
+		p = p[:max(strings.LastIndexByte(p, ' '), 0)]
+	}
+	if i := strings.LastIndexByte(p, '('); i >= 0 && !strings.Contains(p[i:], ")") {
+		p = p[:i]
+	}
+	words := strings.Fields(p)
+	for {
+		k := len(words)
+		switch {
+		case k == 0:
+			return checkID
+		case danglingTitleWord(words[k-1]) || isCount(words[k-1]):
+			words = words[:k-1]
+		case k >= 2 && isCount(words[k-2]):
+			words = words[:k-2]
+		default:
+			return strings.Join(words, " ")
+		}
+	}
+}
+
+func isCount(w string) bool {
+	_, err := strconv.Atoi(w)
+	return err == nil
+}
+
+// danglingTitleWord is a word a shared title prefix must not end on.
+func danglingTitleWord(w string) bool {
+	switch strings.ToLower(strings.TrimRight(w, ",:;(-")) {
+	case "", "on", "in", "of", "for", "at", "to", "with", "from", "by", "and", "or", "the", "a", "an":
+		return true
+	}
+	return false
 }
 
 // Clusters returns findings grouped by check, worst-score first — the triage

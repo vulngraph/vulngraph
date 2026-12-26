@@ -46,6 +46,7 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			"advisory_check_unread true (a package or github_repo row) means the row's risk_known covers its findings only: whether it or its SBOM packages were checked against advisories is read by get_asset_context (advisory_check), whose risk_known is false when they were not, so a row's 0 findings is not clean until that says checked. " +
 			"known false on a footprint, owner_known false and why_known false mean NOT READ, never zero or none. Binary packages of one source package and version are one row (group, members), with issues deduplicated by CVE. " +
 			"sort=risk or findings, and kev, must_fix, risk_band and min_risk, are cut from the top 2000 resources with findings of the type, else the kind, asked for (estate-wide with neither); the other filters narrow within those, and rank_truncated says the ranking stopped there (always true for an account-limited credential), and rank_unranked_types names the types the ranking and those filters cannot place by their risk (container images: kev, must_fix and min_risk do not select an image by the findings its packages carry, and risk_band never selects one, since the band of its own worst finding is not its band). sort=risk or findings without those finding filters then lists every other matching asset: for risk by the risk score each row shows (graph_base_score), highest first, then by id, assets with no score at all last, ending 10,000 assets past the ranking with tail_truncated and tail_truncated_reason, never as a complete list (a cursor into it is cursor_stale once a sweep republishes or the ranking changes); for findings newest first. " +
+			"environment and owner are decided per asset, so they filter a bounded scan of rows in the page order: scan_partial true (with scan_partial_note) says the scan stopped before the page filled, so a SHORT OR EMPTY page with a next_cursor is not the end and not 'no matches': keep paging until next_cursor is absent. " +
 			"An account-limited credential gets only its accounts' assets, and no owners or footprints (both cross accounts). " +
 			"metadata_omitted maps an asset id to the metadata keys left out of its row because its metadata was over the per-row budget (largest values first); get_asset_context has a larger budget.",
 		InputSchema: objSchema(map[string]any{
@@ -104,6 +105,9 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 				withholdCrossAccount(resp.Items)
 			}
 			out := assetPage{AssetListResponse: resp, MetadataOmitted: map[string][]string{}}
+			if resp.ScanPartial {
+				out.ScanPartialNote = scanPartialNote
+			}
 			trimRows(out.Items, out.MetadataOmitted)
 			return out, nil
 		},

@@ -64,6 +64,35 @@ var unprivilegedClaim = regexp.MustCompile(`(?i)\b(?:not|non|un|isn't|is not)[- 
 // it", "no other assets depend on it".
 var noDependentsClaim = regexp.MustCompile(`(?i)\b(?:nothing|no\s+one|nobody)\s+(?:else\s+)?(?:depends|relies|routes)\s+(?:on|to)\b|\b(?:no|zero|0)\s+(?:known\s+|other\s+|inbound\s+)?dependen(?:ts|cies)\b|\bno\s+(?:other\s+)?(?:assets?|resources?|services?|workloads?)\s+(?:depend|rel(?:y|ies))\s+on\b`)
 
+// claimSentence splits a rationale into the sentences and clauses a claim is
+// read within.
+var claimSentence = regexp.MustCompile(`[.!?;:\n]+`)
+
+// hedgeBefore is a word that, earlier in the same sentence, makes what follows
+// a thing to check or a possibility, not a statement: "confirm that nothing
+// relies on the listener", "it may have no dependents".
+var hedgeBefore = regexp.MustCompile(`(?i)\b(?:confirm|verify|check|ensure|make\s+sure|validate|ask|whether|if|unless|assuming|may|might|could|cannot|can't)\b`)
+
+// unmeasuredSaid is a sentence that says the signal was not measured: "whether
+// anything depends on it could not be read".
+var unmeasuredSaid = regexp.MustCompile(`(?i)\b(?:unknown|unmeasured|unclear|uncertain|not\s+(?:been\s+)?(?:measured|read|known|determined)|could\s+not\s+(?:be\s+)?(?:fully\s+)?(?:read|measured|determined))\b`)
+
+// assertsNoDependents reports a sentence that STATES nothing depends on the
+// resource. An instruction to verify it, a possibility, or a sentence that
+// says dependents were not measured is no such claim: a rationale advising
+// "confirm that nothing relies on the HTTP listener" beside dependents it
+// called unreadable raised a false concern.
+func assertsNoDependents(text string) bool {
+	for _, s := range claimSentence.Split(text, -1) {
+		for _, loc := range noDependentsClaim.FindAllStringIndex(s, -1) {
+			if !hedgeBefore.MatchString(s[:loc[0]]) && !unmeasuredSaid.MatchString(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // unmeasuredClaims returns a concern for each claim the rationale makes about
 // a signal the context left unmeasured: a zero blast radius beside an
 // unmeasured walk, a small or contained one beside a walk that is only a floor
@@ -78,7 +107,7 @@ func unmeasuredClaims(text string, pack ContextPack) []string {
 	if pack.Blast.Known && pack.Blast.LowerBound != "" && (zeroBlastClaim.MatchString(text) || containedClaim.MatchString(text)) {
 		concerns = append(concerns, "rationale describes the blast radius as small or contained, but it is only a floor: "+pack.Blast.LowerBound)
 	}
-	if measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; !measuredNoDependents && noDependentsClaim.MatchString(text) {
+	if measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; !measuredNoDependents && assertsNoDependents(text) {
 		concerns = append(concerns, "rationale says nothing depends on the resource, but its dependents were not measured as zero: "+dependentsState(pack.Impact))
 	}
 	if pack.PrivilegeTier != "" && pack.PrivilegeTier != "standard" && unprivilegedClaim.MatchString(text) {

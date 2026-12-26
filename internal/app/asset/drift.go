@@ -365,11 +365,16 @@ func whyFirstSeen(e DriftEvent) string {
 	return why
 }
 
+// DriftFieldImageTag is the changed field of a container image whose name
+// changed (ImageTagMoved): every surface that lists the event, the drift feed
+// and the estate overview alike, names it so.
+const DriftFieldImageTag = "image_tag"
+
 // ImageTagMoved reports a container_image whose name changed. The image's id
 // is its content digest and its name the tag reference it was pulled by, so
 // the content did not change: the tag pointing at it did.
 func (e DriftEvent) ImageTagMoved() bool {
-	return e.Kind == DriftKindChanged && e.AssetType == "container_image" && e.Field == "name"
+	return e.Kind == DriftKindChanged && e.AssetType == "container_image" && (e.Field == "name" || e.Field == DriftFieldImageTag)
 }
 
 // inferredFrom says how an inferred creation time was inferred, or "" for the
@@ -458,7 +463,7 @@ func whyDriftEvent(e DriftEvent) string {
 		switch e.Field {
 		case "public_ip":
 			return fmt.Sprintf("Asset's public IP changed from %q to %q — verify this reassignment was expected.", e.OldValue, e.NewValue)
-		case "name":
+		case "name", DriftFieldImageTag:
 			if e.FirstRecorded {
 				if e.OldValue == "" {
 					return fmt.Sprintf("Name %q recorded for the first time (it had no name before) — not a rename.", e.NewValue)
@@ -754,6 +759,9 @@ func applyAssetContext(events []DriftEvent, ctxMap map[string]assetCtx) []DriftE
 			continue
 		}
 		ev.AssetType = ac.assetType
+		if ev.ImageTagMoved() {
+			ev.Field = DriftFieldImageTag
+		}
 		ev.Provider = ac.provider
 		ev.AccountID = ac.accountID
 		ev.Region = ac.region

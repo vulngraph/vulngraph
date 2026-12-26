@@ -43,6 +43,7 @@ function fieldLabel(f: string): string {
     public_ip:  "\u{1F310} Public IP",
     private_ip: "Private IP",
     name:       "✏ Name",
+    image_tag:  "Image tag",
     state:      "⚡ State",
     type:       "Type",
     region:     "Region",

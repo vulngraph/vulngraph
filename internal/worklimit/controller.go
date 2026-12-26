@@ -241,19 +241,29 @@ func (c *Controller) Refresh() {
 		} else {
 			c.status.State, c.status.Reason = "ready", "work admitted within configured capacity"
 			if !c.lastOrdered.IsZero() && now.Sub(c.lastOrdered) <= RetryAfter {
-				c.status.Reason = "work is waiting its turn behind earlier work; memory and CPU are not limiting"
+				c.status.Reason = "work is waiting its turn behind earlier work; memory is not limiting; " + cpuPhrase(c.status.CPUKnown, "not limiting")
 			}
 			if !c.lastBusy.IsZero() && now.Sub(c.lastBusy) <= RetryAfter {
-				c.status.State, c.status.Reason = "busy", busyReason
+				c.status.State, c.status.Reason = "busy", busyReason+cpuPhrase(c.status.CPUKnown, "not saturated")
 			}
 			c.status.LimitedSince = time.Time{}
 		}
 	}
 }
 
-// busyReason is the "busy" state's reason: slots full at their configured cap
-// is queueing, not a constraint an operator has to act on.
-const busyReason = "every slot at the configured concurrency cap is in use; work waits its turn in process; memory is below the pressure mark and CPU is not saturated"
+// busyReason begins the "busy" state's reason: slots full at their configured
+// cap is queueing, not a constraint an operator has to act on. cpuPhrase ends it.
+const busyReason = "every slot at the configured concurrency cap is in use; work waits its turn in process; memory is below the pressure mark and "
+
+// cpuPhrase states CPU only as far as it was measured: with no utilization
+// sample (no cgroup CPU quota, or no second sample yet) it says so, never
+// that CPU is not limiting.
+func cpuPhrase(known bool, measured string) string {
+	if !known {
+		return "CPU is not measured"
+	}
+	return "CPU is " + measured
+}
 
 // capFor is the configured concurrency cap of a light class: the limit
 // before any CPU-pressure tuning.
@@ -299,7 +309,7 @@ func (c *Controller) tryAcquire(ctx context.Context, class Class, ticket *waitTi
 		case causeSlots:
 			c.lastBusy = now
 			if c.status.State == "ready" {
-				c.status.State, c.status.Reason = "busy", busyReason
+				c.status.State, c.status.Reason = "busy", busyReason+cpuPhrase(c.status.CPUKnown, "not saturated")
 			}
 		default:
 			c.lastDeferred = now

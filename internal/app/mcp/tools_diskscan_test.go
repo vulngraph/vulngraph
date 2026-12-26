@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -71,6 +72,16 @@ func TestGetDiskScanStatus_UnknownAssetIsInvalidParams(t *testing.T) {
 	h := diskHandler(fakeDiskRuns{}, fakeDiskStamps{err: diskscan.ErrNotFound})
 	resp := rpcCtx(t, viewerCtx(), h, toolCall(t, "get_disk_scan_status", map[string]any{"asset_id": "nope"}))
 	require.NotNil(t, resp.Error)
+}
+
+// A security group answered "disk scanning is off for this VM's connector":
+// an asset with no disk is refused, not described as an unread VM.
+func TestGetDiskScanStatus_NonVMIsInvalidParams(t *testing.T) {
+	h := diskHandler(fakeDiskRuns{}, fakeDiskStamps{err: fmt.Errorf("DiskScanStamp: sg-1 is a security_group: %w", diskscan.ErrNotVM)})
+	resp := rpcCtx(t, viewerCtx(), h, toolCall(t, "get_disk_scan_status", map[string]any{"asset_id": "sg-1"}))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	require.Contains(t, resp.Error.Message, "not a VM")
 }
 
 func TestGetDiskScanStatus_WithoutAssetListsRuns(t *testing.T) {

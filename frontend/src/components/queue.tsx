@@ -7,6 +7,7 @@ import { invalidateQueue, resolveDecision, useResolveDecision } from "../lib/que
 import { SafetyBadge } from "./SafetyBadge";
 import { timeAgo as timeAgoBase } from "../lib/format";
 import { clusterFindingsSearch } from "../lib/findingLinks";
+import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
 import {
   ACTION_CLASSES,
   ACTION_LABELS,
@@ -454,7 +455,7 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
             )}
             {q.blast_radius === 0 && q.blast_radius_known !== false && q.blast_radius_lower_bound && (
               <span className="text-amber" title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled.">
-                blast radius at least 0 (a lower bound)
+                blast radius {BLAST_ZERO_FLOOR}
               </span>
             )}
             {q.blast_radius === 0 && q.blast_radius_known === false && (

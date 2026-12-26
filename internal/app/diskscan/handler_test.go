@@ -148,6 +148,20 @@ func TestGetAsset_UnknownAsset404(t *testing.T) {
 	require.Equal(t, 404, rec.Code)
 }
 
+// An asset with no disk is refused, never described as a VM whose disk was not read.
+func TestGetAsset_NonVM400(t *testing.T) {
+	h := newHandler(&fakeRuns{}, fakeStamps{err: ErrNotVM}, &fakeControl{})
+	rec := serve(t, h.GetAsset, "GET", "/api/assets/sg-1/disk-scan", "GET /api/assets/{id}/disk-scan", "", adminCtx())
+	require.Equal(t, 400, rec.Code)
+	require.Contains(t, rec.Body.String(), "not a VM")
+}
+
+func TestIsVM(t *testing.T) {
+	for typ, want := range map[string]bool{"ec2_instance": true, "azure_vm": true, "gce_instance": true, "security_group": false, "": false} {
+		require.Equal(t, want, IsVM(typ), typ)
+	}
+}
+
 func TestGetConnector_ShowsRoleIdentifierSentenceAndLastRun(t *testing.T) {
 	info := awsInfo()
 	info.Mode = DiskScanModeExistingSnapshots

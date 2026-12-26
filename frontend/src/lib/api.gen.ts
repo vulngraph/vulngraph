@@ -528,7 +528,7 @@ export interface paths {
         };
         /**
          * One VM's disk scan state and the latest result per volume
-         * @description state is scanned (a disk was read and its package list is known), not_enabled (the connector has not opted in; stored volume results are hidden) or none (nothing readable produced an inventory). Volumes with inventory_known false carry a gap and no package count.
+         * @description state is scanned (a disk was read and its package list is known), not_enabled (the connector has not opted in; stored volume results are hidden) or none (nothing readable produced an inventory). Volumes with inventory_known false carry a gap and no package count. An asset that is not a VM (ec2_instance, azure_vm, gce_instance) has no disk and is refused with 400.
          */
         get: operations["getAssetDiskScan"];
         put?: never;
@@ -3331,12 +3331,16 @@ export interface components {
             known: boolean;
             counts: {
                 id: string;
-                /** @description Open findings on the asset. */
+                /** @description Open findings on the asset. 0 and not a measurement when risk_known is false. */
                 finding_count: number;
-                /** @description Highest enriched finding score (0-100); 0 with finding_count 0. */
+                /** @description Highest enriched finding score (0-100); 0 with finding_count 0, or when risk_known is false. */
                 max_score: number;
                 /** @description Score band of the worst finding; absent with no findings. */
                 risk_band?: string;
+                /** @description False when the asset's own rollup is not its risk, as on GET /api/assets/{id}: a container image (its findings are keyed to the packages it ships; read GET /api/assets/{id}/package-findings), or an asset whose open findings are all unscored. finding_count and max_score are then 0 and unknown, never clean. */
+                risk_known: boolean;
+                /** @description Why risk_known is false. Present only then. */
+                risk_unknown_reason?: string;
             }[];
         };
         AssetFacetValue: {
@@ -3908,7 +3912,7 @@ export interface components {
             why?: string;
             old_value?: string;
             new_value?: string;
-            /** @description What field changed. */
+            /** @description What field changed: public_ip, name, public_ip,name, or image_tag for a container image whose tag reference moved (its digest, the id, is unchanged). The estate overview's changes name the same event with the same field. */
             field?: string;
             /** @description True on a name change from a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: the first time a name was read, not a rename. Absent otherwise. */
             first_recorded?: boolean;
@@ -7385,9 +7389,12 @@ export interface components {
             accounts_billed: number;
             /** @description Enabled AWS connectors. */
             connectors_total: number;
+            /** @description Enabled AWS connectors with stored spend whose latest collection succeeded (or has no recorded attempt). */
             connectors_reporting: number;
             /** @description Enabled AWS connectors with no stored spend in the window. */
             connectors_not_priced: number;
+            /** @description Enabled AWS connectors with stored spend whose latest collection failed (store_error included: fetched but not written), so the spend shown is from an older collection. Not counted in connectors_reporting. */
+            connectors_stale: number;
             daily: {
                 /** Format: date */
                 date: string;
@@ -8638,6 +8645,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetDiskScan"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
         };

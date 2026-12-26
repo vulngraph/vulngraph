@@ -411,7 +411,7 @@ const summaryLatestRows = `SELECT sev,band,owner,env,mfc,safe,counted,count() FR
 ) GROUP BY sev,band,owner,env,mfc,safe,counted`
 
 const clustersLatestRows = `SELECT check_id,
- argMin(title,` + topInstanceKey + `),argMin(severity,` + topInstanceKey + `),source,argMin(remediation,` + topInstanceKey + `),uniqExact(remediation),` + topFindingIDExpr + `,max(score),
+ argMin(title,` + topInstanceKey + `),min(title),max(title),argMin(severity,` + topInstanceKey + `),source,argMin(remediation,` + topInstanceKey + `),uniqExact(remediation),` + topFindingIDExpr + `,max(score),
  argMin(score_band,` + topInstanceKey + `),count(),uniqExact(resource_id),max(known_exploited),max(detected_at),
  granted_by,countIf(escalation='` + EscalationProven + `'),countIf(escalation='` + EscalationUnknown + `'),count() OVER ()
  FROM (

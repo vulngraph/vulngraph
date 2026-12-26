@@ -108,6 +108,16 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 		{"nothing depends beside a measured zero", depsZero, "Nothing depends on it (0 dependents).", false},
 		{"unknown said as unknown", depsUnknown, "Its dependents are unknown: DNS outside the connected zones may point at it.", false},
 		{"floor said as a floor", depsFloor, "At least 1 asset depends on it; more may.", false},
+		// The live false concern: dependents said unreadable, then advice to verify.
+		{"advice to confirm beside unknown dependents", depsUnknown,
+			"Whether anything depends on this load balancer could not be fully read, so it may still be in use. Confirm with the owner that the public exposure is intentional and that nothing relies on the HTTP listener.", false},
+		{"verify nothing depends", depsUnknown, "Verify nothing depends on it before removing it.", false},
+		{"check whether no dependents", depsFloor, "Check whether it has no dependents.", false},
+		{"possibility of no dependents", depsUnknown, "It may have no dependents.", false},
+		{"no dependents said as not measured", depsUnknown, "No dependents were found, but its dependents were not measured.", false},
+		{"no dependents said as could not be read", depsUnknown, "Its dependents could not be read, so no dependents is not established.", false},
+		{"a claim in another sentence than the hedge", depsUnknown, "Confirm the owner. Nothing depends on it.", true},
+		{"a claim before a later hedge", depsUnknown, "Nothing depends on it, so confirm the change window with the owner.", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

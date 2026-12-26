@@ -40,7 +40,7 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 		Description: "Inventory changes (new assets, new exposures, removed exposures, changed assets) within a lookback window, newest first, as GET /api/drift/events, " +
 			"each with its open-finding count (findings_known false means the findings were not read, not that there are none: on a container image always, since its findings sit on the packages it ships, as findings_unknown_reason says) and worst score (score_known false means max_score measures nothing: unread, or every open finding is unscored yet). " +
 			"One page at a time: pass next_cursor back as cursor for the next page, present while the window holds more; until ends the window at a time, and kind narrows the read itself, so the limit applies to that kind alone. " +
-			"A changed event with first_recorded true is a name read for the first time (it replaced a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number), not a rename. " +
+			"A changed event with first_recorded true is a name read for the first time (it replaced a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number), not a rename. A changed event with field image_tag is a container image whose tag moved, its digest unchanged, as get_estate_overview names it. " +
 			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means more changes exist than are shown: page on with next_cursor. " +
 			"A page over the response cap is shortened: returned is then the events kept, and next_cursor is left out (response_truncated.next_cursor_dropped) because it would skip the dropped events, so follow its how_to_page rather than stopping. " +
 			"For a credential limited to some accounts, only events of those accounts are returned.",
@@ -64,15 +64,9 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 				}
 				since = d
 			}
-			limit, err := optionalInt(args, "limit")
+			limit, err := limitArg(args, defaultDriftEventsLimit, maxDriftEventsLimit)
 			if err != nil {
 				return nil, fmt.Errorf("list_drift_events: %w", err)
-			}
-			if limit < 0 || limit > maxDriftEventsLimit {
-				return nil, fmt.Errorf("list_drift_events: %w: limit must be between 1 and %d", errInvalidParams, maxDriftEventsLimit)
-			}
-			if limit == 0 {
-				limit = defaultDriftEventsLimit
 			}
 			q, err := driftQuery(args, since, limit)
 			if err != nil {

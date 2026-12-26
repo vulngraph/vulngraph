@@ -76,6 +76,30 @@ func TestSummarize_AnAccountReadByTwoConnectorsCountsOnce(t *testing.T) {
 	require.Equal(t, 2, resp.Connectors[0].Accounts)
 }
 
+// The headline read "9 of 9 connectors reporting" while one connector's
+// latest collection fetched spend and failed to store it. A connector reports
+// only when its latest collection succeeded; a failed one holding older spend
+// is stale.
+func TestSpendResponse_ReportingFollowsTheLatestCollection(t *testing.T) {
+	var rows []CostSnapshot
+	for _, id := range []string{"ok", "empty", "unrecorded", "store", "api"} {
+		rows = append(rows, spendRows(id, "acct-"+id, "Amazon S3", end, 3, 1)...)
+	}
+	connectors := []ConnectorRef{{ID: "ok"}, {ID: "empty"}, {ID: "unrecorded"}, {ID: "store"}, {ID: "api"}, {ID: "none"}}
+	statuses := []CollectStatus{
+		{ConnectorID: "ok", Outcome: OutcomeOK},
+		{ConnectorID: "empty", Outcome: OutcomeEmpty},
+		{ConnectorID: "store", Outcome: OutcomeStoreError},
+		{ConnectorID: "api", Outcome: OutcomeAPIError},
+		{ConnectorID: "none", Outcome: OutcomePermissionDenied},
+	}
+	resp := NewSpendResponse(summarize(rows, connectors, statuses, 30))
+	require.Equal(t, 6, resp.ConnectorsTotal)
+	require.Equal(t, 3, resp.ConnectorsReporting, "ok, empty and a connector with no recorded attempt")
+	require.Equal(t, 2, resp.ConnectorsStale, "store_error and api_error hold spend from an older run")
+	require.Equal(t, 1, resp.ConnectorsUnpriced)
+}
+
 func TestSummarize_TotalsServicesAndWeek(t *testing.T) {
 	var rows []CostSnapshot
 	rows = append(rows, spendRows("c1", "111", "Amazon S3", end, 30, 10)...)

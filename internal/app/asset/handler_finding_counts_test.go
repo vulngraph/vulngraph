@@ -14,8 +14,13 @@ import (
 
 func postFindingCounts(t *testing.T, risk RiskProvider, body string) (int, findingCountsResponse) {
 	t.Helper()
+	return postFindingCountsRepo(t, newFakeRepo(), risk, body)
+}
+
+func postFindingCountsRepo(t *testing.T, repo *fakeRepo, risk RiskProvider, body string) (int, findingCountsResponse) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	NewHandler(NewService(newFakeRepo()), risk).
+	NewHandler(NewService(repo), risk).
 		FindingCounts(rec, httptest.NewRequest(http.MethodPost, "/api/assets/finding-counts", strings.NewReader(body)))
 	var got findingCountsResponse
 	if rec.Code == http.StatusOK {
@@ -34,8 +39,8 @@ func TestFindingCounts(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	require.True(t, got.Known)
 	require.Equal(t, []assetFindingCount{
-		{ID: "a", FindingCount: 3, MaxScore: 72, RiskBand: "high"},
-		{ID: "b"},
+		{ID: "a", FindingCount: 3, MaxScore: 72, RiskBand: "high", RiskKnown: true},
+		{ID: "b", RiskKnown: true},
 	}, got.Counts)
 
 	for name, risk := range map[string]RiskProvider{
@@ -49,6 +54,36 @@ func TestFindingCounts(t *testing.T) {
 			require.Empty(t, got.Counts, "an unread rollup is not zero findings")
 		})
 	}
+}
+
+// The graph table showed "Findings 0" for a container image that ships 976
+// package findings: its own rollup counts none of them. An image's count, and
+// one whose findings are all unscored, is unknown with the reason, never 0; an
+// unread type leaves every count unknown.
+func TestFindingCounts_UnmeasuredRiskIsUnknown(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["img"] = Asset{ID: "img", Type: "container_image"}
+	repo.assets["host"] = Asset{ID: "host", Type: "ec2_instance"}
+	repo.assets["unscored"] = Asset{ID: "unscored", Type: "ec2_instance"}
+	risk := stubRisk{byID: map[string]AssetRisk{
+		"host":     {Count: 2, MaxScore: 40, Band: "medium"},
+		"unscored": {Count: 1, Unscored: 1},
+	}}
+
+	code, got := postFindingCountsRepo(t, repo, risk, `{"ids":["img","host","unscored"]}`)
+	require.Equal(t, http.StatusOK, code)
+	require.True(t, got.Known)
+	require.Equal(t, []assetFindingCount{
+		{ID: "img", RiskUnknownReason: PackageRiskReason},
+		{ID: "host", FindingCount: 2, MaxScore: 40, RiskBand: "medium", RiskKnown: true},
+		{ID: "unscored", RiskUnknownReason: UnscoredRiskReason},
+	}, got.Counts)
+
+	repo.byIDsErr = errors.New("ch down")
+	code, got = postFindingCountsRepo(t, repo, risk, `{"ids":["img","host"]}`)
+	require.Equal(t, http.StatusOK, code)
+	require.False(t, got.Known, "without the types no count can be trusted")
+	require.Empty(t, got.Counts)
 }
 
 func TestFindingCounts_RejectsBadInput(t *testing.T) {

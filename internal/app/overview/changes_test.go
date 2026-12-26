@@ -11,14 +11,15 @@ import (
 
 // Two images pulled by one tag share a display name; their ids (the digests)
 // and what changed tell the rows apart, and a moved tag is named as one, not
-// as a rename.
+// as a rename. The field is the drift read's own (asset.DriftFieldImageTag),
+// so list_drift_events and this feed name one event alike.
 func TestGet_ChangeEventsCarryTheIDAndWhatChanged(t *testing.T) {
 	src, _ := goodSources()
 	src.Drift = fakeDrift{events: []asset.DriftEvent{
 		{Kind: asset.DriftKindChanged, AssetID: "image/sha256:aaa", AssetName: "registry/app:latest", AssetType: "container_image",
-			Field: "name", OldValue: "registry/app:v1", NewValue: "registry/app:latest", DetectedAt: t0},
+			Field: asset.DriftFieldImageTag, OldValue: "registry/app:v1", NewValue: "registry/app:latest", DetectedAt: t0},
 		{Kind: asset.DriftKindChanged, AssetID: "image/sha256:bbb", AssetName: "registry/app:latest", AssetType: "container_image",
-			Field: "name", OldValue: "registry/app:v2", NewValue: "registry/app:latest", DetectedAt: t0},
+			Field: asset.DriftFieldImageTag, OldValue: "registry/app:v2", NewValue: "registry/app:latest", DetectedAt: t0},
 		{Kind: asset.DriftKindChanged, AssetID: "i-0002", AssetName: "web-2", AssetType: "ec2_instance",
 			Field: "name", OldValue: "web-1", NewValue: "web-2", DetectedAt: t0},
 	}}

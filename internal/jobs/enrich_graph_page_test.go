@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -83,31 +84,58 @@ func TestProcessEnrichment_PreloadsTheGraphPageOnce(t *testing.T) {
 	require.True(t, scorer.paged, "scoring reads the page")
 }
 
-// privescPagedGraph answers PrivescBucket from a page its preload read once,
-// and counts the reads a finding makes for its resource alone.
+// privescPagedGraph answers PrivescBucket and IsExposedEdge from a page its
+// preloads read once. It records the resources each preload read, and counts
+// every read whose resource was not in the page its context carries: a read
+// alone, or one answered from another slice's page.
 type privescPagedGraph struct {
-	stubGraphOnly
 	mu       sync.Mutex
-	preloads int
+	preloads [][]string // privesc pages, one per preload, in order
+	exposure [][]string // exposure pages, one per preload, in order
 	alone    int
 }
 
 type privescPageKey struct{}
+type exposurePageKey struct{}
 
-func (g *privescPagedGraph) PreloadPrivescPage(ctx context.Context, _ []string) context.Context {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.preloads++
-	return context.WithValue(ctx, privescPageKey{}, true)
+func pageSet(ids []string) map[string]bool {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
 }
 
-func (g *privescPagedGraph) PrivescBucket(ctx context.Context, _ string) (string, error) {
-	if ctx.Value(privescPageKey{}) == nil {
+func (g *privescPagedGraph) PreloadPrivescPage(ctx context.Context, ids []string) context.Context {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.preloads = append(g.preloads, slices.Clone(ids))
+	return context.WithValue(ctx, privescPageKey{}, pageSet(ids))
+}
+
+func (g *privescPagedGraph) PreloadExposurePage(ctx context.Context, ids []string) context.Context {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.exposure = append(g.exposure, slices.Clone(ids))
+	return context.WithValue(ctx, exposurePageKey{}, pageSet(ids))
+}
+
+func (g *privescPagedGraph) answer(ctx context.Context, key any, id string) {
+	if set, _ := ctx.Value(key).(map[string]bool); !set[id] {
 		g.mu.Lock()
 		g.alone++
 		g.mu.Unlock()
 	}
+}
+
+func (g *privescPagedGraph) PrivescBucket(ctx context.Context, id string) (string, error) {
+	g.answer(ctx, privescPageKey{}, id)
 	return "0", nil
+}
+
+func (g *privescPagedGraph) IsExposedEdge(ctx context.Context, id string) (bool, error) {
+	g.answer(ctx, exposurePageKey{}, id)
+	return false, nil
 }
 
 // countingReader counts the finding reads a page makes.
@@ -162,7 +190,8 @@ func TestProcessEnrichment_FindingReadsAreBoundedPerPage(t *testing.T) {
 		require.NoError(t, (&batchEnrichmentProcessor{worker: w, findings: reader}).processAll(t, t.Context(), inputs))
 		require.Equal(t, 2, reader.reads, "page of %d: one hydrate and one recheck", n)
 		require.Equal(t, 1, reader.rechecks, "page of %d: the recheck is the narrow resolution read", n)
-		require.Equal(t, 1, graph.preloads, "page of %d: one privesc read", n)
+		require.Equal(t, [][]string{{"pkg:deb/example/lib@1.0"}}, graph.preloads, "page of %d: one privesc read", n)
+		require.Equal(t, [][]string{{"pkg:deb/example/lib@1.0"}}, graph.exposure, "page of %d: one exposure read", n)
 		require.Zero(t, graph.alone, "page of %d: no finding reads its resource alone", n)
 	}
 }

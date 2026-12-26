@@ -189,14 +189,22 @@ func (g *graphSignalSource) SignalsByResource(ctx context.Context) (map[string]g
 // finding services. It supplies the two graph-derived inputs for the enrichment
 // fingerprint via two fast point queries.
 type graphCtxSvc struct {
-	assets interface {
-		IsExposedEdge(ctx context.Context, assetID string) (bool, error)
-	}
+	assets   exposureFallback
 	findings privescCounter
 }
 
 func (g *graphCtxSvc) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
-	return g.assets.IsExposedEdge(ctx, resourceID)
+	exposed, err := exposedCH(ctx, g.assets, resourceID)
+	if err != nil {
+		return false, fmt.Errorf("IsExposedEdge: %w", err)
+	}
+	return exposed, nil
+}
+
+// PreloadExposurePage reads the page's confirmed exposure in one call
+// (jobs.ExposurePagePreloader).
+func (g *graphCtxSvc) PreloadExposurePage(ctx context.Context, resourceIDs []string) context.Context {
+	return preloadExposurePage(ctx, g.assets, resourceIDs)
 }
 
 func (g *graphCtxSvc) PrivescBucket(ctx context.Context, resourceID string) (string, error) {

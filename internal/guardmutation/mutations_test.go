@@ -6046,10 +6046,10 @@ var mutations = []Mutation{
 		File: "cmd/graph/engine_blast.go",
 		Old: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
 			"\t\tif err == nil && sig.InternetHops != graphstore.ReachUnknown {\n" +
-			"\t\t\treturn sig.Exposed, nil",
+			"\t\t\treturn sig.Exposed, true",
 		New: "\t\tsig, err := g.graph.TryNodeSignals(ctx, resourceID)\n" +
 			"\t\tif err == nil {\n" +
-			"\t\t\treturn sig.Exposed, nil",
+			"\t\t\treturn sig.Exposed, true",
 		Why: "restores IsExposedEdge trusting err==nil alone from TryNodeSignals — but nodeSignalByID only " +
 			"queries Asset/IamRole, so a pruned or not-yet-loaded resource returns a nil error with the Go " +
 			"zero-value NodeSignals (Exposed=false), and that false negative is then cached in nodeSignalsCache " +
@@ -6091,6 +6091,41 @@ var mutations = []Mutation{
 		Old:  "\t\tctx = p.PreloadPrivescPage(ctx, ids)\n",
 		New:  "\t\t_ = p\n",
 		Why:  "drops the page's privesc read, so each finding counts its resource's privesc findings alone",
+	},
+	{
+		Guard: "TestProcessEnrichment_FindingReadsAreBoundedPerPage", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_batch.go",
+		Old:  "\t\tctx = p.PreloadExposurePage(ctx, ids)\n",
+		New:  "\t\t_ = p\n",
+		Why:  "drops the page's exposure read, so each finding on a package reads its exposed_to_internet edges alone",
+	},
+	{
+		Guard: "TestUpsertVersionsNeverRepeat", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo.go",
+		Old:  "\tif !v.After(r.lastVersion) {\n",
+		New:  "\tif false {\n",
+		Why:  "two Upserts on a clock that stands still stamp the same synced_at, so (source, id, synced_at) no longer names one row",
+	},
+	{
+		Guard: "TestFindingsHaveOneVersionedWriter", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo.go",
+		Old:  "\tnow := r.version()\n",
+		New:  "\tnow := r.now()\n",
+		Why:  "Upsert stamps the raw clock again, which can repeat a version",
+	},
+	{
+		Guard: "TestPreloadExposurePage_OneReadPerPage", Pkg: "./cmd/graph",
+		File: "cmd/graph/exposure_page.go",
+		Old:  "ok && page.read[resourceID] {",
+		New:  "ok && !page.read[resourceID] {",
+		Why:  "stops answering a page resource from the page's one exposure read: every finding re-reads its resource's edges",
+	},
+	{
+		Guard: "TestPreloadExposurePage_FailedReadIsUnmeasured", Pkg: "./cmd/graph",
+		File: "cmd/graph/exposure_page.go",
+		Old:  "\t\tif page.err != nil {\n\t\t\treturn false, fmt.Errorf",
+		New:  "\t\tif page.err != nil && page.exposed == nil {\n\t\t\treturn false, fmt.Errorf",
+		Why:  "a failed exposure page read answers \"not exposed\" instead of unmeasured",
 	},
 	{
 		Guard: "TestSweepCheck_GraphReadsAreBoundedPerPage", Pkg: "./internal/jobs",

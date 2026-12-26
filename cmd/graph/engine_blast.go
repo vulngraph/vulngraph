@@ -31,9 +31,7 @@ type signalGraph interface {
 type engineGraphCtx struct {
 	graph signalGraph
 	// fallbacks when the graph engine is not ready or returns an error
-	assetsFallback interface {
-		IsExposedEdge(ctx context.Context, assetID string) (bool, error)
-	}
+	assetsFallback   exposureFallback
 	findingsFallback privescCounter
 }
 
@@ -62,6 +60,15 @@ func (g *engineGraphCtx) TakeSignalDelta(since uint64) ([]string, uint64, bool) 
 }
 
 func (g *engineGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
+	if exposed, ok := g.engineExposed(ctx, resourceID); ok {
+		return exposed, nil
+	}
+	return exposedCH(ctx, g.assetsFallback, resourceID)
+}
+
+// engineExposed is the graph's exposure answer for resourceID, ok=false when
+// the graph cannot place it.
+func (g *engineGraphCtx) engineExposed(ctx context.Context, resourceID string) (bool, bool) {
 	if g.graph.Ready() {
 		// TryNodeSignals (non-blocking): a cache hit is free; on a miss it returns
 		// ErrPoolBusy immediately when the pool is saturated rather than blocking
@@ -79,10 +86,10 @@ func (g *engineGraphCtx) IsExposedEdge(ctx context.Context, resourceID string) (
 		// check InternetHops() below already applies before trusting its result.
 		sig, err := g.graph.TryNodeSignals(ctx, resourceID)
 		if err == nil && sig.InternetHops != graphstore.ReachUnknown {
-			return sig.Exposed, nil
+			return sig.Exposed, true
 		}
 	}
-	return g.assetsFallback.IsExposedEdge(ctx, resourceID)
+	return false, false
 }
 
 // InternetHops reports the resource's transitive internet reachability from the
@@ -143,6 +150,19 @@ func (g *engineGraphCtx) PreloadPrivescPage(ctx context.Context, resourceIDs []s
 		}
 	}
 	return preloadPrivescPage(ctx, g.findingsFallback, need)
+}
+
+// PreloadExposurePage reads, in one ClickHouse call, the confirmed exposure
+// of the page's resources the graph cannot place, so their findings do not
+// each read it again (jobs.ExposurePagePreloader).
+func (g *engineGraphCtx) PreloadExposurePage(ctx context.Context, resourceIDs []string) context.Context {
+	var need []string
+	for _, id := range resourceIDs {
+		if _, ok := g.engineExposed(ctx, id); !ok {
+			need = append(need, id)
+		}
+	}
+	return preloadExposurePage(ctx, g.assetsFallback, need)
 }
 
 // engineBlastProvider implements respond.BlastRadiusProvider using the retained

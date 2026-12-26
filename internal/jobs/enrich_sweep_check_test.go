@@ -255,34 +255,46 @@ func TestSweepCheckDirtyRowsAreRehydratedBeforeScoring(t *testing.T) {
 }
 
 // A drift page reads its graph inputs once per enrich-page-sized slice, never
-// once per finding: every finding below sits on one package, which the graph
-// cannot answer, and its privesc count is read once per slice. Resolved
-// findings need no check and start no read of their own.
+// once per finding: the findings below sit on packages the graph cannot place,
+// each slice reads exactly its own resources' privesc counts and exposure, and
+// every finding answers from its own slice's read. Resolved findings need no
+// check and start no read of their own.
 func TestSweepCheck_GraphReadsAreBoundedPerPage(t *testing.T) {
 	const n = 2*enrich.MaxBatchFindings + 44
 	reader := &sweepCheckReader{rows: map[string]finding.Finding{}}
 	var ids []string
+	var want [][]string
 	for i := range n {
 		id := fmt.Sprintf("id-%04d", i)
 		ids = append(ids, id)
-		reader.rows[id] = finding.Finding{ID: id, Source: "supply_chain", ResourceID: "pkg:npm/example@1.0.0", Score: 30}
+		resource := fmt.Sprintf("pkg:npm/p%d@1.0.0", i/50) // packages span slice boundaries
+		reader.rows[id] = finding.Finding{ID: id, Source: "supply_chain", ResourceID: resource, Score: 30}
+		if i%enrich.MaxBatchFindings == 0 {
+			want = append(want, nil)
+		}
+		if last := &want[len(want)-1]; !slices.Contains(*last, resource) {
+			*last = append(*last, resource)
+		}
 	}
 	graph := &privescPagedGraph{}
 	worker := &EnrichWorker{cache: &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}, graph: graph, now: func() time.Time { return gateNow }}
 	checker := &enrichmentSweepChecker{worker: worker, findings: reader}
 	_, err := checkTestIDs(checker, t.Context(), "supply_chain", ids)
 	require.NoError(t, err)
-	require.Equal(t, 3, graph.preloads, "one privesc read per slice of %d findings", enrich.MaxBatchFindings)
-	require.Zero(t, graph.alone, "no finding reads its resource alone")
+	require.Len(t, want, 3)
+	require.Equal(t, want, graph.preloads, "one privesc read per slice of %d findings, of that slice's resources", enrich.MaxBatchFindings)
+	require.Equal(t, want, graph.exposure, "one exposure read per slice, of that slice's resources")
+	require.Zero(t, graph.alone, "every finding answers from its own slice's read")
 
 	for id, f := range reader.rows {
 		f.ResolvedAt = gateNow
 		reader.rows[id] = f
 	}
-	graph.preloads = 0
+	graph.preloads, graph.exposure = nil, nil
 	_, err = checkTestIDs(checker, t.Context(), "supply_chain", ids)
 	require.NoError(t, err)
-	require.Zero(t, graph.preloads, "resolved findings read no graph inputs")
+	require.Empty(t, graph.preloads, "resolved findings read no graph inputs")
+	require.Empty(t, graph.exposure)
 	require.Zero(t, graph.alone)
 }
 

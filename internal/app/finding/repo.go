@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -133,6 +134,9 @@ func effectiveLimit(requested int) int {
 type CHRepo struct {
 	ch  *db.CH
 	now func() time.Time // synced_at source; injectable for deterministic tests
+	// lastVersion is the last synced_at an Upsert stamped (version).
+	versionMu   sync.Mutex
+	lastVersion time.Time
 	// checkMembers is OpenByChecks' per-check cap (MaxCheckMembers).
 	checkMembers int
 }
@@ -189,7 +193,7 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 	ctx, cancel := db.WithWriteBudget(ctx, findingWriteBudget)
 	defer cancel()
 	findings = lastPerIdentity(ctx, findings)
-	now := r.now()
+	now := r.version()
 	for start := 0; start < len(findings); {
 		end := dbutil.CHWriteBatchEnd(findings, start, findingWriteBytes)
 		chunk := findings[start:end]
@@ -213,6 +217,22 @@ func (r *CHRepo) Upsert(ctx context.Context, findings []Finding) error {
 		start = end
 	}
 	return nil
+}
+
+// version is the synced_at of one Upsert: the clock, moved one nanosecond
+// past the previous Upsert's when the clock has not advanced (a coarse or
+// stepped-back clock), so this process never stamps two writes with the same
+// version. A version names one row of an identity: readers that cache a row
+// by (source, id, synced_at) rely on it (ADR 115).
+func (r *CHRepo) version() time.Time {
+	r.versionMu.Lock()
+	defer r.versionMu.Unlock()
+	v := r.now()
+	if !v.After(r.lastVersion) {
+		v = r.lastVersion.Add(time.Nanosecond)
+	}
+	r.lastVersion = v
+	return v
 }
 
 // lastPerIdentity keeps the last row of each (source, id) in the call.

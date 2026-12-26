@@ -132,10 +132,19 @@ type PrivescPagePreloader interface {
 	PreloadPrivescPage(ctx context.Context, resourceIDs []string) context.Context
 }
 
+// ExposurePagePreloader is a GraphContextProvider that reads the ClickHouse
+// confirmed exposure of a whole page's resources in one call. The context it
+// returns answers IsExposedEdge for those resources; a failed read leaves them
+// unmeasured, never "not exposed".
+type ExposurePagePreloader interface {
+	PreloadExposurePage(ctx context.Context, resourceIDs []string) context.Context
+}
+
 // preloadGraphPage reads the page's graph context when the provider can
 // batch it (the in-process engine reads each finding's as it goes), then the
-// privesc counts the graph does not answer, so no finding reads its resource
-// alone. The privesc read runs second because it asks the page's graph first.
+// privesc counts and the exposure the graph does not answer, so no finding
+// reads its resource alone. The ClickHouse reads run after the graph read
+// because they ask the page's graph first.
 func (w *EnrichWorker) preloadGraphPage(ctx context.Context, rows []finding.Finding) context.Context {
 	ids := pageResourceIDs(rows)
 	if len(ids) == 0 {
@@ -146,6 +155,9 @@ func (w *EnrichWorker) preloadGraphPage(ctx context.Context, rows []finding.Find
 	}
 	if p, ok := w.graph.(PrivescPagePreloader); ok {
 		ctx = p.PreloadPrivescPage(ctx, ids)
+	}
+	if p, ok := w.graph.(ExposurePagePreloader); ok {
+		ctx = p.PreloadExposurePage(ctx, ids)
 	}
 	return ctx
 }

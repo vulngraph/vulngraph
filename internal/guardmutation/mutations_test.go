@@ -12165,6 +12165,13 @@ var mutations = []Mutation{
 		Why:  "a tool whose pages names a field its result does not hold keeps next_cursor on a capped page, so every page skips the rows the cap cut",
 	},
 	{
+		Guard: "TestSetConnectorSyncResult_InterruptionKeepsTheNote", Pkg: "./internal/app/connector",
+		File: "internal/db/queries/connector.sql",
+		Old:  "        WHEN sync_error <> '' THEN sqlc.arg('sync_error')::text || '; the last finished sync noted: ' || sync_error\n",
+		New:  "        WHEN sync_error <> '' THEN sqlc.arg('sync_error')::text\n",
+		Why:  "an interrupted sync overwrites the partial note of the last finished sync, so the reason a scope stays partial disappears",
+	},
+	{
 		Guard: "TestListPendingRanksByClassBeforeTheLimit", Pkg: "./internal/app/govern",
 		File: "internal/db/queries/reasoncache.sql",
 		Old:  "ORDER BY CASE plan_action_class\n    WHEN 'isolate' THEN 0 WHEN 'destroy' THEN 1 WHEN 'remediate' THEN 2 WHEN 'modify' THEN 3\n    WHEN 'observe' THEN 5 ELSE 4 END,\n  decided_at DESC\nLIMIT $1;",

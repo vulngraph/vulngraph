@@ -142,6 +142,23 @@ func TestNarrativeKeepsModeledArrivalSeparateFromOnwardBlast(t *testing.T) {
 	}
 }
 
+// A walk that reached nothing but is only a floor is unmeasured, never "no
+// reachable assets": a role whose reach the graph does not model does not
+// read as touching nothing.
+func TestBuildNarrative_ZeroBlastFloorIsUnmeasured(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding: finding.Finding{Title: "Credentials exfiltrated", ResourceID: "role", Score: 80},
+		Blast:   respond.BlastSummary{Known: true, LowerBound: "data-plane access an identity policy grants is not modelled"},
+	}
+	n := buildNarrative(pack)
+	if strings.Contains(n, "no reachable assets") {
+		t.Errorf("a floor of 0 reads as clean: %s", n)
+	}
+	if !strings.Contains(n, "blast radius is unmeasured") || !strings.Contains(n, "a lower bound: data-plane access") {
+		t.Errorf("missing the floor and its reason: %s", n)
+	}
+}
+
 // A title that already ends in a full stop joins the subject as one sentence.
 func TestBuildNarrative_SentenceTitleJoinsSubject(t *testing.T) {
 	for _, title := range []string{

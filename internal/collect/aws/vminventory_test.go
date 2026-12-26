@@ -28,6 +28,82 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// The two snapd entries a production Ubuntu 24.04 host's AWS:Application
+// list carries: the deb, and the snap snapd installs itself as. The snap is
+// never read as a package, with or without its deb twin.
+func TestSSMEntryPackage_SnapIsNotADeb(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	debEntry := map[string]string{"Name": "snapd", "PackageId": "snapd_2.78+ubuntu24.04_amd64.deb", "Version": "2.78+ubuntu24.04", "Architecture": "x86_64", "ApplicationType": "devel"}
+	snapEntry := map[string]string{"Name": "snapd", "PackageId": "pkg:snap/canonical**/snapd@2.78", "Version": "2.78", "Architecture": "", "Publisher": "canonical**", "ApplicationType": "admin"}
+
+	_, ok := ssmEntryPackage(noble, snapEntry)
+	require.False(t, ok, "a snap never becomes a deb purl")
+	deb, ok := ssmEntryPackage(noble, debEntry)
+	require.True(t, ok)
+	require.Equal(t, "pkg:deb/ubuntu/snapd@2.78+ubuntu24.04", pkginventory.PURL(deb.pkg))
+
+	fake := &fakeSSM{
+		nodes:    []ssmtypes.InstanceInformation{linuxNode("i-noble", "Ubuntu", "24.04")},
+		entries:  map[string][]map[string]string{"i-noble": {debEntry, snapEntry}},
+		captured: map[string]string{"i-noble": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)},
+		pageSize: 50,
+	}
+	got, err := collectSSMInventory(context.Background(), fake, newInventoryCache(), freshBudget(), "acct/eu-west-1", allAdvisory, time.Now())
+	require.NoError(t, err)
+	require.Len(t, got["i-noble"].pkgs, 1)
+	require.Equal(t, "2.78+ubuntu24.04", got["i-noble"].pkgs[0].Version)
+}
+
+// One deb name at two versions is dpkg's package and another installer's:
+// the snap-installed snapd (2.78) beside the deb (2.78+ubuntu24.04) raised
+// every snapd finding twice on the host. Only dpkg's entry is kept; what the
+// signs cannot single out, and every rpm inventory, is kept whole.
+func TestDpkgOnly(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	deb := func(name, version, packageID string) ssmPackage {
+		return ssmPackage{pkg: pkginventory.InstalledPackage{Ecosystem: noble, Name: name, Version: version}, packageID: packageID}
+	}
+	versions := func(pkgs []pkginventory.InstalledPackage) []string {
+		var out []string
+		for _, p := range pkgs {
+			out = append(out, p.Name+"@"+p.Version)
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		read []ssmPackage
+		want []string
+	}{
+		"the snap beside the deb": {
+			[]ssmPackage{deb("snapd", "2.78", ""), deb("snapd", "2.78+ubuntu24.04", "snapd_2.78+ubuntu24.04_amd64.deb"), deb("bash", "5.2.21-2ubuntu4", "")},
+			[]string{"snapd@2.78+ubuntu24.04", "bash@5.2.21-2ubuntu4"},
+		},
+		"without a .deb PackageId the version shape proves nothing": {
+			[]ssmPackage{deb("snapd", "2.78", ""), deb("snapd", "2.78+ubuntu24.04", "")},
+			[]string{"snapd@2.78", "snapd@2.78+ubuntu24.04"},
+		},
+		"every entry with a .deb PackageId stays": {
+			[]ssmPackage{deb("tool", "1.0-1", "tool_1.0-1_amd64.deb"), deb("tool", "1.0-2", "tool_1.0-2_amd64.deb")},
+			[]string{"tool@1.0-1", "tool@1.0-2"},
+		},
+		"one version on two architectures": {
+			[]ssmPackage{deb("libc6", "2.39-0ubuntu8", ""), deb("libc6", "2.39-0ubuntu8", "")},
+			[]string{"libc6@2.39-0ubuntu8", "libc6@2.39-0ubuntu8"},
+		},
+		"an rpm inventory is kept whole": {
+			[]ssmPackage{
+				{pkg: pkginventory.InstalledPackage{Ecosystem: "Red Hat:9", Name: "kernel", Version: "5.14.0-1.el9"}},
+				{pkg: pkginventory.InstalledPackage{Ecosystem: "Red Hat:9", Name: "kernel", Version: "5.14.0-2.el9"}},
+			},
+			[]string{"kernel@5.14.0-1.el9", "kernel@5.14.0-2.el9"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, versions(dpkgOnly(tc.read)))
+		})
+	}
+}
+
 // fakeSSM serves DescribeInstanceInformation from nodes and ListInventoryEntries
 // from entries (per instance, paged by pageSize).
 type fakeSSM struct {

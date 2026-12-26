@@ -121,6 +121,30 @@ func TestEvaluate_AFloorOnlyProvesAtLeast(t *testing.T) {
 	assert.True(t, Lookup(map[string]any{"n": float64(3), "n_truncated": true}, "n").Floor)
 }
 
+// The finding context marks its floors in its own shapes. A walk that reached
+// nothing but is only a floor must not pass "blast.count equals 0".
+func TestLookup_FindingContextFloors(t *testing.T) {
+	doc := map[string]any{
+		"blast": map[string]any{"count": float64(0), "known": true, "lower_bound": true, "lower_bound_reason": "grants not modelled"},
+		"cut":   map[string]any{"count": float64(80), "known": true, "lower_bound": false, "truncated": true},
+		"exact": map[string]any{"count": float64(2), "known": true, "lower_bound": false, "truncated": false},
+		"reasoning": map[string]any{
+			"blast_radius": float64(4), "blast_radius_known": true, "blast_radius_lower_bound_reason": "an identity's reach is a floor",
+		},
+		"impact": map[string]any{"dependents": float64(1), "dependents_known": true, "dependents_lower_bound": true},
+	}
+	for _, path := range []string{"blast.count", "cut.count", "reasoning.blast_radius", "impact.dependents"} {
+		obs := Lookup(doc, path)
+		require.Truef(t, obs.Known && obs.Floor, "%s is a floor", path)
+		got, _ := Evaluate(obs, nil, PredEquals, obs.Value)
+		require.Equalf(t, ResultUnknown, got, "%s equals on a floor", path)
+	}
+	require.False(t, Lookup(doc, "exact.count").Floor)
+	require.False(t, Lookup(doc, "blast.known").Floor, "the enclosing flags bound counts, not every field")
+	got, _ := Evaluate(Lookup(doc, "blast.known"), nil, PredEquals, true)
+	require.Equal(t, ResultPass, got)
+}
+
 // Every predicate, on every degraded input, is something other than a pass:
 // the zero Observation and a read failure are never read as clean.
 func TestEvaluate_UnknownIsNeverAPass(t *testing.T) {

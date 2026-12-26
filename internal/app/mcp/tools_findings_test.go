@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +33,10 @@ type memFindingRepo struct {
 	accounts map[string]string // resource id -> account
 	sum      finding.Summary
 	sources  []string // source of each Summary call
+	// rescored is what EnrichedSince answers; walkStarts records its calls.
+	rescored   bool
+	rescoreErr error
+	walkStarts []time.Time
 }
 
 func (m *memFindingRepo) Summary(_ context.Context, f finding.Filter) (finding.Summary, error) {
@@ -74,6 +79,11 @@ func (m *memFindingRepo) List(_ context.Context, f finding.Filter) ([]finding.Fi
 	if f.Cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(f.Cursor)
 		parts := strings.SplitN(string(raw), "|", 3)
+		if len(parts) == 3 && parts[0] == "t" {
+			// A score cursor with its walk start before the id.
+			_, id, _ := strings.Cut(parts[2], "|")
+			parts[0], parts[2] = "s", id
+		}
 		wantMode := "d"
 		switch {
 		case f.SortByScore:
@@ -99,6 +109,11 @@ func (m *memFindingRepo) List(_ context.Context, f finding.Filter) ([]finding.Fi
 		rows = rows[:limit]
 	}
 	return rows, nil
+}
+
+func (m *memFindingRepo) EnrichedSince(_ context.Context, t time.Time) (bool, error) {
+	m.walkStarts = append(m.walkStarts, t)
+	return m.rescored, m.rescoreErr
 }
 
 func contains(xs []string, x string) bool {
@@ -400,9 +415,61 @@ func TestListFindings_MatchesRESTList(t *testing.T) {
 			require.Equal(t, http.StatusOK, status)
 			got := callListFindings(t, viewerCtx(), h, tc.args)
 			assert.Equal(t, wantIDs, got.ids)
-			assert.Equal(t, wantNext, got.next)
+			assert.Equal(t, cursorPosition(t, wantNext), cursorPosition(t, got.next))
 		})
 	}
+}
+
+// cursorPosition is a cursor without a score walk's start, which each read
+// stamps with its own clock: the row it resumes after.
+func cursorPosition(t *testing.T, cursor string) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	require.NoError(t, err)
+	parts := strings.SplitN(string(raw), "|", 4)
+	if parts[0] == "t" {
+		return "s|" + parts[1] + "|" + parts[3]
+	}
+	return string(raw)
+}
+
+// A score walk whose findings were re-scored after its first page says so on
+// every later page, so a caller never takes the pages for the whole set; the
+// first page, and a walk in first-seen order, are not checked.
+func TestListFindings_FlagsAScoreWalkThatMoved(t *testing.T) {
+	repo := testFindings()
+	h, _ := findingsHandler(repo)
+	call := func(args map[string]any) map[string]any {
+		return fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "list_findings", args)))
+	}
+	first := call(map[string]any{"limit": 2})
+	assert.NotContains(t, first, "score_order_moved")
+	require.Empty(t, repo.walkStarts, "a first page has no walk to check")
+
+	cursor := first["next_cursor"].(string)
+	assert.NotContains(t, call(map[string]any{"limit": 2, "cursor": cursor}), "score_order_moved", "nothing re-scored")
+	require.Len(t, repo.walkStarts, 1)
+	assert.WithinDuration(t, time.Now(), repo.walkStarts[0], 15*time.Minute, "the check reads back from the walk's first page")
+
+	repo.rescored = true
+	moved := call(map[string]any{"limit": 2, "cursor": cursor})
+	assert.Equal(t, true, moved["score_order_moved"])
+	assert.Contains(t, moved["how_to_enumerate"], "sort=detected")
+
+	repo.rescored, repo.rescoreErr = false, errors.New("ch down")
+	failed := call(map[string]any{"limit": 2, "cursor": cursor})
+	assert.Equal(t, true, failed["score_order_moved"], "a failed check is not an order that held, and the page is still served")
+	assert.Contains(t, failed["how_to_enumerate"], "sort=detected")
+	repo.rescoreErr = nil
+
+	legacy := finding.EncodeCursor(finding.Finding{ID: "f2", Score: 70}, true)
+	repo.rescored = false
+	assert.Equal(t, true, call(map[string]any{"limit": 2, "cursor": legacy})["score_order_moved"],
+		"a cursor without its walk start cannot show the order held")
+
+	detected := call(map[string]any{"limit": 2, "sort": "detected"})
+	repo.rescored = true
+	assert.NotContains(t, call(map[string]any{"limit": 2, "sort": "detected", "cursor": detected["next_cursor"]}), "score_order_moved")
 }
 
 // What the REST list refuses with 400, the tool refuses as invalid params.

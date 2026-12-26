@@ -214,7 +214,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "IDIn": {[]string{"f1"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
-		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, false},
+		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, false}, "WalkStart": {now, false},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify every filter's enrichment dependency")
 	q, _, err := listKeysQuery(Filter{})
@@ -251,7 +251,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "IDIn": {[]string{"f1"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
-		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true},
+		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true}, "WalkStart": {now, true},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before extending the merge policy")
 	require.True(t, unfilteredScorePage(Filter{SortByScore: true}))
@@ -341,7 +341,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		"CVEIn": {[]string{"CVE-2024-0001"}, false}, "ResourceAccountIn": {[]string{"111"}, false},
 		"CheckIDIn": {[]string{"check"}, false}, "IDIn": {[]string{"f1"}, false}, "Category": {"audit", false},
 		"Provider": {"gcp", false}, "Search": {"flow log", false},
-		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true},
+		"LiveOnly": {true, false}, "ExcludedScopes": {[]ExcludedScope{{ConnectorID: "c", Region: "r"}}, true}, "WalkStart": {now, true},
 	}
 	require.Len(t, cases, reflect.TypeFor[Filter]().NumField(), "classify new filters before the shortcut serves them")
 	for name, tc := range cases {

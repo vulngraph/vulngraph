@@ -94,6 +94,9 @@ type (
 	}
 	FindingLister interface {
 		List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
+		// ScoreOrderMoved reports whether a score-sorted page read from a
+		// cursor may have skipped or repeated rows (finding.Service).
+		ScoreOrderMoved(ctx context.Context, f finding.Filter) (bool, error)
 	}
 	// FindingContextReader assembles the full per-finding context (reasoning,
 	// blast radius, provenance, factors, peers). findingctx.Service implements it.

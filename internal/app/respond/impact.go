@@ -83,7 +83,7 @@ type FixLocation struct {
 // dependentsKnown is whether dependents was actually read (see dependentsOf);
 // a seed whose collector could not read its inbound edges is unknown either way.
 func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, dependentsKnown bool) ImpactAssessment {
-	imp := ImpactAssessment{FixLocation: fixLocationOf(pack.Provenance)}
+	imp := ImpactAssessment{FixLocation: fixLocationOf(pack.Provenance, pack.Finding.ResourceType)}
 
 	// Dependents: distinct source assets across the inbound dependent edges.
 	seen := map[string]bool{}
@@ -207,18 +207,26 @@ func dependentReasons(dependents []asset.Edge) string {
 // caveat for any link below high confidence. Several equally linked repos
 // resolve to unknown, never to the console: one of them may well deploy the
 // resource, and a console change would then be reverted (assessImpact says so
-// in a signal). Otherwise, if we know the cloud account, point at the console;
-// else unknown.
-func fixLocationOf(p Provenance) FixLocation {
+// in a signal). Software (an image or a package) is rebuilt and redeployed,
+// never changed in a console (softwareFixLocation). Otherwise, if we know the
+// cloud account, point at the console; else unknown.
+func fixLocationOf(p Provenance, resourceType string) FixLocation {
+	software := asset.KindOf(resourceType) == asset.KindSoftware
 	if p.SourceCandidates > 1 {
 		return FixLocation{Kind: FixUnknown}
 	}
 	if p.SourceRepo != "" {
 		hint := fmt.Sprintf("Change the configuration in %s and redeploy", p.SourceRepo)
+		if software {
+			hint = fmt.Sprintf("Rebuild it from %s and redeploy what runs it", p.SourceRepo)
+		}
 		if p.SourceConfidence != asset.OwnerConfidenceHigh {
 			hint += " (link is " + weakLinkDetail(p) + " — verify it is the right repo)"
 		}
 		return FixLocation{Kind: FixSourceRepo, Repo: p.SourceRepo, Confidence: p.SourceConfidence, Hint: hint}
+	}
+	if software {
+		return softwareFixLocation(p.Routed)
 	}
 	if p.AccountID != "" {
 		hint := "No IaC owner found — apply directly"
@@ -233,6 +241,26 @@ func fixLocationOf(p Provenance) FixLocation {
 		return FixLocation{Kind: FixCloudConsole, Account: p.AccountID, Region: p.Region, Hint: hint}
 	}
 	return FixLocation{Kind: FixUnknown}
+}
+
+// softwareFixLocation is where software with no deploying repo is fixed. The
+// repository its owner was routed to (the one that declares it) is where it
+// is rebuilt, with a caveat below high confidence; with no such repository
+// the location is unknown, never a console, which cannot change an image.
+func softwareFixLocation(routed RoutedOwner) FixLocation {
+	repo, ok := strings.CutPrefix(routed.Team, "repo:")
+	if !ok || repo == "" || routed.Source != string(asset.OwnerSourceIaC) {
+		return FixLocation{Kind: FixUnknown, Hint: "Rebuild it with a fixed version and redeploy what runs it; no source repository is linked to it"}
+	}
+	hint := "Rebuild it from " + repo + ", the repository that declares it, and redeploy what runs it"
+	if routed.Confidence != asset.OwnerConfidenceHigh {
+		conf := routed.Confidence
+		if conf == "" {
+			conf = "unstated"
+		}
+		hint += " (the link to the repository is " + conf + " confidence — verify it is the right repo)"
+	}
+	return FixLocation{Kind: FixSourceRepo, Repo: repo, Confidence: routed.Confidence, Hint: hint}
 }
 
 // PromptLines renders the impact context for the reasoner prompt: dependents,

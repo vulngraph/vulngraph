@@ -26,6 +26,10 @@ func (r recordingAssets) List(_ context.Context, f asset.Filter) ([]asset.Asset,
 
 type recordingFindings struct{ got *finding.Filter }
 
+func (recordingFindings) ScoreOrderMoved(context.Context, finding.Filter) (bool, error) {
+	return false, nil
+}
+
 func (r recordingFindings) List(_ context.Context, f finding.Filter) ([]finding.Finding, error) {
 	*r.got = f
 	return nil, nil

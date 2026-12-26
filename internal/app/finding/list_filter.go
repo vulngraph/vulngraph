@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -84,6 +85,16 @@ func ParseListFilter(q url.Values) (Filter, error) {
 	}
 	if f.Environment != "" && !validEnvironments[f.Environment] {
 		return Filter{}, errors.New("environment must be one of prod, staging, dev, unknown")
+	}
+	switch {
+	case f.SortByScore && f.Cursor != "":
+		c, err := decodeCursor(f.Cursor, true)
+		if err != nil {
+			return Filter{}, ErrBadCursor
+		}
+		f.WalkStart = c.walkStart // zero for a token that predates it
+	case f.SortByScore:
+		f.WalkStart = time.Now().UTC()
 	}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -209,5 +220,8 @@ func NextCursor(page []Finding, f Filter) string {
 	if f.NewestFirstSeen && !f.SortByScore {
 		return EncodeFirstSeenCursor(page[len(page)-1])
 	}
-	return EncodeCursor(page[len(page)-1], f.SortByScore)
+	if f.SortByScore {
+		return EncodeScoreCursor(page[len(page)-1], f.WalkStart)
+	}
+	return EncodeCursor(page[len(page)-1], false)
 }

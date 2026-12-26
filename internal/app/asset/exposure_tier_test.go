@@ -68,6 +68,57 @@ func TestExposureTier(t *testing.T) {
 			got, err := svc.ExposureTier(context.Background(), tc.a)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
+
+			// The batched read gives every id the single read's verdict.
+			tier, why, err := svc.ExposureAssess(context.Background(), tc.a)
+			require.NoError(t, err)
+			batch, err := svc.ExposureAssessByIDs(context.Background(), []string{"a"})
+			require.NoError(t, err)
+			require.Equal(t, ExposureAssessment{Tier: tier, Why: why}, batch["a"])
+		})
+	}
+}
+
+// A page's workloads are assessed in a fixed number of reads however many
+// there are, and any failed read fails the whole answer.
+func TestExposureAssessByIDs_BoundedReads(t *testing.T) {
+	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	repo := newFakeRepo()
+	repo.sweep = Sweep{ViewVersion: now.Add(-time.Hour), CompletedAt: now.Add(-50 * time.Minute)}
+	repo.written = map[string]time.Time{}
+	var ids []string
+	for i := range 200 {
+		id := fmt.Sprintf("pod-%d", i)
+		ids = append(ids, id)
+		repo.assets[id] = Asset{ID: id, Type: "k8s_pod", LastSeen: now.Add(-2 * time.Hour), FirstDiscoveredAt: now.Add(-48 * time.Hour)}
+		repo.written[id] = now.Add(-3 * time.Hour)
+	}
+	repo.written["pod-7"] = now // rewritten after the sweep's view
+	ids = append(ids, "gone")
+	svc := NewService(repo)
+	svc.now = func() time.Time { return now }
+
+	got, err := svc.ExposureAssessByIDs(context.Background(), ids)
+	require.NoError(t, err)
+	require.Len(t, got, len(ids))
+	require.Equal(t, ExposureAssessment{Tier: PublicAccessNone}, got["pod-0"])
+	require.Equal(t, ExposureUnknownRewritten, got["pod-7"].Why)
+	require.Equal(t, ExposureUnknownNotInInventory, got["gone"].Why)
+	require.Equal(t, []int{len(ids)}, repo.byIDsCallSizes, "one row read for every id")
+	require.Equal(t, 1, repo.sweepReads, "one sweep marker read")
+	require.Equal(t, 1, repo.writtenBatchReads, "one write-time read")
+
+	for name, fail := range map[string]func(*fakeRepo){
+		"rows":       func(r *fakeRepo) { r.byIDsErr = errors.New("down") },
+		"sweep":      func(r *fakeRepo) { r.sweepErr = errors.New("down") },
+		"write time": func(r *fakeRepo) { r.writtenErr = errors.New("down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newFakeRepo()
+			r.assets["pod-0"] = Asset{ID: "pod-0", Type: "k8s_pod"}
+			fail(r)
+			_, err := NewService(r).ExposureAssessByIDs(context.Background(), []string{"pod-0"})
+			require.Error(t, err)
 		})
 	}
 }

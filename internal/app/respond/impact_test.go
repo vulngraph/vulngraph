@@ -304,13 +304,51 @@ func TestAssessImpact_UnusedSignals(t *testing.T) {
 }
 
 func TestFixLocationOf(t *testing.T) {
+	iacOwner := func(team, conf string) Provenance {
+		return Provenance{Connector: "aws", AccountID: "1234", Region: "us-east-1",
+			Routed: RoutedOwner{Team: team, Source: string(asset.OwnerSourceIaC), Confidence: conf}}
+	}
 	tests := []struct {
-		name       string
-		prov       Provenance
-		wantKind   string
-		wantRepo   string
-		wantHintIn string
+		name         string
+		prov         Provenance
+		resourceType string
+		wantKind     string
+		wantRepo     string
+		wantHintIn   string
+		wantHintOut  string
 	}{
+		{
+			name: "an image whose owner is its declaring repo is rebuilt there, with a caveat",
+			prov: iacOwner("repo:example/agent", "low"), resourceType: "container_image",
+			wantKind: FixSourceRepo, wantRepo: "example/agent",
+			wantHintIn:  "Rebuild it from example/agent, the repository that declares it, and redeploy what runs it (the link to the repository is low confidence",
+			wantHintOut: "console",
+		},
+		{
+			name: "a high-confidence declaring repo has no caveat",
+			prov: iacOwner("repo:example/agent", "high"), resourceType: "container_image",
+			wantKind: FixSourceRepo, wantRepo: "example/agent", wantHintOut: "verify",
+		},
+		{
+			name: "an image with a deploying repo is rebuilt from it",
+			prov: Provenance{SourceRepo: "example/build", SourceConfidence: "high", SourceCandidates: 1}, resourceType: "container_image",
+			wantKind: FixSourceRepo, wantRepo: "example/build", wantHintIn: "Rebuild it from example/build",
+		},
+		{
+			name: "an image with no repository is unknown, never the console",
+			prov: Provenance{Connector: "aws", AccountID: "1234"}, resourceType: "container_image",
+			wantKind: FixUnknown, wantHintIn: "Rebuild it", wantHintOut: "console",
+		},
+		{
+			name: "a package routed to a team, not a repo, is unknown",
+			prov: Provenance{AccountID: "1234", Routed: RoutedOwner{Team: "payments", Source: "tag"}}, resourceType: "package",
+			wantKind: FixUnknown, wantHintOut: "console",
+		},
+		{
+			name: "a cloud resource with an IaC owner but no deploying repo keeps the console",
+			prov: iacOwner("repo:example/infra", "high"), resourceType: "s3_bucket",
+			wantKind: FixCloudConsole, wantHintIn: "AWS console",
+		},
 		{
 			name:       "high-confidence source repo",
 			prov:       Provenance{SourceRepo: "example/payments-api", SourceConfidence: "high"},
@@ -358,13 +396,16 @@ func TestFixLocationOf(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			fl := fixLocationOf(tt.prov)
+			fl := fixLocationOf(tt.prov, tt.resourceType)
 			require.Equal(t, tt.wantKind, fl.Kind)
 			if tt.wantRepo != "" {
 				require.Equal(t, tt.wantRepo, fl.Repo)
 			}
 			if tt.wantHintIn != "" {
 				require.Contains(t, fl.Hint, tt.wantHintIn)
+			}
+			if tt.wantHintOut != "" {
+				require.NotContains(t, fl.Hint, tt.wantHintOut)
 			}
 		})
 	}

@@ -600,6 +600,9 @@ type Filter struct {
 	DetectedBefore time.Time // for scan run findings: only findings before this time
 	Limit          int
 	Cursor         string // keyset pagination cursor (opaque; see cursor.go)
+	// WalkStart is when a score-sorted walk's first page was read: the next
+	// page's cursor carries it (EncodeScoreCursor). ParseListFilter sets it.
+	WalkStart time.Time
 	// CVEIn restricts to findings whose check_id IS a CVE in this list, OR whose
 	// tags["cve"] metadata is — mirroring kev.findingCVE's own two-lineage match
 	// (scanner/OSV findings key check_id on the CVE directly; nuclei findings key

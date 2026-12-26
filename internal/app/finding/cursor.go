@@ -20,6 +20,11 @@ type keysetCursor struct {
 	score   uint8
 	ts      time.Time
 	id      string
+	// walkStart, on a score cursor, is when the walk's first page was read.
+	// Scores are rewritten in place, so a finding re-scored after it can
+	// cross the cursor. Zero (a token from before it was recorded) means the
+	// start is unknown.
+	walkStart time.Time
 }
 
 // EncodeCursor returns an opaque resume token for the last finding on a page.
@@ -34,8 +39,21 @@ func EncodeCursor(f Finding, byScore bool) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(mode + "|" + sortval + "|" + f.ID))
 }
 
-// decodeCursor parses a token from EncodeCursor. It returns ErrBadCursor for a
-// malformed token or one whose sort mode doesn't match byScore.
+// EncodeScoreCursor is EncodeCursor for a score-sorted walk that began at
+// walkStart. The token carries the start forward, so every later page can
+// tell whether a re-score may have moved rows across the cursor
+// (Service.ScoreOrderMoved).
+func EncodeScoreCursor(f Finding, walkStart time.Time) string {
+	if walkStart.IsZero() {
+		return EncodeCursor(f, true) // the start stays unknown
+	}
+	raw := "t|" + strconv.Itoa(int(f.Score)) + "|" + strconv.FormatInt(walkStart.UnixMilli(), 10) + "|" + f.ID
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// decodeCursor parses a token from EncodeCursor or EncodeScoreCursor. It
+// returns ErrBadCursor for a malformed token or one whose sort mode doesn't
+// match byScore.
 func decodeCursor(token string, byScore bool) (keysetCursor, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil {
@@ -47,6 +65,15 @@ func decodeCursor(token string, byScore bool) (keysetCursor, error) {
 	}
 	mode, sortval, id := parts[0], parts[1], parts[2]
 	c := keysetCursor{byScore: byScore, id: id}
+	if mode == "t" {
+		// A score cursor with its walk start between the score and the id.
+		start, rest, ok := strings.Cut(id, "|")
+		ms, err := strconv.ParseInt(start, 10, 64)
+		if !ok || err != nil || ms <= 0 {
+			return keysetCursor{}, ErrBadCursor
+		}
+		mode, c.id, c.walkStart = "s", rest, time.UnixMilli(ms).UTC()
+	}
 	switch {
 	case mode == "s" && byScore:
 		n, err := strconv.Atoi(sortval)

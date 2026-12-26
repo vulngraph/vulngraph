@@ -17,8 +17,7 @@ import (
 //     key, an omitted zero value). That is no observation at all, and no
 //     predicate passes on it, is_unknown included.
 //
-// Floor marks a Known count that is only a lower bound (a sibling
-// "<field>_lower_bound" or "<field>_truncated" is true).
+// Floor marks a Known count that is only a lower bound (isFloor).
 type Observation struct {
 	Known  bool
 	Absent bool
@@ -45,8 +44,7 @@ func Lookup(doc map[string]any, path string) Observation {
 			return Observation{}
 		}
 		if i == len(parts)-1 {
-			floor := cur[p+"_lower_bound"] == true || cur[p+"_truncated"] == true
-			return Observation{Known: true, Floor: floor, Value: v}
+			return Observation{Known: true, Floor: isFloor(cur, p, v), Value: v}
 		}
 		next, ok := v.(map[string]any)
 		if !ok {
@@ -55,6 +53,23 @@ func Lookup(doc map[string]any, path string) Observation {
 		cur = next
 	}
 	return Observation{Absent: true}
+}
+
+// isFloor reports whether field p of obj, holding v, is only a lower bound.
+// The documents spell it three ways: a sibling "<p>_lower_bound" or
+// "<p>_truncated" that is true (impact.dependents_lower_bound), a sibling
+// "<p>_lower_bound_reason" that is set (reasoning.blast_radius), and, for a
+// number, the enclosing object's own "lower_bound" or "truncated" (blast.count
+// beside blast.lower_bound).
+func isFloor(obj map[string]any, p string, v any) bool {
+	if obj[p+"_lower_bound"] == true || obj[p+"_truncated"] == true {
+		return true
+	}
+	if reason, _ := obj[p+"_lower_bound_reason"].(string); reason != "" {
+		return true
+	}
+	_, isNumber := number(v)
+	return isNumber && (obj["lower_bound"] == true || obj["truncated"] == true)
 }
 
 // Evaluate compares an observation with a truth case's expected value.

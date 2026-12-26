@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,41 @@ func newTestHandler(stored []Finding) (*Handler, *fakeRepo) {
 	repo := &fakeRepo{stored: stored}
 	return NewHandler(NewService(repo), nil), repo
 }
+
+// A score page read from a cursor says when the score order may have moved
+// under the walk: re-scored since it began, the check failed, or the cursor
+// does not carry its start.
+func TestListHandler_ScoreOrderMoved(t *testing.T) {
+	start := time.Now().Add(-time.Minute)
+	walk := url.QueryEscape(EncodeScoreCursor(Finding{ID: "f", Score: 50}, start))
+	legacy := url.QueryEscape(EncodeCursor(Finding{ID: "f", Score: 50}, true))
+	for name, tc := range map[string]struct {
+		query string
+		repo  rescoreRepo
+		want  any
+	}{
+		"first page":        {"", rescoreRepo{moved: true}, nil},
+		"nothing re-scored": {"cursor=" + walk, rescoreRepo{}, nil},
+		"re-scored":         {"cursor=" + walk, rescoreRepo{moved: true}, true},
+		"check failed":      {"cursor=" + walk, rescoreRepo{err: context.DeadlineExceeded}, true},
+		"legacy cursor":     {"cursor=" + legacy, rescoreRepo{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &listingRescoreRepo{rescoreRepo: tc.repo}
+			rec := httptest.NewRecorder()
+			NewHandler(NewService(repo), nil).List(rec, httptest.NewRequest(http.MethodGet, "/api/findings?"+tc.query, nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+			var page map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
+			require.Equal(t, tc.want, page["score_order_moved"])
+		})
+	}
+}
+
+// listingRescoreRepo lists nothing and answers EnrichedSince as configured.
+type listingRescoreRepo struct{ rescoreRepo }
+
+func (*listingRescoreRepo) List(context.Context, Filter) ([]Finding, error) { return nil, nil }
 
 // fakeSuppressions reports fixed active/expired sets (and optionally an error, to
 // prove a lookup failure never fails the findings list).
@@ -117,7 +153,7 @@ func TestListHandler_SuppressionLookupFailure_StillReturnsFindings(t *testing.T)
 func TestListHandler_PassesFilters(t *testing.T) {
 	h, repo := newTestHandler(nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/findings?source=cspm&severity=high&limit=10&cursor=abc", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/findings?source=cspm&severity=high&limit=10&sort=detected&cursor=abc", nil)
 	h.List(httptest.NewRecorder(), req)
 
 	require.Equal(t, "cspm", repo.filter.Source)

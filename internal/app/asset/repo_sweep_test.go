@@ -14,6 +14,9 @@ func TestExposureNoneReadsSeeTheirOwnWrites(t *testing.T) {
 		"exposure edges": outgoingExposureEdges,
 		"sweep marker":   latestSweep,
 		"row write time": assetWrittenAt,
+		// The batched reads ExposureAssessByIDs answers a page of workloads with.
+		"exposure edges, batched":  exposureEdgesBatchQuery("?"),
+		"row write times, batched": assetsWrittenAt,
 	} {
 		require.True(t, strings.HasSuffix(query, readOwnWrites), name)
 	}

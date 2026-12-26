@@ -66,6 +66,10 @@ func (f fakeAssets) List(_ context.Context, _ asset.Filter) ([]asset.Asset, erro
 
 type fakeFindings struct{}
 
+func (fakeFindings) ScoreOrderMoved(context.Context, finding.Filter) (bool, error) {
+	return false, nil
+}
+
 func (fakeFindings) List(context.Context, finding.Filter) ([]finding.Finding, error) {
 	return []finding.Finding{{ID: "f1", CheckID: "aws-ec2-public-ip"}}, nil
 }

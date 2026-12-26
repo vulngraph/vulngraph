@@ -365,6 +365,7 @@ func TestEnrich_INV4DemotesSafetyClassOnThePersistedFinding(t *testing.T) {
 	svc := NewService(fw, &fakeSignalRepo{}, nil,
 		WithSafetyProvider(fakeSafetyProvider{seed: seed}),
 		WithMustFixProviders(fakeReach{hops: reachNone, ok: true}, nil),
+		WithExposureTier(fakeTier{tier: asset.PublicAccessNone}), // the row's own none confirms the walk
 		WithConsistencyGate(true, false, func(inv string, _ int) { observed = append(observed, inv) }),
 	)
 
@@ -398,6 +399,7 @@ func TestEnrich_INV4ShadowModeDoesNotDemoteThePersistedFinding(t *testing.T) {
 	svc := NewService(fw, &fakeSignalRepo{}, nil,
 		WithSafetyProvider(fakeSafetyProvider{seed: seed}),
 		WithMustFixProviders(fakeReach{hops: reachNone, ok: true}, nil),
+		WithExposureTier(fakeTier{tier: asset.PublicAccessNone}), // the row's own none confirms the walk
 		WithConsistencyGate(true, true, func(inv string, _ int) { observed = append(observed, inv) }),
 	)
 

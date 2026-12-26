@@ -213,6 +213,7 @@ func TestEnrich_INV3SparesAGuardDutyBackdoorOnAnInternalHost(t *testing.T) {
 	svc := NewService(fw, &fakeSignalRepo{}, []Source{BaseSeverity{}, ThreatFloor{}},
 		WithSafetyProvider(fakeSafetyProvider{seed: seed}),
 		WithMustFixProviders(fakeReach{hops: reachNone, ok: true}, fakeCounter{count: 1}),
+		WithExposureTier(fakeTier{tier: asset.PublicAccessNone}),
 	)
 	f := finding.Finding{
 		ID: "f-backdoor", Source: "aws_guardduty", Type: "threat", Severity: finding.SeverityHigh,

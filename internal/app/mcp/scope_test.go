@@ -36,6 +36,10 @@ func (s scopedAssets) List(_ context.Context, f asset.Filter) ([]asset.Asset, er
 
 type scopedFindings struct{ got *finding.Filter }
 
+func (scopedFindings) ScoreOrderMoved(context.Context, finding.Filter) (bool, error) {
+	return false, nil
+}
+
 func (s scopedFindings) List(_ context.Context, f finding.Filter) ([]finding.Finding, error) {
 	*s.got = f
 	return nil, nil

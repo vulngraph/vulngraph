@@ -14,6 +14,7 @@ type Repo interface {
 	Upsert(ctx context.Context, findings []Finding) error
 	UpsertEnrichment(ctx context.Context, enrichments []Enrichment) error
 	List(ctx context.Context, f Filter) ([]Finding, error)
+	EnrichedSince(ctx context.Context, t time.Time) (bool, error)
 	EnrichmentCandidates(ctx context.Context, f Filter) (EnrichmentPage, error)
 	Summary(ctx context.Context, f Filter) (Summary, error)
 	Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cluster, int, error)
@@ -410,6 +411,33 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Finding, error) {
 		return nil, fmt.Errorf("List: %w", err)
 	}
 	return out, nil
+}
+
+// scoreOrderMargin widens ScoreOrderMoved's probe back from the walk start.
+// enriched_at is stamped on the worker's clock when a finding is prepared, and
+// the row lands later, up to an enrich job's 5-minute timeout: a re-score
+// written after the walk began can carry a stamp before it, and the serving
+// clock may differ from the worker's (asset.exposureClockSkew allows 2
+// minutes). The margin covers both.
+const scoreOrderMargin = 10 * time.Minute
+
+// ScoreOrderMoved reports whether a score-sorted page read from a cursor may
+// have skipped or repeated rows. Scores are rewritten in place, so a finding
+// re-scored after the walk began can rise past the cursor (never served) or
+// fall behind it (served twice). The check is coarse: any re-score since the
+// walk began counts, and a walk whose start is unknown always counts.
+func (s *Service) ScoreOrderMoved(ctx context.Context, f Filter) (bool, error) {
+	if !f.SortByScore || f.Cursor == "" {
+		return false, nil
+	}
+	if f.WalkStart.IsZero() {
+		return true, nil
+	}
+	moved, err := s.repo.EnrichedSince(ctx, f.WalkStart.Add(-scoreOrderMargin))
+	if err != nil {
+		return false, fmt.Errorf("ScoreOrderMoved: %w", err)
+	}
+	return moved, nil
 }
 
 // Get returns one finding by ID, or ErrNotFound.

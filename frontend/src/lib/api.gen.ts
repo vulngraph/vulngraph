@@ -4373,6 +4373,8 @@ export interface components {
             source_groups_known?: boolean;
             /** @description Only with `cluster`. False when the review queue's scan did not read every pending decision, so the cluster may hold more findings than these. */
             cluster_complete?: boolean;
+            /** @description Only on a score-sorted page read from a `cursor`. True when findings were re-scored after the walk's first page (or that could not be checked): rows may have been skipped or repeated, so the pages do not add up to the set. `sort=detected` pages in first-seen order, which re-scoring does not move. */
+            score_order_moved?: boolean;
         };
         /** @description Aggregate counts of current findings (total, by severity, by score band, by owner, by environment). The counts are a shared snapshot read at `computed_at`; a snapshot is reused for a short time and is never served once it is more than five minutes old. */
         FindingSummary: {
@@ -4824,7 +4826,7 @@ export interface components {
                 region?: string;
                 owner?: string;
                 /**
-                 * @description The environment classifier's verdict on the resource (the same as classified_environment and GET /api/assets/{id}); absent when the finding has no resource asset.
+                 * @description The environment classifier's verdict on the resource itself (the same as classified_environment and GET /api/assets/{id}); absent when the finding has no resource asset. It can differ from the finding's top-level environment, which enrichment routes from where the resource is used (an image takes the environment of the workloads that run it).
                  * @enum {string}
                  */
                 environment?: "prod" | "staging" | "dev" | "unknown";

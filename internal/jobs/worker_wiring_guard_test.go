@@ -100,10 +100,6 @@ func TestWorkerStructFieldsAreWiredAtConstruction(t *testing.T) {
 // list is the declaration that a gap here is deliberate, so a false entry
 // defeats the guard as thoroughly as removing it would.
 var workerFieldAllowlist = map[string]string{
-	// Test seam for the graph_rebuild insert, which needs the job's River client
-	// and so cannot run in a unit test. nil falls back to insertEngineRebuild at
-	// the one call site (enqueueEngineRebuild); production never sets it.
-	"CorrelateWorker.insertRebuild": "test seam; nil uses the River client from the job context",
 	// Injectable clock fields, each with its own w.<field> != nil fallback to
 	// time.Now() at the one call site that reads them (see clock()/nowFn in
 	// each file) — overridden only by tests that need to avoid sleeping/pin a

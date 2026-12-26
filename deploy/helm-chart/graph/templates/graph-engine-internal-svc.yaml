@@ -1,6 +1,8 @@
 {{- if .Values.graphEngine.enabled }}
-# Internal ClusterIP service exposing the worker's graph engine RPC on :8090.
-# Reachable only within the cluster; serve pod queries it via GRAPH_RPC_URL.
+{{- $holder := ternary "engine" "worker" .Values.engine.enabled }}
+# Internal ClusterIP service exposing the graph engine RPC on :8090: the
+# worker's, or the engine replicas' when engine.enabled. Reachable only within
+# the cluster; serve (and a worker without the graph) query it via GRAPH_RPC_URL.
 apiVersion: v1
 kind: Service
 metadata:
@@ -11,7 +13,7 @@ spec:
   type: ClusterIP
   selector:
     app.kubernetes.io/name: graph
-    app.kubernetes.io/component: worker
+    app.kubernetes.io/component: {{ $holder }}
   ports:
     - name: rpc
       port: 8090
@@ -31,7 +33,7 @@ spec:
   publishNotReadyAddresses: true
   selector:
     app.kubernetes.io/name: graph
-    app.kubernetes.io/component: worker
+    app.kubernetes.io/component: {{ $holder }}
   ports:
     - name: status
       port: 8090

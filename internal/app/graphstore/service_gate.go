@@ -105,6 +105,10 @@ func (s *Service) SyncIfLoadSetChanged(ctx context.Context, marker LoadSetMarker
 	// The graph is current, so the freshness gauge must say so. lastLoadAt is
 	// NOT advanced: the safety interval counts from the last real read.
 	s.lastBuiltAt.Store(time.Now().UnixNano())
+	// No writer moved the load set since an empty load: this is the same empty
+	// graph a second time, an empty estate rather than a blip (the digest
+	// no-op path in SyncFromSources sets it the same way).
+	s.emptyConfirmed.Store(s.nodeCount.Load() == 0)
 	s.recordSyncPath(syncPathUnread, time.Since(start))
 	return nil
 }

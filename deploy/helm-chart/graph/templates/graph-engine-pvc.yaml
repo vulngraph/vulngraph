@@ -1,4 +1,4 @@
-{{- if .Values.graphEngine.enabled }}
+{{- if and .Values.graphEngine.enabled (not .Values.engine.enabled) }}
 # Graph snapshot — PVC for the worker pod (single writer; the worker
 # rolls with maxSurge 0, so the old pod releases the RWO claim before the new one mounts).
 # The PVC is a disposable cache: deleting it causes the next correlate sweep to

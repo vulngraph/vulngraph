@@ -6242,7 +6242,7 @@ export interface components {
             node_count?: number;
             /**
              * Format: date-time
-             * @description When the loaded graph was built. Absent when the graph was never built or its state is unknown, never a substitute "now".
+             * @description When the loaded graph was built. With several graph engine replicas, the oldest build among those heard from in the last 5 minutes, so a lagging replica is never hidden. Absent when the answering engine never built a graph or its state is unknown, never a substitute "now".
              */
             last_built_at?: string;
             /** @description Seconds since last_built_at; absent with it. */

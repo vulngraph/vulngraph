@@ -130,7 +130,7 @@ func TestPartialCorrelateLogsAndMeasuresItsRuns(t *testing.T) {
 	now := time.Now()
 	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 41, ConnectorID: "conn-a", Origin: obs.ChangeOriginWebhook, OriginMs: now.Add(-time.Minute).UnixMilli()}))
 	metrics := obs.New()
-	w := &CorrelateWorker{correlate: &fakeCorrelator{}, metrics: metrics, runs: runs, engineState: &fakeEngineState{ready: true, nodes: 1}}
+	w := &CorrelateWorker{correlate: &fakeCorrelator{}, metrics: metrics, runs: runs}
 	job := &river.Job[CorrelateArgs]{JobRow: &rivertype.JobRow{}, Args: CorrelateArgs{ChangedIDs: []string{"asset-1"}, RunIDs: []int64{41, 99}}}
 	out := captureLog(t, func() { require.NoError(t, w.Work(t.Context(), job)) })
 
@@ -226,41 +226,41 @@ func histogramCount(t *testing.T, metrics *obs.Metrics) uint64 {
 	return n
 }
 
-// The rebuild counts a run visible when its writes landed before the sync
-// read the load-set marker, after admission, not before the job started.
+// An engine sync counts a run visible when its writes landed before the sync
+// read the load-set marker, after admission, not before the sync started. The
+// measurement lives in EngineRefresher's sync path, so every engine sync (the
+// loop's, the boot build, a tracked refresh) measures it.
 func TestGraphRebuildVisibilityStartsAtTheMarkerRead(t *testing.T) {
 	runs := newMemoryChangeRuns()
 	now := time.Now()
 	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 3, ConnectorID: "conn-a", Origin: obs.ChangeOriginSync, OriginMs: now.UnixMilli()}))
-	state := &fakeEngineState{ready: true, nodes: 1}
-	w := &EngineRebuildWorker{engineState: state, metrics: obs.New(), runs: runs}
-	w.engine = EngineSyncFn(func(context.Context) error {
-		require.NoError(t, runs.Synced(t.Context(), 3)) // landed while the rebuild waited for admission
-		state.readAt = time.Now().Add(time.Millisecond)
+	e := &fakeEngine{nodes: 1}
+	e.err = func(int64) error {
+		require.NoError(t, runs.Synced(t.Context(), 3)) // landed while the sync waited for admission
+		e.setReadAt(time.Now().Add(time.Millisecond))
 		return nil
-	})
-	out := captureLog(t, func() {
-		require.NoError(t, w.Work(t.Context(), &river.Job[EngineRebuildArgs]{JobRow: &rivertype.JobRow{}}))
-	})
+	}
+	r := newTestRefresher(e, &fakeRefreshCounter{}, &fakeLoadSetMarker{})
+	r.measureVisibility(obs.New(), runs)
+	out := captureLog(t, func() { require.NoError(t, r.Refresh(t.Context())) })
 	require.Contains(t, logLineWith(t, out, "graph visible"), `"sync_run_id":3`)
 }
 
-// A rebuild that started after a run's writes landed makes it visible; one
-// that started before does not.
+// A sync that started after a run's writes landed makes it visible; one that
+// started before does not.
 func TestGraphRebuildMeasuresVisibleRuns(t *testing.T) {
 	runs := newMemoryChangeRuns()
 	now := time.Now()
 	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 8, ConnectorID: "conn-a", Origin: obs.ChangeOriginCloudTrail, OriginMs: now.Add(-time.Hour).UnixMilli()}))
 	require.NoError(t, runs.Record(t.Context(), changeRun{ID: 9, ConnectorID: "conn-b", Origin: obs.ChangeOriginSync, OriginMs: now.UnixMilli()}))
 	require.NoError(t, runs.Synced(t.Context(), 8))
-	metrics := obs.New()
-	w := &EngineRebuildWorker{engine: EngineSyncFn(func(context.Context) error {
-		require.NoError(t, runs.Synced(t.Context(), 9)) // landed while this rebuild read
+	e := &fakeEngine{nodes: 1, err: func(int64) error {
+		require.NoError(t, runs.Synced(t.Context(), 9)) // landed while this sync read
 		return nil
-	}), metrics: metrics, runs: runs}
-	out := captureLog(t, func() {
-		require.NoError(t, w.Work(t.Context(), &river.Job[EngineRebuildArgs]{JobRow: &rivertype.JobRow{}}))
-	})
+	}}
+	r := newTestRefresher(e, &fakeRefreshCounter{}, &fakeLoadSetMarker{})
+	r.measureVisibility(obs.New(), runs)
+	out := captureLog(t, func() { require.NoError(t, r.Refresh(t.Context())) })
 	lines := logLinesWith(out, "change latency: change to graph visible")
 	require.Len(t, lines, 1)
 	require.Contains(t, lines[0], `"sync_run_id":8`)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
+	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -160,6 +161,13 @@ func TestRemoteEngine_FailureIsUnknownNeverZero(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"status":503,"detail":"graph not ready"}`))
 		}, remoteFallbackNotReady, 1},
+		// A replica still building says so: another behind the same address
+		// may be ready, so it is asked once more before falling back.
+		"replica not ready": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(explore.EngineReadyHeader, "false")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":503,"detail":"graph not ready"}`))
+		}, remoteFallbackNotReady, 2},
 		"lane full": {func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"status":503,"detail":"` + graphstore.EnrichLaneFullMessage + `"}`))

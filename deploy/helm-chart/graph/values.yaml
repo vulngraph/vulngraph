@@ -132,8 +132,10 @@ serve:
 
 worker:
   enabled: true
-  # Must stay 1 while graphEngine.enabled (the render fails otherwise): the worker
-  # is the graph's single writer and owns the ReadWriteOnce graph-engine claim.
+  # Must stay 1 while the worker holds the graph (graphEngine.enabled without
+  # engine.enabled; the render fails otherwise): it owns the ReadWriteOnce
+  # graph-engine claim, and graph-engine-internal would spread serve's Cypher
+  # across graphs a rebuild apart.
   replicas: 1
   resources:
     requests: { cpu: "500m", memory: "2Gi" }   # includes 1280Mi for the in-memory graph (graphEngine.memoryMB)
@@ -154,6 +156,30 @@ worker:
   # Enables Go's net/http/pprof on this port when set. Unset (disabled) by
   # default — only turn this on for a debugging session, not standing config.
   pprofPort: ""
+  extraEnv: []
+  extraEnvFrom: []
+
+# Optional graph engine replicas (GRAPH_LANES=engine), off by default. Each pod
+# builds and serves its own copy of the graph from ClickHouse and refreshes it
+# when a correlate sweep asks, so a rolling update or one pod's crash leaves
+# the graph up. With it on, the worker holds no graph (GRAPH_LANES
+# control,sync,enrich,respond) and reads it over the RPC, graph-engine-internal
+# routes to the ready engine pods, the graph-engine claim is not created, and
+# worker.replicas may exceed 1. Needs graphEngine.enabled. Each pod keeps its
+# snapshot on /tmp, so set GRAPH_SNAPSHOT_S3_BUCKET (and its role) in
+# engine.extraEnv for warm starts (docs/architecture-scaling.md).
+engine:
+  enabled: false
+  replicas: 2
+  # GRAPH_MEMORY_MB on the engine pods (the worker's is graphEngine.memoryMB).
+  memoryMB: 4096
+  # Size against the build peak, not the node count (ADR 071): the load set
+  # plus the old and new graph during a swap. Start here, then re-measure
+  # memory.peak and set goMemLimit to limit - non-Go - margin.
+  resources:
+    requests: { cpu: "1", memory: "4Gi" }
+    limits: { cpu: "2", memory: "8Gi" }
+  goMemLimit: ""
   extraEnv: []
   extraEnvFrom: []
 

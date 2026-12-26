@@ -562,6 +562,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		capacity.SetReserve(worklimit.Graph, int64(workerGraphMemoryMB(getenv))<<20)
 		capacity.SetReserveFunc(worklimit.Graph, graphDB.ReplacementEstimate)
 	}
+	refreshCounter := graphstore.NewPGRefreshRequestRepo(pool)
+	refresher := engineRefresher(graphDB, engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics), refreshCounter, loadSetSvc,
+		parseDuration(getenv("GRAPH_PARTIAL_REFRESH_INTERVAL")))
 	client, err := jobs.NewClient(pool, jobs.Deps{
 		Capacity:           capacity,
 		RespondWorkers:     respondWorkers,
@@ -624,8 +627,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 
 		// The engine reads behind the enrichment fingerprint (newEngineAdapters).
 		GraphContext:  engine.graphCtx,
-		EngineSync:    engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics),
-		EngineState:   engineState(graphDB),
+		EngineRefresh: refresher,
+		GraphRefresh:  refreshCounter,
 		LoadSet:       assetSvc,
 		Intel:         domainMonitor(feeds, pool, ch, llmUsage.Client(llmClient, llmusage.PurposeCTTriage)),
 		Notify:        notifySvc,
@@ -648,32 +651,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("worker: %w", err)
 	}
 
-	// Initial graph engine sync: load the graph before the River client starts so the
-	// readiness probe can pass. Try the PVC snapshot first (fast) to avoid
-	// a full ClickHouse read (slow on a large graph) on every pod restart.
+	// Load the graph before the River client starts so the readiness probe can
+	// pass, then keep it current (engineRefreshLoop).
 	if graphDB != nil {
-		signals := &graphSignalSource{findings: findingSvc, epss: epssCache}
-		syncFn := engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics)
-		// Warm-start: load the last good snapshot. A restart then serves in seconds
-		// instead of waiting for a cold ClickHouse rebuild. The snapshot may lag the
-		// current topology, so we ALWAYS refresh in the background afterwards — and
-		// the load seeds the digest gate, so that refresh skips the rebuild when
-		// ClickHouse still matches the snapshot.
-		snapErr := graphDB.LoadFromSnapshot(ctx, signals)
-		if snapErr == nil {
-			log.FromContext(ctx).Info().Msg("worker: graph engine warm-started from snapshot — refreshing to current topology in background")
-			safego(ctx, "graph-engine-refresh-after-warm-start", func() { refreshEngineAfterWarmStart(ctx, syncFn) })
-		} else {
-			// No usable snapshot (first boot, corrupt, or schema bump): do the full
-			// rebuild inline so the readiness probe has a graph to serve.
-			log.FromContext(ctx).Info().Err(snapErr).Str("snapshot_source", "rebuild").Msg("worker: snapshot unavailable — loading from ClickHouse")
-			if err := syncFn.Sync(ctx); err != nil {
-				log.FromContext(ctx).Warn().Err(err).Msg("worker: initial graph engine sync failed — retrying in background")
-			}
-			if !graphDB.Ready() {
-				safego(ctx, "graph-engine-retry-sync", func() { retryEngineSync(ctx, graphDB, syncFn) })
-			}
-		}
+		bootEngine(ctx, graphDB, refresher, &graphSignalSource{findings: findingSvc, epss: epssCache})
 	}
 
 	if err := startControlWork(ctx, client, pool, enrichCacheSvc, lanes); err != nil {
@@ -737,8 +718,14 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	<-ctx.Done()
 	stopCtx, cancel := context.WithTimeout(context.Background(), jobs.WorkerStopTimeout)
 	defer cancel()
-	if err := client.Stop(stopCtx); err != nil {
-		return fmt.Errorf("worker: stop: %w", err)
+	stopErr := client.Stop(stopCtx)
+	if refresher != nil {
+		// The engine's replica row is deleted before the process exits (at
+		// most 5 s), so tracked refreshes do not wait for a replica that is gone.
+		refresher.AwaitDeregistered()
+	}
+	if stopErr != nil {
+		return fmt.Errorf("worker: stop: %w", stopErr)
 	}
 	return nil
 }

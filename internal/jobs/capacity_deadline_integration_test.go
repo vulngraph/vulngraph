@@ -75,11 +75,11 @@ func TestCapacityGraphAdmissionDeadlineDoesNotSpendRiverAttempt(t *testing.T) {
 	<-started
 	syncer := &capacityGraphSyncer{controller: controller}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &shortCapacityGraphWorker{EngineRebuildWorker{engine: syncer}})
+	river.AddWorker(workers, &shortCapacityGraphWorker{EngineRebuildWorker{refresh: NewEngineRefresher(syncer, nil, &fakeRefreshCounter{}, &fakeLoadSetMarker{}, nil)}})
 	queue := "capacity_deadline_" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: map[string]river.QueueConfig{queue: {MaxWorkers: 1}}, Middleware: WorkerMiddleware(controller, nil)})
 	require.NoError(t, err)
-	inserted, err := client.Insert(ctx, EngineRebuildArgs{}, &river.InsertOpts{Queue: queue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByQueue: true}})
+	inserted, err := client.Insert(ctx, EngineRebuildArgs{RefreshID: 1}, &river.InsertOpts{Queue: queue, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByQueue: true}})
 	require.NoError(t, err)
 	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM river_job WHERE id=$1", inserted.Job.ID) }()
 	// River derives each job's context from this one, so it must carry no

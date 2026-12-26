@@ -8,7 +8,11 @@
 - name: IAC_SANDBOX_MEMORY_MIB
   value: {{ . | quote }}
 {{- end }}
-{{- if .Values.graphEngine.enabled }}
+{{- if and .Values.graphEngine.enabled .Values.engine.enabled }}
+# The graph runs in the engine Deployment: this worker reads it over the RPC.
+- name: GRAPH_LANES
+  value: control,sync,enrich,respond
+{{- else if .Values.graphEngine.enabled }}
 {{- with .Values.graphEngine.memoryMB }}
 - name: GRAPH_MEMORY_MB
   value: {{ . | quote }}
@@ -53,8 +57,9 @@
 {{- end }}
 {{- end -}}
 {{- if .Values.worker.enabled }}
-{{- if and .Values.graphEngine.enabled (gt (int .Values.worker.replicas) 1) }}
-{{- fail "worker.replicas must be 1 while graphEngine.enabled: each worker holds its own in-memory graph, each graph_rebuild job rebuilds only the graph of the one pod that picks it up, graph-engine-internal spreads serve's Cypher across all of them, and the graph-engine claim is ReadWriteOnce" }}
+{{- $holdsGraph := and .Values.graphEngine.enabled (not .Values.engine.enabled) }}
+{{- if and $holdsGraph (gt (int .Values.worker.replicas) 1) }}
+{{- fail "worker.replicas must be 1 while the worker holds the graph (graphEngine.enabled without engine.enabled): graph-engine-internal would spread serve's Cypher across graphs a rebuild apart, and the graph-engine claim is ReadWriteOnce; for several graph replicas set engine.enabled" }}
 {{- end }}
 apiVersion: apps/v1
 kind: Deployment
@@ -108,7 +113,7 @@ spec:
         {{- include "graph.tmpVolume" . | nindent 8 }}
         {{- include "graph.dbCAVolume" . | nindent 8 }}
         {{- include "graph.awsVolume" . | nindent 8 }}
-        {{- if and .Values.graphEngine.enabled .Values.graphEngine.snapshotEnabled }}
+        {{- if and $holdsGraph .Values.graphEngine.snapshotEnabled }}
         - name: graph-data
           persistentVolumeClaim:
             claimName: graph-engine
@@ -125,18 +130,18 @@ spec:
             {{- include "graph.tmpVolumeMount" . | nindent 12 }}
             {{- include "graph.dbCAVolumeMount" . | nindent 12 }}
             {{- include "graph.awsVolumeMount" . | nindent 12 }}
-            {{- if and .Values.graphEngine.enabled .Values.graphEngine.snapshotEnabled }}
+            {{- if and $holdsGraph .Values.graphEngine.snapshotEnabled }}
             - name: graph-data
               mountPath: /data/graph
             {{- end }}
           ports:
-            {{- if .Values.graphEngine.enabled }}
+            {{- if $holdsGraph }}
             - name: graph-rpc
               containerPort: 8090
               protocol: TCP
             {{- end }}
             {{- include "graph.metricsPort" . | nindent 12 }}
-          {{- if .Values.graphEngine.enabled }}
+          {{- if $holdsGraph }}
           # exec, not httpGet: a kubelet HTTP probe comes from the node address,
           # and the NetworkPolicy would then have to admit nodes to the graph engine RPC.
           readinessProbe:

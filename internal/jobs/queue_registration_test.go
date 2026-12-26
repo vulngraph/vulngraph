@@ -54,12 +54,13 @@ func enqueueSites(t *testing.T) map[string]bool {
 	// the MCP seam triggers work), so the scan covers the whole module.
 	root := moduleRoot(t)
 
-	// The three shapes a producer takes:
+	// The four shapes a producer takes:
 	//   client.Insert(ctx, RefreshKEVArgs{}, …)      — direct insert
 	//   return EnrichSweepArgs{}, &river.InsertOpts… — periodic factory
 	//   river.InsertManyParams{Args: ScanAssetArgs{… — batch insert
+	//   queueRefreshStage(ctx, EngineRebuildArgs{…   — a tracked refresh's next stage
 	call := regexp.MustCompile(
-		`(?:Insert(?:Tx|Many)?\([^)]*?|return\s+|Args:\s*)([A-Z][A-Za-z0-9]*Args)\{`)
+		`(?:(?:Insert(?:Tx|Many)?|queueRefreshStage)\([^)]*?|return\s+|Args:\s*)([A-Z][A-Za-z0-9]*Args)\{`)
 
 	found := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

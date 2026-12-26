@@ -26,6 +26,7 @@ locals {
   # Hard limit on the worker container, so its memory budget sees a finite cgroup limit (ADR 071): Fargate does
   # not expose the task size as one. The 256 MiB left over is for the Service Connect proxy in the same task.
   worker_container_memory = var.worker_memory - 256
+  engine_container_memory = var.engine_memory - 256
 
   # The worker's RPC as serve reaches it through Service Connect.
   rpc_port = 8090
@@ -34,7 +35,20 @@ locals {
   extra_env     = [for k, v in var.environment : { name = k, value = v }]
   extra_secrets = [for k, v in var.extra_secrets : { name = k, valueFrom = v }]
 
-  log_groups = toset(["serve", "worker", "migrate"])
+  log_groups = toset(concat(["serve", "worker", "migrate"], var.engine_service_enabled ? ["engine"] : []))
+
+  # Where the graph runs. By default in the worker; with engine_service_enabled in the engine service, and the
+  # worker takes every other lane and reads the graph over Service Connect.
+  worker_graph_env = var.engine_service_enabled ? [
+    { name = "GRAPH_LANES", value = "control,sync,enrich,respond" },
+    { name = "GRAPH_RPC_URL", value = local.rpc_url },
+    ] : [
+    { name = "GRAPH_RPC_PORT", value = tostring(local.rpc_port) },
+    { name = "GRAPH_MEMORY_MB", value = tostring(var.graph_memory_mb) },
+    # Fargate storage does not outlive the task, so a new worker task always rebuilds the graph from
+    # ClickHouse. The warm-start path only has to be writable.
+    { name = "GRAPH_SNAPSHOT_PATH", value = "/tmp/graph/snapshot.gz" },
+  ]
 }
 
 resource "aws_cloudwatch_log_group" "this" {
@@ -103,6 +117,27 @@ resource "aws_vpc_security_group_ingress_rule" "worker_from_serve" {
   security_group_id            = aws_security_group.worker.id
   referenced_security_group_id = aws_security_group.serve.id
   description                  = "Graph RPC from serve"
+  ip_protocol                  = "tcp"
+  from_port                    = local.rpc_port
+  to_port                      = local.rpc_port
+}
+
+# The engine tasks share the worker's security group, and the worker reads their graph RPC.
+resource "aws_vpc_security_group_ingress_rule" "engine_from_worker" {
+  count                        = var.engine_service_enabled ? 1 : 0
+  security_group_id            = aws_security_group.worker.id
+  referenced_security_group_id = aws_security_group.worker.id
+  description                  = "Graph RPC from the worker to the engine tasks"
+  ip_protocol                  = "tcp"
+  from_port                    = local.rpc_port
+  to_port                      = local.rpc_port
+}
+
+resource "aws_vpc_security_group_egress_rule" "worker_to_engine" {
+  count                        = var.engine_service_enabled ? 1 : 0
+  security_group_id            = aws_security_group.worker.id
+  referenced_security_group_id = aws_security_group.worker.id
+  description                  = "Graph RPC to the engine tasks"
   ip_protocol                  = "tcp"
   from_port                    = local.rpc_port
   to_port                      = local.rpc_port

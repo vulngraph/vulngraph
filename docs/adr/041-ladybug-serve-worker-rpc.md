@@ -116,3 +116,29 @@ to try the ClickHouse blast reader. That fallback can add read cost for pruned
 resources and uses the relationships available in ClickHouse. Finding rollups
 remain available by resource ID even when the graph omits the resource. Its
 internet distance stays unknown until graph membership and reach are measured.
+
+## Amendment (2026-12-26) — replicated engines that pull their rebuilds
+
+ADR 101 retired the serve replica for memory reasons the native engine removed. The engine can now run as
+two or more replicas again, each building its own copy from ClickHouse, because the projection is
+disposable: replicas need no coordination beyond converging on the same load set. "Single writer" holds
+per process: `graphstore` stays the only writer of its own in-memory graph.
+
+- **Pull, not push.** Correlate increments the Postgres counter `graph_refresh_requests` where it queued
+  `graph_rebuild`, and every engine polls it (`engineRefreshLoop`, `internal/jobs/engine_refresh.go`) and
+  syncs through the existing digest gate when it moved since its own last successful sync. The counter is
+  read before a sync starts, which keeps the old `RefreshID` rule: a request during a build builds again.
+  In one all-lanes process the request also wakes the loop, so the default topology's latency is unchanged
+  (`TestInProcessEngineRefreshesAsSoonAsCorrelateCompletes`).
+- **Partial requests are debounced.** A full sweep's request syncs at once; a partial correlate's
+  (`partial_requested`) at most once per `GRAPH_PARTIAL_REFRESH_INTERVAL` (5 minutes) per engine, after a
+  random 30–60 s per replica, because each sync reads the whole load set on the heavy graph lane.
+- **Readiness is unchanged:** `Ready() = synced AND (nodeCount > 0 OR a confirmed empty estate)`, and it
+  gates routing. The container health check is liveness (`/internal/graph/live`), so a slow first build
+  is not a restart loop.
+- **A tracked refresh waits for every live replica** (`graph_engine_replicas`), and reads unconfirmed,
+  not ready, when one does not report within 15 minutes. Replicas heartbeat every 30 s from boot, also while
+  building or failing, count as live until five beats (2.5 minutes) are missed, and deregister on a clean shutdown,
+  so a replica serving an older graph never drops out of the wait.
+- **Staleness is visible, not averaged.** Every RPC response carries the engine id, generation and build
+  time; serve reports the oldest build among the replicas it has heard from in the last 5 minutes.

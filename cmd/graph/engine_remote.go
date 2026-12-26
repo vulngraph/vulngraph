@@ -250,8 +250,9 @@ func (r *remoteEngine) enrichContext(ctx context.Context, req graphstore.EnrichC
 }
 
 // call posts req and decodes the answer into out. A transport error, a
-// timeout or a 5xx other than 503 is retried once; 503 (not ready, or a full
-// lane) and 409 (the graph moved) fall back at once.
+// timeout, a 5xx other than 503, or a 503 from a replica that has not built a
+// graph (another may have) is retried once; any other 503 (a full lane) and
+// 409 (the graph moved) fall back at once.
 func (r *remoteEngine) call(ctx context.Context, client *http.Client, path string, req, out any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -291,7 +292,9 @@ func (r *remoteEngine) post(ctx context.Context, client *http.Client, path strin
 		if p.Detail == graphstore.EnrichLaneFullMessage {
 			return false, fmt.Errorf("RPC %s: %w", path, errRemoteBusy)
 		}
-		return false, fmt.Errorf("RPC %s: %w", path, errRemoteNotReady)
+		// A replica that has not built a graph yet: another behind the same
+		// address may have, so it is asked once more before falling back.
+		return explore.NotReadyReplica(resp), fmt.Errorf("RPC %s: %w", path, errRemoteNotReady)
 	case resp.StatusCode == http.StatusConflict:
 		return false, fmt.Errorf("RPC %s: %w", path, errRemoteGenerationMoved)
 	case resp.StatusCode >= 500:

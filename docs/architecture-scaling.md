@@ -16,9 +16,10 @@ not opt in.
 - **`worker`** runs the background jobs from the River queue in Postgres, each kind routed to a lane
   (sync, enrich, respond, correlate, graph, cost and others; `internal/jobs/routing.go`), and holds the
   in-memory graph. By default exactly one worker runs, consuming every lane.
-- **The graph engine** is the worker's `graph` role: it rebuilds the graph from ClickHouse and is its only
-  writer. serve reaches it over the internal RPC (`GRAPH_RPC_URL`), and so can a worker that does not
-  hold the graph ([Remote graph](#remote-graph)). When the graph is unavailable, traversal reads fall
+- **The graph engine** is the worker's `graph` role: it builds the graph from ClickHouse and is the only
+  writer of its own copy. It can also run as two or more replicas, each building its own copy
+  ([Replicated engine](#replicated-engine)). serve reaches it over the internal RPC (`GRAPH_RPC_URL`), and
+  so can a worker that does not hold the graph ([Remote graph](#remote-graph)). When the graph is unavailable, traversal reads fall
   back to a breadth-first walk in ClickHouse; raw Cypher returns an error
   ([Architecture](architecture.md)).
 - **The snapshot store** lets a restarted worker warm-load the graph instead of rebuilding it. Today it is
@@ -65,9 +66,8 @@ What can be split today: one worker on `control,engine` with the graph engine (`
 any number of `sync`, `enrich` or `respond` workers with `GRAPH_RPC_PORT` unset. Give those workers
 `GRAPH_RPC_URL` and `GRAPH_RPC_SECRET` and they read the graph engine over the internal RPC
 ([Remote graph](#remote-graph)); without them they read graph context from ClickHouse, as a worker does
-while its graph is down. An `engine` process without
-`control` is rebuilt only at boot (the worker warns): a correlate sweep requests a rebuild only where
-the graph is in process, until rebuilds are pulled by the engine (planned).
+while its graph is down. An `engine` process without `control` stays current: every engine pulls its
+rebuilds ([Replicated engine](#replicated-engine)).
 
 `GRAPH_RESPOND_WORKERS` (1 to 16, default 1) sets how many decide jobs a worker's `respond` lane runs at once. It
 changes the drain rate only; spend is bounded by the `llmusage` budget and the respond queue depth cap.
@@ -114,6 +114,78 @@ answers every read that way without calling again, so a down engine costs a page
 What stays with the graph: saved-query detections and rebuilds (the `engine` lane), and the drift sweep's
 skip when the graph's signals have not changed, which a remote worker cannot see, so its drift sweep
 always runs.
+
+## Replicated engine
+
+The graph is a disposable projection of ClickHouse, so any number of processes can each hold a copy and
+none has to coordinate with another. A process holding the graph (`GRAPH_RPC_PORT` set) runs
+`engineRefreshLoop`:
+
+- **Pull, not push.** A completed full correlate sweep increments the Postgres counter
+  `graph_refresh_requests.requested` (migration 00067), and a partial correlate (including a failed one,
+  whose published prefix moved the load-set marker) increments `partial_requested`, instead of queueing a
+  `graph_rebuild` job. Each engine polls the row every 10 seconds (±3 s) and syncs when a counter moved
+  since its own last successful sync. The sync is the existing one: the load-set marker and the content
+  digest decide between a full rebuild, an in-place score and signal refresh, or nothing.
+- **Full requests sync at once; partial requests are debounced.** A sync wave emits about one partial a
+  minute, and each sync reads the whole load set and may rebuild for minutes on the heavy graph lane, so an
+  engine syncs for partials at most once per `GRAPH_PARTIAL_REFRESH_INTERVAL` (default `5m`) after its last
+  sync completed, and, when another replica is live, each first waits its own random 30–60 s, so replicas'
+  load-set reads do not land on ClickHouse together. A single engine (the default) skips that delay. A full
+  sweep's sync covers any pending partial.
+- **A replica still building is asked around.** Every RPC answer carries `X-Graph-Ready`; serve and the
+  worker repeat a request once when a replica answers 503 with `X-Graph-Ready: false` (behind one address
+  the next attempt usually reaches another replica), and only then read an unavailable engine.
+- **A request during a build builds again.** The counter is read before a sync starts, so a request that
+  lands while a build runs is still new afterwards.
+- **In one process it is immediate.** Where correlate and the graph share a process (the default, all
+  lanes), the request also wakes the loop at once, so a rebuild starts as soon as a sweep completes, as the
+  job did. Elsewhere it waits for the next poll.
+- **Failures are retried, never dropped:** 5 s doubling to 2 minutes, which an in-process wake does not cut
+  short. A sync that could not read the counters (Postgres down, or the binary running before migration
+  00067) backs off the same way instead of reading the load set every poll. An unreadable counter keeps the
+  current graph, whose build time then ages in `GET /api/graph/status`; it never reads as current.
+- **Boot, readiness and liveness.** A snapshot (local, or the S3 manifest) serves within seconds and the
+  first poll catches it up; without one the build runs before the worker takes jobs.
+  `/internal/graph/ready` answers 200 only once a build has completed with a graph to serve (an empty
+  estate needs two matching empty builds, which any second sync proving the same empty graph confirms), and
+  routing uses it. `/internal/graph/live` answers 200 while the process serves its RPC, built or not, and
+  is the container health check (`/graph healthcheck worker-live`), so a long first build or an emptied
+  estate never gets a replica restarted in a loop.
+- **Consistency.** Replicas can be a rebuild apart. Every RPC response names the engine
+  (`X-Graph-Engine`), its graph generation (`X-Graph-Generation`) and its build time (`X-Graph-Built-At`);
+  serve's `GET /api/graph/status` and MCP `get_graph_stats` report the **oldest** build among the replicas
+  heard from in the last 5 minutes, so a lagging replica is never hidden. An enrich page stays pinned to
+  one engine's generation ([Remote graph](#remote-graph)).
+- **Snapshots.** With S3 configured each replica warm-starts from the manifest and publishes after its own
+  full builds. The manifest is swapped with conditional writes, so two replicas publishing at once leave
+  one manifest naming a complete object, never older than a build that published.
+- **Tracked resource refreshes** still use a `graph_rebuild` job, on the `graph` lane. It records a full
+  request, syncs its own engine, then waits up to 15 minutes until every live replica reports (in the
+  Postgres table `graph_engine_replicas`) a sync covering it. Every engine heartbeats there every 30
+  seconds from boot, while it builds and while its syncs fail, so a replica counts as live until it has been
+  silent for five beats (2.5 minutes: it crashed) or deregisters on a clean shutdown, which the worker waits for (at most 5 s) before it exits; a building or failing replica
+  blocks the confirmation instead of dropping out. A replica that does not report in time leaves the
+  refresh `unconfirmed`, never ready. With one engine (the default) the wait ends as soon as it has synced. An untracked `graph_rebuild` left in
+  the queue by an older release completes as a no-op; the kind is removed in a later release.
+
+**Sync to graph-visible latency.** A sync's changes reach the graph after the coalescer (10 s quiet, at
+most a minute), the partial correlate, the partial debounce (30–60 s after the request, and at least
+`GRAPH_PARTIAL_REFRESH_INTERVAL` after the engine's last sync) and the build. Before this a partial
+correlate did not refresh the graph, which waited for the next full sweep (every 30 minutes).
+
+The `engine` preset (`GRAPH_LANES=engine`) runs only the graph, its refresh loop and the `graph` lane's
+light jobs (the saved-query tick, tracked refresh stages); run the other lanes on `control`, `sync`,
+`enrich` and `respond` workers with `GRAPH_RPC_PORT` unset and `GRAPH_RPC_URL` naming the engines. Size an
+engine-only process against the build peak (the load set plus the old and new graph during a swap), not
+the node count: start at 2 vCPU / 8 GB with `GRAPH_MEMORY_MB=4096`, set `GOMEMLIMIT` to the limit minus
+the measured non-Go memory minus a margin, and re-measure `memory.peak` (ADR 071).
+
+| platform | how to run engine replicas |
+|---|---|
+| ECS Fargate | `engine_service_enabled = true` in [`deploy/terraform/aws-ecs`](../deploy/terraform/aws-ecs/README.md#replicated-graph-engine-optional): an `engine` service of 2 tasks replaced one at a time (min 100 / max 150), a container health check on liveness (`/internal/graph/live`), spread across availability zones, published on Service Connect as `graph-engine-internal`. ECS cannot wait for readiness, so a replacement task answers 503 with `X-Graph-Ready: false` until its first build; serve and the worker ask once more (usually reaching the other replica) before reading an unavailable engine. Without the S3 snapshot both replicas can be building at once for up to one cold build during a deploy; with it, seconds |
+| Helm | `engine.enabled=true` (`engine.replicas`, default 2): a `graph-engine` Deployment with a surge-first rollout, readiness on `/internal/graph/ready` and liveness on `/internal/graph/live`, `engine.memoryMB` (default 4096), zone and node spread, and the graph services pointed at it; the worker drops the graph and its claim and may run more than one replica |
+| Compose, VM | a second `graph worker` process with `GRAPH_LANES=engine` and `GRAPH_RPC_PORT`, and the worker on `control,sync,enrich,respond` without `GRAPH_RPC_PORT` |
 
 **Partial correlates.** A sync records the assets it changed in the Postgres table
 `correlate_pending`, whichever process ran it. One coalescer, on the `control` process, turns them into
@@ -184,7 +256,7 @@ needs it.
 | tier | shape | status |
 |---|---|---|
 | **Small** | One worker running all lanes. Compose, one VM, or the Helm and ECS defaults. | available |
-| **Medium** | A separate `graph` role plus object-storage snapshots, so a worker restart causes no graph outage. | planned |
+| **Medium** | Replicated `engine` processes plus object-storage snapshots, so a worker or engine restart causes no graph outage. | available ([Replicated engine](#replicated-engine)) |
 | **Large** | Autoscaled `sync`, `enrich` and `respond` pools, with sync work split per account. | planned |
 
 Until medium and large land, grow a small deployment by giving the one worker more CPU and memory and by
@@ -221,7 +293,10 @@ optional private S3 snapshot bucket that the release does not write to yet.
 Available: the queue-age signal to scale on, published by the worker to CloudWatch when
 `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` is set ([Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)).
 
-Planned: an ECS service per role, all on Service Connect; snapshots in S3; worker pools autoscaled on
+Available: an `engine` service of graph replicas (`engine_service_enabled`), with S3 snapshots
+([Replicated engine](#replicated-engine)).
+
+Planned: an ECS service per remaining role, all on Service Connect; worker pools autoscaled on
 that queue age; Fargate Spot for the pools that can be interrupted (`sync`, `enrich`), never for `graph`.
 
 ### EKS or another Kubernetes cluster (Helm)
@@ -230,7 +305,10 @@ Available: the small tier from [the Helm chart](../deploy/README.md): a serve De
 worker Deployment (the chart refuses more while the graph engine is on), the snapshot on a PVC, and the
 optional scanner Deployment.
 
-Planned: a Deployment per role; `graph` replicas behind a Service; snapshots in S3 or GCS; pools scaled
+Available: `engine.enabled` adds a `graph-engine` Deployment of graph replicas behind the graph Services
+([Replicated engine](#replicated-engine)).
+
+Planned: a Deployment per remaining role; snapshots in GCS; pools scaled
 by an HPA or KEDA on queue depth or age.
 
 See [Choosing a deployment](deployment-options.md) for prerequisites, upgrades and image verification on

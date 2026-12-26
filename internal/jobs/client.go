@@ -319,12 +319,13 @@ type Deps struct {
 	// GraphContext supplies graph-derived inputs (IsExposed, PrivescBucket) for
 	// the enrichment fingerprint. Nil disables graph context in fingerprint.
 	GraphContext GraphContextProvider
-	// EngineSync rebuilds the graph engine embedded graph after each correlate sweep.
-	// Nil disables the graph engine sync. See engineSyncFn in worker.go.
-	EngineSync EngineSyncer
-	// EngineState lets a partial correlation tell an empty graph from a built
-	// one. Nil is read as unknown, which requests a rebuild.
-	EngineState EngineState
+	// EngineRefresh keeps this process's graph current (engineRefreshLoop) and
+	// serves a tracked refresh's graph stage. Nil: this process holds no graph.
+	EngineRefresh *EngineRefresher
+	// GraphRefresh is the graph_refresh_requests counter a correlate sweep
+	// increments for every graph engine, in this process or another. Nil
+	// disables the request (no engine anywhere follows it).
+	GraphRefresh GraphRefreshCounter
 	// LoadSet records correlation sweeps against the graph load-set marker, so
 	// the graph engine sync can skip reading a load set no writer changed. Nil
 	// disables recording; the sync closure must then not gate on the marker.
@@ -516,8 +517,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		assets:        deps.ExposedAssets,
 		findings:      deps.ExposedFindings,
 		enrichCache:   deps.EnrichCacheInvalidator,
-		engine:        deps.EngineSync,
-		engineState:   deps.EngineState,
+		refresh:       graphRefreshRequest(deps),
 		loadSet:       deps.LoadSet,
 		findingsList:  deps.Findings,
 		derivedAssets: deps.Assets,
@@ -528,7 +528,10 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.LiveAWS != nil && deps.Connectors != nil && deps.Assets != nil && deps.Findings != nil {
 		river.AddWorker(workers, NewVerifyCIRoleWorker(deps.LiveAWS, deps.Connectors, deps.Assets, deps.Findings))
 	}
-	river.AddWorker(workers, &EngineRebuildWorker{engine: deps.EngineSync, engineState: deps.EngineState, metrics: deps.Metrics, runs: runs})
+	if deps.EngineRefresh != nil {
+		deps.EngineRefresh.measureVisibility(deps.Metrics, runs)
+	}
+	river.AddWorker(workers, &EngineRebuildWorker{refresh: trackedEngineRefresh(deps.EngineRefresh)})
 	// Always registered, like the dangling sweep: the periodic is unconditional.
 	river.AddWorker(workers, &SuppressionExpiryWorker{
 		suppressions: expiringSuppressions(deps.Suppress), notify: noticeDeliverer(deps.Notify),

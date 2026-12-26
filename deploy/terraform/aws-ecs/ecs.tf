@@ -77,21 +77,15 @@ resource "aws_ecs_task_definition" "worker" {
 
   container_definitions = jsonencode([
     {
-      name         = "worker"
-      image        = local.image
-      essential    = true
-      command      = ["worker"]
-      memory       = local.worker_container_memory
-      stopTimeout  = 60
-      user         = "65532"
-      portMappings = [{ name = "rpc", containerPort = local.rpc_port, protocol = "tcp", appProtocol = "http" }]
-      environment = concat(local.base_env, [
-        { name = "GRAPH_RPC_PORT", value = tostring(local.rpc_port) },
-        { name = "GRAPH_MEMORY_MB", value = tostring(var.graph_memory_mb) },
-        # Fargate storage does not outlive the task, so a new worker task always rebuilds the graph from
-        # ClickHouse. The warm-start path only has to be writable.
-        { name = "GRAPH_SNAPSHOT_PATH", value = "/tmp/graph/snapshot.gz" },
-      ], local.extra_env)
+      name             = "worker"
+      image            = local.image
+      essential        = true
+      command          = ["worker"]
+      memory           = local.worker_container_memory
+      stopTimeout      = 60
+      user             = "65532"
+      portMappings     = [{ name = "rpc", containerPort = local.rpc_port, protocol = "tcp", appProtocol = "http" }]
+      environment      = concat(local.base_env, local.worker_graph_env, local.extra_env)
       secrets          = concat(local.app_secrets, local.extra_secrets)
       logConfiguration = local.log_config["worker"]
     },
@@ -172,9 +166,10 @@ resource "aws_ecs_service" "serve" {
   depends_on = [aws_lb_listener.http, aws_lb_listener.https]
 }
 
-# Exactly one worker. It holds the in-memory graph and is its only writer, so two must never run at once: a deploy
-# stops the old task before it starts the new one (0/100). The graph is unavailable for the restart and the
-# rebuild from ClickHouse; serve keeps answering everything that does not need it.
+# Exactly one worker. By default it holds the in-memory graph, so two must never run at once: a deploy stops the
+# old task before it starts the new one (0/100). The graph is unavailable for the restart and the rebuild from
+# ClickHouse; serve keeps answering everything that does not need it. With engine_service_enabled the graph is
+# in the engine service (engine.tf) and stays up across worker deploys.
 resource "aws_ecs_service" "worker" {
   name            = "worker"
   cluster         = aws_ecs_cluster.this.id
@@ -202,18 +197,22 @@ resource "aws_ecs_service" "worker" {
     enabled   = true
     namespace = aws_service_discovery_http_namespace.this.arn
 
-    service {
-      port_name      = "rpc"
-      discovery_name = "graph-engine"
+    # The worker publishes graph-engine-internal only while it holds the graph; otherwise the engine service does.
+    dynamic "service" {
+      for_each = var.engine_service_enabled ? [] : [1]
+      content {
+        port_name      = "rpc"
+        discovery_name = "graph-engine"
 
-      # Graph queries can run for minutes; the proxy's default would cut them off.
-      timeout {
-        per_request_timeout_seconds = 300
-      }
+        # Graph queries can run for minutes; the proxy's default would cut them off.
+        timeout {
+          per_request_timeout_seconds = 300
+        }
 
-      client_alias {
-        port     = local.rpc_port
-        dns_name = "graph-engine-internal"
+        client_alias {
+          port     = local.rpc_port
+          dns_name = "graph-engine-internal"
+        }
       }
     }
   }

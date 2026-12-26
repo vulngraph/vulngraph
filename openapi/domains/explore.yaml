@@ -532,7 +532,7 @@ components:
           allOf: [{ $ref: '#/components/schemas/WorkerCapacity' }]
           description: 'Capacity of the graph-owning worker. Absent when the worker is unreachable or reports no capacity; absence is not evidence of spare capacity.'
         node_count: { type: integer, description: 'Asset nodes in the loaded graph. Absent when the state is not_configured, unknown or waiting_for_migrations.' }
-        last_built_at: { type: string, format: date-time, description: 'When the loaded graph was built. Absent when the graph was never built or its state is unknown, never a substitute "now".' }
+        last_built_at: { type: string, format: date-time, description: 'When the loaded graph was built. With several graph engine replicas, the oldest build among those heard from in the last 5 minutes, so a lagging replica is never hidden. Absent when the answering engine never built a graph or its state is unknown, never a substitute "now".' }
         stale_seconds: { type: integer, description: Seconds since last_built_at; absent with it. }
         refresh_interval_seconds: { type: integer, description: 'How often a current graph''s build time advances: one correlate sweep, which rebuilds the graph or stamps it current. Absent when the worker does not report it, or with last_built_at.' }
         behind: { type: boolean, description: 'stale_seconds is more than two refresh intervals, so at least one sweep did not land and the graph lags the latest observations. Absent with refresh_interval_seconds: an unknown lag is never false.' }

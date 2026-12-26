@@ -78,6 +78,30 @@ func TestHealthcheck_Worker(t *testing.T) {
 	require.Error(t, run(context.Background(), []string{"graph", "healthcheck", "bogus"}, getenv))
 }
 
+// The engine's container health check is liveness, not readiness: a process
+// still building, or holding an emptied estate, is not restarted for it.
+func TestHealthcheck_WorkerLive(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/internal/graph/live":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable) // not ready: still building
+		}
+	}))
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	getenv := func(k string) string {
+		if k == "GRAPH_RPC_PORT" {
+			return port
+		}
+		return ""
+	}
+	require.NoError(t, run(context.Background(), []string{"graph", "healthcheck", "worker-live"}, getenv))
+	require.Error(t, run(context.Background(), []string{"graph", "healthcheck", "worker"}, getenv))
+}
+
 func TestHealthcheckURL(t *testing.T) {
 	u, err := healthcheckURL(":8080")
 	require.NoError(t, err)

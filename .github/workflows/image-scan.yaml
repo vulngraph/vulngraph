@@ -1,8 +1,8 @@
 name: Image scan
 
-# Scans the Debian packages in the published edge image once a week. The pull
-# request check in ci.yaml only sees an image when someone opens a pull request;
-# a fix Debian publishes while main is quiet shows up here. The job fails when a
+# Scans the Debian packages in the published edge image once a week. The Docker
+# smoke test in ci.yaml only sees an image when a change is merged; a fix
+# Debian publishes while main is quiet shows up here. The job fails when a
 # high or critical finding has a fix available, which means the image needs a
 # rebuild. Findings without a fix are listed in the run summary and do not fail
 # it. The Go binary and the frontend lockfile have their own checks in ci.yaml.

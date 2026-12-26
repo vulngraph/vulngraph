@@ -17,13 +17,16 @@ on:
 permissions:
   contents: read
 
+# CI calls this from the merge queue and from every push to main; a group per
+# commit keeps a later merge from replacing a pending run, which would leave
+# that commit's CI red. Nothing cancels a run: each is the soak of its commit.
 concurrency:
-  group: pipeline-throughput-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: pipeline-throughput-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   pipeline:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     name: Real pipeline contracts and costs (${{ matrix.arch }})
     strategy:
       fail-fast: false

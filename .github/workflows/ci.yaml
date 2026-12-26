@@ -4,6 +4,16 @@ name: CI
 # Docker build smoke test. Wire your own deploy pipeline on top of this using
 # the Helm chart in deploy/helm-chart (see deploy/README.md) — this repo ships
 # none.
+#
+# Two lanes. A pull request runs the fast lane: lint, unit and generated-file
+# checks, race on the packages it touches, frontend, Helm, the guard rows it
+# touches, the secret scan, docs, migration numbering and dependency review.
+# The merge queue and every push to main run everything, adding race on every
+# package, the full guard audit, govulncheck, integration, the release stack,
+# the Docker smoke test and the performance soak on both architectures. The
+# account's ~20 concurrent runners are shared with releases, so the heavy jobs
+# run once per merge instead of once per push to a pull request. `CI required`
+# is the one required check in both events; see the aggregate at the end.
 
 on:
   workflow_call:
@@ -16,32 +26,34 @@ on:
 permissions:
   contents: read
 
-# Cancel redundant CI runs on the same branch (saves queue time on rapid pushes).
+# A new push to a pull request supersedes its older run. Every other run is
+# grouped by its own commit: a group holds one pending run, so a group shared by
+# every push to main would cancel a waiting run when a third merge landed, and
+# that commit would never get the green run a release needs.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  # A new push to a pull request supersedes its older run. A push to main never
-  # cancels the run for the commit before it: that run is the record of main.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Documentation-only pull requests skip the jobs that cannot see a documentation
-  # change: lint, race, govulncheck, frontend, integration, release stack, helm
-  # and the Docker and performance runs. Everything that reads documentation
-  # (unit, generated files, structural guards, secret scan, docs build) still
-  # runs. Any file outside the list below, including Go, frontend, deploy,
-  # migrations, workflows and JSON under docs/, runs the full gate. A failure to
-  # list the changed files fails the job, so classification never defaults to
-  # skipping.
+  # A documentation-only pull request also skips the fast-lane jobs that cannot
+  # see a documentation change: lint, race, frontend and helm. Everything that
+  # reads documentation (unit, generated files, structural guards, secret scan,
+  # docs build) still runs. Any file outside the list below, including Go,
+  # frontend, deploy, migrations, workflows and JSON under docs/, runs the whole
+  # fast lane. A failure to list the changed files fails the job, so
+  # classification never defaults to skipping. The merge queue and main never
+  # skip for documentation: docs_only is only ever true on a pull request.
   #
-  # The same job plans the structural-guard audit (see guard-mutation): a push
-  # to main audits every row, and a release needs that run green. A pull
-  # request audits the rows its change can affect, derived from the catalogue
-  # and `go list`: a row whose mutated file, guard test binary or mutated
-  # file's package imports something changed, or whose guard's test sources
-  # name the changed path. A change the plan cannot place (go.mod, a
-  # repository-root file, the harness, this workflow) runs every row. It is
-  # one job with the classifier because the account's ~20 concurrent runners,
-  # not any one job, bound how long a run takes.
+  # The same job plans the structural-guard audit (see guard-mutation): the
+  # merge queue and every push to main audit every row, and a release needs
+  # the main run green. A pull request audits the rows its change can affect,
+  # derived from the catalogue and `go list`: a row whose mutated file, guard
+  # test binary or mutated file's package imports something changed, or whose
+  # guard's test sources name the changed path. A change the plan cannot place
+  # (go.mod, a repository-root file, the harness, this workflow) selects every
+  # row; a pull request leaves that full sweep to the merge queue. It is one
+  # job with the classifier because the account's ~20 concurrent runners, not
+  # any one job, bound how long a run takes.
   changes:
     name: classify changed files and plan guard rows
     runs-on: ubuntu-24.04
@@ -50,8 +62,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      skip_heavy: ${{ steps.classify.outputs.skip_heavy }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      changed_dirs: ${{ steps.classify.outputs.changed_dirs }}
+      guard_deferred: ${{ steps.plan.outputs.deferred }}
       guard_run: ${{ steps.plan.outputs.run }}
       guard_shards: ${{ steps.plan.outputs.shards }}
       guard_rows: ${{ steps.plan.outputs.rows }}
@@ -66,32 +79,22 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           docs_only=false
-          files=""
+          changed_dirs=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
             files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"
-          elif [ "$EVENT_NAME" = "merge_group" ]; then
-            files="$(gh api --paginate "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq '.files[] | .filename, (.previous_filename // empty)')"
-          fi
-          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
-            docs_only=true
-          fi
-          # A merge-queue run re-tests the merge result of a pull request that already passed
-          # the full gate, and every push to main runs it again, so the queue runs the cheap checks.
-          skip_heavy=$docs_only
-          if [ "$EVENT_NAME" = "merge_group" ]; then
-            skip_heavy=true
-          fi
-          echo "skip_heavy=$skip_heavy" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only skip_heavy=$skip_heavy"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
+              docs_only=true
+            fi
+            # The directories holding a changed file, for race's touched-package selection.
+            changed_dirs="$(printf '%s\n' "$files" | sed -n 's|/[^/]*$||p' | sort -u | tr '\n' ' ')"
             printf '%s\n' "$files" > "$RUNNER_TEMP/changed.txt"
           fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "changed_dirs=$changed_dirs" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.12"
@@ -118,13 +121,23 @@ jobs:
       - id: plan
         name: Plan the guard rows and check the harness detects a non-biting guard
         env:
+          EVENT_NAME: ${{ github.event_name }}
           GUARD_PLAN_CHANGED: ${{ github.event_name == 'pull_request' && format('{0}/changed.txt', runner.temp) || '' }}
           GUARD_PLAN_OUT: ${{ runner.temp }}/plan.txt
         run: |
+          set -euo pipefail
           go test -tags=guardmutation ./internal/guardmutation -count=1 -v \
             -run '^(TestPlanGuardRows|TestHarnessDetectsANonBitingGuard)$'
           grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
           cat "$GUARD_PLAN_OUT" >> "$GITHUB_OUTPUT"
+          # A pull request whose change selects every row leaves that sweep
+          # (16 shards) to the merge queue, which audits every row anyway.
+          deferred=false
+          if [ "$EVENT_NAME" = "pull_request" ] && grep -qxF 'run=^TestGuardsBite$' "$GUARD_PLAN_OUT"; then
+            deferred=true
+            echo "Every row is selected: the merge queue runs the full audit." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "deferred=$deferred" >> "$GITHUB_OUTPUT"
       - name: Save the Go caches
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -261,7 +274,7 @@ jobs:
   race:
     name: go test (race detector)
     needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,17 +305,41 @@ jobs:
       # generation swap and read lanes, and the native engine's readers running
       # while graphmem refreshes scores in place and publishes new snapshots).
       # A data race in that code is reported only under the race detector; the
-      # plain `go test` job would pass them.
+      # plain `go test` job would pass them. A pull request races the listed
+      # packages it touches (a changed file in the package or below it); the
+      # merge queue and main race all of them.
       - name: Race detector on the packages with concurrency tests
-        run: >-
-          go test -race -timeout=20m -count=1
-          ./internal/collect/aws ./internal/collect/github ./internal/collect/gcp
-          ./internal/collect/azure ./internal/collect/kubernetes
-          ./internal/app/auth ./internal/app/executor
-          ./internal/app/correlate ./internal/jobs ./internal/app/llmusage
-          ./internal/llm/toolloop ./internal/app/enrich ./internal/app/webhook
-          ./internal/scanner/imagevuln ./internal/obs ./internal/app/graphstore
-          ./internal/graphnative ./internal/graphmem
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGED_DIRS: ${{ needs.changes.outputs.changed_dirs }}
+          PACKAGES: >-
+            internal/collect/aws internal/collect/github internal/collect/gcp
+            internal/collect/azure internal/collect/kubernetes
+            internal/app/auth internal/app/executor
+            internal/app/correlate internal/jobs internal/app/llmusage
+            internal/llm/toolloop internal/app/enrich internal/app/webhook
+            internal/scanner/imagevuln internal/obs internal/app/graphstore
+            internal/graphnative internal/graphmem
+        run: |
+          set -euo pipefail
+          read -ra all <<< "$PACKAGES"
+          read -ra dirs <<< "$CHANGED_DIRS"
+          pkgs=()
+          for p in "${all[@]}"; do
+            if [ "$EVENT_NAME" != pull_request ]; then
+              pkgs+=("./$p"); continue
+            fi
+            for d in "${dirs[@]}"; do
+              if [[ "$d" == "$p" || "$d" == "$p"/* ]]; then
+                pkgs+=("./$p"); break
+              fi
+            done
+          done
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "This pull request touches no race-tested package; the merge queue races them all."
+            exit 0
+          fi
+          go test -race -timeout=20m -count=1 "${pkgs[@]}"
 
       # As in `unit`: drop the entries this run did not use.
       - name: Drop build cache entries this run did not use
@@ -379,8 +416,7 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -415,14 +451,15 @@ jobs:
   # (never a side effect of `go test ./...`). The catalogue's own consistency
   # checks are untagged and already run in `unit`.
   #
-  # A pull request audits only the rows `changes` selects (see there); every
-  # push to main audits all of them. Every
-  # selected row must still bite. With no row selected the job does not start
-  # and the aggregate accepts that only when the plan says zero rows.
+  # A pull request audits only the rows `changes` selects (see there), and
+  # none when its change selects every row; the merge queue and every push to
+  # main audit all of them. Every selected row must still bite. With no row
+  # selected, or the full sweep deferred, the job does not start, and the
+  # aggregate accepts that only on a pull request whose plan says so.
   guard-mutation:
     name: structural guards bite (${{ matrix.shard }}/${{ needs.changes.outputs.guard_shards }})
     needs: changes
-    if: needs.changes.outputs.guard_rows != '0'
+    if: needs.changes.outputs.guard_rows != '0' && needs.changes.outputs.guard_deferred != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # The harness mutates one guard at a time (about 5 seconds each, after a build
@@ -548,7 +585,7 @@ jobs:
   frontend:
     name: frontend (typecheck, test, spec drift)
     needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -590,11 +627,10 @@ jobs:
       - run: go test -count=1 ./web/
         working-directory: .
 
-  # ── Integration + OpenAPI contract ─────────────────────────────────────
+  # ── Integration + OpenAPI contract (merge queue and main) ──────────────
   integration:
     name: integration + spec contract
-    needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -664,10 +700,10 @@ jobs:
   # lacks fails here instead of on a fresh install: migrate runs as
   # graph_migrate, serve and the worker as graph, a scanner container as
   # graph_scanner, and the datastores must refuse each what it was not given.
+  # Merge queue and main only, like integration.
   release-stack:
     name: release stack (least-privilege datastore users)
-    needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -837,7 +873,7 @@ jobs:
   helm:
     name: helm lint + template
     needs: changes
-    if: needs.changes.outputs.skip_heavy != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1124,13 +1160,12 @@ jobs:
             echo "config.sccOrgId did not render the SCC feed alert" >&2; exit 1
           fi
 
-  # ── Docker smoke test (PRs only) ──────────────────────────────────────────
+  # ── Docker smoke test (merge queue and main) ──────────────────────────────
   # Catches Dockerfile/frontend build breakage before merge. No external
   # registry or cloud credentials required — layers are cached via the GitHub
   # Actions cache.
   docker-build:
     name: docker image smoke test (${{ matrix.arch }})
-    needs: changes
     strategy:
       fail-fast: false
       matrix:
@@ -1142,7 +1177,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-    if: github.event_name == 'pull_request' && needs.changes.outputs.skip_heavy != 'true'
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1236,12 +1271,18 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: never
 
-  # Performance is a pre-merge gate; do not repeat it on main or releases.
+  # The performance soak on AMD64 and ARM64. It gates the merge queue and runs
+  # again on every push to main, so a regression that lands shows on main. A
+  # pull request skips it, and a release reuses main's run.
   pipeline-throughput:
-    needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.skip_heavy != 'true'
+    if: github.event_name != 'pull_request'
     uses: $/.github/workflows/pipeline-throughput.yaml
 
+  # The one required check, in every event. It runs even when a job it needs
+  # failed, refuses a missing result, and accepts a skip only where the event
+  # says one is due: a pull request skips the merge-queue lane and may skip the
+  # documentation-blind jobs or the guard audit as its plan says; the merge
+  # queue and main skip only the jobs that need a pull request's base.
   required:
     name: CI required
     if: always()
@@ -1252,31 +1293,35 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
-          SKIP_HEAVY: ${{ needs.changes.outputs.skip_heavy }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           GUARD_ROWS: ${{ needs.changes.outputs.guard_rows }}
+          GUARD_DEFERRED: ${{ needs.changes.outputs.guard_deferred }}
         run: |
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          required = {"changes", "lint", "unit", "race", "generated", "govulncheck", "guard-mutation", "secret-scan", "frontend", "integration", "release-stack", "helm", "docs"}
-          pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
-          skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
-          skip_heavy = os.environ.get("SKIP_HEAVY") == "true"
-          expected = required | pr_only
+          every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
+          pr_only = {"dependency-review", "migration-order"}
+          queue_only = {"govulncheck", "integration", "release-stack", "docker-build", "pipeline-throughput"}
+          docs_blind = {"lint", "race", "frontend", "helm"}
+          pull_request = os.environ["EVENT_NAME"] == "pull_request"
+          expected = every_event | pr_only | queue_only
           if set(results) != expected:
               sys.exit("Required job inventory does not match workflow dependencies")
           errors = []
           for job in sorted(expected):
               result = results[job]["result"]
-              want = {"success"} if job in required or os.environ["EVENT_NAME"] == "pull_request" else {"skipped"}
-              if skip_heavy and job in skippable:
+              if job in pr_only:
+                  want = {"success"} if pull_request else {"skipped"}
+              elif job in queue_only:
+                  want = {"skipped"} if pull_request else {"success"}
+              else:
+                  want = {"success"}
+              if pull_request and job in docs_blind and os.environ.get("DOCS_ONLY") == "true":
                   want = {"success", "skipped"}
-              # golangci-lint reads no documentation file.
-              if job == "lint" and os.environ.get("DOCS_ONLY") == "true":
-                  want = {"success", "skipped"}
-              # The plan selected no guard row, so no audit job started.
-              if job == "guard-mutation" and os.environ.get("GUARD_ROWS") == "0":
+              # The plan selected no guard row, or every row (left to the merge queue).
+              if pull_request and job == "guard-mutation" and (
+                      os.environ.get("GUARD_ROWS") == "0" or os.environ.get("GUARD_DEFERRED") == "true"):
                   want = {"skipped"}
               if result not in want:
                   errors.append(f"{job}: {result} (expected {' or '.join(sorted(want))})")

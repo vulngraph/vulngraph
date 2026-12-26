@@ -72,8 +72,9 @@ uses a 256 MiB graph memory budget (`GRAPH_MEMORY_MB`) for small profiles and 1,
 memory pressure. That budget is not a cap on total process memory. Budget additional host
 memory for Go and Docker. Run one profile at a time.
 
-The PR workflow runs `smoke`, connector fixtures up to 1,000 resources, and the real
-sync worker over those results on native Linux AMD64 and ARM64 runners. ARM64 also
+The merge queue and every push to `main` run `smoke`, connector fixtures up to 1,000
+resources, and the real sync worker over those results on native Linux AMD64 and ARM64
+runners; pull requests skip it. ARM64 also
 runs the full Go unit suite. Both architectures must
 pass the existing `CI required` gate. It uploads reports, including on failure, and
 requires exact resident counts, public/private reachability, expected sync paths,
@@ -209,7 +210,7 @@ Stored relationship verification does not imply every relationship is traversabl
 
 External vulnerability feeds, LLM decisions, registry pulls and disk scans are
 outside this run. Jobs for those lanes remain unconsumed and are reported.
-The PR workflow enables a 60-second minimum soak. Timing and memory remain
+The CI run enables a 60-second minimum soak. Timing and memory remain
 measurements; correctness, recovery and complete enrichment are required.
 
 ## Repeatable trends

@@ -19,9 +19,9 @@ LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
    the data-plane access the role's policies grant. Must-fix treats a floor under 5 as unknown, not small,
    so the finding is Elevated, not Urgent.
 
-   ![The Urgent tab: no finding is currently urgent, 46 are elevated, and that is not evidence that nothing is reachable or exploitable](images/must-fix-dark.png)
+   ![The Urgent tab: no finding is currently urgent (Urgent 0 of 47 open findings), and that is not evidence that nothing is reachable or exploitable](images/must-fix-dark.png)
 
-   ![The All tab filtered to aws-privesc-11: the iam:PassRole and ec2:RunInstances escalation, scored 54, on two resources](images/escalation-dark.png)
+   ![The All tab filtered to aws-privesc-11: one issue, the iam:PassRole and ec2:RunInstances escalation, on one affected resource](images/escalation-dark.png)
 
 3. **Open it.** The finding page leads with where it is: what is affected, where it lives (images, account,
    region, repository or file), whether it runs (from the resource's own run state, never from its

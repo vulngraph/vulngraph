@@ -1,0 +1,193 @@
+name: Record screenshots
+
+# Re-records the docs and website screenshots on the bundled demo estate
+# (internal/collect/demo), never on a real deployment: it boots
+# deploy/docker-compose, adds the demo connector, waits for the graph and a
+# correlation sweep that covers the demo's assets, then runs the stills and
+# clips in scripts/record-gifs. The images are uploaded as an artifact; with
+# open_pr they are also committed to a pull request against main.
+#
+# Not recorded here: the README hero and the runtime-ai clips need an LLM, the
+# runtime clips and stills a Kubernetes cluster with runtime events, and the
+# disk-scan clip the disk-scan opt-in. Record those by hand
+# (scripts/record-gifs/README.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      clips:
+        description: "clips.mjs scenes to record (space-separated; empty for none)"
+        required: false
+        default: "findings posture drift identity assets data github"
+      settle_minutes:
+        description: "Minutes to wait after the graph is ready, so a correlation sweep measures blast radius"
+        required: false
+        default: "40"
+      open_pr:
+        description: "Open or update a pull request with the refreshed images"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: record-screenshots
+  cancel-in-progress: false
+
+jobs:
+  record:
+    name: record on the demo estate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .tool-versions
+
+      - name: Install gifski, ImageMagick, Playwright and Chromium
+        env:
+          GIFSKI_SHA256: b9b6591aa163123d737353d9c8581efdf3234d28eeaa45329b31da905cd5a996
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/gifski.tar.xz" https://github.com/ImageOptim/gifski/releases/download/1.34.0/gifski-1.34.0.tar.xz
+          echo "$GIFSKI_SHA256  $RUNNER_TEMP/gifski.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xJf "$RUNNER_TEMP/gifski.tar.xz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux/gifski
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          command -v mogrify >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q imagemagick; }
+          cd scripts/record-gifs
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+
+      # No .env: the init service generates every secret. A shorter correlation
+      # cadence brings the sweep that measures blast radius sooner; no LLM is set.
+      # A worker memory limit keeps Home's "memory protection is not configured"
+      # notice out of the screenshots.
+      - name: Start the stack
+        working-directory: deploy/docker-compose
+        run: |
+          set -euo pipefail
+          echo 'CORRELATE_INTERVAL=10m' > app.env
+          printf 'services:\n  worker:\n    mem_limit: 6g\n' > docker-compose.override.yml
+          docker compose up -d --build --wait --wait-timeout 900
+
+      - name: Add the demo connector and sync it
+        working-directory: deploy/docker-compose
+        run: |
+          set -euo pipefail
+          docker compose exec -T serve /graph user create --email you@example.com --role admin > /dev/null
+          token=$(docker compose exec -T serve /graph user token --email you@example.com | tr -d '\r')
+          echo "::add-mask::$token"
+          printf 'graph_session=%s' "$token" > "$RUNNER_TEMP/cookie"
+          api() { curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "$@"; }
+          id=$(api -X POST http://127.0.0.1:8080/api/connectors -d '{"type":"demo","name":"demo"}' | jq -r .id)
+          api -X POST "http://127.0.0.1:8080/api/connectors/$id/sync" > /dev/null
+          docker compose exec -T serve /graph demo seed > /dev/null
+          for _ in $(seq 1 120); do
+            status=$(api http://127.0.0.1:8080/api/graph/status)
+            if [ "$(jq -r '.ready and ((.node_count // 0) > 0)' <<<"$status")" = true ]; then
+              echo "graph ready: $status"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::the graph was not ready after 20 minutes: $status"
+          exit 1
+
+      - name: Wait for a correlation sweep to cover the demo assets
+        env:
+          SETTLE_MINUTES: ${{ inputs.settle_minutes }}
+        run: |
+          case "$SETTLE_MINUTES" in ''|*[!0-9]*) echo "::error::settle_minutes must be a number"; exit 1 ;; esac
+          sleep $((SETTLE_MINUTES * 60))
+
+      - name: Record
+        working-directory: scripts/record-gifs
+        env:
+          CLIPS: ${{ inputs.clips }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out/docs/images" "$out/website/assets" "$RUNNER_TEMP/stills"
+          export COOKIE="$RUNNER_TEMP/cookie"
+          OUT_DIR="$RUNNER_TEMP/stills" node stills.mjs || echo "::warning::some stills failed; see the log above"
+          for f in "$RUNNER_TEMP"/stills/*.png; do
+            [ -e "$f" ] || continue
+            case "$(basename "$f")" in
+              assets-internet-facing-dark.png) cp "$f" "$out/docs/images/"; cp "$f" "$out/website/assets/assets.png" ;;
+              supply-chain-dark.png) cp "$f" "$out/docs/images/"; cp "$f" "$out/website/assets/supply-chain.png" ;;
+              *) cp "$f" "$out/docs/images/" ;;
+            esac
+          done
+          for scene in $CLIPS; do
+            case "$scene" in *[!a-z]*) echo "::error::unknown scene $scene"; exit 1 ;; esac
+            OUT="$out/docs/images/clip-$scene-dark.gif" node clips.mjs "$scene" || echo "::warning::clip $scene failed"
+          done
+          find "$out" -type f | sort
+          [ -n "$(find "$out" -type f)" ] || { echo "::error::nothing was recorded"; exit 1; }
+
+      - name: Stack logs
+        if: failure()
+        working-directory: deploy/docker-compose
+        run: docker compose ps -a && docker compose logs --tail 120 serve worker
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 14
+
+  pull-request:
+    name: open or update the screenshots pull request
+    needs: record
+    if: inputs.open_pr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the screenshots branch
+      pull-requests: write # open the pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/out
+
+      - name: Commit and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Only image files the site and docs already know about are taken.
+          for f in "$RUNNER_TEMP"/out/docs/images/* "$RUNNER_TEMP"/out/website/assets/*; do
+            [ -e "$f" ] || continue
+            dest="${f#"$RUNNER_TEMP"/out/}"
+            case "$dest" in docs/images/*.png|docs/images/*.gif|website/assets/*.png) ;; *) continue ;; esac
+            [ -e "$dest" ] && cp "$f" "$dest"
+          done
+          if git diff --quiet -- docs/images website/assets; then
+            echo "no image changed"
+            exit 0
+          fi
+          branch=docs/refresh-screenshots
+          git switch -c "$branch"
+          git add docs/images website/assets
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -s -q -m "docs: re-record screenshots on the demo estate" -m "Recorded by $RUN_URL"
+          gh auth setup-git
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --base main --head "$branch" --title "docs: re-record screenshots on the demo estate" \
+              --body "Screenshots and clips re-recorded on the bundled demo estate by $RUN_URL. Check each image before merging."
+          fi

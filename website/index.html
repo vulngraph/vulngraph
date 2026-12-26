@@ -57,15 +57,15 @@
     </section>
 
     <section class="wrap points" aria-label="What Vulngraph gives you">
-      <article><h2>Findings, ranked by reach</h2><p>Exposure, exploitability and blast radius, with the path behind each score. Missing data is reported as unknown, not clean: a blast radius no current correlation stands behind is unmeasured, never 0, an AWS role&rsquo;s reads &ldquo;at least N&rdquo;, and &ldquo;contained&rdquo; needs evidence of no internet path from a sweep that is still fresh.</p></article>
+      <article><h2>Findings, ranked by reach</h2><p>Exposure, exploitability and blast radius, with the path behind each score. Internet exposure reads observed or possible, by one rule on every page. Unknown never reads clean: a blast radius no current sweep stands behind is unmeasured, not 0, an AWS role&rsquo;s reads &ldquo;at least N&rdquo;, and &ldquo;contained&rdquo; needs a fresh sweep that found no internet path.</p></article>
       <article><h2>Where the fix lives</h2><p>The declaring repo and path, the CODEOWNERS team, and what your team declared: deploy repos, runbooks, trackers, ground rules.</p></article>
       <article><h2>A person approves each fix</h2><p>Agents propose over MCP. A different person approves the exact plan, it runs once, and the next sync shows whether it worked.</p></article>
     </section>
 
-    <section class="wrap shot" aria-label="The Decisions page">
+    <section class="wrap shot" aria-label="The Assets page">
       <figure class="product">
-        <a class="product-image" href="assets/decisions.png" aria-label="Open the full-size Decisions screenshot"><img src="assets/decisions.png" width="1280" height="800" alt="Actual Vulngraph Decisions page, reasoning log: recommendations from Vulngraph's built-in reasoner to upgrade litellm from 1.83.0, each escalated for a person to review, with the finding and the package it applies to."></a>
-        <figcaption>The Decisions page: what was proposed, the exact plan, and who approved it. Actual product UI, synthetic data.</figcaption>
+        <a class="product-image" href="assets/assets.png" aria-label="Open the full-size Assets screenshot"><img src="assets/assets.png" width="1280" height="760" alt="Actual Vulngraph Assets page, filtered to either exposure tier: acme-web-1 and ai-gateway, each possibly internet-exposed, with why it is risky, where it lives, its owner and environment; acme-web-1's risk 54 is the worst of its 2 findings."></a>
+        <figcaption>The Assets page: what each asset is, where it lives, who owns it and why it is risky. Exposure reads possible until something confirms it. Actual product UI, synthetic data.</figcaption>
       </figure>
     </section>
 
@@ -82,11 +82,11 @@
         <div class="explorer-copy">
           <h3>Ask the graph with read-only Cypher</h3>
           <p>People use the web UI: prioritised findings, attack paths, the graph explorer and posture by framework. Agents call the MCP endpoint and get the same evidence: the schema, the shipped queries and read-only Cypher.</p>
-          <p>This query finds internet-facing services with the repository that deploys them, the image each runs, the role it runs as and the secrets that role can read; on the demo that is ai-gateway. Package inventory is not in Cypher: it is read from ClickHouse on demand.</p>
+          <p>This query finds internet-facing services with the repository that deploys them and the image each runs; on the demo that is ai-gateway. Package inventory is not in Cypher: expanding the image reads its packages from ClickHouse, here litellm.</p>
           <a href="https://docs.vulngraph.ai/examples/">Query examples</a>
         </div>
         <div class="explorer-shot">
-          <a class="product-image" href="assets/supply-chain.png" aria-label="Open the full-size graph explorer screenshot"><img src="assets/supply-chain.png" width="2560" height="1600" loading="lazy" alt="Actual Vulngraph graph explorer: a read-only Cypher query returns the repository acme-corp/ai-gateway, the internet-facing ai-gateway service, its container image, the role acme-ai-gateway-task and the secret prod/llm-provider-keys that role can read."></a>
+          <a class="product-image" href="assets/supply-chain.png" aria-label="Open the full-size graph explorer screenshot"><img src="assets/supply-chain.png" width="2560" height="1600" loading="lazy" alt="Actual Vulngraph graph explorer: a read-only Cypher query returns the repository acme-corp/ai-gateway, the internet-facing ai-gateway service and its container image; expanding the image adds the litellm package."></a>
           <figcaption>Graph explorer. Actual product UI, synthetic data.</figcaption>
         </div>
       </figure>
@@ -96,7 +96,7 @@
       <div class="section-heading"><h2 id="use-cases-title">One graph, three teams</h2><p>The same evidence answers different questions, depending on who is asking.</p></div>
       <div class="cards">
         <article id="product-security"><p class="label">Product security</p><h3>Where does this package run?</h3><p>Find every workload using a package, and follow it back to the repository, the container image and the identity it runs as. Terraform and manifests are checked against the same rules as the live resource.</p><a href="https://docs.vulngraph.ai/use-cases/product-security/">Product security guide</a></article>
-        <article id="cloud-security"><p class="label">Cloud security</p><h3>Who can reach what?</h3><p>Posture checks mapped to CIS Benchmarks for AWS, GCP, Azure, Oracle Cloud and Kubernetes, effective permissions, privilege escalation, and network and identity paths derived from collected configuration.</p><a href="https://docs.vulngraph.ai/use-cases/cloud-security/">Cloud security guide</a></article>
+        <article id="cloud-security"><p class="label">Cloud security</p><h3>Who can reach what?</h3><p>Posture checks mapped to CIS Benchmarks for AWS, GCP, Azure, Oracle Cloud and Kubernetes, effective permissions, privilege escalation, and network and identity paths derived from collected configuration. The Cost page shows billed AWS spend (actual) and orphaned or forgotten resources priced at list prices (estimated), flagged when DNS still points at them; missing billing data reads &ldquo;not priced&rdquo;, never $0. Spend that suggests compromise, such as new Bedrock use (LLMjacking) or GPU instances (mining), becomes a finding.</p><a href="https://docs.vulngraph.ai/use-cases/cloud-security/">Cloud security guide</a></article>
         <article id="detection-response"><p class="label">Detection &amp; response</p><h3>What does this alert touch?</h3><p>Falco, Tetragon, Sysdig Secure and GuardDuty runtime events land on the workload they happened on, next to its exposure, findings and blast radius. Schedule graph queries as detections and inspect configuration changes.</p><a href="https://docs.vulngraph.ai/use-cases/detection-response/">Detection and response guide</a></article>
       </div>
     </section>
@@ -140,7 +140,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
             <li><b>GCP</b><span>Cloud</span></li>
             <li><b>Azure</b><span>Cloud</span></li>
             <li><b>Oracle Cloud</b><span>Cloud</span></li>
-            <li><b>Kubernetes</b><span>Clusters</span></li>
+            <li><b>Kubernetes</b><span>The worker&rsquo;s own cluster, or EKS from outside</span></li>
             <li><b>GitHub</b><span>Code and CI</span></li>
             <li><b>Okta</b><span>Identity</span></li>
             <li><b>Google Workspace</b><span>Identity</span></li>
@@ -155,7 +155,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
             <li><h4>Collectors</h4><p>Scheduled full syncs plus change notifications and webhooks, in the worker pod. Every field change goes to an append-only change log.</p></li>
             <li><h4>ClickHouse, the source of truth</h4><p>Assets, every graph edge, findings, change history and audit events. Postgres holds users, connectors, proposals and jobs.</p></li>
             <li><h4>Correlate and score</h4><p>Rules derive internet exposure, role assumption, package use and other relationships, then score every finding.</p></li>
-            <li><h4>Graph engine</h4><p>A first-party Go engine holds the graph in memory. Multi-hop traversal runs here; everything in it is rebuilt from ClickHouse.</p></li>
+            <li><h4>Graph engine</h4><p>A first-party Go engine, with no cgo or native library, holds the graph in memory in the worker. Multi-hop traversal and Cypher run here; everything in it is rebuilt from ClickHouse.</p></li>
             <li><h4>Web UI, REST, Cypher and MCP</h4><p>Served by the serve pod. The UI is embedded in the binary and writes are role-gated. Cypher is read-only by construction: the dialect has no write clauses. MCP uses OAuth (with <code>MCP_OAUTH_ISSUER</code> set) or API keys, limits by tool and account, and holds no cloud credentials.</p></li>
             <li><h4>Executor</h4><p>Rechecks the approval, runs the fix as the connector&rsquo;s execution identity, and writes it to the audit log. Only read-only <code>observe</code> actions run without a person. An agent or model can explain a finding, query the graph, propose a fix and review another agent&rsquo;s proposal; it cannot run a change nobody approved, or approve its own. A destructive fix run any other way also needs a second admin.</p></li>
           </ol>
@@ -189,7 +189,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
       <div class="cards boundaries">
         <article><h3>Read-only by default</h3><p>Connectors start read-only. Live cloud reads and every state-changing action are admin-gated.</p></article>
         <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or a cloud identity of its own; it works through short sessions the worker seals for it. In snapshot mode it creates and deletes tagged snapshots without a per-snapshot approval.</p></article>
-        <article><h3>Compose or Helm</h3><p>Compose for evaluation: about 6&nbsp;GB and 4 CPUs for Docker. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, amd64 and arm64 images.</p></article>
+        <article><h3>Compose, Helm or ECS</h3><p>Compose for evaluation: about 6&nbsp;GB and 4 CPUs for Docker. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, amd64 and arm64 images. A reference Terraform module runs it on AWS ECS Fargate (<a href="https://docs.vulngraph.ai/deployment-options/">choosing a deployment</a>).</p></article>
       </div>
       <nav class="links" aria-label="Architecture documentation"><a href="https://docs.vulngraph.ai/architecture/">Architecture documentation</a><a href="https://docs.vulngraph.ai/security-hardening/">Security model</a><a href="https://docs.vulngraph.ai/agent-access/">Agent access and AI</a></nav>
     </section>

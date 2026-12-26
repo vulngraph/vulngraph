@@ -130,6 +130,14 @@ func TestCorrectnessTools_RefuseBadArguments(t *testing.T) {
 		{"passing by hand", toolUpdateCorrectness, map[string]any{"report_id": "r1", "status": "passing"},
 			fmt.Errorf("Move: %w: cannot be moved to passing by hand", correctness.ErrWrongState), codeInvalidParams},
 		{"a string recheck limit", toolRecheckTruthCases, map[string]any{"limit": "all"}, nil, codeInvalidParams},
+		// A limit outside the documented range was clamped silently.
+		{"a zero list limit", toolListCorrectness, map[string]any{"limit": 0}, nil, codeInvalidParams},
+		{"a list limit over the max", toolListCorrectness, map[string]any{"limit": correctness.MaxListLimit + 1}, nil, codeInvalidParams},
+		{"a negative cases limit", toolListTruthCases, map[string]any{"limit": -1}, nil, codeInvalidParams},
+		{"a cases limit over the max", toolListTruthCases, map[string]any{"limit": correctness.MaxListLimit + 1}, nil, codeInvalidParams},
+		{"a zero recheck limit", toolRecheckTruthCases, map[string]any{"limit": 0}, nil, codeInvalidParams},
+		{"a recheck limit over the max", toolRecheckTruthCases, map[string]any{"limit": correctness.MaxRecheckNow + 1}, nil, codeInvalidParams},
+		{"a missing report_id", toolGetCorrectness, map[string]any{}, nil, codeInvalidParams},
 		{"recheck rate limited", toolRecheckTruthCases, map[string]any{},
 			fmt.Errorf("RecheckNow: %w: retry in 30s", correctness.ErrRateLimited), codeRateLimited},
 	} {

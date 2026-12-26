@@ -108,11 +108,84 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 		{"nothing depends beside a measured zero", depsZero, "Nothing depends on it (0 dependents).", false},
 		{"unknown said as unknown", depsUnknown, "Its dependents are unknown: DNS outside the connected zones may point at it.", false},
 		{"floor said as a floor", depsFloor, "At least 1 asset depends on it; more may.", false},
+		// The live false concern: dependents said unreadable, then advice to verify.
+		{"advice to confirm beside unknown dependents", depsUnknown,
+			"Whether anything depends on this load balancer could not be fully read, so it may still be in use. Confirm with the owner that the public exposure is intentional and that nothing relies on the HTTP listener.", false},
+		{"verify nothing depends", depsUnknown, "Verify nothing depends on it before removing it.", false},
+		{"check whether no dependents", depsFloor, "Check whether it has no dependents.", false},
+		{"possibility of no dependents", depsUnknown, "It may have no dependents.", false},
+		{"no dependents said as not measured", depsUnknown, "No dependents were found, but its dependents were not measured.", false},
+		{"no dependents said as could not be read", depsUnknown, "Its dependents could not be read, so no dependents is not established.", false},
+		{"a claim in another sentence than the hedge", depsUnknown, "Confirm the owner. Nothing depends on it.", true},
+		{"a claim before a later hedge", depsUnknown, "Nothing depends on it, so confirm the change window with the owner.", true},
+		// A hedge word that governs something else does not hedge the claim.
+		{"a claim given as the reason, after cannot", depsUnknown, "It cannot disrupt anything because nothing depends on it.", true},
+		{"a claim after since, with could earlier", depsUnknown, "Removing it could be done safely since no other services depend on it.", true},
+		{"a claim after a comma clause, with may earlier", depsUnknown, "This may be deleted now, as nothing depends on it.", true},
+		{"an unknown owner is not unknown dependents", depsUnknown, "The owner is unknown, but nothing depends on it, so remove it.", true},
+		{"a conditional clause before the claim", depsUnknown, "If left in place it costs money, and nothing relies on it.", true},
+		{"a verify verb in an earlier clause", depsUnknown, "Confirm the change window with the owner, because nothing depends on it.", true},
+		{"a verify verb before since", depsUnknown, "Check the logs since nothing relies on it.", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := groundingConcerns(Plan{Summary: "observe it", Rationale: tt.rationale}, tt.pack)
 			require.Equal(t, tt.want, len(got) > 0, "%v", got)
+		})
+	}
+}
+
+// The review probe of #420: every sentence that states nothing depends on the
+// resource fires, whatever hedge or unmeasured phrase sits elsewhere in it; a
+// hedge that governs the claim, or a clause saying the dependents were not
+// measured, does not.
+func TestAssertsNoDependents(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"There are no dependents.", true},
+		{"No workload depends on this bucket.", true},
+		{"No workloads depend on this bucket.", true},
+		{"It has zero consumers.", true},
+		{"nobody uses it", true},
+		{"Nothing uses it.", true},
+		{"unused, so deleting is safe", true},
+		{"It is safe to remove since it is unused.", true},
+		{"Nothing depends on it; if you must, verify later.", true},
+		{"Nothing depends on it, so verify later if you like.", true},
+		{"We could not confirm dependents, but nothing depends on it.", true},
+		{"Verify nothing depends on it before deleting.", false},
+		{"This may be deleted now, as nothing depends on it.", true},
+		{"It cannot disrupt anything because nothing depends on it.", true},
+		{"If you delete it nothing breaks because no one relies on it.", true},
+		{"Check the logs and then delete it: nothing depends on it.", true},
+		{"Ensure backups exist and delete it as nothing depends on it.", true},
+		{"Ensure backups exist then delete it since nothing depends on it.", true},
+		{"Ensure backups exist and delete it; nothing depends on it.", true},
+		{"Ensure backups exist and then delete it because nothing relies on it.", true},
+		{"Confirm the change window and delete the bucket, which has no dependents.", true},
+		{"Confirm the change window and delete the bucket which has no dependents.", true},
+		{"Make sure to tag it; it has no dependents and is safe to remove.", true},
+		{"If unused, it has no dependents.", true},
+		{"Nothing depends on it and its owner is unknown.", true},
+		{"Nothing depends on it, though reliance on it is not fully known.", false},
+		{"Nothing depends on it in use or not measured.", false},
+		{"It has no dependents; dependents unknown elsewhere.", true},
+		{"No other resources rely on it.", true},
+		{"Has 0 dependencies.", true},
+		{"No services route to it.", true},
+		{"The dependency graph is unknown, but nothing depends on it.", true},
+		{"Nothing depends on it, as dependents are not measured.", false},
+		// The live rationale, and the hedges that do govern a claim.
+		{"Confirm with the owner that the public exposure is intentional and that nothing relies on the HTTP listener.", false},
+		{"Check whether it has no dependents.", false},
+		{"It may have no dependents.", false},
+		{"Its dependents could not be read, so no dependents is not established.", false},
+		{"Remove the unused s3:GetObject grant.", false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			require.Equal(t, tc.want, assertsNoDependents(tc.text))
 		})
 	}
 }

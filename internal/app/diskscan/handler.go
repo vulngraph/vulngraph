@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -29,7 +30,9 @@ type Runs interface {
 
 // AssetStamps returns the disk_scan state the sync overlay stamped on a VM
 // (AssetScanned, AssetNotEnabled or AssetNone) and its gap. It returns
-// ErrNotFound for an asset that does not exist.
+// ErrNotFound for an asset that does not exist, and ErrNotVM for one that is
+// not of VMTypes: a "not enabled" answer for a security group would call it a
+// VM whose disk was not read.
 type AssetStamps interface {
 	DiskScanStamp(ctx context.Context, assetID string) (state, gap string, err error)
 }
@@ -342,6 +345,8 @@ func writeError(w http.ResponseWriter, r *http.Request, what string, err error) 
 		errs.WriteHTTPError(w, errs.InvalidInput("the typed confirmation does not match the required sentence"))
 	case errors.Is(err, ErrInvalid):
 		errs.WriteHTTPError(w, errs.InvalidInput("invalid disk scan mode"))
+	case errors.Is(err, ErrNotVM):
+		errs.WriteHTTPError(w, errs.InvalidInput("the asset is not a VM ("+strings.Join(VMTypes, ", ")+"), so it has no disk to scan"))
 	case errors.Is(err, ErrUnsupported):
 		errs.WriteHTTPError(w, errs.Conflict("disk scanning is not supported for this connector type"))
 	case errors.Is(err, ErrRoleMissing):

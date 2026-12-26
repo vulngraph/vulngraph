@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Copy, Check, Undo2, AlertTriangle } from "lucide-react";
 import type { Decision } from "../lib/api";
 import { copyText } from "../lib/clipboard";
+import { BLAST_ZERO_FLOOR, isZeroFloor } from "../lib/blastFloor";
 import { SafetyBadge, FixLocationLine, repoCaveat, type FixLocation } from "./SafetyBadge";
 
 // The fields of the decision's audit details this panel reads (respond's
@@ -61,6 +62,10 @@ export function ProposedFix({ decision, detail }: { decision: Decision; detail: 
             </span>
           ) : detail.blast_radius === undefined ? (
             <span className="text-text-3">not recorded</span>
+          ) : isZeroFloor(detail.blast_radius, detail.blast_radius_lower_bound) ? (
+            <span className="text-amber" title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled.">
+              {BLAST_ZERO_FLOOR}
+            </span>
           ) : detail.blast_radius_lower_bound ? (
             <span className="text-amber" title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled.">
               at least {detail.blast_radius} other {detail.blast_radius === 1 ? "asset" : "assets"} reachable from this resource (a lower bound)

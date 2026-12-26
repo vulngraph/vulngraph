@@ -105,6 +105,28 @@ test("an unreadable finding rollup shows unmeasured, never zero", async () => {
   expect(within(row).getByTitle("Finding counts could not be read")).toHaveTextContent("?");
 });
 
+// A container image's own rollup counts none of the findings on the packages
+// it ships; the table read "Findings 0" beside an image with 976 of them.
+test("a count the server marks unknown shows ?, with its reason, never 0", async () => {
+  const why = "an image's findings are keyed to the packages it ships, not to the image";
+  server.use(
+    http.post("/api/assets/finding-counts", async ({ request }) => {
+      const { ids } = (await request.json()) as { ids: string[] };
+      return HttpResponse.json({
+        known: true,
+        counts: ids.map((id) =>
+          id === "role-deployer"
+            ? { id, finding_count: 0, max_score: 0, risk_known: false, risk_unknown_reason: why }
+            : { id, finding_count: 0, max_score: 0, risk_known: true },
+        ),
+      });
+    }),
+  );
+  renderTable();
+  expect(await within(rowFor("deployer")).findByTitle(why)).toHaveTextContent("?");
+  expect(within(rowFor("break-glass")).queryByText("?")).not.toBeInTheDocument();
+});
+
 test("a sentinel has no asset link", () => {
   renderTable({ edges: [...escalations, { source: "role-ci", target: "", label: "ExposedToInternet" }] });
   expect(screen.queryByRole("link", { name: "Internet" })).not.toBeInTheDocument();

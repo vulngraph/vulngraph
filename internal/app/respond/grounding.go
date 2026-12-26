@@ -60,9 +60,99 @@ var containedClaim = regexp.MustCompile(`(?i)\b(?:blast[- ]radius|reach|damage\s
 var unprivilegedClaim = regexp.MustCompile(`(?i)\b(?:not|non|un|isn't|is not)[- ]?privileged\b|\bno (?:elevated |special )?privileges?\b|\blow[- ]privilege\b`)
 
 // noDependentsClaim matches prose that states nothing relies on the resource:
-// "nothing depends on it", "no dependents", "0 dependents", "nothing relies on
-// it", "no other assets depend on it".
-var noDependentsClaim = regexp.MustCompile(`(?i)\b(?:nothing|no\s+one|nobody)\s+(?:else\s+)?(?:depends|relies|routes)\s+(?:on|to)\b|\b(?:no|zero|0)\s+(?:known\s+|other\s+|inbound\s+)?dependen(?:ts|cies)\b|\bno\s+(?:other\s+)?(?:assets?|resources?|services?|workloads?)\s+(?:depend|rel(?:y|ies))\s+on\b`)
+// "nothing depends on it", "nobody uses it", "no dependents", "zero
+// consumers", "no other workload depends on it", "no services route to it",
+// "it is unused".
+var noDependentsClaim = regexp.MustCompile(`(?i)` +
+	`\b(?:nothing|no\s+one|nobody)\s+(?:else\s+)?(?:depends\s+on|relies\s+on|routes\s+to|uses)\b` +
+	`|\b(?:no|zero|0)\s+(?:known\s+|other\s+|inbound\s+)?(?:dependen(?:ts|cies)|consumers?|callers?|clients?)\b` +
+	`|\bno\s+(?:other\s+)?(?:assets?|resources?|services?|workloads?|consumers?|clients?|callers?)\s+(?:depends?|rel(?:y|ies)|routes?)\s+(?:on|to)\b` +
+	`|\b(?:is|it's|appears|seems|looks|being)\s+unused\b|^\s*unused\b`)
+
+// claimSentence splits a rationale into the sentences and clauses a claim is
+// read within.
+var claimSentence = regexp.MustCompile(`[.!?;:\n]+`)
+
+// clauseBreak ends the clause a hedge or an unmeasured phrase can govern: a
+// comma, or a causal connective. "It cannot disrupt anything because nothing
+// depends on it" states the claim as its reason; nothing before "because"
+// hedges it.
+var clauseBreak = regexp.MustCompile(`(?i),|\b(?:since|because|as|so|given|therefore|thus|hence)\b`)
+
+// verifyVerb makes a claim it governs a thing to check: "verify nothing
+// depends on it".
+var verifyVerb = regexp.MustCompile(`(?i)\b(?:confirm|verify|check|ensure|make\s+sure|validate|ask)\b`)
+
+// modalHedge makes a claim it governs a possibility: "it may have no
+// dependents", "check whether it has no dependents".
+var modalHedge = regexp.MustCompile(`(?i)\b(?:whether|if|unless|assuming|may|might|could)\b`)
+
+// hedgeReach is how many words before the claim a hedge governs it. Further
+// back it governs something else: "this may be deleted now, as nothing
+// depends on it", "confirm the change window and delete the bucket which has
+// no dependents".
+const hedgeReach = 3
+
+// complementTail is a claim introduced as a complement clause: "… and that
+// nothing relies on the listener". A verify verb earlier in the same clause
+// governs it ("confirm with the owner that the exposure is intentional and
+// that nothing relies on the listener").
+var complementTail = regexp.MustCompile(`(?i)\b(?:that|whether|if)\s*$`)
+
+// dependentsUnmeasured is a clause that says the dependents were not
+// measured: "whether anything depends on it could not be read", "its
+// dependents were not measured". An unmeasured phrase about anything else
+// ("the owner is unknown", "the dependency graph is unknown, but …" in an
+// earlier clause) does not qualify the claim.
+var dependentsUnmeasured = regexp.MustCompile(`(?i)\b(?:dependen\w*|depends|relies|reliance|relying|in\s+use)\b[^.;:]{0,60}?\b(?:unknown|unmeasured|unclear|uncertain|not\s+(?:been\s+)?(?:fully\s+)?(?:measured|read|known|determined)|could\s+not\s+(?:be\s+)?(?:fully\s+)?(?:read|measured|determined))\b` +
+	`|\b(?:unknown|unmeasured|unclear|uncertain)\s+(?:\w+\s+){0,2}(?:dependen\w*|reliance)\b`)
+
+// claimNegatedAfter is a claim the words after it deny: "so no dependents is
+// not established".
+var claimNegatedAfter = regexp.MustCompile(`(?i)^\s*(?:is|are|was|were)\s+not\s+(?:established|known|confirmed|certain|measured)\b`)
+
+// assertsNoDependents reports a sentence that STATES nothing depends on the
+// resource. An instruction to verify it, a possibility the hedge governs, or
+// a clause that says the dependents were not measured is no such claim: a
+// rationale advising "confirm that nothing relies on the HTTP listener"
+// beside dependents it called unreadable raised a false concern.
+func assertsNoDependents(text string) bool {
+	for _, s := range claimSentence.Split(text, -1) {
+		for _, loc := range noDependentsClaim.FindAllStringIndex(s, -1) {
+			before, after := lastClause(s[:loc[0]]), s[loc[1]:]
+			if hedged(before) || claimNegatedAfter.MatchString(after) {
+				continue
+			}
+			// The claim itself names dependents; only the rest of its
+			// clause, and what follows it, can say they were not measured.
+			if dependentsUnmeasured.MatchString(before + " … " + after) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// lastClause is the clause the words before a claim end in.
+func lastClause(before string) string {
+	if breaks := clauseBreak.FindAllStringIndex(before, -1); len(breaks) > 0 {
+		return before[breaks[len(breaks)-1][1]:]
+	}
+	return before
+}
+
+// hedged reports whether the words before a claim, in its own clause, make it
+// a thing to check or a possibility: a hedge within hedgeReach words of it,
+// or a verify verb whose complement the claim is.
+func hedged(clause string) bool {
+	words := strings.Fields(clause)
+	near := strings.Join(words[max(0, len(words)-hedgeReach):], " ")
+	if modalHedge.MatchString(near) || verifyVerb.MatchString(near) {
+		return true
+	}
+	return complementTail.MatchString(clause) && verifyVerb.MatchString(clause)
+}
 
 // unmeasuredClaims returns a concern for each claim the rationale makes about
 // a signal the context left unmeasured: a zero blast radius beside an
@@ -78,7 +168,7 @@ func unmeasuredClaims(text string, pack ContextPack) []string {
 	if pack.Blast.Known && pack.Blast.LowerBound != "" && (zeroBlastClaim.MatchString(text) || containedClaim.MatchString(text)) {
 		concerns = append(concerns, "rationale describes the blast radius as small or contained, but it is only a floor: "+pack.Blast.LowerBound)
 	}
-	if measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; !measuredNoDependents && noDependentsClaim.MatchString(text) {
+	if measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; !measuredNoDependents && assertsNoDependents(text) {
 		concerns = append(concerns, "rationale says nothing depends on the resource, but its dependents were not measured as zero: "+dependentsState(pack.Impact))
 	}
 	if pack.PrivilegeTier != "" && pack.PrivilegeTier != "standard" && unprivilegedClaim.MatchString(text) {

@@ -77,8 +77,12 @@ func mapConnectorErr(err error) error {
 // diskScanStamps reads the disk_scan state the sync overlay stamped on a VM,
 // against whether its connector has disk scanning on now.
 type diskScanStamps struct {
-	assets *asset.Service
-	scans  *diskscan.Service
+	assets interface {
+		Get(ctx context.Context, id string) (asset.Asset, error)
+	}
+	scans interface {
+		AssetState(ctx context.Context, connectorID, stamp, gap string) (string, string, error)
+	}
 }
 
 var _ diskscan.AssetStamps = diskScanStamps{}
@@ -90,6 +94,9 @@ func (a diskScanStamps) DiskScanStamp(ctx context.Context, id string) (state, ga
 			return "", "", diskscan.ErrNotFound
 		}
 		return "", "", fmt.Errorf("DiskScanStamp: %w", err)
+	}
+	if !diskscan.IsVM(as.Type) {
+		return "", "", fmt.Errorf("DiskScanStamp: %s is a %s: %w", id, as.Type, diskscan.ErrNotVM)
 	}
 	state, gap, err = a.scans.AssetState(ctx, as.Metadata[finding.ProvenanceConnectorKey], as.Metadata[asset.MetaDiskScan], as.Metadata[asset.MetaDiskScanGap])
 	if err != nil {

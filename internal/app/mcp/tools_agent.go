@@ -250,10 +250,14 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			"truncated true means the read reached limit, so more may exist; narrow by status to read them.",
 		InputSchema: objSchema(map[string]any{
 			"statuses": strListProp("statuses to include; empty is all"),
-			"limit":    intProp(fmt.Sprintf("at most this many (1-%d)", agentwork.MaxListLimit)),
+			"limit":    intProp(fmt.Sprintf("at most this many (1-%d, default %d; outside that is refused)", agentwork.MaxListLimit, agentwork.MaxListLimit)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			ps, full, err := work.List(ctx, agentwork.ProposalFilter{Statuses: strListArg(args, "statuses"), Limit: intArg(args, "limit", 0)}, true)
+			limit, err := limitArg(args, agentwork.MaxListLimit, agentwork.MaxListLimit)
+			if err != nil {
+				return nil, fmt.Errorf("list_my_proposals: %w", err)
+			}
+			ps, full, err := work.List(ctx, agentwork.ProposalFilter{Statuses: strListArg(args, "statuses"), Limit: limit}, true)
 			if err != nil {
 				return nil, agentWorkError("list_my_proposals", err)
 			}
@@ -309,10 +313,14 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			"execute_proposal may run them). Claim an item before working on it. Returns {items, returned, truncated}: truncated true means the read reached limit, so more may exist; narrow by kinds to read them.",
 		InputSchema: objSchema(map[string]any{
 			"kinds": strListProp("investigate, review, proposal_decided; empty is all"),
-			"limit": intProp(fmt.Sprintf("at most this many (1-%d)", agentwork.MaxListLimit)),
+			"limit": intProp(fmt.Sprintf("at most this many (1-%d, default %d; outside that is refused)", agentwork.MaxListLimit, agentwork.MaxListLimit)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			items, full, err := work.Queue(ctx, strListArg(args, "kinds"), intArg(args, "limit", 0))
+			limit, err := limitArg(args, agentwork.MaxListLimit, agentwork.MaxListLimit)
+			if err != nil {
+				return nil, fmt.Errorf("get_agent_queue: %w", err)
+			}
+			items, full, err := work.Queue(ctx, strListArg(args, "kinds"), limit)
 			if err != nil {
 				return nil, agentWorkError("get_agent_queue", err)
 			}

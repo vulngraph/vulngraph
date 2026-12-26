@@ -56,6 +56,6 @@ export const defaultHandlers = [
   // A graph result's table view reads finding counts for its nodes: none by default.
   http.post("/api/assets/finding-counts", async ({ request }) => {
     const { ids } = (await request.json()) as { ids: string[] };
-    return HttpResponse.json({ known: true, counts: ids.map((id) => ({ id, finding_count: 0, max_score: 0 })) });
+    return HttpResponse.json({ known: true, counts: ids.map((id) => ({ id, finding_count: 0, max_score: 0, risk_known: true })) });
   }),
 ];

@@ -403,13 +403,11 @@ func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
 		if name == "" {
 			name = e.AssetID
 		}
-		field := e.Field
-		if e.ImageTagMoved() {
-			field = "image_tag"
-		}
+		// The drift read names the field (image_tag for a moved image tag),
+		// so this feed and list_drift_events say the same of one event.
 		sec.Events = append(sec.Events, ChangeEvent{
 			Kind: string(e.Kind), Asset: name, AssetID: e.AssetID, AssetType: e.AssetType,
-			Field: field, OldValue: e.OldValue, NewValue: e.NewValue, DetectedAt: e.DetectedAt.UTC(),
+			Field: e.Field, OldValue: e.OldValue, NewValue: e.NewValue, DetectedAt: e.DetectedAt.UTC(),
 			FirstRecorded: e.FirstRecorded,
 		})
 	}

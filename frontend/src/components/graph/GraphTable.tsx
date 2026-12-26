@@ -171,10 +171,19 @@ export function GraphTable({
   const assetIds = useMemo(() => nodes.map((n) => n.id).filter((id) => !synthetic.has(id)), [nodes, synthetic]);
   const counts = useAssetFindingCounts(assetIds);
   const countData = counts.data;
+  // A count whose rollup is not the asset's risk (a container image, whose
+  // findings sit on the packages it ships) is unknown, never a clean 0.
   const findingsOf = useMemo(
-    () => (id: string): number | undefined => (countData?.known ? countData.byId.get(id)?.finding_count ?? 0 : undefined),
+    () => (id: string): number | undefined => {
+      if (!countData?.known) return undefined;
+      const c = countData.byId.get(id);
+      if (c && !c.risk_known) return undefined;
+      return c?.finding_count ?? 0;
+    },
     [countData],
   );
+  const unknownWhy = (id: string): string =>
+    (countData?.known && countData.byId.get(id)?.risk_unknown_reason) || "Finding counts could not be read";
 
   const hasGraphScore = nodes.some((n) => n.graphScore !== undefined);
   const hasAddress = nodes.some((n) => n.network !== undefined || n.addressUnknown);
@@ -287,7 +296,7 @@ export function GraphTable({
                         </td>
                       )}
                       <td className="px-3 py-2 tabular-nums text-text-2">
-                        {!real(n.id) ? "" : counts.isPending ? <span className="text-text-3">…</span> : f === undefined ? <span className="text-text-3" title="Finding counts could not be read">?</span> : f}
+                        {!real(n.id) ? "" : counts.isPending ? <span className="text-text-3">…</span> : f === undefined ? <span className="text-text-3" title={unknownWhy(n.id)}>?</span> : f}
                       </td>
                       <td className="px-3 py-2"><RelsCell rels={relsOf.get(n.id) ?? []} onOpen={onOpen} real={real} /></td>
                       {hasAddress && (

@@ -59,7 +59,14 @@ func trimMetadata(m map[string]string, budget int) (map[string]string, []string)
 type assetPage struct {
 	asset.AssetListResponse
 	MetadataOmitted map[string][]string `json:"metadata_omitted,omitempty"`
+	// ScanPartialNote says, on a short page the bounded scan cut, that the
+	// list is not over: an empty page with scan_partial read as "no prod assets".
+	ScanPartialNote string `json:"scan_partial_note,omitempty"`
 }
+
+// scanPartialNote is ScanPartialNote's text.
+const scanPartialNote = "the environment or owner filter is applied to a bounded scan of rows, and the scan stopped before this page filled: " +
+	"a short or empty page is NOT the end of the list; pass next_cursor back as cursor to keep reading"
 
 // trimRows trims each row's (and group member's) metadata to the row budget.
 func trimRows(rows []asset.AssetRowResponse, omitted map[string][]string) {

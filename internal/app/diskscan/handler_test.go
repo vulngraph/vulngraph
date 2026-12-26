@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +148,35 @@ func TestGetAsset_UnknownAsset404(t *testing.T) {
 	h := newHandler(&fakeRuns{}, fakeStamps{err: ErrNotFound}, &fakeControl{})
 	rec := serve(t, h.GetAsset, "GET", "/api/assets/x/disk-scan", "GET /api/assets/{id}/disk-scan", "", adminCtx())
 	require.Equal(t, 404, rec.Code)
+}
+
+// An asset with no disk is refused, never described as a VM whose disk was not read.
+func TestGetAsset_NonVM400(t *testing.T) {
+	h := newHandler(&fakeRuns{}, fakeStamps{err: ErrNotVM}, &fakeControl{})
+	rec := serve(t, h.GetAsset, "GET", "/api/assets/sg-1/disk-scan", "GET /api/assets/{id}/disk-scan", "", adminCtx())
+	require.Equal(t, 400, rec.Code)
+	require.Contains(t, rec.Body.String(), "not a VM")
+}
+
+// The asset page shows the disk scan panel only for the types the backend
+// answers for. OCI instances carry package findings (frontend lib/locations.ts
+// VM_TYPES) but disk scanning reads no OCI volume, so they are in neither.
+func TestFrontendDiskScanVMTypesMatch(t *testing.T) {
+	src, err := os.ReadFile("../../../frontend/src/components/DiskScanPanel.tsx")
+	require.NoError(t, err)
+	m := regexp.MustCompile(`const VM_TYPES = \[([^\]]*)\]`).FindSubmatch(src)
+	require.NotNil(t, m, "VM_TYPES not found in DiskScanPanel.tsx")
+	var fe []string
+	for _, s := range regexp.MustCompile(`"([a-z_0-9]+)"`).FindAllSubmatch(m[1], -1) {
+		fe = append(fe, string(s[1]))
+	}
+	require.ElementsMatch(t, VMTypes, fe)
+}
+
+func TestIsVM(t *testing.T) {
+	for typ, want := range map[string]bool{"ec2_instance": true, "azure_vm": true, "gce_instance": true, "security_group": false, "": false} {
+		require.Equal(t, want, IsVM(typ), typ)
+	}
 }
 
 func TestGetConnector_ShowsRoleIdentifierSentenceAndLastRun(t *testing.T) {

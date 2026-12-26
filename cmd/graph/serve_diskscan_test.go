@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
@@ -38,4 +39,31 @@ func TestMapConnectorErr(t *testing.T) {
 	}
 	other := errors.New("db down")
 	require.Equal(t, other, mapConnectorErr(other))
+}
+
+type stubAssetGet struct{ a asset.Asset }
+
+func (s stubAssetGet) Get(context.Context, string) (asset.Asset, error) { return s.a, nil }
+
+type stubAssetState struct{ called *bool }
+
+func (s stubAssetState) AssetState(context.Context, string, string, string) (string, string, error) {
+	*s.called = true
+	return diskscan.AssetScanned, "", nil
+}
+
+// A security group answered "disk scanning is off for this VM's connector":
+// an asset with no disk is refused before its disk scan state is read.
+func TestDiskScanStamps_RefusesANonVM(t *testing.T) {
+	called := false
+	sg := diskScanStamps{assets: stubAssetGet{asset.Asset{ID: "sg-1", Type: "security_group"}}, scans: stubAssetState{&called}}
+	_, _, err := sg.DiskScanStamp(context.Background(), "sg-1")
+	require.ErrorIs(t, err, diskscan.ErrNotVM)
+	require.False(t, called, "a non-VM's disk scan state is never read")
+
+	vm := diskScanStamps{assets: stubAssetGet{asset.Asset{ID: "i-1", Type: "ec2_instance"}}, scans: stubAssetState{&called}}
+	state, _, err := vm.DiskScanStamp(context.Background(), "i-1")
+	require.NoError(t, err)
+	require.Equal(t, diskscan.AssetScanned, state)
+	require.True(t, called)
 }

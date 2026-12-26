@@ -36,7 +36,7 @@ function useCostPage(...handlers: Parameters<typeof server.use>) {
     http.get("/api/cost/summary", () =>
       HttpResponse.json({
         kind: "actual", source: "AWS Cost Explorer", basis: "AmortizedCost", currency: "USD", collected: false, window_days: 30,
-        accounts_billed: 0, connectors_total: 0, connectors_reporting: 0, connectors_not_priced: 0, daily: [], services: [], accounts: [], connectors: [],
+        accounts_billed: 0, connectors_total: 0, connectors_reporting: 0, connectors_not_priced: 0, connectors_stale: 0, daily: [], services: [], accounts: [], connectors: [],
         week: { known: false, reason: "no spend is stored", last_7d_usd: 0, prior_7d_usd: 0 },
       }),
     ),

@@ -33,7 +33,9 @@ components:
           state is scanned (a disk was read and its package list is known),
           not_enabled (the connector has not opted in; stored volume results are
           hidden) or none (nothing readable produced an inventory). Volumes with
-          inventory_known false carry a gap and no package count.
+          inventory_known false carry a gap and no package count. An asset that
+          is not a VM (ec2_instance, azure_vm, gce_instance) has no disk and is
+          refused with 400.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':
@@ -41,6 +43,7 @@ components:
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/AssetDiskScan' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 

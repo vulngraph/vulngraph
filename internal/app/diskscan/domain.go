@@ -6,6 +6,7 @@ package diskscan
 
 import (
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -13,6 +14,8 @@ var (
 	ErrNotFound   = errors.New("diskscan: not found")
 	ErrNotEnabled = errors.New("diskscan: not enabled for connector")
 	ErrInvalid    = errors.New("diskscan: invalid input")
+	// ErrNotVM is an asset of a type that has no disk to read (VMTypes).
+	ErrNotVM = errors.New("diskscan: the asset is not a VM, so it has no disk to scan")
 
 	// The sentinels below are what a connector adapter reports for an opt-in
 	// change it refuses; the handler maps them to statuses.
@@ -43,6 +46,13 @@ func (m DiskScanMode) Valid() bool {
 
 // Enabled reports whether any disk reading is permitted.
 func (m DiskScanMode) Enabled() bool { return m != DiskScanModeOff }
+
+// VMTypes are the asset types disk scanning reads, as the asset page's disk
+// scan panel shows it (frontend DiskScanPanel VM_TYPES).
+var VMTypes = []string{"ec2_instance", "azure_vm", "gce_instance"}
+
+// IsVM reports whether assetType is one of VMTypes.
+func IsVM(assetType string) bool { return slices.Contains(VMTypes, assetType) }
 
 // RunStatus is the state of a DiskScanRun.
 type RunStatus string

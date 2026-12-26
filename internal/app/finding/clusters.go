@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +73,10 @@ const topFindingIDExpr = `argMin(id, ` + topInstanceKey + `)`
 const clustersByCheck = `SELECT
 		check_id,
 		argMin(title, ` + topInstanceKey + `)    AS title,
+		min(title)                 AS title_min,
+		max(title)                 AS title_max,
+		min(reverse(title))        AS title_rev_min,
+		max(reverse(title))        AS title_rev_max,
 		argMin(severity, ` + topInstanceKey + `) AS severity,
 		source,
 		argMin(fix, ` + topInstanceKey + `)      AS remediation,
@@ -172,9 +177,10 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cl
 				fixes     uint64
 				proven    uint64
 				unproven  uint64
+				titles    sharedTitles
 			)
 			if err := rows.Scan(
-				&c.CheckID, &c.Title, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
+				&c.CheckID, &c.Title, &titles.lo, &titles.hi, &titles.revLo, &titles.revHi, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
 				&maxScore, &c.WorstBand, &instances, &resources, &kev, &c.LastDetected,
 				&c.GrantedBy, &proven, &unproven, &totalChecks,
 			); err != nil {
@@ -184,6 +190,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cl
 			c.MaxScore = maxScore
 			c.Instances = int(instances)
 			c.Resources = int(resources)
+			c.Title = clusterTitle(c.Title, c.CheckID, c.Resources, titles)
 			c.Remediations = int(fixes)
 			c.KnownExploited = kev != 0
 			c.EscalationProven, c.EscalationUnknown = int(proven), int(unproven)
@@ -229,6 +236,125 @@ func clustersQuery(f Filter, page ClusterPage) (string, []any) {
 	}
 	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
 	return query, append(args, limit, offset)
+}
+
+// clusterTitle is the title every instance of a cluster shares. A per-resource
+// title ("CVE-X in snapd 2.78 on 1 instance (ami A)") taken from the top
+// instance alone named one AMI and "1 instance" on a row of three resources.
+// The shared prefix and suffix, each cut to whole words, are joined by "…"
+// ("EKS cluster … has GuardDuty findings but is not in inventory"). The prefix
+// is cut before an unclosed "(" and stripped of a trailing count ("1
+// instance" describes one member, never the row) and a dangling connector;
+// the suffix is cut after an unopened ")" and stripped of a leading count or
+// connector. When they share under two words, the row is the top title with
+// its resource count. One title throughout is kept as it is.
+func clusterTitle(top, checkID string, resources int, t sharedTitles) string {
+	if t.lo == t.hi {
+		return top
+	}
+	prefix := sharedPrefix(t.lo, t.hi)
+	suffix := sharedSuffix(t.revLo, t.revHi)
+	p, s := strings.Join(prefix, " "), strings.Join(suffix, " ")
+	if len(p)+len(s) >= min(len(t.lo), len(t.hi)) {
+		// They overlap: one title runs on from the other.
+		suffix, s = nil, ""
+	}
+	if len(prefix)+len(suffix) < 2 {
+		if top == "" {
+			top = checkID
+		}
+		return fmt.Sprintf("%s (%d resources)", top, resources)
+	}
+	switch {
+	case s == "":
+		return p
+	case p == "":
+		return "… " + s
+	}
+	return p + " … " + s
+}
+
+// sharedTitles are a cluster's lexicographic min and max titles, and the min
+// and max of its titles reversed. The common prefix of lo and hi is the
+// prefix every title shares, and the common prefix of revLo and revHi,
+// reversed, the suffix every title shares: exact over every instance.
+type sharedTitles struct{ lo, hi, revLo, revHi string }
+
+// sharedPrefix is the whole words lo and hi begin with, trimmed as
+// clusterTitle says.
+func sharedPrefix(lo, hi string) []string {
+	n := commonPrefixLen(lo, hi)
+	wordEnd := func(s string) bool { return n == len(s) || s[n] == ' ' }
+	p := lo[:n]
+	if !wordEnd(lo) || !wordEnd(hi) {
+		p = p[:max(strings.LastIndexByte(p, ' '), 0)]
+	}
+	if i := strings.LastIndexByte(p, '('); i >= 0 && !strings.Contains(p[i:], ")") {
+		p = p[:i]
+	}
+	words := strings.Fields(p)
+	for {
+		k := len(words)
+		switch {
+		case k == 0:
+			return nil
+		case danglingTitleWord(words[k-1]) || isCount(words[k-1]):
+			words = words[:k-1]
+		case k >= 2 && isCount(words[k-2]):
+			words = words[:k-2]
+		default:
+			return words
+		}
+	}
+}
+
+// sharedSuffix is the whole words every title ends with, read from the
+// reversed min and max titles (ClickHouse reverse() reverses bytes).
+func sharedSuffix(revLo, revHi string) []string {
+	n := commonPrefixLen(revLo, revHi)
+	wordStart := func(rev string) bool { return n == len(rev) || rev[n] == ' ' }
+	s := reverseBytes(revLo[:n])
+	if !wordStart(revLo) || !wordStart(revHi) {
+		_, s, _ = strings.Cut(s, " ")
+	}
+	if i := strings.IndexByte(s, ')'); i >= 0 && !strings.Contains(s[:i], "(") {
+		s = s[i+1:]
+	}
+	words := strings.Fields(s)
+	for len(words) > 0 && (isCount(words[0]) || danglingTitleWord(strings.TrimLeft(words[0], ",:;)-"))) {
+		words = words[1:]
+	}
+	return words
+}
+
+func commonPrefixLen(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
+}
+
+func reverseBytes(s string) string {
+	b := []byte(s)
+	for i, j := 0, len(b)-1; i < j; i, j = i+1, j-1 {
+		b[i], b[j] = b[j], b[i]
+	}
+	return string(b)
+}
+
+func isCount(w string) bool {
+	_, err := strconv.Atoi(w)
+	return err == nil
+}
+
+// danglingTitleWord is a word a shared title prefix must not end on.
+func danglingTitleWord(w string) bool {
+	switch strings.ToLower(strings.TrimRight(w, ",:;(-")) {
+	case "", "on", "in", "of", "for", "at", "to", "with", "from", "by", "and", "or", "the", "a", "an":
+		return true
+	}
+	return false
 }
 
 // Clusters returns findings grouped by check, worst-score first — the triage

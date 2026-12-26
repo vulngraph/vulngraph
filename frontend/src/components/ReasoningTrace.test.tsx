@@ -58,11 +58,15 @@ test("an unmeasured decision walk says so", () => {
   expect(blastStepDetail({ blast_radius: 0, blast_radius_known: false })).toMatch(/^Unmeasured/);
 });
 
-// A floor says so, a zero included: a role's "0 reachable" is at least 0.
-test("a lower-bound decision blast reads at least, a zero included", () => {
-  const detail = blastStepDetail({ blast_radius: 0, blast_radius_known: true, blast_radius_lower_bound_reason: "data-plane grants are not modelled" });
-  expect(detail).toMatch(/^at least 0 reachable assets/);
-  expect(detail).toContain("a lower bound: data-plane grants are not modelled");
+// A floor says so. A zero floor is no answer ("at least 0" reads as touches
+// nothing), so it reads unmeasured, as the score factor does.
+test("a lower-bound decision blast reads at least, and a zero floor reads unmeasured", () => {
+  const zero = blastStepDetail({ blast_radius: 0, blast_radius_known: true, blast_radius_lower_bound_reason: "data-plane grants are not modelled" });
+  expect(zero).toMatch(/^Blast radius unmeasured: nothing modelled is reachable from it, but that is a lower bound \(data-plane grants are not modelled\)/);
+  expect(zero).not.toContain("at least 0");
+  const floor = blastStepDetail({ blast_radius: 2, blast_radius_known: true, blast_radius_lower_bound_reason: "data-plane grants are not modelled" });
+  expect(floor).toMatch(/^at least 2 reachable assets/);
+  expect(floor).toContain("a lower bound: data-plane grants are not modelled");
   expect(blastStepDetail({ blast_radius: 3, blast_radius_known: true })).toMatch(/^3 reachable assets/);
 });
 

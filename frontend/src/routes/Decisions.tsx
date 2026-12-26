@@ -14,6 +14,7 @@ import {
 } from "../components/queue";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
 import { findingsListSearch } from "../lib/findingLinks";
+import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
 import { CONFIDENCE_BAND_TITLE, CONFIDENCE_REASON_META, OUTCOME_META, confidenceText } from "../lib/actions";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "ago");
@@ -500,7 +501,7 @@ function DecisionCard({ decision: d, onSelect }: { decision: Decision; onSelect:
                 className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium text-amber"
                 title="A lower bound: the walk holds an AWS IAM role or user, whose data-plane access and sts:AssumeRole grants on roles outside the inventory are not modelled."
               >
-                blast radius at least 0 (a lower bound)
+                blast radius {BLAST_ZERO_FLOOR}
               </span>
             )}
             {(detail.blast_radius ?? 0) === 0 && detail.blast_radius_known === false && (

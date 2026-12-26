@@ -228,6 +228,23 @@ func TestApplyAssetContext(t *testing.T) {
 	require.Empty(t, got[1].AssetType)
 }
 
+// One moved image tag read field image_tag in get_estate_overview and name in
+// list_drift_events. The drift read names it once, where it learns the type.
+func TestApplyAssetContext_NamesAMovedImageTag(t *testing.T) {
+	events := []DriftEvent{
+		{Kind: DriftKindChanged, AssetID: "image/sha256:a", Field: "name", OldValue: "app:v1", NewValue: "app:latest"},
+		{Kind: DriftKindChanged, AssetID: "i-1", Field: "name", OldValue: "web-1", NewValue: "web-2"},
+	}
+	got := applyAssetContext(events, map[string]assetCtx{
+		"image/sha256:a": {inventory: 1, assetType: "container_image"},
+		"i-1":            {inventory: 1, assetType: "ec2_instance"},
+	})
+	require.Equal(t, DriftFieldImageTag, got[0].Field)
+	require.True(t, got[0].ImageTagMoved())
+	require.Contains(t, whyDriftEvent(got[0]), "a tag was moved")
+	require.Equal(t, "name", got[1].Field, "a rename of anything else keeps its field")
+}
+
 // The Postgres feed read no creation time, so every new asset on it read
 // "its creation time was not collected" though the asset row held one. The
 // context fetch carries it, and a creation at the sighting reads as created.

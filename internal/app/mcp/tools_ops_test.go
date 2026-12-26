@@ -78,6 +78,7 @@ func TestListDriftEvents_InvalidParams(t *testing.T) {
 		"since past 30d":   {"since": "721h"},
 		"since not string": {"since": 24},
 		"negative limit":   {"limit": -1},
+		"zero limit":       {"limit": 0},
 		"limit over cap":   {"limit": 501},
 		"limit not number": {"limit": "ten"},
 		"unknown kind":     {"kind": "exposed"},

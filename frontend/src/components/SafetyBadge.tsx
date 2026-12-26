@@ -100,6 +100,9 @@ export function fixSafetyStatement(i: FixSafetyInput): string {
   let depClause: string;
   if (i.dependentsKnown === false) {
     depClause = "what depends on it could not be read in full, so treat it as possibly depended on";
+  } else if (deps === 0 && i.dependentsLowerBound) {
+    // A zero floor is no answer: "nothing depends on it" would read as clean.
+    depClause = "nothing modelled depends on it, but that is a lower bound, so treat it as possibly depended on";
   } else if (deps === 0) {
     depClause = removes
       ? "nothing in the graph depends on it, so removing or isolating it should not break another asset"
@@ -111,7 +114,7 @@ export function fixSafetyStatement(i: FixSafetyInput): string {
 
   switch (i.band) {
     case "safe":
-      if (i.dependentsKnown === false || deps > 0) {
+      if (i.dependentsKnown === false || deps > 0 || i.dependentsLowerBound) {
         return `${head} It was graded safe to fix when it was last scored, but the live read above disagrees: verify first.`;
       }
       return `${head} Graded safe to fix: it is live, classified non-production, and the graph measured no internet path to it.`;

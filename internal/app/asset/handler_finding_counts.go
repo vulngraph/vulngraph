@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // maxFindingCountIDs bounds one finding-count lookup: a graph result holds at
@@ -23,11 +24,17 @@ type findingCountsResponse struct {
 	Counts []assetFindingCount `json:"counts"`
 }
 
+// assetFindingCount is one id's rollup. RiskKnown false means the rollup is
+// not the asset's risk (RiskUnmeasuredReason: a container image, whose
+// findings are keyed to the packages it ships, or all-unscored findings):
+// FindingCount and MaxScore are then 0 and must not be read as clean.
 type assetFindingCount struct {
-	ID           string `json:"id"`
-	FindingCount int    `json:"finding_count"`
-	MaxScore     uint8  `json:"max_score"`
-	RiskBand     string `json:"risk_band,omitempty"`
+	ID                string `json:"id"`
+	FindingCount      int    `json:"finding_count"`
+	MaxScore          uint8  `json:"max_score"`
+	RiskBand          string `json:"risk_band,omitempty"`
+	RiskKnown         bool   `json:"risk_known"`
+	RiskUnknownReason string `json:"risk_unknown_reason,omitempty"`
 }
 
 // FindingCounts returns the open-finding rollup for a set of asset ids, for a
@@ -48,12 +55,29 @@ func (h *Handler) FindingCounts(w http.ResponseWriter, r *http.Request) {
 	risk, known := h.riskFor(r.Context(), ids)
 	resp := findingCountsResponse{Known: known, Counts: []assetFindingCount{}}
 	if known {
+		// The type decides whether an id's own rollup is its risk: an image's
+		// is not, so without the types no count can be trusted.
+		types, err := h.svc.TypesByIDs(r.Context(), ids)
+		if err != nil {
+			log.FromContext(r.Context()).Warn().Err(err).Msg("asset types unread; finding counts reported unknown")
+			resp.Known = false
+			writeJSON(r.Context(), w, http.StatusOK, resp)
+			return
+		}
 		for _, id := range ids {
-			rk := risk[id]
-			resp.Counts = append(resp.Counts, assetFindingCount{ID: id, FindingCount: rk.Count, MaxScore: rk.MaxScore, RiskBand: rk.Band})
+			resp.Counts = append(resp.Counts, findingCountOf(Asset{ID: id, Type: types[id]}, risk[id]))
 		}
 	}
 	writeJSON(r.Context(), w, http.StatusOK, resp)
+}
+
+// findingCountOf is a's count, unknown (zeroed, with the reason) when its own
+// rollup is not its risk.
+func findingCountOf(a Asset, rk AssetRisk) assetFindingCount {
+	if why := RiskUnmeasuredReason(a, rk); why != "" {
+		return assetFindingCount{ID: a.ID, RiskUnknownReason: why}
+	}
+	return assetFindingCount{ID: a.ID, FindingCount: rk.Count, MaxScore: rk.MaxScore, RiskBand: rk.Band, RiskKnown: true}
 }
 
 // dedupeIDs drops empty and repeated ids, keeping first-seen order.

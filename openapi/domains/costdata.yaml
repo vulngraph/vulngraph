@@ -217,7 +217,7 @@ components:
   schemas:
     CostSpendSummary:
       type: object
-      required: [kind, source, basis, currency, collected, window_days, accounts_billed, connectors_total, connectors_reporting, connectors_not_priced, daily, services, accounts, connectors, week]
+      required: [kind, source, basis, currency, collected, window_days, accounts_billed, connectors_total, connectors_reporting, connectors_not_priced, connectors_stale, daily, services, accounts, connectors, week]
       properties:
         kind: { type: string, enum: [actual] }
         source: { type: string }
@@ -231,8 +231,9 @@ components:
         total_usd: { type: number, format: double, description: 'Absent when collected is false.' }
         accounts_billed: { type: integer, description: 'Distinct AWS accounts with spend in the window.' }
         connectors_total: { type: integer, description: 'Enabled AWS connectors.' }
-        connectors_reporting: { type: integer }
+        connectors_reporting: { type: integer, description: 'Enabled AWS connectors with stored spend whose latest collection succeeded (or has no recorded attempt).' }
         connectors_not_priced: { type: integer, description: 'Enabled AWS connectors with no stored spend in the window.' }
+        connectors_stale: { type: integer, description: 'Enabled AWS connectors with stored spend whose latest collection did not complete: it failed (store_error included: fetched but not written) or the run''s time budget ran out before it (not_attempted), so the spend shown is from an older collection. Not counted in connectors_reporting.' }
         daily:
           type: array
           items:

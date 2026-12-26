@@ -124,10 +124,10 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 		InputSchema: objSchema(map[string]any{
 			"statuses":   strListProp("statuses to include; empty is all"),
 			"subject_id": strProp("only reports about this subject"),
-			"limit":      intProp(fmt.Sprintf("at most this many (1-%d, default %d)", correctness.MaxListLimit, correctness.DefaultListLimit)),
+			"limit":      intProp(fmt.Sprintf("at most this many (1-%d, default %d; outside that is refused)", correctness.MaxListLimit, correctness.DefaultListLimit)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			limit, err := optionalInt(args, "limit")
+			limit, err := limitArg(args, correctness.DefaultListLimit, correctness.MaxListLimit)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolListCorrectness, err)
 			}
@@ -145,6 +145,9 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 			"(pending: never passed yet; passing; regressed: passed once and fails now; stale true on a passing case means its last 3 runs were unknown, so the pass at last_pass_at is no longer being observed), and its last scheduled run (last_result pass, fail or unknown; unknown is never a pass) and history. Any signed-in role.",
 		InputSchema: objSchema(map[string]any{"report_id": strProp("the report id")}, "report_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			if strArg(args, "report_id") == "" {
+				return nil, fmt.Errorf("%s: %w: report_id is required", toolGetCorrectness, errInvalidParams)
+			}
 			r, c, err := svc.Get(ctx, strArg(args, "report_id"))
 			if err != nil {
 				return nil, correctnessError(toolGetCorrectness, err)
@@ -214,10 +217,10 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 			"Any signed-in role; each case costs one token of a per-user budget.",
 		InputSchema: objSchema(map[string]any{
 			"case_ids": strListProp("truth case ids to run; empty runs the first limit"),
-			"limit":    intProp(fmt.Sprintf("at most this many (1-%d)", correctness.MaxRecheckNow)),
+			"limit":    intProp(fmt.Sprintf("at most this many (1-%d, default %d; outside that is refused)", correctness.MaxRecheckNow, correctness.MaxRecheckNow)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			limit, err := optionalInt(args, "limit")
+			limit, err := limitArg(args, correctness.MaxRecheckNow, correctness.MaxRecheckNow)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolRecheckTruthCases, err)
 			}
@@ -252,10 +255,10 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 			"truncated true means more exist; narrow by state to read them. Any signed-in role.",
 		InputSchema: objSchema(map[string]any{
 			"states": strListProp("states to include; empty is all"),
-			"limit":  intProp(fmt.Sprintf("at most this many (1-%d, default %d)", correctness.MaxListLimit, correctness.DefaultListLimit)),
+			"limit":  intProp(fmt.Sprintf("at most this many (1-%d, default %d; outside that is refused)", correctness.MaxListLimit, correctness.DefaultListLimit)),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			limit, err := optionalInt(args, "limit")
+			limit, err := limitArg(args, correctness.DefaultListLimit, correctness.MaxListLimit)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolListTruthCases, err)
 			}

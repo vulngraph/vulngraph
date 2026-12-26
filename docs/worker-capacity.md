@@ -69,7 +69,7 @@ errors still follow their normal failure policy.
 | --- | --- |
 | A graph, correlation or bulk phase is waiting and memory headroom covers it | Start it beside running light work. Report `ready`; nothing is limited. |
 | A graph, correlation or bulk phase is waiting and headroom is short | Admit only its finite cohort of earlier light waiters within the class limits, drain admitted work, then run the heavy phase alone. Later light work starts only if it leaves room for that phase. Report `throttled` with the memory reason. |
-| A heavy phase waits for another heavy phase, or for earlier work | Wait in the worker. Report `ready` with a reason that work is waiting its turn, because memory and CPU are not limiting. |
+| A heavy phase waits for another heavy phase, or for earlier work | Wait in the worker. Report `ready` with a reason that work is waiting its turn: memory is not limiting, and CPU is not limiting when its utilization was measured, or is "not measured" when it was not (no cgroup CPU quota, or no second sample yet). The `busy` reason states CPU the same way. |
 | Container memory reaches 80% of its limit | Stop new managed work. Resume below 70% to avoid oscillation. |
 | Container memory reaches 90% | Also request cancellation of admitted work. Keep its admission slot until the actual operation returns. |
 | Connector syncs whose last results together exceed 25% of the memory limit | Admit only as many as fit; the rest wait for a running sync to release its result. A connector never synced by this process counts as zero until its collector returns. One sync is always admitted when no other holds a claim. |

@@ -116,3 +116,29 @@ func TestListAssets_AccountScopedWithholdsCrossAccountParts(t *testing.T) {
 	assert.Equal(t, false, fp["known"])
 	assert.Equal(t, "unknown", fp["running"])
 }
+
+// partialLister answers an empty page the bounded environment scan cut short.
+type partialLister struct{ fakeLister }
+
+func (p *partialLister) Page(context.Context, asset.ListRequest) (asset.Page, error) {
+	return asset.Page{NextCursor: "next", ScanPartial: true}, nil
+}
+
+// list_assets environment=prod returned items [] with a cursor and an
+// undocumented scan_partial, which an agent read as "no prod assets". The
+// result and the tool description now say the page is not the end.
+func TestListAssets_ScanPartialEmptyPageSaysKeepPaging(t *testing.T) {
+	h := listAssetsHandler(&partialLister{})
+	out := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "list_assets", map[string]any{"environment": "prod"})))
+	assert.Empty(t, out["items"])
+	assert.Equal(t, true, out["scan_partial"])
+	assert.Equal(t, "next", out["next_cursor"])
+	assert.Equal(t, scanPartialNote, out["scan_partial_note"])
+
+	full := fencedBody(t, rpcCtx(t, viewerCtx(), listAssetsHandler(&fakeLister{}), toolCall(t, "list_assets", map[string]any{})))
+	assert.NotContains(t, full, "scan_partial_note", "a scan that filled the page carries no note")
+
+	desc := h.tools["list_assets"].Description
+	assert.Contains(t, desc, "scan_partial")
+	assert.Contains(t, desc, "not the end")
+}

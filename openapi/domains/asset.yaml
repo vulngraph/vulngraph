@@ -311,12 +311,14 @@ components:
           type: array
           items:
             type: object
-            required: [id, finding_count, max_score]
+            required: [id, finding_count, max_score, risk_known]
             properties:
               id: { type: string }
-              finding_count: { type: integer, description: "Open findings on the asset." }
-              max_score: { type: integer, description: "Highest enriched finding score (0-100); 0 with finding_count 0." }
+              finding_count: { type: integer, description: "Open findings on the asset. 0 and not a measurement when risk_known is false." }
+              max_score: { type: integer, description: "Highest enriched finding score (0-100); 0 with finding_count 0, or when risk_known is false." }
               risk_band: { type: string, description: "Score band of the worst finding; absent with no findings." }
+              risk_known: { type: boolean, description: "False when the asset's own rollup is not its risk, as on GET /api/assets/{id}: a container image (its findings are keyed to the packages it ships; read GET /api/assets/{id}/package-findings), or an asset whose open findings are all unscored. finding_count and max_score are then 0 and unknown, never clean." }
+              risk_unknown_reason: { type: string, description: "Why risk_known is false. Present only then." }
     AssetPage:
       type: object
       description: A page of the Assets list. next_cursor is present only when more may follow.
@@ -613,10 +615,11 @@ components:
         internet_reach:
           type: object
           description: >-
-            Single-asset read only: the graph's internet reach, beside exposure_tier. Absent when no
-            graph engine is connected. not_measured is unknown, never none: the graph could not decide
-            whether a path reaches the asset (for example a reachable load balancer forwards through a
-            target group whose targets were not read or did not resolve), or the engine could not be read.
+            Single-asset read only (absent on list rows): the graph's internet reach, beside
+            exposure_tier. not_measured is unknown, never none: the graph could not decide whether a
+            path reaches the asset (for example a reachable load balancer forwards through a target
+            group whose targets were not read or did not resolve), the engine could not be read, or no
+            graph engine is connected.
           required: [state, summary]
           properties:
             state: { type: string, enum: [reachable, not_reachable, not_measured] }
@@ -881,5 +884,5 @@ components:
         why: { type: string, description: Human-readable explanation of the change. }
         old_value: { type: string }
         new_value: { type: string }
-        field: { type: string, description: What field changed. }
+        field: { type: string, description: "What field changed: public_ip, name, public_ip,name, or image_tag for a container image whose tag reference moved (its digest, the id, is unchanged). The estate overview's changes name the same event with the same field." }
         first_recorded: { type: boolean, description: "True on a name change from a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: the first time a name was read, not a rename. Absent otherwise." }

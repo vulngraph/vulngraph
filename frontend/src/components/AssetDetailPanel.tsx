@@ -11,7 +11,7 @@ import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib
 import { SlideOver } from "./SlideOver";
 import { bandTone } from "../lib/format";
 import { assetTypeLabel } from "../lib/labels";
-import { exposureView, reachNotMeasured, type ExposureTone } from "../lib/exposure";
+import { exposureTierLabel, exposureView, reachView, type ExposureTone } from "../lib/exposure";
 import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
 import { useAssetClassification, ClassificationBadges } from "./DataClassification";
@@ -89,26 +89,26 @@ const EXPOSURE_STATUS_CLASSES: Record<ExposureTone, string> = {
 
 // ExposureStatus states the asset's graded internet exposure. The address is
 // shown only beside an exposure claim: having one proves nothing by itself.
-// A reach the graph could not measure is stated beside it, so "Not
-// internet-exposed" never reads as clean for an asset behind a load balancer
-// the graph could not resolve.
+// The graph's internet reach is stated beside it in every state, so "Not
+// internet-exposed" never reads as clean for an asset the graph reaches
+// through a load balancer in front of it, or one whose reach it could not measure.
 export function ExposureStatus({ tier, address, reach }: { tier: Asset["exposure_tier"]; address?: string; reach?: Asset["internet_reach"] }) {
   const v = exposureView(tier);
-  const unmeasured = reachNotMeasured(reach);
+  const r = reachView(reach);
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className={`chip ${EXPOSURE_STATUS_CLASSES[v.tone]}`} title={v.title}>
-        {v.label}
+        {exposureTierLabel(tier, reach)}
       </span>
       {address && (tier === "confirmed" || tier === "possible") && (
         <span className="min-w-0 font-mono text-[11px] text-text-3 wrap-anywhere">{address}</span>
       )}
-      {unmeasured && (
-        <span className="chip chip-unk" title={unmeasured}>
-          Reach not measured
+      {r && (
+        <span className={`chip ${EXPOSURE_STATUS_CLASSES[r.tone]}`} title={r.summary}>
+          {r.label}
         </span>
       )}
-      {unmeasured && <span className="min-w-0 text-[11px] text-text-3 wrap-anywhere">{unmeasured}</span>}
+      {r && r.tone !== "muted" && <span className="min-w-0 text-[11px] text-text-3 wrap-anywhere">{r.summary}</span>}
     </div>
   );
 }

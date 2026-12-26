@@ -193,6 +193,66 @@ test("the header tells exposure unknown from not exposed", async () => {
 // load balancer the graph could not resolve read "Not internet-exposed" alone
 // while its graph reach was not measured; the header now says so, in the
 // sentence get_asset_context returns.
+// An EKS node behind a public load balancer carries exposure_tier none (no
+// entry edge of its own) and a reachable graph reach. The page read "Not
+// internet-exposed" alone; it now states the reach and its hops, as
+// get_asset_context does.
+test("the header states a reachable graph reach beside exposure none", async () => {
+  const summary = "reachable from the internet in 1 hop(s) through the graph";
+  const node = { ...asset, id: "i-node", exposure_tier: "none", internet_reach: { state: "reachable", hops: 1, summary } };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/:id", () => HttpResponse.json(node)),
+    http.get("/api/assets/:id/blast-radius", () =>
+      HttpResponse.json({ seed_id: node.id, max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [node], edges: [] }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp(`/investigate/assets/${node.id}`);
+  expect(await screen.findByText("Internet-reachable in 1 hop through the graph")).toBeInTheDocument();
+  expect(screen.getByText("No direct internet entry")).toBeInTheDocument();
+  expect(screen.getByText(summary)).toBeInTheDocument();
+  expect(screen.queryByText("Not internet-exposed")).not.toBeInTheDocument();
+});
+
+// A Lambda execution role's walk found nothing among the edges it models, and
+// the page read "Blast radius at least 0 reachable" and "found nothing
+// reachable from this identity". A zero floor reads unmeasured.
+test("a zero blast radius that is a lower bound reads unmeasured on an identity", async () => {
+  const role = { ...asset, id: "arn:aws:iam::000000000000:role/r", name: "r", type: "iam_role" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/:id", () => HttpResponse.json(role)),
+    http.get("/api/assets/:id/blast-radius", () =>
+      HttpResponse.json({ seed_id: role.id, max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [role], edges: [],
+        lower_bound: true, lower_bound_reason: "data-plane access an AWS identity policy grants is not modelled" }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp(`/investigate/assets/${encodeURIComponent(role.id)}`);
+  expect(await screen.findByText("unmeasured: nothing modelled is reachable from it, but that is a lower bound")).toBeInTheDocument();
+  expect(screen.queryByText(/at least 0/)).not.toBeInTheDocument();
+  expect(screen.getByText(/its reach is unmeasured, not zero/)).toBeInTheDocument();
+});
+
+// The reached-by walk rendered "at least 0 assets reach it" from a floor of 0.
+test("a zero floor on the reached-by walk reads unmeasured", async () => {
+  const fn = { ...asset, id: "fn-2", name: "worker", type: "lambda_function" };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/fn-2", () => HttpResponse.json(fn)),
+    http.get("/api/assets/fn-2/blast-radius", () =>
+      HttpResponse.json({ seed_id: "fn-2", max_depth: 2, reachable: 0, truncated: false, assets: [fn], sentinels: [], edges: [],
+        lower_bound: true, lower_bound_reason: "identities whose policies grant access to it are not modelled" }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  renderApp("/investigate/assets/fn-2");
+  fireEvent.click(await screen.findByRole("button", { name: "Reached by" }));
+  expect(await screen.findByText("unmeasured: nothing modelled reaches it, but that is a lower bound")).toBeInTheDocument();
+  expect(screen.queryByText(/at least 0/)).not.toBeInTheDocument();
+});
+
 test("the header states a reach the graph could not measure beside exposure none", async () => {
   const summary = "internet reach not measured: a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance";
   for (const [reach, shown] of [

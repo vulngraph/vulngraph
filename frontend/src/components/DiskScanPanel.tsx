@@ -2,7 +2,9 @@ import { useAssetDiskScan } from "../lib/queries";
 import { Card } from "./ui";
 import { timeAgo } from "../lib/format";
 
-// VM asset types disk scanning can read.
+// VM asset types disk scanning can read: internal/app/diskscan VMTypes
+// (TestFrontendDiskScanVMTypesMatch pins them). OCI instances carry package
+// findings (lib/locations.ts) but no disk scan reads their volumes.
 const VM_TYPES = ["ec2_instance", "azure_vm", "gce_instance"];
 
 export function isDiskScanVM(type?: string): boolean {

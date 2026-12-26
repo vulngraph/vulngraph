@@ -42,8 +42,11 @@ func TestSignalsPrivescMatchesOpenPrivescCounts(t *testing.T) {
 	write := func(id, typ, resource string, offset int, resolved time.Time) {
 		t.Helper()
 		version = base.Add(time.Duration(offset) * time.Second)
+		if resource != "" {
+			resource = prefix + resource
+		}
 		require.NoError(t, r.Upsert(ctx, []Finding{{ID: prefix + id, Source: "cspm", Type: typ, CheckID: "check-" + id,
-			ResourceID: prefix + resource, Severity: SeverityHigh, ResolvedAt: resolved, DetectedAt: base}}))
+			ResourceID: resource, Severity: SeverityHigh, ResolvedAt: resolved, DetectedAt: base}}))
 	}
 	write("open", PrivescType, "a", 1, time.Time{})
 	write("moved-off", PrivescType, "a", 1, time.Time{})
@@ -52,10 +55,12 @@ func TestSignalsPrivescMatchesOpenPrivescCounts(t *testing.T) {
 	write("resolved", PrivescType, "a", 2, base)
 	write("retyped-away", PrivescType, "b", 1, time.Time{})
 	write("retyped-away", "vulnerability", "b", 2, time.Time{})
+	write("cleared", PrivescType, "b", 1, time.Time{})
+	write("cleared", PrivescType, "", 2, time.Time{}) // the latest row names no resource
 
 	counts, err := r.OpenPrivescCounts(ctx, []string{prefix + "a", prefix + "b"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]int{prefix + "a": 1, prefix + "b": 1}, counts, "a: open; b: moved-off")
+	require.Equal(t, map[string]int{prefix + "a": 1, prefix + "b": 1}, counts, "a: open; b: moved-off (cleared no longer names b)")
 
 	signals, err := r.SignalsByResource(ctx)
 	require.NoError(t, err)

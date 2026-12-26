@@ -32,10 +32,12 @@ func ConfirmedRels() []string {
 	return out
 }
 
-// BlastUnconfirmedNote is why a blast walk holding either end of an
-// unconfirmed edge counts a lower bound: the walk does not follow the edge.
-const BlastUnconfirmedNote = "a workload's running images were not all resolved: an image only an earlier deployment " +
-	"linked is not counted as running or as run, and the unresolved container's image is unknown"
+// BlastUnconfirmedNote is why a blast walk holding a workload whose image set
+// was not all re-read, or either end of an unconfirmed edge, is not an exact
+// count: the graph engine does not follow the edge, and the ClickHouse
+// fallback, which does, says the same.
+const BlastUnconfirmedNote = "a workload's running images were not all resolved: whether it runs an image only an earlier " +
+	"deployment linked is unknown (the graph does not count it), and the unresolved container's image is unknown"
 
 // confirmedByType maps each edge type declaring ConfirmedBy to its key.
 var confirmedByType = func() map[string]string {

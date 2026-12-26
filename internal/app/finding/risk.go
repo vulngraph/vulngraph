@@ -55,7 +55,9 @@ type ResourceSignals struct {
 // The latest row of each finding decides its resource, type and resolution:
 // resource_id is argMax'd, never a group key, so a finding that moved off a
 // resource does not keep counting there while its stale rows linger, and the
-// graph's privesc count agrees with OpenPrivescCounts. Every half groups by
+// graph's privesc count agrees with OpenPrivescCounts. An empty resource is
+// dropped after the collapse (HAVING), never before it: a WHERE would discard
+// a latest row that cleared the resource and let argMax pick an older row's. Every half groups by
 // (source, id), the table's sort key, so the aggregation stays in order: a
 // finding id is DeterministicID(check, resource) under the one producer that
 // writes it, so it never crosses sources.
@@ -103,9 +105,10 @@ FROM (
             argMax(type, synced_at)     AS type,
             argMax(severity, synced_at) AS severity
         FROM findings
-        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
+        WHERE ` + NotAlertOnlyCond + `
         GROUP BY source, id
-        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        HAVING cur_resource != ''
+            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,
@@ -132,9 +135,10 @@ INNER JOIN (
     FROM (
         SELECT id, argMax(resource_id, synced_at) AS cur_resource
         FROM findings
-        WHERE resource_id != '' AND source = 'supply_chain'
+        WHERE source = 'supply_chain'
         GROUP BY source, id
-        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        HAVING cur_resource != ''
+            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,
@@ -174,10 +178,11 @@ FROM (
             argMax(resource_id, synced_at) AS cur_resource,
             argMax(check_id, synced_at) AS latest_check_id
         FROM findings
-        WHERE resource_id != '' AND source = 'supply_chain'
+        WHERE source = 'supply_chain'
             AND check_id LIKE 'CVE-%'
         GROUP BY source, id
-        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        HAVING cur_resource != ''
+            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,

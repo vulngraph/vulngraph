@@ -18,6 +18,10 @@ func TestResourceRollupsUseLatestResource(t *testing.T) {
 		"every findings half reads the latest row's resource")
 	require.Equal(t, 3, strings.Count(signalsByResource, "GROUP BY source, id\n"),
 		"every half collapses on the table's sort key, so the aggregation stays in order")
+	require.Equal(t, 3, strings.Count(signalsByResource, "HAVING cur_resource != ''"),
+		"an empty resource is dropped after the collapse, so a latest row that cleared it decides")
+	require.NotContains(t, signalsByResource, "WHERE resource_id != ''",
+		"filtering before the collapse drops a latest row with no resource and lets an older row's resource win")
 
 	require.Contains(t, openCountsByResource, "WHERE id IN (SELECT id FROM findings WHERE resource_id = ?)\n\t\tGROUP BY id",
 		"the findings side collapses every version of each candidate, not only the rows on the resource")

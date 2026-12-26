@@ -6222,9 +6222,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestResourceRollupsUseLatestResource", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/risk.go",
-		Old:  "        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `\n        GROUP BY source, id\n",
-		New:  "        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `\n        GROUP BY source, id, resource_id\n",
+		Old:  "        WHERE ` + NotAlertOnlyCond + `\n        GROUP BY source, id\n",
+		New:  "        WHERE ` + NotAlertOnlyCond + `\n        GROUP BY source, id, resource_id\n",
 		Why:  "the graph's privesc count keeps counting a finding on a resource it moved off while its stale rows linger",
+	},
+	{
+		Guard: "TestResourceRollupsUseLatestResource", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/risk.go",
+		Old:  "        WHERE ` + NotAlertOnlyCond + `\n        GROUP BY source, id\n        HAVING cur_resource != ''\n            AND ",
+		New:  "        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `\n        GROUP BY source, id\n        HAVING ",
+		Why:  "a finding whose latest row cleared its resource keeps counting on the resource an older row named",
 	},
 	{
 		Guard: "TestResourceRollupsUseLatestResource", Pkg: "./internal/app/finding",
@@ -6330,6 +6337,13 @@ var mutations = []Mutation{
 		Old:  "HAVING argMax(name, synced_at) = ?",
 		New:  "HAVING max(last_seen) > 0 AND ? != ''",
 		Why:  "an asset renamed away still resolves by its old name through a stale row",
+	},
+	{
+		Guard: "TestBlastRadius_UnconfirmedImagesMarkTheFallbackWalk", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/blast_targets.go",
+		Old:  "\t\t\tif graphschema.UnconfirmedSource(a.Metadata) {",
+		New:  "\t\t\tif false && graphschema.UnconfirmedSource(a.Metadata) {",
+		Why:  "the ClickHouse blast walk counts an earlier deployment's image as exact while the graph calls it a floor",
 	},
 	{
 		Guard: "TestCollectGCPDNS_RecordIDCarriesType", Pkg: "./internal/collect/gcp",

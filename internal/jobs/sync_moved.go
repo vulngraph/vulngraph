@@ -47,7 +47,9 @@ func movedResources(res collect.Result) map[string]string {
 // new page. The old finding resolves as resource gone when the superseded id
 // retires; without the carry the id change alone would drop an accepted
 // exception and page for a finding that did not change. Best-effort, like
-// carrySuppressions: a failure is logged and retried next sweep.
+// carrySuppressions: a failure is logged, and it is retried only when the
+// finding is recorded again; an unchanged CSPM finding is not re-offered, so
+// its carry is not retried.
 func carryMovedFindings(ctx context.Context, sup SuppressionCarrier, alerts alertStateCarrier, moved map[string]string, found []finding.Finding) {
 	if len(moved) == 0 {
 		return
@@ -62,7 +64,7 @@ func carryMovedFindings(ctx context.Context, sup SuppressionCarrier, alerts aler
 		if sup != nil {
 			if _, err := sup.CarryForward(ctx, f.ID, from); err != nil {
 				logger.Warn().Err(err).Str("finding_id", f.ID).Str("from", from).
-					Msg("sync: carrying a suppression to a re-keyed resource's finding failed (retried next sweep)")
+					Msg("sync: carrying a suppression to a re-keyed resource's finding failed (retried only if the finding is recorded again)")
 			}
 		}
 		if alerts != nil {

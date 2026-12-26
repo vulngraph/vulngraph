@@ -71,6 +71,19 @@ func (q *Queries) CountTruthCases(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const deleteTruthCase = `-- name: DeleteTruthCase :execrows
+DELETE FROM truth_cases WHERE id = $1
+`
+
+// An admin unpins a case; its report keeps its status.
+func (q *Queries) DeleteTruthCase(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTruthCase, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getCorrectnessReport = `-- name: GetCorrectnessReport :one
 SELECT id, subject_kind, subject_id, claim, expected, evidence, evidence_links, reporter_kind, reporter, reporter_user_id, status, status_note, status_by, fix_proposal_id, regressions, last_regressed_at, created_at, updated_at FROM correctness_reports WHERE id = $1
 `
@@ -132,7 +145,7 @@ func (q *Queries) GetCorrectnessReportForUpdate(ctx context.Context, id string) 
 }
 
 const getTruthCase = `-- name: GetTruthCase :one
-SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, history, pinned_by, created_at FROM truth_cases WHERE id = $1
+SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, last_pass_at, history, pinned_by, created_at FROM truth_cases WHERE id = $1
 `
 
 func (q *Queries) GetTruthCase(ctx context.Context, id string) (TruthCase, error) {
@@ -152,6 +165,7 @@ func (q *Queries) GetTruthCase(ctx context.Context, id string) (TruthCase, error
 		&i.LastResult,
 		&i.LastObserved,
 		&i.LastDetail,
+		&i.LastPassAt,
 		&i.History,
 		&i.PinnedBy,
 		&i.CreatedAt,
@@ -160,7 +174,7 @@ func (q *Queries) GetTruthCase(ctx context.Context, id string) (TruthCase, error
 }
 
 const getTruthCaseByReport = `-- name: GetTruthCaseByReport :one
-SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, history, pinned_by, created_at FROM truth_cases WHERE report_id = $1
+SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, last_pass_at, history, pinned_by, created_at FROM truth_cases WHERE report_id = $1
 `
 
 func (q *Queries) GetTruthCaseByReport(ctx context.Context, reportID string) (TruthCase, error) {
@@ -180,6 +194,7 @@ func (q *Queries) GetTruthCaseByReport(ctx context.Context, reportID string) (Tr
 		&i.LastResult,
 		&i.LastObserved,
 		&i.LastDetail,
+		&i.LastPassAt,
 		&i.History,
 		&i.PinnedBy,
 		&i.CreatedAt,
@@ -188,7 +203,7 @@ func (q *Queries) GetTruthCaseByReport(ctx context.Context, reportID string) (Tr
 }
 
 const getTruthCaseForUpdate = `-- name: GetTruthCaseForUpdate :one
-SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, history, pinned_by, created_at FROM truth_cases WHERE id = $1 FOR UPDATE
+SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, last_pass_at, history, pinned_by, created_at FROM truth_cases WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetTruthCaseForUpdate(ctx context.Context, id string) (TruthCase, error) {
@@ -208,6 +223,7 @@ func (q *Queries) GetTruthCaseForUpdate(ctx context.Context, id string) (TruthCa
 		&i.LastResult,
 		&i.LastObserved,
 		&i.LastDetail,
+		&i.LastPassAt,
 		&i.History,
 		&i.PinnedBy,
 		&i.CreatedAt,
@@ -295,7 +311,7 @@ INSERT INTO truth_cases (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, $10::timestamptz
 )
-RETURNING id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, history, pinned_by, created_at
+RETURNING id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, last_pass_at, history, pinned_by, created_at
 `
 
 type InsertTruthCaseParams struct {
@@ -339,6 +355,7 @@ func (q *Queries) InsertTruthCase(ctx context.Context, arg InsertTruthCaseParams
 		&i.LastResult,
 		&i.LastObserved,
 		&i.LastDetail,
+		&i.LastPassAt,
 		&i.History,
 		&i.PinnedBy,
 		&i.CreatedAt,
@@ -401,7 +418,7 @@ func (q *Queries) ListCorrectnessReports(ctx context.Context, arg ListCorrectnes
 }
 
 const listTruthCases = `-- name: ListTruthCases :many
-SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, history, pinned_by, created_at FROM truth_cases
+SELECT id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, last_pass_at, history, pinned_by, created_at FROM truth_cases
 WHERE (cardinality($1::text[]) = 0 OR state = ANY($1::text[]))
   AND (cardinality($2::uuid[]) = 0 OR id = ANY($2::uuid[]))
 ORDER BY created_at, id
@@ -438,6 +455,7 @@ func (q *Queries) ListTruthCases(ctx context.Context, arg ListTruthCasesParams) 
 			&i.LastResult,
 			&i.LastObserved,
 			&i.LastDetail,
+			&i.LastPassAt,
 			&i.History,
 			&i.PinnedBy,
 			&i.CreatedAt,
@@ -466,9 +484,10 @@ func (q *Queries) LockCorrectness(ctx context.Context) error {
 const recordTruthCaseRun = `-- name: RecordTruthCaseRun :one
 UPDATE truth_cases SET
     state = $1, last_run_at = $2::timestamptz, last_result = $3,
-    last_observed = $4, last_detail = $5, history = $6
+    last_observed = $4, last_detail = $5, history = $6,
+    last_pass_at = CASE WHEN $3::text = 'pass' THEN $2::timestamptz ELSE last_pass_at END
 WHERE id = $7
-RETURNING id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, history, pinned_by, created_at
+RETURNING id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at, last_result, last_observed, last_detail, last_pass_at, history, pinned_by, created_at
 `
 
 type RecordTruthCaseRunParams struct {
@@ -506,6 +525,7 @@ func (q *Queries) RecordTruthCaseRun(ctx context.Context, arg RecordTruthCaseRun
 		&i.LastResult,
 		&i.LastObserved,
 		&i.LastDetail,
+		&i.LastPassAt,
 		&i.History,
 		&i.PinnedBy,
 		&i.CreatedAt,

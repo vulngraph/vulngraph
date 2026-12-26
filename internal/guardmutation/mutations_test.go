@@ -684,6 +684,36 @@ var mutations = []Mutation{
 		Why: "the correctness page's probe table loses a registered truth-case probe and names one that does not exist, so an admin pins a probe the server refuses",
 	},
 	{
+		Guard: "TestEvaluate_AbsentIsNeverAPass", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/predicate.go",
+		Old:  "\tif obs.Absent {\n\t\treturn ResultUnknown,", New: "\tif false && obs.Absent {\n\t\treturn ResultUnknown,",
+		Why: "an absent field (a mistyped path, an omitted zero value) reads as not measured, so is_unknown passes on a case that observed nothing",
+	},
+	{
+		Guard: "TestEdgePresent_AbsenceMustBeObserved", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/probes.go",
+		Old:  "\tif !current {\n\t\treturn nil, errEdgeAbsenceUnobserved\n", New: "\tif false && !current {\n\t\treturn nil, errEdgeAbsenceUnobserved\n",
+		Why: "edge_present reads false with no current correlation sweep behind the edges, so an absence nobody observed passes",
+	},
+	{
+		Guard: "TestCheckEdgeType", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/probes.go",
+		Old:  "\t\tif e.Type == edgeType {\n", New: "\t\tif e.Type != \"\" {\n",
+		Why: "an edge type the graph schema does not register is pinned, and since no reader returns it, its absence always passes",
+	},
+	{
+		Guard: "TestEvaluate_EqualityNeedsAScalarOfTheExpectedType", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/predicate.go",
+		Old:  "\t\tif !sameType(obs.Value, expected) {\n", New: "\t\tif false && !sameType(obs.Value, expected) {\n",
+		Why: "not_equals on an object, a list or another JSON type compares unequal and passes without observing the value",
+	},
+	{
+		Guard: "TestEvaluate_AFloorOnlyProvesAtLeast", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/predicate.go",
+		Old:  "\t\tif obs.Floor {\n\t\t\treturn ResultUnknown, \"the observed count is a lower bound, so only", New: "\t\tif false && obs.Floor {\n\t\t\treturn ResultUnknown, \"the observed count is a lower bound, so only",
+		Why: "equals or not_equals is judged on a count that is only a lower bound, so a floor reads as the exact answer",
+	},
+	{
 		Guard: "TestProbeAllowlistIsDocumented", Pkg: "./internal/app/correctness",
 		File: "openapi/domains/correctness.yaml",
 		Old:  "asset_present, edge_present]", New: "asset_present]",

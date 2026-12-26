@@ -1259,7 +1259,7 @@ export interface paths {
         put?: never;
         /**
          * Report that one of Vulngraph's answers is wrong (any signed-in role)
-         * @description Rate-limited per user (429). At most 50 open (reported or verifying) reports per reporter and 5,000 in all (409). Links are absolute http or https URLs, stored as text and never fetched.
+         * @description Rate-limited per user: 6 a minute, bursting 10 (429, with Retry-After the seconds until the budget refills). At most 50 open (reported or verifying) reports per reporter and 5,000 in all (409). Links are absolute http or https URLs, stored as text and never fetched.
          */
         post: operations["createCorrectnessReport"];
         delete?: never;
@@ -1342,6 +1342,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/correctness/truth-cases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a truth case (admin)
+         * @description The case is no longer re-checked and its place under the 1,000-case cap is free. Its report keeps its status, and can be pinned again.
+         */
+        delete: operations["unpinTruthCase"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/correctness/truth-cases/recheck": {
         parameters: {
             query?: never;
@@ -1353,7 +1373,7 @@ export interface paths {
         put?: never;
         /**
          * Run truth cases' probes now (any signed-in role)
-         * @description Read-only: it records nothing and moves no state; only the scheduled re-check does. case_ids picks up to 50 cases; without it, the first limit (at most 50). Rate-limited per user (429). unknown means the probe could not read, or Vulngraph marks the field not measured, and is never a pass.
+         * @description Read-only: it records nothing and moves no state; only the scheduled re-check does. case_ids picks up to 10 cases; without it, the first limit (at most 10). Each case costs one token of a per-user budget of 2 a minute, bursting 4 (429, with Retry-After the seconds until it refills). unknown means the probe could not read, or Vulngraph marks the field not measured, and is never a pass.
          */
         post: operations["recheckTruthCases"];
         delete?: never;
@@ -5405,6 +5425,10 @@ export interface components {
             /** @description The observed value as JSON; unknown when not measured; empty when the read failed. */
             last_observed: string;
             last_detail: string;
+            /** @description A passing case whose last 3 scheduled runs were unknown; it passed at last_pass_at and nothing has observed the answer since. */
+            stale: boolean;
+            /** Format: date-time */
+            last_pass_at: string | null;
             /** @description The last 20 scheduled runs, oldest first. */
             history: {
                 /** Format: date-time */
@@ -9948,8 +9972,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @enum {string} */
-                    status: "verifying" | "confirmed" | "refuted" | "fix_proposed" | "fixed_pending_deploy";
+                    /**
+                     * @description passing is accepted by the schema and always refused with 409, since only an observed pass sets it.
+                     * @enum {string}
+                     */
+                    status: "verifying" | "confirmed" | "refuted" | "fix_proposed" | "fixed_pending_deploy" | "passing";
                     note?: string;
                     fix_proposal_id?: string;
                 };
@@ -10040,6 +10067,29 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    unpinTruthCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     recheckTruthCases: {

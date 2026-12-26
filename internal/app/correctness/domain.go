@@ -104,8 +104,12 @@ const (
 	// MaxListLimit caps one list call; DefaultListLimit is its default.
 	MaxListLimit     = 200
 	DefaultListLimit = 50
-	// MaxRecheckNow bounds a re-check a caller runs now.
-	MaxRecheckNow = 50
+	// MaxRecheckNow bounds a re-check a caller runs now; each case costs one
+	// token of the caller's re-check budget.
+	MaxRecheckNow = 10
+	// StaleAfterUnknowns is how many unknown runs in a row make a passing case
+	// read stale: a pass that is no longer being observed.
+	StaleAfterUnknowns = 3
 )
 
 // Report is one report that an answer of Vulngraph's is wrong.
@@ -159,9 +163,25 @@ type TruthCase struct {
 	LastResult   string
 	LastObserved string
 	LastDetail   string
-	History      []Run
-	PinnedBy     string
-	CreatedAt    time.Time
+	// LastPassAt is the last run that passed, zero when none has.
+	LastPassAt time.Time
+	History    []Run
+	PinnedBy   string
+	CreatedAt  time.Time
+}
+
+// Stale reports a passing case whose last StaleAfterUnknowns runs were all
+// unknown: it passed once, but nothing has observed the answer since.
+func (c TruthCase) Stale() bool {
+	if c.State != CasePassing || len(c.History) < StaleAfterUnknowns {
+		return false
+	}
+	for _, r := range c.History[len(c.History)-StaleAfterUnknowns:] {
+		if r.Result != ResultUnknown {
+			return false
+		}
+	}
+	return true
 }
 
 // Run is one recorded probe run.
@@ -202,10 +222,13 @@ type Outcome struct {
 
 // Summary counts one re-check run.
 type Summary struct {
-	Total     int
-	Pass      int
-	Fail      int
-	Unknown   int
+	Total   int
+	Pass    int
+	Fail    int
+	Unknown int
+	// Skipped counts the cases the run's time budget left unread; they are
+	// not recorded, so they keep their last result.
+	Skipped   int
 	Regressed []string // case ids, at most MaxSummaryRegressed
 	// RegressedCount counts every regression, also those not listed.
 	RegressedCount int
@@ -225,6 +248,20 @@ var (
 	// ErrRateLimited: the caller's per-user budget for this call is spent.
 	ErrRateLimited = errors.New("correctness: rate limited")
 )
+
+// RateLimitError is ErrRateLimited with the wait until the budget refills.
+type RateLimitError struct{ Wait time.Duration }
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("correctness: rate limited: retry in %ds", e.RetryAfter())
+}
+
+func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
+
+// RetryAfter is the wait in whole seconds, at least 1.
+func (e *RateLimitError) RetryAfter() int {
+	return max(1, int(e.Wait.Seconds()+0.999))
+}
 
 // manualMoves are the moves an admin makes by hand. passing is earned only by
 // an observed pass (NextAfterRun), never set.
@@ -302,6 +339,10 @@ func cleanText(field, s string, required bool, maxRunes int) (string, error) {
 		return "", fmt.Errorf("%w: %s is required", ErrInvalid, field)
 	case !utf8.ValidString(s) || strings.ContainsRune(s, 0):
 		return "", fmt.Errorf("%w: %s must be valid UTF-8 without NUL bytes", ErrInvalid, field)
+	case strings.IndexFunc(s, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) >= 0:
+		// Bidi overrides and zero-width characters change how the text reads
+		// to the person who verifies the report.
+		return "", fmt.Errorf("%w: %s must not contain invisible formatting characters (bidi overrides, zero-width marks)", ErrInvalid, field)
 	case utf8.RuneCountInString(s) > maxRunes:
 		return "", fmt.Errorf("%w: %s is longer than %d characters", ErrInvalid, field, maxRunes)
 	}

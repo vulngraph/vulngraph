@@ -9,7 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var known = func(v any) Observation { return Observation{Known: true, Value: v} }
+var (
+	known  = func(v any) Observation { return Observation{Known: true, Value: v} }
+	floor  = func(v any) Observation { return Observation{Known: true, Floor: true, Value: v} }
+	absent = Observation{Absent: true}
+)
 
 func TestEvaluate(t *testing.T) {
 	readFailed := errors.New("clickhouse: timeout")
@@ -25,7 +29,18 @@ func TestEvaluate(t *testing.T) {
 		{"equals string differs", known("internal"), nil, PredEquals, "internet", ResultFail},
 		{"equals number by value", known(float64(3)), nil, PredEquals, 3, ResultPass},
 		{"equals bool", known(false), nil, PredEquals, false, ResultPass},
-		{"equals type mismatch fails", known("3"), nil, PredEquals, float64(3), ResultFail},
+		{"equals type mismatch is unknown", known("3"), nil, PredEquals, float64(3), ResultUnknown},
+		{"not_equals type mismatch is unknown", known("0"), nil, PredNotEquals, float64(0), ResultUnknown},
+		{"not_equals on an object is unknown", known(map[string]any{"a": "b"}), nil, PredNotEquals, "x", ResultUnknown},
+		{"not_equals on a list is unknown", known([]any{"a"}), nil, PredNotEquals, "b", ResultUnknown},
+		{"equals on a list is unknown", known([]any{"a"}), nil, PredEquals, "a", ResultUnknown},
+		{"equals on a floor is unknown", floor(float64(3)), nil, PredEquals, float64(3), ResultUnknown},
+		{"not_equals on a floor is unknown", floor(float64(3)), nil, PredNotEquals, float64(0), ResultUnknown},
+		{"at_least on a floor that reaches it passes", floor(float64(5)), nil, PredAtLeast, float64(5), ResultPass},
+		{"at_least on a floor below it is unknown", floor(float64(4)), nil, PredAtLeast, float64(5), ResultUnknown},
+		{"is_unknown on an absent field is unknown", absent, nil, PredIsUnknown, nil, ResultUnknown},
+		{"equals on an absent field is unknown", absent, nil, PredEquals, "x", ResultUnknown},
+		{"not_equals on an absent field is unknown", absent, nil, PredNotEquals, "x", ResultUnknown},
 		{"not_equals passes", known(float64(4)), nil, PredNotEquals, float64(0), ResultPass},
 		{"not_equals fails", known(float64(0)), nil, PredNotEquals, float64(0), ResultFail},
 		{"at_least passes", known(float64(5)), nil, PredAtLeast, float64(5), ResultPass},
@@ -61,6 +76,51 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
+// An absent field (a mistyped or renamed path, an omitted zero value) is no
+// observation: every predicate, is_unknown included, is unknown on it.
+func TestEvaluate_AbsentIsNeverAPass(t *testing.T) {
+	for _, pred := range Predicates {
+		for _, expected := range []any{nil, "", float64(0), false} {
+			got, _ := Evaluate(absent, nil, pred, expected)
+			require.Equalf(t, ResultUnknown, got, "%s %v on an absent field", pred, expected)
+		}
+	}
+	assert.True(t, Lookup(map[string]any{"titel": "x"}, "title").Absent, "a key the read does not carry is absent")
+	assert.False(t, Lookup(map[string]any{"title": nil}, "title").Absent, "a null the probe emitted is not measured, not absent")
+}
+
+// equals and not_equals judge only a scalar of the expected JSON type: on an
+// object, a list or another type they are unknown, never a pass.
+func TestEvaluate_EqualityNeedsAScalarOfTheExpectedType(t *testing.T) {
+	for _, pred := range []string{PredEquals, PredNotEquals} {
+		for _, tc := range []struct {
+			observed, expected any
+		}{
+			{map[string]any{"a": "b"}, "b"}, {[]any{"b"}, "b"}, {"0", float64(0)}, {float64(0), "0"}, {true, "true"}, {"true", true},
+		} {
+			got, _ := Evaluate(known(tc.observed), nil, pred, tc.expected)
+			require.Equalf(t, ResultUnknown, got, "%s %v against %v", pred, tc.observed, tc.expected)
+		}
+	}
+}
+
+// A count that is a lower bound can only prove at_least: equals and
+// not_equals are unknown on it, and at_least below the minimum is unknown.
+func TestEvaluate_AFloorOnlyProvesAtLeast(t *testing.T) {
+	for _, pred := range []string{PredEquals, PredNotEquals} {
+		for _, expected := range []any{float64(0), float64(3), float64(9)} {
+			got, _ := Evaluate(floor(float64(3)), nil, pred, expected)
+			require.Equalf(t, ResultUnknown, got, "%s %v on a floor of 3", pred, expected)
+		}
+	}
+	got, _ := Evaluate(floor(float64(3)), nil, PredAtLeast, float64(3))
+	require.Equal(t, ResultPass, got)
+	got, _ = Evaluate(floor(float64(3)), nil, PredAtLeast, float64(4))
+	require.Equal(t, ResultUnknown, got, "a floor below the minimum does not show the count is below it")
+	assert.True(t, Lookup(map[string]any{"n": float64(3), "n_lower_bound": true}, "n").Floor)
+	assert.True(t, Lookup(map[string]any{"n": float64(3), "n_truncated": true}, "n").Floor)
+}
+
 // Every predicate, on every degraded input, is something other than a pass:
 // the zero Observation and a read failure are never read as clean.
 func TestEvaluate_UnknownIsNeverAPass(t *testing.T) {
@@ -87,6 +147,12 @@ func TestLookup(t *testing.T) {
 		"exposure":           map[string]any{"internet_facing": true, "tier": "internet"},
 		"unread":             map[string]any{"known": false, "value": float64(0)},
 		"list":               []any{"a"},
+		"count":              float64(7),
+		"count_lower_bound":  true,
+		"reach":              float64(2),
+		"reach_truncated":    true,
+		"exact":              float64(1),
+		"exact_lower_bound":  false,
 	}
 	for _, tc := range []struct {
 		path string
@@ -96,13 +162,16 @@ func TestLookup(t *testing.T) {
 		{"blast_radius", Observation{}},
 		{"blast_radius_known", known(false)},
 		{"internet_reachable", Observation{}},
-		{"missing", Observation{}},
+		{"missing", absent},
 		{"exposure.internet_facing", known(true)},
 		{"exposure.tier", known("internet")},
-		{"exposure.missing", Observation{}},
+		{"exposure.missing", absent},
 		{"unread.value", Observation{}},
-		{"list.0", Observation{}},
-		{"dependents.deeper", Observation{}},
+		{"list.0", absent},
+		{"dependents.deeper", absent},
+		{"count", floor(float64(7))},
+		{"reach", floor(float64(2))},
+		{"exact", known(float64(1))},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			assert.Equal(t, tc.want, Lookup(doc, tc.path))

@@ -257,6 +257,18 @@ func (r *PGRepo) RecordRun(ctx context.Context, caseID string, o Outcome, now ti
 	return out, regressed, err
 }
 
+// DeleteCase removes a truth case (ErrNotFound when there is none).
+func (r *PGRepo) DeleteCase(ctx context.Context, id string) error {
+	n, err := r.q.DeleteTruthCase(ctx, id)
+	if err != nil {
+		return fmt.Errorf("DeleteCase: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("DeleteCase: %w", ErrNotFound)
+	}
+	return nil
+}
+
 func (r *PGRepo) CheckedVersion(ctx context.Context) (string, error) {
 	v, err := r.q.GetTruthRecheckVersion(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -296,8 +308,8 @@ func toCase(row sqlcgen.TruthCase) (TruthCase, error) {
 	c := TruthCase{
 		ID: row.ID, ReportID: row.ReportID, SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Probe: row.Probe,
 		Field: row.Field, Predicate: row.Predicate, State: row.State, LastRunAt: optTime(row.LastRunAt),
-		LastResult: row.LastResult, LastObserved: row.LastObserved, LastDetail: row.LastDetail, PinnedBy: row.PinnedBy,
-		CreatedAt: row.CreatedAt,
+		LastResult: row.LastResult, LastObserved: row.LastObserved, LastDetail: row.LastDetail, LastPassAt: optTime(row.LastPassAt),
+		PinnedBy: row.PinnedBy, CreatedAt: row.CreatedAt,
 	}
 	if err := json.Unmarshal(row.Expected, &c.Expected); err != nil {
 		return TruthCase{}, fmt.Errorf("truth case %s: decode expected: %w", row.ID, err)

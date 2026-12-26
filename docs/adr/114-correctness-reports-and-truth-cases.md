@@ -79,13 +79,32 @@ open field path), and its read.
 Predicates: `equals`, `not_equals`, `is_unknown`, `at_least` (numbers), `contains` (a substring, or
 an element of a list).
 
-**Unknown is never a pass (CLAUDE.md, degraded input).** A probe whose read fails, or whose source
-is not wired in the process, returns `unknown` whatever the predicate. A field Vulngraph itself
-reports as not measured — absent, `null`, a sibling `<field>_known: false`, an enclosing
-`known: false`, or the exposure tier `unknown` — is observed as unknown: `is_unknown` passes on it,
-and every other predicate returns `unknown`, so `not_equals 0` on an unmeasured blast radius is
-never a pass. `is_unknown` on a read that failed is `unknown` too: a failed read measures nothing,
-including that Vulngraph says "unknown".
+**Unknown is never a pass (CLAUDE.md, degraded input).** An observation is one of three things,
+kept apart (`correctness.Observation`):
+
+- **a value** Vulngraph reports;
+- **not measured**, where Vulngraph itself says it does not know: a sibling `<field>_known: false`,
+  an enclosing `known: false`, or a `null` the probe emits (the exposure tier `unknown`). Only
+  `is_unknown` passes on it; every other predicate is `unknown`, so `not_equals 0` on an
+  unmeasured blast radius is never a pass;
+- **absent**: the path names nothing in what the probe read (a typo, a renamed key, a value the
+  response omits when it is zero). That is no observation at all, and every predicate is `unknown`
+  on it, `is_unknown` included. Pinning reads the probe once and refuses a path the read does not
+  carry, or a read that fails.
+
+A read that fails, or a source not wired in the process, is `unknown` whatever the predicate.
+`equals` and `not_equals` judge only a scalar of the expected JSON type, and are `unknown` on an
+object, a list, another type, or a count that is only a lower bound (a sibling `<field>_lower_bound`
+or `<field>_truncated`); on a floor, `at_least` passes when the floor reaches the minimum and is
+`unknown` otherwise.
+
+`edge_present` reads `false` only for an observed absence: both endpoints in the inventory and
+collected within the edge freshness window (a connector that stopped syncing an asset lets its
+edges age out of every reader through `EdgeFreshnessCond`), and a full correlation sweep current.
+Its edge type must be one `graphschema.EdgeTypes` registers, checked at pin time.
+
+An `unknown` run moves no state. A passing case whose last 3 runs were `unknown` reads `stale`,
+with the time of its last pass, so a pass nothing observes any more is not shown as current.
 
 ### Who can do what
 
@@ -95,7 +114,11 @@ including that Vulngraph says "unknown".
 | Read reports and truth cases | any signed-in role | `list_correctness_reports`, `get_correctness_report`, `list_truth_cases`, the GET routes |
 | Move a report through its lifecycle | admin (the tool and the service check the role themselves) | `update_correctness_report`, `POST /api/correctness/reports/{id}/status` |
 | Pin a confirmed report as a truth case | admin (the tool and the service check the role themselves); at most 1,000 truth cases | `pin_truth_case`, `POST /api/correctness/reports/{id}/truth-case` |
-| Re-check truth cases now | any signed-in role, rate-limited per user (2 a minute, burst 4), at most 50 cases a call | `recheck_truth_cases`, `POST /api/correctness/truth-cases/recheck` |
+| Unpin a truth case | admin (the tool and the service check the role themselves); the report keeps its status | `unpin_truth_case`, `DELETE /api/correctness/truth-cases/{id}` |
+| Re-check truth cases now | any signed-in role; each case costs one token of a per-user budget (2 a minute, burst 4), at most 10 cases a call, and a server's requests share 4 probe slots | `recheck_truth_cases`, `POST /api/correctness/truth-cases/recheck` |
+
+Free text (claim, expected, evidence, a move's note) refuses invisible formatting characters
+(Unicode Cf: bidi overrides, zero-width marks), which change how it reads to the person verifying it.
 
 `recheck_truth_cases` is read-only: it runs the probes and returns pass, fail or unknown per case,
 and records nothing. Only the scheduled re-check records results and moves states, so what a
@@ -103,23 +126,32 @@ person sees on a case is always the job's last run, and a burst of manual rechec
 history.
 
 An account-limited credential cannot call any of these tools: a report names resources in any
-account, so none of them honours an account limit (`accountScopedTools`).
+account, so none of them honours an account limit (`accountScopedTools`), and the service refuses
+such a credential itself.
 
 ### The re-check job
 
-`truth_case_recheck` is a periodic singleton on the `claims` lane, the lane that already re-checks
-declared claims and tracks code-fix pull requests: a bounded number of reads, idempotent, one at a
-time (`claimsWorkers = 1`). It runs every 30 minutes, and once after boot when the binary version
-differs from the version the last completed run recorded (a deploy). The boot run is scheduled 15
-minutes out, after the boot correlate sweep, so it reads what the new code produced. Every
-completed run records its version; a boot whose enqueue was lost to a crash enqueues again on the
-next boot, and the 30-minute periodic covers the gap (ADR 002).
+`truth_case_recheck` is a periodic singleton on its own `truths` lane (ADR 002: a lane is a
+pod-affinity lane, and a run that can take most of its interval gets its own so it cannot starve
+the claim recheck and code-fix tracking on `claims`), with one worker (`truthsWorkers = 1`) and one
+attempt: recording a run is idempotent, and the next tick is the retry. It runs every 30 minutes.
 
-Each run reads at most 1,000 cases, four at a time, each probe under its own 30-second timeout,
-within a 25-minute job timeout. A run that timeout cuts off fails and records nothing, so no case
-reads as passed. It records each result, logs one summary line (counts, and at most 10 regressed case ids), and sets
-`graph_truth_cases{result="pass|fail|unknown"}`. A rise in `fail` after a deploy is a regression;
-a rise in `unknown` is a read path that stopped working, not a clean bill.
+After a deploy: a boot whose binary version no run has recorded enqueues an after-deploy run. That
+run snoozes until a full correlation sweep has completed since the process started (for at most two
+hours), so it reads what the new code produced, not a fixed delay. Only a complete run (none
+skipped) after such a sweep records the version, so a periodic run before the boot correlate never
+counts as the after-deploy check. A lost enqueue is retried on the next boot, and the first
+complete periodic run after the sweep records the version anyway (ADR 002).
+
+A run starts probes for at most 20 minutes, four at a time, each under its own 30-second timeout,
+within a 25-minute job timeout, and records each result as it completes, so a run cut short keeps
+what it read. Cases the budget leaves are skipped, keep their last result, and are counted. Each
+subject is read once per run (a per-run cache of the finding context, inventory reads and blast
+walks), so cases on one subject cost one read; the dependents and blast probes have no cheaper
+service read than the ones the pages use, and the cache is what bounds them. It logs one summary
+line (counts, and at most 10 regressed case ids), and sets `graph_truth_cases{result="pass|fail|unknown"}`
+after a complete run. A rise in `fail` after a deploy is a regression; a rise in `unknown` is a read
+path that stopped working, not a clean bill.
 
 The worker builds its own finding-context read over the same services serve uses
 (`newFindingReadService`, the ClickHouse blast walk serve's finding page reads), so a probe sees

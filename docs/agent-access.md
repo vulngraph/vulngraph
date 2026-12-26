@@ -377,9 +377,10 @@ Every tool the endpoint registers:
 | `list_correctness_reports` | Reports, newest first, by status and subject, as `{items, returned, truncated}`. |
 | `get_correctness_report` | One report with its truth case, if pinned: the probe, its state (`pending`, `passing`, `regressed`) and its last scheduled run. |
 | `update_correctness_report` | Admin only. Moves a report through its lifecycle (`verifying`, `confirmed`, `refuted`, `fix_proposed` with the `code_fix` proposal that fixes it, `fixed_pending_deploy`). `passing` is only earned by a truth case's observed pass. |
-| `pin_truth_case` | Admin only. Pins a confirmed report as a truth case: a probe from a fixed allowlist, a field, a predicate (`equals`, `not_equals`, `is_unknown`, `at_least`, `contains`) and the expected value. A probe that cannot read is `unknown`, never a pass. |
-| `recheck_truth_cases` | Any signed-in role. Runs truth cases' probes now and returns pass, fail or unknown for each. Read-only: it records nothing. Rate-limited per user, at most 50 cases a call. |
-| `list_truth_cases` | Truth cases, oldest first, by state, each with its last scheduled run, as `{items, returned, truncated}`. |
+| `pin_truth_case` | Admin only. Pins a confirmed report as a truth case: a probe from a fixed allowlist, a field, a predicate (`equals`, `not_equals`, `is_unknown`, `at_least`, `contains`) and the expected value. A probe that cannot read, or a field absent from what it reads, is `unknown` for every predicate. The field is read once when pinned, and a path the read lacks is refused. |
+| `recheck_truth_cases` | Any signed-in role. Runs truth cases' probes now and returns pass, fail or unknown for each. Read-only: it records nothing. Each case costs one token of a per-user budget, at most 10 cases a call. |
+| `list_truth_cases` | Truth cases, oldest first, by state, each with its last scheduled run and `stale` (a passing case whose last 3 runs were unknown, with `last_pass_at`), as `{items, returned, truncated}`. |
+| `unpin_truth_case` | Admin only. Deletes a truth case, so it is no longer re-checked and its place under the 1,000-case cap is free. The report keeps its status. |
 
 ### Tool annotations
 
@@ -392,7 +393,7 @@ destructive, open world) and some clients read a tool with no hints as a read:
 | Read | true | false | true | false | Every tool not listed below. |
 | Live read | true | false | true | true | `live_aws_describe`, `get_cloudtrail_events` |
 | Write (adds a record, changes nothing that exists) | false | false | false | false | `add_note`, `propose_knowledge`, `mark_runtime_event_expected`, `propose_fix`, `request_second_opinion`, `plan_code_fix` (it stores a tag for an admin agent), `propose_code_fix`, `report_incorrect`, `pin_truth_case` |
-| Destructive write (updates, ends or replaces existing state) | false | true | false | false | `suppress_finding`, `update_correctness_report`, `revise_proposal`, `withdraw_proposal`, `submit_review` and `complete_work_item` (they finish a work item), `claim_work_item`, `release_work_item`, `submit_package_inventory` (it replaces the key's previous inventory) |
+| Destructive write (updates, ends or replaces existing state) | false | true | false | false | `suppress_finding`, `update_correctness_report`, `unpin_truth_case`, `revise_proposal`, `withdraw_proposal`, `submit_review` and `complete_work_item` (they finish a work item), `claim_work_item`, `release_work_item`, `submit_package_inventory` (it replaces the key's previous inventory) |
 | External write | false | false | false | true | `request_security_group_refresh`, `request_connector_refresh`, `link_pull_request` |
 | Cloud change | false | true | false | true | `execute_action`, `execute_proposal` |
 

@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/vulngraph/vulngraph/internal/app/agentwork"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -27,6 +27,7 @@ type Repo interface {
 	CaseForReport(ctx context.Context, reportID string) (TruthCase, error)
 	ListCases(ctx context.Context, f CaseFilter) ([]TruthCase, error)
 	RecordRun(ctx context.Context, caseID string, o Outcome, now time.Time) (TruthCase, bool, error)
+	DeleteCase(ctx context.Context, id string) error
 	CheckedVersion(ctx context.Context) (string, error)
 	MarkVersionChecked(ctx context.Context, version string, now time.Time) error
 }
@@ -61,24 +62,22 @@ type ProposalReader interface {
 	Get(ctx context.Context, id string) (agentwork.Proposal, error)
 }
 
-const (
-	// probeTimeout bounds one probe's read.
-	probeTimeout = 30 * time.Second
-	// recheckConcurrency is how many probes run at once.
-	recheckConcurrency = 4
-)
-
 type Service struct {
 	repo      Repo
 	src       Sources
 	proposals ProposalReader // nil: fix_proposed is refused
 	reports   Limiter        // nil: reporting is refused
 	rechecks  Limiter        // nil: re-checking now is refused
-	now       func() time.Time
+	// nowSlots bounds the probes every re-check-now request of this process
+	// runs at once, together.
+	nowSlots chan struct{}
+	// budget bounds how long a scheduled run starts new probes.
+	budget time.Duration
+	now    func() time.Time
 }
 
 func NewService(repo Repo, src Sources) *Service {
-	return &Service{repo: repo, src: src, now: time.Now}
+	return &Service{repo: repo, src: src, nowSlots: make(chan struct{}, recheckConcurrency), budget: recheckBudget, now: time.Now}
 }
 
 // WithProposals wires the agent proposals a report's code fix is read from.
@@ -109,11 +108,15 @@ func (c caller) name() string {
 }
 
 // callerWith reads the request's principal and holds it to role. An inventory
-// key, which may only submit packages, is refused.
+// key, which may only submit packages, is refused, and so is a credential
+// limited to some accounts: a report names resources in any account.
 func callerWith(ctx context.Context, role auth.Role) (caller, error) {
 	u, ok := auth.UserFromContext(ctx)
 	if !ok || u.ID == "" || auth.BypassFromContext(ctx) {
 		return caller{}, fmt.Errorf("%w: no identified caller", ErrForbidden)
+	}
+	if _, scoped := estatescope.From(ctx); scoped {
+		return caller{}, fmt.Errorf("%w: a credential limited to some accounts cannot use correctness reports", ErrForbidden)
 	}
 	c := caller{user: u}
 	if k, ok := auth.APIKeyFromContext(ctx); ok {
@@ -128,12 +131,15 @@ func callerWith(ctx context.Context, role auth.Role) (caller, error) {
 	return c, nil
 }
 
-func allow(l Limiter, key, what string) error {
+// allow takes n tokens for key from l. A budget left unwired refuses.
+func allow(l Limiter, key, what string, n int) error {
 	if l == nil {
 		return fmt.Errorf("%w: %s has no rate limit configured, so it is disabled", ErrRateLimited, what)
 	}
-	if ok, wait := l.Allow(key); !ok {
-		return fmt.Errorf("%w: retry in %ds", ErrRateLimited, max(1, int(wait.Seconds()+0.999)))
+	for range n {
+		if ok, wait := l.Allow(key); !ok {
+			return &RateLimitError{Wait: wait}
+		}
 	}
 	return nil
 }
@@ -150,7 +156,7 @@ func (s *Service) Report(ctx context.Context, in NewReport) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("Report: %w", err)
 	}
-	if err := allow(s.reports, c.user.ID, "reporting"); err != nil {
+	if err := allow(s.reports, c.user.ID, "reporting", 1); err != nil {
 		return Report{}, fmt.Errorf("Report: %w", err)
 	}
 	r.ID = uuid.NewString()
@@ -356,16 +362,57 @@ func (s *Service) Pin(ctx context.Context, in NewTruthCase) (TruthCase, error) {
 	case r.SubjectKind != p.subject:
 		return TruthCase{}, fmt.Errorf("Pin: %w: %s reads a %s and the report is about a %s; pass subject_id", ErrInvalid, in.Probe, p.subject, r.SubjectKind)
 	}
+	if p.checkSubject != nil {
+		if err := p.checkSubject(subjectID); err != nil {
+			return TruthCase{}, fmt.Errorf("Pin: %w", err)
+		}
+	}
 	tc := TruthCase{
 		ID: uuid.NewString(), ReportID: r.ID, SubjectKind: p.subject, SubjectID: subjectID,
 		Probe: strings.TrimSpace(in.Probe), Field: field, Predicate: pred, Expected: in.Expected,
 		State: CasePending, PinnedBy: c.name(),
+	}
+	if err := s.checkFieldLive(ctx, tc); err != nil {
+		return TruthCase{}, fmt.Errorf("Pin: %w", err)
 	}
 	saved, err := s.repo.InsertCase(ctx, tc, s.now(), MaxTruthCases)
 	if err != nil {
 		return TruthCase{}, fmt.Errorf("Pin: %w", err)
 	}
 	return saved, nil
+}
+
+// checkFieldLive reads the case's probe once and refuses a field the read
+// does not carry: a mistyped or renamed path, or an omitted zero value, would
+// otherwise be pinned as a case that can never be judged. A read that fails
+// is refused too, since the path cannot be checked.
+func (s *Service) checkFieldLive(ctx context.Context, c TruthCase) error {
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	obs, err := observe(pctx, s.src, c)
+	if err != nil {
+		log.FromContext(ctx).Debug().Err(err).Str("probe", c.Probe).Msg("correctness: pin-time read failed")
+		return fmt.Errorf("%w: the field could not be checked now (%s); retry when it reads", ErrInvalid, readDetail(err))
+	}
+	if obs.Absent {
+		return fmt.Errorf("%w: %s's read of this subject has no field %q; check the path", ErrInvalid, c.Probe, c.Field)
+	}
+	return nil
+}
+
+// Unpin deletes a truth case, so the cap is not permanent. Admins only. The
+// report keeps its status.
+func (s *Service) Unpin(ctx context.Context, id string) error {
+	if _, err := callerWith(ctx, auth.RoleAdmin); err != nil {
+		return fmt.Errorf("Unpin: %w", err)
+	}
+	if !validID(id) {
+		return fmt.Errorf("Unpin: %w", ErrNotFound)
+	}
+	if err := s.repo.DeleteCase(ctx, id); err != nil {
+		return fmt.Errorf("Unpin: %w", err)
+	}
+	return nil
 }
 
 // Cases returns truth cases, oldest first, and whether more matched than the
@@ -387,125 +434,4 @@ func (s *Service) Cases(ctx context.Context, f CaseFilter) ([]TruthCase, bool, e
 		return cs[:limit], true, nil
 	}
 	return cs, false, nil
-}
-
-// RecheckNow runs the probes of the cases named, or of the first limit cases,
-// and returns each result. It is read-only: nothing is recorded, and no state
-// moves; only the scheduled re-check records. Any signed-in role,
-// rate-limited per user, at most MaxRecheckNow cases.
-func (s *Service) RecheckNow(ctx context.Context, ids []string, limit int) ([]Outcome, error) {
-	c, err := callerWith(ctx, auth.RoleViewer)
-	if err != nil {
-		return nil, fmt.Errorf("RecheckNow: %w", err)
-	}
-	if len(ids) > MaxRecheckNow {
-		return nil, fmt.Errorf("RecheckNow: %w: at most %d case ids", ErrInvalid, MaxRecheckNow)
-	}
-	for _, id := range ids {
-		if !validID(id) {
-			return nil, fmt.Errorf("RecheckNow: %w: %q is not a truth case id", ErrInvalid, id)
-		}
-	}
-	if limit <= 0 || limit > MaxRecheckNow {
-		limit = MaxRecheckNow
-	}
-	if err := allow(s.rechecks, c.user.ID, "re-checking"); err != nil {
-		return nil, fmt.Errorf("RecheckNow: %w", err)
-	}
-	cases, err := s.repo.ListCases(ctx, CaseFilter{IDs: ids, Limit: limit})
-	if err != nil {
-		return nil, fmt.Errorf("RecheckNow: %w", err)
-	}
-	return s.runAll(ctx, cases), nil
-}
-
-// RecheckAll runs every truth case's probe, records each result, and records
-// version as checked. It is the scheduled re-check's: no caller is checked,
-// and no transport serves it.
-func (s *Service) RecheckAll(ctx context.Context, version string) (Summary, error) {
-	cases, err := s.repo.ListCases(ctx, CaseFilter{Limit: MaxTruthCases})
-	if err != nil {
-		return Summary{}, fmt.Errorf("RecheckAll: %w", err)
-	}
-	var sum Summary
-	var failed error
-	for _, o := range s.runAll(ctx, cases) {
-		_, regressed, err := s.repo.RecordRun(ctx, o.CaseID, o, s.now())
-		if err != nil {
-			failed = errors.Join(failed, fmt.Errorf("record %s: %w", o.CaseID, err))
-			continue
-		}
-		sum.Total++
-		switch o.Result {
-		case ResultPass:
-			sum.Pass++
-		case ResultFail:
-			sum.Fail++
-		default:
-			sum.Unknown++
-		}
-		if regressed {
-			sum.RegressedCount++
-			if len(sum.Regressed) < MaxSummaryRegressed {
-				sum.Regressed = append(sum.Regressed, o.CaseID)
-			}
-		}
-	}
-	if failed != nil {
-		return sum, fmt.Errorf("RecheckAll: %w", failed)
-	}
-	if err := s.repo.MarkVersionChecked(ctx, version, s.now()); err != nil {
-		return sum, fmt.Errorf("RecheckAll: %w", err)
-	}
-	return sum, nil
-}
-
-// CheckedVersion is the binary version the last completed re-check ran
-// under, "" when none has completed.
-func (s *Service) CheckedVersion(ctx context.Context) (string, error) {
-	v, err := s.repo.CheckedVersion(ctx)
-	if err != nil {
-		return "", fmt.Errorf("CheckedVersion: %w", err)
-	}
-	return v, nil
-}
-
-// runAll runs the cases' probes, recheckConcurrency at a time. A probe that
-// panics is logged and reads unknown.
-func (s *Service) runAll(ctx context.Context, cases []TruthCase) []Outcome {
-	out := make([]Outcome, len(cases))
-	var g errgroup.Group
-	g.SetLimit(recheckConcurrency)
-	for i, c := range cases {
-		g.Go(func() error {
-			defer func() {
-				if p := recover(); p != nil {
-					log.FromContext(ctx).Error().Any("panic", p).Str("truth_case", c.ID).Msg("correctness: probe panicked")
-					out[i] = outcome(c, ResultUnknown, "", "the probe failed")
-				}
-			}()
-			out[i] = s.evaluate(ctx, c)
-			return nil
-		})
-	}
-	_ = g.Wait() // every Go returns nil
-	return out
-}
-
-func (s *Service) evaluate(ctx context.Context, c TruthCase) Outcome {
-	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	obs, readErr := observe(pctx, s.src, c)
-	if readErr != nil {
-		log.FromContext(ctx).Debug().Err(readErr).Str("truth_case", c.ID).Str("probe", c.Probe).Msg("correctness: probe could not read; the case reads unknown")
-	}
-	result, detail := Evaluate(obs, readErr, c.Predicate, c.Expected)
-	return outcome(c, result, observedText(obs, readErr), detail)
-}
-
-func outcome(c TruthCase, result, observed, detail string) Outcome {
-	return Outcome{
-		CaseID: c.ID, ReportID: c.ReportID, Probe: c.Probe, Field: c.Field, Predicate: c.Predicate,
-		Result: result, Observed: observed, Detail: detail, State: c.State,
-	}
 }

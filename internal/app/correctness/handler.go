@@ -39,13 +39,17 @@ type TruthCaseResponse struct {
 	State    string `json:"state"`
 	// LastResult is pass, fail or unknown ("" before the first scheduled
 	// run); unknown is never a pass.
-	LastRunAt    *time.Time    `json:"last_run_at"`
-	LastResult   string        `json:"last_result"`
-	LastObserved string        `json:"last_observed"`
-	LastDetail   string        `json:"last_detail"`
-	History      []runResponse `json:"history"`
-	PinnedBy     string        `json:"pinned_by"`
-	CreatedAt    time.Time     `json:"created_at"`
+	LastRunAt    *time.Time `json:"last_run_at"`
+	LastResult   string     `json:"last_result"`
+	LastObserved string     `json:"last_observed"`
+	LastDetail   string     `json:"last_detail"`
+	// Stale is a passing case whose last 3 runs were all unknown: it passed
+	// once, at last_pass_at, and nothing has observed the answer since.
+	Stale      bool          `json:"stale"`
+	LastPassAt *time.Time    `json:"last_pass_at"`
+	History    []runResponse `json:"history"`
+	PinnedBy   string        `json:"pinned_by"`
+	CreatedAt  time.Time     `json:"created_at"`
 }
 
 // ReportResponse is a report on the wire. The MCP tools return it too.
@@ -136,6 +140,7 @@ func ToTruthCaseResponse(c TruthCase) TruthCaseResponse {
 		ID: c.ID, ReportID: c.ReportID, SubjectKind: c.SubjectKind, SubjectID: c.SubjectID, Probe: c.Probe,
 		Field: c.Field, Predicate: c.Predicate, Expected: c.Expected, State: c.State, LastRunAt: optTimePtr(c.LastRunAt),
 		LastResult: c.LastResult, LastObserved: c.LastObserved, LastDetail: c.LastDetail, History: history,
+		Stale: c.Stale(), LastPassAt: optTimePtr(c.LastPassAt),
 		PinnedBy: c.PinnedBy, CreatedAt: c.CreatedAt,
 	}
 }
@@ -271,6 +276,15 @@ func (h *Handler) Pin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusCreated, ToTruthCaseResponse(c))
 }
 
+// Unpin deletes a truth case. Admins (the router gates it, and the service
+// checks the role itself).
+func (h *Handler) Unpin(w http.ResponseWriter, r *http.Request) {
+	if h.writeError(w, r, h.svc.Unpin(r.Context(), r.PathValue("id")), "unpin truth case") {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Cases returns truth cases, oldest first, by ?state= (comma-separated).
 func (h *Handler) Cases(w http.ResponseWriter, r *http.Request) {
 	cs, more, err := h.svc.Cases(r.Context(), CaseFilter{States: splitList(r.URL.Query().Get("state")), Limit: limitParam(r)})
@@ -322,7 +336,12 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error, 
 	case errors.Is(err, ErrInvalid):
 		out = errs.InvalidInput(msg)
 	case errors.Is(err, ErrRateLimited):
-		errs.WriteHTTPRateLimitError(r.Context(), w, 60)
+		retry := 60
+		var rl *RateLimitError
+		if errors.As(err, &rl) {
+			retry = rl.RetryAfter()
+		}
+		errs.WriteHTTPRateLimitError(r.Context(), w, retry)
 		return true
 	default:
 		log.FromContext(r.Context()).Error().Err(err).Msg(op + " failed")

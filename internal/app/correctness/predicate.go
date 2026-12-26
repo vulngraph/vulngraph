@@ -6,18 +6,27 @@ import (
 	"strings"
 )
 
-// Observation is what a probe read for one field. Known false means Vulngraph
-// itself reports the value as not measured (absent, null, a sibling
-// "<field>_known": false, an enclosing "known": false, or the exposure tier
-// "unknown"): an answer, but the answer "unknown".
+// Observation is what a probe read for one field. Three outcomes are kept
+// apart:
+//   - Known: a value Vulngraph reports.
+//   - not measured (Known and Absent both false): Vulngraph itself says it does
+//     not know, by a sibling "<field>_known": false, an enclosing "known":
+//     false, or a null the probe emitted (the exposure tier unknown). Only
+//     is_unknown passes on it.
+//   - Absent: the path names nothing in what the probe read (a typo, a renamed
+//     key, an omitted zero value). That is no observation at all, and no
+//     predicate passes on it, is_unknown included.
+//
+// Floor marks a Known count that is only a lower bound (a sibling
+// "<field>_lower_bound" or "<field>_truncated" is true).
 type Observation struct {
-	Known bool
-	Value any
+	Known  bool
+	Absent bool
+	Floor  bool
+	Value  any
 }
 
-// Lookup reads a dotted field path from a probe's document. A path that is
-// absent, null, or marked not measured by its "_known" sibling or an enclosing
-// "known": false is unknown, never a zero value.
+// Lookup reads a dotted field path from a probe's document.
 func Lookup(doc map[string]any, path string) Observation {
 	parts := strings.Split(path, ".")
 	cur := doc
@@ -29,29 +38,40 @@ func Lookup(doc map[string]any, path string) Observation {
 			return Observation{}
 		}
 		v, ok := cur[p]
-		if !ok || v == nil {
+		if !ok {
+			return Observation{Absent: true}
+		}
+		if v == nil {
 			return Observation{}
 		}
 		if i == len(parts)-1 {
-			return Observation{Known: true, Value: v}
+			floor := cur[p+"_lower_bound"] == true || cur[p+"_truncated"] == true
+			return Observation{Known: true, Floor: floor, Value: v}
 		}
 		next, ok := v.(map[string]any)
 		if !ok {
-			return Observation{}
+			return Observation{Absent: true}
 		}
 		cur = next
 	}
-	return Observation{}
+	return Observation{Absent: true}
 }
 
-// Evaluate compares an observation with a truth case's expected value. readErr
-// is the probe's read failure: a read that failed measured nothing, so the
-// result is unknown whatever the predicate, is_unknown included. An
-// observation Vulngraph marks not measured passes is_unknown and is unknown
-// for every other predicate: never a pass, and never a fail either.
+// Evaluate compares an observation with a truth case's expected value.
+// Unknown is never a pass:
+//   - a read that failed, or a field that is absent, is unknown for every
+//     predicate, is_unknown included;
+//   - a field Vulngraph marks not measured passes is_unknown and is unknown for
+//     every other predicate;
+//   - equals and not_equals are unknown on a floor, a list, an object or a value
+//     of another JSON type than expected; at_least on a floor passes only when
+//     the floor already reaches the minimum.
 func Evaluate(obs Observation, readErr error, predicate string, expected any) (result, detail string) {
 	if readErr != nil {
 		return ResultUnknown, readDetail(readErr)
+	}
+	if obs.Absent {
+		return ResultUnknown, "the field is absent from what the probe read, so nothing was observed"
 	}
 	if predicate == PredIsUnknown {
 		if !obs.Known {
@@ -63,24 +83,31 @@ func Evaluate(obs Observation, readErr error, predicate string, expected any) (r
 		return ResultUnknown, "Vulngraph reports this field as not measured"
 	}
 	switch predicate {
-	case PredEquals:
-		if sameValue(obs.Value, expected) {
-			return ResultPass, ""
+	case PredEquals, PredNotEquals:
+		if obs.Floor {
+			return ResultUnknown, "the observed count is a lower bound, so only at_least can be judged"
 		}
-		return ResultFail, "the observed value differs from the expected one"
-	case PredNotEquals:
-		if !sameValue(obs.Value, expected) {
+		if !sameType(obs.Value, expected) {
+			return ResultUnknown, "the observed value is not a scalar of the expected type"
+		}
+		equal := sameValue(obs.Value, expected)
+		switch {
+		case predicate == PredEquals && equal, predicate == PredNotEquals && !equal:
 			return ResultPass, ""
+		case predicate == PredEquals:
+			return ResultFail, "the observed value differs from the expected one"
 		}
 		return ResultFail, "the observed value is the one it must not be"
 	case PredAtLeast:
 		got, ok := number(obs.Value)
 		want, wantOK := number(expected)
-		if !ok || !wantOK {
+		switch {
+		case !ok || !wantOK:
 			return ResultUnknown, "at_least needs a number, and the observed value is not one"
-		}
-		if got >= want {
+		case got >= want:
 			return ResultPass, ""
+		case obs.Floor:
+			return ResultUnknown, "the observed count is a lower bound below the minimum, so the true count may still reach it"
 		}
 		return ResultFail, "the observed value is below the expected minimum"
 	case PredContains:
@@ -109,6 +136,24 @@ func contains(v, expected any) (result, detail string) {
 		return ResultFail, "the observed list does not contain the expected value"
 	}
 	return ResultUnknown, "contains needs a string or a list, and the observed value is neither"
+}
+
+// sameType reports whether a and b are JSON scalars of one type: both
+// numbers, both strings or both booleans.
+func sameType(a, b any) bool {
+	if _, ok := number(a); ok {
+		_, ok := number(b)
+		return ok
+	}
+	switch a.(type) {
+	case string:
+		_, ok := b.(string)
+		return ok
+	case bool:
+		_, ok := b.(bool)
+		return ok
+	}
+	return false
 }
 
 // sameValue compares two JSON scalars; numbers compare by value, so 3 and 3.0
@@ -174,12 +219,15 @@ func CheckExpected(predicate string, expected any) error {
 }
 
 // observedText renders an observation for storage: "" when the read failed,
-// "unknown" when Vulngraph marks it not measured, else bounded JSON.
+// "absent" when the field is not there, "unknown" when Vulngraph marks it not
+// measured, else bounded JSON.
 func observedText(obs Observation, readErr error) string {
-	if readErr != nil {
+	switch {
+	case readErr != nil:
 		return ""
-	}
-	if !obs.Known {
+	case obs.Absent:
+		return "absent"
+	case !obs.Known:
 		return "unknown"
 	}
 	b, err := json.Marshal(obs.Value)

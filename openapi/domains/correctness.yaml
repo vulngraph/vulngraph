@@ -43,7 +43,7 @@ components:
         tags: [correctness]
         summary: Report that one of Vulngraph's answers is wrong (any signed-in role)
         description: >
-          Rate-limited per user (429). At most 50 open (reported or verifying) reports per reporter
+          Rate-limited per user: 6 a minute, bursting 10 (429, with Retry-After the seconds until the budget refills). At most 50 open (reported or verifying) reports per reporter
           and 5,000 in all (409). Links are absolute http or https URLs, stored as text and never fetched.
         requestBody:
           required: true
@@ -113,7 +113,10 @@ components:
                 type: object
                 required: [status]
                 properties:
-                  status: { type: string, enum: [verifying, confirmed, refuted, fix_proposed, fixed_pending_deploy] }
+                  status:
+                    type: string
+                    enum: [verifying, confirmed, refuted, fix_proposed, fixed_pending_deploy, passing]
+                    description: passing is accepted by the schema and always refused with 409, since only an observed pass sets it.
                   note: { type: string, maxLength: 2000 }
                   fix_proposal_id: { type: string }
         responses:
@@ -198,6 +201,21 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
 
+    truthCaseByID:
+      delete:
+        operationId: unpinTruthCase
+        tags: [correctness]
+        summary: Delete a truth case (admin)
+        description: >
+          The case is no longer re-checked and its place under the 1,000-case cap is free. Its report
+          keeps its status, and can be pinned again.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        responses:
+          '204': { description: Deleted. }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
     recheck:
       post:
         operationId: recheckTruthCases
@@ -205,7 +223,8 @@ components:
         summary: Run truth cases' probes now (any signed-in role)
         description: >
           Read-only: it records nothing and moves no state; only the scheduled re-check does. case_ids
-          picks up to 50 cases; without it, the first limit (at most 50). Rate-limited per user (429).
+          picks up to 10 cases; without it, the first limit (at most 10). Each case costs one token of a per-user
+          budget of 2 a minute, bursting 4 (429, with Retry-After the seconds until it refills).
           unknown means the probe could not read, or Vulngraph marks the field not measured, and is never
           a pass.
         requestBody:
@@ -217,9 +236,9 @@ components:
                 properties:
                   case_ids:
                     type: array
-                    maxItems: 50
+                    maxItems: 10
                     items: { type: string }
-                  limit: { type: integer, minimum: 0, maximum: 50 }
+                  limit: { type: integer, minimum: 0, maximum: 10 }
         responses:
           '200':
             description: Each case's result.
@@ -262,7 +281,7 @@ components:
     TruthCase:
       type: object
       required: [id, report_id, subject_kind, subject_id, probe, field, predicate, expected, state, last_run_at,
-        last_result, last_observed, last_detail, history, pinned_by, created_at]
+        last_result, last_observed, last_detail, stale, last_pass_at, history, pinned_by, created_at]
       properties:
         id: { type: string }
         report_id: { type: string }
@@ -283,6 +302,10 @@ components:
           description: The last scheduled run's result; empty before the first. unknown is never a pass.
         last_observed: { type: string, description: 'The observed value as JSON; unknown when not measured; empty when the read failed.' }
         last_detail: { type: string }
+        stale:
+          type: boolean
+          description: A passing case whose last 3 scheduled runs were unknown; it passed at last_pass_at and nothing has observed the answer since.
+        last_pass_at: { type: [string, 'null'], format: date-time }
         history:
           type: array
           description: The last 20 scheduled runs, oldest first.

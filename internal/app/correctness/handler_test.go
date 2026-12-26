@@ -42,7 +42,7 @@ func TestMove_NonAdmin_403(t *testing.T) {
 
 func TestPin_NonAdmin_403(t *testing.T) {
 	repo := newMemRepo()
-	svc := newTestService(repo, Sources{})
+	svc := newTestService(repo, Sources{Assets: estate()})
 	r := fileReport(t, svc, SubjectAsset, "lb-1")
 	confirm(t, svc, r.ID)
 	body := `{"probe":"asset_present","field":"present","predicate":"equals","expected":true}`
@@ -86,8 +86,9 @@ func TestCreate_And_Get(t *testing.T) {
 }
 
 func TestRecheck_EmptyBodyRunsTheFirstCases(t *testing.T) {
-	svc := newTestService(newMemRepo(), Sources{})
-	pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: false})
+	svc := newTestService(newMemRepo(), Sources{Assets: estate()})
+	pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	svc.src = Sources{}
 	rec := serve(t, NewHandler(svc).Recheck, session(auth.RoleViewer), http.MethodPost, "/", "", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var got RecheckResponse
@@ -102,12 +103,39 @@ func (f fakeFindingCtx) Context(context.Context, string) (findingctx.FindingCont
 	return f.fc, nil
 }
 
+func findingCtxWithTitle(title string) findingctx.FindingContext {
+	fc := findingctx.FindingContext{}
+	fc.Finding = finding.Finding{ID: "f-1", Title: title}
+	return fc
+}
+
+func TestUnpin_NonAdmin_403(t *testing.T) {
+	repo := newMemRepo()
+	svc := newTestService(repo, Sources{Assets: estate()})
+	c := pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleAnalyst} {
+		rec := serve(t, NewHandler(svc).Unpin, session(role), http.MethodDelete, "/", "", c.ID)
+		assert.Equalf(t, http.StatusForbidden, rec.Code, "%s: %s", role, rec.Body.String())
+	}
+	assert.Len(t, repo.cases, 1)
+	rec := serve(t, NewHandler(svc).Unpin, session(auth.RoleAdmin), http.MethodDelete, "/", "", c.ID)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+}
+
+// A refused re-check names how long to wait, not a fixed minute.
+func TestRecheck_429CarriesTheWait(t *testing.T) {
+	svc := newTestService(newMemRepo(), Sources{Assets: estate()})
+	pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	svc.WithLimiters(allowAll{}, denyAll{})
+	rec := serve(t, NewHandler(svc).Recheck, session(auth.RoleViewer), http.MethodPost, "/", "", "")
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, "3", rec.Header().Get("Retry-After"))
+}
+
 // The finding probes read the finding page's own shape, and an unmeasured
 // dependents count reads unknown.
 func TestFindingProbes(t *testing.T) {
-	fc := findingctx.FindingContext{}
-	fc.Finding = finding.Finding{ID: "f-1", Title: "Public load balancer"}
-	src := Sources{Findings: fakeFindingCtx{fc: fc}}
+	src := Sources{Findings: fakeFindingCtx{fc: findingCtxWithTitle("Public load balancer")}}
 
 	got, err := observe(context.Background(), src, TruthCase{Probe: "finding_context", SubjectID: "f-1", Field: "title"})
 	require.NoError(t, err)

@@ -1067,6 +1067,7 @@ type TruthCase struct {
 	LastResult   string
 	LastObserved string
 	LastDetail   string
+	LastPassAt   pgtype.Timestamptz
 	History      []byte
 	PinnedBy     string
 	CreatedAt    time.Time

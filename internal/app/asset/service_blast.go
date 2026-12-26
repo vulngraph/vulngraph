@@ -243,6 +243,17 @@ func (s *Service) CorrelationCurrent(ctx context.Context) (bool, error) {
 	return SweepFresh(sweep, s.now()), nil
 }
 
+// LastFullSweepAt is when the latest full correlation sweep completed, zero
+// when none has. It reads the marker uncached: the truth-case re-check asks
+// whether a sweep finished after this process started (ADR 114).
+func (s *Service) LastFullSweepAt(ctx context.Context) (time.Time, error) {
+	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("LastFullSweepAt: %w", err)
+	}
+	return sweep.CompletedAt, nil
+}
+
 type firstSeenMemoKey struct{}
 
 // firstSeenMemo holds the first-seen times of the assets one unit of work

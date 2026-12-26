@@ -2,9 +2,9 @@ package correctness
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +15,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 // memRepo is an in-memory Repo.
@@ -141,12 +142,26 @@ func (m *memRepo) RecordRun(_ context.Context, id string, o Outcome, now time.Ti
 	next, rep, reg := NextAfterRun(c.State, r.Status, o.Result)
 	c.State, c.LastResult, c.LastObserved, c.LastRunAt = next, o.Result, o.Observed, now
 	c.History = AppendRun(c.History, Run{At: now, Result: o.Result})
+	if o.Result == ResultPass {
+		c.LastPassAt = now
+	}
 	r.Status = rep
 	if reg {
 		r.Regressions++
 	}
 	m.cases[id], m.reports[r.ID] = c, r
 	return c, reg, nil
+}
+
+func (m *memRepo) DeleteCase(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.cases[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.cases, id)
+	m.order = slices.DeleteFunc(m.order, func(x string) bool { return x == id })
+	return nil
 }
 
 func (m *memRepo) CheckedVersion(context.Context) (string, error) { return m.version, nil }
@@ -181,6 +196,11 @@ type fakeAssets struct {
 	blastErr error
 	edges    []asset.Edge
 	err      error
+	// stale lists assets last collected outside the edge freshness window;
+	// noSweep says no full correlation sweep is current.
+	stale   map[string]bool
+	noSweep bool
+	reads   atomic.Int64
 }
 
 func (f *fakeAssets) GetInventory(_ context.Context, id string) (asset.Asset, error) {
@@ -190,8 +210,15 @@ func (f *fakeAssets) GetInventory(_ context.Context, id string) (asset.Asset, er
 	if !f.present[id] {
 		return asset.Asset{}, asset.ErrNotFound
 	}
-	return asset.Asset{ID: id}, nil
+	f.reads.Add(1)
+	seen := time.Now()
+	if f.stale[id] {
+		seen = seen.Add(-72 * time.Hour)
+	}
+	return asset.Asset{ID: id, LastSeen: seen}, nil
 }
+
+func (f *fakeAssets) CorrelationCurrent(context.Context) (bool, error) { return !f.noSweep, nil }
 
 func (f *fakeAssets) ExposureAssess(context.Context, asset.Asset) (string, asset.ExposureUnknown, error) {
 	return f.tier, "", f.err
@@ -268,18 +295,39 @@ func TestReport_AnySignedInRole(t *testing.T) {
 func TestReport_RefusesBadInput(t *testing.T) {
 	svc := newTestService(newMemRepo(), Sources{})
 	for name, in := range map[string]NewReport{
-		"no claim":        {SubjectKind: SubjectAsset, SubjectID: "a", Expected: "e"},
-		"no expected":     {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c"},
-		"bad kind":        {SubjectKind: "account", SubjectID: "a", Claim: "c", Expected: "e"},
-		"bad edge":        {SubjectKind: SubjectEdge, SubjectID: "a|b", Claim: "c", Expected: "e"},
-		"a file link":     {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Links: []string{"file:///etc/passwd"}},
-		"a relative link": {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Links: []string{"/x"}},
-		"too many links":  {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Links: make([]string, MaxLinks+1)},
-		"NUL in evidence": {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Evidence: "a\x00b"},
+		"no claim":               {SubjectKind: SubjectAsset, SubjectID: "a", Expected: "e"},
+		"no expected":            {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c"},
+		"bad kind":               {SubjectKind: "account", SubjectID: "a", Claim: "c", Expected: "e"},
+		"bad edge":               {SubjectKind: SubjectEdge, SubjectID: "a|b", Claim: "c", Expected: "e"},
+		"a file link":            {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Links: []string{"file:///etc/passwd"}},
+		"a relative link":        {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Links: []string{"/x"}},
+		"too many links":         {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Links: make([]string, MaxLinks+1)},
+		"NUL in evidence":        {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Evidence: "a\x00b"},
+		"bidi in claim":          {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "safe\u202edesoxe", Expected: "e"},
+		"zero-width in expected": {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "ex\u200bposed"},
+		"bidi in evidence":       {SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e", Evidence: "x\u2066y"},
 	} {
 		_, err := svc.Report(session(auth.RoleViewer), in)
 		assert.ErrorIsf(t, err, ErrInvalid, name)
 	}
+	r := fileReport(t, svc, SubjectAsset, "lb-1")
+	_, err := svc.Move(session(auth.RoleAdmin), r.ID, StatusVerifying, "looks \u202efine", "")
+	assert.ErrorIs(t, err, ErrInvalid, "a note with a bidi override is refused")
+}
+
+// The service refuses an account-limited credential itself, not only the
+// MCP tool list.
+func TestService_RefusesAnAccountLimitedCredential(t *testing.T) {
+	scope, ok := estatescope.New([]string{"123456789012"})
+	require.True(t, ok)
+	ctx := estatescope.With(session(auth.RoleAdmin), scope)
+	svc := newTestService(newMemRepo(), Sources{})
+	_, err := svc.Report(ctx, NewReport{SubjectKind: SubjectAsset, SubjectID: "a", Claim: "c", Expected: "e"})
+	require.ErrorIs(t, err, ErrForbidden)
+	_, _, err = svc.List(ctx, ReportFilter{})
+	require.ErrorIs(t, err, ErrForbidden)
+	_, err = svc.RecheckNow(ctx, nil, 0)
+	require.ErrorIs(t, err, ErrForbidden)
 }
 
 func TestReport_RateLimitedAndUnlimitedRefused(t *testing.T) {
@@ -349,191 +397,4 @@ func TestMove_RefusesACloudActionProposal(t *testing.T) {
 	confirm(t, svc, r.ID)
 	_, err := svc.Move(session(auth.RoleAdmin), r.ID, StatusFixProposed, "", cloud)
 	require.ErrorIs(t, err, ErrInvalid)
-}
-
-func TestPin_Checks(t *testing.T) {
-	svc := newTestService(newMemRepo(), Sources{})
-	admin := session(auth.RoleAdmin)
-	r := fileReport(t, svc, SubjectAsset, "lb-1")
-	pin := NewTruthCase{ReportID: r.ID, Probe: "asset_exposure_tier", Field: "exposure_tier", Predicate: PredEquals, Expected: "internet"}
-
-	_, err := svc.Pin(admin, pin)
-	require.ErrorIs(t, err, ErrWrongState, "an unconfirmed report is not pinned")
-	confirm(t, svc, r.ID)
-
-	for name, bad := range map[string]NewTruthCase{
-		"unknown probe":      {ReportID: r.ID, Probe: "run_sql", Field: "x", Predicate: PredEquals, Expected: "x"},
-		"field not answered": {ReportID: r.ID, Probe: "asset_exposure_tier", Field: "owner", Predicate: PredEquals, Expected: "x"},
-		"no field":           {ReportID: r.ID, Probe: "asset_exposure_tier", Predicate: PredEquals, Expected: "x"},
-		"bad predicate":      {ReportID: r.ID, Probe: "asset_exposure_tier", Field: "exposure_tier", Predicate: "like", Expected: "x"},
-		"bad expected":       {ReportID: r.ID, Probe: "asset_blast_radius", Field: "blast_radius", Predicate: PredAtLeast, Expected: "many"},
-		"kind mismatch":      {ReportID: r.ID, Probe: "belief_claim", Field: "claim", Predicate: PredEquals, Expected: "x"},
-		"bad edge subject":   {ReportID: r.ID, Probe: "edge_present", Field: "present", Predicate: PredEquals, Expected: true, SubjectID: "dns-1"},
-		"empty path part":    {ReportID: r.ID, Probe: "finding_context", Field: "exposure..tier", Predicate: PredEquals, Expected: true, SubjectID: "f-1"},
-	} {
-		_, err := svc.Pin(admin, bad)
-		assert.ErrorIsf(t, err, ErrInvalid, name)
-	}
-
-	c, err := svc.Pin(admin, pin)
-	require.NoError(t, err)
-	assert.Equal(t, CasePending, c.State)
-	assert.Equal(t, "lb-1", c.SubjectID)
-	_, err = svc.Pin(admin, pin)
-	require.ErrorIs(t, err, ErrWrongState, "one truth case per report")
-
-	other := fileReport(t, svc, SubjectAsset, "lb-1")
-	confirm(t, svc, other.ID)
-	edge, err := svc.Pin(admin, NewTruthCase{ReportID: other.ID, Probe: "edge_present", Field: "present", Predicate: PredEquals, Expected: true, SubjectID: "dns-1|resolves_to|lb-1"})
-	require.NoError(t, err, "a case may read a subject other than the report's, of the probe's kind")
-	assert.Equal(t, SubjectEdge, edge.SubjectKind)
-}
-
-// pinned files, confirms and pins a report on an asset subject.
-func pinned(t *testing.T, svc *Service, nc NewTruthCase) TruthCase {
-	t.Helper()
-	r := fileReport(t, svc, SubjectAsset, "lb-1")
-	confirm(t, svc, r.ID)
-	_, err := svc.Move(session(auth.RoleAdmin), r.ID, StatusFixedPendingDeploy, "", "")
-	require.NoError(t, err)
-	nc.ReportID = r.ID
-	c, err := svc.Pin(session(auth.RoleAdmin), nc)
-	require.NoError(t, err)
-	return c
-}
-
-func TestRecheckAll_PassThenRegress(t *testing.T) {
-	repo := newMemRepo()
-	assets := &fakeAssets{present: map[string]bool{"lb-1": true}, tier: "internet"}
-	svc := newTestService(repo, Sources{Assets: assets})
-	c := pinned(t, svc, NewTruthCase{Probe: "asset_exposure_tier", Field: "exposure_tier", Predicate: PredEquals, Expected: "internet"})
-
-	sum, err := svc.RecheckAll(context.Background(), "v1")
-	require.NoError(t, err)
-	assert.Equal(t, Summary{Total: 1, Pass: 1}, sum)
-	assert.Equal(t, CasePassing, repo.cases[c.ID].State)
-	assert.Equal(t, StatusPassing, repo.reports[c.ReportID].Status)
-	assert.Equal(t, "v1", repo.version)
-
-	assets.tier = "internal"
-	sum, err = svc.RecheckAll(context.Background(), "v2")
-	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Fail)
-	assert.Equal(t, []string{c.ID}, sum.Regressed)
-	assert.Equal(t, 1, sum.RegressedCount)
-	assert.Equal(t, CaseRegressed, repo.cases[c.ID].State)
-	assert.Equal(t, StatusConfirmed, repo.reports[c.ReportID].Status, "a regression goes back to confirmed")
-	assert.Equal(t, 1, repo.reports[c.ReportID].Regressions)
-}
-
-func TestRecheckAll_UnknownNeverPassesOrRegresses(t *testing.T) {
-	repo := newMemRepo()
-	assets := &fakeAssets{present: map[string]bool{"lb-1": true}, tier: "internet"}
-	svc := newTestService(repo, Sources{Assets: assets})
-	c := pinned(t, svc, NewTruthCase{Probe: "asset_exposure_tier", Field: "exposure_tier", Predicate: PredNotEquals, Expected: "none"})
-
-	assets.err = errors.New("clickhouse: connection refused")
-	sum, err := svc.RecheckAll(context.Background(), "v1")
-	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Unknown)
-	assert.Equal(t, CasePending, repo.cases[c.ID].State, "a failed read is not a pass")
-	assert.Equal(t, StatusFixedPendingDeploy, repo.reports[c.ReportID].Status)
-
-	assets.err = nil
-	_, err = svc.RecheckAll(context.Background(), "v1")
-	require.NoError(t, err)
-	require.Equal(t, CasePassing, repo.cases[c.ID].State)
-
-	assets.tier = asset.ExposureTierUnknown
-	sum, err = svc.RecheckAll(context.Background(), "v1")
-	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Unknown, "the tier unknown is not 'not none'")
-	assert.Equal(t, CasePassing, repo.cases[c.ID].State, "unknown does not regress a passing case")
-	assert.Equal(t, ResultUnknown, repo.cases[c.ID].LastResult)
-}
-
-func TestRecheckAll_UnwiredSourceIsUnknown(t *testing.T) {
-	repo := newMemRepo()
-	svc := newTestService(repo, Sources{})
-	pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: false})
-	sum, err := svc.RecheckAll(context.Background(), "v1")
-	require.NoError(t, err)
-	assert.Equal(t, 1, sum.Unknown)
-}
-
-func TestRecheckNow_RecordsNothing(t *testing.T) {
-	repo := newMemRepo()
-	svc := newTestService(repo, Sources{Assets: &fakeAssets{present: map[string]bool{}}})
-	c := pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: false})
-
-	out, err := svc.RecheckNow(session(auth.RoleViewer), nil, 0)
-	require.NoError(t, err)
-	require.Len(t, out, 1)
-	assert.Equal(t, ResultPass, out[0].Result)
-	assert.Zero(t, repo.runs, "re-checking now records nothing")
-	assert.Equal(t, CasePending, repo.cases[c.ID].State)
-	assert.Empty(t, repo.version)
-
-	_, err = svc.RecheckNow(session(auth.RoleViewer), []string{"not-an-id"}, 0)
-	require.ErrorIs(t, err, ErrInvalid)
-	_, err = NewService(repo, Sources{}).WithLimiters(allowAll{}, denyAll{}).RecheckNow(session(auth.RoleViewer), nil, 0)
-	require.ErrorIs(t, err, ErrRateLimited)
-}
-
-func TestProbes(t *testing.T) {
-	assets := &fakeAssets{
-		present: map[string]bool{"lb-1": true},
-		tier:    "internet",
-		blast:   asset.BlastRadius{Assets: []asset.Asset{{ID: "lb-1"}, {ID: "tg-1"}, {ID: "i-1"}}, SeedID: "lb-1"},
-		edges:   []asset.Edge{{SrcID: "dns-1", DstID: "lb-1", EdgeType: "resolves_to"}},
-	}
-	src := Sources{Assets: assets, Beliefs: fakeBeliefs{b: belief.Belief{Claim: "real", Status: belief.StatusConfirmed}}}
-	for _, tc := range []struct {
-		probe, subject, field string
-		want                  Observation
-	}{
-		{"asset_present", "lb-1", "present", known(true)},
-		{"asset_present", "gone-1", "present", known(false)},
-		{"asset_exposure_tier", "lb-1", "exposure_tier", known("internet")},
-		{"asset_blast_radius", "lb-1", "blast_radius_known", known(true)},
-		{"edge_present", "dns-1|resolves_to|lb-1", "present", known(true)},
-		{"edge_present", "dns-1|resolves_to|lb-2", "present", known(false)},
-		{"belief_claim", "f-1", "claim", known("real")},
-		{"belief_claim", "f-1", "present", known(true)},
-	} {
-		t.Run(tc.probe+" "+tc.subject, func(t *testing.T) {
-			got, err := observe(context.Background(), src, TruthCase{Probe: tc.probe, SubjectID: tc.subject, Field: tc.field})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-
-	got, err := observe(context.Background(), Sources{Beliefs: fakeBeliefs{err: belief.ErrNotFound}}, TruthCase{Probe: "belief_claim", SubjectID: "f-1", Field: "present"})
-	require.NoError(t, err)
-	assert.Equal(t, known(false), got, "no belief is a measurement: present false")
-
-	assets.blastErr = &asset.BlastUnwalkableError{Type: "dns_record", Why: "no walk leaves a DNS record"}
-	got, err = observe(context.Background(), src, TruthCase{Probe: "asset_blast_radius", SubjectID: "lb-1", Field: "blast_radius"})
-	require.NoError(t, err)
-	assert.False(t, got.Known, "an unmeasured blast radius is unknown, never 0")
-
-	assets.blastErr = errors.New("walk failed")
-	_, err = observe(context.Background(), src, TruthCase{Probe: "asset_blast_radius", SubjectID: "lb-1", Field: "blast_radius"})
-	require.Error(t, err, "a failed walk is a failed read")
-}
-
-// Every probe declares a subject kind, says what it reads, and reads unknown
-// when its source is not wired.
-func TestEveryProbeIsComplete(t *testing.T) {
-	require.NotEmpty(t, Probes())
-	for _, p := range Probes() {
-		assert.Containsf(t, []string{SubjectFinding, SubjectAsset, SubjectEdge}, p.Subject, p.Name)
-		assert.NotEmptyf(t, p.About, p.Name)
-		subject := "x"
-		if p.Subject == SubjectEdge {
-			subject = "a|t|b"
-		}
-		_, err := observe(context.Background(), Sources{}, TruthCase{Probe: p.Name, SubjectID: subject, Field: "present"})
-		assert.ErrorIsf(t, err, errUnwired, "%s with no source", p.Name)
-	}
 }

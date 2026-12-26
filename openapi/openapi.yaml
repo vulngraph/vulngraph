@@ -204,6 +204,8 @@ paths:
     $ref: './domains/correctness.yaml#/components/pathItems/truthCase'
   /api/correctness/truth-cases:
     $ref: './domains/correctness.yaml#/components/pathItems/truthCases'
+  /api/correctness/truth-cases/{id}:
+    $ref: './domains/correctness.yaml#/components/pathItems/truthCaseByID'
   /api/correctness/truth-cases/recheck:
     $ref: './domains/correctness.yaml#/components/pathItems/recheck'
 

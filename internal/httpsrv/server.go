@@ -365,6 +365,7 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("POST /api/correctness/reports/{id}/status", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Correctness.Move)))
 		mux.HandleFunc("POST /api/correctness/reports/{id}/truth-case", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Correctness.Pin)))
 		mux.HandleFunc("GET /api/correctness/truth-cases", authH.RequireAuth(h.Correctness.Cases))
+		mux.HandleFunc("DELETE /api/correctness/truth-cases/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Correctness.Unpin)))
 		mux.HandleFunc("POST /api/correctness/truth-cases/recheck", authH.RequireAuth(auth.RequireRole(auth.RoleViewer, h.Correctness.Recheck)))
 	}
 

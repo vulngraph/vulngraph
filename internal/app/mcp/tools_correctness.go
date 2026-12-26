@@ -2,7 +2,7 @@ package mcp
 
 // The correctness tools (ADR 114): an agent or a person reports that one of
 // Vulngraph's answers is wrong, an admin confirms it and pins it as a truth
-// case, and the claims lane re-checks every truth case after each deploy and
+// case, and the truths lane re-checks every truth case after each deploy and
 // every 30 minutes. Nothing here changes a score, a finding, a suppression or
 // a belief, and nothing runs a cloud action: a truth case only reads.
 
@@ -26,6 +26,7 @@ type Correctness interface {
 	Pin(ctx context.Context, in correctness.NewTruthCase) (correctness.TruthCase, error)
 	Cases(ctx context.Context, f correctness.CaseFilter) ([]correctness.TruthCase, bool, error)
 	RecheckNow(ctx context.Context, ids []string, limit int) ([]correctness.Outcome, error)
+	Unpin(ctx context.Context, id string) error
 }
 
 const (
@@ -36,6 +37,7 @@ const (
 	toolPinTruthCase         = "pin_truth_case"
 	toolRecheckTruthCases    = "recheck_truth_cases"
 	toolListTruthCases       = "list_truth_cases"
+	toolUnpinTruthCase       = "unpin_truth_case"
 	correctnessInstructions  = "When a person says an answer is wrong, or you find one wrong while checking it live, file it with report_incorrect: what Vulngraph says, what is true, and the evidence. "
 	correctnessPrivacyClause = "Reports stay in this instance's database; they name real ids, so never copy them to a public tracker. "
 )
@@ -140,7 +142,7 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 		Name:        toolGetCorrectness,
 		Annotations: annRead,
 		Description: "One correctness report with its truth case, if it was pinned: the probe, field, predicate and expected value, its state " +
-			"(pending: never passed yet; passing; regressed: passed once and fails now), and its last scheduled run (last_result pass, fail or unknown; unknown is never a pass) and history. Any signed-in role.",
+			"(pending: never passed yet; passing; regressed: passed once and fails now; stale true on a passing case means its last 3 runs were unknown, so the pass at last_pass_at is no longer being observed), and its last scheduled run (last_result pass, fail or unknown; unknown is never a pass) and history. Any signed-in role.",
 		InputSchema: objSchema(map[string]any{"report_id": strProp("the report id")}, "report_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			r, c, err := svc.Get(ctx, strArg(args, "report_id"))
@@ -178,8 +180,8 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 		Name:        toolPinTruthCase,
 		Annotations: annWrite,
 		Description: "Pin a confirmed correctness report as a truth case: a probe from a fixed allowlist, a field, a predicate (" + strings.Join(correctness.Predicates, ", ") +
-			") and the expected value. The claims lane re-runs it after each deploy and every 30 minutes, so a fixed answer that goes wrong again shows as regressed. " +
-			"A probe that cannot read is unknown, never a pass; a field Vulngraph marks not measured passes only is_unknown. One case per report, at most " + fmt.Sprint(correctness.MaxTruthCases) + " in all. " +
+			") and the expected value. The truths lane re-runs it after each deploy and every 30 minutes, so a fixed answer that goes wrong again shows as regressed. " +
+			"A probe that cannot read, or a field absent from what it reads, is unknown for every predicate; a field Vulngraph marks not measured passes only is_unknown; equals and not_equals are unknown on a lower-bound count, a list, an object or another JSON type. The field is read once when pinned, and a path the read does not carry is refused. One case per report, at most " + fmt.Sprint(correctness.MaxTruthCases) + " in all. " +
 			"subject_id is optional: empty reads the report's own subject, which must be of the probe's kind. Probes: " + probeCatalogue() + ". Admin only.",
 		InputSchema: objSchema(map[string]any{
 			"report_id": strProp("the confirmed report"),
@@ -209,7 +211,7 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 		Annotations: annRead,
 		Description: "Run truth cases' probes now and return pass, fail or unknown per case, with what was observed: unknown means the probe could not read, or Vulngraph marks the field not measured, and is never a pass. " +
 			"Read-only: it records nothing and moves no state (the scheduled re-check does). case_ids picks cases (up to " + fmt.Sprint(correctness.MaxRecheckNow) + "); without it, the first limit cases. " +
-			"Any signed-in role; rate-limited per user.",
+			"Any signed-in role; each case costs one token of a per-user budget.",
 		InputSchema: objSchema(map[string]any{
 			"case_ids": strListProp("truth case ids to run; empty runs the first limit"),
 			"limit":    intProp(fmt.Sprintf("at most this many (1-%d)", correctness.MaxRecheckNow)),
@@ -227,9 +229,26 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 		},
 	})
 	h.register(tool{
+		Name:        toolUnpinTruthCase,
+		Annotations: annDestructiveWrite,
+		Description: "Delete a truth case, so it is no longer re-checked and its place under the " + fmt.Sprint(correctness.MaxTruthCases) +
+			"-case cap is free. The report keeps its status; pin it again with pin_truth_case. Admin only.",
+		InputSchema: objSchema(map[string]any{"case_id": strProp("the truth case id")}, "case_id"),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			if user, ok := auth.UserFromContext(ctx); !ok || user.Role != auth.RoleAdmin {
+				return nil, errForbidden
+			}
+			id := strArg(args, "case_id")
+			if err := svc.Unpin(ctx, id); err != nil {
+				return nil, correctnessError(toolUnpinTruthCase, err)
+			}
+			return map[string]any{"case_id": id, "deleted": true}, nil
+		},
+	})
+	h.register(tool{
 		Name:        toolListTruthCases,
 		Annotations: annRead,
-		Description: "Truth cases, oldest first, optionally by state (" + strings.Join(correctness.CaseStates, ", ") + "), with each one's last scheduled run, as {items, returned, truncated}: " +
+		Description: "Truth cases, oldest first, optionally by state (" + strings.Join(correctness.CaseStates, ", ") + "), with each one's last scheduled run and stale (a passing case whose last 3 runs were unknown), as {items, returned, truncated}: " +
 			"truncated true means more exist; narrow by state to read them. Any signed-in role.",
 		InputSchema: objSchema(map[string]any{
 			"states": strListProp("states to include; empty is all"),

@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS correctness_reports (
 );
 
 CREATE INDEX IF NOT EXISTS correctness_reports_created_idx ON correctness_reports (created_at DESC);
+-- list_correctness_reports by subject_id.
+CREATE INDEX IF NOT EXISTS correctness_reports_subject_idx ON correctness_reports (subject_id);
 -- The open-report caps count by reporter (InsertCorrectnessReport).
 CREATE INDEX IF NOT EXISTS correctness_reports_open_reporter_idx ON correctness_reports (reporter_user_id)
     WHERE status IN ('reported', 'verifying');
@@ -47,13 +49,17 @@ CREATE TABLE IF NOT EXISTS truth_cases (
     last_result   text NOT NULL DEFAULT '' CHECK (last_result IN ('', 'pass', 'fail', 'unknown')),
     last_observed text NOT NULL DEFAULT '',
     last_detail   text NOT NULL DEFAULT '',
+    -- The last run that passed: a passing case whose recent runs are all
+    -- unknown reads stale, with this time.
+    last_pass_at  timestamptz,
     -- The last 20 runs, newest last: [{"at": ..., "result": ...}].
     history       jsonb NOT NULL DEFAULT '[]',
     pinned_by     text NOT NULL,
     created_at    timestamptz NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS truth_cases_created_idx ON truth_cases (created_at DESC);
+-- ListTruthCases reads oldest first, ORDER BY created_at, id.
+CREATE INDEX IF NOT EXISTS truth_cases_created_idx ON truth_cases (created_at, id);
 
 -- The binary version the last completed re-check ran under: a boot whose
 -- version differs enqueues one re-check (a deploy). One row.

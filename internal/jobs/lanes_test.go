@@ -80,7 +80,7 @@ func TestEachPresetConsumesExactlyItsQueues(t *testing.T) {
 		// it, and that choice should show up in this diff.
 		"control": {
 			queueAdjudicate, queueAlerts, queueClaims, queueContentScan, queueCorrelate, queueCost,
-			queueDangling, queueDiskScan, queueDrift, queueFeeds, queueMaintain, queueReenrich, queueRollup,
+			queueDangling, queueDiskScan, queueDrift, queueFeeds, queueMaintain, queueReenrich, queueRollup, queueTruths,
 		},
 	}
 	rescueOnly := rescueOnlyFor(fullyWiredDeps(false))

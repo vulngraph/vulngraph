@@ -51,6 +51,11 @@ func (f *fakeCorrectness) Cases(context.Context, correctness.CaseFilter) ([]corr
 	return nil, false, f.err
 }
 
+func (f *fakeCorrectness) Unpin(context.Context, string) error {
+	f.calls = append(f.calls, "unpin")
+	return f.err
+}
+
 func (f *fakeCorrectness) RecheckNow(_ context.Context, ids []string, limit int) ([]correctness.Outcome, error) {
 	f.calls = append(f.calls, "recheck")
 	f.ids, f.limit = ids, limit
@@ -68,6 +73,7 @@ func TestCorrectnessWrites_AdminOnly(t *testing.T) {
 	}{
 		{toolUpdateCorrectness, map[string]any{"report_id": "r1", "status": "confirmed"}},
 		{toolPinTruthCase, map[string]any{"report_id": "r1", "probe": "asset_present", "field": "present", "predicate": "equals", "expected": true}},
+		{toolUnpinTruthCase, map[string]any{"case_id": "c1"}},
 	} {
 		for name, ctx := range map[string]context.Context{"viewer": viewerCtx(), "analyst": analystCtx(), "unauthenticated": context.Background()} {
 			t.Run(tc.tool+"/"+name, func(t *testing.T) {
@@ -163,7 +169,7 @@ func TestRecheckTruthCases_IsARead(t *testing.T) {
 // a report names resources in any account.
 func TestCorrectnessTools_NotAccountScoped(t *testing.T) {
 	for _, name := range []string{toolReportIncorrect, toolListCorrectness, toolGetCorrectness, toolUpdateCorrectness,
-		toolPinTruthCase, toolRecheckTruthCases, toolListTruthCases} {
+		toolPinTruthCase, toolRecheckTruthCases, toolListTruthCases, toolUnpinTruthCase} {
 		assert.Falsef(t, accountScopedTools[name], "%s must not be open to an account-limited credential", name)
 	}
 }

@@ -50,7 +50,7 @@ func TestCorrectness_LifecycleOnPostgres(t *testing.T) {
 	require.ErrorIs(t, err, ErrWrongState, "one truth case per report")
 
 	repo := NewPGRepo(pool)
-	o := svc.evaluate(ctx, c)
+	o := evaluate(ctx, svc.src, c)
 	require.Equal(t, ResultPass, o.Result)
 	saved, regressed, err := repo.RecordRun(ctx, c.ID, o, svc.now())
 	require.NoError(t, err)
@@ -59,7 +59,7 @@ func TestCorrectness_LifecycleOnPostgres(t *testing.T) {
 	assert.Equal(t, "internet", saved.Expected)
 
 	assets.tier = "internal"
-	o = svc.evaluate(ctx, c)
+	o = evaluate(ctx, svc.src, c)
 	saved, regressed, err = repo.RecordRun(ctx, c.ID, o, svc.now())
 	require.NoError(t, err)
 	assert.True(t, regressed)

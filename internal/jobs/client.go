@@ -571,7 +571,11 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.Metrics != nil {
 		truthMetrics = deps.Metrics
 	}
-	river.AddWorker(workers, NewTruthRecheckWorker(deps.Truths, deps.BinaryVersion, truthMetrics))
+	var truthSweeps SweepClock // likewise for a nil *asset.Service
+	if deps.Assets != nil {
+		truthSweeps = deps.Assets
+	}
+	river.AddWorker(workers, NewTruthRecheckWorker(deps.Truths, truthSweeps, deps.BinaryVersion, truthMetrics))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
 	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})

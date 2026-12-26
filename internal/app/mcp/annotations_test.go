@@ -185,6 +185,7 @@ var writeTools = map[string]string{
 	toolReportIncorrect:              "annWrite",
 	toolPinTruthCase:                 "annWrite",
 	toolUpdateCorrectness:            "annDestructiveWrite",
+	toolUnpinTruthCase:               "annDestructiveWrite",
 	"suppress_finding":               "annDestructiveWrite",
 	"revise_proposal":                "annDestructiveWrite",
 	"withdraw_proposal":              "annDestructiveWrite",

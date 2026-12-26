@@ -83,9 +83,14 @@ LIMIT @lim;
 -- name: RecordTruthCaseRun :one
 UPDATE truth_cases SET
     state = @state, last_run_at = @now::timestamptz, last_result = @last_result,
-    last_observed = @last_observed, last_detail = @last_detail, history = @history
+    last_observed = @last_observed, last_detail = @last_detail, history = @history,
+    last_pass_at = CASE WHEN @last_result::text = 'pass' THEN @now::timestamptz ELSE last_pass_at END
 WHERE id = @id
 RETURNING *;
+
+-- name: DeleteTruthCase :execrows
+-- An admin unpins a case; its report keeps its status.
+DELETE FROM truth_cases WHERE id = @id;
 
 -- name: GetTruthRecheckVersion :one
 SELECT version FROM truth_case_recheck_state WHERE singleton;

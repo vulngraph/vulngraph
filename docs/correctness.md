@@ -55,11 +55,20 @@ and its report goes back to `confirmed`, with `regressions` counting how often t
 
 Moves are `update_correctness_report` and `POST /api/correctness/reports/{id}/status`, admin only.
 
+The claim, the expected truth, the evidence and a move's note refuse invisible formatting
+characters (bidi overrides, zero-width marks): they change how the text reads to the person who
+verifies it.
+
 ## Truth cases
 
 `pin_truth_case` (or `POST /api/correctness/reports/{id}/truth-case`, admin only) turns a
 confirmed report into one truth case: a probe, a field, a predicate and the expected value. A
-report has at most one truth case, and there are at most 1,000.
+report has at most one truth case, and there are at most 1,000. `unpin_truth_case` (or
+`DELETE /api/correctness/truth-cases/{id}`, admin only) deletes one; its report keeps its status.
+
+Pinning reads the probe once. A field the read does not carry (a typo, a renamed key, a value the
+response leaves out when it is zero) is refused, and so is a pin whose read fails, since the path
+cannot be checked.
 
 ### Probes
 
@@ -76,6 +85,11 @@ asset pages read. A probe never runs SQL or Cypher you supply.
 | `asset_present` | asset | `present` | whether the asset is in the live inventory (false once deleted) |
 | `edge_present` | edge | `present` | whether a fresh edge of that type joins the two assets |
 
+An edge's type must be one the graph schema registers. `edge_present` reads `false` only when the
+absence was observed: both assets are in the inventory and were collected within the 48-hour edge
+freshness window, and a full correlation sweep is current. An asset that is gone, or whose
+connector stopped syncing it (its edges age out of every reader), makes the read `unknown`.
+
 ### Predicates and unknown
 
 `equals`, `not_equals`, `at_least` (a number), `contains` (a substring, or an element of a list)
@@ -85,25 +99,39 @@ Unknown is never a pass:
 
 - A probe that cannot read (a failed query, a subject that is not there, a timeout) is `unknown`,
   whatever the predicate.
-- A field Vulngraph itself reports as not measured is observed as unknown: absent, `null`, a
-  sibling `<field>_known: false`, an enclosing `known: false`, or the exposure tier `unknown`.
-  `is_unknown` passes on it, and every other predicate is `unknown`. So `not_equals 0` on a blast
-  radius that was not measured is `unknown`, never a pass.
+- A field absent from what the probe read is no observation, and is `unknown` for every
+  predicate, `is_unknown` included.
+- A field Vulngraph itself reports as not measured (a sibling `<field>_known: false`, an enclosing
+  `known: false`, a `null` the probe emits, or the exposure tier `unknown`) passes `is_unknown`, and
+  every other predicate is `unknown`. So `not_equals 0` on a blast radius that was not measured is
+  `unknown`, never a pass.
+- `equals` and `not_equals` judge only a scalar of the expected JSON type: on an object, a list or
+  a value of another type they are `unknown`. On a count that is a lower bound (a sibling
+  `<field>_lower_bound` or `<field>_truncated` is true) they are `unknown` too; `at_least` passes
+  when the floor already reaches the minimum, and is `unknown` when it does not.
 - An `unknown` run moves no state: it neither passes a pending case nor regresses a passing one.
+  A passing case whose last 3 runs were all `unknown` reads `stale: true`, with `last_pass_at`: it
+  passed once, and nothing has observed the answer since.
 
 ## Re-checks
 
-The `truth_case_recheck` job runs on the `claims` lane every 30 minutes, and once after a deploy:
-when the worker starts with a binary version no completed run recorded, it schedules a run 15
-minutes out, after the boot correlate sweep. A run reads at most 1,000 cases, four at a time, each
-probe within 30 seconds, and records each result with the last 20 runs as history. It sets
-`graph_truth_cases{result="pass|fail|unknown"}` and logs one summary line with the counts and at
-most 10 regressed case ids. A rise in `fail` after a deploy is a regression; a rise in `unknown` is
-a read path that stopped working.
+The `truth_case_recheck` job runs on its own `truths` lane (one worker, one attempt) every 30
+minutes, and after a deploy: when the worker starts with a binary version no run has recorded, it
+enqueues a run that waits until a full correlation sweep has completed since the worker started.
+Only a complete run after that sweep records the version, so a run before the boot correlate never
+counts as the after-deploy check.
+
+A run starts probes for at most 20 minutes, four at a time, each within 30 seconds, and records
+each result as it completes, with the last 20 runs as history. Cases the budget leaves are skipped,
+keep their last result, and are counted. Each subject is read once per run, however many cases
+read it. The run sets `graph_truth_cases{result="pass|fail|unknown"}` and logs one summary line
+with the counts and at most 10 regressed case ids. A rise in `fail` after a deploy is a regression;
+a rise in `unknown` is a read path that stopped working.
 
 `recheck_truth_cases` (or `POST /api/correctness/truth-cases/recheck`) runs probes now and returns
-pass, fail or unknown for each, for any signed-in role. It records nothing and moves no state. It is
-rate-limited per user (2 a minute, bursting 4), at most 50 cases a call.
+pass, fail or unknown for each, for any signed-in role. It records nothing and moves no state. Each
+case costs one token of a per-user budget (2 a minute, bursting 4), at most 10 cases a call, and all
+requests on one server share four probe slots.
 
 ## MCP tools and routes
 
@@ -114,8 +142,9 @@ rate-limited per user (2 a minute, bursting 4), at most 50 cases a call.
 | `get_correctness_report` | `GET /api/correctness/reports/{id}` | any signed-in role |
 | `update_correctness_report` | `POST /api/correctness/reports/{id}/status` | admin |
 | `pin_truth_case` | `POST /api/correctness/reports/{id}/truth-case` | admin |
-| `recheck_truth_cases` | `POST /api/correctness/truth-cases/recheck` | any signed-in role, rate-limited |
+| `unpin_truth_case` | `DELETE /api/correctness/truth-cases/{id}` | admin |
+| `recheck_truth_cases` | `POST /api/correctness/truth-cases/recheck` | any signed-in role, rate-limited per case |
 | `list_truth_cases` | `GET /api/correctness/truth-cases` | any signed-in role |
 
-None of the tools is open to a credential limited to some accounts: a report names resources in
-any account.
+None of the tools is open to a credential limited to some accounts, and the service refuses such a
+credential itself: a report names resources in any account.

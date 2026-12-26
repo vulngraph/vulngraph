@@ -1384,14 +1384,66 @@ export function useCostSummary() {
   });
 }
 
-/** Idle resources priced as estimated monthly savings (list prices). */
+/**
+ * The savings totals for the headline: one item is enough, since every total
+ * and count in the body covers all idle resources, not the page.
+ */
 export function useCostOpportunities() {
   return useQuery({
-    queryKey: ["cost-opportunities"],
-    queryFn: () => api.get<CostOpportunities>("/api/cost/opportunities"),
+    queryKey: ["cost-opportunities", "totals"],
+    queryFn: () => api.get<CostOpportunities>("/api/cost/opportunities?limit=1"),
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
+}
+
+/** The savings list's filters, sort and grouping, as GET /api/cost/opportunities and MCP get_cost_summary take them. */
+export interface SavingsFilter {
+  category?: string;
+  reason?: string;
+  account_id?: string;
+  region?: string;
+  type?: string;
+  sort?: "saving_desc" | "saving_asc";
+  group_by?: "category" | "account" | "region" | "type" | "reason";
+}
+
+export const SAVINGS_PAGE_SIZE = 50;
+
+/** The most idle resources one read returns; an export asks for all of them in one page. */
+export const SAVINGS_READ_LIMIT = 500;
+
+export function savingsPath(filter: SavingsFilter, limit: number, cursor?: string): string {
+  const params = new URLSearchParams();
+  for (const k of ["category", "reason", "account_id", "region", "type", "sort", "group_by"] as const) {
+    const v = filter[k];
+    if (v) params.set(k, v);
+  }
+  params.set("limit", String(limit));
+  if (cursor) params.set("cursor", cursor);
+  return `/api/cost/opportunities?${params.toString()}`;
+}
+
+/**
+ * Pages through the idle resources matching filter, in its sort order. Every
+ * page carries the filtered totals and groups, so the first page alone draws
+ * the group table.
+ */
+export function useCostSavingsPages(filter: SavingsFilter) {
+  return useInfiniteQuery({
+    queryKey: ["cost-opportunities", "pages", filter],
+    initialPageParam: "",
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    queryFn: ({ pageParam }) => api.get<CostOpportunities>(savingsPath(filter, SAVINGS_PAGE_SIZE, pageParam)),
+    getNextPageParam: (last) => last.next_cursor || undefined,
+  });
+}
+
+/** Every idle resource matching filter, in one read, for an export. */
+export function fetchAllSavings(filter: SavingsFilter): Promise<CostOpportunities> {
+  return api.get<CostOpportunities>(savingsPath(filter, SAVINGS_READ_LIMIT));
 }
 
 /** Why the billing panels are (or are not) empty. */

@@ -154,6 +154,7 @@ type Opportunity struct {
 	Region          string
 	AccountID       string
 	Reason          string
+	Category        string
 	Evidence        string
 	Action          string
 	Priced          bool
@@ -185,7 +186,71 @@ type OpportunityReport struct {
 	PricingBasis string
 }
 
+// CategoryHygiene is an orphaned or forgotten resource: billed while nothing
+// uses it. It is the only category priced today; rightsizing (a used resource
+// that is larger than its load) needs utilisation data that is not collected.
+const CategoryHygiene = "hygiene"
+
+// Savings sort orders: by estimated monthly saving, largest or smallest
+// first. Unpriced items come last in both, since their saving is unknown.
+const (
+	SortSavingDesc = "saving_desc"
+	SortSavingAsc  = "saving_asc"
+)
+
+// Savings group dimensions.
+const (
+	GroupByCategory = "category"
+	GroupByAccount  = "account"
+	GroupByRegion   = "region"
+	GroupByType     = "type"
+	GroupByReason   = "reason"
+)
+
+// OpportunityQuery narrows, orders, groups and pages the idle set. Empty
+// filter fields match everything. Limit 0 means every matching item.
+type OpportunityQuery struct {
+	Category  string
+	Reason    string
+	AccountID string
+	Region    string
+	Type      string
+	Sort      string
+	GroupBy   string
+	Offset    int
+	Limit     int
+}
+
+// OpportunityGroup is one group's totals over the matching items.
+// MonthlyIsFloor is true when the group's real figure can only be higher.
+type OpportunityGroup struct {
+	Key            string
+	Count          int
+	Priced         int
+	NotPriced      int
+	MonthlyUSD     float64
+	MonthlyIsFloor bool
+}
+
+// OpportunityView is one page of the matching items, with totals over every
+// matching item (not only the page). MatchedKnown is false when no figure
+// can be given for the match; MatchedIsFloor when it can only be higher.
+// NextOffset is -1 when no item follows the page.
+type OpportunityView struct {
+	Items          []Opportunity
+	Matched        int
+	MatchedUSD     float64
+	MatchedKnown   bool
+	MatchedIsFloor bool
+	Groups         []OpportunityGroup
+	NextOffset     int
+}
+
 var ErrNotFound = errors.New("costdata: not found")
+
+// ErrInvalidQuery is an OpportunityQuery with an unknown sort, group or a
+// negative page bound.
+var ErrInvalidQuery = errors.New("costdata: invalid savings query")
 
 // ErrOpportunitiesUnavailable is returned when no inventory source is wired.
 // An empty report would read as "nothing to save".

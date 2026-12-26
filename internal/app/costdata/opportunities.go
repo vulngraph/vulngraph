@@ -46,7 +46,8 @@ var ebsGBMonthUSD = map[string]float64{
 }
 
 // Opportunities returns the current idle inventory priced as monthly
-// savings, largest first, then the unpriced ones.
+// savings, largest first, then the unpriced ones. Every idle reason is
+// hygiene: the inventory shows the resource is used by nothing.
 func (s *Service) Opportunities(ctx context.Context) (OpportunityReport, error) {
 	if s.idle == nil {
 		return OpportunityReport{}, ErrOpportunitiesUnavailable
@@ -99,6 +100,7 @@ func priceOne(r asset.IdleResource) Opportunity {
 		Region:      r.Region,
 		AccountID:   r.AccountID,
 		Reason:      r.Reason,
+		Category:    CategoryHygiene,
 		OwnerKnown:  r.OwnerKnown,
 		Owner:       r.Owner.Team,
 		Environment: string(r.Environment.Env),

@@ -56,7 +56,7 @@ export function KindBadge({ kind }: { kind: "actual" | "estimated" }) {
   );
 }
 
-const card = {
+export const card = {
   background: "var(--graph-surface-2)",
   border: "1px solid var(--graph-border)",
   borderRadius: 12,
@@ -157,7 +157,9 @@ function savingsCard(q: Q<CostOpportunities>) {
   if (q.isError) return { value: "unknown", muted: true, lines: ["The savings read failed: an error, not $0."] };
   const s = q.data;
   if (q.isLoading || !s) return { value: LOADING, muted: true, lines: ["Loading savings…"] };
+  const idle = s.priced + s.not_priced;
   const counts = [
+    `${s.truncated ? "at least " : ""}${idle.toLocaleString("en-US")} idle`,
     `${s.priced} priced`,
     s.not_priced ? `${s.not_priced} not priced` : "",
     s.stale ? `${s.stale} not seen in 48h` : "",
@@ -388,47 +390,13 @@ function ShareRow({
   );
 }
 
-const REASON_LABEL: Record<string, string> = {
+export const REASON_LABEL: Record<string, string> = {
   unattached_volume: "Unattached EBS volume",
   unassociated_ip: "Unassociated Elastic IP",
 };
 
-/** Ranked idle resources with an estimated monthly saving, the evidence and the action. */
-export function OpportunityList({
-  savings,
-  onSelect,
-}: {
-  savings: CostOpportunities;
-  onSelect: (id: string) => void;
-}) {
-  const notes = [
-    savings.stale > 0 ? `${savings.stale} more idle resources were last seen over 48 hours ago and may be gone; they are not listed or priced.` : "",
-    savings.unread_types.length > 0
-      ? `No ${savings.unread_types.join(" or ")} inventory was seen in the last 48 hours, so its waste is unknown, not zero.`
-      : "",
-    savings.truncated ? "More idle resources exist than were read; the total is a floor." : "",
-  ].filter(Boolean);
-  return (
-    <div style={{ ...card, padding: 0, overflow: "hidden", marginBottom: 28 }}>
-      {savings.items.length === 0 && (
-        <div style={{ padding: "12px 18px", fontSize: 12, color: "var(--graph-text-3)" }}>
-          No current unattached EBS volume or unassociated Elastic IP. These are the only idle shapes Vulngraph prices
-          today; other waste (oversized or stopped instances, old snapshots) is not assessed.
-        </div>
-      )}
-      {savings.items.map((o, i) => (
-        <OpportunityRow key={o.asset_id} o={o} first={i === 0} onSelect={onSelect} />
-      ))}
-      {notes.map((n) => (
-        <div key={n} style={{ padding: "10px 18px", fontSize: 11, color: "var(--graph-text-3)", borderTop: "1px solid var(--graph-border)" }}>
-          {n}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function OpportunityRow({ o, first, onSelect }: { o: CostOpportunity; first: boolean; onSelect: (id: string) => void }) {
+/** One idle resource: what it is, the evidence, the action, and its estimated monthly saving. */
+export function OpportunityRow({ o, first, onSelect }: { o: CostOpportunity; first: boolean; onSelect: (id: string) => void }) {
   return (
     <div
       style={{

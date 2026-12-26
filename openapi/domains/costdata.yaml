@@ -127,15 +127,51 @@ components:
           it is absent when no figure can be given (nothing collected, or idle
           resources exist and none could be priced), and `monthly_is_floor` is
           true when the real figure can only be higher. Vulngraph never acts on
-          these (ADR 087): `action` is guidance for a person. MCP
-          get_cost_summary returns this body as `savings`, with `items` paged
-          apart as `savings_items` and counted in `items_total`.
+          these (ADR 087): `action` is guidance for a person.
+
+          The filters (`category`, `reason`, `account_id`, `region`, `type`,
+          exact match) narrow `items`, `items_total`, `matched_monthly_usd` and
+          `groups`; `monthly_usd` stays the grand total over every idle
+          resource read. `group_by` adds per-group counts and totals over every
+          matching item, not only the page. `limit` and `cursor` page `items`
+          in `sort` order; without `limit` every matching item is returned. The
+          read stops at `read_limit` (500): with `truncated` true every count
+          and total is a floor. MCP get_cost_summary takes the same arguments
+          and returns this body as `savings`, with `items` paged apart as
+          `savings_items`.
+        parameters:
+          - { name: category, in: query, required: false, schema: { type: string, enum: [hygiene] }, description: 'Only this category. hygiene: orphaned or forgotten resources, billed while unused.' }
+          - { name: reason, in: query, required: false, schema: { type: string }, description: 'Only this idle reason.' }
+          - { name: account_id, in: query, required: false, schema: { type: string }, description: 'Only this AWS account.' }
+          - { name: region, in: query, required: false, schema: { type: string }, description: 'Only this region.' }
+          - { name: type, in: query, required: false, schema: { type: string }, description: 'Only this asset type.' }
+          - name: sort
+            in: query
+            required: false
+            description: 'saving_desc (default) or saving_asc by estimated monthly saving; unpriced items always come last.'
+            schema: { type: string, enum: [saving_desc, saving_asc], default: saving_desc }
+          - name: group_by
+            in: query
+            required: false
+            description: 'Adds groups: totals per value of this dimension over every matching item.'
+            schema: { type: string, enum: [category, account, region, type, reason] }
+          - name: limit
+            in: query
+            required: false
+            description: 'Page size. Absent: every matching item.'
+            schema: { type: integer, minimum: 1, maximum: 500 }
+          - name: cursor
+            in: query
+            required: false
+            description: 'next_cursor of the previous page.'
+            schema: { type: string }
         responses:
           '200':
             description: Savings opportunities.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/CostOpportunities' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
@@ -219,14 +255,34 @@ components:
             prior_7d_usd: { type: number, format: double }
     CostOpportunities:
       type: object
-      required: [kind, source, pricing_basis, currency, period, monthly_is_floor, priced, not_priced, stale, truncated, unread_types, items]
+      required: [kind, source, pricing_basis, currency, period, monthly_is_floor, priced, not_priced, stale, truncated, read_limit, unread_types, sort, items_total, matched_monthly_is_floor, items]
       properties:
         kind: { type: string, enum: [estimated] }
         source: { type: string }
         pricing_basis: { type: string }
         currency: { type: string }
         period: { type: string, enum: [month] }
-        monthly_usd: { type: number, format: double, description: 'Sum over priced items; absent when no figure can be given.' }
+        monthly_usd: { type: number, format: double, description: 'Grand total over every priced idle resource read, whatever the filter; absent when no figure can be given.' }
+        read_limit: { type: integer, description: 'The most idle resources one read returns; truncated means more exist.' }
+        sort: { type: string, enum: [saving_desc, saving_asc] }
+        group_by: { type: string, enum: [category, account, region, type, reason] }
+        items_total: { type: integer, description: 'Idle resources matching the filter, across every page.' }
+        matched_monthly_usd: { type: number, format: double, description: 'Sum over the priced matching items, across every page; absent when no figure can be given.' }
+        matched_monthly_is_floor: { type: boolean, description: 'True when the matched total can only be higher: a match is unpriced, or the read is truncated, stale or missing types.' }
+        groups:
+          type: array
+          description: 'Present with group_by: totals per value over every matching item, largest saving first. A missing value is the group unknown.'
+          items:
+            type: object
+            required: [key, count, priced, not_priced, monthly_is_floor]
+            properties:
+              key: { type: string }
+              count: { type: integer }
+              priced: { type: integer }
+              not_priced: { type: integer }
+              monthly_usd: { type: number, format: double, description: 'Absent when nothing in the group is priced.' }
+              monthly_is_floor: { type: boolean }
+        next_cursor: { type: string, description: 'Present while more matching items follow this page.' }
         monthly_is_floor: { type: boolean, description: 'True when unpriced, stale, truncated or unread idle resources mean the real figure can only be higher.' }
         priced: { type: integer }
         not_priced: { type: integer }
@@ -238,7 +294,7 @@ components:
           items: { $ref: '#/components/schemas/CostOpportunity' }
     CostOpportunity:
       type: object
-      required: [asset_id, asset_path, name, type, region, account_id, reason, evidence, action, priced, owner_known, environment]
+      required: [asset_id, asset_path, name, type, region, account_id, reason, category, evidence, action, priced, owner_known, environment]
       properties:
         asset_id: { type: string }
         asset_path: { type: string, description: 'The asset page in the UI, relative to the Vulngraph origin.' }
@@ -247,6 +303,7 @@ components:
         region: { type: string }
         account_id: { type: string }
         reason: { type: string, enum: [unattached_volume, unassociated_ip] }
+        category: { type: string, enum: [hygiene], description: 'hygiene: orphaned or forgotten, billed while unused.' }
         evidence: { type: string }
         action: { type: string }
         priced: { type: boolean }

@@ -19,10 +19,10 @@ import {
   CostHeadline,
   DailySpendChart,
   KindBadge,
-  OpportunityList,
   ServiceBreakdown,
   savingsValue,
 } from "../components/cost/CostSpend";
+import { SavingsExplorer } from "../components/cost/SavingsExplorer";
 
 // Everything here is server-computed, and MCP get_cost_summary returns the
 // same four bodies: billed spend (/api/cost/summary, ACTUAL, from Cost
@@ -278,19 +278,11 @@ export function Cost() {
           Idle resources seen in the last 48 hours, priced per month at{" "}
           {savingsQ.data?.pricing_basis ?? "AWS us-east-1 list prices"}. Vulngraph never deletes anything itself: each
           action is guidance for a person.
-          {savingsQ.data ? ` Total: ${savingsValue(savingsQ.data)}.` : ""}
+          {savingsQ.data ? ` Total: ${savingsValue(savingsQ.data)}.` : ""} Hygiene items are orphaned or forgotten
+          resources billed while nothing uses them; rightsizing needs utilisation data Vulngraph does not collect.
         </span>
       </p>
-      {savingsQ.isError ? (
-        <EmptyState
-          icon={<ShieldAlert style={{ width: 14, height: 14, color: "var(--graph-text-3)" }} />}
-          message="The savings read failed. This is an error, not a clean bill."
-        />
-      ) : savingsQ.isLoading || !savingsQ.data ? (
-        <div style={{ fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>Loading savings…</div>
-      ) : (
-        <OpportunityList savings={savingsQ.data} onSelect={setSelectedAssetId} />
-      )}
+      <SavingsExplorer onSelect={setSelectedAssetId} />
 
       {/* ── Billing collection status ───────────────────────────────────── */}
       <SectionLabel>AWS billing collection</SectionLabel>

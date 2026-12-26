@@ -5963,6 +5963,7 @@
         "module:internal/app/costdata/handler.go",
         "module:internal/app/costdata/handler_spend.go",
         "module:internal/app/costdata/opportunities.go",
+        "module:internal/app/costdata/opportunities_query.go",
         "module:internal/app/costdata/repo.go",
         "module:internal/app/costdata/service.go",
         "module:internal/app/costdata/spend.go",

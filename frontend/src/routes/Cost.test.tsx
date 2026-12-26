@@ -75,7 +75,14 @@ const noSavings = {
   not_priced: 0,
   stale: 0,
   truncated: false,
+  read_limit: 500,
   unread_types: [],
+  sort: "saving_desc",
+  group_by: "category",
+  items_total: 0,
+  matched_monthly_usd: 0,
+  matched_monthly_is_floor: false,
+  groups: [],
   items: [],
 };
 
@@ -328,17 +335,21 @@ test("savings are labelled estimated, ranked with dollars, and an unpriced item 
         monthly_is_floor: true,
         priced: 2,
         not_priced: 1,
+        items_total: 2,
+        matched_monthly_usd: 8,
+        matched_monthly_is_floor: true,
+        groups: [{ key: "hygiene", count: 2, priced: 1, not_priced: 1, monthly_usd: 8, monthly_is_floor: true }],
         items: [
           {
             asset_id: "vol-1", asset_path: "/investigate/assets/vol-1", name: "scratch-disk", type: "ebs_volume", region: "eu-west-1",
-            account_id: "1234", reason: "unattached_volume", evidence: "EBS volume state is available (attached to no instance), 100 GB gp3",
+            account_id: "1234", reason: "unattached_volume", category: "hygiene", evidence: "EBS volume state is available (attached to no instance), 100 GB gp3",
             action: "Attach it if it is still needed; otherwise snapshot it if the data matters, then delete the volume.",
             priced: true, monthly_usd: 8, price_basis: "100 GB x $0.080 per GB-month (gp3 storage)",
             owner: "payments", owner_known: true, environment: "staging",
           },
           {
             asset_id: "vol-2", asset_path: "/investigate/assets/vol-2", name: "old-disk", type: "ebs_volume", region: "eu-west-1",
-            account_id: "1234", reason: "unattached_volume", evidence: "EBS volume state is available (attached to no instance), 50 GB",
+            account_id: "1234", reason: "unattached_volume", category: "hygiene", evidence: "EBS volume state is available (attached to no instance), 50 GB",
             action: "Attach it if it is still needed.", priced: false,
             not_priced_reason: "the volume type was not collected yet (it is read from the next sync)",
             owner_known: false, environment: "unknown",
@@ -351,9 +362,9 @@ test("savings are labelled estimated, ranked with dollars, and an unpriced item 
   renderApp("/investigate/cost");
 
   // An unpriced item makes the total a floor, and it says so.
-  expect(await screen.findByText("≥ $11.65/mo")).toBeInTheDocument();
+  expect((await screen.findAllByText("≥ $11.65/mo")).length).toBeGreaterThan(0);
   expect(screen.getAllByText("estimated").length).toBeGreaterThan(0);
-  expect(screen.getByText("2 priced · 1 not priced")).toBeInTheDocument();
+  expect(screen.getByText("3 idle · 2 priced · 1 not priced")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "scratch-disk" })).toHaveAttribute("href", "/investigate/assets/vol-1");
   expect(screen.getByText(/the volume type was not collected yet/)).toBeInTheDocument();
   expect(screen.getByText(/owner payments · env staging/)).toBeInTheDocument();
@@ -389,7 +400,7 @@ test("a savings total that cannot be given reads unknown, with the reason", asyn
     costStatusHandler(true),
     connectorsHandler,
     http.get("/api/cost/opportunities", () =>
-      HttpResponse.json({ ...noSavings, monthly_usd: undefined, monthly_is_floor: true, stale: 4, unread_types: ["ebs_volume", "elastic_ip"] }),
+      HttpResponse.json({ ...noSavings, monthly_usd: undefined, matched_monthly_usd: undefined, monthly_is_floor: true, matched_monthly_is_floor: true, stale: 4, unread_types: ["ebs_volume", "elastic_ip"] }),
     ),
   );
 

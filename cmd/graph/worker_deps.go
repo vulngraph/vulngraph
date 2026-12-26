@@ -17,7 +17,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
-	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
@@ -258,9 +257,7 @@ type graphCtxSvc struct {
 	assets interface {
 		IsExposedEdge(ctx context.Context, assetID string) (bool, error)
 	}
-	findings interface {
-		ByResourceIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
-	}
+	findings privescCounter
 }
 
 func (g *graphCtxSvc) IsExposedEdge(ctx context.Context, resourceID string) (bool, error) {
@@ -268,17 +265,17 @@ func (g *graphCtxSvc) IsExposedEdge(ctx context.Context, resourceID string) (boo
 }
 
 func (g *graphCtxSvc) PrivescBucket(ctx context.Context, resourceID string) (string, error) {
-	findings, err := g.findings.ByResourceIDs(ctx, []string{resourceID})
+	bucket, err := privescBucketCH(ctx, g.findings, resourceID)
 	if err != nil {
-		return "0", fmt.Errorf("PrivescBucket: %w", err)
+		return "", fmt.Errorf("PrivescBucket: %w", err)
 	}
-	count := 0
-	for _, f := range findings {
-		if f.Type == "ciem_privesc" && !f.Resolved() {
-			count++
-		}
-	}
-	return enrichcache.PrivescBucketFor(count), nil
+	return bucket, nil
+}
+
+// PreloadPrivescPage reads the page's privesc counts in one call
+// (jobs.PrivescPagePreloader).
+func (g *graphCtxSvc) PreloadPrivescPage(ctx context.Context, resourceIDs []string) context.Context {
+	return preloadPrivescPage(ctx, g.findings, resourceIDs)
 }
 
 // parseDuration parses a Go duration string (e.g. "2h", "30m") and returns 0

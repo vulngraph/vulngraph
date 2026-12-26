@@ -79,6 +79,21 @@ func (f *fakeFindingStore) ByIDs(_ context.Context, ids []string) ([]finding.Fin
 // Deliberately does NOT filter by CVEIn itself — see TestKEVWorker_PassesCVEInFilter,
 // which asserts on gotFilters instead, so this fake's behavior stays
 // independent of whether the production SQL pushdown is correctly wired.
+// KnownExploited reads the flags of ByIDs' rows, so a fresh row counts too.
+func (f *fakeFindingStore) KnownExploited(ctx context.Context, ids []string) (map[string]bool, error) {
+	rows, err := f.ByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, fd := range rows {
+		if fd.KnownExploited {
+			out[fd.ID] = true
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeFindingStore) List(_ context.Context, filter finding.Filter) ([]finding.Finding, error) {
 	if f.listErr != nil {
 		return nil, f.listErr

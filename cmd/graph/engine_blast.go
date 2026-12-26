@@ -6,7 +6,6 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
-	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -35,9 +34,7 @@ type engineGraphCtx struct {
 	assetsFallback interface {
 		IsExposedEdge(ctx context.Context, assetID string) (bool, error)
 	}
-	findingsFallback interface {
-		ByResourceIDs(ctx context.Context, ids []string) ([]finding.Finding, error)
-	}
+	findingsFallback privescCounter
 }
 
 // SignalGeneration lets the enrichment drift sweep skip a pass while the graph
@@ -109,30 +106,43 @@ func (g *engineGraphCtx) InternetHops(ctx context.Context, resourceID string) (i
 }
 
 func (g *engineGraphCtx) PrivescBucket(ctx context.Context, resourceID string) (string, error) {
-	if g.graph.Ready() {
-		// See the not-found guard comment on IsExposedEdge above: err==nil is not
-		// "found" for nodeSignalByID, and trusting a not-found PrivescCount=0
-		// zero-value here would fingerprint a resource with real ciem_privesc
-		// findings as having none, permanently caching the false negative.
-		sig, err := g.graph.TryNodeSignals(ctx, resourceID)
-		if err == nil && sig.InternetHops != graphstore.ReachUnknown {
-			return enrichcache.PrivescBucketFor(sig.PrivescCount), nil
+	if bucket, ok := g.enginePrivesc(ctx, resourceID); ok {
+		return bucket, nil
+	}
+	// Fall back to ClickHouse's count of open ciem_privesc findings: open only,
+	// as the graph's own count is, so a bucket does not change when a lookup
+	// moves between the two paths.
+	return privescBucketCH(ctx, g.findingsFallback, resourceID)
+}
+
+// enginePrivesc is the graph's answer for resourceID. See the not-found guard
+// comment on IsExposedEdge above: err==nil is not "found" for nodeSignalByID,
+// and trusting a not-found PrivescCount=0 zero-value would fingerprint a
+// resource with real ciem_privesc findings as having none, permanently
+// caching the false negative.
+func (g *engineGraphCtx) enginePrivesc(ctx context.Context, resourceID string) (string, bool) {
+	if !g.graph.Ready() {
+		return "", false
+	}
+	sig, err := g.graph.TryNodeSignals(ctx, resourceID)
+	if err != nil || sig.InternetHops == graphstore.ReachUnknown {
+		return "", false
+	}
+	return enrichcache.PrivescBucketFor(sig.PrivescCount), true
+}
+
+// PreloadPrivescPage reads, in one ClickHouse call, the privesc counts of the
+// page's resources the graph does not answer (a package, a resource not
+// loaded), so their findings do not each read them again
+// (jobs.PrivescPagePreloader).
+func (g *engineGraphCtx) PreloadPrivescPage(ctx context.Context, resourceIDs []string) context.Context {
+	var need []string
+	for _, id := range resourceIDs {
+		if _, ok := g.enginePrivesc(ctx, id); !ok {
+			need = append(need, id)
 		}
 	}
-	// Fall back to CH: load all findings for the resource and count ciem_privesc.
-	findings, err := g.findingsFallback.ByResourceIDs(ctx, []string{resourceID})
-	if err != nil {
-		return "0", err
-	}
-	// Open findings only, as the graph's own count is: a bucket that counted
-	// resolved ones would change whenever a lookup moved between the two paths.
-	count := 0
-	for _, f := range findings {
-		if f.Type == "ciem_privesc" && !f.Resolved() {
-			count++
-		}
-	}
-	return enrichcache.PrivescBucketFor(count), nil
+	return preloadPrivescPage(ctx, g.findingsFallback, need)
 }
 
 // engineBlastProvider implements respond.BlastRadiusProvider using the retained

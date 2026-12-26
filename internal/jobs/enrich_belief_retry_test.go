@@ -16,7 +16,7 @@ import (
 type retryFindingWriter struct{}
 
 func (retryFindingWriter) RecordEnrichment(context.Context, []finding.Enrichment) error { return nil }
-func (retryFindingWriter) ByIDs(context.Context, []string) ([]finding.Finding, error) {
+func (retryFindingWriter) KnownExploited(context.Context, []string) (map[string]bool, error) {
 	return nil, nil
 }
 

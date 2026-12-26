@@ -126,13 +126,34 @@ type GraphPagePreloader interface {
 	PreloadGraphPage(ctx context.Context, resourceIDs []string) context.Context
 }
 
+// PrivescPagePreloader is a GraphContextProvider that reads the ClickHouse
+// privesc counts of a whole page's resources in one call. The context it
+// returns answers PrivescBucket for those resources; a failed read leaves
+// them unmeasured.
+type PrivescPagePreloader interface {
+	PreloadPrivescPage(ctx context.Context, resourceIDs []string) context.Context
+}
+
 // preloadGraphPage reads the page's graph context when the provider can
-// batch it; the in-process engine reads each finding's as it goes.
+// batch it (the in-process engine reads each finding's as it goes), then the
+// privesc counts the graph does not answer, so no finding reads its resource
+// alone. The privesc read runs second because it asks the page's graph first.
 func (w *EnrichWorker) preloadGraphPage(ctx context.Context, rows []finding.Finding) context.Context {
-	p, ok := w.graph.(GraphPagePreloader)
-	if !ok {
+	ids := pageResourceIDs(rows)
+	if len(ids) == 0 {
 		return ctx
 	}
+	if p, ok := w.graph.(GraphPagePreloader); ok {
+		ctx = p.PreloadGraphPage(ctx, ids)
+	}
+	if p, ok := w.graph.(PrivescPagePreloader); ok {
+		ctx = p.PreloadPrivescPage(ctx, ids)
+	}
+	return ctx
+}
+
+// pageResourceIDs is the page's distinct resources, in first-seen order.
+func pageResourceIDs(rows []finding.Finding) []string {
 	seen := make(map[string]bool, len(rows))
 	ids := make([]string, 0, len(rows))
 	for _, f := range rows {
@@ -141,10 +162,7 @@ func (w *EnrichWorker) preloadGraphPage(ctx context.Context, rows []finding.Find
 			ids = append(ids, f.ResourceID)
 		}
 	}
-	if len(ids) == 0 {
-		return ctx
-	}
-	return p.PreloadGraphPage(ctx, ids)
+	return ids
 }
 
 func (b *batchEnrichmentProcessor) clock() time.Time {

@@ -62,3 +62,47 @@ func TestReach_TargetsOfAnUnreadTargetGroupAreUnknown(t *testing.T) {
 	require.True(t, kept["tg-unread"], "an unread group is loaded, so the snapshot path sees it too")
 	require.False(t, kept["tg-read"])
 }
+
+// The live bug: an internet-facing NLB forwards to EKS pod IPs, which matched
+// no instance (only the primary address was recorded), so correlation drew no
+// edge and every node in the VPC read ReachNone, "measured unreachable". An
+// address that resolves to no instance makes the VPC's instances unknown; one
+// on a node's interfaces resolves, so the group adds nothing.
+func TestReach_UnresolvedIPTargetsAreUnknown(t *testing.T) {
+	const (
+		acct = "111111111111"
+		nlb  = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:loadbalancer/net/ingress/1"
+	)
+	tg := func(id, vpc, targets string) asset.Asset {
+		return asset.Asset{ID: id, Type: lbTargetGroupType, AccountID: acct, Region: "eu-west-1", Metadata: map[string]string{
+			"load_balancer_arns": nlb, "vpc_id": vpc, "target_type": "ip", "targets": targets}}
+	}
+	node := func(id, vpc, primary, ips, prefixes string) asset.Asset {
+		return asset.Asset{ID: id, Type: "ec2_instance", AccountID: acct, PrivateIP: primary,
+			Metadata: map[string]string{"vpc_id": vpc, "private_ips": ips, "ipv4_prefixes": prefixes}}
+	}
+	assets := []asset.Asset{
+		{ID: nlb, Type: "load_balancer"},
+		tg("tg-pods", "vpc-0a", "10.12.125.233,10.12.174.5"),
+		tg("tg-resolved", "vpc-0b", "10.20.0.9,10.20.1.3,192.0.2.1@all"),
+		node("i-0a", "vpc-0a", "10.12.0.4", "10.12.0.4,10.12.125.233", ""),
+		node("i-0b", "vpc-0b", "10.20.0.4", "10.20.0.4,10.20.0.9", "10.20.1.0/28"),
+		node("i-0b2", "vpc-0b", "10.20.0.5", "10.20.0.5", ""),
+	}
+	for i := range assets {
+		assets[i].FirstDiscoveredAt = fixtureSweepView.Add(-24 * time.Hour)
+	}
+	edges := []asset.Edge{{SrcID: nlb, SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet",
+		EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}}}
+	ov := newReachOverlay(assets, edges, fixtureSweepView)
+
+	hops := func(id string) int { return ov.signalsFor(id, NewNodeSignals(), nil, ReachNone).InternetHops }
+	require.Equal(t, ReachUnknown, hops("i-0a"), "10.12.174.5 is no instance's address: the pod it names may run on this node")
+	require.Equal(t, ReachNone, hops("i-0b2"), "every address resolved (a secondary one, one in a delegated prefix, an @all one outside the VPC)")
+
+	kept := map[string]bool{}
+	for _, a := range filterEngineAssets(append([]asset.Asset(nil), assets...), edges) {
+		kept[a.ID] = true
+	}
+	require.True(t, kept["tg-pods"], "an IP group is loaded, so the snapshot path resolves it too")
+}

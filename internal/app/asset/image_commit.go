@@ -72,14 +72,24 @@ func ImageCommitID(connectorID, imageID string) string {
 // registry stamps. Its ClickHouse spelling is commitTagRE.
 var commitShapedRE = regexp.MustCompile(`^(?:(?:v?[0-9]+(?:[.][0-9]+)+(?:[-+.][0-9A-Za-z]+)*|[A-Za-z][0-9A-Za-z._-]*)[-_+.])?(?:sha-|g)?([0-9a-f]{7,40})$`)
 
+// leadingCommitRE is a full git SHA-1 leading a tag, followed by the image or
+// variant a monorepo build names ("<sha>-web"). Only a full SHA counts there:
+// a short hex run leading a tag is as often a word ("cafe-") as a commit. Its
+// ClickHouse spelling is leadingCommitTagRE.
+var leadingCommitRE = regexp.MustCompile(`^([0-9a-f]{40})[-_.][0-9A-Za-z._-]+$`)
+
 // CommitPrefix returns the commit prefix an image tag could be: the tag itself,
-// or the hex that ends it after "sha-", a version or a branch name. An all-digit
+// the full SHA that leads it before a suffix, or the hex that ends it after
+// "sha-", a version or a branch name. An all-digit
 // prefix is refused: build numbers and dates (20240611) are hex too, and would
 // prefix-match some commit somewhere by chance; so is a "sha256-" tag, which
 // names a digest. Looking like a SHA is a weak signal; only a commit found by
 // ImageCommitMatch links anything.
 func CommitPrefix(tag string) (string, bool) {
-	m := commitShapedRE.FindStringSubmatch(tag)
+	m := leadingCommitRE.FindStringSubmatch(tag)
+	if m == nil {
+		m = commitShapedRE.FindStringSubmatch(tag)
+	}
 	if m == nil || !strings.ContainsAny(m[1], "abcdef") || strings.HasPrefix(strings.ToLower(tag), "sha256") {
 		return "", false
 	}

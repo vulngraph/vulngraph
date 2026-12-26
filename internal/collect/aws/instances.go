@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,6 +92,13 @@ func collectInstances(ctx context.Context, client ec2API, region, accountID stri
 				// EC2 gives an IPv6 address no separate public form: an instance
 				// without a public IPv4 can still be internet-facing through one.
 				meta["ipv6_addresses"] = strings.Join(ipv6Addresses(inst.NetworkInterfaces), ",")
+				// Every private IPv4 address and delegated prefix the interfaces
+				// hold: an EKS pod's address is a secondary address (or within a
+				// prefix) on its node's ENI, and a load balancer's IP target names
+				// it (correlate lb_routing).
+				ips, prefixes := privateIPv4s(inst.NetworkInterfaces)
+				meta[asset.MetaPrivateIPs] = strings.Join(ips, ",")
+				meta[asset.MetaIPv4Prefixes] = strings.Join(prefixes, ",")
 				if inst.State.Name == ec2types.InstanceStateNameStopped {
 					if at, ok := stoppedAt(awssdk.ToString(inst.StateTransitionReason)); ok {
 						meta["stopped_at"] = at.Format(time.RFC3339)
@@ -184,6 +192,26 @@ func ipv6Addresses(nis []ec2types.InstanceNetworkInterface) []string {
 		}
 	}
 	return out
+}
+
+// privateIPv4s returns the private IPv4 addresses and delegated IPv4 prefixes
+// of the attached interfaces, sorted and deduplicated.
+func privateIPv4s(nis []ec2types.InstanceNetworkInterface) (ips, prefixes []string) {
+	for _, ni := range nis {
+		for _, a := range ni.PrivateIpAddresses {
+			if v := awssdk.ToString(a.PrivateIpAddress); v != "" {
+				ips = append(ips, v)
+			}
+		}
+		for _, p := range ni.Ipv4Prefixes {
+			if v := awssdk.ToString(p.Ipv4Prefix); v != "" {
+				prefixes = append(prefixes, v)
+			}
+		}
+	}
+	slices.Sort(ips)
+	slices.Sort(prefixes)
+	return slices.Compact(ips), slices.Compact(prefixes)
 }
 
 // sourceDestCheckDisabled returns the attached interfaces with source/

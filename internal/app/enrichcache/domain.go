@@ -179,7 +179,12 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // detection with no alerting floor says its routine verdict was withdrawn,
 // not that evidence was missing. So stored classes, reasons and scores
 // re-enrich once.
-const LogicVersion = "v33"
+// v34: an instance behind an internet-reached load balancer's IP target group
+// is reached through the pod addresses on its interfaces, and reads reach
+// unknown, never measured unreachable, while an address in the group resolves
+// to no instance; an image tag led by a full commit SHA
+// ("<sha>-<suffix>") is checked as a commit tag. Findings re-enrich once.
+const LogicVersion = "v34"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

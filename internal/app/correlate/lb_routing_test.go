@@ -175,6 +175,34 @@ func TestLoadBalancerRouting_IPTargetsStayInTheirVPC(t *testing.T) {
 	require.Equal(t, map[string]string{testLB + "->i-0here": "443"}, routes(g))
 }
 
+// The live bug: an EKS pod's address is a secondary address (or within a
+// delegated prefix) on its node's ENI, and only the primary was matched, so
+// no IP target of an aws-load-balancer-controller group resolved.
+func TestLoadBalancerRouting_IPTargetsResolveToTheNodeHoldingThem(t *testing.T) {
+	tg := tgAsset(testTG, "ip", "10.12.125.233,10.12.200.7,10.12.99.1", testNLB)
+	tg.AccountID = "111111111111"
+	tg.Metadata["vpc_id"] = "vpc-0a"
+	node := func(id, primary, ips, prefixes string) asset.Asset {
+		return asset.Asset{ID: id, Type: "ec2_instance", AccountID: "111111111111", PrivateIP: primary,
+			Metadata: map[string]string{"vpc_id": "vpc-0a", "private_ips": ips, "ipv4_prefixes": prefixes}}
+	}
+	all := []asset.Asset{
+		lbAsset(testNLB, "network", "", `[{"port":443,"protocol":"TCP","forward":"open","target_groups":["`+testTG+`"]}]`),
+		tg,
+		node("i-0secondary", "10.12.0.4", "10.12.0.4,10.12.125.233", ""),
+		node("i-0prefix", "10.12.0.5", "10.12.0.5", "10.12.200.0/28"),
+		node("i-0other", "10.12.0.6", "10.12.0.6", ""),
+	}
+	want := map[string]string{testNLB + "->i-0secondary": "443", testNLB + "->i-0prefix": "443"}
+	require.Equal(t, want, routes(NewGraph(all)))
+
+	// The staged path loads only the instances a group names, by the same rule.
+	named := lbNamedTargets(all[:2])
+	for _, a := range all[2:] {
+		require.Equal(t, a.ID != "i-0other", named.names(a), a.ID)
+	}
+}
+
 // Unread registrations: the group's instance targets get no edge this sweep
 // (the last sweep's edges stay readable for the freshness window, and the
 // reach overlay serves what the group may hold as unknown), while the ECS

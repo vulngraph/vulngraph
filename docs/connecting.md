@@ -86,7 +86,8 @@ stages and domains, Network Firewall, and the SageMaker, Bedrock AgentCore, Work
 CloudFormation, Step Functions, MQ, SES, Service Catalog, Connect, DataSync, Private CA,
 CodeBuild, Cognito, EMR, AppSync and Elastic Beanstalk listings. Two global listings retire too: IAM
 roles, when the account's role listing read every page, and S3 buckets, when every listed bucket was
-read. A listing that failed or was cut short
+read. A role or bucket retires only once two such listings at least two hours apart both miss it. A
+listing that failed or was cut short
 retires nothing in that region, and a listing retires only rows of the account it read, so a connector
 repointed at another account never retires the old account's inventory. An ECS service's `runs_image` edges are its running images only: when
 its running tasks were all read, edges to images of earlier deployments are removed.

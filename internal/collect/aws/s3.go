@@ -64,11 +64,10 @@ func collectS3(ctx context.Context, cfg map[string]string, accountID string, now
 		log.FromContext(ctx).Warn().Str("account_id", accountID).
 			Msg("s3: account-level Block Public Access unreadable (check s3:GetAccountPublicAccessBlock); buckets graded on their own settings only")
 	}
-	assets, edges, partial, err := collectS3Buckets(ctx, s3.NewFromConfig(awsCfg), acct, accountID, now)
+	read, err := readBuckets(ctx, s3.NewFromConfig(awsCfg), acct, accountID, now)
 	if err != nil {
-		return s3Read{acct: acct}, err
+		return read, err
 	}
-	read := s3Read{edges: edges, partial: partial, bucketsComplete: !partial, acct: acct}
 	// Multi-Region Access Points are account-global like the buckets. A failed
 	// listing loses only them, and flags the sweep partial so their absence
 	// is not read as deletion.
@@ -79,8 +78,18 @@ func collectS3(ctx context.Context, cfg map[string]string, accountID string, now
 		notePartial(ctx, "", "s3 multi-region access points", errorClass(mrapErr))
 		read.partial = true
 	}
-	read.assets = append(assets, mraps...)
+	read.assets = append(read.assets, mraps...)
 	return read, nil
+}
+
+// readBuckets is the bucket half of collectS3: the listing is complete only
+// when collectS3Buckets emitted every bucket it listed.
+func readBuckets(ctx context.Context, client s3API, acct accountBPA, accountID string, now time.Time) (s3Read, error) {
+	assets, edges, partial, err := collectS3Buckets(ctx, client, acct, accountID, now)
+	if err != nil {
+		return s3Read{acct: acct}, err
+	}
+	return s3Read{assets: assets, edges: edges, partial: partial, bucketsComplete: !partial, acct: acct}, nil
 }
 
 // s3Read is one account's S3 read. bucketsComplete says every listed bucket

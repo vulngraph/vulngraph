@@ -36,29 +36,35 @@ func UnresolvedIPTargets(tg Asset, held PrivateAddrIndex) bool {
 }
 
 // forwardedTargetGroups are the target groups a load balancer's listeners
-// forward to (the AWS collector's listener_forwarding). None when the
-// listeners were not read.
-func forwardedTargetGroups(lb Asset) []string {
+// forward to (the AWS collector's listener_forwarding). known is false for an
+// AWS ELBv2 balancer whose key is absent or malformed: its listeners were not
+// all read, so where it forwards is unknown. A classic or non-AWS balancer
+// forwards to no target group.
+func forwardedTargetGroups(lb Asset) (ids []string, known bool) {
+	if lb.Provider != ProviderAWS || lb.Metadata["type"] == "classic" {
+		return nil, true
+	}
 	var listeners []struct {
 		TargetGroups []string `json:"target_groups"`
 	}
-	if err := json.Unmarshal([]byte(lb.Metadata["listener_forwarding"]), &listeners); err != nil {
-		return nil
+	raw, ok := lb.Metadata["listener_forwarding"]
+	if !ok || json.Unmarshal([]byte(raw), &listeners) != nil {
+		return nil, false
 	}
-	var out []string
 	for _, l := range listeners {
-		out = append(out, l.TargetGroups...)
+		ids = append(ids, l.TargetGroups...)
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	slices.Sort(ids)
+	return slices.Compact(ids), true
 }
 
 // unresolvedTargetFloor is why an outward walk holding assets counts only a
 // floor through a target group, or "": a target group it holds, or one a
 // load balancer it holds forwards to, whose registrations were not read, that
 // is not in the inventory, or that registers an address no asset of the walk
-// holds (UnresolvedIPTargets). Traffic reaches whatever holds that address,
-// which the walk did not count, so its zero is not "forwards to nothing".
+// holds (UnresolvedIPTargets); or an AWS ELBv2 balancer whose listeners were
+// not all read. Traffic reaches whatever holds that address, which the walk
+// did not count, so its zero is not "forwards to nothing".
 func (s *Service) unresolvedTargetFloor(ctx context.Context, assets []Asset) (string, error) {
 	held := make(map[string]bool, len(assets))
 	for _, a := range assets {
@@ -71,7 +77,11 @@ func (s *Service) unresolvedTargetFloor(ctx context.Context, assets []Asset) (st
 		case lbTargetGroupType:
 			groups = append(groups, a)
 		case "load_balancer":
-			for _, id := range forwardedTargetGroups(a) {
+			ids, known := forwardedTargetGroups(a)
+			if !known {
+				return graphschema.BlastUnresolvedTargetNote, nil
+			}
+			for _, id := range ids {
 				if !held[id] && !slices.Contains(forwarded, id) {
 					forwarded = append(forwarded, id)
 				}

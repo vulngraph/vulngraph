@@ -20,7 +20,8 @@ const (
 // returns roles only from a listing that read every page, and every such role
 // carries ciem.MetaAWSRoleListingComplete; one role without the mark means
 // the roles did not come from a whole listing, so nothing is claimed and no
-// absent role retires. The caller holds the lock guarding result.
+// absent role retires; nor is an empty listing. The caller holds the lock
+// guarding result.
 func claimRoleListing(result *collect.Result, accountID string, assets []asset.Asset) {
 	if accountID == "" {
 		return
@@ -34,6 +35,12 @@ func claimRoleListing(result *collect.Result, accountID string, assets []asset.A
 			return
 		}
 		n++
+	}
+	// Every real account holds service-linked roles, so an empty listing is
+	// not evidence that its roles are gone: a claim of zero would retire them
+	// all.
+	if n == 0 {
+		return
 	}
 	result.MarkCompleteFor(accountID, globalScopePrefix+iamRolesFamily, []string{"iam_role"}, n)
 }

@@ -37,6 +37,19 @@ type Repo interface {
 // previous outcome (an old "ok") on the Cost page.
 const statusWriteTimeout = 10 * time.Second
 
+// snapshotWriteChunk and snapshotWriteBudget bound the snapshot save and prune
+// of one collection, which run detached from the caller's cancellation
+// (Collect). A management account answers for every member (service x linked
+// account x day x 30 days), which can be hundreds of thousands of rows: each
+// chunk is its own transaction, so a write cut off keeps the chunks it
+// finished. The budget is one deadline for the whole save and prune, so that
+// with the status write (statusWriteTimeout) it ends inside the 60 seconds a
+// stopping worker gets.
+const (
+	snapshotWriteChunk  = 5000
+	snapshotWriteBudget = 40 * time.Second
+)
+
 // Service provides cost data collection and anomaly detection.
 type Service struct {
 	repo Repo
@@ -52,10 +65,13 @@ type Service struct {
 	// usage nil leaves them off.
 	usage    UsageRepo
 	security SecurityThresholds
+	// writeBudget is snapshotWriteBudget; tests shorten it.
+	writeBudget time.Duration
 }
 
 func NewService(repo Repo) *Service {
-	return &Service{repo: repo, now: time.Now, fetchCost: collectaws.FetchCostByService, fetchUsage: collectaws.FetchSecurityUsage}
+	return &Service{repo: repo, now: time.Now, fetchCost: collectaws.FetchCostByService, fetchUsage: collectaws.FetchSecurityUsage,
+		writeBudget: snapshotWriteBudget}
 }
 
 // Collect fetches the last 30 days of daily cost data from AWS Cost Explorer and
@@ -106,13 +122,19 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 		})
 	}
 
-	if err := s.repo.SaveSnapshots(ctx, snaps); err != nil {
+	// The answer is billed and in hand, so a shutdown arriving now (a deploy's
+	// SIGTERM) must not discard it and record a store_error: the write runs
+	// detached from the caller's cancellation, under one deadline for the save
+	// and the prune (snapshotWriteBudget).
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.writeBudget)
+	defer cancel()
+	if err := s.saveSnapshots(ctx, wctx, snaps); err != nil {
 		st.Outcome = OutcomeStoreError
 		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}
-	// Retention only after a good save: a failed collection never shrinks
-	// what is stored.
-	if err := s.repo.PruneSnapshots(ctx, connectorID, SnapshotRetentionDays); err != nil {
+	// Retention only after a whole save: a failed or cut-short collection
+	// never shrinks what is stored.
+	if err := s.repo.PruneSnapshots(wctx, connectorID, SnapshotRetentionDays); err != nil {
 		st.Outcome = OutcomeStoreError
 		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}
@@ -126,6 +148,25 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 		return st, fmt.Errorf("Collect: %w", err)
 	}
 	return st, nil
+}
+
+// saveSnapshots writes a collection's snapshots on wctx in chunks
+// (snapshotWriteChunk). The first chunk is written even when ctx, the
+// caller's, has already ended: the answer is billed. Once ctx has ended no
+// further chunk starts, so a stopping worker finishes the chunk in flight and
+// stops. A save cut short is an error naming the rows left; the next
+// collection writes them.
+func (s *Service) saveSnapshots(ctx, wctx context.Context, snaps []CostSnapshot) error {
+	for start := 0; start < len(snaps); start += snapshotWriteChunk {
+		if start > 0 && ctx.Err() != nil {
+			return fmt.Errorf("saveSnapshots: stopped by shutdown with %d of %d rows unsaved: %w", len(snaps)-start, len(snaps), ctx.Err())
+		}
+		chunk := snaps[start:min(start+snapshotWriteChunk, len(snaps))]
+		if err := s.repo.SaveSnapshots(wctx, chunk); err != nil {
+			return fmt.Errorf("saveSnapshots: %d of %d rows unsaved: %w", len(snaps)-start, len(snaps), err)
+		}
+	}
+	return nil
 }
 
 // RecordStatus stores a collection outcome the Service could not observe itself

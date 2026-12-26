@@ -13,6 +13,8 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/require"
+
+	collectaws "github.com/vulngraph/vulngraph/internal/collect/aws"
 )
 
 // fakeRepo is a Repo whose SaveSnapshots records what it was given, so the
@@ -28,14 +30,34 @@ type fakeRepo struct {
 	statusErr error
 	// statusCtxErr is the context error SaveStatus saw, so a test can tell a
 	// write that ran on a cancelled context.
-	statusCtxErr  error
+	statusCtxErr error
+	// saveCtxErr is the context error SaveSnapshots saw.
+	saveCtxErr error
+	saveCalls  int
+	// saveDelay is how long one SaveSnapshots call takes, cut short by its
+	// context; onSave runs after each call.
+	saveDelay     time.Duration
+	onSave        func()
+	pruneCalls    int
 	run           RunState
 	runSaved      []RunState
 	connectors    []ConnectorRef
 	connectorsErr error
 }
 
-func (f *fakeRepo) SaveSnapshots(_ context.Context, snaps []CostSnapshot) error {
+func (f *fakeRepo) SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error {
+	f.saveCtxErr = ctx.Err()
+	f.saveCalls++
+	if f.onSave != nil {
+		defer f.onSave()
+	}
+	if f.saveDelay > 0 {
+		select {
+		case <-time.After(f.saveDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if f.saveEr != nil {
 		return f.saveEr
 	}
@@ -51,7 +73,10 @@ func (f *fakeRepo) ListWindow(context.Context, int) ([]CostSnapshot, error) {
 	return f.recent, f.recentErr
 }
 
-func (f *fakeRepo) PruneSnapshots(context.Context, string, int) error { return nil }
+func (f *fakeRepo) PruneSnapshots(context.Context, string, int) error {
+	f.pruneCalls++
+	return nil
+}
 
 func (f *fakeRepo) AWSConnectors(context.Context) ([]ConnectorRef, error) {
 	return f.connectors, f.connectorsErr
@@ -367,6 +392,88 @@ func expiredCtx(t *testing.T) context.Context {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// A shutdown that lands after Cost Explorer answered does not discard the
+// billed answer as a store_error: the snapshots are written on a context the
+// cancellation does not reach (live: "Collect: SaveSnapshots: context
+// canceled" on a deploy's SIGTERM).
+func TestCollect_ShutdownAfterTheAnswerStillStoresIt(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	ctx, cancel := context.WithCancel(context.Background())
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) {
+		cancel() // SIGTERM arrives with the answer in hand
+		return []collectaws.CostEntry{{AccountID: "123456789012", Service: "Amazon EC2", CostUSD: 4.2, Date: day}}, nil
+	}
+	st, err := svc.Collect(ctx, "c-1", "123456789012", awssdk.Config{Region: "us-east-1"})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeOK, st.Outcome)
+	require.NoError(t, repo.saveCtxErr, "the snapshot write ran on the cancelled context")
+	require.Len(t, repo.saved, 1)
+	require.Equal(t, OutcomeOK, repo.statuses["c-1"].Outcome)
+}
+
+// A management account's answer can be hundreds of thousands of rows: it is
+// saved in bounded chunks, each its own write, so one deadline cannot cost
+// the whole collection.
+func TestCollect_LargeAnswerIsSavedInChunks(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	entries := make([]collectaws.CostEntry, 2*snapshotWriteChunk+1)
+	for i := range entries {
+		entries[i] = collectaws.CostEntry{AccountID: fmt.Sprintf("%012d", i), Service: "Amazon EC2", CostUSD: 1, Date: day}
+	}
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) { return entries, nil }
+	st, err := svc.Collect(context.Background(), "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeOK, st.Outcome)
+	require.Equal(t, 3, repo.saveCalls)
+	require.Len(t, repo.saved, len(entries))
+}
+
+// largeAnswer is a Cost Explorer answer of n snapshot chunks.
+func largeAnswer(n int) []collectaws.CostEntry {
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	entries := make([]collectaws.CostEntry, n*snapshotWriteChunk)
+	for i := range entries {
+		entries[i] = collectaws.CostEntry{AccountID: fmt.Sprintf("%012d", i), Service: "Amazon EC2", CostUSD: 1, Date: day}
+	}
+	return entries
+}
+
+// A shutdown during a chunked save lets the chunk in flight finish and starts
+// no other: a stopping worker has 60 seconds, and every further chunk would
+// run past them. The save is reported unfinished and nothing is pruned.
+func TestCollect_ShutdownStopsTheSaveAfterTheChunkInFlight(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	repo := &fakeRepo{onSave: cancel}
+	svc := NewService(repo)
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) { return largeAnswer(3), nil }
+	st, err := svc.Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.ErrorContains(t, err, "unsaved")
+	require.Equal(t, OutcomeStoreError, st.Outcome)
+	require.Equal(t, 1, repo.saveCalls, "only the chunk in flight is written")
+	require.Len(t, repo.saved, snapshotWriteChunk)
+	require.Zero(t, repo.pruneCalls, "a save cut short prunes nothing")
+}
+
+// The save and prune share one deadline, so a slow store cannot hold a
+// stopping worker one bound per chunk.
+func TestCollect_SaveStopsAtItsBudget(t *testing.T) {
+	repo := &fakeRepo{saveDelay: 40 * time.Millisecond}
+	svc := NewService(repo)
+	svc.writeBudget = 100 * time.Millisecond
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) { return largeAnswer(10), nil }
+	began := time.Now()
+	st, err := svc.Collect(context.Background(), "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.Error(t, err)
+	require.Equal(t, OutcomeStoreError, st.Outcome)
+	require.Less(t, time.Since(began), time.Second, "the save ran past its budget")
+	require.LessOrEqual(t, repo.saveCalls, 3)
+	require.Zero(t, repo.pruneCalls)
 }
 
 // A cancelled call (a deploy's shutdown) is not a Cost Explorer failure: it

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 type fakeImageScanner struct {
@@ -688,6 +689,27 @@ func TestTruncatedOutcome(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+// A hop holds the worker's one heavy admission slot (worklimit.Bulk) for its
+// whole budget, and correlate waits behind it for that slot. Hour-long hops
+// that ran out of time held correlate back an hour each. A hop is bounded so a
+// waiting correlate is admitted within one hop, and the chain still scans
+// about as long per daily tick and ends before its digests are due again.
+func TestImageVulnHopYieldsTheHeavySlot(t *testing.T) {
+	class, managed := capacityClass(RefreshImageVulnArgs{}.Kind())
+	require.True(t, managed)
+	require.Equal(t, worklimit.Bulk, class)
+	w := ImageVulnWorker{}
+	require.LessOrEqual(t, w.Timeout(nil), 25*time.Minute, "a hop holds the heavy slot correlate needs")
+	scanning := time.Duration(maxSweepHops) * (w.executionBudget() - sweepDeadlineMargin)
+	require.GreaterOrEqual(t, scanning, 6*time.Hour, "the chain must still scan the estate per tick")
+	// The bound leaves out admission waits, which have no ceiling: a chain held
+	// back long enough runs past imageRescanAfter. That costs no coverage, as
+	// the cursor still takes the oldest digests first; the next tick's chain
+	// simply starts on digests the running one already reached.
+	require.Less(t, time.Duration(maxSweepHops)*(w.executionBudget()+sweepChainDelay), imageRescanAfter,
+		"the chain must end before the digests it scanned first are due again")
 }
 
 // A sweep truncated after doing real work must report SUCCESS. This is the

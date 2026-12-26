@@ -277,6 +277,9 @@ func (r *PGRepo) CollectingAsset(ctx context.Context, assetID string) ([]string,
 // On insert: records first_seen_at=now(), curr values, change_count=0.
 // On conflict (same connector+asset): if hash changed, rotates curr→prev, bumps
 // change_count, and updates last_changed_at; otherwise just refreshes curr values.
+// A stored empty hash is a row a failed sync recorded for an asset it wrote
+// (jobs.recordLandedAssets), not a stored version: the first real hash over it
+// is the asset's first write, so drift still reads it as new.
 // An unread public IP ($8) keeps the stored address, so drift never reports
 // the loss of an exposure the collector simply could not see. A stored name
 // that was only the asset's ID standing in for one ($10, idPlaceholderNames)
@@ -293,11 +296,11 @@ ON CONFLICT (connector_id, asset_id) DO UPDATE SET
     asset_type      = $6,
     region          = $7,
     account_id      = $9,
-    last_changed_at = CASE WHEN connector_asset_hashes.hash != $3 THEN now()                              ELSE connector_asset_hashes.last_changed_at END,
-    prev_public_ip  = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_public_ip ELSE connector_asset_hashes.prev_public_ip  END,
-    prev_name       = CASE WHEN connector_asset_hashes.hash != $3 AND connector_asset_hashes.curr_name = ANY($10::text[]) THEN $5
-                           WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.curr_name      ELSE connector_asset_hashes.prev_name        END,
-    change_count    = CASE WHEN connector_asset_hashes.hash != $3 THEN connector_asset_hashes.change_count + 1 ELSE connector_asset_hashes.change_count   END
+    last_changed_at = CASE WHEN connector_asset_hashes.hash NOT IN ('', $3) THEN now()                              ELSE connector_asset_hashes.last_changed_at END,
+    prev_public_ip  = CASE WHEN connector_asset_hashes.hash NOT IN ('', $3) THEN connector_asset_hashes.curr_public_ip ELSE connector_asset_hashes.prev_public_ip  END,
+    prev_name       = CASE WHEN connector_asset_hashes.hash NOT IN ('', $3) AND connector_asset_hashes.curr_name = ANY($10::text[]) THEN $5
+                           WHEN connector_asset_hashes.hash NOT IN ('', $3) THEN connector_asset_hashes.curr_name      ELSE connector_asset_hashes.prev_name        END,
+    change_count    = CASE WHEN connector_asset_hashes.hash NOT IN ('', $3) THEN connector_asset_hashes.change_count + 1 ELSE connector_asset_hashes.change_count   END
 `
 
 func (r *PGRepo) UpsertAssetHashEntries(ctx context.Context, connectorID string, entries []AssetHashEntry) error {

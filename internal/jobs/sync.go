@@ -284,6 +284,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// block can reference them without re-declaring inside the inner else scope.
 	var toIngest []asset.Asset
 	var currentHashes map[string]connector.StoredAssetHash
+	// landed: the assets new to this sweep that its inventory write stored
+	// (recordLandedAssets).
+	var landed []asset.Asset
 	// Observe-only deletion signal: how many stored asset hashes this sweep did
 	// not see, whether or not reconciliation was allowed to act on them.
 	// candidatesKnown stays false when the stored set was never loaded, so an
@@ -406,18 +409,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 					Str("connector_id", c.ID).Msg("sync: asset diff failed, falling back to full write")
 				toIngest = res.Assets
 			} else {
-				changedAssetIDs = make(map[string]bool)
 				var changedExistingIDs []string // existed before AND changed — diffable
-				for _, a := range res.Assets {
-					h, exists := currentHashes[a.ID]
-					if !exists || h.Hash != asset.ContentHash(a) {
-						toIngest = append(toIngest, a)
-						changedAssetIDs[a.ID] = true
-						if exists {
-							changedExistingIDs = append(changedExistingIDs, a.ID)
-						}
-					}
-				}
+				toIngest, changedAssetIDs, changedExistingIDs = diffAssets(res.Assets, currentHashes)
 				// Per-field change log: fetch the pre-write versions of changed
 				// assets, diff against the new ones, and append to the audit log so
 				// the drift timeline can show exactly what changed. Best-effort.
@@ -437,6 +430,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			stopWrite := phases.time(&phases.write)
 			stamped, runErr = w.assets.IngestStamped(connectorLoadSet(ctx, c.ID), restampLastSeen(res.Assets, time.Now()), res.Edges)
 			stopWrite()
+			if runErr == nil {
+				landed = newAssets(toIngest, currentHashes)
+			}
 		}
 	}
 
@@ -628,6 +624,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if entries := hashEntries(toIngest, res.Assets, currentHashes); len(entries) > 0 {
 			if err := w.connectors.UpsertAssetHashEntries(ctx, c.ID, entries); err != nil {
 				logger.Warn().Err(err).Str("connector_id", c.ID).Msg("sync: hash upsert failed")
+			} else {
+				landed = nil
 			}
 		}
 
@@ -667,6 +665,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	runErr = syncOutcome(ctx, runErr)
+	if runErr != nil {
+		recordLandedAssets(ctx, w.connectors, c.ID, landed)
+	}
 	// Observe-only (nothing is deleted or resolved off the back of this): publish
 	// which collector scopes proved a complete enumeration this sweep, and how
 	// much stored inventory the sweep would have judged deleted. Only on a

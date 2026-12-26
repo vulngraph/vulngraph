@@ -472,6 +472,51 @@ func TestPGRepo_PlaceholderNameResolvingIsNoRename(t *testing.T) {
 	require.Equal(t, "example-staging", prev, "a real rename still rotates")
 }
 
+// A row a failed sync recorded with no content hash (the jobs package's
+// recordLandedAssets) is not a stored version: the first real write over it
+// is the asset's first write, so drift still reads it as new (change_count 0)
+// and rotates no name or address into prev_*. A later real change counts.
+func TestPGRepo_EmptyHashRowIsAFirstWrite(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	cipher, err := NewCipher(testKey(t))
+	require.NoError(t, err)
+	svc := NewService(NewPGRepo(pool), cipher)
+	suffix := time.Now().Format("150405.000000")
+	c, err := svc.Create(ctx, TypeAWS, "landed-"+suffix, map[string]string{"role_arn": "arn:aws:iam::1:role/x", "region": "eu-west-1"}, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pool.Exec(ctx, "DELETE FROM connectors WHERE id = $1", c.ID)
+		require.NoError(t, err)
+	})
+	id := "lt-" + suffix
+	row := func() (count int, prevName, prevIP string) {
+		require.NoError(t, pool.QueryRow(ctx,
+			"SELECT change_count, prev_name, prev_public_ip FROM connector_asset_hashes WHERE connector_id = $1 AND asset_id = $2",
+			c.ID, id).Scan(&count, &prevName, &prevIP))
+		return count, prevName, prevIP
+	}
+
+	entry := AssetHashEntry{AssetID: id, AssetName: "tmpl", PubIP: "20.1.2.3", AssetType: "launch_template", Region: "us-east-2"}
+	placeholder := entry
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{placeholder}))
+	entry.Hash = "h1"
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{entry}))
+	count, prevName, prevIP := row()
+	require.Zero(t, count, "the first real hash over an empty one is no change")
+	require.Empty(t, prevName)
+	require.Empty(t, prevIP)
+
+	entry.Hash, entry.AssetName = "h2", "renamed"
+	require.NoError(t, svc.UpsertAssetHashEntries(ctx, c.ID, []AssetHashEntry{entry}))
+	count, prevName, _ = row()
+	require.Equal(t, 1, count, "a real change still counts")
+	require.Equal(t, "tmpl", prevName)
+}
+
 func TestPGRepo_DiskScanMode(t *testing.T) {
 	ctx := context.Background()
 	dsn := os.Getenv("CONNECTOR_TEST_PG_DSN")

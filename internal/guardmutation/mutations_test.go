@@ -17485,6 +17485,102 @@ var mutations = []Mutation{
 		New:  "\tvar shared struct {\n\t\tSnoozes int `json:\"snoozes\"`\n\t}\n\t_ = json.Unmarshal(job.Metadata, &shared)\n\tdone := shared.Snoozes\n",
 		Why:  "the cap reads River's shared snoozes count, so a healthy job that capacity admission or its own worker snoozed 60 times fails on its first rescue-only fetch and can be discarded",
 	},
+	{
+		Guard: "TestCollect_ShutdownAfterTheAnswerStillStoresIt", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.writeBudget)\n",
+		New:  "\twctx, cancel := context.WithTimeout(ctx, s.writeBudget)\n",
+		Why: "a deploy's shutdown after Cost Explorer answered discards the billed answer and records a " +
+			"store_error (\"Collect: SaveSnapshots: context canceled\")",
+	},
+	{
+		Guard: "TestImageVulnHopYieldsTheHeavySlot", Pkg: "./internal/jobs",
+		File: "internal/jobs/imagevuln.go",
+		Old:  "const imageHopBudget = 20 * time.Minute\n",
+		New:  "const imageHopBudget = time.Hour\n",
+		Why:  "an image-vuln hop holds the one heavy admission slot for an hour and correlate waits behind it",
+	},
+	{
+		Guard: "TestErrorClass", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/partial_notes.go",
+		Old:  "\t\tif action := deniedAction(err); action != \"\" {\n",
+		New:  "\t\tif action := \"\"; action != \"\" {\n",
+		Why:  "a connector note says access was denied without naming the permission the role lacks",
+	},
+	{
+		Guard: "TestRecordLandedAssets_NewAssetsOfAFailedSyncCanBeRetired", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)\n",
+		New:  "\twctx, cancel := context.WithTimeout(ctx, budget)\n",
+		Why: "a sync cut off by shutdown after its inventory write records no hash for its new assets, so they " +
+			"are never deletion candidates and stay in the inventory after the resource is gone",
+	},
+	{
+		Guard: "TestUpsertAssetHashEntry_EmptyHashIsAFirstWrite", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/repo.go",
+		Old:  "    change_count    = CASE WHEN connector_asset_hashes.hash NOT IN ('', $3) THEN",
+		New:  "    change_count    = CASE WHEN connector_asset_hashes.hash != $3 THEN",
+		Why: "the first real hash over a failed sync's empty row bumps change_count, so the drift feed never " +
+			"lists the asset as new",
+	},
+	{
+		Guard: "TestSyncWorkRecordsLandedAssetsOnFailure", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "\t\trecordLandedAssets(ctx, w.connectors, c.ID, landed)\n",
+		New:  "\t\t_ = landed\n",
+		Why: "a sync that failed after its inventory write records no hash for its new assets, so they are " +
+			"never deletion candidates and stay in the inventory after the resource is gone",
+	},
+	{
+		Guard: "TestPlaceholderRowsReadAsNew", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\treturn ok && h.Hash != \"\"\n",
+		New:  "\treturn ok || h.Hash != \"\"\n",
+		Why: "an asset a failed sync recorded with no content hash reads as known: the change log diffs it " +
+			"against no stored version and a vulnerable new package waits a day for the advisory match",
+	},
+	{
+		Guard: "TestRecordLandedAssets_Chunks", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "const landedHashChunk = 2000\n",
+		New:  "const landedHashChunk = 1 << 30\n",
+		Why:  "a failed first sync of a large estate writes every row in one call, which a large estate cannot finish before its deadline",
+	},
+	{
+		Guard: "TestCollect_LargeAnswerIsSavedInChunks", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\tsnapshotWriteChunk  = 5000\n",
+		New:  "\tsnapshotWriteChunk   = 1 << 30\n",
+		Why:  "a management account's answer is saved in one write under one bound, so a deadline loses all of it",
+	},
+	{
+		Guard: "TestCollect_ShutdownStopsTheSaveAfterTheChunkInFlight", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\t\tif start > 0 && ctx.Err() != nil {\n",
+		New:  "\t\tif start > 0 && false {\n",
+		Why:  "a stopping worker keeps saving cost chunks after SIGTERM and runs past the 60 seconds it has",
+	},
+	{
+		Guard: "TestCollect_SaveStopsAtItsBudget", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\t\tif err := s.repo.SaveSnapshots(wctx, chunk); err != nil {\n",
+		New:  "\t\tif err := s.repo.SaveSnapshots(context.WithoutCancel(wctx), chunk); err != nil {\n",
+		Why:  "the cost save has no overall deadline, so a slow store holds a stopping worker past its stop timeout",
+	},
+	{
+		Guard: "TestRecordLandedAssets_ShutdownStopsAfterTheFirstChunk", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\t\tif start > 0 && ctx.Err() != nil {\n",
+		New:  "\t\tif start > 0 && false {\n",
+		Why:  "a stopping worker keeps recording a failed sync's assets after SIGTERM and runs past the 60 seconds it has",
+	},
+	{
+		Guard: "TestRecordLandedAssets_StopsAtItsBudget", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\t\tif err := store.UpsertAssetHashEntries(wctx, connectorID, chunk); err != nil {\n",
+		New:  "\t\tif err := store.UpsertAssetHashEntries(context.WithoutCancel(wctx), connectorID, chunk); err != nil {\n",
+		Why:  "the landed-asset write has no overall deadline, so a slow store holds a stopping worker past its stop timeout",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

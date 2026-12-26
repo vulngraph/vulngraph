@@ -58,8 +58,9 @@ const imageRescanAfter = 20 * time.Hour
 // which typical throughput reaches in a few hops. The cap is the backstop for the
 // case where it does not — a registry slow enough that a hop covers almost
 // nothing must not turn the content-scan lane (one worker) into a permanent
-// image-pull loop.
-const maxSweepHops = 8
+// image-pull loop. 24 short hops scan about as long as the 8 hour-long hops
+// they replaced (imageHopBudget).
+const maxSweepHops = 24
 
 // sweepChainDelay paces the continuation, so the chain does not pull from the
 // registries back to back, and is short enough that the whole estate is still
@@ -238,8 +239,15 @@ type ImageBaseRecorder interface {
 	RecordImageBases(ctx context.Context, bases []asset.ImageBase) error
 }
 
-// The sweep stops at sweepDeadlineMargin before its one-hour execution deadline.
-func (ImageVulnWorker) executionBudget() time.Duration { return time.Hour }
+// imageHopBudget is one hop's execution budget. A hop holds the worker's one
+// heavy admission slot (worklimit.Bulk) for all of it, and correlate waits
+// behind it for that slot: at an hour a hop held correlate back an hour at a
+// time. A hop that runs out yields the slot and chains the next one
+// (chainNextHop), so the waiting correlate goes first.
+const imageHopBudget = 20 * time.Minute
+
+// The sweep stops at sweepDeadlineMargin before its execution deadline.
+func (ImageVulnWorker) executionBudget() time.Duration { return imageHopBudget }
 
 func (w ImageVulnWorker) Timeout(_ *river.Job[RefreshImageVulnArgs]) time.Duration {
 	return w.executionBudget() + longJobAdmissionSlack

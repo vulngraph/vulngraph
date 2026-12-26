@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // privescCounter is the narrow ClickHouse read behind the fingerprint's
@@ -39,6 +40,10 @@ func preloadPrivescPage(ctx context.Context, counter privescCounter, resourceIDs
 		page.read[id] = true
 	}
 	page.counts, page.err = counter.OpenPrivescCounts(ctx, resourceIDs)
+	if page.err != nil {
+		log.FromContext(ctx).Warn().Err(page.err).Int("resources", len(resourceIDs)).
+			Msg("enrich: privesc page read failed; the page's privesc buckets stay unmeasured")
+	}
 	return context.WithValue(ctx, privescPageKey{}, page)
 }
 

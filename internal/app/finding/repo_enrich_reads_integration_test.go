@@ -15,24 +15,23 @@ import (
 // The narrow enrich reads answer what the hydrated readers would: the latest
 // row of every id decides, under any source.
 func TestEnrichReadsLatestRowDecides(t *testing.T) {
-	if os.Getenv("TEST_CLICKHOUSE_URL") == "" || os.Getenv("TEST_CLICKHOUSE_ADMIN_URL") == "" {
-		t.Skip("requires isolated migrated ClickHouse")
+	if os.Getenv("TEST_CLICKHOUSE_URL") == "" {
+		t.Skip("requires migrated ClickHouse")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	ch, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_URL"), 2)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ch.Close() })
-	admin, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_ADMIN_URL"), 1)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = admin.Close() })
 
+	// Every row this test writes carries prefix, so it shares the database
+	// with other tests and removes only its own rows.
 	const prefix = "enrich-reads-test-"
 	t.Cleanup(func() {
 		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()
 		for _, table := range []string{"findings", "finding_enrichment"} {
-			require.NoError(t, admin.Exec(cleanup, "DELETE FROM "+table+" WHERE startsWith(id,'"+prefix+"') SETTINGS mutations_sync=1"))
+			require.NoError(t, ch.Exec(cleanup, "DELETE FROM "+table+" WHERE startsWith(id,'"+prefix+"') SETTINGS mutations_sync=1"))
 		}
 	})
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -54,18 +53,23 @@ func TestEnrichReadsLatestRowDecides(t *testing.T) {
 	write("moved-here", "cspm", PrivescType, "a", 2, time.Time{})
 	write("cve", "osv", "vulnerability", "a", 1, time.Time{})
 	write("only-b", "cspm", PrivescType, "b", 3, time.Time{})
+	write("retyped-away", "cspm", PrivescType, "a", 1, time.Time{})
+	write("retyped-away", "cspm", "vulnerability", "a", 2, time.Time{})
+	write("retyped-onto", "cspm", "vulnerability", "a", 1, time.Time{})
+	write("retyped-onto", "cspm", PrivescType, "a", 2, time.Time{})
+	write("alert-only", AlertOnlySource, PrivescType, "a", 1, time.Time{})
 
 	counts, err := r.OpenPrivescCounts(ctx, []string{prefix + "a", prefix + "b", prefix + "none"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]int{prefix + "a": 3, prefix + "b": 2}, counts,
-		"a: open, open-2, moved-here; b: moved-off, only-b")
+	require.Equal(t, map[string]int{prefix + "a": 4, prefix + "b": 2}, counts,
+		"a: open, open-2, moved-here, retyped-onto; b: moved-off, only-b")
 
 	// The hydrated reader agrees.
 	full, err := r.ByResourceIDs(ctx, []string{prefix + "a", prefix + "b"})
 	require.NoError(t, err)
 	want := map[string]int{}
 	for _, f := range full {
-		if f.Type == PrivescType && !f.Resolved() {
+		if f.Type == PrivescType && !f.Resolved() && !f.AlertOnly() {
 			want[f.ResourceID]++
 		}
 	}

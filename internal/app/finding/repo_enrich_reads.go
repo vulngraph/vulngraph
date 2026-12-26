@@ -23,7 +23,8 @@ const enrichReadTimeout = 20 * time.Second
 // has no candidates at all. The outer read then collapses ALL versions of each
 // candidate, under any source, so an id whose latest row moved off the
 // resource, changed type or was resolved does not count: the latest row
-// decides. Only the four columns that decide are read, never the wide ones.
+// decides. Only six narrow columns are read (id, source, resource_id, type,
+// resolved_at, synced_at), never the wide ones.
 //
 // The resource list binds twice, in text order. The cur_ aliases differ from
 // the column names so no aggregate argument resolves to its own alias.

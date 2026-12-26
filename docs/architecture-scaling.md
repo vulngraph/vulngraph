@@ -150,7 +150,7 @@ many of its findings share a resource:
 | read | how often | what it reads |
 |---|---|---|
 | hydrate | once per source on the page | the page's findings, every column scoring uses |
-| privilege-escalation counts | once per page, for the resources the graph cannot answer (a package, a resource not loaded) | `id`, `resource_id`, `type` and `resolved_at` of the resources' `ciem_privesc` findings |
+| privilege-escalation counts | once per page, for the resources the graph cannot answer (a package, a resource not loaded) | six narrow columns (`id`, `source`, `resource_id`, `type`, `resolved_at`, `synced_at`) of the resources' `ciem_privesc` findings |
 | known-exploited flags | once per page, just before the scores are written | `finding_enrichment.known_exploited` of the page's CVE findings; never the `findings` rows |
 | resolution recheck | once per page, for its alertable findings | those findings |
 

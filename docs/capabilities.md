@@ -8,7 +8,7 @@ code wins.
 ## Asset graph
 
 Collectors cover AWS most deeply, with narrower coverage of GCP, Azure, GitHub
-and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud inventories buckets, Compute instances, Kubernetes Engine clusters, volumes, file systems, networking, Vault keys, IAM users and policies, and tenancy settings.
+and Kubernetes (the cluster the worker runs in, or an EKS cluster read from outside), plus Okta and Google Workspace identity. Oracle Cloud inventories buckets, Compute instances, Kubernetes Engine clusters, volumes, file systems, networking, Vault keys, IAM users and policies, and tenancy settings.
 44 posture checks map to the CIS Oracle Cloud Infrastructure Foundations Benchmark 3.1.2
 ([posture checks](#posture-checks-and-ciem)), and the graph can show a possible primary IPv4
 path to an instance through its VCN. Cloudflare inventories the DNS records of one zone or of every zone in an account, optionally Access applications with their

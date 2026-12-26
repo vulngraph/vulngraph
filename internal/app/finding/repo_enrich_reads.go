@@ -187,7 +187,7 @@ func (r *CHRepo) openByChecksBatch(ctx context.Context, source string, checkIDs,
 	qCtx, cancel := context.WithTimeout(ctx, enrichReadTimeout)
 	defer cancel()
 	keys, checkArgs := dbutil.CHIn(checkIDs)
-	args := slices.Concat([]any{metadataKeys, source, source}, checkArgs, checkArgs, []any{source}, checkArgs, []any{MaxCheckMembers + 1})
+	args := slices.Concat([]any{metadataKeys, source, source}, checkArgs, checkArgs, []any{source}, checkArgs, []any{r.checkMembers + 1})
 	for _, c := range checkIDs {
 		out[c] = CheckListing{}
 	}
@@ -198,7 +198,7 @@ func (r *CHRepo) openByChecksBatch(ctx context.Context, source string, checkIDs,
 				return fmt.Errorf("scan: %w", err)
 			}
 			l := out[m.CheckID]
-			if len(l.Members) == MaxCheckMembers {
+			if len(l.Members) == r.checkMembers {
 				l.Truncated = true
 			} else {
 				l.Members = append(l.Members, m)

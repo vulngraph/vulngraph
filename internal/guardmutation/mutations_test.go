@@ -6120,6 +6120,13 @@ var mutations = []Mutation{
 		Why:  "a capped fleet listing can still carry the package, though an unlisted fleet may hold a lower band",
 	},
 	{
+		Guard: "TestCheckMemberCapDefaultsToMaxCheckMembers", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/repo.go",
+		Old:  "now: time.Now, checkMembers: MaxCheckMembers}",
+		New:  "now: time.Now, checkMembers: MaxCheckMembers - 1}",
+		Why:  "production lists one fleet finding fewer than the cap it reports, so a check exactly at MaxCheckMembers reads as Truncated",
+	},
+	{
 		Guard: "TestOpenByChecksAndResolutionStates", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/service_enrich_reads.go",
 		Old:  "\t\treturn nil, fmt.Errorf(\"OpenByChecks: %w\", err)\n",

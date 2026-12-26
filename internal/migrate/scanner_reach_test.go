@@ -33,7 +33,7 @@ const module = "github.com/vulngraph/vulngraph/"
 // point, its job workers, and every domain the scanner runs SQL through.
 var scannerSourcePkgs = []string{
 	"cmd/graph", "internal/jobs", "internal/migrate", "internal/app/asset",
-	"internal/app/finding", "internal/app/enrichcache", "internal/app/explore", "internal/app/diskscan", "internal/db/sqlcgen",
+	"internal/app/finding", "internal/app/enrichcache", "internal/jobs/enrichwork", "internal/app/explore", "internal/app/diskscan", "internal/db/sqlcgen",
 }
 
 // scannerOpaquePkgs are the module packages the scanner's code calls into

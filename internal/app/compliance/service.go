@@ -527,8 +527,8 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 	var probes []ProbeSet
 	for _, id := range ids {
 		if chk, ok := s.registry.ByID(id); ok {
-			if chk.AssetType != "" {
-				typeSet[chk.AssetType] = true
+			for _, t := range chk.AssetTypes() {
+				typeSet[t] = true
 			}
 			for _, k := range chk.RequiredKeys {
 				keySet[k] = true
@@ -558,7 +558,13 @@ func (s *Service) evidenceSpec(ids []string) EvidenceSpec {
 			}
 			if len(chk.RequiredKeys) > 1 && !seen[id] {
 				seen[id] = true
-				probes = append(probes, ProbeSet{Provider: string(chk.Provider), Type: chk.AssetType, Keys: slices.Sorted(slices.Values(chk.RequiredKeys))})
+				types := chk.AssetTypes()
+				if types == nil {
+					types = []string{""}
+				}
+				for _, t := range types {
+					probes = append(probes, ProbeSet{Provider: string(chk.Provider), Type: t, Keys: slices.Sorted(slices.Values(chk.RequiredKeys))})
+				}
 			}
 		} else if sc, ok := ciemScopeFor(id); ok {
 			for _, t := range sc.types {

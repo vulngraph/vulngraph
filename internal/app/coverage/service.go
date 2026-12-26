@@ -210,8 +210,8 @@ func (i *index) indexRegistry() {
 			i.keyReaders[k] = appendUnique(i.keyReaders[k], c.ID)
 		}
 		provider := string(c.Provider)
-		types := []string{c.AssetType}
-		if c.AssetType == "" {
+		types := c.AssetTypes()
+		if types == nil {
 			types = i.typesOfProvider(provider)
 		}
 		for _, t := range types {
@@ -312,7 +312,7 @@ func (i *index) buildCheckFacts() {
 			f.EvidenceKnown = true
 			f.OpenFindings = i.facts.CheckOpen[c.ID]
 			f.EvidenceKeys, f.SuppressorKeys = i.splitKeys(c)
-			f.Applicable, f.WorstKey, f.WorstKeyPresent = i.evidence(string(c.Provider), c.AssetType, f.EvidenceKeys)
+			f.Applicable, f.WorstKey, f.WorstKeyPresent = i.evidence(string(c.Provider), c.AssetTypes(), f.EvidenceKeys)
 		}
 		out = append(out, f)
 		i.checkFactByID[f.ID] = f
@@ -356,9 +356,8 @@ func (i *index) splitKeys(c checks.Check) (evidence, suppressor []string) {
 
 // evidence returns how many fresh assets a check applies to and which of its
 // evidence-bearing required keys is present on the fewest of them.
-func (i *index) evidence(provider, assetType string, keys []string) (applicable uint64, worstKey string, worstPresent uint64) {
-	types := []string{assetType}
-	if assetType == "" {
+func (i *index) evidence(provider string, types, keys []string) (applicable uint64, worstKey string, worstPresent uint64) {
+	if types == nil {
 		types = i.typesOfProvider(provider)
 	}
 	for _, t := range types {

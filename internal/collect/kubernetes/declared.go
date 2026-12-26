@@ -26,13 +26,8 @@ var declaredRuntimeKeys = []string{"pod_uid", "node", "pod_created_at", "image_i
 // phase is empty, which checks treat as a pod that may be running: a declared
 // pod is evaluated as a live one.
 func DeclaredPod(namespace, name string, tmpl corev1.PodTemplateSpec, ownerKind, ownerName string) asset.Asset {
-	pod := corev1.Pod{ObjectMeta: tmpl.ObjectMeta, Spec: tmpl.Spec}
-	pod.Namespace, pod.Name = namespace, name
-	a, _, _ := podAsset(pod, "", time.Time{})
-	for _, k := range declaredRuntimeKeys {
-		delete(a.Metadata, k)
-	}
-	a.Metadata["phase"] = ""
+	a := asset.Asset{Name: name, Type: "k8s_pod", Provider: asset.ProviderKubernetes, Tags: tmpl.Labels,
+		Metadata: templateMetadata(namespace, name, tmpl)}
 	if namespace == "" {
 		// Applied into whatever namespace the apply names: not known here.
 		delete(a.Metadata, "namespace")
@@ -40,7 +35,6 @@ func DeclaredPod(namespace, name string, tmpl corev1.PodTemplateSpec, ownerKind,
 	if ownerKind != "" {
 		a.Metadata["owner_kind"], a.Metadata["owner_name"] = ownerKind, ownerName
 	}
-	a.ID, a.Region, a.DiscoveredAt, a.LastSeen = "", "", time.Time{}, time.Time{}
 	return a
 }
 

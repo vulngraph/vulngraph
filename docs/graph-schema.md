@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `01b00523661da9c9`.
+Schema fingerprint: `96f2f768ef98d294`.
 
 ## Query rules
 
@@ -110,9 +110,9 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 
 ### K8sWorkload
 
-k8s_pod, k8s_deployment, k8s_daemonset, k8s_statefulset, k8s_job, k8s_service_account (NOT Asset).
+k8s_pod, k8s_deployment, k8s_daemonset, k8s_statefulset, k8s_job, k8s_cronjob, k8s_service_account (NOT Asset).
 
-Asset types: `k8s_pod`, `k8s_deployment`, `k8s_daemonset`, `k8s_statefulset`, `k8s_job`, `k8s_service_account`.
+Asset types: `k8s_pod`, `k8s_deployment`, `k8s_daemonset`, `k8s_statefulset`, `k8s_job`, `k8s_cronjob`, `k8s_service_account`.
 
 | Property | Type | Meaning | Values |
 | --- | --- | --- | --- |

@@ -111,6 +111,16 @@ func (r *realK8s) ListJobs(ctx context.Context, ns string) ([]batchv1.Job, error
 	})
 }
 
+func (r *realK8s) ListCronJobs(ctx context.Context, ns string) ([]batchv1.CronJob, error) {
+	return listPages(ctx, func(opts metav1.ListOptions) ([]batchv1.CronJob, string, string, error) {
+		list, err := r.cs.BatchV1().CronJobs(ns).List(ctx, opts)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return list.Items, list.Continue, list.ResourceVersion, nil
+	})
+}
+
 func (r *realK8s) ListClusterRoles(ctx context.Context) ([]rbacv1.ClusterRole, error) {
 	return listPages(ctx, func(opts metav1.ListOptions) ([]rbacv1.ClusterRole, string, string, error) {
 		list, err := r.cs.RbacV1().ClusterRoles().List(ctx, opts)

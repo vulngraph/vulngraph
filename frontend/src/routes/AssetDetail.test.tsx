@@ -386,6 +386,7 @@ test("the header names every Kubernetes type in full and other types by their sh
   expect(headerTypeLabel("k8s_statefulset")).toBe("StatefulSet");
   expect(headerTypeLabel("k8s_daemonset")).toBe("DaemonSet");
   expect(headerTypeLabel("k8s_job")).toBe("Job");
+  expect(headerTypeLabel("k8s_cronjob")).toBe("CronJob");
   expect(headerTypeLabel("k8s_pod")).toBe("Pod");
   expect(headerTypeLabel("k8s_cluster")).toBe("Cluster");
   expect(headerTypeLabel("k8s_namespace")).toBe("Namespace");

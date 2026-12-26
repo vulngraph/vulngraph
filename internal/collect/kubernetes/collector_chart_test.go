@@ -29,7 +29,7 @@ func TestCollectorChartRBACMatchesReads(t *testing.T) {
 			`apiGroups: ["apps"]`,
 			`resources: ["deployments", "statefulsets", "daemonsets"]`,
 			`apiGroups: ["batch"]`,
-			`resources: ["jobs"]`,
+			`resources: ["jobs", "cronjobs"]`,
 			`apiGroups: ["rbac.authorization.k8s.io"]`,
 			`resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]`,
 			`apiGroups: ["networking.k8s.io"]`,

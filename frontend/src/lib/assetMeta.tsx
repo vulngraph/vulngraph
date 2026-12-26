@@ -119,6 +119,7 @@ const kubernetesHeaderLabel: Record<string, string> = {
   k8s_statefulset: "StatefulSet",
   k8s_daemonset: "DaemonSet",
   k8s_job: "Job",
+  k8s_cronjob: "CronJob",
   k8s_pod: "Pod",
   k8s_cluster: "Cluster",
   k8s_namespace: "Namespace",

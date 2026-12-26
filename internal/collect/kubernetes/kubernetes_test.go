@@ -40,7 +40,10 @@ type fakeK8s struct {
 	issuer      string
 	issuerErr   error
 	daemonSets  map[string][]appsv1.DaemonSet // by namespace
-	logs        map[string]string             // by "<pod>/<container>"
+	jobs        map[string][]batchv1.Job      // by namespace
+	cronJobs    map[string][]batchv1.CronJob  // by namespace
+	cronJobErr  error
+	logs        map[string]string // by "<pod>/<container>"
 	ownNS       string
 	webhooks    []admissionv1.ValidatingWebhookConfiguration
 	webhookErr  error
@@ -101,7 +104,12 @@ func (f *fakeK8s) ListStatefulSets(context.Context, string) ([]appsv1.StatefulSe
 func (f *fakeK8s) ListDaemonSets(_ context.Context, ns string) ([]appsv1.DaemonSet, error) {
 	return f.daemonSets[ns], nil
 }
-func (f *fakeK8s) ListJobs(context.Context, string) ([]batchv1.Job, error) { return nil, nil }
+func (f *fakeK8s) ListJobs(_ context.Context, ns string) ([]batchv1.Job, error) {
+	return f.jobs[ns], nil
+}
+func (f *fakeK8s) ListCronJobs(_ context.Context, ns string) ([]batchv1.CronJob, error) {
+	return f.cronJobs[ns], f.cronJobErr
+}
 func (f *fakeK8s) ListClusterRoles(context.Context) ([]rbacv1.ClusterRole, error) {
 	return f.crs, nil
 }
@@ -145,6 +153,7 @@ func TestCollect_BestEffortErrorsFlagPartial(t *testing.T) {
 		{"networkpolicy list error", &fakeK8s{namespaces: appNamespace(), npErr: errors.New("throttled")}},
 		{"role list error", &fakeK8s{namespaces: appNamespace(), roleErr: errors.New("forbidden")}},
 		{"rolebinding list error", &fakeK8s{namespaces: appNamespace(), rbErr: errors.New("forbidden")}},
+		{"cronjob list error", &fakeK8s{namespaces: appNamespace(), cronJobErr: errors.New("throttled")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -626,6 +635,8 @@ func TestCollect_MissingPermissionOnOtherBestEffortFamilies_IsStillPartial(t *te
 			schema.GroupResource{Group: "networking.k8s.io", Resource: "networkpolicies"}, "", errors.New("nope"))}},
 		{"configmap forbidden", &fakeK8s{namespaces: appNamespace(), cmErr: apierrors.NewForbidden(
 			schema.GroupResource{Resource: "configmaps"}, "", errors.New("nope"))}},
+		{"cronjob forbidden", &fakeK8s{namespaces: appNamespace(), cronJobErr: apierrors.NewForbidden(
+			schema.GroupResource{Group: "batch", Resource: "cronjobs"}, "", errors.New("nope"))}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

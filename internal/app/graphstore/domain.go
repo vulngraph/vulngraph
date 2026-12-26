@@ -159,6 +159,7 @@ var assetTypeToNode = map[string]string{
 	"k8s_daemonset":           NodeK8sWorkload,
 	"k8s_statefulset":         NodeK8sWorkload,
 	"k8s_job":                 NodeK8sWorkload,
+	"k8s_cronjob":             NodeK8sWorkload,
 	"k8s_service_account":     NodeK8sWorkload,
 	"subnet":                  NodeSubnet,
 	"cloud_account":           NodeCloudAccount,

@@ -77,7 +77,7 @@ func TestObsMiddleware_RescueOnlyHasItsOwnStatus(t *testing.T) {
 	m := obs.New()
 	mw := &obsMiddleware{m: m}
 	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
-	for _, metadata := range []string{`{}`, fmt.Sprintf(`{"snoozes":%d}`, rescueOnlyMaxHandBacks)} {
+	for _, metadata := range []string{`{}`, fmt.Sprintf(`{"output":{"rescue_hand_backs":%d}}`, rescueOnlyMaxHandBacks)} {
 		job := &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{Kind: "refresh_osv", Queue: "enrich", Metadata: []byte(metadata)}}
 		_ = mw.Work(context.Background(), job.JobRow, func(ctx context.Context) error { return w.Work(ctx, job) })
 	}

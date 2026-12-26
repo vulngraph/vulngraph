@@ -17250,8 +17250,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRescueOnlyWorkerFailsTheJobPastTheCap", Pkg: "./internal/jobs",
 		File: "internal/jobs/rescue.go",
-		Old:  "\tif snoozes >= rescueOnlyMaxHandBacks {\n",
-		New:  "\tif snoozes < 0 {\n",
+		Old:  "\tif done >= rescueOnlyMaxHandBacks {\n",
+		New:  "\tif done < 0 {\n",
 		Why:  "a kind no pod can work is handed back every minute forever: no error, no retry or discard, and its uniqueness slot blocks later inserts",
 	},
 	{
@@ -17267,6 +17267,13 @@ var mutations = []Mutation{
 		Old:  "\tcase resp.StatusCode == http.StatusGatewayTimeout:\n\t\treturn false,",
 		New:  "\tcase resp.StatusCode == http.StatusGatewayTimeout:\n\t\treturn true,",
 		Why:  "a 504 from the engine's own deadline is retried, so a deterministic slow read costs the caller a second timeout",
+	},
+	{
+		Guard: "TestRescueOnlyWorkerFailsTheJobPastTheCap", Pkg: "./internal/jobs",
+		File: "internal/jobs/rescue.go",
+		Old:  "\tdone := rescueHandBacks(job.Metadata)\n",
+		New:  "\tvar shared struct {\n\t\tSnoozes int `json:\"snoozes\"`\n\t}\n\t_ = json.Unmarshal(job.Metadata, &shared)\n\tdone := shared.Snoozes\n",
+		Why:  "the cap reads River's shared snoozes count, so a healthy job that capacity admission or its own worker snoozed 60 times fails on its first rescue-only fetch and can be discarded",
 	},
 }
 

@@ -1,30 +1,44 @@
 # Keeping security checks enforced on pull requests
 
 The `CI required` job in `.github/workflows/ci.yaml` aggregates every applicable
-job. It runs even when upstream jobs fail, refuses missing results and rejects
-failed, cancelled or unexpectedly skipped jobs. The release workflow calls the
-same CI workflow before publishing an image. The CI concurrency group includes
-the calling workflow and event so release verification does not cancel normal CI.
+job, and is the one required CI status in every event. It runs even when upstream
+jobs fail, refuses missing results and rejects failed, cancelled or unexpectedly
+skipped jobs. The release workflow does not re-run CI: it requires a green `CI`
+run from a push to `main` on the commit it publishes.
 
-A `changes` job lists the files in a pull request, or in a merge-queue run the files
-between the base and the queued commit. A merge-queue run skips the same heavy jobs and
-the CodeQL scan, because the pull request already passed them and every push to `main`
-runs them again; it keeps lint, unit tests, the structural guards, the secret scan and
-the documentation build. When every changed file is
+CI runs in two lanes:
+
+- **Pull request (fast lane).** Lint, unit tests, generated-file checks, the race
+  detector on the race-tested packages the change touches, frontend, Helm, the
+  structural-guard rows the change can affect, the secret scan, the documentation
+  build, migration numbering and dependency review. A change that selects every
+  guard row (go.mod, a repository-root file, the harness, `ci.yaml`) leaves that
+  sweep to the merge queue.
+- **Merge queue and every push to `main` (everything).** The fast-lane jobs (bar
+  migration numbering and dependency review, which compare against a pull
+  request's base), the race detector on every listed package, every guard row,
+  govulncheck, integration and the OpenAPI contract, the least-privilege release
+  stack, the Docker smoke test and image scan, and the performance soak on AMD64
+  and ARM64.
+
+`CI required` treats a skip as passing only on a pull request, and only for the
+job the event or the plan says to skip: the merge-queue lane, a documentation-only
+change's skips, or a guard audit the plan selected no rows for or deferred. In the
+merge queue and on `main` every job but the two pull-request comparisons must
+succeed, so every heavy job still gates the merge.
+
+A `changes` job lists the files in a pull request. When every changed file is
 Markdown, `docs/images/`, `llms.txt`, `mkdocs.yml` or `requirements-docs.txt`, the
-jobs that cannot see such a change are skipped: race, govulncheck, frontend,
-integration, release stack, Helm, and the Docker and performance runs. Lint, unit
-tests (several read documentation), generated-file checks, structural guards, the
-secret scan and the documentation build still run. Any other file, or a failure to
-list the files, runs the full gate. `CI required` accepts a skip for those jobs
-only when `changes` reported documentation-only, and still fails any of them that
-failed or was cancelled. `scripts/ci_policy_test.py` exercises this.
+fast-lane jobs that cannot see such a change are skipped: lint, race, frontend and
+Helm. Unit tests (several read documentation), generated-file checks, structural
+guards, the secret scan and the documentation build still run. Any other file, or a
+failure to list the files, runs the whole fast lane. The merge queue never skips
+for documentation. `scripts/ci_policy_test.py` exercises all of this.
 
-Performance pipeline checks are required on pull requests to `main`. They are
-intentionally skipped on pushes to `main`, merge-group runs and release verification;
-the aggregate gate accepts that skip only outside pull requests. Regular correctness,
-security and release checks still run. The pipeline and repeated performance-trend
-workflows can also be dispatched manually; performance trends have no automatic schedule.
+The CodeQL scan runs on pull requests and on `main`; a merge-queue run reports the
+CodeQL checks without scanning, because the pull request already passed the scan.
+The pipeline and repeated performance-trend workflows can also be dispatched
+manually; performance trends have no automatic schedule.
 The weekly benchmark-source watch for posture checks checks upstream control definitions, not performance.
 
 Repository settings are separate from these files. After this workflow has run

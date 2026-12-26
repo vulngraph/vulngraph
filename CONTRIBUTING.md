@@ -20,6 +20,25 @@ The aggregate `CI required` result is the intended required merge check.
 See [PR security checks](docs/pr-security-checks.md) for the separate repository
 settings needed to enforce it.
 
+## What CI runs, and when
+
+A pull request gets the fast lane, aimed at about 15 minutes; the merge queue and
+every push to `main` run everything. `CI required` passes in both: on a pull
+request it requires the fast jobs, and in the merge queue it requires all of them.
+
+| Job | Pull request | Merge queue and `main` |
+|---|---|---|
+| classify changed files, golangci-lint, `go test`, generated files, secret scan, frontend, Helm, documentation | yes | yes |
+| race detector | the listed packages the change touches | every listed package |
+| structural guards bite | the rows the change can affect (none when it selects every row) | every row, 16 shards |
+| migration numbering, dependency review | yes | no (they compare against a pull request's base) |
+| govulncheck, integration + spec contract, release stack, Docker smoke test (amd64, arm64), pipeline throughput soak (amd64, arm64) | no | yes |
+
+So a pull request going green is not the whole gate: integration, govulncheck, the
+Docker build and the soak first run in the merge queue, and a failure there drops the
+pull request from the queue. Run the integration tests locally (the PR template's
+Testing section) when you touch storage, graph or jobs.
+
 ## Before you start
 
 - **Open an issue first** for anything beyond a small fix, describing the
@@ -191,6 +210,12 @@ has a successful CI run there, then builds, smoke-tests and publishes the image,
 and the GitHub Release. If CI on that commit was superseded by a later merge, tag a commit whose
 CI did pass. The same workflow builds the rolling `edge` image nightly, and on demand from
 `main` through "Run workflow".
+
+A release shares the account's roughly 20 concurrent runners with every CI run, and GitHub
+Actions has no job priority: the "Release image" workflow has no concurrency group or other
+setting that moves it ahead of queued CI jobs. Push the tag, or run the workflow by hand,
+when the merge queue is idle and no merge-queue or `main` CI run is in progress; the
+release's own jobs then start straight away instead of waiting behind a full CI run.
 
 ## Performance evidence
 

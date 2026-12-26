@@ -3,9 +3,9 @@ name: CodeQL
 # Static analysis security scanning of this project's own code — a Go static
 # analyzer is present in .golangci.yml, but CodeQL catches a different class of
 # issue (taint-tracked injection/SSRF-shaped bugs) that a style linter doesn't.
-# Known-CVE dependency scanning (govulncheck) runs in ci.yaml's go test job, on
-# push and pull request only: nothing rescans unchanged dependencies on a
-# schedule. For a security
+# Known-CVE dependency scanning (govulncheck) runs in ci.yaml's govulncheck job,
+# in the merge queue and on every push to main: nothing rescans unchanged
+# dependencies on a schedule. For a security
 # product, shipping with no visible self-scanning is the kind of gap a
 # security-conscious adopter checks for first.
 

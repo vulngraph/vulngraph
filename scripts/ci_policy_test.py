@@ -71,16 +71,22 @@ def release_verification_errors(release):
     return errors
 
 
+QUEUE_ONLY_IF = "    if: github.event_name != 'pull_request'\n"
+
+
 def performance_policy_errors(ci, pipeline, trends):
+    """The soak gates the merge queue and every push to main, never a pull request."""
     errors = []
     caller = re.search(r"^  pipeline-throughput:\n(.*?)(?=^  \w)", ci, re.M | re.S)
-    if not caller or not re.search(r"^    if: github\.event_name == 'pull_request'( && .*)?\n", caller[1], re.M):
-        errors.append("performance caller must be PR-only")
-    expected = "    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'\n"
+    if not caller or QUEUE_ONLY_IF not in caller[1]:
+        errors.append("performance caller must run in the merge queue and on main only")
+    expected = "    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"
     if expected not in pipeline:
-        errors.append("performance runner must be PR or manual")
-    if re.search(r"^  (push|schedule):", pipeline + "\n" + trends, re.M):
-        errors.append("performance must not run automatically after merge")
+        errors.append("performance runner must run for the merge queue, main or by hand")
+    if "cancel-in-progress: false" not in pipeline or "github.sha" not in pipeline.split("\njobs:", 1)[0]:
+        errors.append("performance runs must be grouped per commit and never cancelled")
+    if re.search(r"^  (push|schedule|pull_request):", pipeline + "\n" + trends, re.M):
+        errors.append("performance runs only through CI or by hand")
     if "  workflow_dispatch:" not in pipeline or "  workflow_dispatch:" not in trends:
         errors.append("manual measurements must remain available")
     return errors
@@ -129,9 +135,13 @@ class CIPolicyTest(unittest.TestCase):
         aggregate = cls.ci.split("  required:\n", 1)[1]
         cls.jobs = re.search(r"needs: \[(.*?)\]", aggregate)[1].split(", ")
         cls.program = textwrap.dedent(aggregate.split("<<'PYCODE'\n", 1)[1].split("          PYCODE", 1)[0])
-        cls.pr_only = {"dependency-review", "migration-order", "docker-build", "pipeline-throughput"}
 
-    skippable = {"race", "govulncheck", "frontend", "integration", "release-stack", "helm", "docker-build", "pipeline-throughput"}
+    # The lanes, written out again so a change to the aggregate's sets is a
+    # deliberate change here too.
+    every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
+    pr_only = {"dependency-review", "migration-order"}
+    queue_only = {"govulncheck", "integration", "release-stack", "docker-build", "pipeline-throughput"}
+    docs_blind = {"lint", "race", "frontend", "helm"}
 
     def test_release_reuses_main_ci_instead_of_rerunning_it(self):
         self.assertEqual([], release_verification_errors(self.release))
@@ -152,41 +162,63 @@ class CIPolicyTest(unittest.TestCase):
             self.assertNotEqual(self.release, changed, want)
             self.assertIn(want, release_verification_errors(changed))
 
-    def gate(self, event, change=None, program=None, skip_heavy=False, guard_rows=None, docs_only=False):
-        results = {job: {"result": "skipped" if event != "pull_request" and job in self.pr_only else "success"} for job in self.jobs}
-        if skip_heavy:
-            for job in self.skippable:
+    def gate(self, event, change=None, program=None, guard_rows=None, guard_deferred=None, docs_only=False):
+        """Run the aggregate over a run in which every job did what the event expects."""
+        pull_request = event == "pull_request"
+        results = {}
+        for job in self.jobs:
+            if job in self.pr_only:
+                state = "success" if pull_request else "skipped"
+            elif job in self.queue_only:
+                state = "skipped" if pull_request else "success"
+            else:
+                state = "success"
+            results[job] = {"result": state}
+        if docs_only and pull_request:
+            for job in self.docs_blind:
                 results[job]["result"] = "skipped"
         if change:
             change(results)
         env = {**os.environ, "RESULTS": json.dumps(results), "EVENT_NAME": event}
-        env.pop("SKIP_HEAVY", None)
-        env.pop("GUARD_ROWS", None)
-        env.pop("DOCS_ONLY", None)
+        for key in ("DOCS_ONLY", "GUARD_ROWS", "GUARD_DEFERRED"):
+            env.pop(key, None)
         if docs_only:
             env["DOCS_ONLY"] = "true"
         if guard_rows is not None:
             env["GUARD_ROWS"] = guard_rows
-        if skip_heavy:
-            env["SKIP_HEAVY"] = "true"
+        if guard_deferred is not None:
+            env["GUARD_DEFERRED"] = guard_deferred
         return subprocess.run(
             [sys.executable, "-c", program or self.program],
             env=env,
             capture_output=True, text=True, check=False,
         )
 
+    def job_block(self, job):
+        block = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [a-z0-9-]+:\n)", self.ci, re.M | re.S)
+        self.assertIsNotNone(block, job)
+        return block[1]
+
     def test_actual_event_policy(self):
         self.assertEqual([], performance_policy_errors(self.ci, self.pipeline, self.trends))
 
-    def test_policy_rejects_automatic_performance_regressions(self):
+    def test_policy_rejects_performance_regressions(self):
+        runner_if = "    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"
         mutations = [
-            (re.sub(r"(?m)^(  pipeline-throughput:\n(?:    needs: .*\n)?)    if: .*\n", r"\1", self.ci), self.pipeline, self.trends),
-            (self.ci, self.pipeline.replace("    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'\n", ""), self.trends),
+            # The soak back on pull requests only, or off main.
+            (self.ci.replace("  pipeline-throughput:\n" + QUEUE_ONLY_IF, "  pipeline-throughput:\n    if: github.event_name == 'pull_request'\n"), self.pipeline, self.trends),
+            (self.ci, self.pipeline.replace(runner_if, "    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'\n"), self.trends),
+            (self.ci, self.pipeline.replace("cancel-in-progress: false", "cancel-in-progress: true"), self.trends),
             (self.ci, self.pipeline, self.trends.replace("on:\n", "on:\n  schedule:\n    - cron: '0 0 * * *'\n")),
         ]
-        for sources in mutations:
-            with self.subTest(sources=sources):
+        for i, sources in enumerate(mutations):
+            with self.subTest(mutation=i):
+                self.assertNotEqual((self.ci, self.pipeline, self.trends), sources)
                 self.assertTrue(performance_policy_errors(*sources))
+
+    def test_inventory_covers_every_aggregated_job(self):
+        self.assertEqual(set(self.jobs), self.every_event | self.pr_only | self.queue_only)
+        self.assertFalse(self.every_event & self.pr_only or self.every_event & self.queue_only or self.pr_only & self.queue_only)
 
     def test_applicable_jobs_pass(self):
         for event in ("pull_request", "push", "merge_group", "release", "workflow_dispatch"):
@@ -195,83 +227,92 @@ class CIPolicyTest(unittest.TestCase):
                 self.assertEqual(0, result.returncode, result.stderr)
 
     def test_every_applicable_failure_cancellation_or_skip_fails(self):
-        for event in ("pull_request", "push"):
+        for event in ("pull_request", "merge_group", "push"):
             for job in self.jobs:
+                if event == "pull_request" and job in self.queue_only:
+                    continue
                 if event != "pull_request" and job in self.pr_only:
                     continue
                 for state in ("failure", "cancelled", "skipped"):
                     with self.subTest(event=event, job=job, state=state):
                         self.assertNotEqual(0, self.gate(event, lambda results: results[job].update(result=state)).returncode)
 
-    def test_skip_heavy_pull_request_may_skip_heavy_jobs(self):
-        result = self.gate("pull_request", skip_heavy=True)
-        self.assertEqual(0, result.returncode, result.stderr)
+    def test_merge_queue_and_main_run_every_heavy_job(self):
+        for event in ("merge_group", "push"):
+            for job in self.queue_only:
+                with self.subTest(event=event, job=job):
+                    result = self.gate(event, lambda results: results[job].update(result="skipped"))
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn(f"{job}: skipped (expected success)", result.stderr)
 
-    def test_skip_heavy_merge_group_may_skip_heavy_jobs(self):
-        result = self.gate("merge_group", skip_heavy=True)
-        self.assertEqual(0, result.returncode, result.stderr)
+    def test_pull_request_stays_in_the_fast_lane(self):
+        for job in self.queue_only:
+            with self.subTest(job=job):
+                self.assertNotEqual(0, self.gate("pull_request", lambda results: results[job].update(result="success")).returncode)
 
-    def test_skip_heavy_still_requires_every_other_job(self):
+    def test_heavy_jobs_run_on_every_event_but_pull_request(self):
+        for job in self.queue_only:
+            with self.subTest(job=job):
+                block = self.job_block(job)
+                self.assertIn(QUEUE_ONLY_IF, block)
+                # Waiting on the classifier would only delay the longest jobs.
+                self.assertNotRegex(block, r"(?m)^    needs: ")
+
+    def test_documentation_pull_request_may_skip_documentation_blind_jobs(self):
+        self.assertEqual(0, self.gate("pull_request", docs_only=True).returncode)
+        for job in self.docs_blind:
+            with self.subTest(job=job):
+                self.assertNotEqual(0, self.gate("pull_request", lambda results: results[job].update(result="skipped")).returncode)
+                for state in ("failure", "cancelled"):
+                    result = self.gate("pull_request", lambda results: results[job].update(result=state), docs_only=True)
+                    self.assertNotEqual(0, result.returncode)
+                block = self.job_block(job)
+                self.assertIn("changes", re.search(r"^    needs: (.*)\n", block, re.M)[1])
+                self.assertIn("needs.changes.outputs.docs_only != 'true'", block)
+
+    def test_documentation_only_never_skips_anything_in_the_queue_or_on_main(self):
+        for event in ("merge_group", "push"):
+            for job in self.docs_blind:
+                with self.subTest(event=event, job=job):
+                    result = self.gate(event, lambda results: results[job].update(result="skipped"), docs_only=True)
+                    self.assertNotEqual(0, result.returncode)
+
+    def test_documentation_only_still_requires_every_other_job(self):
         for job in self.jobs:
-            if job in self.skippable:
+            if job in self.docs_blind or job in self.queue_only:
                 continue
             for state in ("failure", "cancelled", "skipped"):
                 with self.subTest(job=job, state=state):
-                    result = self.gate("pull_request", lambda results: results[job].update(result=state), skip_heavy=True)
+                    result = self.gate("pull_request", lambda results: results[job].update(result=state), docs_only=True)
                     self.assertNotEqual(0, result.returncode)
 
-    def test_skip_heavy_still_fails_a_skippable_job_that_failed(self):
-        for job in self.skippable:
-            for state in ("failure", "cancelled"):
-                with self.subTest(job=job, state=state):
-                    result = self.gate("pull_request", lambda results: results[job].update(result=state), skip_heavy=True)
-                    self.assertNotEqual(0, result.returncode)
-
-    def test_code_pull_request_cannot_skip_heavy_jobs(self):
-        for job in self.skippable:
-            with self.subTest(job=job):
-                result = self.gate("pull_request", lambda results: results[job].update(result="skipped"))
-                self.assertNotEqual(0, result.returncode)
-
-    def test_every_skippable_job_depends_on_the_classifier(self):
-        for job in self.skippable:
-            block = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [a-z0-9-]+:\n)", self.ci, re.M | re.S)
-            self.assertIsNotNone(block, job)
-            self.assertIn("changes", re.search(r"^    needs: (.*)\n", block[1], re.M)[1], job)
-            self.assertIn("needs.changes.outputs.skip_heavy != 'true'", block[1], job)
-
-    def test_no_selected_guard_row_skips_only_the_audit(self):
+    def test_guard_audit_skip_is_accepted_only_on_a_pull_request_whose_plan_says_so(self):
         skipped = lambda results: results["guard-mutation"].update(result="skipped")
         self.assertEqual(0, self.gate("pull_request", skipped, guard_rows="0").returncode)
-        self.assertNotEqual(0, self.gate("pull_request", skipped, guard_rows="12").returncode)
+        self.assertEqual(0, self.gate("pull_request", skipped, guard_rows="640", guard_deferred="true").returncode)
+        self.assertNotEqual(0, self.gate("pull_request", skipped, guard_rows="12", guard_deferred="false").returncode)
         self.assertNotEqual(0, self.gate("pull_request", skipped).returncode)
+        for event in ("merge_group", "push"):
+            with self.subTest(event=event):
+                self.assertNotEqual(0, self.gate(event, skipped, guard_rows="0").returncode)
+                self.assertNotEqual(0, self.gate(event, skipped, guard_rows="640", guard_deferred="true").returncode)
         for state in ("success", "failure", "cancelled"):
             with self.subTest(state=state):
                 result = self.gate("pull_request", lambda results: results["guard-mutation"].update(result=state), guard_rows="0")
                 self.assertNotEqual(0, result.returncode)
+                result = self.gate("pull_request", lambda results: results["guard-mutation"].update(result=state), guard_deferred="true")
+                self.assertNotEqual(0, result.returncode)
         self.assertNotEqual(0, self.gate("pull_request", lambda results: results["unit"].update(result="skipped"), guard_rows="0").returncode)
 
-    def test_only_a_documentation_change_may_skip_lint(self):
-        skipped = lambda results: results["lint"].update(result="skipped")
-        self.assertEqual(0, self.gate("pull_request", skipped, docs_only=True).returncode)
-        self.assertNotEqual(0, self.gate("pull_request", skipped).returncode)
-        self.assertNotEqual(0, self.gate("merge_group", skipped, skip_heavy=True).returncode)
-        failed = lambda results: results["lint"].update(result="failure")
-        self.assertNotEqual(0, self.gate("pull_request", failed, docs_only=True).returncode)
+    def test_guard_audit_defers_only_on_a_pull_request(self):
+        changes = self.job_block("changes")
+        self.assertIn('if [ "$EVENT_NAME" = "pull_request" ] && grep -qxF \'run=^TestGuardsBite$\'', changes)
+        self.assertIn("needs.changes.outputs.guard_deferred != 'true'", self.job_block("guard-mutation"))
 
-    def test_lint_depends_on_the_classifier(self):
-        block = re.search(r"^  lint:\n(.*?)(?=^  [a-z0-9-]+:\n)", self.ci, re.M | re.S)[1]
-        self.assertIn("needs.changes.outputs.docs_only != 'true'", block)
-
-    def test_missing_job_and_unexpected_main_performance_fail(self):
-        self.assertNotEqual(0, self.gate("pull_request", lambda results: results.pop("pipeline-throughput")).returncode)
-        self.assertNotEqual(0, self.gate("push", lambda results: results["pipeline-throughput"].update(result="success")).returncode)
-
-    def test_old_aggregate_rejects_intentional_skip(self):
-        old = self.program.replace("required = {", 'required = {"pipeline-throughput", ').replace('"docker-build", "pipeline-throughput"}', '"docker-build"}')
-        result = self.gate("push", program=old)
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn("pipeline-throughput: skipped (expected success)", result.stderr)
+    def test_missing_job_fails(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertNotEqual(0, self.gate(event, lambda results: results.pop("pipeline-throughput")).returncode)
 
 
 if __name__ == "__main__":

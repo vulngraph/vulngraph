@@ -37,6 +37,11 @@ type Repo interface {
 // previous outcome (an old "ok") on the Cost page.
 const statusWriteTimeout = 10 * time.Second
 
+// snapshotWriteTimeout bounds the snapshot save and prune of one collection,
+// which run detached from the caller's cancellation (Collect). A connector
+// holds at most a few thousand rows, one transaction.
+const snapshotWriteTimeout = 30 * time.Second
+
 // Service provides cost data collection and anomaly detection.
 type Service struct {
 	repo Repo
@@ -106,13 +111,18 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 		})
 	}
 
-	if err := s.repo.SaveSnapshots(ctx, snaps); err != nil {
+	// The answer is billed and in hand, so a shutdown arriving now (a deploy's
+	// SIGTERM) must not discard it and record a store_error: the write runs
+	// detached from the caller's cancellation, bounded by snapshotWriteTimeout.
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotWriteTimeout)
+	defer cancel()
+	if err := s.repo.SaveSnapshots(wctx, snaps); err != nil {
 		st.Outcome = OutcomeStoreError
 		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}
 	// Retention only after a good save: a failed collection never shrinks
 	// what is stored.
-	if err := s.repo.PruneSnapshots(ctx, connectorID, SnapshotRetentionDays); err != nil {
+	if err := s.repo.PruneSnapshots(wctx, connectorID, SnapshotRetentionDays); err != nil {
 		st.Outcome = OutcomeStoreError
 		return st, fmt.Errorf("Collect: %w", errors.Join(err, s.saveStatus(ctx, st)))
 	}

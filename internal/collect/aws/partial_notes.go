@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -132,6 +133,20 @@ func (n *partialNotes) apply(result *collect.Result) {
 	}
 }
 
+// deniedActionPattern finds the IAM action an AWS denial names ("... is not
+// authorized to perform: bedrock-agentcore:ListAgentRuntimes ...").
+var deniedActionPattern = regexp.MustCompile(`not authorized to perform: ([A-Za-z0-9-]+:[A-Za-z0-9*]+)`)
+
+// deniedAction is the IAM action a denial names, "" when it names none (EC2's
+// UnauthorizedOperation does not). Only the action is kept: the message
+// around it names the role ARN and its account.
+func deniedAction(err error) string {
+	if m := deniedActionPattern.FindStringSubmatch(err.Error()); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // maxErrorText bounds the raw error text a class falls back to.
 const maxErrorText = 160
 
@@ -146,6 +161,9 @@ func errorClass(err error) string {
 	case isSCPDeny(err):
 		return "denied by a service control policy (" + code + ")"
 	case isDenyErr(err):
+		if action := deniedAction(err); action != "" {
+			return "access denied (" + code + "): the connector's role lacks " + action
+		}
 		return "access denied (" + code + "): the connector's role lacks the permission"
 	case isCredentialErr(err):
 		return "credentials rejected (" + code + ")"

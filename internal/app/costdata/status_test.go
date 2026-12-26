@@ -13,6 +13,8 @@ import (
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/require"
+
+	collectaws "github.com/vulngraph/vulngraph/internal/collect/aws"
 )
 
 // fakeRepo is a Repo whose SaveSnapshots records what it was given, so the
@@ -28,14 +30,17 @@ type fakeRepo struct {
 	statusErr error
 	// statusCtxErr is the context error SaveStatus saw, so a test can tell a
 	// write that ran on a cancelled context.
-	statusCtxErr  error
+	statusCtxErr error
+	// saveCtxErr is the context error SaveSnapshots saw.
+	saveCtxErr    error
 	run           RunState
 	runSaved      []RunState
 	connectors    []ConnectorRef
 	connectorsErr error
 }
 
-func (f *fakeRepo) SaveSnapshots(_ context.Context, snaps []CostSnapshot) error {
+func (f *fakeRepo) SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error {
+	f.saveCtxErr = ctx.Err()
 	if f.saveEr != nil {
 		return f.saveEr
 	}
@@ -367,6 +372,27 @@ func expiredCtx(t *testing.T) context.Context {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// A shutdown that lands after Cost Explorer answered does not discard the
+// billed answer as a store_error: the snapshots are written on a context the
+// cancellation does not reach (live: "Collect: SaveSnapshots: context
+// canceled" on a deploy's SIGTERM).
+func TestCollect_ShutdownAfterTheAnswerStillStoresIt(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := NewService(repo)
+	ctx, cancel := context.WithCancel(context.Background())
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) {
+		cancel() // SIGTERM arrives with the answer in hand
+		return []collectaws.CostEntry{{AccountID: "123456789012", Service: "Amazon EC2", CostUSD: 4.2, Date: day}}, nil
+	}
+	st, err := svc.Collect(ctx, "c-1", "123456789012", awssdk.Config{Region: "us-east-1"})
+	require.NoError(t, err)
+	require.Equal(t, OutcomeOK, st.Outcome)
+	require.NoError(t, repo.saveCtxErr, "the snapshot write ran on the cancelled context")
+	require.Len(t, repo.saved, 1)
+	require.Equal(t, OutcomeOK, repo.statuses["c-1"].Outcome)
 }
 
 // A cancelled call (a deploy's shutdown) is not a Cost Explorer failure: it

@@ -72,7 +72,7 @@ func TestCapacityAttemptAgeIncludesAdmissionAndWork(t *testing.T) {
 	require.NoError(t, mw.Work(context.Background(), job, func(ctx context.Context) error {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
-		require.True(t, deadline.Equal(attempted.Add(64*time.Minute)))
+		require.True(t, deadline.Equal(attempted.Add(59*time.Minute)))
 		return nil
 	}))
 }
@@ -96,7 +96,7 @@ func TestLongJobRescueWindowsRetainOriginalExecutionTimeouts(t *testing.T) {
 		kind      string
 		execution time.Duration
 	}{
-		{RefreshImageVulnArgs{}.Kind(), time.Hour},
+		{RefreshImageVulnArgs{}.Kind(), imageHopBudget},
 		{DiskScanVolumeArgs{}.Kind(), 90 * time.Minute},
 	} {
 		reg := capacityJobKinds[tc.kind]

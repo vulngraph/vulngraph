@@ -32,12 +32,22 @@ VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (connector_id, account_id, service, period_date)
 DO UPDATE SET cost_usd = EXCLUDED.cost_usd, metric = EXCLUDED.metric, collected_at = now()`
 
+	// One transaction, one round trip: a write cut short leaves the previous
+	// collection whole instead of a mix of two.
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("SaveSnapshots: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	batch := &pgx.Batch{}
 	for _, s := range snaps {
-		if _, err := r.pool.Exec(ctx, q,
-			s.ConnectorID, s.AccountID, s.Service, s.CostUSD, s.PeriodDate, CurrentMetric,
-		); err != nil {
-			return fmt.Errorf("SaveSnapshots: %w", err)
-		}
+		batch.Queue(q, s.ConnectorID, s.AccountID, s.Service, s.CostUSD, s.PeriodDate, CurrentMetric)
+	}
+	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+		return fmt.Errorf("SaveSnapshots: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("SaveSnapshots: commit: %w", err)
 	}
 	return nil
 }

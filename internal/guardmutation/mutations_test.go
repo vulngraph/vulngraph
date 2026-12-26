@@ -17485,6 +17485,36 @@ var mutations = []Mutation{
 		New:  "\tvar shared struct {\n\t\tSnoozes int `json:\"snoozes\"`\n\t}\n\t_ = json.Unmarshal(job.Metadata, &shared)\n\tdone := shared.Snoozes\n",
 		Why:  "the cap reads River's shared snoozes count, so a healthy job that capacity admission or its own worker snoozed 60 times fails on its first rescue-only fetch and can be discarded",
 	},
+	{
+		Guard: "TestCollect_ShutdownAfterTheAnswerStillStoresIt", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\tif err := s.repo.SaveSnapshots(wctx, snaps); err != nil {\n",
+		New:  "\tif err := s.repo.SaveSnapshots(ctx, snaps); err != nil {\n",
+		Why: "a deploy's shutdown after Cost Explorer answered discards the billed answer and records a " +
+			"store_error (\"Collect: SaveSnapshots: context canceled\")",
+	},
+	{
+		Guard: "TestImageVulnHopYieldsTheHeavySlot", Pkg: "./internal/jobs",
+		File: "internal/jobs/imagevuln.go",
+		Old:  "const imageHopBudget = 20 * time.Minute\n",
+		New:  "const imageHopBudget = time.Hour\n",
+		Why:  "an image-vuln hop holds the one heavy admission slot for an hour and correlate waits behind it",
+	},
+	{
+		Guard: "TestErrorClass", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/partial_notes.go",
+		Old:  "\t\tif action := deniedAction(err); action != \"\" {\n",
+		New:  "\t\tif action := \"\"; action != \"\" {\n",
+		Why:  "a connector note says access was denied without naming the permission the role lacks",
+	},
+	{
+		Guard: "TestRecordLandedAssets_NewAssetsOfAFailedSyncCanBeRetired", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), landedHashWriteTimeout)\n",
+		New:  "\twctx, cancel := context.WithTimeout(ctx, landedHashWriteTimeout)\n",
+		Why: "a sync cut off by shutdown after its inventory write records no hash for its new assets, so they " +
+			"are never deletion candidates and stay in the inventory after the resource is gone",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

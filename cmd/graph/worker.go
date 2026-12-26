@@ -57,6 +57,10 @@ const assetStaleMargin = 10 * 24 * time.Hour
 // worker runs the River background workers: the periodic reconciliation sweep
 // and the per-connector sync worker.
 func worker(ctx context.Context, getenv func(string) string) error {
+	lanes, err := workerLanes(ctx, getenv)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
 	// Metrics and the graph RPC's status routes come up before the migration
 	// wait: a worker held for migrations does nothing else, so these are the
 	// only places it can say so.
@@ -73,7 +77,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		})
 	}
 	stopWaitStatus := startMigrationWaitStatus(ctx, getenv, migrationWait)
-	err := waitForMigrations(ctx, migrateStatus(getenv), defaultMigrationWaitTiming, migrationWait)
+	err = waitForMigrations(ctx, migrateStatus(getenv), defaultMigrationWaitTiming, migrationWait)
 	stopWaitStatus()
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
@@ -639,6 +643,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			pkginv.NewService(pkginv.NewPGRepo(pool), nil, nil, nil, nil, nil, nil, feeds.AdvisorySources))},
 		CIAccessPending: ciAccessRule,
 		LiveAWS:         liveAWS,
+		Lanes:           lanes,
 	})
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
@@ -672,19 +677,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		}
 	}
 
-	// One boot-time full sweep (unique, so a sibling replica's or the periodic's
-	// is not duplicated). A correlate left 'running' by a crashed pod is not
-	// cancelled here: from this pod it is indistinguishable from a live replica's
-	// sweep, and River's rescuer retries it once it outlives its Timeout.
-	if err := jobs.EnqueueBootCorrelate(ctx, client); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("worker: boot correlate enqueue failed")
+	if err := startControlWork(ctx, client, pool, enrichCacheSvc, lanes); err != nil {
+		return fmt.Errorf("worker: %w", err)
 	}
-
-	// If enrichment semantics changed since the corpus was last fully processed,
-	// enqueue exactly one bulk pass. Without this, a bumped enrichcache.LogicVersion
-	// only invalidates the change-gate — it cannot re-enqueue findings whose assets
-	// never change, which is most of them.
-	jobs.TriggerFullPassIfVersionChanged(ctx, pool, enrichCacheSvc)
 
 	// The job contexts carry ctx's shutdown signal, so a sync the shutdown
 	// cuts off records as interrupted, not failed.

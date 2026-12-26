@@ -380,6 +380,9 @@ type Deps struct {
 	// flag carries COST_COLLECT_DISABLED / OFFLINE_MODE; nil (a pod that never
 	// wires it) leaves the job a no-op.
 	CostCollect *CostCollectDeps
+	// Lanes are the queues this process consumes (GRAPH_LANES). The zero value
+	// is every lane, today's single-worker topology.
+	Lanes Lanes
 	// LiveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
 	// stored credentials — shared with the MCP/chat live-read tools. Required for
 	// VerifyCIRoleWorker; nil disables VerifyCIRoleWorker registration.
@@ -391,25 +394,29 @@ type Deps struct {
 func NewClient(pool *pgxpool.Pool, deps Deps) (*river.Client[pgx.Tx], error) {
 	workers, rescueOnly := newWorkerRegistry(pool, deps)
 
-	// Register the full periodic schedule, built from a deps-free config so the
-	// isolated scanner client (NewScanClient) can register the IDENTICAL set. River
-	// runs the periodic enqueuer only on the elected leader, and every queue-consuming
-	// client is electable — so both electable clients must carry the schedule: with
-	// it on only one, whenever the other won the election nothing would be
-	// enqueued, silently darkening correlate/enrich/adjudicate/etc. until a
-	// restart. Only the leader enqueues.
-	periodic := buildPeriodicJobs(deps.periodicConfig())
+	// An electable client registers the full periodic schedule, built from a
+	// deps-free config so the isolated scanner client (NewScanClient) can register
+	// the IDENTICAL set. River runs the periodic enqueuer only on the elected
+	// leader, so every electable client must carry the schedule: with it on only
+	// one, whenever the other won the election nothing would be enqueued, silently
+	// darkening correlate/enrich/adjudicate/etc. until a restart. A client whose
+	// GRAPH_LANES leave out the control lanes is not electable and carries none.
+	lanes, err := deps.Lanes.clientConfig(rescueOnly, deps.periodicConfig())
+	if err != nil {
+		return nil, fmt.Errorf("NewClient: %w", err)
+	}
 
 	middleware := WorkerMiddleware(deps.Capacity, deps.Metrics, enrichwork.NewRepo(pool))
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		RescueStuckJobsAfter: capacityRescueAfter,
-		Queues:               consumedQueues(rescueOnly),
-		Workers:              workers,
-		ErrorHandler:         jobErrorLogger{},
-		PeriodicJobs:         periodic,
-		Middleware:           middleware,
-		ReindexerSchedule:    reindexerSchedule,
-		SoftStopTimeout:      workerSoftStopTimeout,
+		RescueStuckJobsAfter:   capacityRescueAfter,
+		Queues:                 lanes.queues,
+		Workers:                workers,
+		ErrorHandler:           jobErrorLogger{},
+		LeaderElectionDisabled: lanes.leaderElectionDisabled,
+		PeriodicJobs:           lanes.periodic,
+		Middleware:             middleware,
+		ReindexerSchedule:      reindexerSchedule,
+		SoftStopTimeout:        workerSoftStopTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("NewClient: %w", err)

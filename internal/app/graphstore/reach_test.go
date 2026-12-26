@@ -2,6 +2,7 @@ package graphstore
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 func edge(src, typ, dst string) asset.Edge {
@@ -704,4 +706,21 @@ func TestNativeUnknownExposureGrade(t *testing.T) {
 		require.False(t, got.Exposed)
 		require.Equal(t, 1, got.InternetHops)
 	}
+}
+
+// The internet_hops doc get_graph_schema serves says a possible-tier entry
+// point can read possibleSeedDepth, not 0: a Cypher filter on internet_hops = 0
+// for exposed assets silently missed every possible-tier one.
+func TestInternetHopsDocNamesThePossibleSeedDepth(t *testing.T) {
+	label, ok := graphschema.NodeLabelByName(graphschema.NodeAsset)
+	require.True(t, ok)
+	for _, p := range label.Props {
+		if p.Name == "internet_hops" {
+			assert.Contains(t, p.Doc, "possible-tier exposure")
+			assert.Contains(t, p.Doc, "ExposedToInternetK8sWorkload on a K8sWorkload", "the doc is shared with K8sWorkload")
+			assert.Contains(t, p.Doc, "itself reads "+strconv.Itoa(possibleSeedDepth)+":")
+			return
+		}
+	}
+	t.Fatal("Asset has no internet_hops property")
 }

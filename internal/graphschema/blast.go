@@ -125,6 +125,12 @@ var blastSinkTypes = map[string]string{
 	"azure_public_ip":           "what a public IP address fronts is not recorded, so its reach cannot be measured",
 	"azure_managed_identity":    "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
 	"azure_service_principal":   "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
+	"api_gateway":               "the functions and services an API gateway integrates with are not recorded, so its reach cannot be measured",
+	"eks_cluster":               "a cluster's node groups, nodes, workloads and cluster role are not recorded as its edges, so its reach cannot be measured",
+	"ecs_cluster":               "a cluster's services and tasks are not recorded as its edges, so its reach cannot be measured",
+	"rds_cluster":               "a database cluster's security groups and what its contents unlock are not recorded, so its reach cannot be measured",
+	"docdb_cluster":             "a database cluster's security groups and what its contents unlock are not recorded, so its reach cannot be measured",
+	"cloudfront_distribution":   "the origins a distribution serves are not recorded, so its reach cannot be measured",
 	"cloud_account":             accountReachReason,
 }
 
@@ -190,14 +196,15 @@ func BlastUnwalkedReason(assetType string) string {
 }
 
 // blastLowerBoundTypes are identity types a walk can leave, but only along
-// part of what they grant: an AWS role or user reaches what has an edge
+// part of what they grant: an AWS role, user or group reaches what has an edge
 // (accesses_secret, can_assume and can_escalate_to onto inventoried roles), and
 // nothing else. A walk that holds one counts at least what it reached, never
 // all of it, so its radius is a lower bound. Azure identities, which carry no
 // such edge at all, are blastSinkTypes instead.
 var blastLowerBoundTypes = map[string]string{
-	"iam_role": awsIdentityUnmodelled,
-	"iam_user": awsIdentityUnmodelled,
+	"iam_role":  awsIdentityUnmodelled,
+	"iam_user":  awsIdentityUnmodelled,
+	"iam_group": awsIdentityUnmodelled,
 }
 
 // BlastLowerBoundNote says what an AWS identity's lower-bound radius leaves

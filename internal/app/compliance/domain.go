@@ -245,24 +245,10 @@ var controls = []Control{
 	{ID: "CIS-AZ-6.6", Title: "Azure VMs should not have a direct public IP", CheckIDs: []string{"azure-vm-direct-public-ip"}},
 	// ── SOC 2 CC6.3 — Least Privilege ────────────────────────────────────────
 	// One control per CIEM family; each control covers the full set of techniques
-	// that represent a violation of that principle in that cloud.
-	{ID: "SOC2-CC6.3-AWS", Title: "AWS IAM principals must not hold privilege-escalation capabilities",
-		CheckIDs: []string{
-			"aws-privesc-01", "aws-privesc-02", "aws-privesc-03", "aws-privesc-04",
-			"aws-privesc-05", "aws-privesc-06", "aws-privesc-07", "aws-privesc-08",
-			"aws-privesc-09", "aws-privesc-10", "aws-privesc-11", "aws-privesc-12",
-			"aws-privesc-13", "aws-privesc-14", "aws-privesc-15", "aws-privesc-16",
-			"aws-privesc-17", "aws-privesc-18", "aws-privesc-19", "aws-privesc-20",
-			"aws-privesc-21", "aws-privesc-22", "aws-privesc-23",
-		}},
-	{ID: "SOC2-CC6.3-GCP", Title: "GCP service accounts must not hold privilege-escalation capabilities",
-		CheckIDs: []string{
-			"gcp-privesc-01", "gcp-privesc-02", "gcp-privesc-03", "gcp-privesc-04",
-			"gcp-privesc-05", "gcp-privesc-06", "gcp-privesc-07", "gcp-privesc-08",
-			"gcp-privesc-09", "gcp-privesc-10", "gcp-privesc-11", "gcp-privesc-12",
-			"gcp-privesc-13", "gcp-privesc-14", "gcp-privesc-15", "gcp-privesc-16",
-			"gcp-privesc-17", "gcp-privesc-18",
-		}},
+	// that represent a violation of that principle in that cloud, derived from
+	// the CIEM catalog (controls_ciem.go).
+	{ID: "SOC2-CC6.3-AWS", Title: "AWS IAM principals must not hold privilege-escalation capabilities", CheckIDs: awsPrivescCheckIDs},
+	{ID: "SOC2-CC6.3-GCP", Title: "GCP service accounts must not hold privilege-escalation capabilities", CheckIDs: gcpPrivescCheckIDs},
 	// ── DNS ───────────────────────────────────────────────────────────────────
 	{ID: "SEC-DNS-1.1", Title: "DNS CNAME records should not point to unclaimed endpoints", CheckIDs: []string{"dns-cname-takeover-risk", "gcp-dns-cname-takeover-risk", "cloudflare-dns-cname-takeover-risk"}},
 	// ── ECS ──────────────────────────────────────────────────────────────────

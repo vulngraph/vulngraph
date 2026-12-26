@@ -65,6 +65,15 @@ const dspmClassQuery = `MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
 RETURN dc.id AS class, r.confidence AS confidence, a.type AS type,
        count(DISTINCT a) AS n`
 
+// dspmConfidenceQuery counts each sensitive store once, at the strongest
+// confidence among its sensitive classes (2 high, 1 medium, 0 none recorded):
+// a store with two classes is one store, so the page-level split sums to
+// the store count, which per-class rows cannot.
+const dspmConfidenceQuery = `MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+WHERE ` + dspmSensitiveWhere + `
+WITH a, max(CASE r.confidence WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END) AS strongest
+RETURN a.type AS type, strongest, count(DISTINCT a) AS n`
+
 // dspmTotalQuery counts every classified store by type (sensitive or not).
 const dspmTotalQuery = `MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
 RETURN a.type AS type, count(DISTINCT a) AS n`
@@ -112,13 +121,15 @@ type DSPMStoreCounts struct {
 	Internal int `json:"internal"`
 }
 
-// DSPMConfidenceCounts splits sensitive data stores by how the class was reached.
+// DSPMConfidenceCounts splits sensitive data stores by how the class was
+// reached, each store once at its strongest sensitive class, so the three sum
+// to Stores.Sensitive.
 type DSPMConfidenceCounts struct {
 	// Asserted: an operator tag, or the resource type itself. Trustworthy.
 	Asserted int `json:"asserted"`
 	// Inferred: a resource-name pattern. A lead, not a finding.
 	Inferred int `json:"inferred"`
-	// Unknown: an edge with no confidence recorded. Reported rather than
+	// Unknown: no edge with a confidence recorded. Reported rather than
 	// silently folded into either bucket.
 	Unknown int `json:"unknown"`
 }
@@ -273,23 +284,29 @@ func DSPMSummaryFrom(ctx context.Context, runner CypherRunner) (DSPMSummary, err
 			byClass[key] = c
 		}
 		c.Stores += n
-		asserted := rowString(row["confidence"]) == "high"
-		inferred := rowString(row["confidence"]) == "medium"
-		switch {
-		case asserted:
+		switch rowString(row["confidence"]) {
+		case "high":
 			c.Asserted += n
-		case inferred:
+		case "medium":
 			c.Inferred += n
 		}
-		// The page-level confidence split describes the sensitive data-store
-		// population only — the same scope as Stores.Sensitive.
-		if key == "internal" || correlate.IsSecretStoreType(rowString(row["type"])) {
+	}
+
+	// The page-level confidence split describes the sensitive data-store
+	// population only, each store once: the same scope as Stores.Sensitive.
+	conf, err := runDSPMAggregate(ctx, runner, dspmConfidenceQuery)
+	if err != nil {
+		return out, fmt.Errorf("dspm confidence: %w", err)
+	}
+	for _, row := range conf.Rows {
+		n := rowInt(row["n"])
+		if n == 0 || correlate.IsSecretStoreType(rowString(row["type"])) {
 			continue
 		}
-		switch {
-		case asserted:
+		switch rowInt(row["strongest"]) {
+		case 2:
 			out.Confidence.Asserted += n
-		case inferred:
+		case 1:
 			out.Confidence.Inferred += n
 		default:
 			out.Confidence.Unknown += n

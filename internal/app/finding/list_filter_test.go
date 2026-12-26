@@ -48,6 +48,22 @@ func TestParseListFilter_MustFixClass(t *testing.T) {
 	}
 }
 
+// An ids value that names no id once split and trimmed is refused, as an empty
+// one is: a caller passing an empty cluster's ids would get every finding.
+func TestParseListFilter_IDsNamingNothingIsAnError(t *testing.T) {
+	for _, raw := range []string{"ids=", "ids=,", "ids=+,+", "ids=,,,"} {
+		q, err := url.ParseQuery(raw)
+		require.NoError(t, err)
+		_, err = ParseListFilter(q)
+		require.Error(t, err, raw)
+	}
+	q, err := url.ParseQuery("ids=a,+b+,")
+	require.NoError(t, err)
+	f, err := ParseListFilter(q)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "b"}, f.IDIn)
+}
+
 // The list and the clusters take the same check filters; an unknown category
 // or provider is a 400, never a filter silently dropped.
 func TestParseCheckFilters(t *testing.T) {
@@ -66,6 +82,11 @@ func TestParseCheckFilters(t *testing.T) {
 		{"q=x", Filter{}, true},
 		{"q=+x+", Filter{}, true},
 		{"q=s3", Filter{Search: "s3"}, false},
+		// A blank search or an id list naming nothing dropped the filter and
+		// returned every finding.
+		{"q=++", Filter{}, true},
+		{"checks=,", Filter{}, true},
+		{"checks=+,+", Filter{}, true},
 		{"checks=" + strings.Repeat("c,", maxCheckIDs+1), Filter{}, true},
 	} {
 		t.Run(tc.query, func(t *testing.T) {

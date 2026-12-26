@@ -169,7 +169,7 @@ func transitivelyReachable(f finding.Finding) bool {
 // verdict is the one-line risk call derived purely from the signals.
 func verdict(pack respond.ContextPack) string {
 	kev := pack.CVE != nil && pack.CVE.KEV
-	exposed := pack.Exposure.InternetFacing
+	exposed := pack.Exposure.ObservedPublicAccess()
 	switch {
 	case exposed && kev:
 		return "Prioritize this exposure: CISA lists the vulnerability as exploited in the wild."

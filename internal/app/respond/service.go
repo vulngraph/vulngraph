@@ -270,7 +270,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	var blastKnown bool
 	if f.ResourceID != "" {
 		blastStart := time.Now()
-		br, blastKnown = s.blastRadiusFor(ctx, f.ResourceID)
+		br, blastKnown = s.findingBlast(ctx, f)
 		if elapsed := time.Since(blastStart); elapsed > 100*time.Millisecond {
 			log.FromContext(ctx).Info().
 				Str("finding_id", f.ID).
@@ -568,7 +568,7 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 	readAll(ctx,
 		bestEffortRead{name: "blast radius", read: func() {
 			if f.ResourceID != "" {
-				br, blastKnown = s.contextBlast(ctx, f.ResourceID)
+				br, blastKnown = s.contextBlast(ctx, f)
 			}
 			seed = s.readSeedInputs(ctx, f, br)
 		}, unknown: func() { seed = seedInputs{} }},
@@ -584,19 +584,38 @@ func (s *Service) Context(ctx context.Context, f finding.Finding) (ContextPack, 
 // mutation — and known is carried into the pack (BlastSummary.Known) so the
 // finding-detail UI can render "unmeasured" instead of a bare 0. A panicking
 // walk is unmeasured too, and must not crash the serve pod.
-func (s *Service) contextBlast(ctx context.Context, resourceID string) (br asset.BlastRadius, known bool) {
+func (s *Service) contextBlast(ctx context.Context, f finding.Finding) (br asset.BlastRadius, known bool) {
 	logger := log.FromContext(ctx)
 	defer func() {
 		if r := recover(); r != nil {
-			logger.Error().Any("panic", r).Str("resource_id", resourceID).Msg("respond: blast radius panicked; skipped")
+			logger.Error().Any("panic", r).Str("resource_id", f.ResourceID).Msg("respond: blast radius panicked; skipped")
 			br, known = asset.BlastRadius{}, false
 		}
 	}()
-	if br, known = s.blastRadiusFor(ctx, resourceID); !known {
-		logger.Warn().Str("resource_id", resourceID).
+	if br, known = s.findingBlast(ctx, f); !known {
+		logger.Warn().Str("resource_id", f.ResourceID).
 			Msg("respond: blast radius unmeasured — context pack reports an unwalked radius")
 	}
 	return br, known
+}
+
+// findingBlast is blastRadiusFor for a finding's resource. A finding whose
+// resource's reach is not its own (finding.RepoBlastNotItsOwn: a leaked
+// secret, a declaration in code, both on the repository) reads unmeasured
+// with that reason: the repository's workflows are not what a leaked key
+// unlocks, and its zero is not "the key reaches nothing". The seed is kept,
+// as for any unmeasured walk, since it carries the provenance.
+func (s *Service) findingBlast(ctx context.Context, f finding.Finding) (asset.BlastRadius, bool) {
+	br, known := s.blastRadiusFor(ctx, f.ResourceID)
+	why := finding.RepoBlastNotItsOwn(f)
+	if why == "" {
+		return br, known
+	}
+	out := asset.BlastRadius{SeedID: br.SeedID, MaxDepth: br.MaxDepth, UnmeasuredReason: why}
+	if len(br.Assets) > 0 && br.Assets[0].ID == f.ResourceID {
+		out.Assets = br.Assets[:1]
+	}
+	return out, false
 }
 
 // planFor reuses the cached plan when the context fingerprint is unchanged

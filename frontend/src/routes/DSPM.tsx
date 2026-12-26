@@ -455,7 +455,8 @@ export function DSPM() {
             <>
               {" "}
               <span className="text-text-2">
-                {`${s.confidence.asserted} asserted (operator tag or resource type) · ` +
+                {`Of the ${s.stores.sensitive.toLocaleString()} sensitive data stores (credential vaults not counted): ` +
+                  `${s.confidence.asserted} asserted (operator tag or resource type) · ` +
                   `${s.confidence.inferred} inferred from the resource name` +
                   (s.confidence.unknown > 0 ? ` · ${s.confidence.unknown} unrecorded` : "")}
               </span>

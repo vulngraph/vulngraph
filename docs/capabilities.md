@@ -574,7 +574,10 @@ open finding count, with `risk_known` false when that rollup could not be read. 
 findings sit on the packages it ships, so its own rollup counts none of them: the single-asset read
 (and `get_asset_context`) rolls its package findings in (`risk_includes_packages`), and a list row,
 which reads no package rollup, serves an image's risk as unmeasured with `risk_unknown_reason`, never
-as a known 0. A ranking names the types it cannot place (`rank_unranked_types`). The graph's base score (80 for an open critical finding, 60 for high, a CIEM
+as a known 0. An asset whose open findings are all unscored (never enriched) is unmeasured too,
+with its own `risk_unknown_reason`, never risk 0. While `risk_known` is false, `finding_count`,
+`max_score` and `risk_band` are sent as 0 and empty and mean nothing. A ranking names the types it
+cannot place (`rank_unranked_types`), and the `risk_band` filter never selects an image. The graph's base score (80 for an open critical finding, 60 for high, a CIEM
 privilege-escalation score, otherwise 0) is served apart as `graph_base_score` and is not the asset's
 risk.
 

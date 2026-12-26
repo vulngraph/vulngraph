@@ -186,4 +186,22 @@ describe("AssetDetailPanel risk score", () => {
     expect(await screen.findAllByText("50")).not.toHaveLength(0);
     expect(screen.queryByText(/unmeasured — the finding rollup/)).not.toBeInTheDocument();
   });
+
+  // An unmeasured rollup sends finding_count 0, which is no count: the panel
+  // counts the whole loaded list (not the five it shows), says "+" while more
+  // pages remain, and claims no worst score.
+  test("an unmeasured rollup counts the loaded findings and claims no worst score", async () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      id: `f${i}`, source: "cspm", type: "misconfiguration", severity: "medium", score: i === 0 ? 40 : 0, title: `finding ${i}`,
+      resource_id: "i-1", detected_at: "2026-06-10T00:00:00Z", enrichment_state: i === 0 ? "enriched" : "never_enriched",
+    }));
+    panelHandlers(isolatedBlast, () => HttpResponse.json({ items, next_cursor: "more" }));
+    server.use(http.get("/api/assets/i-1", () => HttpResponse.json({
+      ...panelAsset, risk_known: false, risk_unknown_reason: "no open finding on it is scored yet, so its risk is unmeasured",
+    })));
+    renderPanel();
+    expect(await screen.findByText("7+ findings · risk not measured")).toBeInTheDocument();
+    expect(screen.queryByText(/worst 40/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No findings")).not.toBeInTheDocument();
+  });
 });

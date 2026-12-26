@@ -561,3 +561,11 @@ func TestDependentReasonCoversRegistry(t *testing.T) {
 	}
 	require.Len(t, dependentReason, len(dependentEdgeTypes))
 }
+
+func (erroringLineage) ExposureClaims(context.Context, []string) (map[string]string, error) {
+	return nil, nil
+}
+
+func (fakeTypedLineage) ExposureClaims(context.Context, []string) (map[string]string, error) {
+	return nil, nil
+}

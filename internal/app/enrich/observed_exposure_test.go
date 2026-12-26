@@ -19,8 +19,14 @@ type fakeTier struct {
 	err  error
 }
 
-func (f fakeTier) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
+func (f fakeTier) ExposureAssess(context.Context, asset.Asset) (string, asset.ExposureUnknown, error) {
 	return f.tier, f.why, f.err
+}
+
+// seeded is the context prepare gives a finding's sources: its exposure memo
+// over a seed row for its resource.
+func seeded(f finding.Finding) context.Context {
+	return withExposureMemo(context.Background(), asset.Asset{ID: f.ResourceID, Type: f.ResourceType}, true)
 }
 
 // lambdaURLFinding is the audit's row: an exposure check that is not in
@@ -32,8 +38,16 @@ func lambdaURLFinding() finding.Finding {
 	}
 }
 
+// albFinding is an internet-facing load balancer: its own check saw the public
+// scheme (isExposure), which the exposure rules may still grade possible.
+func albFinding() finding.Finding {
+	return finding.Finding{
+		ID: "f-alb", Source: "cspm", Type: "exposure", Severity: finding.SeverityMedium,
+		CheckID: "aws-alb-internet-facing", ResourceID: "lb", ResourceType: "load_balancer",
+	}
+}
+
 func TestObservedExposureReason(t *testing.T) {
-	ctx := context.Background()
 	confirmed := fakeTier{tier: asset.PublicAccessConfirmed}
 	publicBucket := finding.Finding{Source: "cspm", Type: "exposure", Severity: finding.SeverityHigh, CheckID: "aws-s3-public-read", ResourceID: "b"}
 	for _, tc := range []struct {
@@ -46,7 +60,9 @@ func TestObservedExposureReason(t *testing.T) {
 	}{
 		{"confirmed edge swaps the routine reason", confirmed, lambdaURLFinding(), MustFixRoutine, NoExploitabilityEvidence, ObservedExposureNoExploitEvidence},
 		{"the finding's own exposure check swaps it with no reader", nil, publicBucket, MustFixRoutine, NoExploitabilityEvidence, ObservedExposureNoExploitEvidence},
-		{"a possible tier is not observed", fakeTier{tier: asset.PublicAccessPossible}, lambdaURLFinding(), MustFixRoutine, NoExploitabilityEvidence, NoExploitabilityEvidence},
+		{"a possible tier names possible access", fakeTier{tier: asset.PublicAccessPossible}, lambdaURLFinding(), MustFixRoutine, NoExploitabilityEvidence, PossibleExposureNoExploitEvidence},
+		{"an own exposure check on a possible tier is possible, not observed", fakeTier{tier: asset.PublicAccessPossible}, albFinding(), MustFixRoutine, NoExploitabilityEvidence, PossibleExposureNoExploitEvidence},
+		{"an own exposure check on an unread tier stays observed", fakeTier{err: errors.New("ch down")}, albFinding(), MustFixRoutine, NoExploitabilityEvidence, ObservedExposureNoExploitEvidence},
 		{"none is not observed", fakeTier{tier: asset.PublicAccessNone}, lambdaURLFinding(), MustFixRoutine, NoExploitabilityEvidence, NoExploitabilityEvidence},
 		{"an unknown tier is not observed", fakeTier{tier: asset.ExposureTierUnknown, why: asset.ExposureUnknownNoSweep}, lambdaURLFinding(), MustFixRoutine, NoExploitabilityEvidence, NoExploitabilityEvidence},
 		{"a failed read is not observed", fakeTier{err: errors.New("ch down")}, lambdaURLFinding(), MustFixRoutine, NoExploitabilityEvidence, NoExploitabilityEvidence},
@@ -55,7 +71,7 @@ func TestObservedExposureReason(t *testing.T) {
 		{"another class stands", confirmed, lambdaURLFinding(), MustFixElevated, "x", "x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, observedExposureReason(ctx, tc.r, tc.f, tc.class, tc.reason))
+			require.Equal(t, tc.want, observedExposureReason(seeded(tc.f), tc.r, tc.f, tc.class, tc.reason))
 		})
 	}
 }
@@ -63,14 +79,13 @@ func TestObservedExposureReason(t *testing.T) {
 // The direct-exposure reach factor says "observed" only when public access was
 // observed, and keeps the modeled wording otherwise.
 func TestInternetReach_DirectExposureWordsTheEvidenceTier(t *testing.T) {
-	ctx := context.Background()
 	f := lambdaURLFinding()
-	observed, applied, err := InternetReach{Reach: fakeReach{0, true, nil}, Exposure: fakeTier{tier: asset.PublicAccessConfirmed}}.Evaluate(ctx, f)
+	observed, applied, err := InternetReach{Reach: fakeReach{0, true, nil}, Exposure: fakeTier{tier: asset.PublicAccessConfirmed}}.Evaluate(seeded(f), f)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Equal(t, observedExposureDetail, observed.Detail)
 
-	modeled, applied, err := InternetReach{Reach: fakeReach{0, true, nil}, Exposure: fakeTier{tier: asset.PublicAccessPossible}}.Evaluate(ctx, f)
+	modeled, applied, err := InternetReach{Reach: fakeReach{0, true, nil}, Exposure: fakeTier{tier: asset.PublicAccessPossible}}.Evaluate(seeded(f), f)
 	require.NoError(t, err)
 	require.True(t, applied)
 	require.Equal(t, modeledReachDetail(0), modeled.Detail)
@@ -92,4 +107,25 @@ func TestEnrich_RoutineReasonNamesObservedPublicAccess(t *testing.T) {
 	require.Len(t, fw.recorded, 1)
 	require.Equal(t, MustFixRoutine, fw.recorded[0].MustFixClass)
 	require.Equal(t, ObservedExposureNoExploitEvidence, fw.recorded[0].MustFixReason)
+}
+
+// The exposure type factor says observed only when the one rule does: an
+// internet-facing load balancer the exposure rules grade possible is worded
+// possible, with the same points.
+func TestExposureType_WordsTheVerdict(t *testing.T) {
+	possible, applied, err := ExposureType{Exposure: fakeTier{tier: asset.PublicAccessPossible}}.Evaluate(seeded(albFinding()), albFinding())
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, exposureTypePossibleDetail, possible.Detail)
+	require.NotContains(t, possible.Detail, "observed")
+
+	observed, applied, err := ExposureType{Exposure: fakeTier{tier: asset.PublicAccessConfirmed}}.Evaluate(seeded(albFinding()), albFinding())
+	require.NoError(t, err)
+	require.True(t, applied)
+	require.Equal(t, exposureTypeObservedDetail, observed.Detail)
+	require.Equal(t, observed.Points, possible.Points, "the wording changes, never the points")
+
+	unread, _, err := ExposureType{}.Evaluate(seeded(albFinding()), albFinding())
+	require.NoError(t, err)
+	require.Equal(t, exposureTypeObservedDetail, unread.Detail, "an unread tier leaves the check's observation")
 }

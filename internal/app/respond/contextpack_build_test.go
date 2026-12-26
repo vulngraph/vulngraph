@@ -121,3 +121,7 @@ func (panickingRepoLineage) LineageTargets(context.Context, []string, string, in
 func (panickingRepoLineage) RepoSBOMCoverage(context.Context) (asset.RepoSBOMCoverage, error) {
 	panic("sbom coverage")
 }
+
+func (panickingLineage) ExposureClaims(context.Context, []string) (map[string]string, error) {
+	return nil, nil
+}

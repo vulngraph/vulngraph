@@ -215,6 +215,31 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
   expect(screen.queryByText(/recent change/)).not.toBeInTheDocument();
 });
 
+// A failed change-history read says so; only a successful empty read hides
+// the section, so "no changes" and "not read" never look the same.
+test("a failed change-history read shows as not read, an empty one shows nothing", async () => {
+  for (const [status, body] of [[500, { detail: "boom" }], [200, { changes: [] }]] as const) {
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+      http.get("/api/assets/i-1/blast-radius", () =>
+        HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+      ),
+      http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+      http.get("/api/assets/i-1/changes", () => HttpResponse.json(body, { status })),
+    );
+    const { unmount } = renderApp("/investigate/assets/i-1");
+    await screen.findAllByText("web-server");
+    if (status === 500) {
+      expect(await screen.findByText(/Change history not read/)).toBeInTheDocument();
+    } else {
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.queryByText("Change history")).not.toBeInTheDocument();
+    }
+    unmount();
+  }
+});
+
 // At 390 px a long unbroken name (an ECR image ref) must truncate inside the
 // header rather than widen the page: the title's flex ancestors need min-w-0.
 test("the header title can shrink below its content width", async () => {

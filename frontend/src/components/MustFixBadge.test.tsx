@@ -14,7 +14,7 @@ test("routine is the stated not-urgent verdict", () => {
 });
 
 test("routine on an observed-exposed resource never reads not urgent", () => {
-  render(<MustFixBadge cls="routine" state="enriched" publicAccess />);
+  render(<MustFixBadge cls="routine" state="enriched" access="observed" />);
   expect(screen.queryByText(/Not urgent/)).toBeNull();
   expect(screen.getByText(/no exploit evidence/).closest("span")).toHaveAttribute(
     "title",
@@ -23,7 +23,7 @@ test("routine on an observed-exposed resource never reads not urgent", () => {
 });
 
 test("routine on a possibly exposed resource says possibly exposed, never not urgent", () => {
-  render(<MustFixBadge cls="routine" state="enriched" possibleAccess />);
+  render(<MustFixBadge cls="routine" state="enriched" access="possible" />);
   expect(screen.queryByText(/Not urgent/)).toBeNull();
   expect(screen.getByText(/Possibly exposed/).closest("span")).toHaveAttribute("title", expect.stringMatching(/possible but not confirmed/));
 });

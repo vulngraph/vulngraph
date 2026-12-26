@@ -253,7 +253,7 @@ test("a Kubernetes quick start stays when a Kubernetes connector is configured",
 // (n.score, graph risk), shown apart from the finding rollup (max_score).
 test("table view shows graph risk beside the worst finding score", async () => {
   await runExposedQueryAsTable({
-    nodes: [{ id: "role-1", type: "iam_role", name: "admin", provider: "aws", score: 91, score_known: true, max_score: 40 }],
+    nodes: [{ id: "role-1", type: "iam_role", name: "admin", provider: "aws", score: 91, score_known: true, max_score: 40, max_score_known: true }],
     edges: [], truncated: false, addresses_known: true,
   });
   expect(await screen.findByRole("button", { name: /Graph risk/ })).toBeInTheDocument();

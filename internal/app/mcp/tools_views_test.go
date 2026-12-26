@@ -112,6 +112,18 @@ func TestListFindingClusters_InvalidSourceNeverReachesTheReader(t *testing.T) {
 	require.Empty(t, f.log.got())
 }
 
+// A misspelt source is refused with the known ones, as list_findings refuses
+// it: an empty list would read as "no clusters for this source".
+func TestListFindingClusters_UnknownSourceIsRefused(t *testing.T) {
+	var source string
+	f := fakeClusters{gotSource: &source, log: &reads{}}
+	h := newHandler().WithFindingClusters(f)
+	resp := callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"source": "aws_gaurdduty"})
+	requireRPCError(t, resp, codeInvalidParams)
+	require.Contains(t, resp.Error.Message, "aws_guardduty", "the error names the known sources")
+	require.Empty(t, f.log.got())
+}
+
 func TestListFindingClusters_FailureIsAnErrorNotAnEmptyList(t *testing.T) {
 	var source string
 	h := newHandler().WithFindingClusters(fakeClusters{err: errors.New("clickhouse down"), gotSource: &source, log: &reads{}})

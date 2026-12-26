@@ -23,20 +23,36 @@ var PackageRiskTypes = []string{"container_image"}
 func RiskHeldByPackages(assetType string) bool { return slices.Contains(PackageRiskTypes, assetType) }
 
 // RiskUnmeasured reports that r is not a's risk: an image's own rollup, with
-// its package findings not rolled in.
-func RiskUnmeasured(a Asset, r AssetRisk) bool {
-	return RiskHeldByPackages(a.Type) && !r.IncludesPackages
+// its package findings not rolled in, or a rollup whose findings are all
+// unscored (AssetRisk.Unmeasured).
+func RiskUnmeasured(a Asset, r AssetRisk) bool { return RiskUnmeasuredReason(a, r) != "" }
+
+// RiskUnmeasuredReason says why r is not a's risk (PackageRiskReason or
+// UnscoredRiskReason), or "" when it is.
+func RiskUnmeasuredReason(a Asset, r AssetRisk) string {
+	switch {
+	case RiskHeldByPackages(a.Type) && !r.IncludesPackages:
+		return PackageRiskReason
+	case r.Unmeasured():
+		return UnscoredRiskReason
+	}
+	return ""
 }
 
 // RankScore is the key a risk-ranked list of reachable assets sorts by,
-// highest first: the worst finding score, or above every score for an asset
-// whose risk is unmeasured (RiskUnmeasured). Its packages may carry anything
-// up to a KEV, so an unmeasured image never sorts as clean.
+// highest first. An image whose package findings were not rolled in sorts
+// above every score: its packages may carry anything up to a KEV. An asset
+// whose findings are all unscored sorts after every measured non-zero score,
+// so a capped list keeps the scored KEV host, and above a measured clean one,
+// since its unscored findings are not "no risk".
 func RankScore(a Asset, r AssetRisk) int {
-	if RiskUnmeasured(a, r) {
-		return 101
+	switch RiskUnmeasuredReason(a, r) {
+	case PackageRiskReason:
+		return 2*100 + 2
+	case UnscoredRiskReason:
+		return 1
 	}
-	return int(r.MaxScore)
+	return 2 * int(r.MaxScore)
 }
 
 // PackageRiskReader reads the findings on the packages an asset ships, rolled
@@ -59,7 +75,8 @@ func FoldPackageRisk(ctx context.Context, pr PackageRiskReader, a Asset, own Ass
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("image package risk unavailable; image risk unmeasured")
 		return own
 	}
-	out := AssetRisk{Count: own.Count + pkg.Count, MaxScore: own.MaxScore, Band: own.Band, IncludesPackages: true}
+	out := AssetRisk{Count: own.Count + pkg.Count, MaxScore: own.MaxScore, Band: own.Band, IncludesPackages: true,
+		Unscored: own.Unscored + pkg.Unscored}
 	if pkg.MaxScore > own.MaxScore || own.Count == 0 {
 		out.MaxScore, out.Band = pkg.MaxScore, pkg.Band
 	}

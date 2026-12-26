@@ -48,34 +48,6 @@ func isWebVulnFinding(f finding.Finding) bool {
 	return f.Source == "nuclei"
 }
 
-// isCodeFinding reports whether a finding is a pre-deployment code/IaC issue
-// (SAST or infrastructure-as-code). Real, but not live-exploitable yet, so it is
-// floored into the reasoning pipeline rather than the actionable band.
-func isCodeFinding(f finding.Finding) bool {
-	return f.Source == "iac" || f.Source == "ghas_code_scanning"
-}
-
-// isCIDefinitionFinding reports whether a code finding is about the
-// repository's CI itself: a GitHub Actions rule (CodeQL's actions/* queries:
-// code injection, untrusted checkout, artifact or cache poisoning) or any
-// finding in a workflow or action definition. Its blast radius IS the
-// repository's CI graph (the workflows, their App token scopes and OIDC
-// roles), so it is scored on it like any graph resource.
-func isCIDefinitionFinding(f finding.Finding) bool {
-	if !isCodeFinding(f) {
-		return false
-	}
-	if strings.HasPrefix(strings.ToLower(f.CheckID), "actions/") {
-		return true
-	}
-	for _, p := range []string{f.Metadata[finding.CodeScanPathKey], f.Metadata["iac_file"]} {
-		if strings.HasPrefix(p, ".github/workflows/") || strings.HasPrefix(p, ".github/actions/") {
-			return true
-		}
-	}
-	return false
-}
-
 // k8sRBACResourceTypes are the Kubernetes RBAC objects whose findings describe a
 // privilege grant rather than a running workload.
 var k8sRBACResourceTypes = map[string]bool{
@@ -134,7 +106,7 @@ func signalFloor(f finding.Finding) int {
 		if f.Severity == finding.SeverityHigh {
 			return ThresholdPipeline
 		}
-	case isCodeFinding(f):
+	case finding.IsCodeFinding(f):
 		// Pre-deployment: high/critical → into reasoning, not straight to actionable.
 		if f.Severity == finding.SeverityCritical || f.Severity == finding.SeverityHigh {
 			return ThresholdPipeline
@@ -179,12 +151,6 @@ func (SignalFloor) Evaluate(_ context.Context, f finding.Finding) (Factor, bool,
 		Floor:  floor,
 		Detail: signalFloorDetail(f.Source, band),
 	}, true, nil
-}
-
-// codeFindingBlastDetail is the blast-radius factor of a finding declared in
-// code, which adds nothing (BlastRadius.Evaluate).
-func codeFindingBlastDetail(family string) string {
-	return "not scored: " + family + " findings are declared in code; the repository's CI graph is not their blast radius"
 }
 
 // signalFloorDetail says what the floor does and nothing about the resource's

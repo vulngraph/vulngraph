@@ -33,3 +33,13 @@ func TestRiskByResourceForIDsQuery_PlaceholderCountMatchesArgs(t *testing.T) {
 	require.Equal(t, len(ids)*2, len(boundArgs),
 		"the id list is bound twice — once per %%s occurrence in riskByResourceForIDs")
 }
+
+// The rollup counts the findings with no enrichment row, so a resource whose
+// findings are all unscored reads unmeasured, not max_score 0.
+func TestRiskByResourceForIDs_CountsUnscored(t *testing.T) {
+	require.Contains(t, riskByResourceForIDs, "countIf(inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored")
+	require.Contains(t, riskByResourceForIDs, "max(enriched_at)                AS inner_enriched_at")
+	for name, q := range map[string]string{"riskiestResources": riskiestResources, "rankResources": rankResources} {
+		require.Contains(t, q, "countIf(fe.id = '') AS unscored", name)
+	}
+}

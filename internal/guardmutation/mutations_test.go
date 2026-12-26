@@ -4242,6 +4242,55 @@ var mutations = []Mutation{
 		Why:  "a Package, Subnet or CloudAccount seed, which no walked relationship leads out of, reads as walkable",
 	},
 	{
+		Guard: "TestBlastUnwalkedReason", Pkg: "./internal/graphschema",
+		File: "internal/graphschema/blast.go",
+		Old:  "\t\"eks_cluster\":               \"a cluster's node groups, nodes, workloads and cluster role are not recorded as its edges, so its reach cannot be measured\",\n",
+		New:  "",
+		Why:  "an EKS cluster, whose only edge is its exposure, reads blast radius 0 as measured: \"No outbound reach\"",
+	},
+	{
+		Guard: "TestDecide_RepoFindingsDoNotInheritTheRepositoryReach", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/service.go",
+		Old:  "\t\tbr, blastKnown = s.findingBlast(ctx, f)\n",
+		New:  "\t\tbr, blastKnown = s.blastRadiusFor(ctx, f.ResourceID)\n",
+		Why:  "the decision for a leaked AWS key records blast radius 0 known: the repository's CI graph, not what the key unlocks",
+	},
+	{
+		Guard: "TestBlastRadius_WalkNeverExpandsThroughASentinel", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\t\t\tif !graphschema.IsSentinelNode(cands[i].id, cands[i].typ) {\n",
+		New:  "\t\t\tif true {\n",
+		Why:  "a \"Both\" walk expands through the internet node and lists every other exposed asset in the estate as connected",
+	},
+	{
+		Guard: "TestContext_RepoFindingsDoNotInheritTheRepositoryReach", Pkg: "./internal/app/respond",
+		File: "internal/app/finding/domain.go",
+		Old:  "\tcase f.Source == \"ghas_secrets\":\n\t\treturn LeakedSecretBlastReason\n",
+		New:  "",
+		Why:  "a leaked AWS key reads \"no: reaches no other asset\": its repository's CI graph, not what the key unlocks",
+	},
+	{
+		Guard: "TestMaxScoreKnown_ImageRiskIsHeldByItsPackages", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/repo.go",
+		Old:  "\treturn projected && !asset.RiskHeldByPackages(assetType)\n",
+		New:  "\treturn projected\n",
+		Why:  "a container image's graph max_score of 0 reads as a measured \"no findings\" while its packages carry them",
+	},
+	{
+		Guard: "TestRunCypher_ImageMaxScoreIsUnknown", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cypher.go",
+		Old:  "\t\tif !n.MaxScoreKnown {\n",
+		New:  "\t\tif false {\n",
+		Why:  "run_cypher returns an image's max_score as 0, so `WHERE a.max_score >= 50` reads it as clean",
+	},
+	{
+		Guard: "TestLint", Pkg: "./internal/cypherlint",
+		File: "internal/cypherlint/lint.go",
+		Old:  "\tif len(dead) < len(r.types) {\n",
+		New:  "\tif false {\n",
+		Why:  "an alternation whose ExecutesAs|HasRole branches cannot bind (reached:Asset) validates clean while they match nothing",
+	},
+	{
 		Guard: "TestWhere_PackageDegradedInputIsUnknown", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/where.go",
 		Old:  "\t\tcase loc.RunningGap != \"\":\n",
@@ -6553,6 +6602,27 @@ var mutations = []Mutation{
 		Old:  "\tif in.HighFloor && (",
 		New:  "\tif false && in.HighFloor && (",
 		Why:  "a GuardDuty C&C detection on an internal host is grounded as a confirmed Low",
+	},
+	{
+		Guard: "TestReconcile", Pkg: "./internal/app/belief",
+		File: "internal/app/belief/reconcile.go",
+		Old:  "\t\tev = append(ev, Evidence{Clause: reason, Source: \"must_fix\", Fact: reason})\n\tcase \"must_fix\":",
+		New:  "\t\tev = append(ev, Evidence{Clause: \"no reachable path from the internet\", Source: \"must_fix\", Fact: \"contained\"})\n\tcase \"must_fix\":",
+		Why:  "a revoked secret in a public repository, readable by anyone, is believed to have no internet path",
+	},
+	{
+		Guard: "TestEnrich_BeliefDropsAPageFloorTheRootCauseCapOverrode", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/service_batch.go",
+		Old:  "PageFloor: pageFloorStands(p.score.Factors)",
+		New:  "PageFloor: hasPageFloor(p.score.Factors)",
+		Why:  "a fleet-canonical package copy of a KEV is believed critical on a page floor its capped score does not have",
+	},
+	{
+		Guard: "TestSOC2LeastPrivilegeControlsCoverTheCIEMCatalog", Pkg: "./internal/app/compliance",
+		File: "internal/app/compliance/controls_ciem.go",
+		Old:  "\tfor _, r := range rules {\n",
+		New:  "\tfor _, r := range rules[:len(rules)-1] {\n",
+		Why:  "a CIEM technique the SOC2 CC6.3 control leaves out has findings that never count toward it",
 	},
 	{
 		Guard: "TestDispatch_OwnerWithNoChannelRoutesAsUnowned", Pkg: "./internal/app/notify",
@@ -12165,6 +12235,13 @@ var mutations = []Mutation{
 		Why:  "the load rule no longer names the pruned zero-score types, so an agent reads elastic_ip 0 in the graph as none in the estate",
 	},
 	{
+		Guard: "TestFilterEngineAssetsFollowsTheLoadRule", Pkg: "./internal/app/graphstore",
+		File: "internal/graphschema/digest.go",
+		Old:  "\"rds_instance, cloud_sql_instance, cloudsql_instance, ",
+		New:  "\"databases, ",
+		Why:  "the load rule names a kind instead of the always-kept types, so an agent reads an Aurora cluster count of 0 in the graph as none in the estate",
+	},
+	{
 		Guard: "TestGetGraphStats_ComparesLoadedWithInventoryPerType", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_graphstats.go",
 		Old:  "\t\t\tif t == \"\" || graphschema.IsSentinelNodeType(t) {\n",
@@ -13154,7 +13231,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBuildContextPack_PublicRepositoryIsNotInternetFacing", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/contextpack_build.go",
-		Old:  "\t\t\tcase enrich.ConfirmsPublicRepository(p, f.ResourceID):\n\t\t\t\tpack.Exposure.PublicRepository = true\n",
+		Old:  "\tcase enrich.ConfirmsPublicRepository(p, resourceID):\n\t\te.PublicRepository = true\n",
 		New:  "",
 		Why:  "a public-repository peer finding is dropped, so the source disclosure is never shown",
 	},
@@ -14078,7 +14155,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastLowerBoundReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"iam_role\": awsIdentityUnmodelled,\n",
+		Old:  "\t\"iam_role\":  awsIdentityUnmodelled,\n",
 		New:  "",
 		Why:  "an AWS role's blast radius, which models only its secret and assume edges, reads as a full measurement",
 	},
@@ -14905,9 +14982,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRecordSync_ShutdownCancellationIsInterrupted", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_record.go",
-		Old:  "|| !shuttingDown(ctx) || !onlyCanceled(runErr) {",
+		Old:  "|| !shuttingDown(ctx) || !onlyCanceled(runErr, context.Cause(ctx)) {",
 		New:  "|| !shuttingDown(ctx) {",
 		Why:  "a deadline, or a real failure joined with the shutdown's cancellation, reads as interrupted, retrying instead of the failure it is",
+	},
+	{
+		Guard: "TestRecordSync_ShutdownCauseIsInterrupted", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_record.go",
+		Old:  " || (cause != nil && errors.Is(err, cause))\n",
+		New:  "\n",
+		Why:  "a deploy that stops River's job with its stop cause, which the ClickHouse driver returns as the error, reads as a failed sync instead of interrupted",
 	},
 	{
 		Guard: "TestSyncRecordsTheCollectorsPartialReasons", Pkg: "./internal/jobs",
@@ -14949,16 +15033,16 @@ var mutations = []Mutation{
 	// ── Zero is not clean: an image's risk is on its packages ──────────────
 	{
 		Guard: "TestGet_ImageRiskIncludesItsPackages", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/handler.go",
-		Old:  "if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {",
-		New:  "if false {",
+		File: "internal/app/asset/package_risk.go",
+		Old:  "case RiskHeldByPackages(a.Type) && !r.IncludesPackages:",
+		New:  "case false:",
 		Why:  "an image with 957 package findings, 3 of them KEV, reads finding_count 0, max_score 0, risk_known true",
 	},
 	{
 		Guard: "TestList_ImageRiskIsUnmeasuredOnARow", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/handler.go",
-		Old:  "if riskKnown && RiskHeldByPackages(a.Type) && !risk.IncludesPackages {",
-		New:  "if riskKnown && RiskHeldByPackages(a.Type) && risk.IncludesPackages {",
+		File: "internal/app/asset/package_risk.go",
+		Old:  "case RiskHeldByPackages(a.Type) && !r.IncludesPackages:",
+		New:  "case RiskHeldByPackages(a.Type) && r.IncludesPackages:",
 		Why:  "the Assets list ranks an image that carries KEV packages as having no open findings",
 	},
 	{
@@ -15162,9 +15246,9 @@ var mutations = []Mutation{
 	// siblings, code-scanning titles, account names, PQC policy advice ──
 	{
 		Guard: "TestWhere_ExposureFindingOnPossibleTierIsPossible", Pkg: "./internal/app/findingctx",
-		File: "internal/app/respond/exposure_flags.go",
-		Old:  "return e.InternetFacing && !e.PossiblyExposed()",
-		New:  "return e.InternetFacing",
+		File: "internal/app/asset/public_access.go",
+		Old:  "\tcase tierKnown && tier == PublicAccessPossible:\n\t\treturn PublicAccessPossibly\n",
+		New:  "",
 		Why:  "an exposure finding on a possible-tier resource reads \"internet-exposed (confirmed)\" beside edge_tier possible",
 	},
 	{
@@ -15292,7 +15376,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRankReachable_ImageRiskIsUnmeasured", Pkg: "./internal/app/assetctx",
 		File: "internal/app/asset/package_risk.go",
-		Old:  "\tif RiskUnmeasured(a, r) {\n\t\treturn 101\n\t}\n",
+		Old:  "\tcase PackageRiskReason:\n\t\treturn 2*100 + 2\n",
 		New:  "",
 		Why:  "a reachable image carrying KEV packages ranks last as a known 0 in get_asset_context's reachable list",
 	},

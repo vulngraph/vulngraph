@@ -153,7 +153,7 @@ export function FindingWorklist({
                     )}
                     <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
-                      <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} />
+                      <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.public_access} />
                       {f.check_id && <span data-cell="check-id" className="min-w-0 break-all font-mono">{f.check_id}</span>}
                       {/* Explicit full-page escape hatch — the row itself opens the panel. */}
                       <Link

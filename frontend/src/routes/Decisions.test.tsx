@@ -410,8 +410,21 @@ test("a filter with no matches says no decisions match, not that there are none"
   fireEvent.change(await screen.findByLabelText("Show:"), { target: { value: "parked_for_approval" } });
 
   expect(await screen.findByText("No decisions match this filter.")).toBeInTheDocument();
-  expect(screen.getByText(/3,323 decisions are on the trail; none of them is waiting for approval/)).toBeInTheDocument();
+  // Parked decisions are not the verdict queue: the empty state must not say
+  // nothing is waiting while the banner counts verdicts that await a person.
+  expect(screen.getByText(/3,323 decisions are on the trail; none of them is parked for approval/)).toBeInTheDocument();
+  expect(screen.queryByText(/waiting for approval/)).not.toBeInTheDocument();
+  expect(screen.getByText(/escalated verdicts waiting for a person are under/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Needs action" })).toBeInTheDocument();
   expect(screen.queryByText("No agent decisions yet.")).not.toBeInTheDocument();
+
+  // Like the banner, the link opens Needs action unfiltered: an action-class
+  // filter set here does not follow it.
+  fireEvent.click(screen.getByRole("button", { name: /Remediate/ }));
+  expect(await screen.findByText(/none of them is parked for approval and a remediate proposal/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Needs action" }));
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "parked_for_approval" } });
+  expect(await screen.findByText(/none of them is parked for approval\./)).toBeInTheDocument();
 });
 
 // The Must-fix tab is a pre-filtered worklist that may not hold the

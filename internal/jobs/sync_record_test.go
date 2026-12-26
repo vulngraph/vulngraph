@@ -54,6 +54,34 @@ func TestRecordSync_ShutdownCancellationIsInterrupted(t *testing.T) {
 	}
 }
 
+// River stops a job with a cause ("stop initiated") and the ClickHouse driver
+// returns context.Cause, so the leaf of a deploy-cut sync is that cause, not
+// context.Canceled. It is still the shutdown, not a failure; a different
+// error leaf is not.
+func TestRecordSync_ShutdownCauseIsInterrupted(t *testing.T) {
+	errStop := errors.New("stop initiated")
+	for name, tc := range map[string]struct {
+		runErr      error
+		interrupted bool
+	}{
+		"the stop cause is the leaf": {runErr: fmt.Errorf("record findings: Select: query: %w", errStop), interrupted: true},
+		"a different failure":        {runErr: fmt.Errorf("query: %w", errors.New("Code: 241"))},
+		"the cause joined with a real failure": {
+			runErr: errors.Join(fmt.Errorf("query: %w", errStop), errors.New("AccessDenied"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, stop := context.WithCancel(t.Context())
+			job, cancelJob := context.WithCancelCause(context.WithoutCancel(WithShutdownSignal(root)))
+			stop()
+			cancelJob(errStop)
+			rec := &fakeSyncRecorder{}
+			require.NoError(t, recordSync(job, rec, "conn", tc.runErr, false, false))
+			require.ErrorIs(t, rec.runErr, tc.runErr)
+			require.Equal(t, tc.interrupted, errors.Is(rec.runErr, connector.ErrSyncInterrupted))
+		})
+	}
+}
+
 // A successful sync is never marked interrupted, shutdown or not.
 func TestRecordSync_SuccessDuringShutdownIsNotInterrupted(t *testing.T) {
 	root, stop := context.WithCancel(t.Context())

@@ -369,7 +369,7 @@ LIMIT 30
 
 // vulngraph-corpus: high_blast_radius_exposed
 MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (entry)-[:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached:Asset)
+MATCH (entry)-[:ExecutesAs|HasRole|Accesses|AccessesK8sWorkload|DnsPointsTo|ProtectedBy|Binds]->(reached)
 RETURN entry, reached
 ORDER BY entry.score DESC
 LIMIT 30

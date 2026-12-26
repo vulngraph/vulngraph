@@ -449,11 +449,12 @@ components:
             internal: { type: integer, description: "Stores with no sensitive class." }
         confidence:
           type: object
+          description: "How sensitivity was reached for the sensitive stores only, each store once at its strongest sensitive class, so asserted + inferred + unknown = stores.sensitive. Credential vaults are not counted here, unlike classes[].asserted, and classes[] counts a store once per class."
           required: [asserted, inferred, unknown]
           properties:
             asserted: { type: integer, description: "Class came from an operator tag or the resource type." }
             inferred: { type: integer, description: "Class came from a resource-name pattern — a lead, not a finding." }
-            unknown: { type: integer, description: "Edge with no confidence recorded." }
+            unknown: { type: integer, description: "Store with no confidence recorded on any of its sensitive classes." }
         exposure:
           type: object
           required: [public_confirmed, public_possible, public_unobserved, network_exposed, public_or_exposed]
@@ -613,7 +614,8 @@ components:
         toxic_combo: { type: boolean, description: "Workload within 2 hops of the internet that executes as an identity with a privilege-escalation path. Never set on the identity itself; false also covers unmeasured reach." }
         score: { type: integer, description: "Graph risk (0-100): the node's risk score after propagation along its graph paths, what Cypher reads as n.score. On a Package node it is the package's worst finding score. Not the finding score the asset inventory shows." }
         score_known: { type: boolean, description: "True when score is the graph risk read from the node's own score column. Absent is unknown: a label with no score column, a Package (whose score is a finding score), or a read that does not carry the graph score. Show unknown, never 0." }
-        max_score: { type: integer, description: "Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live." }
+        max_score: { type: integer, description: "Worst enriched finding score on the asset (0-100), including the vulnerable packages it runs, as of the last graph refresh. The asset inventory's max_score counts only the asset's own findings, read live. Omitted at 0: read it with max_score_known." }
+        max_score_known: { type: boolean, description: "True when max_score is the node's worst finding score, so an omitted max_score is a measured 0. Absent is unknown, never clean: a label with no max_score column, or a container image, whose vulnerabilities are keyed to the packages it ships and are not rolled into the graph." }
         privesc_count: { type: integer, description: "Count of privilege-escalation (ciem_privesc) findings on the asset." }
         encryption:
           type: string

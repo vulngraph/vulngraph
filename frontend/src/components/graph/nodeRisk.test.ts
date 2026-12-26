@@ -11,9 +11,14 @@ describe("node risk", () => {
     expect(assetNodeRisk({ risk_known: true, max_score: 92 })).toBe(92);
   });
 
-  it("is unknown when a graph node carries no max_score", () => {
+  // max_score is omitted at 0, so an ElastiCache cluster measured at 0
+  // findings drew "?" (not measured) in the graph table; a container image's
+  // 0, whose package findings the graph does not roll in, is the unknown one.
+  it("is a measured 0 or unknown by max_score_known", () => {
+    expect(graphNodeRisk({ max_score_known: true })).toBe(0);
+    expect(graphNodeRisk({ max_score_known: true, max_score: 40 })).toBe(40);
     expect(graphNodeRisk({})).toBeUndefined();
-    expect(graphNodeRisk({ max_score: 40 })).toBe(40);
+    expect(graphNodeRisk({ max_score: 40 })).toBeUndefined();
   });
 
   it("an unread target keeps the attack path's fallback severity", () => {

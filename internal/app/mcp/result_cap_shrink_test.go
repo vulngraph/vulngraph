@@ -423,3 +423,34 @@ func TestCapResult_LargeListsAreFast(t *testing.T) {
 		})
 	}
 }
+
+// A cut paged list carries its count down with it: list_findings' count and
+// list_drift_events' returned said 100 beside 95 rows, and a client that
+// trusted them stopped paging early.
+func TestCapResult_PageCountFollowsTheKeptEntries(t *testing.T) {
+	rows := strs(300, 1000, "f")
+	s := shapeWith("findings", "cursor", "limit")
+	s.count = "count"
+	in, err := json.Marshal(map[string]any{"count": len(rows), "findings": rows, "next_cursor": "c1"})
+	require.NoError(t, err)
+	requireFillProperties(t, in, s)
+
+	out, tr := capped(t, map[string]any{"count": len(rows), "findings": rows, "next_cursor": "c1"}, s)
+	require.Len(t, tr.Lists, 1)
+	require.Less(t, tr.Lists[0].Kept, len(rows))
+	require.EqualValues(t, tr.Lists[0].Kept, out["count"], "count is the rows kept")
+	require.Len(t, out["findings"], tr.Lists[0].Kept)
+
+	// Without a count member nothing else is rewritten.
+	out, _ = capped(t, map[string]any{"count": len(rows), "findings": rows}, shapeWith("findings", "cursor", "limit"))
+	require.EqualValues(t, len(rows), out["count"])
+}
+
+// The paged tools whose result counts its page declare that member, so a cut
+// rewrites it.
+func TestPagedToolsDeclareTheirPageCount(t *testing.T) {
+	h := everyToolHandler()
+	for name, count := range map[string]string{"list_findings": "count", "list_drift_events": "returned"} {
+		require.Equal(t, count, h.tools[name].pageCount, name)
+	}
+}

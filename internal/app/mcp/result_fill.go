@@ -1,6 +1,9 @@
 package mcp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 // fill refills an over-cap result's top-level lists from empty, one entry at a
 // time, always into the list holding the fewest entries (the first such list
@@ -30,12 +33,21 @@ type fill struct {
 	// Without one, the cursor could ride any list, so shortening any list
 	// drops it rather than letting it skip the cut entries.
 	pagedFound bool
+	// countIdx is the member that counts the paged list's entries (the tool's
+	// pageCount), written as the kept count so it agrees with the list; -1
+	// when there is none. paged is the paged list's field.
+	countIdx, countMember, paged int
 }
 
 func newFill(fields []field, base truncation, s resultShape) *fill {
 	n := len(fields)
 	f := &fill{fields: fields, base: base, s: s,
-		kept: make([]int, n), overCap: make([]bool, n), prefix: make([][]int, n), units: make([][]int, n)}
+		kept: make([]int, n), overCap: make([]bool, n), prefix: make([][]int, n), units: make([][]int, n), countIdx: -1, paged: -1}
+	for i, fl := range fields {
+		if fl.full != nil && fl.key == s.pages {
+			f.paged = i
+		}
+	}
 	f.fixed = 1 + len(`"`+truncatedKey+`":`) + 1 // the braces and the notice's key
 	for i, fl := range fields {
 		kb, _ := json.Marshal(fl.key)
@@ -47,6 +59,10 @@ func newFill(fields []field, base truncation, s resultShape) *fill {
 		case fl.key == "next_cursor":
 			// Counted on its own and never refilled, whatever its value.
 			f.hasNext, f.cursor = true, member+len(fl.raw)
+			continue
+		case s.count != "" && fl.key == s.count && fl.full == nil && f.paged >= 0:
+			// Counted on its own: its value is the paged list's kept count.
+			f.countIdx, f.countMember = i, member
 			continue
 		case fl.full == nil:
 			f.fixed += member + len(fl.raw)
@@ -127,6 +143,9 @@ func (f *fill) sizeOf(kept []int, overCap []bool) int {
 	if f.hasNext && !t.NextCursorDropped {
 		n += f.cursor
 	}
+	if f.countIdx >= 0 {
+		n += f.countMember + len(strconv.Itoa(kept[f.paged]))
+	}
 	return n
 }
 
@@ -140,6 +159,9 @@ func (f *fill) encode() []byte {
 	copy(out, f.fields)
 	for _, i := range f.lists {
 		out[i].list = out[i].full[:f.kept[i]:f.kept[i]]
+	}
+	if f.countIdx >= 0 {
+		out[f.countIdx].raw = json.RawMessage(strconv.Itoa(f.kept[f.paged]))
 	}
 	return encodeFields(out, f.state())
 }

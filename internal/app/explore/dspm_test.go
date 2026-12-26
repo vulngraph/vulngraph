@@ -19,6 +19,7 @@ import (
 type dspmFake struct {
 	attr    []map[string]any
 	classes []map[string]any
+	conf    []map[string]any
 	total   []map[string]any
 	err     error
 	queries []string
@@ -30,6 +31,8 @@ func (f *dspmFake) RunCypher(_ context.Context, q string, _, _ int) (Result, err
 		return Result{}, f.err
 	}
 	switch {
+	case strings.Contains(q, "AS strongest"):
+		return Result{Rows: f.conf}, nil
 	case strings.Contains(q, "r.confidence"):
 		return Result{Rows: f.classes}, nil
 	case strings.Contains(q, "a.public_tier AS public_tier"):
@@ -78,6 +81,11 @@ func sampleShape() *dspmFake {
 			row(map[string]any{"class": "dataclass:pii", "confidence": "medium", "type": "s3_bucket", "n": float64(10)}),
 			row(map[string]any{"class": "dataclass:pii", "confidence": "high", "type": "gcs_bucket", "n": float64(5)}),
 			row(map[string]any{"class": "dataclass:internal", "confidence": "low", "type": "s3_bucket", "n": float64(3500)}),
+		},
+		conf: []map[string]any{
+			row(map[string]any{"type": "secretsmanager_secret", "strongest": float64(2), "n": float64(4000)}),
+			row(map[string]any{"type": "s3_bucket", "strongest": float64(1), "n": float64(40)}),
+			row(map[string]any{"type": "gcs_bucket", "strongest": float64(2), "n": float64(5)}),
 		},
 	}
 }
@@ -162,11 +170,39 @@ func TestDSPMSummary_PreV53ConfidenceIsReportedNotGuessed(t *testing.T) {
 	f.classes = []map[string]any{
 		row(map[string]any{"class": "dataclass:pii", "confidence": "", "type": "s3_bucket", "n": float64(9)}),
 	}
+	f.conf = []map[string]any{
+		row(map[string]any{"type": "s3_bucket", "strongest": float64(0), "n": float64(9)}),
+	}
 	got, err := DSPMSummaryFrom(context.Background(), f)
 	require.NoError(t, err)
 	require.Equal(t, 9, got.Confidence.Unknown)
 	require.Zero(t, got.Confidence.Asserted)
 	require.Zero(t, got.Confidence.Inferred)
+}
+
+// A store with two sensitive classes (a name-guessed pii and a tagged
+// financial) is one store in the confidence split, at its strongest class:
+// the split sums to Stores.Sensitive, where per-class rows would count it
+// twice.
+func TestDSPMSummary_ConfidenceCountsATwoClassStoreOnce(t *testing.T) {
+	f := &dspmFake{
+		attr: []map[string]any{
+			row(map[string]any{"type": "s3_bucket", "public_tier": float64(0), "exposed": float64(0), "encrypted": float64(1), "n": float64(1)}),
+		},
+		total: []map[string]any{row(map[string]any{"type": "s3_bucket", "n": float64(1)})},
+		classes: []map[string]any{
+			row(map[string]any{"class": "dataclass:pii", "confidence": "medium", "type": "s3_bucket", "n": float64(1)}),
+			row(map[string]any{"class": "dataclass:financial", "confidence": "high", "type": "s3_bucket", "n": float64(1)}),
+		},
+		conf: []map[string]any{row(map[string]any{"type": "s3_bucket", "strongest": float64(2), "n": float64(1)})},
+	}
+	got, err := DSPMSummaryFrom(context.Background(), f)
+	require.NoError(t, err)
+	require.Equal(t, DSPMConfidenceCounts{Asserted: 1}, got.Confidence)
+	require.Equal(t, got.Stores.Sensitive, got.Confidence.Asserted+got.Confidence.Inferred+got.Confidence.Unknown)
+	require.Contains(t, dspmConfidenceQuery, "WITH a, max(CASE r.confidence WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END)",
+		"each store is grouped once, at its strongest class")
+	require.Contains(t, dspmConfidenceQuery, dspmSensitiveWhere, "the internal floor class is not a sensitive class")
 }
 
 func TestDSPMSummary_CarriesTheHeuristicCaveat(t *testing.T) {
@@ -197,7 +233,7 @@ func TestDSPMSummary_QueriesUseDistinctAssetCounts(t *testing.T) {
 	f := sampleShape()
 	_, err := DSPMSummaryFrom(context.Background(), f)
 	require.NoError(t, err)
-	require.Len(t, f.queries, 3)
+	require.Len(t, f.queries, 4)
 	for _, q := range f.queries {
 		require.Contains(t, q, "count(DISTINCT a)",
 			"a store with two data classes must not be counted twice")

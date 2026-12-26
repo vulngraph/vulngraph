@@ -3,7 +3,6 @@ package asset
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 
@@ -166,7 +165,7 @@ func NewListResponse(p Page, req ListRequest) AssetListResponse {
 	if req.Rank != "" || req.Risk.Any() {
 		window := p.RankWindow
 		resp.RankWindow, resp.RankTruncated = &window, p.RankTruncated
-		resp.RankUnrankedTypes = slices.Clone(PackageRiskTypes)
+		resp.RankUnrankedTypes = unrankedTypesListed(req.Filter)
 	}
 	switch {
 	case req.Rank != "":
@@ -180,6 +179,18 @@ func NewListResponse(p Page, req ListRequest) AssetListResponse {
 		resp.Items = append(resp.Items, rowResponse(it, p.AccountNames))
 	}
 	return resp
+}
+
+// unrankedTypesListed is the PackageRiskTypes the filter's kind and type can
+// list: a Code tab that lists no images says nothing about ranking them.
+func unrankedTypesListed(f Filter) []string {
+	var out []string
+	for _, t := range PackageRiskTypes {
+		if (f.Kind == "" || KindOf(t) == f.Kind) && (f.Type == "" || f.Type == t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func rowResponse(it ListedAsset, names map[string]string) AssetRowResponse {

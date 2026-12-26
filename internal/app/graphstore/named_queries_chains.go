@@ -82,13 +82,14 @@ LIMIT 30`,
 		// AllowsFrom and AccessesK8sWorkload are deliberately excluded: InVPC's
 		// destination types are all NeverSyncTypes so the table is always empty;
 		// ConnectedViaSG is SG membership and AllowsFrom points against attacker
-		// movement (see lateral_movement_via_sg for the security-group path); and
-		// AccessesK8sWorkload's destination is K8sWorkload-labeled, so it can never
-		// bind against `reached:Asset`.
+		// movement (see lateral_movement_via_sg for the security-group path).
+		// reached is unlabelled: ExecutesAs and HasRole end at IamRole and
+		// AccessesK8sWorkload at K8sWorkload, so `reached:Asset` would drop the
+		// role an exposed workload runs as, the main thing it reaches.
 		// ORDER BY uses the entry's score directly, not a per-entry blast count.
 		Query: `
 MATCH (entry:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
-MATCH (entry)-[:ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|Binds]->(reached:Asset)
+MATCH (entry)-[:ExecutesAs|HasRole|Accesses|AccessesK8sWorkload|DnsPointsTo|ProtectedBy|Binds]->(reached)
 RETURN entry, reached
 ORDER BY entry.score DESC
 LIMIT 30`,

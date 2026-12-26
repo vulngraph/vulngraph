@@ -26,13 +26,30 @@ func TestBlastUnwalkedReason(t *testing.T) {
 		{"iam_role", true},
 		{"k8s_pod", true},
 		{"github_repo", true},
-		{"some_new_type", true}, // unknown types load as Asset, which is walked
+		{"elasticache_cluster", true}, // shared security groups
+		{"redshift_cluster", true},    // shared security groups
+		{"iam_group", true},           // can_escalate_to
+		{"cloudbuild_trigger", true},  // holds_secret
+		// An unknown type loads as Asset and is walked: a producer shape not
+		// declared here never turns real reach into "unmeasured".
+		{"some_new_type", true},
+		// Types whose onward relationships are not recorded at all: their only
+		// edge is an exposure (or a DNS record naming them), so a walk could
+		// only read zero.
+		{"eks_cluster", false},
+		{"rds_cluster", false},
+		{"docdb_cluster", false},
+		{"ecs_cluster", false},
+		{"cloudfront_distribution", false},
+		{"api_gateway", false}, // its only exit is back to the DNS record naming it
 	}
 	for _, c := range cases {
 		t.Run(c.assetType, func(t *testing.T) {
 			assert.Equal(t, c.walked, BlastUnwalkedReason(c.assetType) == "")
 		})
 	}
+	assert.Contains(t, BlastUnwalkedReason("elastic_ip"), "Elastic IP")
+	assert.Contains(t, BlastUnwalkedReason("subnet"), "none of its relationships is a step an attacker can take")
 }
 
 // Both walks follow exactly the attacker steps the engine loads: an unsynced,
@@ -100,7 +117,7 @@ func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
 // modelled: what it reaches is a floor. A type the walk models in full, or one
 // it cannot walk at all (a sink), is no lower bound.
 func TestBlastLowerBoundReason(t *testing.T) {
-	for _, typ := range []string{"iam_role", "iam_user"} {
+	for _, typ := range []string{"iam_role", "iam_user", "iam_group"} {
 		assert.NotEmpty(t, BlastLowerBoundReason(typ), typ)
 		assert.Empty(t, BlastUnwalkedReason(typ), "%s is walked, so its radius is a lower bound, not unmeasured", typ)
 	}

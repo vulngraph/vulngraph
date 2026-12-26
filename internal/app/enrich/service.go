@@ -55,7 +55,8 @@ type BeliefInput struct {
 	TrustEntry            string
 	// PageFloor: a source floored the score to the page band (KEV, a page
 	// active-threat detection, CriticalFloor). The belief must not ground the
-	// finding below that band, whatever the must-fix class says.
+	// finding below that band, whatever the must-fix class says. A page floor
+	// a root-cause cap overrode is not one: the score stays below page.
 	PageFloor bool
 	// HighFloor: a reach-independent threat or signal floor lifted the score
 	// to at least the high band (a GuardDuty C&C/Backdoor detection, a live
@@ -244,6 +245,9 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	if sr.fetched && sr.err == nil {
 		ctx = asset.WithCurrentRow(ctx, seed)
 	}
+	// The public-access verdict the exposure factor, the reach factor and the
+	// routine reason all state is read once, over this row (publicAccess).
+	ctx = withExposureMemo(ctx, seed, sr.fetched && sr.err == nil)
 
 	factors, unmeasured, awaitingSweep := s.gather(ctx, f, sources)
 	score := Aggregate(factors)

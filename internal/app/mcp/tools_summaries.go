@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -63,7 +64,9 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 		Name:        "get_dspm_summary",
 		Annotations: annRead,
 		Description: "The data-security tiles, as GET /api/dspm/summary: classified stores (total, sensitive, secret vaults, internal), " +
-			"how sensitivity was reached (asserted by a tag or resource type versus inferred from a name), exposure " +
+			"how sensitivity was reached for the sensitive stores only (confidence: asserted by a tag or resource type versus inferred from a name, " +
+			"each store once at its strongest class, summing to stores.sensitive; credential vaults are not counted there, unlike classes[], " +
+			"which counts a store once per class), exposure " +
 			"(public_confirmed, public_possible, public_unobserved, network_exposed), per-class counts, and encryption at rest. " +
 			"Read every figure with its denominator: encryption.unencrypted and encryption.encrypted are counts over the sensitive stores whose encryption is " +
 			"observed, encryption.unknown were never observed (neither an alarm nor a pass), encryption.coverage_pct is the observed share of sensitive stores, " +
@@ -129,6 +132,23 @@ type CostAtRiskReader interface {
 	CostAtRisk(ctx context.Context, minScore, limit int) (finding.CostAtRisk, error)
 }
 
+// get_cost_summary's savings page size. The idle list runs to hundreds of
+// rows: whole, it alone was over maxResultBytes, so the cap showed nothing at
+// all. A page of the maximum still fits beside the other parts.
+const (
+	defaultSavingsLimit = 50
+	maxSavingsLimit     = 100
+)
+
+// costSavings is GET /api/cost/opportunities with its items paged apart as
+// the result's savings_items. The Items field shadows the embedded one and is
+// never set, so the summary is the REST body minus items, plus items_total.
+type costSavings struct {
+	costdata.OpportunitiesResponse
+	Items      any `json:"items,omitempty"`
+	ItemsTotal int `json:"items_total"`
+}
+
 // WithCostSummary registers the read-only get_cost_summary tool.
 //
 // It reads exactly what the Cost page reads, through the same service calls
@@ -137,15 +157,18 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 	h.register(tool{
 		Name:        "get_cost_summary",
 		Annotations: annRead,
-		Description: "Everything the Cost page shows, in four parts. " +
+		pages:       "savings_items",
+		Description: "Everything the Cost page shows, in four parts, with the savings list paged apart so the answer always fits the response cap. " +
 			"spend is GET /api/cost/summary: ACTUAL AWS spend from Cost Explorer (kind actual; basis states the metric: amortized cost without credits, refunds and tax, USD) over the last 30 stored days, " +
 			"by day, service and AWS account (each account counted once, whichever connector read it), with window_start/window_end and last_collected_at. " +
 			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
 			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
-			"savings is GET /api/cost/opportunities: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
-			"at the list prices in pricing_basis, each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
-			"monthly_usd at the top sums the priced items and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
+			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
+			"at the list prices in pricing_basis. savings.items_total counts the idle resources listed; the read stops at 500, and savings.truncated true means more exist, so it is then a floor; savings_items is one page of them, largest saving first then the unpriced ones " +
+			fmt.Sprintf("(limit, default %d, at most %d; next_cursor, present while more remain, passed back as cursor reads the next page), ", defaultSavingsLimit, maxSavingsLimit) +
+			"each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
+			"savings.monthly_usd sums every priced item, not only this page, and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
 			"(not_priced, stale = idle resources last seen over 48h ago, truncated, or unread_types = idle types whose inventory is not being collected). " +
 			"collection is GET /api/cost/status: per-connector collection outcome and the IAM permission collection needs. " +
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
@@ -155,6 +178,8 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 		InputSchema: objSchema(map[string]any{
 			"connector_id": strProp("optional: also return this connector's anomalies and daily snapshots"),
 			"days":         intProp(fmt.Sprintf("with connector_id: snapshot window in days (1-%d, default %d)", maxCostDays, defaultCostDays)),
+			"limit":        intProp(fmt.Sprintf("savings_items page size (1-%d, default %d)", maxSavingsLimit, defaultSavingsLimit)),
+			"cursor":       strProp("next_cursor of the previous page, to read the next page of savings_items"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			connectorID, err := optionalString(args, "connector_id")
@@ -173,6 +198,24 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			case days == 0:
 				days = defaultCostDays
 			}
+			limit, err := optionalInt(args, "limit")
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			if limit < 0 || limit > maxSavingsLimit {
+				return nil, fmt.Errorf("get_cost_summary: %w: limit must be between 1 and %d", errInvalidParams, maxSavingsLimit)
+			}
+			if limit == 0 {
+				limit = defaultSavingsLimit
+			}
+			cursor, err := optionalString(args, "cursor")
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
+			offset, err := offsetCursor(cursor)
+			if err != nil {
+				return nil, fmt.Errorf("get_cost_summary: %w", err)
+			}
 			report, err := status.Report(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
@@ -189,11 +232,20 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: %w", err)
 			}
+			savingsResp := costdata.NewOpportunitiesResponse(idle)
+			items := savingsResp.Items
+			// A cursor past the end (the list shrank since) is an empty page
+			// beside items_total.
+			page := items[min(offset, len(items)):min(offset+limit, len(items))]
 			out := map[string]any{
-				"spend":        costdata.NewSpendResponse(billed),
-				"savings":      costdata.NewOpportunitiesResponse(idle),
-				"collection":   costdata.NewStatusResponse(report),
-				"cost_at_risk": finding.NewCostAtRiskResponse(risk),
+				"spend":         costdata.NewSpendResponse(billed),
+				"savings":       costSavings{OpportunitiesResponse: savingsResp, ItemsTotal: len(items)},
+				"savings_items": page,
+				"collection":    costdata.NewStatusResponse(report),
+				"cost_at_risk":  finding.NewCostAtRiskResponse(risk),
+			}
+			if end := offset + len(page); end < len(items) {
+				out["next_cursor"] = strconv.Itoa(end)
 			}
 			if connectorID == "" {
 				return out, nil

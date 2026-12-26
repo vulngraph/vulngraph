@@ -4139,6 +4139,7 @@
         "module:internal/app/respond/refine_handler.go",
         "module:internal/app/respond/repo.go",
         "module:internal/app/respond/repository_lineage.go",
+        "module:internal/app/respond/sg_members.go",
         "module:internal/app/respond/service.go",
         "module:internal/app/respond/webhook.go",
         "module:internal/jobs/adjudicate.go",
@@ -5930,6 +5931,7 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/app/compliance/controls_ciem.go",
         "module:internal/app/compliance/domain.go",
         "module:internal/app/compliance/handler.go",
         "module:internal/app/compliance/handler_drilldown.go",
@@ -6279,6 +6281,7 @@
         "module:internal/app/asset/edge_confidence.go",
         "module:internal/app/asset/environment.go",
         "module:internal/app/asset/exposure_tier.go",
+        "module:internal/app/asset/public_access.go",
         "module:internal/app/asset/fix_location.go",
         "module:internal/app/asset/footprint.go",
         "module:internal/app/asset/handler.go",

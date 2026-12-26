@@ -69,6 +69,9 @@ while its graph is down. An `engine` process without
 `control` is rebuilt only at boot (the worker warns): a correlate sweep requests a rebuild only where
 the graph is in process, until rebuilds are pulled by the engine (planned).
 
+`GRAPH_RESPOND_WORKERS` (1 to 16, default 1) sets how many decide jobs a worker's `respond` lane runs at once. It
+changes the drain rate only; spend is bounded by the `llmusage` budget and the respond queue depth cap.
+
 ## Remote graph
 
 A worker that does not hold the graph (`GRAPH_RPC_PORT` unset) and names one (`GRAPH_RPC_URL`, with

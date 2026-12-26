@@ -32,6 +32,16 @@ func workerLanes(ctx context.Context, getenv func(string) string) (jobs.Lanes, e
 	return lanes, nil
 }
 
+// workerRespondWorkers resolves GRAPH_RESPOND_WORKERS (unset is one) so an
+// invalid value stops the worker before it touches a datastore.
+func workerRespondWorkers(getenv func(string) string) (int, error) {
+	n, err := jobs.ParseRespondWorkers(getenv("GRAPH_RESPOND_WORKERS"))
+	if err != nil {
+		return 0, fmt.Errorf("workerRespondWorkers: %w", err)
+	}
+	return n, nil
+}
+
 // startControlWork runs the boot-time work that belongs to the control lanes,
 // on a process that holds them; any other process first waits for a River
 // leader, and refuses to start if none appears.

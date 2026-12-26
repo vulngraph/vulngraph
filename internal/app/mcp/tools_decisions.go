@@ -88,10 +88,10 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("list_decisions: %w", err)
 			}
-			if limit == 0 { // absent or 0 means the default
+			if args["limit"] == nil {
 				limit = defaultDecisionsLimit
 			}
-			if limit < 0 || limit > respond.DecisionsPageLimit {
+			if limit < 1 || limit > respond.DecisionsPageLimit {
 				return nil, fmt.Errorf("list_decisions: %w: limit must be between 1 and %d", errInvalidParams, respond.DecisionsPageLimit)
 			}
 			cursor, err := optionalString(args, "cursor")

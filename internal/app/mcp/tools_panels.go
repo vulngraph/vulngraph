@@ -42,7 +42,7 @@ func (h *Handler) WithKEVAdditions(r KEVAdditionsReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolListKEVAdditions, err)
 			}
-			if limit < 0 || limit > kevwatch.MaxListLimit {
+			if args["limit"] != nil && (limit < 1 || limit > kevwatch.MaxListLimit) { // absent is the service default
 				return nil, fmt.Errorf("%s: %w: limit must be between 1 and %d", toolListKEVAdditions, errInvalidParams, kevwatch.MaxListLimit)
 			}
 			adds, err := r.Recent(ctx, limit)

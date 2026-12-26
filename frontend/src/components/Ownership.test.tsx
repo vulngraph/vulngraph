@@ -61,7 +61,7 @@ test("owner and environment filters list facet counts and report changes", async
     http.get("/api/findings/summary", () =>
       HttpResponse.json({
         total: 9, by_severity: {}, by_band: {},
-        by_owner: { payments: 4, unowned: 2, "": 3 }, by_environment: { prod: 5, unknown: 4 },
+        by_owner: { payments: 4, unowned: 2, not_enriched: 3 }, by_environment: { prod: 5, unknown: 4, not_enriched: 3 },
       }),
     ),
   );

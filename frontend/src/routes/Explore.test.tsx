@@ -240,6 +240,21 @@ test("a Kubernetes quick start is hidden when no Kubernetes connector is configu
   expect((await screen.findAllByText(/No kubernetes connector is configured/)).length).toBeGreaterThan(0);
 });
 
+// Run from the library with no Kubernetes connector, the query's empty result
+// read "No results" as if the estate had been searched and was clean.
+test("a library query whose connector is missing reads not measured, not No results", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ id: "c1", name: "aws", type: "aws" }])),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false, addresses_known: true })),
+  );
+  renderApp("/investigate/graph");
+  fireEvent.click(await screen.findByRole("button", { name: /Browse all/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Exposed K8s workloads/ }));
+  expect(await screen.findByText(/Not measured: no kubernetes connector is configured/)).toBeInTheDocument();
+  expect(screen.queryByText(/^No results/)).not.toBeInTheDocument();
+});
+
 test("a Kubernetes quick start stays when a Kubernetes connector is configured", async () => {
   server.use(
     meHandler("viewer"),

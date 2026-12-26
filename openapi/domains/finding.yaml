@@ -435,12 +435,12 @@ components:
           additionalProperties: { type: integer }
           description: >-
             Open findings per resolved owner team, each alias group (Settings → Ownership) counted under its canonical name — the owner facet. `unowned` counts findings
-            whose owner resolved to nobody; the empty-string key counts findings
-            whose owner has not been resolved yet (kept apart from unowned on purpose).
+            whose owner resolved to nobody; the `not_enriched` key counts findings
+            whose owner has not been resolved yet because enrichment has not stamped it (kept apart from unowned on purpose; not a filter value).
         by_environment:
           type: object
           additionalProperties: { type: integer }
-          description: Open findings per classified environment (prod, staging, dev, unknown); the empty-string key counts findings not yet stamped.
+          description: Open findings per classified environment (prod, staging, dev, unknown); the `not_enriched` key counts findings enrichment has not stamped yet (not a filter value, and not `unknown`, which is a classified verdict).
         by_must_fix_class:
           type: object
           additionalProperties: { type: integer }

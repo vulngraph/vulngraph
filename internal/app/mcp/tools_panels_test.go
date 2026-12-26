@@ -35,6 +35,7 @@ func TestListKEVAdditions(t *testing.T) {
 	fencedBody(t, callTool(t, viewerCtx(), h, toolListKEVAdditions, map[string]any{"limit": 10}))
 	require.Equal(t, 10, limit)
 	requireRPCError(t, callTool(t, viewerCtx(), h, toolListKEVAdditions, map[string]any{"limit": 201}), codeInvalidParams)
+	requireRPCError(t, callTool(t, viewerCtx(), h, toolListKEVAdditions, map[string]any{"limit": 0}), codeInvalidParams)
 	requireRefusedWhenScoped(t, h, scopedViewer(), toolListKEVAdditions, nil)
 }
 

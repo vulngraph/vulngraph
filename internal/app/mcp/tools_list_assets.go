@@ -43,9 +43,11 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			"Each row carries its finding risk (max_score is its WORST finding's score; finding_count beside it), why (the worst finding, KEV, must-fix class and reason), owner (with source), environment, account_name, exposure_tier (confirmed or possible; absent is no claim, not 'none'), " +
 			"and for a package or image a footprint: images, hosts and repos it is in, running yes/no/unknown with running_why, and the top locations. " +
 			"risk_known false means that risk was NOT MEASURED, and finding_count, max_score and risk_band are then sent as 0 and mean nothing: on a container image always, since its findings sit on the packages it ships (risk_unknown_reason; read get_asset_context, whose package_findings rolls them up), and on any asset whose open findings are all unscored yet (risk_unknown_reason says so). " +
+			"advisory_check_unread true (a package or github_repo row) means the row's risk_known covers its findings only: whether it or its SBOM packages were checked against advisories is read by get_asset_context (advisory_check), whose risk_known is false when they were not, so a row's 0 findings is not clean until that says checked. " +
 			"known false on a footprint, owner_known false and why_known false mean NOT READ, never zero or none. Binary packages of one source package and version are one row (group, members), with issues deduplicated by CVE. " +
 			"sort=risk or findings, and kev, must_fix, risk_band and min_risk, are cut from the top 2000 resources with findings of the type, else the kind, asked for (estate-wide with neither); the other filters narrow within those, and rank_truncated says the ranking stopped there (always true for an account-limited credential), and rank_unranked_types names the types the ranking and those filters cannot place by their risk (container images: kev, must_fix and min_risk do not select an image by the findings its packages carry, and risk_band never selects one, since the band of its own worst finding is not its band). sort=risk or findings without those finding filters then lists every other matching asset: for risk by the risk score each row shows (graph_base_score), highest first, then by id, assets with no score at all last, ending 10,000 assets past the ranking with tail_truncated and tail_truncated_reason, never as a complete list (a cursor into it is cursor_stale once a sweep republishes or the ranking changes); for findings newest first. " +
-			"An account-limited credential gets only its accounts' assets, and no owners or footprints (both cross accounts).",
+			"An account-limited credential gets only its accounts' assets, and no owners or footprints (both cross accounts). " +
+			"metadata_omitted maps an asset id to the metadata keys left out of its row because its metadata was over the per-row budget (largest values first); get_asset_context has a larger budget.",
 		InputSchema: objSchema(map[string]any{
 			"query":       strProp("optional search: IP, CIDR, ARN, instance id, image digest or repo:tag, name@version, org/name, DNS name or free text"),
 			"kind":        strProp("optional: resource, code, software or identity"),
@@ -103,7 +105,9 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 				resp.RankWindow = nil
 				withholdCrossAccount(resp.Items)
 			}
-			return resp, nil
+			out := assetPage{AssetListResponse: resp, MetadataOmitted: map[string][]string{}}
+			trimRows(out.Items, out.MetadataOmitted)
+			return out, nil
 		},
 	})
 	return h

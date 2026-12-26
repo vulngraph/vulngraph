@@ -76,14 +76,18 @@ export function EnvironmentBadge({ env }: { env?: string }) {
   );
 }
 
+// NOT_ENRICHED is the summary facets' key for findings enrichment has not
+// stamped with an owner or environment yet.
+const NOT_ENRICHED = "not_enriched";
+
 // facetOptions turns a facet map into select options, largest first. The
-// not-yet-resolved bucket ("") is counted in the label of "All" rather than
+// not-yet-resolved bucket (NOT_ENRICHED) is counted in the label of "All" rather than
 // offered as a choice: the API has no filter for it, by design. A pinned
 // value the loaded facet does not name has 0 findings; while the facet loads,
 // or after it fails, no count is known, so the label shows none rather than a
 // "(0)" that reads as measured.
 function facetOptions(counts: Record<string, number> | undefined, pinned: readonly string[]): [string, number | undefined][] {
-  const entries: [string, number | undefined][] = Object.entries(counts ?? {}).filter(([k]) => k !== "");
+  const entries: [string, number | undefined][] = Object.entries(counts ?? {}).filter(([k]) => k !== NOT_ENRICHED);
   const seen = new Set(entries.map(([k]) => k));
   for (const p of pinned) if (!seen.has(p)) entries.push([p, counts ? 0 : undefined]);
   return entries.sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0) || a[0].localeCompare(b[0]));
@@ -108,7 +112,7 @@ export function OwnerEnvFilters({
   onChange: (key: "owner" | "environment", value: string) => void;
 }) {
   const { data } = useFindingSummary();
-  const pendingOwners = data?.by_owner?.[""] ?? 0;
+  const pendingOwners = data?.by_owner?.[NOT_ENRICHED] ?? 0;
   return (
     <>
       <select

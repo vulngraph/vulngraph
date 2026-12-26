@@ -2,6 +2,7 @@ package asset
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -89,10 +90,19 @@ func ApplyAdvisoryCheck(ctx context.Context, r AdvisoryCheckReader, a Asset, res
 	return resp
 }
 
+// advisoryCheckApplies reports whether an asset type has an advisory-check
+// state (AdvisoryCheckReader answers ok for it).
+func advisoryCheckApplies(assetType string) bool {
+	return assetType == "package" || assetType == "github_repo"
+}
+
 // advisoryRiskReason is risk_unknown_reason for an asset whose advisory check
 // is not checked.
 func advisoryRiskReason(a Asset, check AdvisoryCheck) string {
 	if a.Type != "package" {
+		if check.NotChecked == 0 && check.Truncated {
+			return fmt.Sprintf("the read of this repository's packages stopped at %d, so whether every package was checked against advisories is unknown, and its finding count is not a clean result", check.Packages)
+		}
 		return "not every package of this repository was checked against advisories, so its finding count is not a clean result"
 	}
 	if check.State == AdvisoryNotChecked || check.Reason == "" {
@@ -104,8 +114,9 @@ func advisoryRiskReason(a Asset, check AdvisoryCheck) string {
 // SummarizeAdvisoryChecks is a repository's state over its packages' checks:
 // not_checked when any package is not checked (not yet, not checkable, or on
 // a feed OSV does not serve; NotChecked counts them all), checked only when
-// every package is and the read was not truncated, and unknown when there are
-// none to judge it by.
+// every package is and the read was not truncated, and unknown when the read
+// was truncated with every package read checked, or there are none to judge
+// it by.
 func SummarizeAdvisoryChecks(checks []AdvisoryCheck, truncated bool) AdvisoryCheck {
 	out := AdvisoryCheck{Packages: len(checks), Truncated: truncated}
 	for _, c := range checks {
@@ -118,6 +129,8 @@ func SummarizeAdvisoryChecks(checks []AdvisoryCheck, truncated bool) AdvisoryChe
 		out.State, out.Reason = AdvisoryNotChecked, "some of this repository's packages have not been checked against advisories, so its package findings are incomplete"
 	case len(checks) > 0 && !truncated:
 		out.State = AdvisoryChecked
+	case truncated:
+		out.State, out.Reason = AdvisoryUnknown, fmt.Sprintf("the %d packages read were all checked against advisories, but the read stopped at that bound, so the rest of this repository's packages were not judged", len(checks))
 	default:
 		out.State, out.Reason = AdvisoryUnknown, "no package of this repository could be judged checked against advisories"
 	}

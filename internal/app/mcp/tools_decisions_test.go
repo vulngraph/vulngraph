@@ -139,8 +139,7 @@ func TestListDecisions_MatchesREST(t *testing.T) {
 func TestListDecisions_DefaultPageIsLean(t *testing.T) {
 	fx := newDecisionFixture(fakeTrail{events: trailEvents(2)}, fakeQueue{})
 
-	fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 0}))
-	require.Equal(t, defaultDecisionsLimit, *fx.gotLim, "limit 0 is the default page")
+	requireRPCError(t, callTool(t, viewerCtx(), fx.h, "list_decisions", map[string]any{"limit": 0}), codeInvalidParams)
 	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "list_decisions", nil))
 	require.Equal(t, defaultDecisionsLimit, *fx.gotLim)
 	for _, it := range got["items"].([]any) {

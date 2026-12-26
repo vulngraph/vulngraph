@@ -182,14 +182,12 @@ func TestListFindings_Params(t *testing.T) {
 		"min_score 0 and 100 are in bounds":        {map[string]any{"min_score": 0}, []string{"f1", "f2", "f3", "f4"}},
 		"must_fix":                                 {map[string]any{"must_fix": true}, []string{"f1"}},
 		"safe":                                     {map[string]any{"safe": true}, []string{"f2"}},
-		"must_fix false is no filter":              {map[string]any{"must_fix": false}, []string{"f1", "f2", "f3", "f4"}},
 		"must_fix_class must_fix is the tab":       {map[string]any{"must_fix_class": "must_fix"}, []string{"f1"}},
 		"must_fix_class elevated":                  {map[string]any{"must_fix_class": "elevated"}, []string{"f2"}},
 		"must_fix with its own class":              {map[string]any{"must_fix": true, "must_fix_class": "must_fix"}, []string{"f1"}},
 		"include_resolved":                         {map[string]any{"include_resolved": true}, []string{"f1", "f2", "f3", "f5", "f4"}},
 		"filters combine":                          {map[string]any{"include_resolved": true, "check_id": "c1", "owner": "payments"}, []string{"f1", "f5"}},
 		"limit":                                    {map[string]any{"limit": 2}, []string{"f1", "f2"}},
-		"limit 0 is the default":                   {map[string]any{"limit": 0}, []string{"f1", "f2", "f3", "f4"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := callListFindings(t, viewerCtx(), h, tc.args)
@@ -207,9 +205,6 @@ func TestListFindings_PassesTheFilterTheRESTHandlerBuilds(t *testing.T) {
 	assert.True(t, got.SortByScore, "score desc is the default, as on GET /api/findings")
 	assert.False(t, got.IncludeResolved)
 	assert.Equal(t, defaultFindingsLimit, got.Limit, "the default page fits under the response cap")
-	got = finding.Filter{}
-	require.Nil(t, rpc(t, h, toolCall(t, "list_findings", map[string]any{"limit": 0})).Error)
-	assert.Equal(t, defaultFindingsLimit, got.Limit, "limit 0 is the default page")
 
 	rpc(t, h, toolCall(t, "list_findings", map[string]any{
 		"owner": "@acme/Payments", "min_score": 40, "must_fix": true, "safe": true, "limit": 5, "cursor": "c", "sort": "detected",
@@ -222,27 +217,31 @@ func TestListFindings_PassesTheFilterTheRESTHandlerBuilds(t *testing.T) {
 func TestListFindings_InvalidParams(t *testing.T) {
 	h, _ := findingsHandler(testFindings())
 	for name, args := range map[string]map[string]any{
-		"severity unknown":            {"severity": "bogus"},
-		"severity empty":              {"severity": ""},
-		"severity number":             {"severity": 3},
-		"environment unknown":         {"environment": "qa"},
-		"min_score above 100":         {"min_score": 101},
-		"min_score negative":          {"min_score": -1},
-		"min_score string":            {"min_score": "high"},
-		"limit negative":              {"limit": -1},
-		"limit over the maximum":      {"limit": maxFindingsLimit + 1},
-		"limit string":                {"limit": "5"},
-		"must_fix string":             {"must_fix": "yes"},
-		"must_fix_class unknown":      {"must_fix_class": "urgent"},
-		"must_fix_class number":       {"must_fix_class": 1},
-		"must_fix with another class": {"must_fix": true, "must_fix_class": "routine"},
-		"safe number":                 {"safe": 1},
-		"include_resolved string":     {"include_resolved": "true"},
-		"sort unknown":                {"sort": "newest"},
-		"sort number":                 {"sort": 1},
-		"source number":               {"source": 1},
-		"resource_id list":            {"resource_id": []string{"r1"}},
-		"cursor malformed":            {"cursor": "not-a-cursor"},
+		"severity unknown":                     {"severity": "bogus"},
+		"severity empty":                       {"severity": ""},
+		"severity number":                      {"severity": 3},
+		"environment unknown":                  {"environment": "qa"},
+		"min_score above 100":                  {"min_score": 101},
+		"min_score negative":                   {"min_score": -1},
+		"min_score string":                     {"min_score": "high"},
+		"limit negative":                       {"limit": -1},
+		"limit 0 is not the default":           {"limit": 0},
+		"must_fix false is not 'not must-fix'": {"must_fix": false},
+		"safe false is not 'not safe'":         {"safe": false},
+		"live_only without check_id":           {"live_only": true},
+		"limit over the maximum":               {"limit": maxFindingsLimit + 1},
+		"limit string":                         {"limit": "5"},
+		"must_fix string":                      {"must_fix": "yes"},
+		"must_fix_class unknown":               {"must_fix_class": "urgent"},
+		"must_fix_class number":                {"must_fix_class": 1},
+		"must_fix with another class":          {"must_fix": true, "must_fix_class": "routine"},
+		"safe number":                          {"safe": 1},
+		"include_resolved string":              {"include_resolved": "true"},
+		"sort unknown":                         {"sort": "newest"},
+		"sort number":                          {"sort": 1},
+		"source number":                        {"source": 1},
+		"resource_id list":                     {"resource_id": []string{"r1"}},
+		"cursor malformed":                     {"cursor": "not-a-cursor"},
 		"cursor from the other sort": {
 			"sort": "detected", "cursor": finding.EncodeCursor(finding.Finding{ID: "f1", Score: 90}, true),
 		},

@@ -37,7 +37,7 @@ type Status struct {
 	State             string    `json:"state"`
 	Reason            string    `json:"reason"`
 	ObservedAt        time.Time `json:"observed_at"`
-	LimitedSince      time.Time `json:"limited_since,omitempty"`
+	LimitedSince      time.Time `json:"limited_since,omitzero"`
 	MemoryLimitBytes  int64     `json:"memory_limit_bytes"`
 	MemoryUsedBytes   int64     `json:"memory_used_bytes"`
 	RequiredFreeBytes int64     `json:"required_free_bytes"`

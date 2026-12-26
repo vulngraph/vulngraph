@@ -117,6 +117,18 @@ func TestSummaryAdd_KeepsUnresolvedAndUnownedApart(t *testing.T) {
 	require.Equal(t, 7, s.Unenriched, "findings with no band are counted as unenriched")
 }
 
+// On the wire the not-yet-stamped bucket is named, never a blank key, and is
+// kept apart from unowned and from the classified environment unknown.
+func TestSummaryResponse_NamesTheNotEnrichedBucket(t *testing.T) {
+	s := newSummary()
+	s.add(SeverityLow, "", OwnerUnowned, "unknown", "", false, 3)
+	s.add(SeverityLow, "", "", "", "", false, 4)
+	resp := NewSummaryResponse(s)
+	require.Equal(t, map[string]int{OwnerUnowned: 3, SummaryNotEnrichedKey: 4}, resp.ByOwner)
+	require.Equal(t, map[string]int{"unknown": 3, SummaryNotEnrichedKey: 4}, resp.ByEnvironment)
+	require.Equal(t, map[string]int{}, NewSummaryResponse(Summary{}).ByOwner, "a facet is an object, never null")
+}
+
 // Quick wins counts what the Quick wins tab lists: classed safe, at or above
 // the pipeline band. A safe finding in the monitor band, or a banded one not
 // classed safe, is not a quick win.

@@ -3068,6 +3068,8 @@ export interface components {
             why_known: boolean;
             /** @description True when the connector that collected the asset has its region excluded by an admin: the row is last known, not re-read and not retired, and its findings do not fail a control. */
             excluded_region?: boolean;
+            /** @description True on a package or github_repo row whose risk_known is true: the row covers its finding rollup only, and whether the package (or the repository's SBOM packages) was checked against advisories is read on GET /api/assets/{id} (advisory_check), whose risk_known is false when it was not. Absent otherwise. */
+            advisory_check_unread?: boolean;
             why?: components["schemas"]["AssetWhy"];
             footprint?: components["schemas"]["AssetFootprint"];
             /** @description What the search matched on this row, e.g. "matched private IP 10.1.2.3 in 10.1.0.0/16". Absent with no search, or when the match is in a field the row does not show. */

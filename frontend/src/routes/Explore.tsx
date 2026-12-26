@@ -173,6 +173,11 @@ export function Explore() {
     [connectors.data],
   );
 
+  // A library query whose connector is not configured cannot match anything,
+  // so its empty result is "not measured", never "No results".
+  const ranExample = lastRun ? CYPHER_EXAMPLES.find((ex) => ex.cypher.trim() === lastRun.trim()) : undefined;
+  const ranWithoutConnector = ranExample ? missingConnector(ranExample, connectorTypes) : undefined;
+
   const runCypher = useMutation({
     mutationFn: (q: string) => api.post<GraphResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
     ...graphReadRetry,
@@ -476,6 +481,7 @@ export function Explore() {
       {/* Results */}
       <GraphResult
         result={result}
+        notMeasured={ranWithoutConnector}
         graphNodeCount={graphStatus.data?.ready ? graphStatus.data.node_count : undefined}
         navigate={navigate}
         onQueryFromNode={(id) => {
@@ -532,7 +538,7 @@ export function mergeGraph(base: GraphResult, extraNodes: GResultNode[], extraEd
   return { nodes, edges, truncated: base.truncated, addresses_known: base.addresses_known && extraKnown, columns: base.columns, rows: base.rows };
 }
 
-function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
+function GraphResult({ result, notMeasured, graphNodeCount, centerId, navigate, onQueryFromNode, onLimit50 }: { result?: GraphResult; notMeasured?: string; graphNodeCount?: number; centerId?: string; navigate: ReturnType<typeof useNavigate>; onQueryFromNode?: (id: string) => void; onLimit50?: () => void }) {
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
   const [extra, setExtra] = useState<{ nodes: GResultNode[]; edges: GResultEdge[]; known: boolean }>({ nodes: [], edges: [], known: true });
   const [expandingId, setExpandingId] = useState<string | null>(null);
@@ -629,6 +635,8 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
 
       {isScalar ? (
         <ScalarResult columns={merged.columns ?? []} rows={scalarRows} />
+      ) : merged.nodes.length === 0 && notMeasured ? (
+        <Empty message={`Not measured: no ${notMeasured} connector is configured, so this query cannot match anything. An empty result here is not a clean answer; add a ${notMeasured} connector to answer it.`} />
       ) : merged.nodes.length === 0 ? (
         <Empty message={
           "No results. Try a different query or check the graph schema — node labels include Asset, Repo, IamRole and K8sWorkload." +

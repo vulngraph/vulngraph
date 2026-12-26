@@ -70,3 +70,17 @@ func TestFindingView_WireKeepsSuppressionStanding(t *testing.T) {
 	require.NotContains(t, unknown, "is_suppressed", "unmeasured is absent, never false")
 	require.NotContains(t, unknown, "exception_expired")
 }
+
+// TestFindingView_WireServesShownReasonAndPublicAccess: an MCP row carries the
+// must_fix_reason and public_access GET /api/findings serves, never the raw
+// stored reason (a blank class with a blank reason says nothing).
+func TestFindingView_WireServesShownReasonAndPublicAccess(t *testing.T) {
+	unenriched := wireOf(t, FindingView{Finding: finding.Finding{ID: "f1"}})
+	require.Equal(t, finding.MustFixReasonNotEnriched, unenriched["must_fix_reason"])
+	require.NotContains(t, unenriched, "public_access")
+
+	public := finding.Finding{ID: "f2", MustFixClass: "routine", MustFixReason: finding.MustFixReasonPublicAccessObserved, EnrichedAt: time.Now()}
+	got := wireOf(t, FindingView{Finding: public})
+	require.Equal(t, "observed", got["public_access"])
+	require.Equal(t, finding.MustFixReasonPublicAccessObserved, got["must_fix_reason"])
+}

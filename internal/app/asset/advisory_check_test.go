@@ -80,3 +80,30 @@ func TestSummarizeAdvisoryChecks(t *testing.T) {
 		"a truncated read cannot say every package was checked")
 	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryNotCheckable}}, false).State)
 }
+
+// A read cut at its bound with every package read checked said "no package
+// could be judged", which is false: it names the bound instead, and so does
+// the repository's risk_unknown_reason.
+func TestSummarizeAdvisoryChecks_TruncatedAllCheckedNamesTheBound(t *testing.T) {
+	check := SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryChecked}}, true)
+	assert.Equal(t, AdvisoryUnknown, check.State)
+	assert.NotContains(t, check.Reason, "no package")
+	assert.Contains(t, check.Reason, "stopped at that bound")
+
+	repo := Asset{ID: "example-org/repo", Type: "github_repo"}
+	got := ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: check, ok: true}, repo, toAssetResponse(repo, AssetRisk{}, true))
+	assert.False(t, got.RiskKnown)
+	assert.Contains(t, got.RiskUnknownReason, "stopped at 2")
+	assert.NotContains(t, got.RiskUnknownReason, "not every package")
+}
+
+// A list row cannot gate its risk on advisory checks (the single-asset read
+// does), so a package or repository row with risk_known true says so.
+func TestRowResponse_FlagsAdvisoryCheckUnread(t *testing.T) {
+	for typ, want := range map[string]bool{"github_repo": true, "package": true, "ec2_instance": false} {
+		row := rowResponse(ListedAsset{Asset: Asset{ID: "x", Type: typ}, RiskKnown: true}, nil)
+		assert.Equal(t, want, row.AdvisoryCheckUnread, typ)
+	}
+	unread := rowResponse(ListedAsset{Asset: Asset{ID: "x", Type: "github_repo"}}, nil)
+	assert.False(t, unread.AdvisoryCheckUnread, "an unread risk is already unknown")
+}

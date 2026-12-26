@@ -71,6 +71,7 @@ nav:
       - FAQ: faq.md
   - Get started:
       - Install and run: getting-started.md
+      - Choosing a deployment: deployment-options.md
       - Demo environment: demo.md
       - Connect your environment: connecting.md
       - Refresh on change: connector-change-events.md
@@ -90,6 +91,7 @@ nav:
       - Model providers and costs: llm-providers.md
       - Posture check coverage: cspm-coverage.md
   - Operate:
+      - Architecture and scaling: architecture-scaling.md
       - Worker capacity and backpressure: worker-capacity.md
       - Security hardening: security-hardening.md
       - Threat model: threat-model.md

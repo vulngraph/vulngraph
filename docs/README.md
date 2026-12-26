@@ -34,6 +34,7 @@ Run the evaluation stack with Docker Compose, explore the bundled demo, then con
 read-only access to your environment.
 
 - [Installation and demo](getting-started.md)
+- [Choosing a deployment](deployment-options.md): Compose, Helm, ECS Fargate or the CLI
 - [Connector setup and permissions](connecting.md)
 - [AWS organization onboarding](onboarding-aws-org.md)
 - [Configuration reference](configuration.md)
@@ -70,6 +71,7 @@ Review permissions and resource requirements before connecting production enviro
 The sizing guide distinguishes measured workloads from unvalidated estimates.
 
 - [Production deployment](getting-started.md#6-production)
+- [Architecture and scaling](architecture-scaling.md)
 - [Security hardening](security-hardening.md)
 - [Threat model](threat-model.md)
 - [Sizing and benchmark evidence](performance/sizing.md)

@@ -12,6 +12,11 @@ certificates). Then work through
 [docs/production-checklist.md](../docs/production-checklist.md), which also covers what the
 chart cannot do: backups, rotation, upgrades, monitoring and IAM.
 
+Not on Kubernetes? [Choosing a deployment](../docs/deployment-options.md) compares this chart with
+Docker Compose, the CLI quick scan and the AWS ECS Fargate reference module in
+[`terraform/aws-ecs`](terraform/aws-ecs/README.md). [Architecture and
+scaling](../docs/architecture-scaling.md) explains the processes and what is planned for larger estates.
+
 ## CPU architectures
 
 Linux AMD64 and ARM64 use the same image name, version tag and Helm configuration.

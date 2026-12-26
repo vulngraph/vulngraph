@@ -52,16 +52,22 @@ func TestToResponse_ExposureKnownness(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fc := FindingContext{ContextPack: respond.ContextPack{
-				Finding: finding.Finding{ResourceType: "security_group"}, Exposure: tc.exposure,
+				Finding: finding.Finding{ResourceID: "sg-0example", ResourceType: "security_group"}, Exposure: tc.exposure,
 			}}
 			data, err := json.Marshal(ToResponse(fc).Exposure)
 			require.NoError(t, err)
 			require.Contains(t, string(data), tc.want)
 		})
 	}
-	known, err := json.Marshal(ToResponse(FindingContext{ContextPack: respond.ContextPack{Exposure: respond.ExposureFlags{EdgeKnown: true}}}).Exposure)
-	require.NoError(t, err)
-	require.NotContains(t, string(known), "edge_unknown_reason", "a measured exposure has no unknown reason")
+	for name, pack := range map[string]respond.ContextPack{
+		"a measured exposure":       {Finding: finding.Finding{ResourceID: "i-0example"}, Exposure: respond.ExposureFlags{EdgeKnown: true}},
+		"no resource to read":       {Exposure: respond.ExposureFlags{EdgeUnknown: asset.ExposureUnknownReadFailed}},
+		"no exposure read recorded": {Finding: finding.Finding{ResourceID: "pkg:npm/x@1"}},
+	} {
+		data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
+		require.NoError(t, err)
+		require.NotContains(t, string(data), "edge_unknown_reason", name)
+	}
 
 	lineage := func(sc respond.SupplyChainPath) *repositoryLineageResp {
 		return ToResponse(FindingContext{ContextPack: respond.ContextPack{SupplyChain: &sc}}).RepositoryLineage

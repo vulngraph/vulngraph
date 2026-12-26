@@ -13904,8 +13904,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSync_ReachNoneNeedsExposureEvidence", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach.go",
-		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
-		New:  "\t} else if o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
+		Old:  "\tcase o.claimed[id]:\n",
+		New:  "\tcase false && o.claimed[id]:\n",
 		Why:  "an asset whose own metadata claims an exposure no edge draws is served as unreachable, beside an exposure tier that says unknown",
 	},
 	{
@@ -14373,8 +14373,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSync_ReachNoneNeedsExposureEvidence", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach.go",
-		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
-		New:  "\t} else if o.claimed[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
+		Old:  "\tcase o.uncorrelated[id]:\n",
+		New:  "\tcase false && o.uncorrelated[id]:\n",
 		Why:  "an asset first seen after the sweep's view, whose edges no sweep has drawn, reads as unreachable",
 	},
 	{
@@ -16231,8 +16231,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach.go",
-		Old:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] || o.eksTrustUnread[id] {\n",
-		New:  "\t} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] {\n",
+		Old:  "\tcase o.eksTrustUnread[id]:\n",
+		New:  "\tcase false && o.eksTrustUnread[id]:\n",
 		Why:  "a role only pods of an unread EKS cluster can enter is served measured unreachable, and its privesc findings are demoted for no internet path",
 	},
 	{
@@ -16283,6 +16283,55 @@ var mutations = []Mutation{
 		Old:  "\t\t\tEdgeUnknownReason:  edgeUnknownReason(fc),\n",
 		New:  "",
 		Why:  "a security group's exposure block says edge_known false, which the tool doc calls a failed read, beside where's confirmed exposure",
+	},
+	{
+		Guard: "TestToResponse_ExposureKnownness", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\tif fc.Exposure.EdgeKnown || fc.Exposure.EdgeUnknown == \"\" || fc.Finding.ResourceID == \"\" {\n",
+		New:  "\tif fc.Exposure.EdgeKnown {\n",
+		Why:  "a finding no exposure read applies to is told its exposure was not read",
+	},
+	{
+		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach_federated.go",
+		Old:  "iss != \"\" && !read[iss] {\n",
+		New:  "iss != \"\" && !read[\"https://\"+iss] {\n",
+		Why:  "the role's issuer is compared in another form than the cluster's, so a role of an EKS cluster whose ServiceAccounts were read reads not measured instead of measured unreachable",
+	},
+	{
+		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach_federated.go",
+		Old:  "\t\tif !readCluster(a) || !a.LastSeen.After(view.Add(-graphschema.EdgeFreshnessWindow)) {\n",
+		New:  "\t\tif !readCluster(a) || !a.LastSeen.After(view.Add(-graphschema.EdgeFreshnessWindow*1000)) {\n",
+		Why:  "a cluster no connector has read for days still vouches that its pods cannot enter the role",
+	},
+	{
+		Guard: "TestReach_TargetsOfAnUnreadTargetGroupAreUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach.go",
+		Old:  "\t\ts.InternetHops, s.ReachUnknownReason = ReachUnknown, why\n",
+		New:  "\t\ts.InternetHops = ReachUnknown\n",
+		Why:  "an asset behind an unread target group reads reach not measured with no reason, so the asset page cannot say why",
+	},
+	{
+		Guard: "TestGet_InternetReachBesideExposure", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\tresp.InternetReach = ReadInternetReach(r.Context(), h.reach, a.ID)\n",
+		New:  "",
+		Why:  "the asset page shows exposure none alone for an EKS node whose graph reach is not measured",
+	},
+	{
+		Guard: "TestReadInternetReach", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler_reach.go",
+		Old:  "\t\treturn notMeasuredReach(reachWhyReadFailed)\n",
+		New:  "\t\treturn nil\n",
+		Why:  "a failed graph read leaves reach out, so exposure none reads as clean",
+	},
+	{
+		Guard: "TestGetAssetContext_InternetReachBesideExposure", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_asset_context.go",
+		Old:  "\tresp.InternetReach = asset.ReadInternetReach(ctx, h.assetReach, a.ID)\n",
+		New:  "",
+		Why:  "get_asset_context shows exposure_tier none alone for an asset whose graph reach is not measured",
 	},
 }
 

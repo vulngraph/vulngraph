@@ -219,6 +219,14 @@ func (h *Handler) WithAssetDetail(d AssetDetailSource, r AssetRiskReader) *Handl
 	return h
 }
 
+// WithAssetInternetReach serves the graph's internet reach in the asset block
+// (internet_reach), as GET /api/assets/{id} does. Without it the field is
+// absent.
+func (h *Handler) WithAssetInternetReach(r asset.ReachReader) *Handler {
+	h.assetReach = r
+	return h
+}
+
 // WithAssetPackageRisk rolls an image's package findings into the asset
 // block's risk, as GET /api/assets/{id} does. Without it an image's risk_known
 // is false.
@@ -281,6 +289,7 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	}
 	risk = asset.FoldPackageRisk(ctx, h.assetPackageRisk, a, risk, riskKnown)
 	resp := asset.ApplyAdvisoryCheck(ctx, h.assetAdvisories, a, asset.NewDetailResponse(a, risk, riskKnown, owner, tier))
+	resp.InternetReach = asset.ReadInternetReach(ctx, h.assetReach, a.ID)
 	out := assetDetail{AssetResponse: resp, FirstDiscoveredAt: first}
 	out.Metadata, out.MetadataOmitted = trimMetadata(out.Metadata, detailMetadataBudget)
 	return out

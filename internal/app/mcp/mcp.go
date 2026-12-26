@@ -210,6 +210,7 @@ type Handler struct {
 	assetList       AssetLister              // list_assets and get_asset_context's installed_in; nil => neither
 	packageFindings assetctx.PackageFindings // findings on an image's or VM's packages; nil => package_findings known=false
 	assetDetails    AssetDetailSource        // owner and exposure tier on get_asset_context; nil => both left out
+	assetReach      asset.ReachReader        // internet_reach on get_asset_context; nil => left out
 	assetRisk       AssetRiskReader          // finding risk on get_asset_context; nil => risk_known=false
 	// assetPackageRisk rolls an image's package findings into that risk; nil
 	// => an image's risk_known=false.
@@ -239,7 +240,8 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"a lower bound; blast_radius_lower_bound true means the walk holds an AWS role or user whose data-plane and out-of-inventory assume grants are not modelled, or stopped at its 500-asset budget, so the count is a lower bound too, never 'reaches little' (blast_radius_lower_bound_reason says what is missing); blast_radius_known false means NOT MEASURED, never 'none' (blast_radius_reason says why, e.g. a type the graph does not walk out of); blast_radius_depth is the depth walked, the same every tool uses for this asset. " +
 			"reachable lists them worst finding first by max_score (their worst open finding score); reachable_risk_known false means max_score was NOT read and the list is unranked; a row with risk_unknown_reason (a container image, whose findings sit on its packages) has no max_score and ranks first, never as 0. At most " +
 			fmt.Sprint(maxContextReachable) + " (reachable_truncated true means more were left out; blast_radius still counts them all, and " + reachableRestHint + "). " +
-			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed (it grades the asset's OWN entry point, its exposed_to_internet edges: none never means unreachable through a load balancer in front of it, which is graph reach, run_cypher internet_hops, -2 not measured), " +
+			"asset is the shape of GET /api/assets/{id}: owner is absent when it could not be resolved (and for an account-limited credential), exposure_tier unknown when its read failed (it grades the asset's OWN entry point, its exposed_to_internet edges: none never means unreachable through a load balancer in front of it), " +
+			"internet_reach the graph's reach beside it (state reachable with hops, not_reachable, or not_measured with reason: read not_measured as unknown, never as none; summary is the sentence the asset page shows), " +
 			"and risk_known false means finding_count, max_score and risk_band were NOT MEASURED (risk_unknown_reason says why when it is not a failed read); asset." + metadataOmittedNote + " " +
 			"On a container image, finding_count and max_score include the findings on the packages it ships (risk_includes_packages true); when those could not be read, risk_known is false. " +
 			"On a package, advisory_check.state other than checked (not_checked: the advisory match has NOT REACHED it yet; not_checkable; other_feed; unknown) means risk_known is false: 0 findings is not clean; on a github_repo, advisory_check counts its SBOM packages not checked (not_checked of packages), and any of them makes its risk_known false. " +

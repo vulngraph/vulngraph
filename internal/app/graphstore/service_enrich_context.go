@@ -65,15 +65,17 @@ type EnrichNode struct {
 
 // WireSignals is NodeSignals on the wire.
 type WireSignals struct {
-	Exposed      bool    `json:"exposed"`
-	HasKEV       bool    `json:"has_kev"`
-	Exploitable  bool    `json:"exploitable"`
-	ToxicCombo   bool    `json:"toxic_combo"`
-	MaxScore     int     `json:"max_score"`
-	PrivescCount int     `json:"privesc_count"`
-	InternetHops int     `json:"internet_hops"`
-	CveID        string  `json:"cve_id,omitempty"`
-	EPSSScore    float64 `json:"epss_score,omitempty"`
+	Exposed      bool `json:"exposed"`
+	HasKEV       bool `json:"has_kev"`
+	Exploitable  bool `json:"exploitable"`
+	ToxicCombo   bool `json:"toxic_combo"`
+	MaxScore     int  `json:"max_score"`
+	PrivescCount int  `json:"privesc_count"`
+	InternetHops int  `json:"internet_hops"`
+	// ReachUnknownReason is NodeSignals.ReachUnknownReason.
+	ReachUnknownReason string  `json:"reach_unknown_reason,omitempty"`
+	CveID              string  `json:"cve_id,omitempty"`
+	EPSSScore          float64 `json:"epss_score,omitempty"`
 }
 
 func wireSignals(s NodeSignals) *WireSignals {

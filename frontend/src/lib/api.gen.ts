@@ -3027,10 +3027,21 @@ export interface components {
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
             /**
-             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible. It grades the asset's own entry point only: `none` never means unreachable through a load balancer in front of it, which internet_reach states.
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
+            /** @description Single-asset read only: the graph's internet reach, beside exposure_tier. Absent when no graph engine is connected. not_measured is unknown, never none: the graph could not decide whether a path reaches the asset (for example a reachable load balancer forwards through a target group whose targets were not read or did not resolve), or the engine could not be read. */
+            internet_reach?: {
+                /** @enum {string} */
+                state: "reachable" | "not_reachable" | "not_measured";
+                /** @description Attacker-movement hops from the internet (0 is directly exposed). Present only when state is reachable. */
+                hops?: number;
+                /** @description Why reach was not measured. Present only when state is not_measured. */
+                reason?: string;
+                /** @description The sentence the asset page and MCP get_asset_context both show, e.g. "internet reach not measured: <reason>". */
+                summary: string;
+            };
             /** @description Present on every AWS IAM role and user, absent on every other asset. true when CIEM decided is_admin from the principal's fully read identity policies, permissions boundary and service control policies. false means unknown (a policy, the boundary or the SCPs could not be read or evaluated well enough to tell), never "not admin". */
             admin_known?: boolean;
             /** @description Present only when admin_known is true. true when the principal holds administrator authority: an Allow of every action on every resource that no permissions boundary or SCP narrows, and no Deny covers a privilege-relevant action (*, iam:*, iam:Create*, iam:Put*Policy, iam:Attach*Policy, iam:PassRole, iam:UpdateAssumeRolePolicy, sts:AssumeRole, organizations:*). A narrower Deny leaves it true and is named in admin_denies. */

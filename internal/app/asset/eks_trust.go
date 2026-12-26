@@ -35,3 +35,24 @@ func TrustsEKSOIDC(federatedTrust, provider string) bool {
 	return strings.HasPrefix(host, "oidc.eks.") &&
 		(strings.HasSuffix(host, ".amazonaws.com") || strings.HasSuffix(host, ".amazonaws.com.cn"))
 }
+
+// EKSTrustIssuer is the OIDC issuer an EKS-trusting role's provider names, in
+// NormalizedIssuer form ("oidc.eks.<region>.amazonaws.com/id/<id>"), or ""
+// when TrustsEKSOIDC does not hold.
+func EKSTrustIssuer(federatedTrust, provider string) string {
+	if !TrustsEKSOIDC(federatedTrust, provider) {
+		return ""
+	}
+	p := strings.TrimSpace(provider)
+	if i := strings.Index(strings.ToLower(p), ":oidc-provider/"); i >= 0 {
+		p = p[i+len(":oidc-provider/"):]
+	}
+	return NormalizedIssuer(p)
+}
+
+// NormalizedIssuer is an OIDC issuer URL in the form two readers compare,
+// whatever its scheme, case or trailing slash: a k8s_cluster's oidc_issuer
+// against the issuer an IAM role's trust names.
+func NormalizedIssuer(issuer string) string {
+	return normalizeIssuer(strings.TrimPrefix(strings.ToLower(issuer), "http://"))
+}

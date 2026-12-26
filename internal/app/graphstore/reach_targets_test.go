@@ -49,6 +49,9 @@ func TestReach_TargetsOfAnUnreadTargetGroupAreUnknown(t *testing.T) {
 
 	hops := func(id string) int { return ov.signalsFor(id, NewNodeSignals(), nil, ReachNone).InternetHops }
 	require.Equal(t, ReachUnknown, hops("i-0a"), "in the VPC of a reached group whose targets were not read")
+	require.Equal(t, reachWhyBehindUnread, ov.signalsFor("i-0a", NewNodeSignals(), nil, ReachNone).ReachUnknownReason,
+		"the asset page and get_asset_context say why its reach is not measured")
+	require.Empty(t, ov.signalsFor("i-0b", NewNodeSignals(), nil, ReachNone).ReachUnknownReason)
 	require.Equal(t, ReachNone, hops("i-0b"), "the group was read and is empty: a measurement")
 	require.Equal(t, ReachNone, hops("i-0c"), "the unread group's balancer is not reached, so it holds no internet path")
 	require.Equal(t, ReachUnknown, hops("fn-here"))

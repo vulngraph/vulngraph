@@ -630,9 +630,11 @@ func edgeTier(e respond.ExposureFlags) string {
 }
 
 // edgeUnknownReason is why the exposure edge read is unknown, in where's
-// words, or "" when it is known.
+// words, or "" when it is known or no exposure read applies (no resource, or
+// a finding whose context never reads one): no reason was recorded, so none
+// is claimed.
 func edgeUnknownReason(fc FindingContext) string {
-	if fc.Exposure.EdgeKnown {
+	if fc.Exposure.EdgeKnown || fc.Exposure.EdgeUnknown == "" || fc.Finding.ResourceID == "" {
 		return ""
 	}
 	return exposureUnknownReason(fc.Exposure.EdgeUnknown, fc.Finding.ResourceType)

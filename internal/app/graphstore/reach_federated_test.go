@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // A privesc role trusted only by EKS service accounts, in clusters no
@@ -26,6 +27,26 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 	}
 	irsa := func(sa, roleID string) asset.Edge {
 		return asset.Edge{SrcID: sa, SrcType: "k8s_service_account", DstID: roleID, DstType: "iam_role", EdgeType: "federated_access"}
+	}
+	cluster := func(issuer string, seen time.Time) asset.Asset {
+		return asset.Asset{ID: "k8s/" + issuer, Type: "k8s_cluster", LastSeen: seen, FirstDiscoveredAt: fixtureSweepView.Add(-24 * time.Hour),
+			Metadata: map[string]string{"oidc_issuer": issuer}}
+	}
+	fresh, stale := fixtureSweepView.Add(-time.Hour), fixtureSweepView.Add(-graphschema.EdgeFreshnessWindow-time.Hour)
+	type row struct {
+		name     string
+		role     asset.Asset
+		edges    []asset.Edge
+		want     int
+		clusters []asset.Asset
+	}
+	rows := []row{
+		{name: "EKS trust, its cluster read and no ServiceAccount federates in", role: role("r", "oidc", eksProvider), want: ReachNone,
+			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE/", fresh)}},
+		{name: "EKS trust, its cluster's read is stale", role: role("r", "oidc", eksProvider), want: ReachUnknown,
+			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE", stale)}},
+		{name: "EKS trust, another cluster read", role: role("r", "oidc", eksProvider), want: ReachUnknown,
+			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/OTHER", fresh)}},
 	}
 	for _, tc := range []struct {
 		name  string
@@ -48,9 +69,29 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 		{"not a role", asset.Asset{ID: "r", Type: "iam_user", FirstDiscoveredAt: fixtureSweepView.Add(-24 * time.Hour),
 			Metadata: map[string]string{"federated_trust": "oidc", "federated_provider": eksProvider}}, nil, ReachNone},
 	} {
+		rows = append(rows, row{name: tc.name, role: tc.role, edges: tc.edges, want: tc.want})
+	}
+	for _, tc := range rows {
 		t.Run(tc.name, func(t *testing.T) {
-			ov := newReachOverlay([]asset.Asset{tc.role}, tc.edges, fixtureSweepView)
-			require.Equal(t, tc.want, ov.signalsFor("r", NewNodeSignals(), nil, ReachNone).InternetHops)
+			ov := newReachOverlay(append([]asset.Asset{tc.role}, tc.clusters...), tc.edges, fixtureSweepView)
+			sig := ov.signalsFor("r", NewNodeSignals(), nil, ReachNone)
+			require.Equal(t, tc.want, sig.InternetHops)
+			if tc.want == ReachUnknown {
+				require.Equal(t, reachWhyEKSTrustUnread, sig.ReachUnknownReason)
+			} else {
+				require.Empty(t, sig.ReachUnknownReason)
+			}
 		})
 	}
+}
+
+// A k8s_cluster naming its issuer is loaded, so the snapshot path, which
+// rebuilds the overlay from the loaded assets, sees the read cluster too.
+func TestFilterEngineAssets_KeepsClustersNamingAnIssuer(t *testing.T) {
+	kept := filterEngineAssets([]asset.Asset{
+		{ID: "named", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE"}},
+		{ID: "bare", Type: "k8s_cluster"},
+	}, nil)
+	require.Len(t, kept, 1)
+	require.Equal(t, "named", kept[0].ID)
 }

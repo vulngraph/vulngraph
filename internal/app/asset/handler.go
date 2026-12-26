@@ -65,7 +65,12 @@ type Handler struct {
 	workloads    WorkloadReacher
 	packageRisk  PackageRiskReader
 	advisories   AdvisoryCheckReader
+	reach        ReachReader
 }
+
+// WithInternetReach serves the graph's internet reach beside exposure_tier on
+// the single-asset read (internet_reach). Without it the field is absent.
+func (h *Handler) WithInternetReach(r ReachReader) *Handler { h.reach = r; return h }
 
 // WithAdvisoryChecks says on the single-asset read whether a package, or a
 // repository's packages, were checked against advisories yet. Without it
@@ -152,6 +157,11 @@ type AssetResponse struct {
 	// absent field is no claim, not "none". An absent field never means
 	// "none".
 	ExposureTier string `json:"exposure_tier,omitempty"`
+	// InternetReach is the graph's internet reach, served beside ExposureTier
+	// on the single-asset read only: exposure_tier none grades the asset's own
+	// entry point, and an instance behind a load balancer the graph could not
+	// resolve reads none there while its reach is not measured.
+	InternetReach *InternetReachResponse `json:"internet_reach,omitempty"`
 	// AdminKnown and IsAdmin are the CIEM admin signal of an AWS IAM role or
 	// user (AdminVerdict). admin_known is set on every such asset; is_admin
 	// only when admin_known is true, so an unknown principal never reads as
@@ -264,6 +274,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	risk, riskKnown := h.riskFor(r.Context(), []string{id})
 	own := FoldPackageRisk(r.Context(), h.packageRisk, a, risk[id], riskKnown)
 	resp := ApplyAdvisoryCheck(r.Context(), h.advisories, a, NewDetailResponse(a, own, riskKnown, owner, tier))
+	resp.InternetReach = ReadInternetReach(r.Context(), h.reach, a.ID)
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
 

@@ -168,7 +168,9 @@ const NodeBudget = 430_000
 //     internet (an unattached world-open group is still one to close), OR it
 //     is a target group whose registrations were not read or that registers
 //     IP targets (the reach overlay reads it to serve what it may hold as
-//     unknown, on the snapshot path too)
+//     unknown, on the snapshot path too), OR it is a k8s_cluster naming its
+//     OIDC issuer (the reach overlay reads it to tell a read EKS cluster
+//     from an unread one, reach_federated.go)
 //
 // Assets excluded by this filter are still in ClickHouse and returned by the
 // asset API; they are simply not traversable via Cypher. No named query
@@ -200,7 +202,7 @@ func filterEngineAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset 
 		if neverKeepTypes[a.Type] {
 			continue // hard exclude — never loaded into the graph engine
 		}
-		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] || worldOpenGroup(a) || overlayTargetGroup(a) {
+		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] || worldOpenGroup(a) || overlayTargetGroup(a) || readCluster(a) {
 			out = append(out, a)
 		}
 	}

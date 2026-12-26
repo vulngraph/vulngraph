@@ -1,5 +1,7 @@
 package graphschema
 
+import "slices"
+
 // DependentEdgeTypes are the inbound edges that mean "something relies on this
 // asset" and could break if it changed — the inverse of the attack blast radius:
 // not "what can this reach if popped" but "what would break if a fix changed it".
@@ -78,22 +80,25 @@ var DependentTargetTypes = []string{
 	"package",
 }
 
+// PublicAddressTypes are the DependentFloorTypes reached from outside the
+// estate. dns_points_to (correlate.dnsPointsToTargetTypes) reaches one only
+// from a DNS zone the inventory holds. A record in an unconnected account or
+// DNS provider, a CloudFront or other CDN origin, a Global Accelerator
+// endpoint, a Kubernetes ingress hostname or a client holding the address has
+// no edge, so a DNS read of one private zone measured nothing about the rest
+// (DependentGap names them).
+var PublicAddressTypes = []string{"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip"}
+
 // DependentFloorTypes are the asset types some of whose dependents carry an
 // edge and others none: a positive count is a floor ("at least N"), and zero
 // measured nothing, so it is unknown, never a known 0.
-var DependentFloorTypes = []string{
+var DependentFloorTypes = slices.Concat([]string{
 	// protected_by comes only from the EC2, ELB and Azure VM collectors, and
 	// connected_via_sg only from the member types correlate.SharedSecurityGroup
 	// reads; a VPC endpoint, an EFS mount target or an EKS control-plane
 	// interface in the group has no edge.
 	"security_group",
-	// dns_points_to (correlate.dnsPointsToTargetTypes) reaches a public address
-	// only from a DNS zone the inventory holds. A record in an unconnected
-	// account or DNS provider, a CloudFront or other CDN origin, a Global
-	// Accelerator endpoint, a Kubernetes ingress hostname or a client holding
-	// the address has no edge, so a DNS read of one private zone measured
-	// nothing about the rest (DependentGap names them).
-	"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip",
+}, PublicAddressTypes, []string{
 	// dns_points_to resolves a record to these, but a load balancer target
 	// group, an API gateway's integrations or an ingress's backends forwarding
 	// to them have no edge.
@@ -107,7 +112,7 @@ var DependentFloorTypes = []string{
 	// Run collectors, but an image-packaged Lambda function or an EKS cluster
 	// with no workload inventory runs an image with no edge.
 	"container_image", "container",
-}
+})
 
 // MaxDependentEdges bounds the dependents read: it returns at most this many
 // edges plus one, and a read that returned more was cut, so its count is a
@@ -129,15 +134,13 @@ func DependentsModelled(assetType string) bool { return dependentTargetTypeSet[a
 // of this type are only some of them. See DependentFloorTypes.
 func DependentsFloor(assetType string) bool { return dependentFloorTypeSet[assetType] }
 
-// publicAddressTypes are the DependentFloorTypes reached from outside the
-// estate: what points at them is mostly not inventoried.
-var publicAddressTypes = sliceToSet([]string{"elastic_ip", "load_balancer", "gcp_forwarding_rule", "azure_public_ip"})
+var publicAddressTypeSet = sliceToSet(PublicAddressTypes)
 
 // DependentGap names, for a public address, what may point at it with no edge
 // in the graph: the reason its dependents read unknown or "at least N". Empty
 // for any other type.
 func DependentGap(assetType string) string {
-	if !publicAddressTypes[assetType] {
+	if !publicAddressTypeSet[assetType] {
 		return ""
 	}
 	return "DNS records outside the connected zones, CDN origins (CloudFront), Global Accelerator endpoints, Kubernetes ingress hostnames and clients holding the address carry no edge to it"

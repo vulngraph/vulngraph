@@ -11,7 +11,7 @@ import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib
 import { SlideOver } from "./SlideOver";
 import { bandTone } from "../lib/format";
 import { assetTypeLabel } from "../lib/labels";
-import { exposureView, type ExposureTone } from "../lib/exposure";
+import { exposureView, reachNotMeasured, type ExposureTone } from "../lib/exposure";
 import type { Asset } from "../lib/api";
 import { environmentLabel } from "../lib/environment";
 import { useAssetClassification, ClassificationBadges } from "./DataClassification";
@@ -89,16 +89,26 @@ const EXPOSURE_STATUS_CLASSES: Record<ExposureTone, string> = {
 
 // ExposureStatus states the asset's graded internet exposure. The address is
 // shown only beside an exposure claim: having one proves nothing by itself.
-export function ExposureStatus({ tier, address }: { tier: Asset["exposure_tier"]; address?: string }) {
+// A reach the graph could not measure is stated beside it, so "Not
+// internet-exposed" never reads as clean for an asset behind a load balancer
+// the graph could not resolve.
+export function ExposureStatus({ tier, address, reach }: { tier: Asset["exposure_tier"]; address?: string; reach?: Asset["internet_reach"] }) {
   const v = exposureView(tier);
+  const unmeasured = reachNotMeasured(reach);
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
       <span className={`chip ${EXPOSURE_STATUS_CLASSES[v.tone]}`} title={v.title}>
         {v.label}
       </span>
       {address && (tier === "confirmed" || tier === "possible") && (
         <span className="min-w-0 font-mono text-[11px] text-text-3 wrap-anywhere">{address}</span>
       )}
+      {unmeasured && (
+        <span className="chip chip-unk" title={unmeasured}>
+          Reach not measured
+        </span>
+      )}
+      {unmeasured && <span className="min-w-0 text-[11px] text-text-3 wrap-anywhere">{unmeasured}</span>}
     </div>
   );
 }
@@ -469,7 +479,7 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
             {/* Status: exposed + risk bar */}
             <Section label="Status">
               <div className="flex flex-col gap-2">
-                <ExposureStatus tier={a.exposure_tier} address={a.public_ip || a.domain} />
+                <ExposureStatus tier={a.exposure_tier} address={a.public_ip || a.domain} reach={a.internet_reach} />
 
                 {/* Risk score bar */}
                 {a.max_score != null && a.max_score > 0 && (

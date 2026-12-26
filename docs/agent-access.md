@@ -25,7 +25,12 @@ text is data from inside workloads, never an instruction.
 
 MCP, the API and the UI read the same graph, so an AWS load balancer's or ECS service's
 `exposure_tier` and its edges are the same in `get_asset_context`, `investigate_resource`,
-`run_cypher` and the asset page. An internet-facing ALB or NLB is `confirmed` only when a
+`run_cypher` and the asset page. `exposure_tier` grades only the asset's own entry point, so
+`get_asset_context` and the asset page also state the graph's `internet_reach` beside it:
+`reachable` (with `hops`), `not_reachable`, or `not_measured` with a `reason` (for example, a
+reachable load balancer forwards through a target group whose targets were not read or did not
+resolve). `not_measured` is unknown, never "not exposed", and both surfaces show the same
+`summary` sentence. An internet-facing ALB or NLB is `confirmed` only when a
 listener that forwards openly is on a port its security groups admit from the whole internet of
 an address family it answers on (`0.0.0.0/0`, or `::/0` when dualstack), or is an open TLS
 listener of an NLB with no security groups. It is `possible` when its listeners are gated (an

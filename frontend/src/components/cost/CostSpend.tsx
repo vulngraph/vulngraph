@@ -393,7 +393,38 @@ function ShareRow({
 export const REASON_LABEL: Record<string, string> = {
   unattached_volume: "Unattached EBS volume",
   unassociated_ip: "Unassociated Elastic IP",
+  orphaned_snapshot: "Snapshot of a deleted volume",
+  unused_ami: "AMI no instance runs",
+  idle_load_balancer: "Load balancer with no targets",
+  stopped_instance: "Long-stopped instance",
 };
+
+/** The DNS records that still resolve to an idle resource, or why that is unknown. */
+function DNSLink({ o }: { o: CostOpportunity }) {
+  const records = o.dns_records ?? [];
+  if (records.length === 0 && !o.dns_note) return null;
+  const tone = o.dns_known ? "var(--graph-orange)" : "var(--graph-text-3)";
+  return (
+    <div style={{ fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
+      {o.dns_note && <div style={{ color: tone }}>{o.dns_note}</div>}
+      {records.map((r) => (
+        <div key={r.record_id} style={{ display: "flex", flexWrap: "wrap", gap: 6, color: "var(--graph-text-2)" }}>
+          <Link to="/investigate/assets/$id" params={{ id: r.record_id }} style={{ color: "var(--graph-teal)", overflowWrap: "anywhere" }}>
+            {r.name || r.record_id}
+          </Link>
+          {r.record_type && <span style={{ color: "var(--graph-text-3)" }}>{r.record_type}</span>}
+          {r.matched_value && <span style={{ color: "var(--graph-text-3)", fontFamily: "var(--font-mono)" }}>→ {r.matched_value}</span>}
+          {r.finding_id && (
+            <Link to="/investigate/findings/$id" params={{ id: r.finding_id }} style={{ color: "var(--graph-teal)" }}>
+              takeover finding {r.check_id ? `(${r.check_id})` : ""}
+            </Link>
+          )}
+        </div>
+      ))}
+      {o.dns_records_truncated && <div style={{ color: "var(--graph-text-3)" }}>More records point here than are listed.</div>}
+    </div>
+  );
+}
 
 /** One idle resource: what it is, the evidence, the action, and its estimated monthly saving. */
 export function OpportunityRow({ o, first, onSelect }: { o: CostOpportunity; first: boolean; onSelect: (id: string) => void }) {
@@ -428,6 +459,7 @@ export function OpportunityRow({ o, first, onSelect }: { o: CostOpportunity; fir
           {o.owner_known ? o.owner || "none named" : "unknown"} · env {o.environment}
         </div>
         <div style={{ fontSize: 11, color: "var(--graph-text-2)", marginTop: 2 }}>{o.action}</div>
+        <DNSLink o={o} />
       </div>
       <div style={{ textAlign: "right", whiteSpace: "nowrap" }}>
         {o.priced && o.monthly_usd != null ? (

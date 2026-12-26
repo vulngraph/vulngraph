@@ -83,17 +83,18 @@ same figures from the same service calls.
 |---|---|---|---|
 | AWS spend, 30 days; per day; by service; by AWS account | **actual** | AWS Cost Explorer `GetCostAndUsage`, daily `AmortizedCost` grouped by service and linked account, USD (`GET /api/cost/summary`) | What AWS charged over the 30 days ending at the newest stored day: on-demand usage, usage a Savings Plan or Reserved Instance covers at its effective rate (the commitment's fees spread over its term), Support and other fees. Credits, refunds and tax are excluded. Each AWS account counts once: an organization's management account answers for every member, and a member read by its own connector too is not counted twice. A connector's newest day is provisional: AWS revises it for up to a day. |
 | Last 7 days vs prior 7 | **actual** | the same rows | The last 7 complete days (ending the day before the earliest connector's newest day) against the 7 before. Shown only when the same set of AWS accounts reported on every one of the 14 days; otherwise "not comparable", with the reason, since a change in coverage is not a change in spend. |
-| Idle spend you could save; the opportunity list | **estimated** | the inventory, resources seen in the last 48 hours, priced at AWS us-east-1 on-demand list prices (`GET /api/cost/opportunities`) | Unattached EBS volumes (GB × the volume type's GB-month price; provisioned IOPS and throughput are extra) and unassociated Elastic IPs ($0.005 an hour × 730), per month, largest volumes first. Discounts, credits and other regions' rates are not applied. Each row has the evidence, the action, owner, environment and a link to the asset. Vulngraph never deletes or releases anything itself. |
+| Idle spend you could save; the opportunity list | **estimated** | the inventory, resources seen in the last 48 hours, priced at AWS us-east-1 on-demand list prices (`GET /api/cost/opportunities`) | Orphaned and forgotten resources, per month (see the idle shapes below). Discounts, credits and other regions' rates are not applied. Each row has the evidence, the action, owner, environment, a link to the asset and the DNS records that still point at it. Vulngraph never deletes or releases anything itself. |
 | Billed resources at risk | count | findings joined to billed resource types (`GET /api/findings/cost-at-risk`) | Resources of a billed type carrying a finding at or above the high band (61). No dollar figure: Cost Explorer reports spend per service, not per resource. |
 
 Missing data is never $0. Every enabled AWS connector is counted; one with no stored spend is listed
 as **not priced** with its collection outcome, and the headline counts it apart ("4 AWS accounts · 2
 of 3 connectors reporting · 1 not priced"). A day no account reported is drawn as no data. An idle
-volume whose size or type was not collected is **not priced**, with the reason. The savings total is
+resource whose price needs a fact that was not collected is **not priced**, with the reason. The savings total is
 "unknown" when no figure can be given (no EBS volume or Elastic IP inventory seen in 48 hours, or
 idle resources exist and none could be priced), and "≥ $X" when it can only be higher: some items are
-not priced, idle resources last seen over 48 hours ago (counted, not listed), a type not collected
-recently, or more than 500 idle resources.
+not priced, idle resources last seen over 48 hours ago (counted, not listed), resources that could
+not be assessed, a type not collected recently, or more than 500 idle resources (the 500 are shared
+across the reasons).
 
 The opportunity list stays usable at thousands of rows. Every idle resource has a category; today
 all are **hygiene** (orphaned or forgotten resources, billed while nothing uses them), since
@@ -106,14 +107,67 @@ smallest first; unpriced resources always come last. The header gives the matchi
 beside the grand total. Both read "at least" or "≥" when they can only be higher: when the 500-row
 read is truncated, or when a matching resource is unpriced, stale or of a type not collected
 recently. Export CSV downloads every matching resource. MCP `get_cost_summary` takes the same
-filters (`category`, `reason`, `account_id`, `region`, `type`), `sort` and `group_by`, and returns
+filters (`category`, `reason`, `account_id`, `region`, `type`, `dns_dangling`), `sort` and `group_by`, and returns
 the same groups and totals.
 
-Cost snapshots are kept for 90 days.
+#### Idle shapes
 
-Not shown: spend by owner or environment (Cost Explorer is read per account and service, not per
-cost-allocation tag), and waste shapes beyond the two above (stopped or oversized instances, old
-snapshots, idle load balancers).
+Each shape is a fact the collector read, never an inference from missing data. A price uses only
+collected facts; where it would need one that is not collected, the row is **not priced** with the
+reason, and a ceiling is never counted as an estimate.
+
+| Reason | What the inventory shows | Price |
+|---|---|---|
+| `unattached_volume` | EBS volume in state `available` | GB × the type's GB-month price; provisioned IOPS and throughput are extra (a floor) |
+| `unassociated_ip` | Elastic IP with no association and no network interface | $0.005 an hour × 730 |
+| `orphaned_snapshot` | Completed EBS snapshot started over 90 days ago (`asset.SnapshotOrphanAge`) whose source volume is not in the inventory | Not priced: a snapshot bills the changed blocks it stores, which are not collected. The row shows the source volume's size and `volume_gb × $0.05`, stated as a ceiling |
+| `unused_ami` | Available AMI the account owns that no instance in the inventory runs (`image_id`), in any connected account | Not priced: an AMI bills only through its backing snapshots. Launch templates and Auto Scaling groups do not record their image, so they are not checked, nor are accounts the AMI is shared with outside the inventory |
+| `idle_load_balancer` | Active application or network load balancer with no listener, or whose listeners all forward to target groups with no registered target (`targets` read empty) | $0.0225 an hour × 730, the base charge; capacity units (LCU, NLCU) are extra (a floor) |
+| `stopped_instance` | EC2 instance stopped over 30 days ago (`asset.StoppedInstanceAge`, from `stopped_at`), or since a time EC2 did not report, and not in an Auto Scaling group (a warm pool stops instances on purpose) | Its root volume's storage, as for a volume; the data volumes attached to it are not collected (a floor). Not priced when the root device is not EBS or the root volume was not seen in 48 hours |
+
+A shape that depends on another inventory decides only where that inventory was read. A snapshot is
+judged only in an account and region with a volume seen in the last 48 hours, an AMI only where an
+instance was, and a load balancer only when every listener and every target group it forwards to was
+read. Anything else is counted as **unassessed** (`unassessed`), not listed, and makes the total a
+floor. A load balancer whose listeners only redirect or answer fixed responses still serves and is not
+idle. Target health is not collected, so a balancer whose targets are all unhealthy is not listed, and
+a Classic Load Balancer (its registered instances are not collected) or a Gateway Load Balancer is not
+assessed.
+
+Not assessed:
+
+- **Idle NAT gateways.** NAT gateways are not collected (route tables are read for routing facts
+  only). Collecting them would need `ec2:DescribeNatGateways`, which the connector role's
+  `SecurityAudit` policy already grants through `ec2:Describe*`.
+- **ECR repositories without a lifecycle policy, and S3 lifecycle candidates.** The inventory records
+  whether a repository has a lifecycle policy (`lifecycle_policy`) and a bucket's lifecycle rule
+  count, but not image sizes or object sizes and ages, so it cannot show that anything is stored that
+  should expire. The missing policies are posture findings, not priced waste.
+- Spend by owner or environment (Cost Explorer is read per account and service, not per
+  cost-allocation tag), and oversized resources (no utilisation data).
+
+#### DNS that still points at an idle resource
+
+An idle Elastic IP, load balancer or instance that a DNS record still resolves to is a dangling record
+in waiting: release or delete the resource and the record points at an address or name someone else
+can claim, a subdomain takeover. Each such row lists the records (`dns_records`: the record, its type,
+the value that matched and a link to its asset page), from the `dns_points_to` edges correlation draws
+when a record's value matches a live asset's public IP or DNS name, and the open subdomain-takeover
+finding on the record with a link to it. The filter "DNS still points here" (`dns_dangling=true`, the
+same argument in MCP) lists only those rows.
+
+The link is **unknown** (`dns_known: false`, with `dns_unknown_reason`), never "no records", when no DNS
+record inventory was seen in 48 hours, no correlation sweep completed in 48 hours, the resource was
+first seen after the last sweep, or the read failed. An unknown row matches neither `dns_dangling`
+value, and a DNS-filtered total is then a floor.
+
+The takeover check (`dns-cname-takeover-risk` and its wildcard, GCP and Cloudflare variants,
+SEC-DNS-1.1) matches CNAME and ALIAS values against known third-party suffixes only. It never
+evaluates A records, so an A record to a released Elastic IP raises nothing, and `elb.amazonaws.com`
+is not among its suffixes. No takeover finding on such a record does not mean it is safe; the row says
+so.
+
+Cost snapshots are kept for 90 days.
 
 ### Security spend anomalies
 

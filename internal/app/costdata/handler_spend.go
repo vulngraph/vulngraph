@@ -189,6 +189,27 @@ type opportunityResponse struct {
 	OwnerKnown      bool     `json:"owner_known"`
 	Environment     string   `json:"environment"`
 	LastSeen        string   `json:"last_seen,omitempty"`
+	// dns_known false: whether DNS still resolves here is unknown
+	// (dns_unknown_reason), never "no records".
+	DNSKnown            bool                `json:"dns_known"`
+	DNSUnknownReason    string              `json:"dns_unknown_reason,omitempty"`
+	DNSRecords          []dnsRecordResponse `json:"dns_records"`
+	DNSRecordsTruncated bool                `json:"dns_records_truncated"`
+	DNSFindingsKnown    bool                `json:"dns_findings_known"`
+	DNSNote             string              `json:"dns_note,omitempty"`
+}
+
+// dnsRecordResponse is one DNS record that still resolves to an idle
+// resource, with its open subdomain-takeover finding when one exists.
+type dnsRecordResponse struct {
+	RecordID     string `json:"record_id"`
+	RecordPath   string `json:"record_path"`
+	Name         string `json:"name,omitempty"`
+	RecordType   string `json:"record_type,omitempty"`
+	MatchedValue string `json:"matched_value,omitempty"`
+	FindingID    string `json:"finding_id,omitempty"`
+	FindingPath  string `json:"finding_path,omitempty"`
+	CheckID      string `json:"check_id,omitempty"`
 }
 
 type opportunityGroupResponse struct {
@@ -218,6 +239,7 @@ type OpportunitiesResponse struct {
 	Priced                int                        `json:"priced"`
 	NotPriced             int                        `json:"not_priced"`
 	Stale                 int                        `json:"stale"`
+	Unassessed            int                        `json:"unassessed"`
 	Truncated             bool                       `json:"truncated"`
 	ReadLimit             int                        `json:"read_limit"`
 	UnreadTypes           []string                   `json:"unread_types"`
@@ -237,6 +259,13 @@ func ParseOpportunityQuery(v url.Values) (OpportunityQuery, error) {
 	q := OpportunityQuery{
 		Category: v.Get("category"), Reason: v.Get("reason"), AccountID: v.Get("account_id"),
 		Region: v.Get("region"), Type: v.Get("type"), Sort: v.Get("sort"), GroupBy: v.Get("group_by"),
+	}
+	if raw := v.Get("dns_dangling"); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return OpportunityQuery{}, fmt.Errorf("%w: dns_dangling must be true or false", ErrInvalidQuery)
+		}
+		q.DNSDangling = &b
 	}
 	if raw := v.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -266,6 +295,7 @@ func NewOpportunitiesResponse(r OpportunityReport, q OpportunityQuery) Opportuni
 		Kind: KindEstimated, Source: SavingSource, PricingBasis: r.PricingBasis,
 		Currency: "USD", Period: "month",
 		MonthlyIsFloor: r.MonthlyIsFloor, Priced: r.Priced, NotPriced: r.NotPriced, Stale: r.Stale,
+		Unassessed:            r.Unassessed,
 		Truncated:             r.Truncated,
 		ReadLimit:             MaxSavingsPage,
 		UnreadTypes:           append([]string{}, r.Unread...),
@@ -302,6 +332,18 @@ func NewOpportunitiesResponse(r OpportunityReport, q OpportunityQuery) Opportuni
 			Reason: o.Reason, Category: o.Category, Evidence: o.Evidence, Action: o.Action,
 			Priced: o.Priced, PriceBasis: o.PriceBasis, NotPricedReason: o.NotPricedReason,
 			Owner: o.Owner, OwnerKnown: o.OwnerKnown, Environment: o.Environment,
+			DNSKnown: o.DNSKnown, DNSUnknownReason: o.DNSUnknownReason, DNSRecords: []dnsRecordResponse{},
+			DNSRecordsTruncated: o.DNSRecordsTruncated, DNSFindingsKnown: o.DNSFindingsKnown, DNSNote: o.DNSNote,
+		}
+		for _, d := range o.DNSRecords {
+			rec := dnsRecordResponse{
+				RecordID: d.RecordID, RecordPath: "/investigate/assets/" + url.PathEscape(d.RecordID),
+				Name: d.Name, RecordType: d.RecordType, MatchedValue: d.MatchedValue, FindingID: d.FindingID, CheckID: d.CheckID,
+			}
+			if d.FindingID != "" {
+				rec.FindingPath = "/investigate/findings/" + url.PathEscape(d.FindingID)
+			}
+			row.DNSRecords = append(row.DNSRecords, rec)
 		}
 		if o.Priced {
 			usd := o.MonthlyUSD
@@ -329,7 +371,7 @@ func (h *Handler) Summary(w http.ResponseWriter, r *http.Request) {
 
 // OpportunitiesList handles GET /api/cost/opportunities: idle resources
 // priced as estimated monthly savings, filtered by category, reason,
-// account_id, region and type, sorted by sort, grouped by group_by and paged
+// account_id, region, type and dns_dangling, sorted by sort, grouped by group_by and paged
 // by limit and cursor.
 func (h *Handler) OpportunitiesList(w http.ResponseWriter, r *http.Request) {
 	q, err := ParseOpportunityQuery(r.URL.Query())

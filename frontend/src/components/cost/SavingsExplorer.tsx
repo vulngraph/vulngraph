@@ -13,7 +13,7 @@ import { card, OpportunityRow, REASON_LABEL, usd } from "./CostSpend";
 // arguments MCP get_cost_summary takes.
 
 type GroupBy = NonNullable<SavingsFilter["group_by"]>;
-type FilterKey = "category" | "reason" | "account_id" | "region" | "type";
+type FilterKey = "category" | "reason" | "account_id" | "region" | "type" | "dns_dangling";
 
 const GROUPS: Array<{ by: GroupBy; label: string; filter: FilterKey }> = [
   { by: "category", label: "Category", filter: "category" },
@@ -29,6 +29,7 @@ const FILTER_LABEL: Record<FilterKey, string> = {
   account_id: "account",
   region: "region",
   type: "type",
+  dns_dangling: "DNS still points here",
 };
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -69,6 +70,9 @@ const note = { padding: "10px 18px", fontSize: 11, color: "var(--graph-text-3)",
 function notesFor(s: CostOpportunities): string[] {
   return [
     s.stale > 0 ? `${s.stale} more idle resources were last seen over 48 hours ago and may be gone; they are not listed or priced.` : "",
+    s.unassessed > 0
+      ? `${s.unassessed} more resources could not be assessed: the volumes or instances of their account and region, or a load balancer's listeners or target registrations, were not read.`
+      : "",
     s.unread_types.length > 0
       ? `No ${s.unread_types.join(" or ")} inventory was seen in the last 48 hours, so its waste is unknown, not zero.`
       : "",
@@ -105,10 +109,11 @@ export function SavingsExplorer({ onSelect }: { onSelect: (id: string) => void }
     setExportError(null);
     try {
       const all = await fetchAllSavings(filter);
-      const header = ["asset_id", "name", "category", "reason", "type", "account_id", "region", "monthly_usd", "price_basis", "not_priced_reason", "owner", "environment", "evidence", "action"];
+      const header = ["asset_id", "name", "category", "reason", "type", "account_id", "region", "monthly_usd", "price_basis", "not_priced_reason", "owner", "environment", "evidence", "action", "dns_records"];
       const rows = all.items.map((o) => [
         o.asset_id, o.name, o.category, o.reason, o.type, o.account_id, o.region, o.monthly_usd,
         o.price_basis, o.not_priced_reason, o.owner_known ? o.owner : "unknown", o.environment, o.evidence, o.action,
+        o.dns_known ? (o.dns_records ?? []).map((r) => r.name || r.record_id).join(" ") : "unknown",
       ]);
       downloadCSV("idle-savings.csv", toCSV(header, rows));
     } catch (e) {
@@ -137,6 +142,19 @@ export function SavingsExplorer({ onSelect }: { onSelect: (id: string) => void }
           >
             <option value="saving_desc">Largest saving first</option>
             <option value="saving_asc">Smallest saving first</option>
+          </select>
+        </label>
+        <label style={{ fontSize: 11, color: "var(--graph-text-3)", marginLeft: 10 }}>
+          DNS{" "}
+          <select
+            aria-label="DNS filter"
+            value={filter.dns_dangling ?? ""}
+            onChange={(e) => setFilter({ ...filter, dns_dangling: (e.target.value || undefined) as SavingsFilter["dns_dangling"] })}
+            style={{ fontSize: 11, background: "var(--graph-surface-2)", color: "var(--graph-text)", border: "1px solid var(--graph-border)", borderRadius: 6 }}
+          >
+            <option value="">Any</option>
+            <option value="true">DNS still points here</option>
+            <option value="false">No DNS record points here</option>
           </select>
         </label>
         <button type="button" style={{ ...pill(false), marginLeft: "auto" }} onClick={exportCSV} disabled={exporting || first.items_total === 0}>
@@ -213,7 +231,7 @@ export function SavingsExplorer({ onSelect }: { onSelect: (id: string) => void }
           <div style={{ padding: "12px 18px", fontSize: 12, color: "var(--graph-text-3)" }}>
             {active.length > 0
               ? "No idle resource matches these filters."
-              : "No current unattached EBS volume or unassociated Elastic IP. These are the only idle shapes Vulngraph prices today; other waste (oversized or stopped instances, old snapshots) is not assessed."}
+              : "No current idle resource of the shapes Vulngraph assesses: unattached EBS volumes, unassociated Elastic IPs, snapshots of deleted volumes, unused AMIs, load balancers with no targets and long-stopped instances. Not assessed: idle NAT gateways (not collected; they need ec2:DescribeNatGateways), ECR and S3 storage (image and object sizes are not collected), and oversized resources (no utilisation data)."}
           </div>
         )}
         {items.map((o, i) => (

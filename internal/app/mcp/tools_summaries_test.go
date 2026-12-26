@@ -530,3 +530,32 @@ func TestGetCostSummary_SavingsFiltersMatchREST(t *testing.T) {
 		requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", bad), codeInvalidParams)
 	}
 }
+
+// dns_dangling narrows get_cost_summary's savings exactly as it narrows GET
+// /api/cost/opportunities, and an item whose DNS link is unknown matches
+// neither value.
+func TestGetCostSummary_DNSDanglingMatchesREST(t *testing.T) {
+	savings := costdata.OpportunityReport{
+		MonthlyUSD: 19.725, MonthlyKnown: true, Priced: 3, PricingBasis: costdata.PricingBasis,
+		Items: []costdata.Opportunity{
+			{AssetID: "eip-1", Type: "elastic_ip", Reason: "unassociated_ip", Category: costdata.CategoryHygiene, Priced: true, MonthlyUSD: 3.65,
+				DNSKnown: true, DNSFindingsKnown: true, DNSRecords: []costdata.DNSRecordLink{{RecordID: "Z1/A/www.example.com", RecordType: "A"}}},
+			{AssetID: "lb-1", Type: "load_balancer", Reason: "idle_load_balancer", Category: costdata.CategoryHygiene, Priced: true, MonthlyUSD: 16.425, DNSKnown: true},
+			{AssetID: "lb-2", Type: "load_balancer", Reason: "idle_load_balancer", Category: costdata.CategoryHygiene, Priced: true, MonthlyUSD: 16.425},
+		},
+	}
+	st := fakeCostStatus{savings: savings, log: &reads{}}
+	h := costSummaryHandler(st, &fakeCostAtRisk{log: &reads{}})
+	rest := costdata.NewHandler(costSvc{st})
+
+	for _, v := range []bool{true, false} {
+		got := fencedBody(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"dns_dangling": v}))
+		restSavings := restBody(t, rest.OpportunitiesList, fmt.Sprintf("/api/cost/opportunities?dns_dangling=%t&limit=50", v)).(map[string]any)
+		require.Equal(t, restSavings["items"], got["savings_items"], "dns_dangling=%t", v)
+		items := got["savings_items"].([]any)
+		require.Len(t, items, 1, "dns_dangling=%t: the unknown lb-2 matches neither", v)
+		want := map[bool]string{true: "eip-1", false: "lb-1"}[v]
+		require.Equal(t, want, items[0].(map[string]any)["asset_id"])
+	}
+	requireRPCError(t, callTool(t, viewerCtx(), h, "get_cost_summary", map[string]any{"dns_dangling": "yes"}), codeInvalidParams)
+}

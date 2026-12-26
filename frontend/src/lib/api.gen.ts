@@ -2869,7 +2869,8 @@ export interface paths {
         /**
          * Idle resources priced as estimated monthly savings
          * @description Inventory seen in the last 48 hours that bills while idle (unattached EBS volumes, unassociated Elastic IPs), largest volumes first, priced at the list prices named in `pricing_basis`. Every dollar here is an estimate (`kind` estimated), never billed spend. An item whose price needs a fact that was not collected has `priced` false, a `not_priced_reason` and no `monthly_usd`. `stale` counts idle resources last seen earlier, which may already be gone; they are not listed. `unread_types` names the idle types with no inventory seen in the last 48 hours. The top-level `monthly_usd` sums the priced items; it is absent when no figure can be given (nothing collected, or idle resources exist and none could be priced), and `monthly_is_floor` is true when the real figure can only be higher. Vulngraph never acts on these (ADR 087): `action` is guidance for a person.
-         *     The filters (`category`, `reason`, `account_id`, `region`, `type`, exact match) narrow `items`, `items_total`, `matched_monthly_usd` and `groups`; `monthly_usd` stays the grand total over every idle resource read. `group_by` adds per-group counts and totals over every matching item, not only the page. `limit` and `cursor` page `items` in `sort` order; without `limit` every matching item is returned. The read stops at `read_limit` (500): with `truncated` true every count and total is a floor. MCP get_cost_summary takes the same arguments and returns this body as `savings`, with `items` paged apart as `savings_items`.
+         *     Each item carries its DNS link: `dns_records` are the DNS records that still resolve to it (correlated dns_points_to edges), each with its open subdomain-takeover finding when one exists. A record left pointing at a released or deleted resource dangles, a subdomain takeover risk. `dns_known` false means the link is unknown (`dns_unknown_reason`), never "no records". The takeover check evaluates only CNAME and ALIAS values with known third-party suffixes, never A records or load balancer names, so no finding on a record does not mean it is safe.
+         *     The filters (`category`, `reason`, `account_id`, `region`, `type`, exact match, and `dns_dangling`) narrow `items`, `items_total`, `matched_monthly_usd` and `groups`; `monthly_usd` stays the grand total over every idle resource read. `group_by` adds per-group counts and totals over every matching item, not only the page. `limit` and `cursor` page `items` in `sort` order; without `limit` every matching item is returned. The read stops at `read_limit` (500): with `truncated` true every count and total is a floor. MCP get_cost_summary takes the same arguments and returns this body as `savings`, with `items` paged apart as `savings_items`.
          */
         get: operations["listCostOpportunities"];
         put?: never;
@@ -7207,6 +7208,20 @@ export interface components {
                 prior_7d_usd: number;
             };
         };
+        CostDNSRecord: {
+            record_id: string;
+            /** @description The record's asset page in the UI. */
+            record_path: string;
+            name?: string;
+            /** @description A, AAAA, CNAME or ALIAS. */
+            record_type?: string;
+            /** @description The record value that resolves to the resource. */
+            matched_value?: string;
+            /** @description The open subdomain-takeover finding on the record, if any. */
+            finding_id?: string;
+            finding_path?: string;
+            check_id?: string;
+        };
         CostOpportunity: {
             asset_id: string;
             /** @description The asset page in the UI, relative to the Vulngraph origin. */
@@ -7216,7 +7231,7 @@ export interface components {
             region: string;
             account_id: string;
             /** @enum {string} */
-            reason: "unattached_volume" | "unassociated_ip";
+            reason: "unattached_volume" | "unassociated_ip" | "orphaned_snapshot" | "unused_ami" | "idle_load_balancer" | "stopped_instance";
             /**
              * @description hygiene: orphaned or forgotten, billed while unused.
              * @enum {string}
@@ -7238,6 +7253,18 @@ export interface components {
             environment: "prod" | "staging" | "dev" | "unknown";
             /** Format: date-time */
             last_seen?: string;
+            /** @description False when whether DNS still resolves here could not be read: unknown, never no records. True with no records for a type no DNS record can resolve to. */
+            dns_known: boolean;
+            /** @description Why dns_known is false. */
+            dns_unknown_reason?: string;
+            /** @description The DNS records that still resolve to the resource, at most 20. */
+            dns_records: components["schemas"]["CostDNSRecord"][];
+            /** @description More records resolve here than are listed. */
+            dns_records_truncated: boolean;
+            /** @description False when the takeover findings on dns_records could not be read (or there are no records). */
+            dns_findings_known: boolean;
+            /** @description What the DNS link means for this item, including the takeover check's coverage gap. */
+            dns_note?: string;
         };
         CostOpportunities: {
             /** @enum {string} */
@@ -7282,12 +7309,14 @@ export interface components {
             }[];
             /** @description Present while more matching items follow this page. */
             next_cursor?: string;
-            /** @description True when unpriced, stale, truncated or unread idle resources mean the real figure can only be higher. */
+            /** @description True when unpriced, stale, unassessed, truncated or unread idle resources mean the real figure can only be higher. */
             monthly_is_floor: boolean;
             priced: number;
             not_priced: number;
-            /** @description Idle resources last seen over 48 hours ago; not listed or priced. */
+            /** @description Resources of an idle shape, by their own facts, last seen over 48 hours ago; not listed or priced. */
             stale: number;
+            /** @description Resources whose idleness could not be decided because a fact it depends on was not read (the volumes or instances of their account and region, a load balancer's listeners or target registrations); not listed or priced. */
+            unassessed: number;
             /** @description More idle resources exist than were read. */
             truncated: boolean;
             /** @description Idle asset types with no inventory seen in the last 48 hours. */
@@ -12151,6 +12180,8 @@ export interface operations {
                 region?: string;
                 /** @description Only this asset type. */
                 type?: string;
+                /** @description true: only items DNS still points at; false: only items no DNS record points at. An item whose DNS link is unknown matches neither. */
+                dns_dangling?: boolean;
                 /** @description saving_desc (default) or saving_asc by estimated monthly saving; unpriced items always come last. */
                 sort?: "saving_desc" | "saving_asc";
                 /** @description Adds groups: totals per value of this dimension over every matching item. */

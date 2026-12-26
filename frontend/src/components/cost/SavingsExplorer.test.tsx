@@ -114,3 +114,49 @@ test("sorting asks the server, and the export reads every match in one page", as
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   await waitFor(() => expect(requests.some((p) => p.get("limit") === "500" && p.get("sort") === "saving_asc")).toBe(true));
 });
+
+test("an item DNS still points at names the record, its finding and the takeover check's gap; the DNS filter asks the server", async () => {
+  const requests: URLSearchParams[] = [];
+  const note =
+    "DNS still points here: dangling record, subdomain takeover risk once this resource is released or deleted. Delete or repoint the record first.";
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/cost/opportunities", ({ request }) => {
+      const p = new URL(request.url).searchParams;
+      requests.push(p);
+      const eip = {
+        ...item(1, "111111111111"), asset_id: "eip-1", name: "eip-1", type: "elastic_ip", reason: "unassociated_ip",
+        dns_known: true, dns_findings_known: true, dns_records_truncated: false, dns_note: note,
+        dns_records: [{
+          record_id: "Z1/A/www.example.com", record_path: "/investigate/assets/Z1%2FA%2Fwww.example.com", name: "www.example.com",
+          record_type: "A", matched_value: "203.0.113.10", finding_id: "f-1", finding_path: "/investigate/findings/f-1", check_id: "dns-cname-takeover-risk",
+        }],
+      };
+      const unknown = {
+        ...item(2, "111111111111"), asset_id: "lb-2", name: "lb-2", type: "load_balancer", reason: "idle_load_balancer",
+        dns_known: false, dns_findings_known: false, dns_records_truncated: false, dns_records: [],
+        dns_unknown_reason: "no current correlation sweep stands behind the DNS links",
+        dns_note: "Whether DNS still points here is unknown: no current correlation sweep stands behind the DNS links.",
+      };
+      const items = p.get("dns_dangling") === "true" ? [eip] : [eip, unknown];
+      return HttpResponse.json({ ...base, truncated: false, items_total: items.length, matched_monthly_usd: 10, groups: [], items });
+    }),
+    http.get("/api/cost/summary", () => HttpResponse.json({ collected: false, daily: [], services: [], accounts: [], connectors: [], week: { known: false, last_7d_usd: 0, prior_7d_usd: 0 } })),
+    http.get("/api/cost/status", () => HttpResponse.json({ connectors: [], snapshots_total: 0, collected: false, required_iam_permission: "ce:GetCostAndUsage", collection_state: "enabled" })),
+    http.get("/api/findings/cost-at-risk", () => HttpResponse.json({ min_score: 61, total: 0, returned: 0, by_type: {}, by_provider: {}, cost_bearing_types: [], items: [] })),
+    http.get("/api/connectors", () => HttpResponse.json([])),
+  );
+  renderApp("/investigate/cost");
+
+  expect(await screen.findByText(note)).toBeInTheDocument();
+  expect(screen.getByText("Unassociated Elastic IP")).toBeInTheDocument();
+  expect(screen.getByText("Load balancer with no targets")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "www.example.com" }).getAttribute("href")).toBe("/investigate/assets/Z1%2FA%2Fwww.example.com");
+  expect(screen.getByRole("link", { name: /takeover finding/ }).getAttribute("href")).toBe("/investigate/findings/f-1");
+  expect(screen.getByText(/Whether DNS still points here is unknown/)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("DNS filter"), { target: { value: "true" } });
+  await waitFor(() => expect(requests.at(-1)?.get("dns_dangling")).toBe("true"));
+  await waitFor(() => expect(screen.queryByRole("link", { name: "lb-2" })).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Remove DNS still points here filter" })).toBeInTheDocument();
+});

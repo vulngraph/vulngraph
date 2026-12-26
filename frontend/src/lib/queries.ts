@@ -1427,6 +1427,8 @@ export interface SavingsFilter {
   account_id?: string;
   region?: string;
   type?: string;
+  /** "true": items DNS still points at; "false": items no DNS record points at. */
+  dns_dangling?: "true" | "false";
   sort?: "saving_desc" | "saving_asc";
   group_by?: "category" | "account" | "region" | "type" | "reason";
 }
@@ -1438,7 +1440,7 @@ export const SAVINGS_READ_LIMIT = 500;
 
 export function savingsPath(filter: SavingsFilter, limit: number, cursor?: string): string {
   const params = new URLSearchParams();
-  for (const k of ["category", "reason", "account_id", "region", "type", "sort", "group_by"] as const) {
+  for (const k of ["category", "reason", "account_id", "region", "type", "dns_dangling", "sort", "group_by"] as const) {
     const v = filter[k];
     if (v) params.set(k, v);
   }

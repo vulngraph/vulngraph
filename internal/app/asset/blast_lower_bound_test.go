@@ -17,11 +17,11 @@ import (
 // with no AWS identity in it is a full measurement.
 func TestBlastRadius_AWSIdentityIsALowerBound(t *testing.T) {
 	repo := newFakeRepo()
-	repo.assets["role"] = Asset{ID: "role", Type: "iam_role"}
-	repo.assets["sec"] = Asset{ID: "sec", Type: "secretsmanager_secret"}
-	repo.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance"}
-	repo.assets["sg-vm"] = Asset{ID: "sg-vm", Type: "ec2_instance"}
-	repo.assets["peer"] = Asset{ID: "peer", Type: "ec2_instance"}
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role", Provider: ProviderAWS}
+	repo.assets["sec"] = Asset{ID: "sec", Type: "secretsmanager_secret", Provider: ProviderAWS}
+	repo.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance", Provider: ProviderAWS}
+	repo.assets["sg-vm"] = Asset{ID: "sg-vm", Type: "ec2_instance", Provider: ProviderAWS}
+	repo.assets["peer"] = Asset{ID: "peer", Type: "ec2_instance", Provider: ProviderAWS}
 	repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: "sec", DstType: "secretsmanager_secret", EdgeType: "accesses_secret"}}
 	repo.edges["vm"] = []Edge{{SrcID: "vm", SrcType: "ec2_instance", DstID: "role", DstType: "iam_role", EdgeType: "executes_as"}}
 	repo.edges["sg-vm"] = []Edge{{SrcID: "sg-vm", SrcType: "ec2_instance", DstID: "peer", DstType: "ec2_instance", EdgeType: "connected_via_sg"}}

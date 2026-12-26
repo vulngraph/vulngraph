@@ -158,3 +158,4 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [112](112-remote-eks-kubernetes-connector.md) | Read EKS clusters from outside them, bound to the cluster and never stored | accepted |
 | [113](113-k8s-cronjob-templates.md) | CronJobs are collected as their pod template | accepted |
 | [114](114-correctness-reports-and-truth-cases.md) | Correctness reports and truth cases: "this answer is wrong", pinned and re-checked | accepted |
+| [115](115-enrich-state-in-memory.md) | Enrich state in memory: ClickHouse names the version, the projection supplies its content | proposed |

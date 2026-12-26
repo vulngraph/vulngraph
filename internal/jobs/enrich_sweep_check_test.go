@@ -254,6 +254,38 @@ func TestSweepCheckDirtyRowsAreRehydratedBeforeScoring(t *testing.T) {
 	require.Equal(t, []string{f.ID}, scorer.ids)
 }
 
+// A drift page reads its graph inputs once per enrich-page-sized slice, never
+// once per finding: every finding below sits on one package, which the graph
+// cannot answer, and its privesc count is read once per slice. Resolved
+// findings need no check and start no read of their own.
+func TestSweepCheck_GraphReadsAreBoundedPerPage(t *testing.T) {
+	const n = 2*enrich.MaxBatchFindings + 44
+	reader := &sweepCheckReader{rows: map[string]finding.Finding{}}
+	var ids []string
+	for i := range n {
+		id := fmt.Sprintf("id-%04d", i)
+		ids = append(ids, id)
+		reader.rows[id] = finding.Finding{ID: id, Source: "supply_chain", ResourceID: "pkg:npm/example@1.0.0", Score: 30}
+	}
+	graph := &privescPagedGraph{}
+	worker := &EnrichWorker{cache: &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}, graph: graph, now: func() time.Time { return gateNow }}
+	checker := &enrichmentSweepChecker{worker: worker, findings: reader}
+	_, err := checkTestIDs(checker, t.Context(), "supply_chain", ids)
+	require.NoError(t, err)
+	require.Equal(t, 3, graph.preloads, "one privesc read per slice of %d findings", enrich.MaxBatchFindings)
+	require.Zero(t, graph.alone, "no finding reads its resource alone")
+
+	for id, f := range reader.rows {
+		f.ResolvedAt = gateNow
+		reader.rows[id] = f
+	}
+	graph.preloads = 0
+	_, err = checkTestIDs(checker, t.Context(), "supply_chain", ids)
+	require.NoError(t, err)
+	require.Zero(t, graph.preloads, "resolved findings read no graph inputs")
+	require.Zero(t, graph.alone)
+}
+
 // The drift check reads a supply-chain finding's stored reason, so it hashes
 // repository SBOM coverage exactly as the worker does: a coverage drop admits
 // a contained package, and an unchanged coverage admits nothing.

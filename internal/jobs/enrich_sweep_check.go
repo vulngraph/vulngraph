@@ -26,6 +26,12 @@ type enrichmentCheckReader interface {
 // checkPageBudget is spent, or checkDeadlineReserve before the job's deadline,
 // and returns only the findings it checked, so the cursor advances past them
 // and no further.
+//
+// Its graph inputs are read per page of enrich.MaxBatchFindings findings, as
+// an enrich page reads them (preloadGraphPage): one remote graph call and one
+// ClickHouse privesc count for the resources the graph cannot answer. Read per
+// finding, every finding on a package counted that package's privesc findings
+// again, the largest read on production ClickHouse.
 const (
 	checkPageBudget      = 90 * time.Second
 	checkDeadlineReserve = 30 * time.Second
@@ -95,6 +101,7 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 				cache[id] = entry
 			}
 		}
+		pageCtx := ctx
 		for i, row := range part {
 			if err := ctx.Err(); err != nil {
 				return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
@@ -102,12 +109,15 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 			if start+i > 0 && !now().Before(stop) {
 				return checkedPrefix(page, rows[start+i-1].ID), needed, nil
 			}
-			f := finding.Finding{ID: row.ID, Source: row.Source, Type: row.Type, Severity: row.Severity, ResourceID: row.ResourceID, CheckID: row.CheckID, ResolvedAt: row.ResolvedAt, Score: row.Score, KnownExploited: row.KnownExploited, Metadata: row.Metadata, MustFixReason: row.MustFixReason}
+			if i%enrich.MaxBatchFindings == 0 {
+				pageCtx = c.worker.preloadGraphPage(ctx, checkedFindings(part[i:min(i+enrich.MaxBatchFindings, len(part))]))
+			}
+			f := checkFinding(row)
 			if f.Resolved() || f.AlertOnly() {
 				continue
 			}
 			cached, hit := cache[f.ID]
-			in, _ := c.worker.fingerprintFor(ctx, f, cached.Graph)
+			in, _ := c.worker.fingerprintFor(pageCtx, f, cached.Graph)
 			in.PeerInputs = peers[f.ID]
 			if !c.worker.enrichmentFresh(f.Score, cached, hit, enrichcache.Fingerprint(in)) {
 				needed = append(needed, f.ID)
@@ -118,6 +128,22 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 		return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
 	}
 	return page, needed, nil
+}
+
+func checkFinding(row finding.EnrichmentCheck) finding.Finding {
+	return finding.Finding{ID: row.ID, Source: row.Source, Type: row.Type, Severity: row.Severity, ResourceID: row.ResourceID, CheckID: row.CheckID, ResolvedAt: row.ResolvedAt, Score: row.Score, KnownExploited: row.KnownExploited, Metadata: row.Metadata, MustFixReason: row.MustFixReason}
+}
+
+// checkedFindings is the findings of rows a check fingerprints: resolved and
+// alert-only ones are skipped, so their resources are not read.
+func checkedFindings(rows []finding.EnrichmentCheck) []finding.Finding {
+	out := make([]finding.Finding, 0, len(rows))
+	for _, row := range rows {
+		if f := checkFinding(row); !f.Resolved() && !f.AlertOnly() {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // checkedPrefix is the page cut after its last checked finding, last. The

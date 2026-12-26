@@ -242,15 +242,13 @@ at 54 MB each, plus the same number of 4 MB key reads; the recheck read 37 to 73
 one fleet read is about 80 MB for 8 or 65 CVEs and about 29 MB for one; the recheck reads about 4 MB
 for 30 findings.
 
-**Next step if this is not enough: enrich state in worker memory.** The worker that holds the graph
-could keep the per-finding inputs enrichment reads every page (a finding's resource, type, check,
-severity, lifecycle, and its `finding_enrichment` outputs) in memory beside the graph, built from
-ClickHouse on every correlate sweep and kept current from the writes the worker itself makes and from
-the sync's change feed. Like the graph it is a projection: everything in it is reproducible from
-ClickHouse, a stale or missing copy is rebuilt rather than migrated, and ClickHouse stays the source of
-truth that every reader outside enrichment uses. A page would then read ClickHouse only to hydrate its
-own findings and to recheck before alerting. It is not built: the narrow reads cut the enrich path's
-ClickHouse bytes by more than ten times, which leaves the headroom it needs.
+The drift check (the enrich sweep's check that admits findings whose inputs changed) reads its
+graph inputs the same way: once per slice of 128 findings, one remote graph call and one privesc
+count for the resources the graph cannot answer. It used to count a resource's privesc findings once
+per finding, which on production was the largest single read of all (see the table below).
+
+**Next step: enrich state in worker memory.** Designed in
+[Enrich state in memory](#enrich-state-in-memory) (ADR 115); not built yet.
 
 **Smaller `findings` granules (not done).** `findings` keeps `index_granularity` 8192. Its rows average
 about 1.2 KB uncompressed, most of it `tags` (a `vm_vuln` granule's `tags` alone is about 6 MB), so a
@@ -283,6 +281,142 @@ so the carry-over must run after every in-flight insert into the old table has f
 synchronous detach drains them, as in migration 00003). Until then, the bigger lever is reading
 `tags` less: the fleet read needs two of its keys, and materialized columns for those two would let
 it skip the map entirely.
+
+## Enrich state in memory
+
+**Planned** (ADR 115). Only the first step is built: the drift check's per-page graph reads (above).
+
+**Why.** A page hydrate decodes whole 8,192-row granules of wide `findings` rows, and a page's
+ids, being hashes, land in most granules of their source. So a page's bytes grow with the size of
+its source, not with the size of the page. Production, 13:23 to 13:37 UTC on 2026-12-26 (after
+#417), 13,284 findings scored, every read classified by its query shape:
+
+| read | calls | GB | CPU s | MB per scored finding | CPU ms per scored finding |
+|---|---|---|---|---|---|
+| drift check privesc count, one resource per call (fixed here) | 20,226 | 93.0 | 548 | 7.00 | 41.2 |
+| page hydrate (`BySourceIDs`) | 926 | 51.4 | 112 | 3.87 | 8.5 |
+| `ByIDs` hydrate (the page's sourceless findings and other callers) | 864 | 41.0 | 100 | 3.09 | 7.6 |
+| fleet listings | 252 | 13.9 | 31 | 1.04 | 2.3 |
+| peer signals | 1,025 | 9.0 | 44 | 0.67 | 3.3 |
+| page privesc count | 637 | 3.1 | 20 | 0.24 | 1.5 |
+| single-finding hydrate (`Get`) | 248 | 3.0 | 13 | 0.23 | 0.9 |
+| **enrich path** | | **214.4** | **868** | **16.1** | **65** |
+
+All reads in the window were 384.8 GB and 2,060 CPU seconds. Asset rows by id (83.7 GB) and
+`graph_edges` reads (58.8 GB, 820 CPU seconds) run in the same minutes as enrich pages but are not
+tagged, so they are left out of the enrich total.
+
+One production `vm_vuln` page of 52 findings, read three ways:
+
+| read | MB | CPU ms |
+|---|---|---|
+| today's hydrate (every column) | 80.6 | — |
+| `id`, `max(synced_at)`, `first_detected_at` of the same ids | 2.5 | 19 |
+| their `finding_enrichment` outputs | 4.1 | 13 |
+
+The two narrow reads are 6.6 MB together, about a twelfth. The rest of a hydrate is the wide
+columns (`tags`, `description`, `title`, `remediation`), which change only when the finding does.
+
+**What it holds.** A projection, beside the graph, of every current `findings` row: the version
+(`synced_at`) and the columns scoring reads that a narrow read cannot cheaply return. It never
+holds `finding_enrichment` outputs, `first_detected_at` (a minimum over every version), or
+anything ClickHouse cannot reproduce.
+
+**Consistency: ClickHouse names the version, the projection only supplies its content.** A page
+reads, with read-own-writes as today, the version of each of its findings and their enrichment
+outputs (the two narrow reads above, as one query per source). It asks the projection for exactly
+those `(id, synced_at)` pairs. A row is served only when the projection holds that version; any
+other answer (older, newer, not held, over budget, engine down, a refusal) is a miss, and the
+page hydrates its misses from ClickHouse as it does today. A finding absent from the version read
+is deleted, as an absent row is today. A version's content never changes: a sync writes a new row,
+with a new `synced_at`, for any change. So a stale projection costs bytes, never a wrong score,
+and no write path has to remember to update it.
+
+The options weighed:
+
+| option | why not alone |
+|---|---|
+| (a) the sync write path updates the projection | syncs run in other processes, and the engines are replicas: every write would have to reach every replica, and every other writer of `findings` (resolution, purge) would need the same hook. A missed write is silent staleness |
+| (b) refresh by a `synced_at` watermark | keeps the projection current, but a page cannot know it is current without asking ClickHouse |
+| (c) scoring still reads the changed finding | correct, but the changed finding's wide read is the cost |
+
+The design is (c) for correctness, reduced to the narrow version read, with (b) for the hit rate.
+
+**Rebuild and refresh.**
+
+- **Rebuild** with each graph sync (`engineRefreshLoop`): one full read of the projected columns,
+  swapped in whole. Measured: 185 MB, 1.5 CPU seconds and 546 MB of ClickHouse memory for 118,398
+  findings. A page's misses during the first build read ClickHouse.
+- **Refresh** on demand: a request naming a version newer than the projection's watermark starts
+  one delta read, `WHERE synced_at > watermark - 2 minutes`, which the requests arriving meanwhile
+  share (one in flight, at most one a second). The overlap re-reads an insert that landed late with
+  an older `synced_at`. Measured: a 120-second delta read 329 rows and 0.34 MB, though `findings`
+  has no skip index on `synced_at`. If it stops pruning as the table grows (`EXPLAIN indexes = 1`),
+  a `minmax` skip index on `synced_at` is the fix.
+- A row the refresh has not reached yet is a miss for that page only.
+
+**RPC.** `POST /internal/graph/finding-state`, the request `{"findings": [{"id", "version"}]}`,
+at most 128 pairs, on the enrich-context lane, with the same bounds, retries and fallbacks as
+`enrich-context` ([Remote graph](#remote-graph)). The reply holds the matching rows and names the
+engine and the projection generation. Every row is checked by its version, so a page needs no pin
+across calls: a rebuild between two calls cannot change a version's content. In one process (the
+Compose and Helm default) the same store is read in process. No new configuration.
+
+**Memory.** Measured averages per finding: `id` 32 bytes, `resource_id` 42, `check_id` 19, `tags`
+261 (6.3 keys), `title` 58, `description` 502, `remediation` 157. Each row is one packed byte slice
+plus its version and a map slot (about 140 bytes of overhead); the low-cardinality columns are small
+integers into shared tables.
+
+| held | bytes per finding | per 100,000 findings | today (118,398) | 10x (2 million) |
+|---|---|---|---|---|
+| scoring columns without the free text | ~540 | ~54 MB | ~64 MB | ~1.1 GB |
+| plus `title` and `description` of supply-chain package findings only (planned) | ~910 | ~91 MB | ~108 MB | ~1.8 GB |
+| plus `title` and `description` of every finding | ~1,100 | ~110 MB | ~130 MB | ~2.2 GB |
+
+Scoring reads `title` and `description` only for a supply-chain package's advisory platform, so
+only those findings keep them; the alert path reads its own. An engine task is 8 GB, with
+`GRAPH_MEMORY_MB=4096` for the graph and the build peak beside it, and the single-process worker 4
+GB. So the projection gets a byte budget, by default an eighth of the process's memory limit
+(`GOMEMLIMIT`, else the container's): 1 GiB on an engine task, 512 MiB on a worker. A finding past
+the budget is a miss. Today's estate fits several times over; at 10x an engine task holds a little
+over half, and the rest reads ClickHouse until the engine is sized up.
+
+**Expected bytes per scored finding.**
+
+| | enrich path, MB per scored finding |
+|---|---|
+| measured, after #417 | 16.1 |
+| after the drift check's page reads (this change; the drift slices read about 160 times instead of 20,226) | ~9.2 |
+| after the projection serves page hydrates | ~5.6 |
+| after it also answers privesc, peer and fleet reads | ~3.6, most of it `ByIDs` callers outside the page |
+
+At 10x a page's ids touch more granules of each part (about 28 of 37 for a `vm_vuln` part, against
+all 4 today), so today's hydrate grows to roughly 560 MB a page, the narrow reads to roughly 30 MB.
+
+**Failure modes.**
+
+| when | the page |
+|---|---|
+| the projection is building, over budget, or behind | reads its misses from ClickHouse |
+| the engine is down, busy or not ready | reads every finding from ClickHouse, after one call |
+| the version read fails | fails, as the hydrate does today, and retries |
+| a delta read fails | keeps serving exact versions; the watermark stays; the next request retries |
+
+`graph_enrich_finding_state_total{result}` would count served rows and misses by reason.
+
+**What stays on ClickHouse.** The version and enrichment read, the resolution recheck before
+alerting, the KEV re-read, every miss, the projection's own rebuild and refresh, and every reader
+outside enrichment.
+
+**Remaining steps.**
+
+1. The store in a sibling of `graphstore` the engine owns (`internal/app/findingstate`): build,
+   delta refresh, budget, metrics, and the narrow `findings` reads in `internal/app/finding`.
+2. The page reads through it in process, with tests: the latest version wins, a sync update is
+   served to the next page (or read from ClickHouse until refreshed), a version mismatch and a miss
+   read ClickHouse, a failed version read fails the page; and guard mutations for each.
+3. The RPC and the remote client, with the replica, busy and not-ready cases.
+4. Privesc counts, peer signals and fleet listings answered from the projection.
 
 ## Tiers
 

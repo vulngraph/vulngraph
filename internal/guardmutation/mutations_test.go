@@ -6085,6 +6085,14 @@ var mutations = []Mutation{
 		Why:  "drops the page's privesc read, so each finding counts its resource's privesc findings alone",
 	},
 	{
+		Guard: "TestSweepCheck_GraphReadsAreBoundedPerPage", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_sweep_check.go",
+		Old:  "\t\t\t\tpageCtx = c.worker.preloadGraphPage(ctx, checkedFindings(part[i:min(i+enrich.MaxBatchFindings, len(part))]))\n",
+		New:  "\t\t\t\tpageCtx = ctx\n",
+		Why: "drops the drift check's page read, so every finding on a package counts the package's privesc " +
+			"findings alone: the largest read on production ClickHouse",
+	},
+	{
 		Guard: "TestEnrichKEVReadsAreBounded", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/service.go",
 		Old:  "\tflagged, err := s.knownExploitedSince(ctx, f)\n",

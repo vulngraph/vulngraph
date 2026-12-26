@@ -615,6 +615,36 @@ func TestCompute_CloudWithoutInventoryIsOutOfScope(t *testing.T) {
 	require.Equal(t, StateOutOfScope, state(), "no connector and no inventory at all: nothing could be looked at")
 }
 
+// TestCompute_DNSTakeoverNeedsJudgedRecords: SEC-DNS-1.1 passes only on DNS
+// records the takeover check could judge. Hosted zones with no record read,
+// and a record whose target is unknown (an IP no account read ever held, a
+// zone read in part), are not evidence of a clean estate.
+func TestCompute_DNSTakeoverNeedsJudgedRecords(t *testing.T) {
+	reg := checks.Default()
+	record := func(verdict string) asset.Asset {
+		return asset.Asset{Provider: asset.ProviderAWS, Type: "dns_record", Metadata: map[string]string{
+			"type": "A", "values": "203.0.113.10", "takeover_target": verdict,
+		}}
+	}
+	zone := asset.Asset{Provider: asset.ProviderAWS, Type: "dns_zone", Metadata: map[string]string{"records_read": "partial"}}
+	state := func(samples ...asset.Asset) string {
+		t.Helper()
+		cov, err := NewService(fakeFindings{}, &fakeInventory{samples: samples}, reg, freshFor(samples)).Compute(context.Background())
+		require.NoError(t, err)
+		for _, st := range cov.Controls {
+			if st.Control.ID == "SEC-DNS-1.1" {
+				return st.State
+			}
+		}
+		t.Fatal("SEC-DNS-1.1 missing")
+		return ""
+	}
+	require.Equal(t, StateNotAssessed, state(zone), "zones with no DNS records collected are not evaluated")
+	require.Equal(t, StateNotAssessed, state(zone, record("unknown")), "an unjudged record is not clean")
+	require.Equal(t, StatePassing, state(zone, record("live")), "a record whose target exists passes")
+	require.Equal(t, StateNotAssessed, state(record("live"), record("unknown")), "one unjudged record keeps the check unassessed")
+}
+
 func TestControlState(t *testing.T) {
 	c := Control{ID: "X", CheckIDs: []string{"a", "b", "c"}}
 	tests := []struct {

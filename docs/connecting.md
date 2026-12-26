@@ -297,9 +297,14 @@ freshness expiry. The connector does not issue retirement proofs.
 A CNAME to a third-party platform that can be claimed (for example GitHub
 Pages, Heroku or Netlify) gets the same subdomain-takeover checks as Route 53 and
 Cloud DNS records: `cloudflare-dns-cname-takeover-risk` and, for wildcard
-records, `cloudflare-dns-wildcard-cname-takeover-risk`. They are
+records, `cloudflare-dns-wildcard-cname-takeover-risk`. Those are
 candidates by pattern; the enrichment sweep resolves the target and raises a
-record whose target no longer exists.
+record whose target no longer exists. A record that points at an AWS target
+(a public IP, a load balancer, an S3 bucket or a CloudFront distribution) is
+joined to the inventory of the AWS accounts Vulngraph reads instead: it passes
+while the target exists, fires when it is gone, and is unknown when no
+connected account holds or held it. A zone whose DNS read failed is marked
+`records_read: partial`.
 
 ### Cloudflare Access applications
 

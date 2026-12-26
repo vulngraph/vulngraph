@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
@@ -44,6 +45,11 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 		decision = ociTerminalDecision(currentHashes, res)
 		// An explicit terminal state remains evidence when a sibling scope fails.
 		canReconcile = !res.Partial || len(decision.Candidates) > 0
+	}
+	// A superseded id is proof too, so it retires on a partial sweep as well.
+	if ids := supersededIDs(currentHashes, res); len(ids) > 0 {
+		decision = withProvenDeletions(decision, ids)
+		canReconcile = true
 	}
 	out.work = out.work || len(decision.Candidates) > 0
 	deletedIDs, confirmationErr := confirmedDeletionBatch(ctx, conns, connectorID, decision, canReconcile && currentHashes != nil, start)
@@ -110,6 +116,46 @@ func reconcileDeletions(ctx context.Context, conns deletionStore, findings findi
 			Msg("sync: partial collection — skipping deletion reconciliation (absent≠deleted)")
 	}
 	return out
+}
+
+// supersededIDs are the stored ids this sweep proved superseded
+// (collect.Result.Superseded): held under the same type, and not collected
+// again this sweep under the same id.
+func supersededIDs(stored map[string]connector.StoredAssetHash, res collect.Result) []string {
+	if len(res.Superseded) == 0 || len(stored) == 0 {
+		return nil
+	}
+	collected := make(map[string]bool, len(res.Assets))
+	for _, a := range res.Assets {
+		collected[a.ID] = true
+	}
+	var out []string
+	for _, s := range res.Superseded {
+		if h, ok := stored[s.ID]; ok && s.ID != "" && h.AssetType == s.AssetType && !collected[s.ID] && !slices.Contains(out, s.ID) {
+			out = append(out, s.ID)
+		}
+	}
+	return out
+}
+
+// withProvenDeletions adds proven ids to a deletion decision. The deletion
+// cap still applies: past it the whole set waits for durable confirmation,
+// as any large decision does.
+func withProvenDeletions(d deletionDecision, ids []string) deletionDecision {
+	for _, id := range ids {
+		if slices.Contains(d.Candidates, id) {
+			continue
+		}
+		d.Candidates = append(d.Candidates, id)
+		d.UnscopedUncovered = max(d.UnscopedUncovered-1, 0)
+		if d.Refused == 0 {
+			d.Deleted = append(d.Deleted, id)
+		}
+	}
+	if d.Refused > 0 || len(d.Deleted) > deletionCap {
+		d.Refused, d.Deleted = len(d.Candidates), nil
+	}
+	return d
 }
 
 // reconcilableScopes is the completed scopes this sweep may retire against.

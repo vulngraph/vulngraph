@@ -214,6 +214,7 @@ func TestFilteredAssetReadersAvoidFINAL(t *testing.T) {
 		"externalAssetIDs":   externalAssetIDs,
 		"assetIDsByType":     assetIDsByType,
 		"packageCoordsAfter": packageCoordsAfter,
+		"dnsTargetHolders":   dnsTargetHolders,
 	} {
 		require.NotContains(t, q, "FINAL",
 			"%s filters on an unindexed column and must not use FINAL — see assetArgMaxSelect's argMax+GROUP BY pattern", name)

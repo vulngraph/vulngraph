@@ -18,7 +18,7 @@ func (b *builder) dns() {
 	zone := "aws-zone:" + zoneID
 	b.add(asset.Asset{
 		ID: zone, Name: "acme.example", Type: "dns_zone", Provider: asset.ProviderAWS, Region: "global",
-		Metadata: map[string]string{"zone_id": zoneID, "provider": "aws", "private_zone": "false"},
+		Metadata: map[string]string{"zone_id": zoneID, "provider": "aws", "private_zone": "false", asset.MetaRecordsRead: asset.RecordsReadComplete},
 	})
 	record := zoneID + "/CNAME/status.acme.example"
 	b.add(asset.Asset{

@@ -481,13 +481,14 @@ func TestRun_DNSTakeoverNoDoubleFireAndDemoted(t *testing.T) {
 	assets := []asset.Asset{
 		{ID: "specific", Type: "dns_record", Provider: asset.ProviderAWS, Name: "app.example.com", Metadata: map[string]string{"type": "CNAME", "values": "d123.cloudfront.net"}},
 		{ID: "wild", Type: "dns_record", Provider: asset.ProviderAWS, Name: "*.example.com", Metadata: map[string]string{"type": "CNAME", "values": "old-app.herokuapp.com"}},
-		{ID: "owned", Type: "dns_record", Provider: asset.ProviderAWS, Name: "safe.example.com", Metadata: map[string]string{"type": "A", "values": "1.2.3.4"}},
+		{ID: "owned", Type: "dns_record", Provider: asset.ProviderAWS, Name: "safe.example.com", Metadata: map[string]string{"type": "A", "values": "203.0.113.10"}},
 	}
+	StampDNSTakeoverTargets(assets, func(DNSTarget) Holding { return HoldingUnseen })
 	byResource := map[string][]finding.Finding{}
 	for _, f := range r.Run(assets, fixedTime) {
 		byResource[f.ResourceID] = append(byResource[f.ResourceID], f)
 	}
-	// Specific CNAME → exactly one finding, demoted to medium (pattern-only candidate).
+	// Specific CNAME to a distribution no inventory holds → exactly one finding, at medium.
 	require.Len(t, byResource["specific"], 1)
 	require.Equal(t, "dns-cname-takeover-risk", byResource["specific"][0].CheckID)
 	require.Equal(t, finding.SeverityMedium, byResource["specific"][0].Severity)
@@ -495,7 +496,7 @@ func TestRun_DNSTakeoverNoDoubleFireAndDemoted(t *testing.T) {
 	require.Len(t, byResource["wild"], 1, "wildcard must not double-fire base + wildcard checks")
 	require.Equal(t, "dns-wildcard-cname-takeover-risk", byResource["wild"][0].CheckID)
 	require.Equal(t, finding.SeverityHigh, byResource["wild"][0].Severity)
-	// A-record to an IP is not a takeover candidate.
+	// An A record to an IP no inventory resource ever held is unknown, not a finding.
 	require.NotContains(t, byResource, "owned")
 }
 

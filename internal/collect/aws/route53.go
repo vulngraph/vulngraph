@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,17 +60,30 @@ type route53API interface {
 	ListQueryLoggingConfigs(context.Context, *route53.ListQueryLoggingConfigsInput, ...func(*route53.Options)) (*route53.ListQueryLoggingConfigsOutput, error)
 }
 
-// collectRoute53 returns the account's DNS inventory plus whether the
-// collection was partial — some zone's record listing failed (permission gap,
-// throttle, or the shared sync deadline) and its records were skipped rather
-// than fabricated. The caller (collectAll) must flag the whole account's
-// result Partial when true, so deletion reconciliation does not
-// read an unfetched zone's records as deleted.
-func collectRoute53(ctx context.Context, cfg map[string]string, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
+// route53Inventory is the account's DNS inventory. Partial reports that some
+// zone's record listing failed (permission gap, throttle, or the shared sync
+// deadline) and its records were skipped rather than fabricated; the caller
+// (collectAll) must flag the whole account's result Partial, so deletion
+// reconciliation does not read an unfetched zone's records as deleted.
+//
+// Superseded are record ids that provably name nothing any more: the id the
+// record sets of a routing-policy group (weighted, latency, geolocation,
+// failover, multivalue) shared before each set's identifier became part of its
+// id. Route 53 refuses a record without a set identifier beside sets that have
+// one, so a group seen with set identifiers proves the shared id is gone.
+type route53Inventory struct {
+	Assets     []asset.Asset
+	Edges      []asset.Edge
+	Superseded []string
+	Partial    bool
+}
+
+// collectRoute53 reads the account's hosted zones and their record sets.
+func collectRoute53(ctx context.Context, cfg map[string]string, accountID string, now time.Time) (route53Inventory, error) {
 	// Route53 is global — no region needed for the client.
 	awsCfg, err := baseConfig(ctx, cfg)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("collectRoute53: %w", err)
+		return route53Inventory{}, fmt.Errorf("collectRoute53: %w", err)
 	}
 	// Route53 is global; sign for the partition's home region.
 	awsCfg.Region = globalRegionFor(awsCfg.Region)
@@ -77,11 +91,8 @@ func collectRoute53(ctx context.Context, cfg map[string]string, accountID string
 	return collectDNSRecords(ctx, client, accountID, now)
 }
 
-func collectDNSRecords(ctx context.Context, client route53API, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, error) {
-	var (
-		assets []asset.Asset
-		edges  []asset.Edge
-	)
+func collectDNSRecords(ctx context.Context, client route53API, accountID string, now time.Time) (route53Inventory, error) {
+	var inv route53Inventory
 
 	// Hosted-zone listing stays sequential: it is one cheap paginated call per
 	// ~100 zones (accounts hold tens of zones, not thousands), unlike the
@@ -91,14 +102,14 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 	for {
 		out, err := client.ListHostedZones(ctx, &route53.ListHostedZonesInput{Marker: zoneMarker})
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("collectDNSRecords: list zones: %w", err)
+			return route53Inventory{}, fmt.Errorf("collectDNSRecords: list zones: %w", err)
 		}
 		zones = append(zones, out.HostedZones...)
 		if !out.IsTruncated {
 			break
 		}
 		if err := checkTruncatedAdvance(zoneMarker, out.NextMarker); err != nil {
-			return nil, nil, false, fmt.Errorf("collectDNSRecords: list zones: %w", err)
+			return route53Inventory{}, fmt.Errorf("collectDNSRecords: list zones: %w", err)
 		}
 		zoneMarker = out.NextMarker
 	}
@@ -115,10 +126,9 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 	// bounded goroutines, a WaitGroup, and a mutex-guarded merge of the shared
 	// slices/partial flag.
 	var (
-		wg      sync.WaitGroup
-		sem     = make(chan struct{}, route53ZoneConcurrency)
-		mu      sync.Mutex
-		partial bool
+		wg  sync.WaitGroup
+		sem = make(chan struct{}, route53ZoneConcurrency)
+		mu  sync.Mutex
 	)
 	logger := log.FromContext(ctx)
 	for _, zone := range zones {
@@ -133,7 +143,7 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 						Msg("route53 zone collection panicked; zone omitted")
 					notePartial(ctx, awssdk.ToString(zone.Id), "route53 hosted zone", "the collector panicked")
 					mu.Lock()
-					partial = true
+					inv.Partial = true
 					mu.Unlock()
 				}
 			}()
@@ -165,9 +175,10 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 			zoneAssets = append(zoneAssets, zoneAsset)
 
 			var (
-				rrNameMarker *string
-				rrTypeMarker r53types.RRType
-				zonePartial  bool
+				rrNameMarker   *string
+				rrTypeMarker   r53types.RRType
+				zonePartial    bool
+				zoneSuperseded []string
 			)
 			for {
 				rrs, err := client.ListResourceRecordSets(ctx, &route53.ListResourceRecordSetsInput{
@@ -190,8 +201,16 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 					// The id keeps the name as Route 53 returns it, so a record's
 					// identity (and the findings keyed on it) does not move; the
 					// name, domain and values a person or a check reads are decoded.
+					// The sets of a routing-policy group share name and type and
+					// differ only in their set identifier, so it ends their id; a
+					// record without one keeps the id it always had.
 					rawName := strings.TrimSuffix(awssdk.ToString(rr.Name), ".")
 					id := fmt.Sprintf("%s/%s/%s", zoneID, string(rr.Type), rawName)
+					setID := awssdk.ToString(rr.SetIdentifier)
+					if setID != "" {
+						zoneSuperseded = append(zoneSuperseded, id)
+						id += "/" + setID
+					}
 					name := decodeRoute53Name(rawName)
 					// For Alias records (CloudFront, ALB, API GW, S3 website),
 					// Route53 uses AliasTarget instead of ResourceRecords. Store the
@@ -231,6 +250,9 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 						DiscoveredAt: now,
 						LastSeen:     now,
 					}
+					if setID != "" {
+						a.Metadata["set_identifier"] = setID
+					}
 					zoneAssets = append(zoneAssets, a)
 					zoneEdges = append(zoneEdges, asset.Edge{
 						SrcID:    id,
@@ -253,16 +275,29 @@ func collectDNSRecords(ctx context.Context, client route53API, accountID string,
 				rrTypeMarker = rrs.NextRecordType
 			}
 
+			// A zone listed in part says nothing about the records it did not
+			// reach, so its records are marked and the takeover checks leave
+			// them unknown rather than judge a zone they only half saw.
+			zoneAssets[0].Metadata[asset.MetaRecordsRead] = asset.RecordsReadComplete
+			if zonePartial {
+				zoneAssets[0].Metadata[asset.MetaRecordsRead] = asset.RecordsReadPartial
+				for _, rec := range zoneAssets[1:] {
+					rec.Metadata[asset.MetaZoneRead] = asset.RecordsReadPartial
+				}
+			}
+
 			mu.Lock()
-			assets = append(assets, zoneAssets...)
-			edges = append(edges, zoneEdges...)
-			partial = partial || zonePartial
+			inv.Assets = append(inv.Assets, zoneAssets...)
+			inv.Edges = append(inv.Edges, zoneEdges...)
+			inv.Superseded = append(inv.Superseded, zoneSuperseded...)
+			inv.Partial = inv.Partial || zonePartial
 			mu.Unlock()
 		}(zone)
 	}
 	wg.Wait()
-
-	return assets, edges, partial, nil
+	slices.Sort(inv.Superseded)
+	inv.Superseded = slices.Compact(inv.Superseded)
+	return inv, nil
 }
 
 func recordValues(records []r53types.ResourceRecord) string {

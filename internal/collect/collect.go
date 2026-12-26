@@ -57,9 +57,15 @@ type Result struct {
 	// lifecycle state OCITerminalStates names for their type, from successfully
 	// paginated families. A missing resource never enters it.
 	OCITerminal []TerminalAsset
-	Assets      []asset.Asset
-	Edges       []asset.Edge
-	Findings    []finding.Finding
+	// Superseded are ids a collector proved name nothing any more because the
+	// resource is now emitted under another id (a Route 53 record set's id
+	// gained its set identifier). Like OCITerminal it is a proof, not an
+	// absence, so the sync worker retires each stored one even on a partial
+	// sweep (internal/jobs supersededIDs).
+	Superseded []TerminalAsset
+	Assets     []asset.Asset
+	Edges      []asset.Edge
+	Findings   []finding.Finding
 
 	// Partial reports that collection was incomplete this sweep — a best-effort
 	// collector was skipped on error, or a paginated listing returned early.

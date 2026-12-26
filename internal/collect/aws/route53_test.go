@@ -145,14 +145,14 @@ func TestRoute53Retryer_SurvivesAmbientMaxAttempts(t *testing.T) {
 // error the whole collector — that would sink the entire account sync (fixed).
 func TestCollectDNSRecords_SkipsZoneOnRecordError(t *testing.T) {
 	fake := &fakeRoute53TwoZones{errZoneID: "/hostedzone/Zbad"}
-	var assets []asset.Asset
-	var partial bool
+	var inv route53Inventory
 	var err error
 	reasons := notedReasons(t.Context(), func(ctx context.Context) {
-		assets, _, partial, err = collectDNSRecords(ctx, fake, "acct-1", time.Now())
+		inv, err = collectDNSRecords(ctx, fake, "acct-1", time.Now())
 	})
+	assets := inv.Assets
 	require.NoError(t, err, "a per-zone record error is skipped, not fatal")
-	require.True(t, partial, "a per-zone record failure must flag partial so the account isn't read as having deleted those records")
+	require.True(t, inv.Partial, "a per-zone record failure must flag partial so the account isn't read as having deleted those records")
 	require.Len(t, reasons, 1)
 	require.Contains(t, reasons[0], "route53 record sets not fully read (/hostedzone/Zbad): ", "the note names the zone whose records were not read")
 
@@ -163,8 +163,10 @@ func TestCollectDNSRecords_SkipsZoneOnRecordError(t *testing.T) {
 			gotRecord = true
 		case a.Type == "dns_zone" && a.Metadata["zone_id"] == "/hostedzone/Zbad":
 			gotBadZone = true // zone asset still emitted even though its records failed
+			require.Equal(t, asset.RecordsReadPartial, a.Metadata[asset.MetaRecordsRead], "a zone whose listing failed says its records were not read")
 		case a.Type == "dns_zone" && a.Metadata["zone_id"] == "/hostedzone/Zgood":
 			gotGoodZone = true
+			require.Equal(t, asset.RecordsReadComplete, a.Metadata[asset.MetaRecordsRead])
 		}
 	}
 	require.True(t, gotRecord, "the healthy zone's records are still collected")
@@ -195,9 +197,9 @@ func TestCollectDNSRecords_DecodesEscapedNames(t *testing.T) {
 			ResourceRecords: []r53types.ResourceRecord{{Value: awssdk.String(`\052.target.example.net`)}},
 		}},
 	}}}
-	assets, _, _, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
+	inv, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
 	require.NoError(t, err)
-	rec := assets[1]
+	rec := inv.Assets[1]
 	require.Equal(t, "*.app.example.com", rec.Name)
 	require.Equal(t, "*.app.example.com", rec.Domain)
 	require.Equal(t, "*.target.example.net", rec.Metadata["values"])
@@ -225,9 +227,10 @@ func TestCollectDNSRecords_PaginatesWithNameAndType(t *testing.T) {
 		},
 	}
 
-	assets, edges, partial, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
+	inv, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
 	require.NoError(t, err)
-	require.False(t, partial)
+	require.False(t, inv.Partial)
+	assets, edges := inv.Assets, inv.Edges
 	// 2 dns_record assets + 1 dns_zone asset
 	require.Len(t, assets, 3)
 	require.Len(t, edges, 2)
@@ -261,16 +264,91 @@ func TestCollectDNSRecordsStampsZoneQueryLogging(t *testing.T) {
 		return []*route53.ListResourceRecordSetsOutput{{}}
 	}
 
-	got, _, _, err := collectDNSRecords(context.Background(), &fakeRoute53{recordPages: page(), logged: []string{"Z1"}}, "111", time.Now())
+	got, err := collectDNSRecords(context.Background(), &fakeRoute53{recordPages: page(), logged: []string{"Z1"}}, "111", time.Now())
 	require.NoError(t, err)
-	require.Equal(t, "true", zone(got).Metadata["query_logging"], "the listing's bare zone ID matches the prefixed one")
-	require.Equal(t, "false", zone(got).Metadata["private_zone"])
+	require.Equal(t, "true", zone(got.Assets).Metadata["query_logging"], "the listing's bare zone ID matches the prefixed one")
+	require.Equal(t, "false", zone(got.Assets).Metadata["private_zone"])
 
-	got, _, _, err = collectDNSRecords(context.Background(), &fakeRoute53{recordPages: page()}, "111", time.Now())
+	got, err = collectDNSRecords(context.Background(), &fakeRoute53{recordPages: page()}, "111", time.Now())
 	require.NoError(t, err)
-	require.Equal(t, "false", zone(got).Metadata["query_logging"])
+	require.Equal(t, "false", zone(got.Assets).Metadata["query_logging"])
 
-	got, _, _, err = collectDNSRecords(context.Background(), &fakeRoute53{recordPages: page(), logErr: fmt.Errorf("AccessDenied")}, "111", time.Now())
+	got, err = collectDNSRecords(context.Background(), &fakeRoute53{recordPages: page(), logErr: fmt.Errorf("AccessDenied")}, "111", time.Now())
 	require.NoError(t, err, "query logging is one fact, not the zone inventory")
-	require.NotContains(t, zone(got).Metadata, "query_logging", "an unread listing is unknown, never unlogged")
+	require.NotContains(t, zone(got.Assets).Metadata, "query_logging", "an unread listing is unknown, never unlogged")
+}
+
+// The record sets of a routing-policy group share name and type; each one's
+// set identifier ends its id, so none overwrites another and every set is
+// checked. A record without one keeps its id, and the id the group's sets
+// used to share is reported superseded so the sync retires it.
+func TestCollectDNSRecords_SetIdentifiersDoNotCollide(t *testing.T) {
+	set := func(id, value string) r53types.ResourceRecordSet {
+		return r53types.ResourceRecordSet{
+			Name: awssdk.String("api.example.com."), Type: r53types.RRTypeA, SetIdentifier: awssdk.String(id), Weight: awssdk.Int64(50),
+			ResourceRecords: []r53types.ResourceRecord{{Value: awssdk.String(value)}},
+		}
+	}
+	fake := &fakeRoute53{recordPages: []*route53.ListResourceRecordSetsOutput{{ResourceRecordSets: []r53types.ResourceRecordSet{
+		set("blue", "203.0.113.10"), set("green", "203.0.113.11"),
+		{Name: awssdk.String("www.example.com."), Type: r53types.RRTypeA, ResourceRecords: []r53types.ResourceRecord{{Value: awssdk.String("203.0.113.12")}}},
+	}}}}
+	inv, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
+	require.NoError(t, err)
+	ids := map[string]string{}
+	for _, a := range inv.Assets {
+		if a.Type == "dns_record" {
+			require.NotContains(t, ids, a.ID, "two record sets share an id")
+			ids[a.ID] = a.Metadata["values"]
+		}
+	}
+	require.Equal(t, map[string]string{
+		"/hostedzone/Z1/A/api.example.com/blue":  "203.0.113.10",
+		"/hostedzone/Z1/A/api.example.com/green": "203.0.113.11",
+		"/hostedzone/Z1/A/www.example.com":       "203.0.113.12",
+	}, ids)
+	require.Equal(t, []string{"/hostedzone/Z1/A/api.example.com"}, inv.Superseded)
+
+	again, err := collectDNSRecords(context.Background(), &fakeRoute53{recordPages: fake.recordPages}, "123456789012", time.Now())
+	require.NoError(t, err)
+	for i := range inv.Assets {
+		require.Equal(t, inv.Assets[i].ID, again.Assets[i].ID, "ids are stable from sweep to sweep")
+	}
+}
+
+// A zone whose listing stops part way marks the records it did read, so the
+// takeover checks leave them unknown instead of judging half a zone.
+func TestCollectDNSRecords_PartialZoneMarksItsRecords(t *testing.T) {
+	fake := &partialZoneRoute53{}
+	inv, err := collectDNSRecords(context.Background(), fake, "123456789012", time.Now())
+	require.NoError(t, err)
+	require.True(t, inv.Partial)
+	var records int
+	for _, a := range inv.Assets {
+		switch a.Type {
+		case "dns_zone":
+			require.Equal(t, asset.RecordsReadPartial, a.Metadata[asset.MetaRecordsRead])
+		case "dns_record":
+			records++
+			require.Equal(t, asset.RecordsReadPartial, a.Metadata[asset.MetaZoneRead])
+		}
+	}
+	require.Equal(t, 1, records, "the first page's record is kept")
+}
+
+// partialZoneRoute53 serves one page of a truncated listing, then fails.
+type partialZoneRoute53 struct{ fakeRoute53 }
+
+func (f *partialZoneRoute53) ListResourceRecordSets(context.Context, *route53.ListResourceRecordSetsInput, ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error) {
+	f.call++
+	if f.call > 1 {
+		return nil, fmt.Errorf("Throttling: Rate exceeded")
+	}
+	return &route53.ListResourceRecordSetsOutput{
+		ResourceRecordSets: []r53types.ResourceRecordSet{{
+			Name: awssdk.String("a.example.com."), Type: r53types.RRTypeCname,
+			ResourceRecords: []r53types.ResourceRecord{{Value: awssdk.String("d111111abcdef8.cloudfront.net")}},
+		}},
+		IsTruncated: true, NextRecordName: awssdk.String("b.example.com."), NextRecordType: r53types.RRTypeA,
+	}, nil
 }

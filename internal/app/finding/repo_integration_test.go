@@ -989,6 +989,16 @@ func TestCHRepo_CountByCheckID_ExcludesResolved(t *testing.T) {
 	counts, err := repo.CountsByCheckIDs(ctx, src, []string{checkID, "absent-" + suffix})
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{checkID: 2, "absent-" + suffix: 0}, counts)
+	// More checks than one query counts: every chunk answers.
+	many := []string{}
+	for i := range 2*countsByCheckIDsBatch + 1 {
+		many = append(many, fmt.Sprintf("absent-%d-%s", i, suffix))
+	}
+	many = append(many, checkID)
+	counts, err = repo.CountsByCheckIDs(ctx, src, many)
+	require.NoError(t, err)
+	require.Len(t, counts, len(many))
+	require.Equal(t, 2, counts[checkID])
 }
 
 // A finding can move resource, change its check, or lose its check entirely.

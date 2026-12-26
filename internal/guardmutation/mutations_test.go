@@ -15880,6 +15880,23 @@ var mutations = []Mutation{
 		New:  "\tb, ok := identityPageEdges(nil), false\n",
 		Why:  "every privilege-escalation role of a page reads its federated edges and humans on its own",
 	},
+	{
+		Guard: "TestCrossCluster_FailedPageCountIsNotAZero", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_graph.go",
+		Old:  "\t\t\t\tMsg(\"cross cluster: page count failed; each finding counts its own check\")\n\t\t\tcontinue\n",
+		New: "\t\t\t\tMsg(\"cross cluster: page count failed; each finding counts its own check\")\n" +
+			"\t\t\tc.mu.Lock()\n\t\t\tif c.cache == nil {\n\t\t\t\tc.cache = make(map[string]crossClusterEntry)\n\t\t\t}\n" +
+			"\t\t\tfor _, check := range checks {\n\t\t\t\tc.cache[source+\"\\x00\"+check] = crossClusterEntry{count: 0, expires: now.Add(crossClusterCacheTTL)}\n\t\t\t}\n" +
+			"\t\t\tc.mu.Unlock()\n\t\t\tcontinue\n",
+		Why: "a failed page count is cached as 0 resources for 30 minutes: every systemic check reads as not systemic",
+	},
+	{
+		Guard: "TestIdentityHygiene_CappedRoleReadsItsOwnEdges", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_identity.go",
+		Old:  "\t\tif len(byRole[role]) > graphschema.MaxDependentEdges {\n",
+		New:  "\t\tif len(byRole[role]) > graphschema.MaxDependentEdges*1000 {\n",
+		Why:  "a role whose federated edges the page read cut is answered from the cut read, missing a human without MFA",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

@@ -3,6 +3,7 @@ package finding
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -180,8 +181,12 @@ func countsByCheckIDsQuery(placeholders string) string {
 		` SELECT check_id, uniqExact(resource_id) FROM open_findings WHERE resource_id != '' GROUP BY check_id`
 }
 
-// CountsByCheckIDs is CountByCheckID for many check ids of one source in one
-// read per id batch. A check with no current open resource is 0.
+// countsByCheckIDsBatch bounds the checks one CountsByCheckIDs query counts.
+const countsByCheckIDsBatch = 32
+
+// CountsByCheckIDs is CountByCheckID for many check ids of one source, at
+// most countsByCheckIDsBatch checks a read. A check with no current open
+// resource is 0.
 func (r *CHRepo) CountsByCheckIDs(ctx context.Context, source string, checkIDs []string) (map[string]int, error) {
 	out := make(map[string]int, len(checkIDs))
 	if source == "" {
@@ -190,9 +195,15 @@ func (r *CHRepo) CountsByCheckIDs(ctx context.Context, source string, checkIDs [
 		}
 		return out, nil
 	}
-	batches, err := dbutil.CHStringBatches(checkIDs)
-	if err != nil {
-		return nil, fmt.Errorf("CountsByCheckIDs: %w", err)
+	// Each query holds the union of its checks' candidate sets in memory, and
+	// the client semaphore bounds query count, not bytes: a few checks a query.
+	var batches [][]string
+	for chunk := range slices.Chunk(checkIDs, countsByCheckIDsBatch) {
+		b, err := dbutil.CHStringBatches(chunk)
+		if err != nil {
+			return nil, fmt.Errorf("CountsByCheckIDs: %w", err)
+		}
+		batches = append(batches, b...)
 	}
 	for _, batch := range batches {
 		placeholders, ids := dbutil.CHIn(batch)

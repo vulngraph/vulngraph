@@ -6,9 +6,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -32,6 +34,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/db"
+	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/internal/testutil/benchconfig"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
@@ -57,6 +60,11 @@ func TestPipelineSoak(t *testing.T) {
 	// Earlier insert-only measurements intentionally leave jobs unconsumed.
 	// Reset only before this run; no backlog is removed during the soak.
 	_, err = pool.Exec(ctx, "DELETE FROM river_job")
+	require.NoError(t, err)
+	// Their pending enrichment would wait on wakeups just deleted.
+	_, err = pool.Exec(ctx, "DELETE FROM enrichment_pending")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, "UPDATE enrichment_pending_shards SET rows_pending=0, bytes_pending=0")
 	require.NoError(t, err)
 	r := &soakReport{Version: 1, FixtureVersion: 5, Commit: os.Getenv("PERF_COMMIT"), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 		GoVersion: runtime.Version(), GoMaxProcs: runtime.GOMAXPROCS(0), MinimumSeconds: seconds,
@@ -116,14 +124,18 @@ func TestPipelineSoak(t *testing.T) {
 	// soak measures production's per-walk reads, not two extra seed reads.
 	enrichment := enrich.NewService(findings, enrich.NewSignalCHRepo(ch), []enrich.Source{
 		enrich.BaseSeverity{}, enrich.KEV{}, enrich.ExposureType{}, enrich.BlastRadius{Sweep: blast, Counter: blast, Provider: blast},
+		// Production's systemic-check count, read per page (CrossCluster.preloadPage).
+		&enrich.CrossCluster{Findings: findings},
 	}, enrich.WithSafetyProvider(inv))
 	observed := &soakEnricher{service: enrichment, values: map[string]soakEnrichmentValue{}}
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
 	newClient := func() *river.Client[pgx.Tx] {
 		workers := river.NewWorkers()
 		river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default()})
-		river.AddWorker(workers, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache})
-		river.AddWorker(workers, &EnrichSweepWorker{findings: findings})
+		// Enrichment is registered and admitted as production does
+		// (jobs.NewClient): findings coalesce into enrichwork pages scored
+		// by the enrich_batch worker, not one finding a job.
+		registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache}, findings)
 		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, engine: syncGraph})
 		river.AddWorker(workers, &EngineRebuildWorker{engine: syncGraph})
 		addRescueOnlyWorkers(workers)
@@ -131,7 +143,8 @@ func TestPipelineSoak(t *testing.T) {
 		for _, name := range soakQueues {
 			queues[name] = queueConfig(name)
 		}
-		client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Queues: queues, Workers: workers})
+		client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Queues: queues, Workers: workers,
+			Middleware: WorkerMiddleware(nil, nil, enrichwork.NewRepo(pool))})
 		require.NoError(t, err)
 		return client
 	}
@@ -243,7 +256,7 @@ func TestPipelineSoak(t *testing.T) {
 		partialCorrelateCoalescer.flushWithAdmission(ctx, client, client, true)
 		_, err = client.Insert(ctx, CorrelateArgs{}, fullCorrelateOpts())
 		require.NoError(t, err)
-		completed := waitSoakQueues(t, ctx, pool, soakQueues, r.MaxPending)
+		completed := waitSoakDrained(t, ctx, pool, r.MaxPending)
 		// The production admission path must schedule and drain deferred work.
 		// Never inject extra sweeps here: that would hide a slow production
 		// scheduling cadence behind a fast worker-throughput measurement.
@@ -256,7 +269,12 @@ func TestPipelineSoak(t *testing.T) {
 		wave := soakWave{Revision: revision, Seconds: time.Since(waveStart).Seconds(), CompletedJobs: completed, Restarted: restarting}
 		wave.HeapBytes, wave.PeakRSSBytes = soakMemory()
 		// Query persisted output, never substitute queue completion for enrichment.
-		require.NoError(t, pool.QueryRow(ctx, "SELECT count(DISTINCT args->>'finding_id') FROM river_job WHERE kind='enrich' AND state='completed'").Scan(&wave.EnrichedFindings))
+		observed.mu.Lock()
+		scored := slices.Collect(maps.Keys(observed.values))
+		observed.mu.Unlock()
+		enriched, err := soakEnrichedIDs(ctx, pool, scored)
+		require.NoError(t, err)
+		wave.EnrichedFindings = len(enriched)
 		require.Positive(t, wave.EnrichedFindings)
 		r.Waves = append(r.Waves, wave)
 		t.Logf("soak revision=%d elapsed=%.3fs completed=%d enriched=%d heap=%d peak_rss=%d restart=%v", revision, wave.Seconds, completed, wave.EnrichedFindings, wave.HeapBytes, wave.PeakRSSBytes, restarting)
@@ -339,6 +357,31 @@ func soakQueryTelemetry(ctx context.Context, ch *db.CH, comment string, r *soakR
 	return nil
 }
 
+// soakEnrichedIDs is every finding enrichment handled: the findings of
+// completed single-finding enrich jobs and, since production coalesces work
+// into enrichwork pages that leave no per-finding job, every finding the
+// scorer scored (scored). Both must have persisted output.
+func soakEnrichedIDs(ctx context.Context, pool *pgxpool.Pool, scored []string) ([]string, error) {
+	rows, err := pool.Query(ctx, "SELECT DISTINCT args->>'finding_id' FROM river_job WHERE kind='enrich' AND state='completed'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := slices.Clone(scored)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
 func verifySoakEnrichment(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ch *db.CH, findings *finding.Service, observed *soakEnricher, report *soakReport) {
 	t.Helper()
 	observed.mu.Lock()
@@ -349,16 +392,8 @@ func verifySoakEnrichment(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 		}
 	}
 	require.Zero(t, report.Unmeasured, "completed runs must not hide degraded enrichment sources")
-	rows, err := pool.Query(ctx, "SELECT DISTINCT args->>'finding_id' FROM river_job WHERE kind='enrich' AND state='completed'")
+	ids, err := soakEnrichedIDs(ctx, pool, slices.Collect(maps.Keys(observed.values)))
 	require.NoError(t, err)
-	var ids []string
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		ids = append(ids, id)
-	}
-	require.NoError(t, rows.Err())
-	rows.Close()
 	require.NotEmpty(t, ids)
 	for start := 0; start < len(ids); start += 500 {
 		chunk := ids[start:min(start+500, len(ids))]

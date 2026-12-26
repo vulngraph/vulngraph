@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // countingChecks counts CrossCluster's reads: one check at a time, or batched.
@@ -147,4 +149,31 @@ func TestIdentityHygiene_PageReadsFederationAtOnce(t *testing.T) {
 	assert.Zero(t, base.reads["edges_into"], "no role reads its edges alone: %v", base.reads)
 	assert.Equal(t, 1, base.reads["edges_into_types_batch"])
 	assert.Equal(t, 1, base.reads["by_ids"], "every role's humans in one read")
+}
+
+// A role whose federated edges reach the page read's cap reads its own,
+// uncapped: the human without MFA the capped read cut still counts.
+func TestIdentityHygiene_CappedRoleReadsItsOwnEdges(t *testing.T) {
+	base := newPageEstate()
+	role := "role-wide"
+	base.rows[role] = asset.Asset{ID: role, Type: "iam_role", AccountID: "1"}
+	federate := func(human string, mfa bool) {
+		base.rows[human] = asset.Asset{ID: human, Type: "human_identity", Metadata: map[string]string{"mfa_enabled": fmt.Sprint(mfa)}}
+		base.into[role] = append(base.into[role], asset.Edge{SrcID: human, SrcType: "human_identity", DstID: role, EdgeType: "federated_access"})
+	}
+	// Sorts last, so the capped read cuts it; listed first, so the role's own
+	// read reaches it within maxFederatedHumans.
+	federate("zz-human-no-mfa", false)
+	for i := range graphschema.MaxDependentEdges + 5 {
+		federate(fmt.Sprintf("human-%05d", i), true)
+	}
+	f := finding.Finding{ID: "f-wide", Source: "ciem", Type: "ciem_privesc", Severity: finding.SeverityHigh,
+		CheckID: "iam:privesc-0", ResourceType: "iam_role", ResourceID: role}
+	paged := &batchEstate{pageEstate: base}
+	scores := enrichPage(t, []Source{BaseSeverity{}, IdentityHygiene{Assets: paged, Edges: paged}}, []finding.Finding{f})
+	require.Len(t, scores, 1)
+	assert.True(t, slices.ContainsFunc(scores[0].Factors, func(x Factor) bool {
+		return x.Source == sourceIdentityHygiene && x.Points == 10
+	}), "the unMFA'd human beyond the cap is found: %v", scores[0].Factors)
+	assert.Equal(t, 1, base.reads["edges_into"], "the capped role read its own edges")
 }

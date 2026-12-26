@@ -1,9 +1,11 @@
 package enrich
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // batchEstate is pageEstate with asset.Service's batched safety-edge reads,
@@ -53,12 +56,19 @@ func (e *batchEstate) EdgesIntoTypesBatch(ctx context.Context, dstIDs, types []s
 	if e.failEdges {
 		return nil, errors.New("clickhouse: timeout")
 	}
+	// As asset.EdgesIntoTypesBatch: per id, ordered by src_id and edge type,
+	// cut at graphschema.MaxDependentEdges+1.
 	var out []asset.Edge
 	for _, id := range dstIDs {
+		var in []asset.Edge
 		for _, typ := range types {
-			in, _ := e.fakeLineage.EdgesInto(ctx, id, typ)
-			out = append(out, in...)
+			edges, _ := e.fakeLineage.EdgesInto(ctx, id, typ)
+			in = append(in, edges...)
 		}
+		slices.SortStableFunc(in, func(a, b asset.Edge) int {
+			return cmp.Or(cmp.Compare(a.SrcID, b.SrcID), cmp.Compare(a.EdgeType, b.EdgeType))
+		})
+		out = append(out, in[:min(len(in), graphschema.MaxDependentEdges+1)]...)
 	}
 	return out, nil
 }

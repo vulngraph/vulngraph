@@ -4571,7 +4571,7 @@ export interface components {
                 public_repository?: boolean;
                 /** @description The resource's exposed_to_internet edges were read and graded. When false, internet_facing false is unmeasured, not 'not exposed'; edge_unknown_reason says why. */
                 edge_known?: boolean;
-                /** @description Why edge_known is false: the read failed, no exposure rule covers this kind of resource (a security group), no recent sweep evaluated it, and so on. Absent when edge_known is true. */
+                /** @description Why edge_known is false: the read failed, no exposure rule covers this kind of resource (a security group), no recent sweep evaluated it, and so on. Absent when edge_known is true, or when no exposure read applies (no resource, or none was recorded). */
                 edge_unknown_reason?: string;
                 /**
                  * @description For a group no exposure rule grades (a security group), the strongest exposure among its members. The where.exposure line rests on it when the group has no exposure edge of its own. Absent when no member claims exposure.

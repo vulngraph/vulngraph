@@ -162,6 +162,7 @@ var livenessExemptAssetQueries = map[string]string{
 	"assetKeysWhere":             "the id-set key source of listQuery, which wraps it in inventoryReadCond (TestAssetReadersApplyLiveness checks the composed listQuery for every filter, the id-set one included)",
 	"indexedAssetIDs":            "the candidate ids of an indexed search predicate, read through the skip index; listQuery re-checks the predicate on the current version and applies inventoryReadCond to it (TestAssetReadersApplyLiveness checks the composed query)",
 	"cloudAccountNames":          "a label lookup over cloud_account anchor rows: an account whose anchor is stale is still that account, and no inventory row is listed from it",
+	"incompleteImageRunners":     "names the workloads whose image set is incomplete, so their unconfirmed runs_image edges are taken OUT of the running set; no row is listed from it, and a liveness gate would drop a lapsed workload's row and count its unconfirmed edges as running again.",
 	"insertSweep":                "an INSERT into correlate_sweeps, not an assets read",
 	"latestSweep":                "reads correlate_sweeps, not the assets table",
 	"assetFirstSeen":             "asks when the asset was first observed, to judge whether a completed correlation sweep could have held it; it reads one id's history, not inventory, and a dead asset's blast walk must still answer.",

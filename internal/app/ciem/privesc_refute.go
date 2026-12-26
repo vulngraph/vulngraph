@@ -56,7 +56,9 @@ func (idx *proofIndex) pending(finding int, rule string, a asset.Asset, tier pri
 }
 
 // refuteAssumeChains drops the assume-chain paths that are refuted: not proven,
-// and nothing about them left unmeasured (gaps). Every other path is kept.
+// and nothing about them left unmeasured (gaps). Every other path is kept,
+// without the targets whose read trust policy refuses the holder (trustRefuses):
+// no can_escalate_to edge is written to a role the holder cannot assume.
 func refuteAssumeChains(d detectedPaths, idx *proofIndex) []PrivescResult {
 	var out []PrivescResult
 	for _, p := range d.paths {
@@ -65,10 +67,22 @@ func refuteAssumeChains(d detectedPaths, idx *proofIndex) []PrivescResult {
 			if verdict, _ := pp.verdict(idx, nil); verdict != EscalationProven && len(pp.gaps(idx)) == 0 {
 				continue
 			}
+			p.TargetPrincipals = slices.DeleteFunc(slices.Clone(p.TargetPrincipals), func(t string) bool {
+				return idx.trustRefuses(p.Rule.ID, t, d.asset.ID)
+			})
 		}
 		out = append(out, p)
 	}
 	return out
+}
+
+// trustRefuses reports a target of rule that source cannot become: the rule
+// needs the target's trust (needsTrust), and its trust policy was read and
+// admits source by no principal, wildcard or account delegation. An unread
+// trust policy is unknown, never a refusal.
+func (idx *proofIndex) trustRefuses(rule, target, source string) bool {
+	a, inSweep := idx.byID[target]
+	return inSweep && needsTrust[rule] && trustAdmits(a, source) == admissionRefused
 }
 
 // gaps names what an assume-chain verdict could not measure. Empty means
@@ -90,6 +104,11 @@ func (pp pendingProof) gaps(idx *proofIndex) []string {
 			out = append(out, t+" was not read")
 			continue
 		}
+		if idx.trustRefuses(pp.rule, t, pp.source) {
+			// The holder cannot become it, so nothing it holds or reaches
+			// counts, whatever its account or how much of it was read.
+			continue
+		}
 		if a.AccountID != pp.sourceAccount {
 			out = append(out, t+" is in another account, under other service control policies")
 			continue
@@ -103,8 +122,6 @@ func (pp pendingProof) gaps(idx *proofIndex) []string {
 			continue
 		}
 		switch {
-		case needsTrust[pp.rule] && trustAdmits(a, pp.source) == admissionRefused:
-			// The holder cannot become it, so nothing it holds or reaches counts.
 		case idx.escalates[t]:
 			out = append(out, t+" can escalate further on its own")
 		case contained(pp.sourcePerms, perms):

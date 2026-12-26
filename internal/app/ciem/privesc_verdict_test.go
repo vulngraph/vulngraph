@@ -38,7 +38,12 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 	fixtures := func() []asset.Asset {
 		gateway := roleAsset(arn(acct, "external-gateway"), accountRoot, "")
 		delete(gateway.Metadata, "policies") // the target's permission set was not read
+		// The live GraphReadOnly shape: policies unread, a trust that names one
+		// worker only.
+		locked := roleAsset(arn(acct, "locked"), trustNaming(arn(acct, "worker"), ""), "")
+		delete(locked.Metadata, "policies")
 		in := []asset.Asset{
+			locked,
 			roleAsset(arn(acct, "admin"), trustNaming(arn(acct, "hopper"), ""), allowAll),
 			roleAsset(arn(acct, "admin-for-ci"), trustNaming(arn(acct, "ci"), ""), allowAll),
 			roleAsset(arn(acct, "admin-gated"), trustNaming(arn(acct, "hopper-gated"), `,"Condition":{"StringEquals":{"sts:ExternalId":"x"}}`), allowAll),
@@ -56,7 +61,9 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 		// Policies read, SCP coverage unread: an upper bound, not a measurement.
 		r := roleAsset(arn(noSCP, "admin"), trustNaming("*", ""), allowAll)
 		r.AccountID = noSCP
-		return append(in, r)
+		far := roleAsset(arn(noSCP, "locked-far"), trustNaming(arn(acct, "worker"), ""), allowAll)
+		far.AccountID = noSCP
+		return append(in, r, far)
 	}
 	w15, w16 := proofDetails["aws-privesc-15"], proofDetails["aws-privesc-16"]
 
@@ -75,6 +82,12 @@ func TestAnalyze_AssumeChainEscalationVerdict(t *testing.T) {
 			w15.unknown + "; not measured: " + arn(acct, "reader") + " grants permissions this principal does not hold"},
 		{"pivot through a target that can reach an admin", roleAsset(arn(acct, "h"), nil, assume(arn(acct, "pivot"), stmt("sts:AssumeRole", arn(acct, "admin-for-pivot")))), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume an admin whose trust does not admit it", roleAsset(arn(acct, "outsider"), nil, assume(arn(acct, "admin-for-ci"))), "aws-privesc-15", refuted, ""},
+		// A read trust that refuses the holder refutes the target however
+		// little else of it was read, and in any account.
+		{"assume an unread role whose trust refuses it (live GraphReadOnly)", roleAsset(arn(acct, "serve"), nil, assume(arn(acct, "locked"))), "aws-privesc-15", refuted, ""},
+		{"assume a role in another account whose trust refuses it", roleAsset(arn(acct, "serve-far"), nil, assume(arn(noSCP, "locked-far"))), "aws-privesc-15", refuted, ""},
+		{"assume an unread role whose trust admits it", roleAsset(arn(acct, "worker"), nil, assume(arn(acct, "locked"))), "aws-privesc-15", EscalationUnknown,
+			w15.unknown + "; not measured: " + arn(acct, "locked") + ": its policies were not read"},
 		{"assume an admin whose trust admits it only under a Condition", roleAsset(arn(acct, "hopper-gated"), nil, assume(arn(acct, "admin-gated"))), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume an admin whose trust names a session principal", roleAsset(arn(acct, "pivot-2"), nil, assume(arn(acct, "admin-session"))), "aws-privesc-15", EscalationUnknown, ""},
 		{"assume an admin whose SCP coverage was not read", roleAsset(arn(acct, "hopper-noscp-admin"), nil, assume(arn(noSCP, "admin"))), "aws-privesc-15", EscalationUnknown, ""},

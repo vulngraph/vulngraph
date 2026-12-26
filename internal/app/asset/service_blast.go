@@ -53,7 +53,9 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if len(walk.nodes) == 0 {
 		// A seed with no modelled edge is still a floor when its own grants
 		// or what reaches it are not modelled: zero is not "reaches nothing".
-		result.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)
+		if result.LowerBound, err = s.blastLowerBound(ctx, dir, seed, result.Assets); err != nil {
+			return result, fmt.Errorf("BlastRadius: %w", err)
+		}
 		return result, nil
 	}
 	ids := blastNodeIDs(walk.nodes)
@@ -80,7 +82,9 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if dir == DirAttack && len(result.Assets) == 1 && len(result.Sentinels) > 0 {
 		return result, fmt.Errorf("BlastRadius: %w", BlastOnlySentinels(seed.Type))
 	}
-	result.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)
+	if result.LowerBound, err = s.blastLowerBound(ctx, dir, seed, result.Assets); err != nil {
+		return result, fmt.Errorf("BlastRadius: %w", err)
+	}
 	return result, nil
 }
 

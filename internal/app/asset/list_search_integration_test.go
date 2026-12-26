@@ -35,7 +35,10 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	acctC := p + "acct-c"
 	efs, bareFS := "arn:aws:elasticfilesystem:eu-west-1:"+acctC+":file-system/fs-"+hex+"aa", "fs-"+hex+"bb"
 	role, lodash := p+"deploy", p+"pkg:npm/lodash@4.17.210"
-	ids := []string{web, eip, rds, pkg, img, wl, repoID, anchor, efs, bareFS, role, lodash}
+	// An earlier deployment's image, linked only by a service whose latest
+	// sweep resolved another image (MetaRunningImageIDs), and its package.
+	oldImg, oldPkg, partialSvc := p+"image/sha256:bb", p+"pkg:deb/debian/zlib@1.3", p+"ecs-svc-partial"
+	ids := []string{web, eip, rds, pkg, img, wl, repoID, anchor, efs, bareFS, role, lodash, oldImg, oldPkg, partialSvc}
 	t.Cleanup(func() {
 		in := "'" + strings.Join(ids, "','") + "'"
 		_ = ch.Exec(ctx, "ALTER TABLE assets DELETE WHERE id IN ("+in+")")
@@ -60,11 +63,18 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 		asset(Asset{ID: role, Name: "deploy", Type: "iam_role", Provider: ProviderAWS, AccountID: acctC,
 			Tags: map[string]string{"owner": " Jane.Doe@Example.com "}}),
 		asset(Asset{ID: lodash, Name: p + "lodash", Type: "package", Metadata: map[string]string{"version": "4.17.210"}}),
+		asset(Asset{ID: oldImg, Name: p + "registry.example/app:v0", Type: "container_image", Provider: ProviderAWS}),
+		asset(Asset{ID: oldPkg, Name: p + "zlib", Type: "package", Metadata: map[string]string{"version": "1.3"}}),
+		asset(Asset{ID: partialSvc, Name: p + "svc-partial", Type: "ecs_service", Provider: ProviderAWS,
+			Metadata: map[string]string{MetaRunningImageIDs: img}}),
 	}))
 	require.NoError(t, repo.UpsertEdges(ctx, []Edge{
 		{SrcID: img, SrcType: "container_image", DstID: pkg, DstType: "package", EdgeType: "runs_package"},
 		{SrcID: repoID, SrcType: "github_repo", DstID: pkg, DstType: "package", EdgeType: "depends_on"},
 		{SrcID: wl, SrcType: "ecs_service", DstID: img, DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: partialSvc, SrcType: "ecs_service", DstID: img, DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: partialSvc, SrcType: "ecs_service", DstID: oldImg, DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: oldImg, SrcType: "container_image", DstID: oldPkg, DstType: "package", EdgeType: "runs_package"},
 		{SrcID: web, SrcType: "ec2_instance", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet",
 			Properties: map[string]string{EdgePropPublicAccess: PublicAccessPossible}},
 		{SrcID: rds, SrcType: "rds_instance", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet",
@@ -131,10 +141,13 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 	require.ElementsMatch(t, []string{web}, list(Filter{Exposure: PublicAccessPossible, Accounts: accounts}))
 	require.ElementsMatch(t, []string{web, rds}, list(Filter{Exposed: true, Accounts: accounts}))
 
-	require.ElementsMatch(t, []string{pkg, img, lodash}, list(Filter{Kind: KindSoftware, Search: p}))
+	require.ElementsMatch(t, []string{pkg, img, lodash, oldImg, oldPkg}, list(Filter{Kind: KindSoftware, Search: p}))
 	require.ElementsMatch(t, []string{repoID}, list(Filter{Kind: KindCode, Search: p}))
 	require.ElementsMatch(t, []string{pkg, img}, list(Filter{Running: RunningFilter{State: RunningYes}, Search: p}))
-	require.ElementsMatch(t, []string{lodash}, list(Filter{Running: RunningFilter{State: RunningUnknown}, Search: p}), "installed nowhere recorded is unknown")
+	require.ElementsMatch(t, []string{lodash, oldImg, oldPkg}, list(Filter{Running: RunningFilter{State: RunningUnknown}, Search: p}),
+		"installed nowhere recorded is unknown, and so is an image (and its package) only an unconfirmed edge links")
+	require.Empty(t, list(Filter{Running: RunningFilter{State: RunningNo, NoMeasurable: true}, Search: p}),
+		"an unconfirmed link is not a stopped image")
 	require.ElementsMatch(t, []string{web, eip}, list(Filter{Regions: []string{"eu-west-1"}, Accounts: accounts, Kind: KindResource}))
 	require.Len(t, list(Filter{Accounts: accounts, SeenWithin: time.Hour}), 5)
 
@@ -166,12 +179,18 @@ func TestCHRepo_AssetsPageReads(t *testing.T) {
 		byType[rc.Type] = rc.Count
 	}
 	require.Equal(t, map[string]int{"container_image": 1, "github_repo": 1}, byType)
-	running, err := repo.PackageRunningImages(ctx, []string{pkg})
+	running, err := repo.PackageRunningImages(ctx, []string{pkg, oldPkg})
 	require.NoError(t, err)
-	require.Equal(t, 1, running[pkg])
-	workloads, err := repo.ImageWorkloads(ctx, []string{img})
+	require.Equal(t, ImageRuns{Running: 1}, running[pkg])
+	require.Equal(t, ImageRuns{Unconfirmed: 1}, running[oldPkg])
+	workloads, err := repo.ImageWorkloads(ctx, []string{img, oldImg})
 	require.NoError(t, err)
-	require.Equal(t, RunnerCount{Count: 1, Sample: []string{wl}}, workloads[img])
+	require.Equal(t, 2, workloads[img].Count, "the partial service resolved this image, so it confirms it")
+	require.ElementsMatch(t, []string{wl, partialSvc}, workloads[img].Sample)
+	require.Zero(t, workloads[img].Unconfirmed)
+	require.Zero(t, workloads[oldImg].Count)
+	require.Empty(t, workloads[oldImg].Sample)
+	require.Equal(t, 1, workloads[oldImg].Unconfirmed)
 
 	dims, err := repo.FacetDims(ctx)
 	require.NoError(t, err)

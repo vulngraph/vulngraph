@@ -27,28 +27,6 @@ func overlayTargetGroup(a asset.Asset) bool {
 	return unreadTargetGroup(a) || (a.Type == lbTargetGroupType && a.Metadata["target_type"] == "ip")
 }
 
-// unresolvedIPTargets reports an IP target group registering an address in
-// its VPC that no instance's interfaces hold (instanceIPs): an EKS pod whose
-// node's secondary addresses were not read, a pod on a branch ENI, a Fargate
-// pod or an awsvpc ECS task. Correlation draws no edge for it (correlate
-// lb_routing tgTargets), so the instance it lands on would read unreached.
-func unresolvedIPTargets(a asset.Asset, instanceIPs asset.PrivateAddrIndex) bool {
-	if a.Metadata["target_type"] != "ip" {
-		return false
-	}
-	vpc := a.Metadata["vpc_id"]
-	for _, ip := range strings.Split(a.Metadata["targets"], ",") {
-		ip = strings.TrimSpace(ip)
-		if ip == "" || strings.HasSuffix(ip, "@all") {
-			continue // "@all" lies outside the group's VPC
-		}
-		if len(instanceIPs.Owners(a.AccountID, vpc, ip)) == 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // behindUnreadTargets returns the assets an internet-reachable load balancer
 // may forward to through a target group whose registrations were not read, or
 // that registers an address no inventoried instance holds. The balancer
@@ -96,7 +74,7 @@ func behindUnreadTargets(assets []asset.Asset, hops map[string]int) map[string]b
 			}
 		}
 		for _, a := range ipGroups {
-			if unresolvedIPTargets(a, instanceIPs) {
+			if asset.UnresolvedIPTargets(a, instanceIPs) {
 				scopes = append(scopes, scope{vpc: a.Metadata["vpc_id"], kind: "ec2_instance"})
 			}
 		}

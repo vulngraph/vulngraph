@@ -48,11 +48,11 @@ type s3API interface {
 // global namespace (ListBuckets returns all buckets regardless of region), so
 // it is collected once, not per region. The account-level Block Public Access
 // setting is read once up front and folded into every bucket's grade, and
-// returned so the account-settings asset can carry it.
-func collectS3(ctx context.Context, cfg map[string]string, accountID string, now time.Time) ([]asset.Asset, []asset.Edge, bool, accountBPA, error) {
+// returned (on error too) so the account-settings asset can carry it.
+func collectS3(ctx context.Context, cfg map[string]string, accountID string, now time.Time) (s3Read, error) {
 	awsCfg, err := baseConfig(ctx, cfg)
 	if err != nil {
-		return nil, nil, false, accountBPA{}, fmt.Errorf("collectS3: %w", err)
+		return s3Read{}, fmt.Errorf("collectS3: %w", err)
 	}
 	// ListBuckets and GetBucketLocation answer from any region; every OTHER
 	// per-bucket call must be signed for the bucket's OWN region, which
@@ -66,8 +66,9 @@ func collectS3(ctx context.Context, cfg map[string]string, accountID string, now
 	}
 	assets, edges, partial, err := collectS3Buckets(ctx, s3.NewFromConfig(awsCfg), acct, accountID, now)
 	if err != nil {
-		return nil, nil, false, acct, err
+		return s3Read{acct: acct}, err
 	}
+	read := s3Read{edges: edges, partial: partial, bucketsComplete: !partial, acct: acct}
 	// Multi-Region Access Points are account-global like the buckets. A failed
 	// listing loses only them, and flags the sweep partial so their absence
 	// is not read as deletion.
@@ -76,9 +77,22 @@ func collectS3(ctx context.Context, cfg map[string]string, accountID string, now
 		log.FromContext(ctx).Warn().Err(mrapErr).Str("account_id", accountID).
 			Msg("s3: Multi-Region Access Point listing failed (check s3:ListMultiRegionAccessPoints); sweep flagged partial")
 		notePartial(ctx, "", "s3 multi-region access points", errorClass(mrapErr))
-		partial = true
+		read.partial = true
 	}
-	return append(assets, mraps...), edges, partial, acct, nil
+	read.assets = append(assets, mraps...)
+	return read, nil
+}
+
+// s3Read is one account's S3 read. bucketsComplete says every listed bucket
+// was emitted: every ListBuckets page was read and no bucket was dropped to
+// the deadline or a panic. partial also covers the Multi-Region Access
+// Points, whose failed listing loses only them.
+type s3Read struct {
+	assets          []asset.Asset
+	edges           []asset.Edge
+	partial         bool
+	bucketsComplete bool
+	acct            accountBPA
 }
 
 // regionOpt retargets a single S3 call at the bucket's own region. Every

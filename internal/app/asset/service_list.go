@@ -98,7 +98,7 @@ type ListRepo interface {
 	MatchingIDs(ctx context.Context, f Filter, limit int) ([]string, bool, error)
 	ByIDs(ctx context.Context, ids []string) ([]Asset, error)
 	PackageRunnerCounts(ctx context.Context, packageIDs []string) (map[string][]RunnerCount, error)
-	PackageRunningImages(ctx context.Context, packageIDs []string) (map[string]int, error)
+	PackageRunningImages(ctx context.Context, packageIDs []string) (map[string]ImageRuns, error)
 	ImageWorkloads(ctx context.Context, imageIDs []string) (map[string]RunnerCount, error)
 	AccountNames(ctx context.Context) (map[string]string, error)
 	FacetDims(ctx context.Context) (FacetDims, error)

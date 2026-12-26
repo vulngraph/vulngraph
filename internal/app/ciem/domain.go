@@ -61,7 +61,10 @@ import "time"
 // AWS authorizes it only alongside the service's own tag action, so a grant
 // gated on a resource tag whose holder has only tag:TagResources is an
 // unknown escalation at most medium, never proven.
-const LogicVersion = "v10"
+// v11: an sts:AssumeRole target whose read trust policy refuses the holder is
+// refuted whatever else of it was read and in any account, so it is never an
+// unmeasured gap, and no can_escalate_to edge is written to it.
+const LogicVersion = "v11"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged

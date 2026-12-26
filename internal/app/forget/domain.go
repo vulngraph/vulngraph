@@ -279,7 +279,8 @@ var enforceableFamilies = map[string]Family{
 	// classic/v2 load balancers (shared types), WAF, SSM documents, EKS node
 	// groups, ECS, AMIs, S3 access points, ECR images (content-addressed ids
 	// shared across accounts and regions, and a capped window), and every
-	// global service (AWS-managed IAM policies are shared by every account).
+	// global service but IAM roles and S3 buckets (AWS-managed IAM policies
+	// are shared by every account).
 	"ec2:volumes":                        awsRegional("ebs_volume"),
 	"ec2:snapshots":                      awsRegional("ebs_snapshot"),
 	"lambda:functions":                   awsRegional("lambda_function"),
@@ -339,7 +340,15 @@ var enforceableFamilies = map[string]Family{
 	"emr:clusters":                       awsRegional("emr_cluster", "emr_security_configuration"),
 	"appsync:graphql-apis":               awsRegional("appsync_graphql_api"),
 	"elasticbeanstalk:environments":      awsRegional("elasticbeanstalk_environment"),
-	"compute.instances":                  {Types: []string{"gce_instance"}, RegionScoped: false},
+	// AWS account-wide listings claimed by the global services scope, each
+	// beside its own error handling (internal/collect/aws/global_claims.go):
+	// the role listing fails whole on any page error, and the bucket claim
+	// needs every listed bucket emitted. Roles are stored under the region
+	// "global"; a bucket under its own region, so its family covers every
+	// region of the claim's account.
+	"iam:roles":         awsRegional("iam_role"),
+	"s3:buckets":        {Types: []string{"s3_bucket"}, RegionScoped: false, PartialSweepSafe: true},
+	"compute.instances": {Types: []string{"gce_instance"}, RegionScoped: false},
 	// Subscription/installation-wide pagers fail closed on truncated or
 	// malformed inventory. NIC or repository enrichment cannot omit these rows.
 	"compute:vms":          {Types: []string{"azure_vm"}, RegionScoped: false},

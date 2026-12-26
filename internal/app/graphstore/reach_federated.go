@@ -9,7 +9,7 @@ import (
 
 // eksTrustUnread returns the IAM roles whose trust federates to an EKS
 // cluster's OIDC provider (asset.TrustsEKSOIDC) that no Kubernetes connector
-// reads, with no ServiceAccount the graph holds federating into them.
+// reads, with no ServiceAccount of a read cluster federating into them.
 // Correlation draws that edge (correlate.IRSATrust) only from a ServiceAccount
 // a Kubernetes connector read, so a cluster with no workload inventory leaves
 // the pods that can enter the role outside the graph. Whether any of them is
@@ -23,33 +23,50 @@ import (
 //
 // federated_provider names the first provider the trust recognises, so a role
 // trusted by a read cluster and an unread one is judged by the first.
+//
+// A ServiceAccount federating into the role measures it only when that
+// ServiceAccount's own cluster is read: one from a cluster whose ServiceAccounts
+// were listed in part leaves the others, which may front internet-facing pods,
+// unread, so the role stays unknown.
 func eksTrustUnread(assets []asset.Asset, edges []asset.Edge, view time.Time) map[string]bool {
-	read := readClusterIssuers(assets, view)
+	read := readClusters(assets, view)
 	out := map[string]bool{}
+	saCluster := map[string]string{}
 	for _, a := range assets {
-		if a.Type != "iam_role" {
-			continue
-		}
-		if iss := asset.EKSTrustIssuer(a.Metadata["federated_trust"], a.Metadata["federated_provider"]); iss != "" && !read[iss] {
-			out[a.ID] = true
+		switch a.Type {
+		case "k8s_service_account":
+			saCluster[a.ID] = a.Region
+		case "iam_role":
+			if iss := asset.EKSTrustIssuer(a.Metadata["federated_trust"], a.Metadata["federated_provider"]); iss != "" && !read.issuers[iss] {
+				out[a.ID] = true
+			}
 		}
 	}
 	if len(out) == 0 {
 		return out
 	}
 	for _, e := range edges {
-		if e.EdgeType == "federated_access" && e.SrcType == "k8s_service_account" {
+		if e.EdgeType != "federated_access" || e.SrcType != "k8s_service_account" {
+			continue
+		}
+		if cluster, ok := saCluster[e.SrcID]; ok && read.clusters[cluster] {
 			delete(out, e.DstID)
 		}
 	}
 	return out
 }
 
-// readClusterIssuers is the OIDC issuers of the clusters a Kubernetes
-// connector read recently: each fresh k8s_cluster's oidc_issuer. A zero view
+// readClusterSet is the clusters a Kubernetes connector read recently, by OIDC
+// issuer and by cluster name (the Region its ServiceAccounts carry).
+type readClusterSet struct {
+	issuers  map[string]bool
+	clusters map[string]bool
+}
+
+// readClusters is the fresh k8s_clusters readCluster accepts. A zero view
 // vouches for no cluster.
-func readClusterIssuers(assets []asset.Asset, view time.Time) map[string]bool {
-	out := map[string]bool{}
+func readClusters(assets []asset.Asset, view time.Time) readClusterSet {
+	out := readClusterSet{issuers: map[string]bool{}, clusters: map[string]bool{}}
 	if view.IsZero() {
 		return out
 	}
@@ -57,7 +74,10 @@ func readClusterIssuers(assets []asset.Asset, view time.Time) map[string]bool {
 		if !readCluster(a) || !a.LastSeen.After(view.Add(-graphschema.EdgeFreshnessWindow)) {
 			continue
 		}
-		out[asset.NormalizedIssuer(a.Metadata["oidc_issuer"])] = true
+		out.issuers[asset.NormalizedIssuer(a.Metadata["oidc_issuer"])] = true
+		if a.Region != "" {
+			out.clusters[a.Region] = true
+		}
 	}
 	return out
 }

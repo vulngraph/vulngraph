@@ -35,7 +35,35 @@ func (f processFunc) ProcessEnrichment(ctx context.Context, inputs []Input) (int
 	return len(inputs), nil
 }
 
+// pendingMigrations are the migrations that build the pending tables, in order.
+var pendingMigrations = []string{
+	"postgres/00012_enrichment_pending.sql",
+	"postgres/00045_enrichment_pending_change_origin.sql",
+	"postgres/00061_enrichment_pending_first_admitted_at.sql",
+}
+
 func pendingStore(t *testing.T) (*Repo, string) {
+	t.Helper()
+	return pendingStoreAt(t, pendingMigrations...)
+}
+
+// applyMigration runs one migration file's Up (up) or Down section.
+func applyMigration(t *testing.T, pool *pgxpool.Pool, file string, up bool) {
+	t.Helper()
+	data, err := migrations.FS.ReadFile(file)
+	require.NoError(t, err)
+	parts := strings.Split(string(data), "-- +goose Down")
+	section := parts[0]
+	if !up {
+		section = parts[1]
+	}
+	_, err = pool.Exec(t.Context(), section)
+	require.NoError(t, err)
+}
+
+// pendingStoreAt builds the River and pending tables in a fresh schema,
+// applying only the given pending migrations.
+func pendingStoreAt(t *testing.T, files ...string) (*Repo, string) {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -64,11 +92,8 @@ func pendingStore(t *testing.T) (*Repo, string) {
 	require.NoError(t, err)
 	_, err = rm.Migrate(t.Context(), rivermigrate.DirectionUp, nil)
 	require.NoError(t, err)
-	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql"} {
-		data, err := migrations.FS.ReadFile(file)
-		require.NoError(t, err)
-		_, err = pool.Exec(t.Context(), strings.Split(string(data), "-- +goose Down")[0])
-		require.NoError(t, err)
+	for _, file := range files {
+		applyMigration(t, pool, file, true)
 	}
 	return NewRepo(pool), schema
 }

@@ -300,7 +300,7 @@ func (f *slowSweepFixture) SweepCandidates(ctx context.Context, scope finding.Sw
 // the table and every later migration of it.
 func applyPendingSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql"} {
+	for _, file := range []string{"postgres/00012_enrichment_pending.sql", "postgres/00045_enrichment_pending_change_origin.sql", "postgres/00061_enrichment_pending_first_admitted_at.sql"} {
 		data, err := migrations.FS.ReadFile(file)
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])

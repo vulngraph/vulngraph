@@ -659,6 +659,63 @@ restore failure and rebuilds from ClickHouse. No other role needs access: the
 snapshot holds the whole graph topology. Keep the bucket private and deny non-TLS
 access.
 
+### Queue metrics for autoscaling
+
+The worker can publish how long its job queues have waited, the signal to
+scale workers on (queue latency, with depth as a guard). Set
+`QUEUE_METRICS_CLOUDWATCH_NAMESPACE` (for example `Vulngraph/Jobs`) and it sends,
+once a minute:
+
+| Metric | Dimensions | Unit | Meaning |
+|---|---|---|---|
+| `QueueOldestAvailableSeconds` | `Queue` | Seconds | How long the oldest job ready to run on that River queue has waited; 0 when none is waiting |
+| `QueueAvailable` | `Queue` | Count | Jobs ready to run on that queue |
+| `QueueRunning` | `Queue` | Count | Jobs running on that queue |
+| `EnrichPendingRows` | none | Count | Findings waiting in `enrichment_pending` for batch scoring |
+| `EnrichOldestPendingSeconds` | none | Seconds | How long the oldest of them has waited since it was first admitted (a re-admission keeps the first time) |
+
+Every queue the worker knows is sent each minute, so an idle queue reads 0.
+A failed database read sends **nothing** for that round's affected metrics, never a 0:
+CloudWatch sees missing data, so set `TreatMissingData = missing` on scaling
+alarms and a blind publisher holds the task count instead of scaling in. Failed
+rounds are counted in `graph_metrics_publish_failures_total{source}`
+(`river_queues`, `enrich_pending`, `cloudwatch`) and logged.
+
+The same readings are on `/metrics` when `METRICS_PORT` is set:
+`graph_river_queue_oldest_available_seconds` and `graph_river_queue_depth`
+(already there), `graph_enrich_pending_rows`, `graph_enrich_pending_oldest_seconds`
+and, per shard, `graph_enrich_pending_shard_rows` and
+`graph_enrich_pending_shard_oldest_seconds`. With neither variable set, the
+publisher does not run. Unset, nothing is sent to AWS (Docker Compose, Helm,
+local).
+
+Only one process publishes; today that is the worker, which runs as a single
+task. About 50 custom metrics are sent (three per queue plus two), which
+CloudWatch bills per metric per month. The upgrade adds `first_admitted_at` to
+`enrichment_pending` (Postgres migration 00061); rows already pending get the
+migration's time, so their age reads low until they drain.
+
+The worker's task role needs (placeholder: `<namespace>`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "QueueMetrics",
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutMetricData",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "cloudwatch:namespace": "<namespace>" } }
+    }
+  ]
+}
+```
+
+`cloudwatch:PutMetricData` has no resource-level permissions, so `Resource` is
+`*`; the optional `cloudwatch:namespace` condition keeps the role to its own
+namespace. No other role needs it.
+
 ### Container memory limits
 
 A container has no cgroup memory limit unless the platform sets one. Without it

@@ -65,8 +65,11 @@ Available: the small tier from [`deploy/terraform/aws-ecs`](../deploy/terraform/
 behind an ALB, one worker service reached through Service Connect, a one-off migrate task, and an
 optional private S3 snapshot bucket that the release does not write to yet.
 
+Available: the queue-age signal to scale on, published by the worker to CloudWatch when
+`QUEUE_METRICS_CLOUDWATCH_NAMESPACE` is set ([Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)).
+
 Planned: an ECS service per role, all on Service Connect; snapshots in S3; worker pools autoscaled on
-queue age; Fargate Spot for the pools that can be interrupted (`sync`, `enrich`), never for `graph`.
+that queue age; Fargate Spot for the pools that can be interrupted (`sync`, `enrich`), never for `graph`.
 
 ### EKS or another Kubernetes cluster (Helm)
 

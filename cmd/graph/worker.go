@@ -238,6 +238,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 
 	registerMetricsSources(metrics, pool, graphDB, connectorSvc, assetSvc, findingSvc, getenv)
+	// Queue backlog: the per-minute log, and the autoscaling signal publisher.
+	if err := startQueueMonitors(ctx, "worker", getenv, pool, metrics); err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
 	memorySvc := memory.NewService(memory.NewPGRepo(pool))
 	// The worker only reads suppression state (enrich consults it), but wire the
 	// audit sink anyway so no future worker-side write can be the one that is
@@ -715,20 +719,6 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	safego(ctx, "correlate-coalescer", func() {
 		defer close(coalescerDone)
 		jobs.RunCorrelateCoalescer(ctx, coalesceStop, client)
-	})
-
-	// Log River queue depths every 60 s so we can see backlog build-up.
-	safego(ctx, "river-queue-stats", func() {
-		ticker := time.NewTicker(60 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				jobs.LogQueueStats(ctx, pool)
-			}
-		}
 	})
 
 	// pprof listener — env-gated and bound to loopback only: profiles expose

@@ -118,6 +118,10 @@ func emittableMetricNames(t *testing.T) map[string]bool {
 	m.ObserveCostCollect("permission_denied")
 	m.ObserveCostCollectSuccess("aws-1", 1720000000, 120)
 	m.ObserveNotifyDelivery("chan-1", "slack", "finding", "ok")
+	m.ObserveMetricsPublishFailure("river_queues")
+	m.RegisterEnrichPending(func() (EnrichPendingStat, bool) {
+		return EnrichPendingStat{Rows: 1, OldestSeconds: 1, Shards: []EnrichPendingShardStat{{Shard: 3, Rows: 1, OldestSeconds: 1}}}, true
+	})
 
 	families, err := m.Registry().Gather()
 	require.NoError(t, err)
@@ -535,6 +539,16 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_change_latency_seconds_count":       true,
 		"graph_change_probe_scopes_total":          true,
 		"graph_change_sync_budget_exhausted_total": true,
+		// The queue-metrics publisher's autoscaling signal
+		// (metrics_queue_publish.go). Its consumer is the CloudWatch scaling
+		// alarm (TreatMissingData = missing), not a page; the pending age has
+		// no SLO until enrichment work has classes, since backfill may
+		// legitimately wait hours behind fresh work.
+		"graph_enrich_pending_rows":                 true,
+		"graph_enrich_pending_oldest_seconds":       true,
+		"graph_enrich_pending_shard_rows":           true,
+		"graph_enrich_pending_shard_oldest_seconds": true,
+		"graph_metrics_publish_failures_total":      true,
 	}
 
 	referenced := map[string]bool{}

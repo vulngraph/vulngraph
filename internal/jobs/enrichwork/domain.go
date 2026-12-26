@@ -3,7 +3,10 @@
 // a later invalidation. Scoring remains in the application's enrichment worker.
 package enrichwork
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 const (
 	Shards          = 64
@@ -45,6 +48,43 @@ type Input struct {
 type Pending struct {
 	Input
 	Revision int64
+}
+
+// ShardBacklog is one shard's pending work at one read.
+type ShardBacklog struct {
+	Shard int16
+	Rows  int64
+	// OldestAge is how long the shard's oldest pending row has waited since
+	// its first admission, on the database's clock.
+	OldestAge time.Duration
+}
+
+// Backlog is the pending work across every shard at one read. No pending rows
+// is a measured empty backlog: zero rows, zero age. A failed read never yields
+// one; Repo.Backlog returns the error instead.
+type Backlog struct {
+	Rows      int64
+	OldestAge time.Duration
+	// Shards holds only shards with pending rows, in shard order.
+	Shards []ShardBacklog
+}
+
+// shardBacklog measures one shard: the age runs from its oldest first
+// admission to readAt. A clock step that puts the admission after the read is
+// clamped to zero rather than reported as a negative wait.
+func shardBacklog(shard int16, rows int64, oldestAdmittedAt, readAt time.Time) ShardBacklog {
+	return ShardBacklog{Shard: shard, Rows: rows, OldestAge: max(readAt.Sub(oldestAdmittedAt), 0)}
+}
+
+// newBacklog totals shards: the rows are their sum, and the age is the oldest
+// shard's, since the oldest admission anywhere is the work waiting longest.
+func newBacklog(shards []ShardBacklog) Backlog {
+	b := Backlog{Shards: shards}
+	for _, s := range shards {
+		b.Rows += s.Rows
+		b.OldestAge = max(b.OldestAge, s.OldestAge)
+	}
+	return b
 }
 
 // shardFor must remain stable across versions and processes. IDs already include

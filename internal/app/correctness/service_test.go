@@ -196,11 +196,11 @@ type fakeAssets struct {
 	blastErr error
 	edges    []asset.Edge
 	err      error
-	// stale lists assets last collected outside the edge freshness window;
+	// accounts maps an asset to its AWS account (none: another provider);
 	// noSweep says no full correlation sweep is current.
-	stale   map[string]bool
-	noSweep bool
-	reads   atomic.Int64
+	accounts map[string]string
+	noSweep  bool
+	reads    atomic.Int64
 }
 
 func (f *fakeAssets) GetInventory(_ context.Context, id string) (asset.Asset, error) {
@@ -211,11 +211,11 @@ func (f *fakeAssets) GetInventory(_ context.Context, id string) (asset.Asset, er
 		return asset.Asset{}, asset.ErrNotFound
 	}
 	f.reads.Add(1)
-	seen := time.Now()
-	if f.stale[id] {
-		seen = seen.Add(-72 * time.Hour)
+	a := asset.Asset{ID: id, LastSeen: time.Now(), Provider: asset.ProviderGitHub}
+	if acct, ok := f.accounts[id]; ok {
+		a.Provider, a.AccountID = asset.ProviderAWS, acct
 	}
-	return asset.Asset{ID: id, LastSeen: seen}, nil
+	return a, nil
 }
 
 func (f *fakeAssets) CorrelationCurrent(context.Context) (bool, error) { return !f.noSweep, nil }

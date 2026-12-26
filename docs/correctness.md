@@ -86,9 +86,16 @@ asset pages read. A probe never runs SQL or Cypher you supply.
 | `edge_present` | edge | `present` | whether a fresh edge of that type joins the two assets |
 
 An edge's type must be one the graph schema registers. `edge_present` reads `false` only when the
-absence was observed: both assets are in the inventory and were collected within the 48-hour edge
-freshness window, and a full correlation sweep is current. An asset that is gone, or whose
-connector stopped syncing it (its edges age out of every reader), makes the read `unknown`.
+absence was observed. Both assets must be in the inventory, and each must map to exactly one
+enabled connector whose latest sync completed in full (status ok, not partial, no attempt after it)
+within the 48-hour edge freshness window. A full correlation sweep must also be current. An asset's
+last-seen time is not enough: a collector stamps it even when that sweep's edge read failed.
+Today only an AWS asset maps to a connector (by its account). For an asset of any other provider,
+an account no connector or two connectors read, a partial, failed or stale sync, or an asset that
+is gone, the read is `unknown`. So for those, `edge_present` proves presence only.
+
+Re-check runs between a deploy's boot and its first correlation sweep record what the previous
+code wrote. Only the first run after the sweep counts as the after-deploy check.
 
 ### Predicates and unknown
 

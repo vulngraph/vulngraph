@@ -565,7 +565,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	refreshCounter := graphstore.NewPGRefreshRequestRepo(pool)
 	refresher := engineRefresher(graphDB, engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics), refreshCounter, loadSetSvc,
 		parseDuration(getenv("GRAPH_PARTIAL_REFRESH_INTERVAL")))
-	truths := workerTruths(pool, ch, assetSvc, findingSvc, signalRepo, reasonCache, suppressSvc, noteSvc, epssCache, ownerTagKeys(getenv))
+	truths := workerTruths(pool, ch, assetSvc, findingSvc, signalRepo, reasonCache, suppressSvc, noteSvc, connectorSvc, epssCache, ownerTagKeys(getenv))
 	client, err := jobs.NewClient(pool, jobs.Deps{
 		Capacity:           capacity,
 		RespondWorkers:     respondWorkers,

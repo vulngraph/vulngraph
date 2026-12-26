@@ -92,6 +92,7 @@ func TestTruthRecheckRunsOnItsOwnLane(t *testing.T) {
 	opts := TruthRecheckArgs{}.InsertOpts()
 	require.Equal(t, 1, opts.MaxAttempts, "one attempt: the next tick is the retry")
 	require.Equal(t, uniqueStates, opts.UniqueOpts.ByState, "one queued or running re-check at a time")
+	require.True(t, opts.UniqueOpts.ByArgs, "a snoozed after-deploy run must not swallow the periodic runs")
 	require.Equal(t, truthsWorkers, queueWorkerCounts[queueTruths], "the lane declares its own concurrency")
 	require.Equal(t, 1, truthsWorkers)
 	require.NotEqual(t, queueClaims, opts.Queue, "a long run must not starve the claims lane")

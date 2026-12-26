@@ -78,7 +78,7 @@ func (s *Service) RecheckAll(ctx context.Context) (Summary, error) {
 	deadline := s.now().Add(s.budget)
 	slots := make(chan struct{}, recheckConcurrency)
 	sum.Skipped = s.runAll(ctx, memoSources(s.src), cases, slots, deadline, func(_ int, o Outcome) {
-		_, regressed, err := s.repo.RecordRun(ctx, o.CaseID, o, s.now())
+		regressed, err := s.record(ctx, o)
 		mu.Lock()
 		defer mu.Unlock()
 		if err != nil {
@@ -105,6 +105,18 @@ func (s *Service) RecheckAll(ctx context.Context) (Summary, error) {
 		return sum, fmt.Errorf("RecheckAll: %w", failed)
 	}
 	return sum, nil
+}
+
+// record stores one run. A panic while storing is an error of the run, so a
+// run that lost a result is never complete.
+func (s *Service) record(ctx context.Context, o Outcome) (regressed bool, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("recording panicked: %v", p)
+		}
+	}()
+	_, regressed, err = s.repo.RecordRun(ctx, o.CaseID, o, s.now())
+	return regressed, err
 }
 
 // CheckedVersion is the binary version the last after-deploy re-check
@@ -154,7 +166,7 @@ func (s *Service) runAll(ctx context.Context, src Sources, cases []TruthCase, sl
 				if p := recover(); p != nil {
 					log.FromContext(ctx).Error().Any("panic", p).Str("truth_case", c.ID).Msg("correctness: probe panicked")
 				}
-				done(i, o)
+				finish(ctx, c.ID, func() { done(i, o) })
 				<-slots
 				wg.Done()
 			}()
@@ -163,6 +175,18 @@ func (s *Service) runAll(ctx context.Context, src Sources, cases []TruthCase, sl
 	}
 	wg.Wait()
 	return skipped
+}
+
+// finish hands an outcome on (recording it, in a scheduled run). A panic
+// there is logged, and the case stays unrecorded, so the slot and the wait
+// group are always released.
+func finish(ctx context.Context, caseID string, hand func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.FromContext(ctx).Error().Any("panic", p).Str("truth_case", caseID).Msg("correctness: recording a run panicked")
+		}
+	}()
+	hand()
 }
 
 func evaluate(ctx context.Context, src Sources, c TruthCase) Outcome {

@@ -8,11 +8,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/findingctx"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -44,6 +44,16 @@ type Sources struct {
 	Findings FindingContextReader
 	Assets   AssetReader
 	Beliefs  BeliefReader
+	// Connectors proves an edge's absence was observed; nil makes every
+	// absence unknown.
+	Connectors ConnectorReader
+}
+
+// ConnectorReader is the connector sync records edge absence is judged on.
+// *connector.Service implements it.
+type ConnectorReader interface {
+	List(ctx context.Context, enabledOnly bool) ([]connector.Connector, error)
+	AccountsByConnector(ctx context.Context) (map[string]string, error)
 }
 
 // errUnwired: this process has no read service for the probe.
@@ -117,8 +127,8 @@ var probes = map[string]probe{
 		subject: SubjectEdge,
 		fields:  []string{"present"},
 		about: "whether a fresh edge of the type runs between the two assets; subject_id is <src_id>|<edge_type>|<dst_id>, " +
-			"the edge type one the graph schema registers; absence is observed only while both assets are in the inventory, " +
-			"were collected within the edge freshness window and a full correlation sweep is current, else unknown",
+			"the edge type one the graph schema registers; false only when each endpoint maps to exactly one connector (today an AWS account) " +
+			"whose latest sync completed in full within the edge freshness window and a full correlation sweep is current, else unknown",
 		read:         readEdgePresent,
 		checkSubject: checkEdgeType,
 	},
@@ -296,16 +306,18 @@ func readEdgePresent(ctx context.Context, src Sources, id string) (map[string]an
 			return map[string]any{"present": true}, nil
 		}
 	}
-	// Not found is an observed absence only when both endpoints were
-	// collected within the edge freshness window and a full sweep stands
-	// behind the edges.
+	// Not found is an observed absence only when the latest sync of each
+	// endpoint's connector completed without being partial, within the edge
+	// freshness window, and a full sweep stands behind the edges. An asset's
+	// last_seen proves nothing here: a collector stamps it even when that
+	// sweep's edge read failed.
 	for _, end := range []string{from, to} {
 		a, err := src.Assets.GetInventory(ctx, end)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", errEdgeAbsenceUnobserved, end, err)
 		}
-		if a.LastSeen.IsZero() || time.Since(a.LastSeen) > graphschema.EdgeFreshnessWindow {
-			return nil, fmt.Errorf("%w: %s was last collected at %s", errEdgeAbsenceUnobserved, end, a.LastSeen)
+		if err := completeSyncOf(ctx, src.Connectors, a); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", errEdgeAbsenceUnobserved, end, err)
 		}
 	}
 	current, err := src.Assets.CorrelationCurrent(ctx)
@@ -319,10 +331,67 @@ func readEdgePresent(ctx context.Context, src Sources, id string) (map[string]an
 }
 
 // errEdgeAbsenceUnobserved: the edge was not found, but nothing vouches that it
-// would have been. An endpoint is out of inventory or was not collected within
-// the edge freshness window (a stalled connector's edges age out of every
-// reader through EdgeFreshnessCond), or no full correlation sweep is current.
-var errEdgeAbsenceUnobserved = errors.New("the edge's absence is not observed: an endpoint is out of inventory or stale, or no correlation sweep is current")
+// would have been. An endpoint is out of inventory, maps to no single
+// connector, or that connector's latest sync was partial, failed or older than
+// the edge freshness window (its edges age out of every reader through
+// EdgeFreshnessCond), or no full correlation sweep is current.
+var errEdgeAbsenceUnobserved = errors.New("the edge's absence is not observed: an endpoint maps to no connector whose latest sync completed in full, or no correlation sweep is current")
+
+// completeSyncOf proves that the latest sync of the one connector that reads
+// a's account completed without being partial, within the edge freshness
+// window. Only an AWS asset maps to a connector, by its account (the
+// connector's configured account); any other provider, an account no
+// enabled connector reads, and an account two read are not proof.
+func completeSyncOf(ctx context.Context, conns ConnectorReader, a asset.Asset) error {
+	if conns == nil {
+		return errUnwired
+	}
+	if a.Provider != asset.ProviderAWS || a.AccountID == "" {
+		return fmt.Errorf("a %s asset maps to no connector", a.Provider)
+	}
+	byConnector, err := conns.AccountsByConnector(ctx)
+	if err != nil {
+		return fmt.Errorf("connector accounts: %w", err)
+	}
+	var ids []string
+	for id, account := range byConnector {
+		if account == a.AccountID {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) != 1 {
+		return fmt.Errorf("account %s is read by %d enabled connectors, not exactly one", a.AccountID, len(ids))
+	}
+	list, err := conns.List(ctx, true)
+	if err != nil {
+		return fmt.Errorf("connectors: %w", err)
+	}
+	for _, c := range list {
+		if c.ID == ids[0] {
+			return SyncCompleteWithin(c, time.Now(), graphschema.EdgeFreshnessWindow)
+		}
+	}
+	return fmt.Errorf("connector %s is not listed", ids[0])
+}
+
+// SyncCompleteWithin says whether c's latest sync completed in full: it
+// succeeded (status ok, no note), was not partial (PartialStreak 0, reset
+// only by a non-partial completion), and succeeded within window.
+func SyncCompleteWithin(c connector.Connector, now time.Time, window time.Duration) error {
+	switch {
+	case !c.Enabled:
+		return errors.New("its connector is disabled")
+	case c.SyncStatus != connector.SyncOK || c.SyncError != "":
+		return fmt.Errorf("its connector's latest sync is %s, not complete", c.SyncStatus)
+	case c.PartialStreak > 0:
+		return errors.New("its connector's latest sync was partial")
+	case c.LastSuccessAt == nil || now.Sub(*c.LastSuccessAt) > window:
+		return errors.New("its connector has not completed a sync within the edge freshness window")
+	case c.LastSyncedAt != nil && c.LastSyncedAt.After(*c.LastSuccessAt):
+		return errors.New("its connector's latest attempt came after its last success")
+	}
+	return nil
+}
 
 // checkEdgeType refuses an edge subject whose type the graph schema does not
 // register: no reader returns such an edge, so its absence would always pass.
@@ -337,63 +406,4 @@ func checkEdgeType(id string) error {
 		}
 	}
 	return fmt.Errorf("%w: edge type %q is not in the graph schema", ErrInvalid, edgeType)
-}
-
-// memoSources wraps the subject reads one re-check run repeats, so a subject
-// read by several cases is read once per run.
-func memoSources(src Sources) Sources {
-	if src.Findings != nil {
-		src.Findings = &memoFindings{inner: src.Findings, m: map[string]*memoEntry[findingctx.FindingContext]{}}
-	}
-	if src.Assets != nil {
-		src.Assets = &memoAssets{AssetReader: src.Assets,
-			inv: map[string]*memoEntry[asset.Asset]{}, blast: map[string]*memoEntry[asset.BlastRadius]{}}
-	}
-	return src
-}
-
-type memoEntry[T any] struct {
-	once sync.Once
-	v    T
-	err  error
-}
-
-// memoGet runs read once per key; concurrent callers of one key wait for it.
-func memoGet[T any](mu *sync.Mutex, m map[string]*memoEntry[T], key string, read func() (T, error)) (T, error) {
-	mu.Lock()
-	e, ok := m[key]
-	if !ok {
-		e = &memoEntry[T]{}
-		m[key] = e
-	}
-	mu.Unlock()
-	e.once.Do(func() { e.v, e.err = read() })
-	return e.v, e.err
-}
-
-type memoFindings struct {
-	inner FindingContextReader
-	mu    sync.Mutex
-	m     map[string]*memoEntry[findingctx.FindingContext]
-}
-
-func (f *memoFindings) Context(ctx context.Context, id string) (findingctx.FindingContext, error) {
-	return memoGet(&f.mu, f.m, id, func() (findingctx.FindingContext, error) { return f.inner.Context(ctx, id) })
-}
-
-type memoAssets struct {
-	AssetReader
-	mu    sync.Mutex
-	inv   map[string]*memoEntry[asset.Asset]
-	blast map[string]*memoEntry[asset.BlastRadius]
-}
-
-func (a *memoAssets) GetInventory(ctx context.Context, id string) (asset.Asset, error) {
-	return memoGet(&a.mu, a.inv, id, func() (asset.Asset, error) { return a.AssetReader.GetInventory(ctx, id) })
-}
-
-func (a *memoAssets) BlastRadius(ctx context.Context, id string, depth int) (asset.BlastRadius, error) {
-	return memoGet(&a.mu, a.blast, fmt.Sprintf("%s\x00%d", id, depth), func() (asset.BlastRadius, error) {
-		return a.AssetReader.BlastRadius(ctx, id, depth)
-	})
 }

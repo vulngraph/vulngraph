@@ -38,8 +38,14 @@ func (TruthRecheckArgs) Kind() string { return "truth_case_recheck" }
 // InsertOpts: a singleton on its own lane, which has its own entry in
 // queueWorkerCounts. One attempt: recording a run is idempotent and the next
 // tick is the retry, so a failing run never sits retryable behind the lane.
+//
+// Unique by args too: a snoozed after-deploy run (AfterDeploy true) waits for
+// the boot correlate and must not keep the 30-minute periodic run (args {})
+// from being inserted meanwhile. Each form is still one at a time.
 func (TruthRecheckArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueTruths, 1)
+	opts := periodicSingletonOpts(queueTruths, 1)
+	opts.UniqueOpts.ByArgs = true
+	return opts
 }
 
 // TruthRechecker re-checks the truth cases. *correctness.Service implements it.

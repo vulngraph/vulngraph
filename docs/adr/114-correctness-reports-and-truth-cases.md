@@ -98,10 +98,17 @@ object, a list, another type, or a count that is only a lower bound (a sibling `
 or `<field>_truncated`); on a floor, `at_least` passes when the floor reaches the minimum and is
 `unknown` otherwise.
 
-`edge_present` reads `false` only for an observed absence: both endpoints in the inventory and
-collected within the edge freshness window (a connector that stopped syncing an asset lets its
-edges age out of every reader through `EdgeFreshnessCond`), and a full correlation sweep current.
-Its edge type must be one `graphschema.EdgeTypes` registers, checked at pin time.
+`edge_present` reads `false` only for an observed absence. An asset's `last_seen` is no proof:
+collectors stamp it even when that sweep's edge read failed (an Okta group-members read that makes
+the sync partial, GitHub, ECS or S3 edge reads), and after the 48-hour window `EdgeFreshnessCond`
+hides the edge. So each endpoint must map to exactly one enabled connector, and that connector's
+latest sync must have completed in full within the window: `sync_status` ok with no note,
+`partial_streak` 0 (reset only by a non-partial completion), `last_success_at` within the window and
+no attempt after it. Only an AWS asset maps to a connector today, by its account and the connector's
+configured account; an asset of any other provider, an account no connector or two connectors read,
+and a missing connector record all leave the absence unobserved, so `edge_present` proves presence
+only there. A full correlation sweep must also be current. The edge type must be one
+`graphschema.EdgeTypes` registers, checked at pin time.
 
 An `unknown` run moves no state. A passing case whose last 3 runs were `unknown` reads `stale`,
 with the time of its last pass, so a pass nothing observes any more is not shown as current.
@@ -141,13 +148,20 @@ run snoozes until a full correlation sweep has completed since the process start
 hours), so it reads what the new code produced, not a fixed delay. Only a complete run (none
 skipped) after such a sweep records the version, so a periodic run before the boot correlate never
 counts as the after-deploy check. A lost enqueue is retried on the next boot, and the first
-complete periodic run after the sweep records the version anyway (ADR 002).
+complete periodic run after the sweep records the version anyway (ADR 002). The job is unique by
+its args too, so a snoozed after-deploy run does not keep the periodic runs from being queued.
+
+Periodic runs between boot and the first post-deploy sweep still run and record: what they observe
+is the state the previous code wrote, before the new code's correlation. Such a result is recorded
+like any other (it can pass, fail or regress a case), and the first run after the sweep records
+what the new code produced; only that run counts as the after-deploy check.
 
 A run starts probes for at most 20 minutes, four at a time, each under its own 30-second timeout,
 within a 25-minute job timeout, and records each result as it completes, so a run cut short keeps
 what it read. Cases the budget leaves are skipped, keep their last result, and are counted. Each
-subject is read once per run (a per-run cache of the finding context, inventory reads and blast
-walks), so cases on one subject cost one read; the dependents and blast probes have no cheaper
+subject is read once per run (a per-run cache of the finding context, inventory reads, blast walks
+and connector records; a read its caller's context cut off is not kept, and the next case reads
+again), so cases on one subject cost one read; the dependents and blast probes have no cheaper
 service read than the ones the pages use, and the cache is what bounds them. It logs one summary
 line (counts, and at most 10 regressed case ids), and sets `graph_truth_cases{result="pass|fail|unknown"}`
 after a complete run. A rise in `fail` after a deploy is a regression; a rise in `unknown` is a read

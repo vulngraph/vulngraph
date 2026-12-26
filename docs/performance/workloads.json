@@ -5846,6 +5846,7 @@
         "module:internal/app/agentwork/service.go",
         "module:internal/app/correctness/domain.go",
         "module:internal/app/correctness/handler.go",
+        "module:internal/app/correctness/memo.go",
         "module:internal/app/correctness/predicate.go",
         "module:internal/app/correctness/probes.go",
         "module:internal/app/correctness/repo.go",

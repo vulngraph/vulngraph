@@ -696,6 +696,18 @@ var mutations = []Mutation{
 		Why: "edge_present reads false with no current correlation sweep behind the edges, so an absence nobody observed passes",
 	},
 	{
+		Guard: "TestEdgePresent_AbsenceMustBeObserved", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/probes.go",
+		Old:  "\tcase c.PartialStreak > 0:\n", New: "\tcase false && c.PartialStreak > 0:\n",
+		Why: "an endpoint whose connector's latest sync was partial (its edge read may have failed) still proves the edge absent",
+	},
+	{
+		Guard: "TestTruthRecheckRunsOnItsOwnLane", Pkg: "./internal/jobs",
+		File: "internal/jobs/truth_recheck.go",
+		Old:  "\topts.UniqueOpts.ByArgs = true\n", New: "",
+		Why: "a snoozed after-deploy re-check holds the kind's uniqueness and swallows the 30-minute periodic runs for up to two hours",
+	},
+	{
 		Guard: "TestCheckEdgeType", Pkg: "./internal/app/correctness",
 		File: "internal/app/correctness/probes.go",
 		Old:  "\t\tif e.Type == edgeType {\n", New: "\t\tif e.Type != \"\" {\n",

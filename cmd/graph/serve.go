@@ -607,7 +607,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
 		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList).
 		WithClusterCoverage(assetSvc).WithAssetInternetReach(assetReach)
-	correctnessSvc := correctnessService(pool, probeFindingContext(findingSvc, findingRead, reasonCacheSvc, signalRepo, assetSvc, suppressSvc, noteSvc), assetSvc, beliefSvc).
+	correctnessSvc := correctnessService(pool, probeFindingContext(findingSvc, findingRead, reasonCacheSvc, signalRepo, assetSvc, suppressSvc, noteSvc), assetSvc, beliefSvc, connectorSvc).
 		WithProposals(agentWorkSvc).WithLimiters(auth.NewKeyedLimiter(correctnessReportsPerMinute, correctnessReportsBurst),
 		auth.NewKeyedLimiter(correctnessRechecksPerMinute, correctnessRechecksBurst))
 	mcpHandler.WithCostSecurityAnomalies(costdataSvc).WithCorrectness(correctnessSvc)

@@ -3,6 +3,8 @@ package correctness
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,16 +15,44 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/belief"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
 // estate is a small inventory every pinning test reads from.
 func estate() *fakeAssets {
 	return &fakeAssets{
-		present: map[string]bool{"lb-1": true, "dns-1": true, "tg-1": true},
-		tier:    "internet",
-		blast:   asset.BlastRadius{SeedID: "lb-1", Assets: []asset.Asset{{ID: "lb-1"}, {ID: "tg-1"}}},
-		edges:   []asset.Edge{{SrcID: "dns-1", DstID: "lb-1", EdgeType: "dns_points_to"}},
+		present:  map[string]bool{"lb-1": true, "dns-1": true, "tg-1": true},
+		tier:     "internet",
+		blast:    asset.BlastRadius{SeedID: "lb-1", Assets: []asset.Asset{{ID: "lb-1"}, {ID: "tg-1"}}},
+		edges:    []asset.Edge{{SrcID: "dns-1", DstID: "lb-1", EdgeType: "dns_points_to"}},
+		accounts: map[string]string{"lb-1": "111111111111", "dns-1": "111111111111", "tg-1": "222222222222"},
 	}
+}
+
+// fakeConnectors is two AWS connectors, one per account, whose latest syncs
+// completed in full a minute ago.
+type fakeConnectors struct {
+	conns    []connector.Connector
+	accounts map[string]string
+}
+
+func syncedConnectors() *fakeConnectors {
+	at := time.Now().Add(-time.Minute)
+	ok := func(id string) connector.Connector {
+		return connector.Connector{ID: id, Type: connector.TypeAWS, Enabled: true, SyncStatus: connector.SyncOK, LastSyncedAt: &at, LastSuccessAt: &at}
+	}
+	return &fakeConnectors{
+		conns:    []connector.Connector{ok("c-a"), ok("c-b")},
+		accounts: map[string]string{"c-a": "111111111111", "c-b": "222222222222"},
+	}
+}
+
+func (f *fakeConnectors) List(context.Context, bool) ([]connector.Connector, error) {
+	return f.conns, nil
+}
+
+func (f *fakeConnectors) AccountsByConnector(context.Context) (map[string]string, error) {
+	return f.accounts, nil
 }
 
 func TestPin_Checks(t *testing.T) {
@@ -255,7 +285,7 @@ func (l *countingLimiter) Allow(string) (bool, time.Duration) {
 func TestProbes(t *testing.T) {
 	assets := estate()
 	assets.blast = asset.BlastRadius{Assets: []asset.Asset{{ID: "lb-1"}, {ID: "tg-1"}, {ID: "i-1"}}, SeedID: "lb-1"}
-	src := Sources{Assets: assets, Beliefs: fakeBeliefs{b: belief.Belief{Claim: "real", Status: belief.StatusConfirmed}}}
+	src := Sources{Assets: assets, Connectors: syncedConnectors(), Beliefs: fakeBeliefs{b: belief.Belief{Claim: "real", Status: belief.StatusConfirmed}}}
 	for _, tc := range []struct {
 		probe, subject, field string
 		want                  Observation
@@ -299,30 +329,87 @@ func TestProbes(t *testing.T) {
 // correlation sweep current. Anything else is unknown, never "absent".
 func TestEdgePresent_AbsenceMustBeObserved(t *testing.T) {
 	missing := TruthCase{Probe: "edge_present", SubjectID: "dns-1|dns_points_to|tg-1", Field: "present", Predicate: PredEquals, Expected: false}
-	for name, mutate := range map[string]func(a *fakeAssets){
-		"source not in inventory":      func(a *fakeAssets) { delete(a.present, "dns-1") },
-		"target not in inventory":      func(a *fakeAssets) { delete(a.present, "tg-1") },
-		"source's connector stalled":   func(a *fakeAssets) { a.stale = map[string]bool{"dns-1": true} },
-		"target's connector stalled":   func(a *fakeAssets) { a.stale = map[string]bool{"tg-1": true} },
-		"no correlation sweep current": func(a *fakeAssets) { a.noSweep = true },
+	old := time.Now().Add(-72 * time.Hour)
+	for name, mutate := range map[string]func(a *fakeAssets, c *fakeConnectors){
+		"source not in inventory":          func(a *fakeAssets, _ *fakeConnectors) { delete(a.present, "dns-1") },
+		"target not in inventory":          func(a *fakeAssets, _ *fakeConnectors) { delete(a.present, "tg-1") },
+		"an endpoint maps to no connector": func(a *fakeAssets, _ *fakeConnectors) { delete(a.accounts, "dns-1") },
+		"an account no connector reads":    func(a *fakeAssets, _ *fakeConnectors) { a.accounts["tg-1"] = "333333333333" },
+		"an account two connectors read":   func(_ *fakeAssets, c *fakeConnectors) { c.accounts["c-c"] = "222222222222" },
+		"the latest sync was partial":      func(_ *fakeAssets, c *fakeConnectors) { c.conns[1].PartialStreak = 1 },
+		"the latest sync left a note":      func(_ *fakeAssets, c *fakeConnectors) { c.conns[1].SyncError = "sync finished partial" },
+		"the latest sync failed":           func(_ *fakeAssets, c *fakeConnectors) { c.conns[0].SyncStatus = connector.SyncError },
+		"the latest sync was interrupted":  func(_ *fakeAssets, c *fakeConnectors) { c.conns[0].SyncStatus = connector.SyncInterrupted },
+		"no success within the window":     func(_ *fakeAssets, c *fakeConnectors) { c.conns[1].LastSuccessAt, c.conns[1].LastSyncedAt = &old, &old },
+		"an attempt after the success":     func(_ *fakeAssets, c *fakeConnectors) { now := time.Now(); c.conns[1].LastSyncedAt = &now },
+		"the connector is disabled":        func(_ *fakeAssets, c *fakeConnectors) { c.conns[0].Enabled = false },
+		"no correlation sweep current":     func(a *fakeAssets, _ *fakeConnectors) { a.noSweep = true },
 	} {
 		t.Run(name, func(t *testing.T) {
-			assets := estate()
-			mutate(assets)
-			obs, err := observe(context.Background(), Sources{Assets: assets}, missing)
+			assets, conns := estate(), syncedConnectors()
+			mutate(assets, conns)
+			obs, err := observe(context.Background(), Sources{Assets: assets, Connectors: conns}, missing)
 			result, _ := Evaluate(obs, err, missing.Predicate, missing.Expected)
 			assert.Equal(t, ResultUnknown, result)
 		})
 	}
 	obs, err := observe(context.Background(), Sources{Assets: estate()}, missing)
 	result, _ := Evaluate(obs, err, missing.Predicate, missing.Expected)
-	assert.Equal(t, ResultPass, result, "an observed absence passes present equals false")
+	assert.Equal(t, ResultUnknown, result, "with no connector records wired, an absence is never observed")
+
+	obs, err = observe(context.Background(), Sources{Assets: estate(), Connectors: syncedConnectors()}, missing)
+	result, _ = Evaluate(obs, err, missing.Predicate, missing.Expected)
+	assert.Equal(t, ResultPass, result, "an absence after complete syncs and a current sweep passes present equals false")
 }
 
 func TestCheckEdgeType(t *testing.T) {
 	require.NoError(t, checkEdgeType("a|dns_points_to|b"))
 	require.ErrorIs(t, checkEdgeType("a|points_at|b"), ErrInvalid)
 	require.ErrorIs(t, checkEdgeType("a|b"), ErrInvalid)
+}
+
+// A read its caller's context cut off is not cached: the next caller reads
+// again under its own context. Any other result is read once.
+func TestMemoGet_RetriesACancelledRead(t *testing.T) {
+	var mu sync.Mutex
+	m := map[string]*memoEntry[int]{}
+	calls := 0
+	read := func(ctx context.Context) (int, error) {
+		calls++
+		if err := ctx.Err(); err != nil {
+			return 0, fmt.Errorf("read: %w", err)
+		}
+		return 7, nil
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := memoGet(cancelled, &mu, m, "k", read)
+	require.ErrorIs(t, err, context.Canceled)
+	v, err := memoGet(context.Background(), &mu, m, "k", read)
+	require.NoError(t, err)
+	assert.Equal(t, 7, v)
+	_, _ = memoGet(context.Background(), &mu, m, "k", read)
+	assert.Equal(t, 2, calls, "the good read is kept")
+}
+
+// panicRepo panics while recording a run.
+type panicRepo struct{ *memRepo }
+
+func (panicRepo) RecordRun(context.Context, string, Outcome, time.Time) (TruthCase, bool, error) {
+	panic("record boom")
+}
+
+// A panic while recording a run is recovered, releases its slot, and makes
+// the run fail, so a run that lost a result is never complete.
+func TestRecheckAll_APanicWhileRecordingFailsTheRun(t *testing.T) {
+	repo := newMemRepo()
+	svc := newTestService(repo, Sources{Assets: estate()})
+	for range recheckConcurrency + 1 {
+		pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	}
+	svc.repo = panicRepo{repo}
+	_, err := svc.RecheckAll(context.Background())
+	require.ErrorContains(t, err, "recording panicked")
 }
 
 // Every probe declares a subject kind, says what it reads, and reads unknown

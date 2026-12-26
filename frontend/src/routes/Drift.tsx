@@ -276,7 +276,7 @@ export function Drift() {
                   ) : ev.findings_known ? (
                     <span className="text-[11px] text-text-3">No findings</span>
                   ) : (
-                    <span className="text-[11px] text-amber" title="The findings lookup failed for this event">Findings unknown</span>
+                    <span className="text-[11px] text-amber" title={ev.findings_unknown_reason || "The findings lookup failed for this event"}>Findings unknown</span>
                   )}
                   {/* Score */}
                   {ev.max_score > 0 && (

@@ -3326,15 +3326,19 @@ export interface components {
             top: components["schemas"]["PackageFindingEntry"][];
         };
         AssetChange: {
-            /** @description Which asset field changed. */
+            /** @description Which asset field changed. history_gap marks a sweep whose changes were not recorded; its new_value says why. */
             field: string;
             old_value: string;
             new_value: string;
             /** Format: date-time */
             changed_at: string;
+            /** @description A tag or metadata key no earlier sync recorded (old_value empty): it may be newly collected, so it is not a change to the resource. */
+            first_recorded: boolean;
         };
         AssetChangeList: {
             changes: components["schemas"]["AssetChange"][];
+            /** @description False when a sweep's changes to the asset were not recorded (a history_gap row among the changes): the rows older than it may no longer be current. */
+            complete: boolean;
         };
         /** @description Either purl, or ecosystem (os or a language ecosystem), name and version. */
         PackageInventoryPackage: {
@@ -3672,9 +3676,11 @@ export interface components {
             findings_count: number;
             /** @description Worst enriched score. Meaningful only when score_known is true. */
             max_score: number;
-            /** @description False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. */
+            /** @description False when the findings lookup failed, or on a container image, whose findings sit on the packages it ships and are not read here; findings_count and max_score are then 0 because nothing was read. */
             findings_known: boolean;
-            /** @description False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0. True with findings_count 0 is a measured 0. */
+            /** @description Why findings_known is false when the cause is not a failed lookup (a container image). Absent otherwise. */
+            findings_unknown_reason?: string;
+            /** @description False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0, or the asset is a container image. True with findings_count 0 is a measured 0. */
             score_known: boolean;
             /** @description Human-readable explanation of the change. */
             why?: string;

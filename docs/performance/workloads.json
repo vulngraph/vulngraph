@@ -5399,6 +5399,7 @@
         "module:internal/jobs/sync.go",
         "module:internal/jobs/sync_account_owners.go",
         "module:internal/jobs/sync_capabilities.go",
+        "module:internal/jobs/sync_changelog.go",
         "module:internal/jobs/sync_ciem.go",
         "module:internal/jobs/sync_account_name.go",
         "module:internal/jobs/sync_budget.go",

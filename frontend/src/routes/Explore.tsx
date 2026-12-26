@@ -8,7 +8,8 @@ import { useAssetSummary, useConnectors } from "../lib/queries";
 import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "../lib/graphStatus";
 import { Empty, ErrorNote } from "../components/ui";
 import { NLQBar } from "../components/NLQBar";
-import { GraphView, type GraphViewNode, type GroupBy } from "../components/GraphView";
+import { GraphView, type GraphViewEdge, type GraphViewNode, type GroupBy } from "../components/GraphView";
+import { resolveEndpoints } from "../components/graph/endpoints";
 import { useGraphViewMode } from "../components/graph/viewMode";
 import { graphNodeRisk } from "../components/graph/nodeRisk";
 import { SavedDetections } from "../components/SavedDetections";
@@ -568,6 +569,13 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
     })),
     [merged],
   );
+  const gvEdges = useMemo<GraphViewEdge[]>(
+    () => (merged?.edges ?? []).map((e) => ({ source: e.src_id, target: e.dst_id, label: e.edge_type })),
+    [merged],
+  );
+  // The header counts what the graph and table draw, the internet sentinel an
+  // exposure edge points at included.
+  const shown = useMemo(() => resolveEndpoints(gvNodes, gvEdges), [gvNodes, gvEdges]);
   // The graph/table choice is the page's (remembered), so the group-by
   // controls can follow it.
   const [viewMode, setViewMode] = useGraphViewMode("graph", gvNodes);
@@ -586,8 +594,8 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
         {/* A scalar result's row count is ScalarResult's table header. */}
         {!isScalar && (
           <span>
-            <span className="tabular-nums text-text">{merged.nodes.length}</span> nodes ·{" "}
-            <span className="tabular-nums text-text">{merged.edges.length}</span> edges
+            <span className="tabular-nums text-text">{shown.nodes.length}</span> nodes ·{" "}
+            <span className="tabular-nums text-text">{shown.edges.length}</span> edges
           </span>
         )}
         {expandedCount > 0 && <span className="text-sky">+{expandedCount} from expand</span>}
@@ -647,7 +655,7 @@ function GraphResult({ result, graphNodeCount, centerId, navigate, onQueryFromNo
             </div>
           ) : undefined}
           nodes={gvNodes}
-          edges={merged.edges.map((e) => ({ source: e.src_id, target: e.dst_id, label: e.edge_type }))}
+          edges={gvEdges}
           onNodeClick={(id) => navigate({ to: "/investigate/assets/$id", params: { id } })}
           onExpand={(id) => expand.mutate(id)}
           onQueryFromNode={onQueryFromNode}

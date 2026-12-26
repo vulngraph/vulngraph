@@ -161,8 +161,11 @@ export function Decisions() {
           {queued.proposals > 0 && (
             // Opens the queue it counts: unfiltered, as the count is.
             <button onClick={() => { setActionClass(""); setOutcome("needs_action"); }} className="font-medium text-red hover:underline">
-              {queued.verdicts} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering {queued.proposals}{" "}
-              {queued.proposals === 1 ? "proposal" : "proposals"} — review &amp; approve →
+              {/* A cut scan counts a floor, as Home's verdicts card says. */}
+              {allQueue.data?.truncated ? "At least " : ""}
+              {queued.verdicts.toLocaleString()} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering{" "}
+              {allQueue.data?.truncated ? "at least " : ""}
+              {queued.proposals.toLocaleString()} {queued.proposals === 1 ? "proposal" : "proposals"} — review &amp; approve →
             </button>
           )}
           {/* The trail: every decision ever logged, re-decisions and answered

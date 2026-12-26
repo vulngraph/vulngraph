@@ -285,6 +285,9 @@ type changeResponse struct {
 	OldValue  string `json:"old_value"`
 	NewValue  string `json:"new_value"`
 	ChangedAt string `json:"changed_at"`
+	// FirstRecorded marks a tag or metadata key no earlier sync recorded
+	// (FirstRecorded): not evidence of a change to the resource.
+	FirstRecorded bool `json:"first_recorded"`
 }
 
 // Changes returns an asset's per-field change history (drift timeline).
@@ -301,10 +304,12 @@ func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) {
 	for i, c := range changes {
 		out[i] = changeResponse{
 			Field: c.Field, OldValue: c.OldValue, NewValue: c.NewValue,
-			ChangedAt: c.ChangedAt.Format("2006-01-02T15:04:05Z"),
+			ChangedAt: c.ChangedAt.Format("2006-01-02T15:04:05Z"), FirstRecorded: FirstRecorded(c),
 		}
 	}
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"changes": out})
+	// complete is false when a sweep's changes were not recorded (a
+	// history_gap row): the rows older than it may not be current.
+	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"changes": out, "complete": HistoryComplete(changes)})
 }
 
 type blastRadiusResponse struct {

@@ -181,3 +181,13 @@ test("leaving fullscreen restores the page's scroll position", () => {
     Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
   }
 });
+
+// The internet node an exposure edge points at showed "?" (risk not measured)
+// for worst finding: it is not an asset and has no findings to measure.
+test("the internet sentinel row shows no risk, not an unmeasured one", () => {
+  renderTable({ nodes: [roles[0]], edges: [{ source: "role-deployer", target: "", label: "ExposedToInternet" }] });
+  const row = rowFor("Internet");
+  expect(within(within(row).getAllByRole("cell")[1]).getByText("Internet")).toBeInTheDocument();
+  expect(within(row).queryByText("?")).not.toBeInTheDocument();
+  expect(within(row).getByTitle("Not an asset: it has no findings")).toBeInTheDocument();
+});

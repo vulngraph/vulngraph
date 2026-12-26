@@ -46,11 +46,15 @@ type DriftEvent struct {
 	// an EC2 instance); "" when it is the API's own field.
 	CreatedAtSource string `json:"created_at_source,omitempty"`
 	// Enrichment — added at query time. FindingsKnown is false when the
-	// findings lookup failed: FindingsCount and MaxScore are then 0 because
+	// findings lookup failed or, on a container image, could not see the
+	// findings on its packages: FindingsCount and MaxScore are then 0 because
 	// nothing was read, not because the asset has no open findings.
 	FindingsCount int  `json:"findings_count"` // open findings on this asset
 	MaxScore      int  `json:"max_score"`      // worst enriched score
 	FindingsKnown bool `json:"findings_known"`
+	// FindingsUnknownReason says why FindingsKnown is false when the cause is
+	// not a failed lookup (PackageRiskReason on a container image).
+	FindingsUnknownReason string `json:"findings_unknown_reason,omitempty"`
 	// ScoreKnown is false when MaxScore measures nothing: the lookup failed,
 	// or every open finding on the asset is unscored (never enriched), whose
 	// 0 is not "risk 0". No open findings is a known 0.
@@ -61,6 +65,16 @@ type DriftEvent struct {
 	NewValue string `json:"new_value,omitempty"` // current state
 	Field    string `json:"field,omitempty"`     // what field changed
 }
+
+// driftCreatedRaw and driftCreatedSource read an asset's own creation time
+// and how it was inferred. Both new-asset feeds (ClickHouse and the Postgres
+// feed's context fetch) select them, so neither reads a collected creation
+// time as "not collected".
+const (
+	driftCreatedRaw = `argMax(if(JSONHas(metadata, 'created_at'), JSONExtractString(metadata, 'created_at'),
+        JSONExtractString(metadata, 'pod_created_at')), synced_at)`
+	driftCreatedSource = `argMax(JSONExtractString(metadata, 'created_at_source'), synced_at)`
+)
 
 // driftNewAssets returns assets first seen within the lookback window.
 //
@@ -88,9 +102,8 @@ SELECT
     argMax(domain, synced_at)      AS domain,
     argMax(endpoint, synced_at)    AS endpoint,
     ` + firstDiscoveredAtAgg + ` AS detected_at,
-    argMax(if(JSONHas(metadata, 'created_at'), JSONExtractString(metadata, 'created_at'),
-        JSONExtractString(metadata, 'pod_created_at')), synced_at) AS created_raw,
-    argMax(JSONExtractString(metadata, 'created_at_source'), synced_at) AS created_source
+    ` + driftCreatedRaw + ` AS created_raw,
+    ` + driftCreatedSource + ` AS created_source
 FROM assets
 WHERE first_discovered_at >= now() - INTERVAL ? SECOND
   AND ` + inventoryReadCond + `
@@ -172,9 +185,7 @@ func (r *CHRepo) ReadDrift(ctx context.Context, q DriftQuery) (DriftRead, error)
 				return fmt.Errorf("scan %s: %w", kind, err)
 			}
 			ev.Kind = kind
-			if t, err := time.Parse(time.RFC3339, createdRaw); err == nil {
-				ev.CreatedAt = &t
-			}
+			ev.CreatedAt = parseCreatedAt(createdRaw)
 			events = append(events, ev)
 		}
 		return nil
@@ -306,6 +317,13 @@ func applyDriftFindings(events []DriftEvent, rows []driftFindingRow, known bool)
 			events[i].FindingsCount = int(rr.cnt)
 			events[i].MaxScore = int(rr.score)
 			events[i].ScoreKnown = known && rr.unscored < rr.cnt
+		}
+		// An image's findings sit on the packages it ships, which this
+		// rollup by the image's id never reads: its 0 is unmeasured, not
+		// clean, as list_assets and get_asset_context say.
+		if RiskHeldByPackages(events[i].AssetType) {
+			events[i].FindingsKnown, events[i].ScoreKnown = false, false
+			events[i].FindingsUnknownReason = PackageRiskReason
 		}
 		events[i].Why = whyDriftEvent(events[i])
 	}
@@ -559,7 +577,9 @@ SELECT
     argMax(region, synced_at)     AS region,
     argMax(domain, synced_at)     AS domain,
     argMax(endpoint, synced_at)   AS endpoint,
-    argMax(private_ip, synced_at) AS private_ip
+    argMax(private_ip, synced_at) AS private_ip,
+    ` + driftCreatedRaw + ` AS created_raw,
+    ` + driftCreatedSource + ` AS created_source
 FROM assets
 WHERE id IN (%s)
 GROUP BY id
@@ -575,6 +595,20 @@ type assetCtx struct {
 	domain    string
 	endpoint  string
 	privateIP string
+	// createdRaw and createdSource are the asset's own creation time and
+	// its inference source, as driftNewAssets reads them.
+	createdRaw    string
+	createdSource string
+}
+
+// parseCreatedAt reads a collected creation time; nil when none was
+// collected or it does not parse.
+func parseCreatedAt(raw string) *time.Time {
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil
+	}
+	return &t
 }
 
 // ReadPGDrift queries connector_asset_hashes (Postgres) for new and changed
@@ -677,7 +711,7 @@ func (r *CHRepo) enrichAssetContext(ctx context.Context, events []DriftEvent) []
 		for chRows.Next() {
 			var id string
 			var ac assetCtx
-			if err := chRows.Scan(&id, &ac.inventory, &ac.assetType, &ac.provider, &ac.accountID, &ac.region, &ac.domain, &ac.endpoint, &ac.privateIP); err != nil {
+			if err := chRows.Scan(&id, &ac.inventory, &ac.assetType, &ac.provider, &ac.accountID, &ac.region, &ac.domain, &ac.endpoint, &ac.privateIP, &ac.createdRaw, &ac.createdSource); err != nil {
 				scanFailures++
 				continue
 			}
@@ -721,6 +755,12 @@ func applyAssetContext(events []DriftEvent, ctxMap map[string]assetCtx) []DriftE
 		}
 		if ev.PrivateIP == "" {
 			ev.PrivateIP = ac.privateIP
+		}
+		// Only a first sighting is explained by its creation time, as on the
+		// ClickHouse feed, whose exposure events carry none.
+		if ev.Kind == DriftKindNewAsset {
+			ev.CreatedAt = parseCreatedAt(ac.createdRaw)
+			ev.CreatedAtSource = ac.createdSource
 		}
 		kept = append(kept, ev)
 	}

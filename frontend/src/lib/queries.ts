@@ -1087,6 +1087,7 @@ export interface DriftEvent {
   findings_count: number;   // 0 if none (only when findings_known)
   max_score: number;        // 0 if none (only when findings_known)
   findings_known: boolean;  // false: the findings lookup failed — counts are unknown, not zero
+  findings_unknown_reason?: string; // why findings_known is false when no lookup failed (a container image)
   why?: string;             // human-readable explanation from backend
   old_value?: string;       // what it was before
   new_value?: string;       // what it is now
@@ -1352,12 +1353,15 @@ export interface AssetChange {
   old_value: string;
   new_value: string;
   changed_at: string;
+  // A tag or metadata key no earlier sync recorded: maybe newly collected,
+  // so not a change to the resource.
+  first_recorded: boolean;
 }
 
 export function useAssetChanges(id: string) {
   return useQuery({
     queryKey: ["asset-changes", id],
-    queryFn: () => api.get<{ changes: AssetChange[] }>(`/api/assets/${encodeURIComponent(id)}/changes`),
+    queryFn: () => api.get<{ changes: AssetChange[]; complete: boolean }>(`/api/assets/${encodeURIComponent(id)}/changes`),
     enabled: !!id,
   });
 }

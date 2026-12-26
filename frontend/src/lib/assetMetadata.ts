@@ -125,22 +125,33 @@ export function changeFieldLabel(field: string): string {
   return metaLabel(field.startsWith("meta:") ? field.slice(5) : field);
 }
 
-// isFirstRecorded reports a metadata change from no value: the first time a
-// sync recorded the key. That is as often a collector that newly gathers the
-// field ("Created at ∅ → 2026-10-07" on an instance created in October) as a
-// change to the resource, so it is shown as first recorded, never as a change.
-export function isFirstRecorded(c: { field: string; old_value: string }): boolean {
-  return c.field.startsWith("meta:") && c.old_value === "";
+// isFirstRecorded reports a tag or metadata key no earlier sync recorded, as
+// the server marks it (first_recorded). That is as often a collector that newly
+// gathers the field ("Created at ∅ → 2026-10-07" on an instance created in
+// October, or tags read for the first time) as a change to the resource, so it
+// is shown as first recorded, never as a change.
+export function isFirstRecorded(c: { first_recorded?: boolean }): boolean {
+  return c.first_recorded === true;
 }
 
-// changeCountLabel counts a change history's rows: changes, and the fields
-// first recorded beside them.
-export function changeCountLabel(changes: { field: string; old_value: string }[]): string {
+// HISTORY_GAP_FIELD is the row the server writes for a sweep whose changes to
+// the asset were not recorded: rows older than it may no longer be current.
+export const HISTORY_GAP_FIELD = "history_gap";
+
+export function isHistoryGap(c: { field: string }): boolean {
+  return c.field === HISTORY_GAP_FIELD;
+}
+
+// changeCountLabel counts a change history's rows: changes, the fields first
+// recorded beside them, and whether a sweep's changes went unrecorded.
+export function changeCountLabel(changes: { field: string; first_recorded?: boolean }[]): string {
   const first = changes.filter(isFirstRecorded).length;
-  const real = changes.length - first;
+  const gaps = changes.filter(isHistoryGap).length;
+  const real = changes.length - first - gaps;
   const parts = [];
   if (real > 0 || first === 0) parts.push(`${real} recent change${real !== 1 ? "s" : ""}`);
   if (first > 0) parts.push(`${first} field${first !== 1 ? "s" : ""} first recorded`);
+  if (gaps > 0) parts.push("history incomplete");
   return parts.join(" · ");
 }
 

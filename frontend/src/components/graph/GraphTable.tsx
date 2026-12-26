@@ -278,7 +278,9 @@ export function GraphTable({
                       </td>
                       <td className="px-3 py-2 font-mono text-[11px] text-text-3">{n.account ?? ""}</td>
                       <td className="px-3 py-2 text-text-3">{n.region ?? ""}</td>
-                      <td className="px-3 py-2"><RiskCell risk={n.risk} /></td>
+                      <td className="px-3 py-2">
+                        {real(n.id) ? <RiskCell risk={n.risk} /> : <span className="text-text-3" title="Not an asset: it has no findings">—</span>}
+                      </td>
                       {hasGraphScore && (
                         <td className="px-3 py-2">
                           {(n.graphScore ?? 0) > 0 && <span className={`tabular-nums font-medium ${scoreTone(n.graphScore ?? 0)}`}>{n.graphScore}</span>}

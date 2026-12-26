@@ -299,6 +299,31 @@ test("a scalar table prints its row count once", async () => {
   expect(rowCounts).toHaveLength(1);
 });
 
+// "10 nodes · 10 edges" sat over an 11-row table: the table listed the
+// internet node the exposure edges point at, the header did not count it.
+test("the result header counts the internet node the table lists", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.post("/api/graph/cypher", () =>
+      HttpResponse.json({
+        nodes: [
+          { id: "fn-1", type: "lambda_function", name: "fn-1", provider: "aws" },
+          { id: "fn-2", type: "lambda_function", name: "fn-2", provider: "aws" },
+        ],
+        edges: [
+          { src_id: "fn-1", dst_id: "", edge_type: "ExposedToInternet" },
+          { src_id: "fn-2", dst_id: "", edge_type: "ExposedToInternet" },
+        ],
+        truncated: false,
+      }),
+    ),
+  );
+  renderApp("/investigate/graph");
+  const header = (text: string) => (_: string, el: Element | null) =>
+    el?.textContent?.replace(/\s+/g, " ").trim() === text && !Array.from(el.children).some((c) => c.textContent?.replace(/\s+/g, " ").trim() === text);
+  expect(await screen.findByText(header("3 nodes · 2 edges"))).toBeInTheDocument();
+});
+
 // A failed run clears the previous answer: the old "N nodes · M edges" under a
 // new query's error banner reads as that query's (empty) result.
 test("a failed run does not leave the previous query's result on screen", async () => {

@@ -63,6 +63,7 @@ func TestGetAssetContext_IncludeChanges(t *testing.T) {
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "i-1", "include_changes": true}))
 	require.Equal(t, true, got["changes_known"])
+	require.Equal(t, true, got["changes_complete"])
 	require.Equal(t, []any{map[string]any{"field": "public_ip", "old_value": "", "new_value": "203.0.113.7", "changed_at": "2026-12-08T09:00:00Z"}}, got["changes"])
 
 	plain := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "i-1"}))
@@ -72,6 +73,24 @@ func TestGetAssetContext_IncludeChanges(t *testing.T) {
 	got = fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "i-1", "include_changes": true}))
 	require.Equal(t, false, got["changes_known"])
 	require.NotContains(t, got, "changes")
+}
+
+// A sweep that changed more assets than it diffed left a role's newest rows
+// stale while changes_known read true; and six tags read for the first time
+// read as changes. The gap marks the history incomplete, and a first-recorded
+// tag says so, as the asset page does.
+func TestGetAssetContext_ChangesSayIncompleteAndFirstRecorded(t *testing.T) {
+	at := time.Date(2026, 12, 25, 21, 32, 51, 0, time.UTC)
+	page := &pageAssets{changes: []asset.FieldChange{
+		asset.HistoryGap("role", "6000 assets changed in this sweep and only 5000 were diffed"),
+		{Field: "tag:Environment", NewValue: "prod", ChangedAt: at},
+	}}
+	got := fencedBody(t, callTool(t, viewerCtx(), newHandler().WithAssetPage(page), "get_asset_context", map[string]any{"asset_id": "role", "include_changes": true}))
+	require.Equal(t, true, got["changes_known"])
+	require.Equal(t, false, got["changes_complete"])
+	rows := got["changes"].([]any)
+	require.Equal(t, asset.HistoryGapField, rows[0].(map[string]any)["field"])
+	require.Equal(t, true, rows[1].(map[string]any)["first_recorded"])
 }
 
 type fakeOwnerSettings struct{ err error }

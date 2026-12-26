@@ -322,6 +322,40 @@ test("the banner's call to action counts the queue; trail counts read as all-tim
   expect(screen.queryByText(/1258 escalated — review/)).not.toBeInTheDocument();
 });
 
+// The banner read "598 verdicts await you, covering 616 proposals" from a
+// queue built from 1,000 of 3,604 pending decisions, while Home said "at
+// least". A cut scan counts a floor, never an exact number.
+test("the banner's queue count is a floor when the queue scan was cut", async () => {
+  const q = (key: string, check: string) => ({
+    cluster_key: key, title: check, check_id: check, action_class: "rotate", summary: "", outcome: "escalated",
+    confidence_band: "low", worst_score: 50, worst_band: "high", blast_radius: 1, blast_radius_known: true,
+    cove_concerns: [], safety_band: "review", unused_count: 0, count: 1, resources: [], finding_ids: [key],
+    confidence_reason: "unknown",
+  });
+  server.use(
+    meHandler("viewer"),
+    decisionsHandler(),
+    http.get("/api/queue", () =>
+      HttpResponse.json({
+        items: [q("a", "c1"), q("b", "c1"), q("c", "c2")], total: 3, truncated: true,
+        decisions_total: 3604, decisions_read: 1000,
+      }),
+    ),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 2000, observed: 0, escalated: 1258, parked_for_approval: 0, quick_wins: 0, unique_resources: 3,
+        action_classes: {}, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {}, hotspots: [],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  expect(
+    await screen.findByRole("button", { name: /At least 2 verdicts await you, covering at least 3 proposals/ }),
+  ).toBeInTheDocument();
+});
+
 // A failed queue read is said, never an absent call to action that reads as
 // "nothing waits"; the button opens the unfiltered queue it counts.
 test("the banner says when the queue could not be read", async () => {

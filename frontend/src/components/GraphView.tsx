@@ -14,7 +14,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useForceLayout } from "./graph/useForceLayout";
 import { computeAttackPaths, type AttackPath } from "./graph/attackPaths";
-import { edgeLabel, edgeType, isSentinelNode, shortenLabel, typeLabel } from "./graph/labels";
+import { edgeLabel, isSentinelNode, shortenLabel, typeLabel } from "./graph/labels";
 import { AttackPathPanel } from "./graph/AttackPathPanel";
 import { NodeContextMenu, type MenuAction } from "./graph/NodeContextMenu";
 import { NodePeekPanel, nodeFacts } from "./graph/NodePeekPanel";
@@ -25,6 +25,7 @@ import { GraphLegend } from "./graph/GraphLegend";
 import { useEdgePalette } from "./graph/palette";
 import { openAssistant } from "../lib/assistant";
 import { GraphTable } from "./graph/GraphTable";
+import { resolveEndpoints } from "./graph/endpoints";
 import { useGraphViewMode, type GraphViewMode } from "./graph/viewMode";
 import type { NetworkAddress } from "./NetworkCell";
 
@@ -72,15 +73,6 @@ export type GraphViewEdge = {
   label?: string; // edge_type
   rel?: string; // the relationship as the result named it (CanEscalateTo), for the table
 };
-
-// sentinelEndpoint maps an edge whose endpoint the query didn't return (graph engine emits
-// an empty id) to the well-known sentinel node it points at, so the edge can still
-// render. Today only internet-exposure edges have an unreturned endpoint.
-function sentinelEndpoint(label?: string): string {
-  const l = (label ?? "").toLowerCase();
-  return l === "exposedtointernet" || l === "exposed_to_internet" ? "internet" : "";
-}
-
 
 export function GraphView({
   nodes: rawNodes,
@@ -152,32 +144,11 @@ export function GraphView({
 
   // Exposure queries (…)-[:ExposedToInternet]->(:Asset {id:'internet'}) return the
   // asset + edge but not the internet sentinel, so the graph engine emits the edge with an
-  // EMPTY endpoint. Route those to a synthetic "internet" node so the hub-and-spoke
-  // renders instead of disconnected dots. Edges still missing an endpoint are dropped.
-  const edges = useMemo<GraphViewEdge[]>(() => {
-    return rawEdges
-      .map((e) => {
-        const label = e.label ? edgeType(e.label) : e.label;
-        return { ...e, label, rel: e.rel ?? e.label, source: e.source || sentinelEndpoint(label), target: e.target || sentinelEndpoint(label) };
-      })
-      .filter((e) => e.source && e.target && e.source !== e.target);
-  }, [rawEdges]);
-
-  // Synthesize a placeholder node for any edge endpoint not in the result set
-  // (e.g. the internet sentinel above), so ReactFlow doesn't silently drop the edge.
-  const nodes = useMemo<GraphViewNode[]>(() => {
-    const present = new Set(rawNodes.map((n) => n.id));
-    const extra: GraphViewNode[] = [];
-    for (const e of edges) {
-      for (const id of [e.source, e.target]) {
-        if (id && !present.has(id)) {
-          present.add(id);
-          extra.push({ id, label: id === "internet" ? "Internet" : id, sub: id === "internet" ? "external" : "", synthetic: true });
-        }
-      }
-    }
-    return extra.length > 0 ? [...rawNodes, ...extra] : rawNodes;
-  }, [rawNodes, edges]);
+  // EMPTY endpoint. resolveEndpoints routes those to a synthetic "internet" node so the
+  // hub-and-spoke renders instead of disconnected dots, and adds a placeholder for any
+  // endpoint not in the result set, so ReactFlow doesn't silently drop the edge.
+  const resolved = useMemo(() => resolveEndpoints(rawNodes, rawEdges), [rawNodes, rawEdges]);
+  const { nodes, edges } = resolved;
 
   const deg = useMemo(() => degreeMap(edges), [edges]);
 

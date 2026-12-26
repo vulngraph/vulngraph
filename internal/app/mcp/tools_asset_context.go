@@ -96,7 +96,9 @@ const assetPageDescription = "direction picks the walk blast_radius and reachabl
 	"(on a cloud resource blast_radius_lower_bound is then true, since access through an identity policy grant is not modelled: 0 is never 'nobody reaches it'); " +
 	"out and both are the page's structural walks (a Kubernetes workload is not walked through its pods). " +
 	"include_changes true adds changes, the asset's field changes newest first (field, old_value, new_value, changed_at; at most " +
-	"100, as the asset page's Change history), and changes_known false means they were NOT READ, never 'no changes'."
+	"100, as the asset page's Change history), and changes_known false means they were NOT READ, never 'no changes'. " +
+	"first_recorded true marks a tag or metadata key no earlier sync recorded: it may be newly collected, so it is not a change to the resource. " +
+	"changes_complete false means a sweep's changes were NOT RECORDED (a history_gap row, whose new_value says why): rows older than it may no longer be current, so read the asset's live metadata, not the history, for its present state."
 
 // AssetPageReader reads what the asset page shows beside the attacker walk:
 // a walk in another direction and the change history. *asset.Service
@@ -130,10 +132,11 @@ func blastDirectionArg(args map[string]any) (asset.Direction, error) {
 
 // assetChange is one change history row, as GET /api/assets/{id}/changes.
 type assetChange struct {
-	Field     string `json:"field"`
-	OldValue  string `json:"old_value"`
-	NewValue  string `json:"new_value"`
-	ChangedAt string `json:"changed_at"`
+	Field         string `json:"field"`
+	OldValue      string `json:"old_value"`
+	NewValue      string `json:"new_value"`
+	ChangedAt     string `json:"changed_at"`
+	FirstRecorded bool   `json:"first_recorded,omitempty"`
 }
 
 // addChanges sets changes and changes_known on out. A failed read is not
@@ -151,9 +154,10 @@ func (h *Handler) addChanges(ctx context.Context, out map[string]any, id string)
 	}
 	changes := make([]assetChange, len(rows))
 	for i, c := range rows {
-		changes[i] = assetChange{Field: c.Field, OldValue: c.OldValue, NewValue: c.NewValue, ChangedAt: c.ChangedAt.UTC().Format(time.RFC3339)}
+		changes[i] = assetChange{Field: c.Field, OldValue: c.OldValue, NewValue: c.NewValue, ChangedAt: c.ChangedAt.UTC().Format(time.RFC3339),
+			FirstRecorded: asset.FirstRecorded(c)}
 	}
-	out["changes_known"], out["changes"] = true, changes
+	out["changes_known"], out["changes"], out["changes_complete"] = true, changes, asset.HistoryComplete(rows)
 }
 
 // errBlastSeedUnread: the seed's row could not be read, so whether it is a

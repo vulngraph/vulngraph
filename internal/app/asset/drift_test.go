@@ -195,6 +195,20 @@ func TestApplyDriftFindings(t *testing.T) {
 	t.Run("lookup failed: the score is unknown too", func(t *testing.T) {
 		require.False(t, applyDriftFindings([]DriftEvent{{AssetID: "a"}}, nil, false)[0].ScoreKnown)
 	})
+	// A new image read findings_known and score_known true with 0 findings,
+	// while get_asset_context said its risk was not measured: its findings
+	// sit on its packages, which a rollup by the image's id never reads.
+	t.Run("container image: no own findings is unmeasured, not clean", func(t *testing.T) {
+		got := applyDriftFindings([]DriftEvent{
+			{Kind: DriftKindNewAsset, AssetID: "image/sha256:aa", AssetType: "container_image"},
+			{Kind: DriftKindNewAsset, AssetID: "vol-1", AssetType: "ebs_volume"},
+		}, nil, true)
+		require.False(t, got[0].FindingsKnown)
+		require.False(t, got[0].ScoreKnown)
+		require.Equal(t, PackageRiskReason, got[0].FindingsUnknownReason)
+		require.True(t, got[1].FindingsKnown, "an asset that holds its own findings keeps a measured 0")
+		require.Empty(t, got[1].FindingsUnknownReason)
+	})
 }
 
 // The Postgres-backed feed drops events whose asset is not inventory and keeps
@@ -212,6 +226,28 @@ func TestApplyAssetContext(t *testing.T) {
 	require.Equal(t, "aws", got[0].Provider)
 	require.Equal(t, "no-ctx", got[1].AssetID)
 	require.Empty(t, got[1].AssetType)
+}
+
+// The Postgres feed read no creation time, so every new asset on it read
+// "its creation time was not collected" though the asset row held one. The
+// context fetch carries it, and a creation at the sighting reads as created.
+func TestApplyAssetContext_CarriesCreationTime(t *testing.T) {
+	require.Contains(t, pgAssetContext, "AS created_raw")
+	require.Contains(t, pgAssetContext, "AS created_source")
+	detected := time.Date(2026, 12, 26, 5, 42, 31, 0, time.UTC)
+	events := []DriftEvent{
+		{Kind: DriftKindNewAsset, AssetID: "vol", DetectedAt: detected},
+		{Kind: DriftKindChanged, AssetID: "chg", DetectedAt: detected},
+	}
+	got := applyAssetContext(events, map[string]assetCtx{
+		"vol": {inventory: 1, assetType: "ebs_volume", createdRaw: "2026-12-26T05:31:40Z"},
+		"chg": {inventory: 1, assetType: "ebs_volume", createdRaw: "2026-12-26T05:31:40Z"},
+	})
+	require.NotNil(t, got[0].CreatedAt)
+	require.Equal(t, time.Date(2026, 12, 26, 5, 31, 40, 0, time.UTC), got[0].CreatedAt.UTC())
+	require.True(t, createdAtSighting(got[0]))
+	require.NotContains(t, whyDriftEvent(got[0]), "not collected")
+	require.Nil(t, got[1].CreatedAt, "only a first sighting carries its creation time")
 }
 
 // Both ClickHouse drift readers and the Postgres feed's context fetch carry the

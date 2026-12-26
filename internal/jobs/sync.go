@@ -691,50 +691,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	return nil
 }
 
-// Diff hydration is observability work, separate from correlation job batching.
-const maxChangeLogAssets = 200
-
-// writeAssetChangeLog computes per-field diffs for assets that existed and
-// changed this sweep, and appends them to the asset change-log audit table.
-// Best-effort: a failure here never affects the sync itself.
-func (w *SyncWorker) writeAssetChangeLog(ctx context.Context, connectorID string, current []asset.Asset, changedExistingIDs []string) {
-	if len(changedExistingIDs) == 0 {
-		return
-	}
-	// Cap the diff work so a first-sync-style mass change doesn't issue a huge
-	// ByIDs read; the timeline is observability, partial coverage is acceptable.
-	if len(changedExistingIDs) > maxChangeLogAssets {
-		changedExistingIDs = changedExistingIDs[:maxChangeLogAssets]
-	}
-	oldAssets, err := w.assets.ByIDs(ctx, changedExistingIDs)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
-			Msg("sync: change-log old-asset fetch failed")
-		return
-	}
-	oldByID := make(map[string]asset.Asset, len(oldAssets))
-	for _, a := range oldAssets {
-		oldByID[a.ID] = a
-	}
-	newByID := make(map[string]asset.Asset, len(current))
-	for _, a := range current {
-		newByID[a.ID] = a
-	}
-	var changes []asset.FieldChange
-	for _, id := range changedExistingIDs {
-		old, ok := oldByID[id]
-		next, ok2 := newByID[id]
-		if !ok || !ok2 {
-			continue
-		}
-		changes = append(changes, asset.DiffFields(old, next)...)
-	}
-	if err := w.assets.WriteChangeLog(ctx, connectorID, changes); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).
-			Msg("sync: change-log write failed")
-	}
-}
-
 // stampProvenance records which connector produced each asset, in reserved
 // prov_ metadata keys, so the reasoner can weigh an asset's origin.
 // Done here at the single sync chokepoint — no collector needs to know its own

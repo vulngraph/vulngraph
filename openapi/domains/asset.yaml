@@ -732,19 +732,32 @@ components:
         oci_source: { type: string, enum: [agrees], description: 'agrees when the image''s own OCI source annotation (never a label, which a base image may have set) names the same repository and a revision that agrees with the commit; absent otherwise.' }
     AssetChangeList:
       type: object
-      required: [changes]
+      required: [changes, complete]
       properties:
         changes:
           type: array
           items: { $ref: '#/components/schemas/AssetChange' }
+        complete:
+          type: boolean
+          description: >-
+            False when a sweep's changes to the asset were not recorded (a history_gap row among the changes): the
+            rows older than it may no longer be current.
     AssetChange:
       type: object
-      required: [field, old_value, new_value, changed_at]
+      required: [field, old_value, new_value, changed_at, first_recorded]
       properties:
-        field: { type: string, description: Which asset field changed. }
+        field:
+          type: string
+          description: >-
+            Which asset field changed. history_gap marks a sweep whose changes were not recorded; its new_value says why.
         old_value: { type: string }
         new_value: { type: string }
         changed_at: { type: string, format: date-time }
+        first_recorded:
+          type: boolean
+          description: >-
+            A tag or metadata key no earlier sync recorded (old_value empty): it may be newly collected, so it is not a
+            change to the resource.
     DriftEventList:
       type: object
       required: [events, truncated]
@@ -788,8 +801,9 @@ components:
             field. The why names the inference.
         findings_count: { type: integer, description: Open findings on this asset. Meaningful only when findings_known is true. }
         max_score: { type: integer, description: Worst enriched score. Meaningful only when score_known is true. }
-        findings_known: { type: boolean, description: False when the findings lookup failed; findings_count and max_score are then 0 because nothing was read. }
-        score_known: { type: boolean, description: "False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0. True with findings_count 0 is a measured 0." }
+        findings_known: { type: boolean, description: "False when the findings lookup failed, or on a container image, whose findings sit on the packages it ships and are not read here; findings_count and max_score are then 0 because nothing was read." }
+        findings_unknown_reason: { type: string, description: Why findings_known is false when the cause is not a failed lookup (a container image). Absent otherwise. }
+        score_known: { type: boolean, description: "False when max_score measures nothing: the findings lookup failed, or every open finding on the asset is unscored (never enriched), whose 0 is not risk 0, or the asset is a container image. True with findings_count 0 is a measured 0." }
         why: { type: string, description: Human-readable explanation of the change. }
         old_value: { type: string }
         new_value: { type: string }

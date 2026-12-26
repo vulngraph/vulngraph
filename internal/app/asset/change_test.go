@@ -201,3 +201,20 @@ func TestDiffFields_SmallValuesRoundTrip(t *testing.T) {
 	require.Equal(t, "1.2.3.4", got[0].OldValue)
 	require.Equal(t, "5.6.7.8", got[0].NewValue)
 }
+
+// Tags read for the first time by a new collector call counted as changes;
+// a first observation of any tag or metadata key is first recorded. A core
+// field from no value is a change (a public IP assigned).
+func TestFirstRecorded(t *testing.T) {
+	require.True(t, FirstRecorded(FieldChange{Field: "tag:Environment", NewValue: "prod"}))
+	require.True(t, FirstRecorded(FieldChange{Field: "meta:created_at", NewValue: "2026-12-10"}))
+	require.False(t, FirstRecorded(FieldChange{Field: "tag:Environment", OldValue: "dev", NewValue: "prod"}))
+	require.False(t, FirstRecorded(FieldChange{Field: "public_ip", NewValue: "203.0.113.7"}))
+	require.False(t, FirstRecorded(HistoryGap("a", "not diffed")))
+}
+
+// A history with a gap row is not complete.
+func TestHistoryComplete(t *testing.T) {
+	require.True(t, HistoryComplete([]FieldChange{{Field: "name"}}))
+	require.False(t, HistoryComplete([]FieldChange{{Field: "name"}, HistoryGap("a", "not diffed")}))
+}

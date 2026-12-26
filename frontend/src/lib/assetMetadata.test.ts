@@ -120,18 +120,33 @@ describe("presentMetadata", () => {
 // "Created at ∅ → 2026-10-07" on an instance created in October read as a
 // change: the collector had only begun to gather the field.
 describe("first-recorded fields", () => {
-  test("a metadata key from no value is first recorded; a core field or a removal is a change", () => {
-    expect(isFirstRecorded({ field: "meta:created_at", old_value: "" })).toBe(true);
-    expect(isFirstRecorded({ field: "meta:created_at", old_value: "2026-10-07" })).toBe(false);
-    expect(isFirstRecorded({ field: "public_ip", old_value: "" })).toBe(false);
+  test("a row is first recorded as the server marks it, whatever its field", () => {
+    expect(isFirstRecorded({ first_recorded: true })).toBe(true);
+    expect(isFirstRecorded({ first_recorded: false })).toBe(false);
   });
 
   test("the count names changes and first-recorded fields apart", () => {
-    const first = { field: "meta:package_type", old_value: "" };
-    const real = { field: "meta:instance_type", old_value: "t3.micro" };
+    const first = { field: "meta:package_type", first_recorded: true };
+    const real = { field: "meta:instance_type", first_recorded: false };
     expect(changeCountLabel([real])).toBe("1 recent change");
     expect(changeCountLabel([first])).toBe("1 field first recorded");
     expect(changeCountLabel([real, real, first, first])).toBe("2 recent changes · 2 fields first recorded");
+  });
+
+  // Six tags read for the first time by a new collector call counted as "6
+  // recent changes" on a load balancer created two weeks before.
+  test("a tag read for the first time is not counted as a change", () => {
+    const tag = { field: "tag:Environment", first_recorded: true };
+    expect(changeCountLabel([tag, tag])).toBe("2 fields first recorded");
+  });
+
+  // A sweep that changed more assets than it diffed left the newest rows
+  // stale with nothing saying so; its gap row is not a change and marks the
+  // history incomplete.
+  test("a history gap is counted as incomplete, not as a change", () => {
+    const gap = { field: "history_gap", first_recorded: false };
+    const real = { field: "meta:admin_known", first_recorded: false };
+    expect(changeCountLabel([gap, real])).toBe("1 recent change · history incomplete");
   });
 });
 

@@ -141,6 +141,26 @@ test("a private DNS record is never badged internet-facing", async () => {
   expect(screen.queryByText("internet-facing")).not.toBeInTheDocument();
 });
 
+// A world-open security group read exposure_tier "unknown", and its page
+// showed nothing, exactly as a measured "none" did, while the Assets list sent
+// the reader to the page to tell the two apart.
+test("the header tells exposure unknown from not exposed", async () => {
+  for (const [tier, label] of [["unknown", "Exposure unknown"], ["none", "Not internet-exposed"]] as const) {
+    const sg = { ...asset, id: `sg-${tier}`, name: `sg-${tier}`, type: "security_group", exposure_tier: tier };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/assets/:id", () => HttpResponse.json(sg)),
+      http.get("/api/assets/:id/blast-radius", () =>
+        HttpResponse.json({ seed_id: sg.id, max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [sg], edges: [] }),
+      ),
+      http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    );
+    const { unmount } = renderApp(`/investigate/assets/${sg.id}`);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    unmount();
+  }
+});
+
 test("an image page hides the raw registry verdict, which may have expired, but keeps the push time", async () => {
   const image = {
     ...asset,
@@ -190,7 +210,10 @@ test("context shows labelled facts and keeps bookkeeping behind the raw metadata
       HttpResponse.json({ seed_id: "role-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [role], edges: [] }),
     ),
     http.get("/api/assets/role-1/changes", () =>
-      HttpResponse.json({ changes: [{ field: "meta:package_type", old_value: "", new_value: "Image", changed_at: "2026-12-23T19:00:37Z" }] }),
+      HttpResponse.json({
+        changes: [{ field: "meta:package_type", old_value: "", new_value: "Image", changed_at: "2026-12-23T19:00:37Z", first_recorded: true }],
+        complete: true,
+      }),
     ),
   );
   renderApp("/investigate/assets/role-1");

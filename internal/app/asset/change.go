@@ -21,6 +21,30 @@ type FieldChange struct {
 	ChangedAt   time.Time
 }
 
+// HistoryGapField is the change-log field of a gap row: a sweep changed the
+// asset but its changes were not diffed (HistoryGap). Rows older than a gap
+// may no longer be current, so a history holding one is incomplete.
+const HistoryGapField = "history_gap"
+
+// HistoryGap is the change-log row recording that a sweep's changes to an
+// asset were not recorded, and why (NewValue).
+func HistoryGap(assetID, reason string) FieldChange {
+	return FieldChange{AssetID: assetID, Field: HistoryGapField, NewValue: reason}
+}
+
+// FirstRecorded reports a tag or metadata row from no value: the first time
+// a sync recorded the key. That is as often a collector that newly gathers
+// it (a tag read added for a resource type) as a change to the resource, so
+// every surface shows it as first recorded, never as a change.
+func FirstRecorded(c FieldChange) bool {
+	return c.OldValue == "" && (strings.HasPrefix(c.Field, "meta:") || strings.HasPrefix(c.Field, "tag:"))
+}
+
+// HistoryComplete reports whether a change history holds no gap row.
+func HistoryComplete(changes []FieldChange) bool {
+	return !slices.ContainsFunc(changes, func(c FieldChange) bool { return c.Field == HistoryGapField })
+}
+
 // DiffFields returns the field-level changes between an old and new version of
 // the same asset. Core fields are compared directly; tags and metadata are
 // compared key-by-key (added, removed, or changed keys all produce a change).

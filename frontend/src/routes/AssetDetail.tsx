@@ -16,6 +16,7 @@ import { Notes } from "../components/Notes";
 import { AssetClaims } from "../components/AssetClaims";
 import { RuntimeEvents, canReceiveRuntimeEvents } from "../components/RuntimeEvents";
 import { AssetChangeRows } from "../components/AssetChangeRows";
+import { ExposureStatus } from "../components/AssetDetailPanel";
 import { DiskScanPanel, isDiskScanVM } from "../components/DiskScanPanel";
 import { InstalledIn } from "../components/InstalledIn";
 import { PackageFindings } from "../components/PackageFindings";
@@ -135,10 +136,14 @@ export function AssetDetail() {
                       </span>
                     )}
                     <span className="text-text-3">{headerTypeLabel(asset.data.type)}</span>
-                    {internetFacing && (
+                    {internetFacing ? (
                       <span title={exposure.title} className="inline-flex items-center gap-1 rounded border border-orange/30 bg-orange/10 px-1.5 py-0.5 font-medium text-orange">
                         <GlobeIcon className="h-3 w-3" /> {exposure.label}
                       </span>
+                    ) : (
+                      // Not exposed and exposure unknown are different answers;
+                      // the Assets list sends a row with no claim here to tell them apart.
+                      !isPackage && asset.data.exposure_tier && <ExposureStatus tier={asset.data.exposure_tier} />
                     )}
                   </div>
                 </div>

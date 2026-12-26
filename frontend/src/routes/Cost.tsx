@@ -13,6 +13,7 @@ import {
 import { type CostAnomaly, type CostAtRiskItem, type CostStatusResponse } from "../lib/api";
 import { PageHeader } from "../components/ui";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
+import { CostSecurityPanel } from "../components/CostSecurityPanel";
 import { SCORE_THRESHOLDS } from "../lib/format";
 import {
   AccountBreakdown,
@@ -358,6 +359,10 @@ export function Cost() {
           ))}
         </div>
       )}
+
+      {/* ── Spend that suggests compromise ──────────────────────────────── */}
+      <SectionLabel>Security spend anomalies</SectionLabel>
+      <CostSecurityPanel />
 
       {/* ── Cost-bearing resources at risk ──────────────────────────────── */}
       <SectionLabel>Billed resources at risk</SectionLabel>

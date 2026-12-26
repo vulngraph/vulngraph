@@ -362,6 +362,8 @@ paths:
     $ref: './domains/costdata.yaml#/components/pathItems/costSnapshots'
   /api/cost/anomalies:
     $ref: './domains/costdata.yaml#/components/pathItems/costAnomalies'
+  /api/cost/security-anomalies:
+    $ref: './domains/costdata.yaml#/components/pathItems/costSecurityAnomalies'
   /api/cost/status:
     $ref: './domains/costdata.yaml#/components/pathItems/costStatus'
   /api/cost/summary:

@@ -90,6 +90,10 @@ type CostCollectDeps struct {
 	// AWSConfig builds a connector's AWS config from its decrypted config map
 	// (aws.BaseConfig).
 	AWSConfig func(ctx context.Context, cfg map[string]string) (awssdk.Config, error)
+	// Security and Findings turn the security spend rules' anomalies into
+	// findings after each run (cost_security.go); nil leaves them off.
+	Security CostSecurity
+	Findings CostSecurityFindings
 }
 
 // costCollectMetrics is the slice of *obs.Metrics the job reports through.
@@ -166,10 +170,13 @@ func (w *CostCollectWorker) Work(ctx context.Context, _ *river.Job[CostCollectAr
 		}
 		if hasDeadline && time.Until(deadline) < costCollectPerConnector {
 			w.notAttempted(ctx, due[i:])
-			return nil
+			break
 		}
 		w.collectOne(ctx, id)
 	}
+	// Every run, collected or skipped as fresh: the rules read what is
+	// stored, and recording the same anomalies again is idempotent.
+	w.recordSecurityFindings(ctx)
 	return nil
 }
 
@@ -267,6 +274,10 @@ func (w *CostCollectWorker) collectOne(parent context.Context, connectorID strin
 			Str("connector_id", connectorID).Str("account_id", accountID).
 			Msg("cost collect: Cost Explorer returned zero cost entries; nothing stored")
 	case costdata.OutcomeOK:
+		if st.UsageOutcome != "" && st.UsageOutcome != costdata.OutcomeOK && st.UsageOutcome != costdata.OutcomeEmpty {
+			logger.Warn().Str("connector_id", connectorID).Str("usage_outcome", st.UsageOutcome).
+				Msg("cost collect: spend stored, but the security usage query did not answer; the security spend rules read this connector as unknown")
+		}
 		// The snapshots are stored even when the status write failed below, so
 		// the rows-written counter must still move.
 		w.metrics.ObserveCostCollectSuccess(connectorID, float64(time.Now().Unix()), st.Fetched)

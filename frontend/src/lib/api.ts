@@ -319,6 +319,8 @@ export type CostSnapshot = Schemas["CostSnapshot"];
 export interface CostAnomalyPage {
   items: CostAnomaly[];
 }
+export type CostSecurityAnomalies = Schemas["CostSecurityAnomalies"];
+export type CostSecurityAnomaly = Schemas["CostSecurityAnomaly"];
 export type CostAtRiskItem = Schemas["CostAtRiskResource"];
 export type CostAtRiskResponse = Schemas["CostAtRisk"];
 export type CostStatusResponse = Schemas["CostStatus"];

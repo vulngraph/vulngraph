@@ -59,7 +59,7 @@ const ProviderUnknown = "unknown"
 // outright. A provider with no entry is still listed (findingProviders) and
 // resolves by its assets.
 var providerRules = map[string]findingProvider{
-	"aws":        {sources: []string{"aws_guardduty"}, checkPrefixes: []string{"aws-"}},
+	"aws":        {sources: []string{"aws_cost_anomaly", "aws_guardduty"}, checkPrefixes: []string{"aws-"}},
 	"azure":      {sources: []string{"azure_defender"}, checkPrefixes: []string{"azure-"}},
 	"cloudflare": {checkPrefixes: []string{"cloudflare-"}},
 	"gcp":        {sources: []string{"gcp_scc"}, checkPrefixes: []string{"gcp-", "gcp_"}},

@@ -303,6 +303,10 @@ func mapGuardDutyFinding(f gdtypes.Finding, detector, region string, now time.Ti
 	if resourceID == "" {
 		id = dbutil.DeterministicID("aws_guardduty_event", region, detector, account, awssdk.ToString(f.Id))
 	}
+	var meta map[string]string
+	if account != "" {
+		meta = map[string]string{finding.AWSAccountKey: account}
+	}
 	return finding.Finding{
 		ID:           id,
 		Source:       "aws_guardduty",
@@ -316,6 +320,7 @@ func mapGuardDutyFinding(f gdtypes.Finding, detector, region string, now time.Ti
 		CheckID:      gdType, // e.g. "Recon:EC2/PortProbeUnprotectedPort"
 		Remediation:  "Investigate the GuardDuty detection and contain the affected resource per your IR runbook.",
 		DetectedAt:   now,
+		Metadata:     meta,
 	}
 }
 

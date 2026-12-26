@@ -160,6 +160,12 @@ type Finding struct {
 // this tag is what scopes that judgement to one listing.
 const ProvenanceConnectorKey = "prov_connector_id"
 
+// AWSAccountKey is the Metadata key naming the AWS account a provider-native
+// AWS finding belongs to (GuardDuty's AccountId): a delegated-administrator
+// detector lists its members' findings, so the connector that read one does
+// not say whose it is. Absent means unknown.
+const AWSAccountKey = "aws_account_id"
+
 // SecretValidityKey is the Metadata key carrying GitHub's own check of whether a
 // leaked secret still works (the secret-scanning alert's `validity`): one of the
 // SecretValidity* values below, or absent when GitHub reported none (validity

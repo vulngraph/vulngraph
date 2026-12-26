@@ -92,6 +92,9 @@ type Handlers struct {
 	DriftData *asset.DriftHandler
 	// DriftAnalysis serves the advisory drift verdicts; read-only, nil skips registration.
 	DriftAnalysis *driftanalysis.Handler
+	// CostSecurity serves the security spend rules' status and anomalies;
+	// read-only, nil skips registration.
+	CostSecurity *costdata.SecurityHandler
 	// PkgInv takes package inventories from a customer's own agent
 	// (inventory-scoped API keys only); nil skips registration.
 	PkgInv *pkginv.Handler
@@ -516,6 +519,12 @@ func newMux(h Handlers) *http.ServeMux {
 		// (estimated, list prices): the Cost page's two dollar sections.
 		mux.HandleFunc("GET /api/cost/summary", authH.RequireAuth(h.CostData.Summary))
 		mux.HandleFunc("GET /api/cost/opportunities", authH.RequireAuth(h.CostData.OpportunitiesList))
+	}
+	// Spend that suggests compromise (LLMjacking, cryptomining): whether the
+	// rules could judge each connector, and what they found. The findings
+	// themselves are on /api/findings under source aws_cost_anomaly.
+	if h.CostSecurity != nil {
+		mux.HandleFunc("GET /api/cost/security-anomalies", authH.RequireAuth(h.CostSecurity.SecurityAnomalies))
 	}
 
 	return mux

@@ -154,7 +154,7 @@ func TestProviderCond_ReadsTheSourceOrTheAssetProvider(t *testing.T) {
 		provider    string
 		wantSources []any
 	}{
-		{"aws", []any{"aws_guardduty"}},
+		{"aws", []any{"aws_cost_anomaly", "aws_guardduty"}},
 		{"github", []any{"ghas_code_scanning", "ghas_secrets", "ci_access"}},
 		{"gcp", []any{"gcp_scc"}},
 	} {

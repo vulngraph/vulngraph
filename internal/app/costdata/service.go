@@ -42,10 +42,18 @@ type Service struct {
 	repo Repo
 	idle IdleSource
 	now  func() time.Time
+
+	// fetchCost and fetchUsage are the Cost Explorer reads; tests replace them.
+	fetchCost  func(ctx context.Context, cfg awssdk.Config, days int) ([]collectaws.CostEntry, error)
+	fetchUsage usageFetcher
+	// usage and security are the security spend rules (WithSecurityUsage);
+	// usage nil leaves them off.
+	usage    UsageRepo
+	security SecurityThresholds
 }
 
 func NewService(repo Repo) *Service {
-	return &Service{repo: repo, now: time.Now}
+	return &Service{repo: repo, now: time.Now, fetchCost: collectaws.FetchCostByService, fetchUsage: collectaws.FetchSecurityUsage}
 }
 
 // Collect fetches the last 30 days of daily cost data from AWS Cost Explorer and
@@ -66,7 +74,7 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 		AttemptAt:   s.now(),
 	}
 
-	entries, err := collectaws.FetchCostByService(ctx, awsCfg, 30)
+	entries, err := s.fetchCost(ctx, awsCfg, usageWindowDays)
 	if err != nil {
 		// Cancelled (a shutdown), not timed out: nothing is known about the
 		// connector, so no outcome is classified or stored. A deadline is a real
@@ -111,6 +119,7 @@ func (s *Service) Collect(ctx context.Context, connectorID, accountID string, aw
 	if len(snaps) == 0 {
 		st.Outcome = OutcomeEmpty
 	}
+	st.UsageOutcome = s.collectUsage(ctx, connectorID, accountID, awsCfg, entries)
 	if err := s.saveStatus(ctx, st); err != nil {
 		return st, fmt.Errorf("Collect: %w", err)
 	}

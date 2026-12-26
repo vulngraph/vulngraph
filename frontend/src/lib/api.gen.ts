@@ -2799,6 +2799,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cost/security-anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * AWS spend that suggests compromise (LLMjacking, cryptomining)
+         * @description The security spend rules over the stored Cost Explorer usage (daily AmortizedCost and UsageQuantity per linked account and usage type, for EC2 instance usage and Amazon Bedrock; the same ce:GetCostAndUsage permission as the rest of the Cost page). The newest `thresholds.eval_days` days are judged against the earlier days of the 30-day window. `status` says how far an empty `anomalies` list can be trusted: `evaluated` (every enabled AWS connector judged), `partial`, `unknown` (nothing could be judged) or `not_enabled` (collection off, or Cost Explorer refused), with `reason`; `connectors` and `accounts` name what could not be judged and why. Each anomaly is also recorded by the worker as a finding of source `finding_source` (aws_cost_anomaly). MCP get_cost_security_anomalies returns this same body.
+         */
+        get: operations["getCostSecurityAnomalies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cost/status": {
         parameters: {
             query?: never;
@@ -6956,6 +6976,104 @@ export interface components {
             delta_usd: number;
             /** Format: date */
             period_date: string;
+        };
+        CostSecurityAnomaly: {
+            /** @enum {string} */
+            rule: "bedrock_no_baseline" | "bedrock_spike" | "bedrock_unusual_region" | "ec2_spike" | "ec2_new_instance_family" | "ec2_new_large_instance_type" | "ec2_unusual_region";
+            /** @enum {string} */
+            threat: "llmjacking" | "cryptomining";
+            /** @enum {string} */
+            family: "bedrock" | "ec2_compute";
+            /** @description The instance family or type a family or type rule judged. */
+            subject?: string;
+            account_id: string;
+            /** @description Absent when region_known is false. */
+            region?: string;
+            region_known: boolean;
+            /** @description The unrecognised usage-type prefix, when region_known is false. */
+            region_code?: string;
+            /** @description The usage types the amount sums, costliest first. */
+            usage_types: string[];
+            reason: string;
+            /**
+             * Format: double
+             * @description AmortizedCost on observed_date.
+             */
+            amount_usd: number;
+            /**
+             * Format: double
+             * @description UsageQuantity on observed_date (instance-hours for EC2).
+             */
+            usage_qty: number;
+            /** @description False: no spend at all in the baseline ("no baseline"). */
+            baseline_known: boolean;
+            /**
+             * Format: double
+             * @description Baseline daily mean; absent when baseline_known is false.
+             */
+            baseline_usd?: number;
+            baseline_days: number;
+            /** Format: date */
+            baseline_start: string;
+            /** Format: date */
+            baseline_end: string;
+            /** Format: date */
+            observed_date: string;
+            /** Format: date */
+            eval_start: string;
+            /** Format: date */
+            eval_end: string;
+            /** @description observed_date is the newest collected day, which AWS may still revise. */
+            provisional: boolean;
+        };
+        CostSecurityAnomalies: {
+            /** @enum {string} */
+            status: "evaluated" | "partial" | "unknown" | "not_enabled";
+            /** @description Why the status is not evaluated, e.g. "not enabled: missing permission ce:GetCostAndUsage". */
+            reason?: string;
+            /** @description The finding source the anomalies are recorded under (aws_cost_anomaly). */
+            finding_source: string;
+            /** @description ce:GetCostAndUsage, the permission the usage queries need. */
+            required_iam_permission: string;
+            /** @description Compromise signs cost data cannot show, and the API that would. */
+            not_covered: string[];
+            thresholds: {
+                /** Format: double */
+                min_daily_usd: number;
+                /** Format: double */
+                spike_multiple: number;
+                min_baseline_days: number;
+                eval_days: number;
+                instance_classes: string[];
+                allowed_regions: string[];
+            };
+            /** @description Accounts with enough history to be judged. */
+            accounts_evaluated: number;
+            /** @description Regions the organization uses: EC2 spend in a judged account's baseline, plus COST_SECURITY_ALLOWED_REGIONS. */
+            org_regions: string[];
+            connectors: {
+                connector_id: string;
+                name: string;
+                /** @enum {string} */
+                status: "evaluated" | "unknown" | "not_enabled";
+                reason?: string;
+                /**
+                 * Format: date
+                 * @description First day the last answered usage query covered.
+                 */
+                window_start?: string;
+                /** Format: date */
+                window_end?: string;
+            }[];
+            /** @description Accounts too new to judge. */
+            accounts: {
+                account_id: string;
+                /** @enum {string} */
+                status: "unknown";
+                reason: string;
+                history_days: number;
+            }[];
+            anomalies: components["schemas"]["CostSecurityAnomaly"][];
         };
         CostCollectStatus: {
             connector_id: string;
@@ -11948,6 +12066,28 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getCostSecurityAnomalies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Security spend anomalies and the rules' status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostSecurityAnomalies"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     getCostCollectionStatus: {

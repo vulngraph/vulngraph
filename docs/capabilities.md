@@ -115,6 +115,47 @@ Not shown: spend by owner or environment (Cost Explorer is read per account and 
 cost-allocation tag), and waste shapes beyond the two above (stopped or oversized instances, old
 snapshots, idle load balancers).
 
+### Security spend anomalies
+
+Spend can be the first sign of a compromise: stolen credentials used to run models on Amazon Bedrock
+(LLMjacking), or to start instances that mine cryptocurrency. With each collection the worker also
+reads EC2 instance usage and Bedrock usage by usage type (the same `ce:GetCostAndUsage` permission;
+see [the queries and their cost](iam/cost-explorer-permission.md#security-usage-queries)), and the
+rules below judge the newest `COST_SECURITY_EVAL_DAYS` days (default 2) of each AWS account against
+the earlier days of the 30-day window. The region comes from the usage type's billing prefix
+(`USE1-`, `EUC1-`, ...; an EC2 usage type with no prefix is us-east-1, as AWS documents); a prefix
+Vulngraph does not know is an unknown region, never a guess.
+
+| Rule | Threat | Fires when |
+|---|---|---|
+| `bedrock_no_baseline` | LLMjacking | Bedrock spend (Marketplace-billed models such as "Claude 3.5 Sonnet (Amazon Bedrock Edition)" included) in an account with no Bedrock spend in its baseline, or in a region where the account had none |
+| `bedrock_spike` | LLMjacking | A region's Bedrock spend is `COST_SECURITY_SPIKE_MULTIPLE` (3) times its baseline daily mean or more |
+| `bedrock_unusual_region` | LLMjacking | Bedrock spend in a region with no EC2 instance spend anywhere in the organization's baseline and not in `COST_SECURITY_ALLOWED_REGIONS` |
+| `ec2_spike` | cryptomining | A region's EC2 instance spend is 3 times its baseline daily mean or more |
+| `ec2_new_instance_family` | cryptomining | An instance family of `COST_SECURITY_INSTANCE_CLASSES` (GPU, accelerated and large-memory: `p`, `g`, `inf`, `trn`, `dl`, `x`) the account never ran in its baseline |
+| `ec2_new_large_instance_type` | cryptomining | A 16xlarge-or-larger or metal type of another class the account never ran |
+| `ec2_unusual_region` | cryptomining | EC2 instance spend in a region the organization does not otherwise use |
+
+Nothing under `COST_SECURITY_MIN_DAILY_USD` ($20) a day is reported. Each anomaly is a finding of
+source `aws_cost_anomaly` on the account (Findings page, MCP `list_findings`), with its reason,
+amount, baseline ("no baseline" when there was no spend), account, region, usage types and dates,
+and stays open until a person resolves it; one resolved on the same day's evidence is not reopened.
+When an open GuardDuty finding of the same kind (`CryptoCurrency:*` and `Impact:EC2/BitcoinDomainRequest*`
+for mining; the IAM credential types and any naming Bedrock for LLMjacking) exists for the same account
+and region in the window, the finding lists it, and the principal it names. Cost data names no
+principal of its own: the finding says to look in CloudTrail.
+
+`GET /api/cost/security-anomalies` (MCP `get_cost_security_anomalies`, and the Cost page) says how
+far an empty list can be trusted: `evaluated` only when every enabled AWS connector was judged. A
+connector whose usage was never read, whose usage query failed, or whose newest usage day is over
+3 days old is `unknown`; one whose role Cost Explorer refused is `not enabled: missing permission
+ce:GetCostAndUsage`; an account with fewer than `COST_SECURITY_MIN_BASELINE_DAYS` (7) days of history is
+unknown, not judged.
+
+Not covered: sustained high CPU on one instance. Cost Explorer reports spend per account and usage
+type, not per-instance utilization; that sign would need CloudWatch per-instance metrics
+(`cloudwatch:GetMetricData`).
+
 ## Network exposure evidence
 
 GCE exposure matches each interface's network, destination address and IP family; omitted

@@ -482,6 +482,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Cost data — snapshots from AWS Cost Explorer + anomaly detection. The
 	// worker collects (jobs.CostCollectWorker); serve only reads.
 	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool)).WithIdleSource(assetSvc)
+	// The security spend rules, evaluated here for the page and MCP with the
+	// same thresholds the worker records findings under.
+	costSecurity, err := costSecurityThresholds(getenv)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	costdataSvc.WithSecurityUsage(costdata.NewPGRepo(pool), costSecurity)
 	governSvc.WithPolicy(&governPolicyAdapter{svc: policySvc})
 
 	// liveAWS is shared between MCP and chat — both can make real-time cloud
@@ -599,6 +606,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
 		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList).
 		WithClusterCoverage(assetSvc)
+	mcpHandler.WithCostSecurityAnomalies(costdataSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -643,6 +651,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		MCPAuth:       mcpAuthHandler,
 		Chat:          chatHandler,
 		CostData:      costdata.NewHandler(costdataSvc),
+		CostSecurity:  costdata.NewSecurityHandler(costdataSvc),
 		DriftData:     asset.NewDriftHandlerWithPool(assetCHRepo, pool),
 		Intel:         intel.NewHandler(intelSvc),
 		Alert:         notify.NewHandler(notifySvc),

@@ -59,6 +59,7 @@ export const FINDING_SOURCES: Record<string, string> = {
   iac_terraform: "Terraform (IaC)",
   ci_access: "CI access",
   aws_guardduty: "GuardDuty",
+  aws_cost_anomaly: "AWS spend anomalies",
   gcp_scc: "GCP Security Command Center",
   azure_defender: "Microsoft Defender for Cloud",
   ghas_code_scanning: "GitHub code scanning",

@@ -67,6 +67,10 @@ type CollectStatus struct {
 	Fetched         int // snapshots returned by the API on the last attempt
 	SnapshotsStored int // rows currently in cost_snapshots for this connector
 	LastCollectedAt time.Time
+	// UsageOutcome is the outcome of this attempt's security usage query
+	// (stored apart, in cost_usage_status), "" when it was not run. Collect
+	// sets it; it is not read back with the status.
+	UsageOutcome string
 }
 
 // AccountKnown reports whether AccountID is a real AWS account. A connector

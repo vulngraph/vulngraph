@@ -49,12 +49,23 @@ func TestFingerprint_InputChangesFlipHash(t *testing.T) {
 		"kev":      func(i *FingerprintInput) { i.KnownExploited = true },
 		"reach":    func(i *FingerprintInput) { i.ReachBucket = "1-3" },
 		"stale":    func(i *FingerprintInput) { i.CorrelationStale = true },
+		"sbom":     func(i *FingerprintInput) { i.RepoSBOMCoverage = "partial" },
 	}
 	for name, mut := range cases {
 		in := base()
 		mut(&in)
 		require.NotEqualf(t, a, Fingerprint(in), "%s should change the fingerprint", name)
 	}
+}
+
+// A repository SBOM coverage drop must move the fingerprint, and an unhashed
+// (non-package) finding's fingerprint must not change from before the field.
+func TestFingerprint_RepoSBOMCoverage(t *testing.T) {
+	full, partial := base(), base()
+	full.RepoSBOMCoverage, partial.RepoSBOMCoverage = "full", "partial"
+	require.NotEqual(t, Fingerprint(full), Fingerprint(partial))
+	require.NotEqual(t, ContextFingerprint(full), ContextFingerprint(partial), "a coverage change is a context change, not a version-only one")
+	require.NotEqual(t, Fingerprint(base()), Fingerprint(full))
 }
 
 // A read that failed carries the last measurement; with none, the field stays

@@ -305,3 +305,35 @@ func TestReconcile_OneNotConfirmedSuffix(t *testing.T) {
 	require.Equal(t, StatusProposed, b.Status)
 	require.Equal(t, 1, strings.Count(b.Claim, "not confirmed"), b.Claim)
 }
+
+// A capping class mentions the high score only when the band is a high one:
+// on a monitor score the claim would contradict the score evidence beside it.
+func TestReconcile_CapClaimNamesHighScoreOnlyOnHighBands(t *testing.T) {
+	cases := []struct {
+		class, band string
+		overstates  bool
+	}{
+		{"contained", "page", true},
+		{"contained", "high", true},
+		{"contained", "pipeline", false},
+		{"contained", "monitor", false},
+		{"contained", "", false},
+		{"controlled", "page", true},
+		{"controlled", "high", true},
+		{"controlled", "pipeline", false},
+		{"controlled", "monitor", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.class+"/"+tc.band, func(t *testing.T) {
+			b := Reconcile(SeverityInputs{FindingID: "f", ResourceID: "r", Score: 34, Band: tc.band,
+				MustFixClass: tc.class, MustFixReason: "detail"}, time.Unix(0, 0))
+			require.Equal(t, finding.SeverityLow, b.Severity)
+			require.True(t, strings.HasPrefix(b.Claim, tc.class+" — "), b.Claim)
+			if tc.overstates {
+				require.Contains(t, b.Claim, "the high score overstates true severity")
+			} else {
+				require.NotContains(t, b.Claim, "high score")
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -34,10 +35,10 @@ func advisoryPlatform(f finding.Finding) string {
 	if !isSupplyChainPackage(f) {
 		return ""
 	}
-	text := f.Title + "\n" + f.Description
+	text := f.Title + "\n\n" + f.Description
 	found := ""
 	for _, p := range advisoryPlatforms {
-		if p.limited == nil || !p.limited.MatchString(text) {
+		if p.limited == nil || !p.limited.MatchString(text) || platformNegated(p.mention, text) {
 			continue
 		}
 		if found != "" {
@@ -54,6 +55,49 @@ func advisoryPlatform(f finding.Finding) string {
 		}
 	}
 	return found
+}
+
+// An exclusion names a platform to say the advisory does NOT apply there:
+// "on non-Windows hosts", "unless the server runs on Windows", "Windows hosts
+// are safe". "-" is a word boundary, so the limit patterns alone read
+// "non-Windows hosts" as "Windows hosts", the inverse of the truth.
+//
+// Exclusions are phrased too many ways to enumerate, and a missed one caps a
+// Linux-affecting advisory to medium, the costly error. So the test is broad:
+// any exclusion word within platformExclusionWindow words of a mention, in the
+// same sentence, is an exclusion. A false exclusion only keeps an advisory at
+// its own severity. A sentence ends at [.!?;] and whitespace, or at a blank
+// line: advisories hard-wrap mid-sentence, so a single newline is not an end,
+// and the title is joined to the description by a blank line.
+const platformExclusionWindow = 12
+
+var (
+	platformExclusionWord   = regexp.MustCompile(`(?i)^(?:not|never|cannot|except|excepting|unless|excluding|excluded|exclude[sd]?|safe|immune|unaffected|besides|outside|non|non-.*|.*n['’]t)$`)
+	platformExclusionPhrase = regexp.MustCompile(`(?i)\b(?:other than|apart from)\b`)
+	platformWord            = regexp.MustCompile(`[\p{L}\p{N}'’-]+`)
+	sentenceBreak           = regexp.MustCompile(`[.!?;]\s|\n\s*\n`)
+)
+
+// platformNegated reports whether any mention of the platform in text is an
+// exclusion, which says the advisory applies elsewhere: never a limit to it.
+func platformNegated(mention *regexp.Regexp, text string) bool {
+	for _, loc := range mention.FindAllStringIndex(text, -1) {
+		start := 0
+		for _, b := range sentenceBreak.FindAllStringIndex(text[:loc[0]], -1) {
+			start = b[1]
+		}
+		end := len(text)
+		if b := sentenceBreak.FindStringIndex(text[loc[1]:]); b != nil {
+			end = loc[1] + b[0]
+		}
+		before := platformWord.FindAllString(text[start:loc[0]], -1)
+		after := platformWord.FindAllString(text[loc[1]:end], platformExclusionWindow)
+		window := append(before[max(0, len(before)-platformExclusionWindow):], after...)
+		if slices.ContainsFunc(window, platformExclusionWord.MatchString) || platformExclusionPhrase.MatchString(strings.Join(window, " ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // platformUnknownReason is the must-fix reason for a package advisory limited

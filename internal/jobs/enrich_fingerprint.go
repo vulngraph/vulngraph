@@ -108,6 +108,7 @@ func observationDiff(changedAssets map[string]bool) finding.ObservationDiff {
 func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, prev enrichcache.GraphContext) (enrichcache.FingerprintInput, enrichcache.GraphContext) {
 	in := fingerprintInput(f)
 	in.CorrelationStale = w.correlationStale(ctx, f)
+	in.RepoSBOMCoverage = w.repoSBOMCoverageFor(ctx, f)
 	if w.graph == nil || f.ResourceID == "" {
 		return in, enrichcache.GraphContext{}
 	}

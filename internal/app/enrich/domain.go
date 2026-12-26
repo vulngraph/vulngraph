@@ -92,6 +92,10 @@ type Score struct {
 	// gate), returned so alerting keys on exactly what was stored: a must_fix
 	// transition alerts whatever the band.
 	MustFixClass string
+	// MustFixReason is the persisted must-fix reason beside it, so a caller
+	// that keys its change gate on the reason (the enrich fingerprint's
+	// repository SBOM coverage term) keys it on what was stored.
+	MustFixReason string
 }
 
 var ErrNotFound = errors.New("enrich: not found")

@@ -216,7 +216,8 @@ func (b *batchEnrichmentProcessor) score(ctx context.Context, scorer batchEnrich
 			}
 		}
 		keep[i] = true
-		entries = append(entries, enrichcache.Entry{FindingID: p.finding.ID, InputFP: p.fp, ContextFP: p.ctxFP,
+		storedFP, storedCtxFP := b.worker.storedFingerprints(ctx, p, score)
+		entries = append(entries, enrichcache.Entry{FindingID: p.finding.ID, InputFP: storedFP, ContextFP: storedCtxFP,
 			ScoreBand: string(score.Band), EnrichedAt: b.worker.cacheStamp(score), Graph: p.graph})
 	}
 	if err := ctx.Err(); err != nil {

@@ -59,6 +59,12 @@ type FingerprintInput struct {
 	Escalation string
 	// PeerInputs captures measured peer evidence used by the scorer.
 	PeerInputs string
+	// RepoSBOMCoverage is whether every repository SBOM was read ("full") or
+	// not ("partial"), for a language package finding: a contained class
+	// rests on a full read, so a coverage drop must re-enrich the finding
+	// back to unknown rather than leave a confirmed low standing. Empty, and
+	// then not hashed, for every other finding and while unread.
+	RepoSBOMCoverage string
 	// CorrelationStale is set when the correlation sweep marker was read and
 	// no full sweep completed within the edge freshness window: every blast
 	// walk then reads unmeasured, and a finding scored before must re-score so
@@ -160,6 +166,11 @@ func writeFingerprintBody(b *strings.Builder, in FingerprintInput) {
 	}
 	if in.CorrelationStale {
 		b.WriteString("correlation:stale\n")
+	}
+	if in.RepoSBOMCoverage != "" {
+		b.WriteString("repo_sbom:")
+		b.WriteString(in.RepoSBOMCoverage)
+		b.WriteByte('\n')
 	}
 }
 

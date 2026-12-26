@@ -187,7 +187,12 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v35: the takeover HTTP probe no longer refutes a DNS takeover finding whose
 // target the inventory found gone (takeover_target "missing"): a 200 from a
 // released address may be the claimant's. Takeover findings re-enrich once.
-const LogicVersion = "v35"
+// v36: an exclusion ("on non-Windows hosts", "Windows systems are not
+// affected") no longer limits a package advisory to Windows, so it keeps its
+// severity and class; a contained or controlled belief names the high score
+// only on a high or page band. Stored classes, scores and beliefs re-enrich
+// once.
+const LogicVersion = "v36"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

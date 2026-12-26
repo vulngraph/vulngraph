@@ -2,6 +2,8 @@ package enrich
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -37,7 +39,7 @@ func supplyChainContained(ctx context.Context, f finding.Finding, scReach Supply
 	read, err := scReach.RepoSBOMFullyRead(ctx)
 	switch {
 	case err == nil && read:
-		return MustFixContained, "package is deployed but not internet-reachable — internal/lateral risk only"
+		return MustFixContained, containedRepoReadDetail
 	case asset.RuntimeOnlyPackage(f.ResourceID):
 		return MustFixContained, runtimeLineageContainedDetail
 	}
@@ -51,6 +53,26 @@ const (
 	unknownRuntimeIncomplete  = "unknown: no workload known to run the package is reachable from outside, but not every place it runs was read (a container runtime without a workload inventory, an image no workload is known to run, or a truncated walk), so that is not containment"
 	unknownRepoLineageUnread  = "unknown: no workload known to run the package is reachable from outside, but the repository SBOM lineage is unread, and a language package can deploy through a repository the runtime lineage does not see"
 )
+
+// containedRepoReadDetail is the contained reason that rests on every
+// repository SBOM having been read.
+const containedRepoReadDetail = "package is deployed but not internet-reachable — internal/lateral risk only"
+
+// repoSBOMCoverageReasons are the must-fix reasons whose class turns on
+// whether every repository SBOM was read: a coverage change re-classifies
+// only these. Every other reason was decided before coverage was consulted.
+var repoSBOMCoverageReasons = []string{containedRepoReadDetail, unknownRepoLineageUnread}
+
+// RepoSBOMCoverageReasons returns those reasons, for a reader that selects
+// the findings whose fingerprint carries repository SBOM coverage.
+func RepoSBOMCoverageReasons() []string { return slices.Clone(repoSBOMCoverageReasons) }
+
+// RestsOnRepoSBOMCoverage reports whether a stored must-fix reason is one a
+// repository SBOM coverage change could move. A prefix match, since a reason
+// may carry a suffix appended after classification.
+func RestsOnRepoSBOMCoverage(reason string) bool {
+	return reason != "" && slices.ContainsFunc(repoSBOMCoverageReasons, func(r string) bool { return strings.HasPrefix(reason, r) })
+}
 
 // runtimeLineageContainedDetail is the contained reason that rests on the
 // runtime lineage alone, with the repository SBOM lineage unread.

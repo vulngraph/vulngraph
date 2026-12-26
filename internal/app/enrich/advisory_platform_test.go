@@ -33,6 +33,34 @@ func TestAdvisoryPlatform(t *testing.T) {
 		{"a bare mention is not a limit", "Path handling differs", "Windows paths are normalised before the check.", ""},
 		{"another platform named too", "RCE on Windows servers", "Linux hosts are affected through the same path.", ""},
 		{"two limits", "Bug on Windows hosts", "It also reproduces only on macOS.", ""},
+		// An exclusion says the advisory applies elsewhere, never only there.
+		{"non-Windows hosts", "SymbolicLink extraction escapes the extraction directory on non-Windows hosts", "", ""},
+		{"non Windows systems", "Path traversal on non Windows systems", "", ""},
+		{"except on Windows", "Arbitrary file write", "Every platform is affected except on Windows hosts.", ""},
+		{"except Windows", "Arbitrary file write on Windows servers", "All platforms except Windows.", ""},
+		{"other than Windows", "Symlink escape", "Affects systems other than Windows machines.", ""},
+		{"Windows systems are not affected", "Symlink escape", "Windows systems are not affected.", ""},
+		{"Windows hosts aren't affected", "Symlink escape on Windows hosts", "Windows hosts aren't affected.", ""},
+		{"Windows-based servers are unaffected", "Symlink escape", "Windows-based servers are unaffected.", ""},
+		{"on Windows it is not exploitable", "Symlink escape", "On Windows, it is not exploitable.", ""},
+		{"does not affect Windows", "Symlink escape", "This does not affect Windows hosts.", ""},
+		{"not affected on Windows", "Symlink escape", "Deployments are not affected on Windows servers.", ""},
+		{"non-macOS", "Symlink escape", "Reachable only on non-macOS hosts; macOS-specific code is safe.", ""},
+		{"does not occur on Windows", "Path traversal that does not occur on Windows hosts", "", ""},
+		{"except when running on Windows", "Arbitrary file write, except when running on Windows", "", ""},
+		{"unless the server runs on Windows", "RCE unless the server runs on Windows", "", ""},
+		{"cannot be exploited on Windows", "Symlink escape", "It cannot be exploited on Windows.", ""},
+		{"Windows hosts are safe", "Symlink escape on Windows hosts", "Windows hosts are safe.", ""},
+		{"not Windows servers", "Symlink escape", "Affects systems that are not Windows servers.", ""},
+		{"Windows hosts excluded", "Symlink escape on Windows hosts", "All platforms (Windows hosts excluded).", ""},
+		{"Windows is immune", "RCE on Windows servers", "Windows is immune to this.", ""},
+		{"never on Windows", "Symlink escape", "This never happens on Windows hosts.", ""},
+		{"exclusion hard-wrapped before the mention", "Symlink escape", "This issue does not affect\nWindows hosts.", ""},
+		{"exclusion hard-wrapped after the mention", "Symlink escape on Windows hosts", "Windows hosts running the default\nconfiguration are not affected.", ""},
+		{"exclusion far from the mention in one sentence", "Symlink escape",
+			"Windows-hosted servers running the default X configuration are not affected.", ""},
+		{"a Windows limit beside an unrelated negation", "RCE on windows-hosted servers", "The default configuration is not affected.", "Windows"},
+		{"windows fact after a positive limit", "Path traversal on Windows servers", "On Windows, the separator check is skipped.", "Windows"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, advisoryPlatform(nextAdvisory(tc.title, tc.description, finding.SeverityCritical)))
@@ -78,6 +106,19 @@ func TestPlatformLimitedAdvisoryReadsUnknown(t *testing.T) {
 	factor, _, _ = BaseSeverity{}.Evaluate(context.Background(), plain)
 	require.Equal(t, 40, factor.Points)
 	require.Equal(t, "critical", factor.Detail)
+}
+
+// node-tar's "escapes the extraction directory on non-Windows hosts" affects
+// Linux. With no other platform word it was capped to medium as Windows-only.
+func TestNonWindowsAdvisoryKeepsItsSeverity(t *testing.T) {
+	f := nextAdvisory("SymbolicLink extraction escapes the extraction directory on non-Windows hosts", "", finding.SeverityHigh)
+	sev, _, capped := platformLimitedSeverity(f)
+	require.False(t, capped)
+	require.Equal(t, finding.SeverityHigh, sev)
+	class, reason := assessMustFix(context.Background(), f, asset.Asset{}, fakeReach{hops: 1, ok: true}, nil,
+		fakeSupplyChainReach{anyDeployed: true, anyExposed: true}, nil, nil, time.Now())
+	require.Equal(t, MustFixElevated, class)
+	require.NotEqual(t, platformUnknownReason("Windows"), reason)
 }
 
 // "tzdata - new timezone database" (severity info, DLA-4792-1) was elevated

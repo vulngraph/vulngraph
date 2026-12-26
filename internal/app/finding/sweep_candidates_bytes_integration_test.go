@@ -69,11 +69,11 @@ func TestSweepCandidatesWideKeysKeepPrefixAndEOF(t *testing.T) {
 	require.Equal(t, wantEligible, append(eligible, eligibleSecond...))
 	// Drift uses the same identifier ceiling even when none of the rows has
 	// enrichment yet. Empty eligibility must not become false EOF.
-	drift, checks, err := repo.EnrichmentCheckPage(ctx, scope, "", 8192, now, nil)
+	drift, checks, err := repo.EnrichmentCheckPage(ctx, scope, "", 8192, now, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, page, drift)
 	require.Empty(t, checks)
-	drift, checks, err = repo.EnrichmentCheckPage(ctx, scope, drift.AfterID, 8192, now, nil)
+	drift, checks, err = repo.EnrichmentCheckPage(ctx, scope, drift.AfterID, 8192, now, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, second, drift)
 	require.Empty(t, checks)

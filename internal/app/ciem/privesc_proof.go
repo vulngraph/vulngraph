@@ -54,6 +54,106 @@ var roleReuseRules = map[string]string{
 	"aws-privesc-30": "it acts as the service role of whatever stack its change set targets; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
 }
 
+// identityTarget is a technique that grants authority to an IAM user or group
+// rather than to the holder. A user holds it by construction; a role never
+// signs in as a user and is never a group member, so for a role the authority
+// reaches it only through a user it can take over: for a user technique, one
+// the technique can reach (target), and for a group technique, any user it can
+// then add to a group the technique reaches.
+type identityTarget struct {
+	group    bool
+	target   string   // the action whose resource is the user or group granted
+	takeover []string // the actions that hand the holder a user's credentials
+}
+
+// userTakeover are the actions that hand the holder an existing user's
+// credentials. A user the holder just created has no login profile to update.
+var (
+	userTakeover    = []string{"iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"}
+	newUserTakeover = []string{"iam:CreateAccessKey", "iam:CreateLoginProfile"}
+)
+
+var identityTargetRules = map[string]identityTarget{
+	"aws-privesc-03": {target: "iam:AttachUserPolicy", takeover: userTakeover},
+	"aws-privesc-05": {target: "iam:PutUserPolicy", takeover: userTakeover},
+	"aws-privesc-20": {target: "iam:AttachUserPolicy", takeover: newUserTakeover},
+	"aws-privesc-21": {group: true, target: "iam:AttachGroupPolicy", takeover: userTakeover},
+	"aws-privesc-22": {group: true, target: "iam:PutGroupPolicy", takeover: userTakeover},
+	"aws-privesc-23": {group: true, target: "iam:AddUserToGroup", takeover: userTakeover},
+}
+
+const (
+	roleUserTargetUnproven  = "a role never acts as an IAM user, and this one holds no unconditional iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile on a user this technique reaches, so the authority it grants a user is not shown to reach the role"
+	roleGroupTargetUnproven = "a role is never a group member, and this one cannot both take over an IAM user (an unconditional iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile) and add it (an unconditional iam:AddUserToGroup) to a group this technique reaches, so the authority it grants a group is not shown to reach the role"
+)
+
+// roleIdentityTargetUnproven returns why a user- or group-target technique on
+// a role principal is not a proven escalation, or "" when it is (or the rule
+// or principal is not of that shape). A takeover grant counts only where its
+// resource scope overlaps the technique's target and no Condition gates it:
+// an unevaluated Condition may make the takeover impossible.
+func roleIdentityTargetUnproven(ruleID, principalType string, perms []EffectivePermission) string {
+	rule, ok := identityTargetRules[ruleID]
+	if !ok || principalType != "iam_role" {
+		return ""
+	}
+	targets := AllowedResourceScopes(perms, rule.target)
+	reaches := func(action string, within []string) bool {
+		return slices.ContainsFunc(provenGrants(perms, action), func(g EffectivePermission) bool {
+			if within == nil {
+				return !denyOverlaps(perms, action, g.Grant, g.Resource)
+			}
+			return slices.ContainsFunc(within, func(t string) bool {
+				return patternsIntersect(g.Resource, t, true) && !denyOverlaps(perms, action, g.Grant, g.Resource, t)
+			})
+		})
+	}
+	if !rule.group {
+		if !slices.ContainsFunc(rule.takeover, func(a string) bool { return reaches(a, targets) }) {
+			return roleUserTargetUnproven
+		}
+		return ""
+	}
+	if !slices.ContainsFunc(rule.takeover, func(a string) bool { return reaches(a, nil) }) || !reaches("iam:AddUserToGroup", targets) {
+		return roleGroupTargetUnproven
+	}
+	return ""
+}
+
+// provenGrants are the Allows of action that prove it: no Condition gates
+// them, and they are not Approximate (an unevaluated policy restriction, or a
+// Condition-gated Deny that may block them, so the grant is unknown, not
+// held). Resource "" is normalised to "*".
+func provenGrants(perms []EffectivePermission, action string) []EffectivePermission {
+	var out []EffectivePermission
+	for _, p := range perms {
+		if p.Effect != EffectAllow || p.Approximate || len(p.Conditions) > 0 || !p.MatchesAction(action) {
+			continue
+		}
+		if p.Resource == "" {
+			p.Resource = "*"
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// denyOverlaps reports whether a Deny of action, within grant, may cover part
+// of every given scope. A Deny need not cover a takeover scope whole to stop
+// the takeover on the user a technique reaches: any overlap leaves it unknown.
+// A Deny written with NotResource is taken to overlap.
+func denyOverlaps(perms []EffectivePermission, action, grant string, scopes ...string) bool {
+	return slices.ContainsFunc(perms, func(d EffectivePermission) bool {
+		if d.Effect != EffectDeny || !d.MatchesAction(action) || (d.Grant != "" && d.Grant != grant) {
+			return false
+		}
+		if len(d.NotResources) > 0 || d.Resource == "" {
+			return true
+		}
+		return !slices.ContainsFunc(scopes, func(s string) bool { return !patternsIntersect(d.Resource, s, true) })
+	})
+}
+
 // Escalation proof details, per rule shape.
 type proofWording struct{ proven, unknown string }
 

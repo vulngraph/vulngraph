@@ -15693,9 +15693,37 @@ var mutations = []Mutation{
 	{
 		Guard: "TestContext_ScoreLogic", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/handler.go",
-		Old:  "\tif fc.ScoreLogicKnown {\n",
+		Old:  "\tif fc.ScoreLogicKnown && fc.ScoreLogic.Scored {\n",
 		New:  "\tif true {\n",
 		Why:  "an unread score logic version is served as not stale, so a verdict on the old logic reads as freshly scored",
+	},
+	{
+		Guard: "TestContext_ScoreLogic", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\tif fc.ScoreLogicKnown && fc.ScoreLogic.Scored {\n",
+		New:  "\tif fc.ScoreLogicKnown {\n",
+		Why:  "a never-scored finding is served as not stale, which an agent reads as scored under the current logic",
+	},
+	{
+		Guard: "TestReenrichTrigger_RestartsOnlyTheStaleFindingsAndStops", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich_trigger.go",
+		Old:  "first := ReenrichAllArgs{Version: enrichcache.LogicVersion, Cutoff: now().Unix(), Corpus: true, StaleWalk: true}",
+		New:  "first := ReenrichAllArgs{Version: enrichcache.LogicVersion, Cutoff: now().Unix()}",
+		Why:  "a pass that cannot converge is re-walked over the whole corpus every 6 hours",
+	},
+	{
+		Guard: "TestReenrichTrigger_RestartsOnlyTheStaleFindingsAndStops", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich_trigger.go",
+		Old:  "\tif n > reenrichMaxRetriggers {\n",
+		New:  "\tif false {\n",
+		Why:  "a pass that will not converge is retried every 6 hours forever",
+	},
+	{
+		Guard: "TestReenrichTrigger_RestartsOnlyTheStaleFindingsAndStops", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich_trigger.go",
+		Old:  "\tif stale == 0 {\n",
+		New:  "\tif false {\n",
+		Why:  "a converged pass whose completion was not recorded is walked again every 6 hours",
 	},
 	{
 		Guard: "TestScoreLogic", Pkg: "./internal/app/enrichcache",

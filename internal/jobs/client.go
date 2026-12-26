@@ -594,7 +594,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		}
 		river.AddWorker(workers, &ReenrichWorker{findings: deps.Findings, cache: deps.FullPass,
 			perMinute: deps.ReenrichPerMinute, maxPerMinute: deps.ReenrichMaxPerMinute, metrics: reenrichMetrics})
-		river.AddWorker(workers, &ReenrichTriggerWorker{pool: pool, checker: deps.FullPass})
+		river.AddWorker(workers, newReenrichTriggerWorker(pool, deps.FullPass))
 	}
 	if deps.SCC != nil {
 		river.AddWorker(workers, &SCCWorker{

@@ -23,6 +23,8 @@ type fakeVersionRepo struct {
 	// logic scripts LogicVersionOf: absent ids are ErrNotFound.
 	logic    map[string]string
 	logicErr error
+	// retriggers records CountRetrigger's versions.
+	retriggers []string
 }
 
 func (f *fakeVersionRepo) LogicVersionOf(_ context.Context, id string) (string, error) {
@@ -76,6 +78,11 @@ func (f *fakeVersionRepo) CountStaleLogic(context.Context) (int, error) {
 
 func (f *fakeVersionRepo) StaleLogicIDs(context.Context, string, string, int) ([]string, error) {
 	return nil, f.staleErr
+}
+
+func (f *fakeVersionRepo) CountRetrigger(_ context.Context, version string) (int, error) {
+	f.retriggers = append(f.retriggers, version)
+	return len(f.retriggers), nil
 }
 
 func (f *fakeVersionRepo) SetLastFullPassVersion(_ context.Context, v string) error {
@@ -254,8 +261,12 @@ func TestScoreLogic(t *testing.T) {
 		require.NoError(t, err, id)
 		require.Equal(t, want, got, id)
 	}
+	n, err := svc.RecordRetrigger(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, []string{LogicVersion}, repo.retriggers, "a restart is counted for the deployed version")
 	repo.logicErr = errors.New("pg down")
-	_, err := svc.ScoreLogic(t.Context(), "cur")
+	_, err = svc.ScoreLogic(t.Context(), "cur")
 	require.Error(t, err)
 	require.True(t, HotScope{}.Empty())
 	require.False(t, HotScope{CheckIDs: []string{"c"}}.Empty())

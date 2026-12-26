@@ -35,7 +35,7 @@ func TestContext_ScoreLogic(t *testing.T) {
 	}{
 		{"stale", fakeScoreLogic{sl: enrichcache.ScoreLogic{Version: "v1", Scored: true, Stale: true}}, true, "v1", new(true)},
 		{"current", fakeScoreLogic{sl: enrichcache.ScoreLogic{Version: enrichcache.LogicVersion, Scored: true}}, true, enrichcache.LogicVersion, new(false)},
-		{"never scored", fakeScoreLogic{}, true, "", new(false)},
+		{"never scored", fakeScoreLogic{}, true, "", nil},
 		{"read failed", fakeScoreLogic{err: errors.New("pg down")}, false, "", nil},
 		{"not wired", nil, false, "", nil},
 	} {
@@ -56,7 +56,7 @@ func TestContext_ScoreLogic(t *testing.T) {
 			var wire map[string]any
 			require.NoError(t, json.Unmarshal(raw, &wire))
 			_, present := wire["score_logic_stale"]
-			require.Equal(t, tc.wantKnown, present, "an unread version carries no staleness, not \"not stale\"")
+			require.Equal(t, tc.wantStale != nil, present, "an unread version, or no verdict at all, carries no staleness, not \"not stale\"")
 		})
 	}
 }

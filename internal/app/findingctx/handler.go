@@ -72,11 +72,12 @@ type Response struct {
 	Environment     string `json:"environment"`
 
 	// The enrichment logic version the stored score, band and must-fix class
-	// were computed under ("" when never scored, or scored before versions
-	// were recorded). score_logic_stale=true means an older version than the
-	// deployed one: a logic re-score pass has not reached the finding, and the
-	// verdict is the old logic's. score_logic_known=false means the read
-	// failed: both are then absent, never "current".
+	// were computed under ("" when scored before versions were recorded).
+	// score_logic_stale=true means an older version than the deployed one: a
+	// logic re-score pass has not reached the finding, and the verdict is the
+	// old logic's. Both are absent when the finding was never scored (there is
+	// no verdict to be current) and when score_logic_known is false (the read
+	// failed), so neither reads as "current".
 	ScoreLogicKnown   bool   `json:"score_logic_known"`
 	ScoreLogicVersion string `json:"score_logic_version,omitempty"`
 	ScoreLogicStale   *bool  `json:"score_logic_stale,omitempty"`
@@ -591,7 +592,7 @@ func ToResponse(fc FindingContext) Response {
 		}
 	}
 	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)
-	if fc.ScoreLogicKnown {
+	if fc.ScoreLogicKnown && fc.ScoreLogic.Scored {
 		stale := fc.ScoreLogic.Stale
 		out.ScoreLogicVersion, out.ScoreLogicStale = fc.ScoreLogic.Version, &stale
 	}

@@ -81,6 +81,11 @@ type fakeMarker struct {
 	staleAfter []string
 	bandPages  map[string][][]string
 	bands      []string
+	// complete is the recorded full pass; retriggers counts RecordRetrigger.
+	complete     bool
+	neededErr    error
+	retriggers   int
+	retriggerErr error
 }
 
 func (f *fakeMarker) StaleLogic(context.Context) (int, error) { return f.stale, f.staleErr }
@@ -104,7 +109,17 @@ func (f *fakeMarker) StaleLogicIDs(_ context.Context, band, afterID string, _ in
 	return page, f.staleErr
 }
 
-func (f *fakeMarker) FullPassNeeded(context.Context) (bool, string, error) { return true, "", nil }
+func (f *fakeMarker) FullPassNeeded(context.Context) (bool, string, error) {
+	return !f.complete, "", f.neededErr
+}
+
+func (f *fakeMarker) RecordRetrigger(context.Context) (int, error) {
+	if f.retriggerErr != nil {
+		return 0, f.retriggerErr
+	}
+	f.retriggers++
+	return f.retriggers, nil
+}
 
 func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
 	f.marked++

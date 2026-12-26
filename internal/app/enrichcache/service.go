@@ -21,6 +21,9 @@ type Repo interface {
 	// corpus re-enrichment last completed for (see LogicVersion).
 	LastFullPassVersion(ctx context.Context) (string, error)
 	SetLastFullPassVersion(ctx context.Context, v string) error
+	// CountRetrigger records a periodic pass restart for a version and
+	// returns how many it has had.
+	CountRetrigger(ctx context.Context, version string) (int, error)
 	AlertState(ctx context.Context, findingID string) (AlertState, error)
 	RecordAlert(ctx context.Context, s AlertState) error
 	ClearAlertStates(ctx context.Context, findingIDs []string) error
@@ -160,6 +163,17 @@ func (s *Service) ScoreLogic(ctx context.Context, findingID string) (ScoreLogic,
 		return ScoreLogic{}, fmt.Errorf("ScoreLogic: %w", err)
 	}
 	return scoreLogicOf(v), nil
+}
+
+// RecordRetrigger records one periodic restart of the deployed version's pass
+// and returns how many it has had, so the trigger can stop retrying a pass
+// that will not converge.
+func (s *Service) RecordRetrigger(ctx context.Context) (int, error) {
+	n, err := s.repo.CountRetrigger(ctx, LogicVersion)
+	if err != nil {
+		return 0, fmt.Errorf("RecordRetrigger: %w", err)
+	}
+	return n, nil
 }
 
 // MarkFullPassComplete records that a full pass finished for the deployed version.

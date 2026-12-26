@@ -5394,7 +5394,7 @@
         "worker:NotePurgeWorker",
         "worker:OSVWorker",
         "worker:OptimizeAssetsWorker",
-        "worker:ReenrichTriggerWorker",
+        "worker:newReenrichTriggerWorker",
         "worker:ReenrichWorker",
         "worker:RespondWorker",
         "worker:RuntimeAlertSweepWorker",
@@ -7006,6 +7006,7 @@
         "migration:migrations/postgres/00066_enrichment_pending_change_run.sql",
         "migration:migrations/postgres/00067_graph_refresh_requests.sql",
         "migration:migrations/postgres/00068_correctness_reports.sql",
+        "migration:migrations/postgres/00069_enrich_logic_retriggers.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -167,6 +167,8 @@ type reenrichPager interface {
 type fullPassMarker interface {
 	FullPassChecker
 	MarkFullPassComplete(ctx context.Context) error
+	// RecordRetrigger counts a periodic restart of the deployed version's pass.
+	RecordRetrigger(ctx context.Context) (int, error)
 	StaleLogic(ctx context.Context) (int, error)
 	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
 }
@@ -541,18 +543,28 @@ type FullPassChecker interface {
 	FullPassNeeded(ctx context.Context) (bool, string, error)
 }
 
-// insertReenrichIfIdle enqueues round 0 only when no round is already queued or
-// running. River's UniqueOpts cannot help here: this runs at boot, before the client
-// is started, so the insert is raw SQL — and a crashlooping worker would otherwise
-// start a fresh pass per restart, each re-walking the whole corpus.
+// insertReenrichIfIdle enqueues a first round (its args, $1) only when no round is
+// already queued or running. River's UniqueOpts cannot help here: this runs at
+// boot, before the client is started, so the insert is raw SQL — and a
+// crashlooping worker would otherwise start a fresh pass per restart, each
+// re-walking the whole corpus. The check and the insert are one statement but
+// take no lock: a boot trigger and the periodic one (ReenrichTriggerWorker)
+// landing in the same instant could both insert. The reenrich lane runs one
+// round at a time, so the cost is a second chain sharing the lane until the
+// first converges or the version moves; the periodic one only ever starts a
+// stale walk, and it is 6 hours apart from itself.
 const insertReenrichIfIdle = `
 INSERT INTO river_job (kind, args, queue, state, max_attempts, priority)
-SELECT 'reenrich_all', '{"round":0,"cutoff":0}'::jsonb, 'reenrich', 'available', 3, 1
+SELECT 'reenrich_all', $1::jsonb, 'reenrich', 'available', 3, 1
 WHERE NOT EXISTS (
     SELECT 1 FROM river_job
     WHERE kind = 'reenrich_all'
       AND state IN ('available', 'pending', 'running', 'retryable', 'scheduled')
 )`
+
+// bootRoundArgs is a new full pass's first round: no version, so it restarts
+// against the deployed one (ReenrichWorker.round), and no cutoff, so it stamps now.
+const bootRoundArgs = `{"round":0,"cutoff":0}`
 
 // TriggerFullPassIfVersionChanged enqueues a full corpus re-enrichment when
 // enrichment semantics have changed since the corpus was last fully processed. Call
@@ -581,7 +593,7 @@ func TriggerFullPassIfVersionChanged(ctx context.Context, pool *pgxpool.Pool, ch
 			Msg("reenrich: corpus already processed for this enrichment version")
 		return
 	}
-	tag, err := pool.Exec(ctx, insertReenrichIfIdle)
+	tag, err := pool.Exec(ctx, insertReenrichIfIdle, bootRoundArgs)
 	if err != nil {
 		logger.Error().Err(err).Msg("reenrich: boot enqueue failed; corpus stays on the previous enrichment version")
 		return

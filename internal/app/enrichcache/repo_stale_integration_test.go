@@ -59,3 +59,27 @@ func TestPGRepo_StaleLogicIDsByBand(t *testing.T) {
 	_, err = repo.LogicVersionOf(ctx, prefix+"missing")
 	require.ErrorIs(t, err, ErrNotFound)
 }
+
+// Requires `docker compose up` and applied migrations. Restarts are counted
+// per version, and a new version starts again at one.
+func TestPGRepo_CountRetrigger(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	var version string
+	var count int
+	require.NoError(t, pool.QueryRow(ctx, `SELECT retrigger_version, retriggers FROM enrich_logic_version WHERE id`).Scan(&version, &count))
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `UPDATE enrich_logic_version SET retrigger_version = $1, retriggers = $2 WHERE id`, version, count)
+	})
+	repo := NewPGRepo(pool)
+	for _, tc := range []struct {
+		version string
+		want    int
+	}{{"v-it-a", 1}, {"v-it-a", 2}, {"v-it-b", 1}} {
+		n, err := repo.CountRetrigger(ctx, tc.version)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, n, tc.version)
+	}
+}

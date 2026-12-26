@@ -554,9 +554,14 @@ three quarters (`enrichwork.shardLimits`).
 **Worst case.** The pass is not the only bound: the `ENRICH_MAX_AGE` backstop re-scores every finding
 within its age anyway, under the deployed logic. So the longest a finding serves an older logic's
 verdict is the shorter of the pass and `ENRICH_MAX_AGE` (24 hours by default). The worker warns at
-startup when `ENRICH_MAX_AGE` is over 48 hours. A pass that ends without converging (its round, skip or
-restart budget ran out) is started again by the `reenrich_trigger` job every 6 hours, not only at the
-next worker boot.
+startup when `ENRICH_MAX_AGE` is over 48 hours. Every 6 hours the `reenrich_trigger` job finishes what
+a pass left, without waiting for the next boot. It never starts a whole-corpus pass (only the boot
+trigger does, once per version): with no pass running and the version's pass not recorded complete,
+it records completion when no finding is on an older version, and otherwise walks only those findings,
+at most 4 times per version (counted in `enrich_logic_version`, migration 00069), then logs a warning
+and leaves the rest to the backstop. The boot trigger and the periodic one insert with the same
+statement, which takes no lock: two landing in the same instant could both start a chain. The lane
+runs one round at a time, so the cost is a second chain sharing it until one converges.
 
 **Progress.** Every productive round logs `reenrich: round enqueued` with `phase`,
 `budget_per_minute` and `budget_reason` (`idle`, `change_work_waiting`, `unread`, `unmeasured`), the
@@ -565,8 +570,9 @@ lower bound: the stale count at the ceiling, as if no change work waited. `graph
 and `graph_reenrich_admitted_total` carry the same on `/metrics`, and `stale_logic` in
 `GET /api/findings/summary` (and the `get_findings_summary` MCP tool) counts them. Per finding,
 `GET /api/findings/{id}` and the `get_finding_context` MCP tool carry `score_logic_version` and
-`score_logic_stale`: a finding the pass has not reached keeps its old verdict and says so, and
-`score_logic_known` false means the version was not read, never that it is current. A failed count
+`score_logic_stale`: a finding the pass has not reached keeps its old verdict and says so. Both are
+absent for a finding never scored, and `score_logic_known` false means the version was not read; neither
+reads as current. A failed count
 is logged as unknown and the gauge goes absent.
 
 **Next: scoped invalidation (not built).** The hot scope orders the pass, but a bump still marks every

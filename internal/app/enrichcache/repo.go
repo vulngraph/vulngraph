@@ -101,6 +101,21 @@ func (r *PGRepo) SetLastFullPassVersion(ctx context.Context, v string) error {
 	return nil
 }
 
+// CountRetrigger records one more periodic restart of a pass for version and
+// returns how many there have been for it; a different version starts at one.
+// Raw like the version row's other reads, in one statement so two triggers
+// never read the same count.
+func (r *PGRepo) CountRetrigger(ctx context.Context, version string) (int, error) {
+	var n int
+	err := r.pool.QueryRow(ctx, `UPDATE enrich_logic_version
+SET retriggers = CASE WHEN retrigger_version = $1 THEN retriggers + 1 ELSE 1 END, retrigger_version = $1
+WHERE id RETURNING retriggers`, version).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("CountRetrigger: %w", err)
+	}
+	return n, nil
+}
+
 // InvalidateFingerprints clears the stored input fingerprint of the given
 // findings, forcing their next enrich past the change-gate. The row itself
 // survives — deleting it (as this path once did) also erased the stored graph

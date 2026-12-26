@@ -109,6 +109,7 @@ var workerFieldAllowlist = map[string]string{
 	"SavedQueryWorker.now":          "nil-safe injectable clock, defaults to time.Now() — see Work's nowFn fallback",
 	"ReenrichWorker.clock":          "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
 	"ReenrichWorker.pending":        "nil-safe test seam: nil reads the enrichwork repo the middleware puts in the context — see pendingFrom",
+	"ReenrichTriggerWorker.clock":   "nil-safe injectable clock, defaults to time.Now",
 	"ReenrichWorker.hot":            "nil-safe test seam: nil reads enrichcache.LogicVersionHotScope — see hotScope",
 	"KEVWorker.now":                 "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
 	"Worker.now":                    "enrichwork.Worker: nil-safe injectable clock, defaults to time.Now() — see pageFits",

@@ -151,7 +151,7 @@
   "named_queries.cypher dns_chain_exposure": "nodes=27 edges=26 rows=0 truncated=false sha=beb041c3acc64f1d",
   "named_queries.cypher expiring_certs_on_exposed_services": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
   "named_queries.cypher exposed_assets_with_high_risk_roles": "nodes=16 edges=0 rows=0 truncated=false sha=1ac0e7063854cdda",
-  "named_queries.cypher full_blast_radius_3hop": "nodes=58 edges=92 rows=0 truncated=false sha=2bc660495fd60324",
+  "named_queries.cypher full_blast_radius_3hop": "nodes=59 edges=92 rows=0 truncated=false sha=2e8e67383aee0b2a",
   "named_queries.cypher gcp_oidc_federation": "nodes=22 edges=18 rows=0 truncated=false sha=cb3b5276142dc912",
   "named_queries.cypher github_app_repositories": "nodes=41 edges=55 rows=0 truncated=false sha=d04af0a71b44cc94",
   "named_queries.cypher github_oidc_full_chain": "nodes=36 edges=16 rows=0 truncated=false sha=1006f65a6cf2f586",

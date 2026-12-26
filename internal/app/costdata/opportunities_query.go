@@ -44,7 +44,8 @@ func (q OpportunityQuery) matches(o Opportunity) bool {
 		(q.Reason == "" || o.Reason == q.Reason) &&
 		(q.AccountID == "" || o.AccountID == q.AccountID) &&
 		(q.Region == "" || o.Region == q.Region) &&
-		(q.Type == "" || o.Type == q.Type)
+		(q.Type == "" || o.Type == q.Type) &&
+		(q.DNSDangling == nil || (o.DNSKnown && (len(o.DNSRecords) > 0) == *q.DNSDangling))
 }
 
 func groupKey(o Opportunity, by string) string {
@@ -71,10 +72,16 @@ func groupKey(o Opportunity, by string) string {
 // read and MCP get_cost_summary both call it, so they cannot disagree.
 //
 // A total over a filtered set is a floor whenever the report itself is
-// incomplete (truncated, stale or unread types): the missing resources may
-// match the filter. An empty match is then "at least $0", never "nothing".
+// incomplete (truncated, stale, unassessed or unread types): the missing
+// resources may match the filter. So is a DNS filter over any item whose DNS
+// link is unknown. An empty match is then "at least $0", never "nothing".
 func SelectOpportunities(rep OpportunityReport, q OpportunityQuery) OpportunityView {
-	incomplete := rep.Truncated || rep.Stale > 0 || len(rep.Unread) > 0
+	incomplete := rep.Truncated || rep.Stale > 0 || rep.Unassessed > 0 || len(rep.Unread) > 0
+	if q.DNSDangling != nil {
+		for _, o := range rep.Items {
+			incomplete = incomplete || !o.DNSKnown
+		}
+	}
 	var matched []Opportunity
 	priced, notPriced := 0, 0
 	var sum float64

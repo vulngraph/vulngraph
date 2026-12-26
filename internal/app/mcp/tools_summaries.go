@@ -163,15 +163,25 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
 			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
-			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs; category hygiene: orphaned or forgotten, billed while unused) priced as ESTIMATED monthly savings (kind estimated) " +
-			"at the list prices in pricing_basis. The Cost page's filters narrow it: category, reason, account_id, region, type (exact match); sort saving_desc (default) or saving_asc (unpriced items always last); " +
+			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours, category hygiene (orphaned or forgotten, billed while unused), by reason: " +
+			"unattached_volume (EBS volume attached to nothing; priced per GB-month), unassociated_ip (Elastic IP; priced per hour), " +
+			"orphaned_snapshot (completed EBS snapshot over 90 days old whose source volume is gone, backing no AMI and not made by AWS Backup or Data Lifecycle Manager; NOT priced: its stored bytes are not collected, and the source volume size is only a ceiling), " +
+			"unused_ami (owned, available AMI no instance in the inventory runs; NOT priced: it bills only through its snapshots; launch templates and Auto Scaling groups are not checked), " +
+			"idle_load_balancer (active ALB or NLB with no listener, or whose listeners forward only to target groups with no registered target, and no listener answering with a fixed response or a redirect to another host; priced at the hourly base charge, a floor: capacity units are extra; target health is not collected), " +
+			"stopped_instance (EC2 instance stopped over 30 days by its reported stop time, outside any Auto Scaling group; it may be a deliberate standby; priced from its root volume only, a floor: attached data volumes are not collected). " +
+			"Priced items are ESTIMATED monthly savings (kind estimated) at the list prices in pricing_basis. " +
+			"Each item has dns_known, dns_records, dns_records_truncated, dns_findings_known and dns_note: the DNS records that still resolve to it (correlated dns_points_to edges; each with record_id, record_path, name, record_type, matched_value, and finding_id, finding_path and check_id when a subdomain-takeover finding is open on the record). " +
+			"A record that still points at a resource about to be released or deleted is a dangling record, a subdomain takeover risk. dns_known false (dns_unknown_reason says why) means the link is unknown, never \"no records\". " +
+			"The takeover check joins each record to the inventory and fires only once its target is gone, so a record pointing at a still-existing idle resource has no finding_id until the resource is released or deleted. " +
+			"The Cost page's filters narrow it: category, reason, account_id, region, type (exact match), dns_dangling (true: items DNS still points at; false: items no record in the collected DNS zones points at; an item whose link is unknown matches neither); sort saving_desc (default) or saving_asc (unpriced items always last); " +
 			"group_by category, account, region, type or reason adds savings.groups, each group's count, priced, not_priced, monthly_usd (absent when none is priced) and monthly_is_floor, over every matching item. " +
 			"savings.monthly_usd is the grand total over every idle resource whatever the filter; savings.items_total counts the matching ones and savings.matched_monthly_usd sums their priced ones (matched_monthly_is_floor true: it can only be higher). " +
-			"The read stops at read_limit (500), and savings.truncated true means more exist, so every count and total is then a floor; savings_items is one page of the matching items in sort order " +
+			"The read stops at read_limit (500, shared across the reasons), and savings.truncated true means more exist, so every count and total is then a floor; savings_items is one page of the matching items in sort order " +
 			fmt.Sprintf("(limit, default %d, at most %d; next_cursor, present while more remain, passed back as cursor reads the next page), ", defaultSavingsLimit, maxSavingsLimit) +
 			"each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
 			"savings.monthly_usd sums every priced item, not only this page, and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
-			"(not_priced, stale = idle resources last seen over 48h ago, truncated, or unread_types = idle types whose inventory is not being collected). " +
+			"(not_priced, stale = resources idle by the same rule last seen over 48h ago, unassessed = resources whose idleness could not be decided: the volumes, instances or AMIs of their account and region, a balancer's listeners or target registrations, a snapshot's source volume id, or an instance's stop time were not read, truncated, or unread_types = idle types whose inventory is not being collected). " +
+			"NAT gateways, ECR repositories and S3 buckets are not assessed: NAT gateways are not collected, and image and object sizes are not. " +
 			"collection is GET /api/cost/status: per-connector collection outcome and the IAM permission collection needs. " +
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
 			"a count with no dollar figure. total is the population; returned is only the page size. " +
@@ -183,10 +193,11 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"limit":        intProp(fmt.Sprintf("savings_items page size (1-%d, default %d)", maxSavingsLimit, defaultSavingsLimit)),
 			"cursor":       strProp("next_cursor of the previous page, to read the next page of savings_items"),
 			"category":     strProp("savings filter: category (hygiene)"),
-			"reason":       strProp("savings filter: idle reason (unattached_volume, unassociated_ip)"),
+			"reason":       strProp("savings filter: idle reason (unattached_volume, unassociated_ip, orphaned_snapshot, unused_ami, idle_load_balancer, stopped_instance)"),
 			"account_id":   strProp("savings filter: AWS account id"),
 			"region":       strProp("savings filter: region"),
-			"type":         strProp("savings filter: asset type (ebs_volume, elastic_ip)"),
+			"type":         strProp("savings filter: asset type (ebs_volume, elastic_ip, ebs_snapshot, ami, load_balancer, ec2_instance)"),
+			"dns_dangling": boolProp("savings filter: true keeps the items DNS still points at, false those no record in the collected DNS zones points at (an unknown link matches neither)"),
 			"sort":         strProp("savings order: saving_desc (default) or saving_asc"),
 			"group_by":     strProp("savings grouping: category, account, region, type or reason"),
 		}),
@@ -286,6 +297,13 @@ func savingsQuery(args map[string]any) (costdata.OpportunityQuery, error) {
 			return costdata.OpportunityQuery{}, err
 		}
 		*f.dst = v
+	}
+	if _, ok := args["dns_dangling"]; ok {
+		b, err := optionalBool(args, "dns_dangling")
+		if err != nil {
+			return costdata.OpportunityQuery{}, err
+		}
+		q.DNSDangling = &b
 	}
 	cursor, err := optionalString(args, "cursor")
 	if err != nil {

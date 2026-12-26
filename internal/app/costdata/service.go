@@ -41,7 +41,9 @@ const statusWriteTimeout = 10 * time.Second
 type Service struct {
 	repo Repo
 	idle IdleSource
-	now  func() time.Time
+	// findings links an idle item's DNS records to their takeover findings.
+	findings ResourceFindings
+	now      func() time.Time
 
 	// fetchCost and fetchUsage are the Cost Explorer reads; tests replace them.
 	fetchCost  func(ctx context.Context, cfg awssdk.Config, days int) ([]collectaws.CostEntry, error)

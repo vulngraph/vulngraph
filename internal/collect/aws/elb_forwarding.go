@@ -112,6 +112,27 @@ func forwardTargetGroups(a elbv2types.Action) []string {
 	return out
 }
 
+// answersDirectly reports an action that answers the request without a
+// target: a fixed response, or a redirect to another host. A redirect that
+// keeps the host ("#{host}", the default, or no host at all), such as HTTP
+// to HTTPS, only sends the caller back to this balancer.
+func answersDirectly(actions []elbv2types.Action) bool {
+	for _, a := range actions {
+		switch a.Type {
+		case elbv2types.ActionTypeEnumFixedResponse:
+			return true
+		case elbv2types.ActionTypeEnumRedirect:
+			if a.RedirectConfig == nil {
+				continue
+			}
+			if host := awssdk.ToString(a.RedirectConfig.Host); host != "" && host != "#{host}" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // encodeListenerForwarding renders the entries in port order.
 func encodeListenerForwarding(fwd []lbListenerForward) string {
 	slices.SortFunc(fwd, func(a, b lbListenerForward) int { return int(a.Port) - int(b.Port) })

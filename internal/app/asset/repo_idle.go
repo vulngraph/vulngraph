@@ -43,13 +43,6 @@ WHERE ` + idleShape + ` AND last_seen_at >= now() - INTERVAL ? SECOND
 ORDER BY asset_type = 'ebs_volume' DESC, toUInt32OrZero(size_gb) DESC, id
 LIMIT ?`
 
-// idleStaleCount counts the idle resources last seen before the freshness
-// window: they may already be gone, so they are counted, never priced.
-var idleStaleCount = `
-SELECT count()
-FROM (` + idleRows + `)
-WHERE ` + idleShape + ` AND last_seen_at < now() - INTERVAL ? SECOND`
-
 // IdleCandidates returns up to limit idle resources seen within fresh,
 // largest first.
 func (r *CHRepo) IdleCandidates(ctx context.Context, fresh time.Duration, limit int) ([]IdleResource, error) {
@@ -79,26 +72,6 @@ func (r *CHRepo) IdleCandidates(ctx context.Context, fresh time.Duration, limit 
 		return nil, fmt.Errorf("IdleCandidates: %w", err)
 	}
 	return out, nil
-}
-
-// IdleStale counts idle resources last seen before fresh.
-func (r *CHRepo) IdleStale(ctx context.Context, fresh time.Duration) (int, error) {
-	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	var n uint64 // count() is UInt64; downcast explicitly (CLAUDE.md)
-	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
-		for rows.Next() {
-			if err := rows.Scan(&n); err != nil {
-				return fmt.Errorf("scan: %w", err)
-			}
-		}
-		return nil
-	}, idleStaleCount, int64(fresh.Seconds()))
-	if err != nil {
-		return 0, fmt.Errorf("IdleStale: %w", err)
-	}
-	return int(n), nil
 }
 
 func idleReason(assetType string) string {

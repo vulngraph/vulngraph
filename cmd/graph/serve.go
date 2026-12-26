@@ -481,7 +481,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 
 	// Cost data — snapshots from AWS Cost Explorer + anomaly detection. The
 	// worker collects (jobs.CostCollectWorker); serve only reads.
-	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool)).WithIdleSource(assetSvc)
+	costdataSvc := costdata.NewService(costdata.NewPGRepo(pool)).WithIdleSource(assetSvc).WithResourceFindings(findingSvc)
 	// The security spend rules, evaluated here for the page and MCP with the
 	// same thresholds the worker records findings under.
 	costSecurity, err := costSecurityThresholds(getenv)

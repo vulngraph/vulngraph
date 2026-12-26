@@ -165,6 +165,30 @@ type Opportunity struct {
 	OwnerKnown      bool
 	Environment     string
 	LastSeen        time.Time
+	// DNSRecords are the DNS records that still resolve to the resource: a
+	// record left behind when it is released or deleted dangles, a subdomain
+	// takeover risk. DNSKnown is false, with DNSUnknownReason, when the link
+	// could not be read: unknown, never "no records". DNSFindingsKnown is
+	// false when the takeover findings on the records could not be read.
+	// DNSNote states what the link means for this item, gaps included.
+	DNSKnown            bool
+	DNSUnknownReason    string
+	DNSRecords          []DNSRecordLink
+	DNSRecordsTruncated bool
+	DNSFindingsKnown    bool
+	DNSNote             string
+}
+
+// DNSRecordLink is one DNS record that resolves to an idle resource, with
+// the open subdomain-takeover finding on it, if any (FindingID empty: none
+// open, or DNSFindingsKnown false).
+type DNSRecordLink struct {
+	RecordID     string
+	Name         string
+	RecordType   string
+	MatchedValue string
+	FindingID    string
+	CheckID      string
 }
 
 // OpportunityReport is the ranked idle set, current resources only.
@@ -180,7 +204,10 @@ type OpportunityReport struct {
 	Priced         int
 	NotPriced      int
 	Stale          int
-	Truncated      bool
+	// Unassessed counts the resources whose idleness could not be decided
+	// because a fact it depends on was not read.
+	Unassessed int
+	Truncated  bool
 	// Unread names the idle types with no live inventory, whose waste is unknown.
 	Unread       []string
 	PricingBasis string
@@ -209,16 +236,20 @@ const (
 
 // OpportunityQuery narrows, orders, groups and pages the idle set. Empty
 // filter fields match everything. Limit 0 means every matching item.
+// DNSDangling, when set, keeps the items whose DNS link is known and has
+// records (true) or has none (false); an item whose link is unknown matches
+// neither.
 type OpportunityQuery struct {
-	Category  string
-	Reason    string
-	AccountID string
-	Region    string
-	Type      string
-	Sort      string
-	GroupBy   string
-	Offset    int
-	Limit     int
+	Category    string
+	Reason      string
+	AccountID   string
+	Region      string
+	Type        string
+	DNSDangling *bool
+	Sort        string
+	GroupBy     string
+	Offset      int
+	Limit       int
 }
 
 // OpportunityGroup is one group's totals over the matching items.

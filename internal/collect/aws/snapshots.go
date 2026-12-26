@@ -3,11 +3,14 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -112,7 +115,9 @@ func publicSnapshotIDs(ctx context.Context, client ec2API) (map[string]bool, err
 
 // collectImages emits the account's own AMIs, flagging any that are public.
 // A public AMI can leak baked-in secrets, credentials, and proprietary code to
-// anyone who launches it.
+// anyone who launches it. snapshot_ids lists the EBS snapshots its block
+// device mappings register (sorted, comma-separated; empty is an observed
+// none): a snapshot backing an AMI cannot be deleted while the AMI exists.
 func collectImages(ctx context.Context, client ec2API, region, accountID string, now time.Time) ([]asset.Asset, error) {
 	out, err := client.DescribeImages(ctx, &ec2.DescribeImagesInput{Owners: []string{"self"}})
 	if err != nil {
@@ -133,12 +138,59 @@ func collectImages(ctx context.Context, client ec2API, region, accountID string,
 				"public":        fmt.Sprintf("%t", awssdk.ToBool(img.Public)),
 				"public_access": snapshotPublicAccess(awssdk.ToBool(img.Public)),
 				"state":         string(img.State),
+				"snapshot_ids":  strings.Join(imageSnapshotIDs(img), ","),
 			},
 			DiscoveredAt: now,
 			LastSeen:     now,
 		})
 	}
 	return assets, nil
+}
+
+// imageSnapshotIDs returns the snapshots an AMI's block device mappings
+// register, sorted and deduplicated.
+func imageSnapshotIDs(img ec2types.Image) []string {
+	var ids []string
+	for _, m := range img.BlockDeviceMappings {
+		if m.Ebs != nil {
+			if id := awssdk.ToString(m.Ebs.SnapshotId); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// amiSnapshotIDs returns every snapshot the images register.
+func amiSnapshotIDs(images []asset.Asset) map[string]bool {
+	ids := map[string]bool{}
+	for _, img := range images {
+		for _, id := range strings.Split(img.Metadata["snapshot_ids"], ",") {
+			if id != "" {
+				ids[id] = true
+			}
+		}
+	}
+	return ids
+}
+
+// annotateSnapshotImages stamps backs_ami (true/false) on every EBS snapshot
+// in a region whose AMI listing was read. A region missing from amiSnapshots
+// leaves its snapshots without the key: a failed listing must never read as
+// "backs no AMI", which would make every AMI's snapshots look orphaned.
+func annotateSnapshotImages(assets []asset.Asset, amiSnapshots map[string]map[string]bool) {
+	for i := range assets {
+		a := &assets[i]
+		if a.Type != "ebs_snapshot" || a.Provider != asset.ProviderAWS {
+			continue
+		}
+		backed, ok := amiSnapshots[a.Region]
+		if !ok {
+			continue
+		}
+		a.Metadata["backs_ami"] = strconv.FormatBool(backed[a.ID])
+	}
 }
 
 // snapshotVolumeIDs returns the source volume IDs the snapshots were taken from.

@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -18,10 +19,20 @@ type fakeHashWriter struct {
 	ctxErr  error
 	entries []connector.AssetHashEntry
 	calls   int
+	// delay is how long one write takes, cut short by its context.
+	delay time.Duration
 }
 
 func (f *fakeHashWriter) UpsertAssetHashEntries(ctx context.Context, _ string, entries []connector.AssetHashEntry) error {
 	f.ctxErr = ctx.Err()
+	if f.delay > 0 {
+		select {
+		case <-time.After(f.delay):
+		case <-ctx.Done():
+			f.calls++
+			return ctx.Err()
+		}
+	}
 	f.entries = append(f.entries, entries...)
 	f.calls++
 	return nil
@@ -94,6 +105,37 @@ func TestSyncWorkRecordsLandedAssetsOnFailure(t *testing.T) {
 		})
 	}
 	require.True(t, found, "SyncWorker.Work no longer records a failed sync's landed assets (recordLandedAssets(..., landed) under if runErr != nil)")
+}
+
+// After a shutdown, recording a failed sync's assets writes the first chunk
+// and starts no other: every further chunk would run past the 60 seconds a
+// stopping worker has.
+func TestRecordLandedAssets_ShutdownStopsAfterTheFirstChunk(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	w := &fakeHashWriter{}
+	recordLandedAssets(ctx, w, "c-1", manyAssets(3*landedHashChunk))
+	require.Equal(t, 1, w.calls)
+	require.Len(t, w.entries, landedHashChunk)
+}
+
+// The chunks share one deadline, so a slow store cannot hold the worker one
+// bound per chunk.
+func TestRecordLandedAssets_StopsAtItsBudget(t *testing.T) {
+	entries := make([]connector.AssetHashEntry, 10*landedHashChunk)
+	w := &fakeHashWriter{delay: 40 * time.Millisecond}
+	began := time.Now()
+	recordLandedWithin(context.Background(), w, "c-1", entries, 100*time.Millisecond)
+	require.Less(t, time.Since(began), time.Second, "the write ran past its budget")
+	require.LessOrEqual(t, w.calls, 3)
+}
+
+func manyAssets(n int) []asset.Asset {
+	out := make([]asset.Asset, n)
+	for i := range out {
+		out[i] = asset.Asset{ID: fmt.Sprintf("vol-%d", i), Type: "ebs_volume"}
+	}
+	return out
 }
 
 // A failed first sync of a large estate records its rows in bounded chunks.

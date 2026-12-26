@@ -91,9 +91,10 @@ type assetHashWriter interface {
 	UpsertAssetHashEntries(ctx context.Context, connectorID string, entries []connector.AssetHashEntry) error
 }
 
-// landedHashWriteTimeout bounds one chunk of recordLandedAssets' write, which
-// runs after the sync failed and often after its context ended.
-const landedHashWriteTimeout = 10 * time.Second
+// landedHashWriteBudget is one deadline for the whole of recordLandedAssets'
+// write, which runs after the sync failed and often after its context ended:
+// short enough that a stopping worker, which has 60 seconds, finishes it.
+const landedHashWriteBudget = 15 * time.Second
 
 // newAssets is the collected assets the stored hashes do not hold yet, nil
 // when the stored set was not read (every asset would then look new).
@@ -128,24 +129,31 @@ func recordLandedAssets(ctx context.Context, store assetHashWriter, connectorID 
 		e.Hash = ""
 		entries = append(entries, e)
 	}
-	// Chunked, each chunk with its own bound: a failed first sync records the
-	// whole inventory, and a shutdown that kills the process mid-way keeps the
-	// chunks already written.
-	for start := 0; start < len(entries); start += landedHashChunk {
-		chunk := entries[start:min(start+landedHashChunk, len(entries))]
-		if err := upsertLandedChunk(ctx, store, connectorID, chunk); err != nil {
-			log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).Int("assets", len(entries)-start).
-				Msg("sync: assets a failed sync wrote are not recorded; a later deletion cannot retire them")
-			return
-		}
-	}
+	recordLandedWithin(ctx, store, connectorID, entries, landedHashWriteBudget)
 }
 
 // landedHashChunk is how many rows one recordLandedAssets write carries.
 const landedHashChunk = 2000
 
-func upsertLandedChunk(ctx context.Context, store assetHashWriter, connectorID string, chunk []connector.AssetHashEntry) error {
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), landedHashWriteTimeout)
+// recordLandedWithin writes entries in chunks (landedHashChunk) under one
+// detached deadline of budget. The first chunk is written even when ctx has
+// ended, the usual case after a shutdown; once ctx has ended no further chunk
+// starts. Rows left unwritten are logged: a later finished sync records the
+// ones it still collects, and the ones gone by then stay unretirable.
+func recordLandedWithin(ctx context.Context, store assetHashWriter, connectorID string, entries []connector.AssetHashEntry, budget time.Duration) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancel()
-	return store.UpsertAssetHashEntries(wctx, connectorID, chunk)
+	for start := 0; start < len(entries); start += landedHashChunk {
+		if start > 0 && ctx.Err() != nil {
+			log.FromContext(ctx).Warn().Str("connector_id", connectorID).Int("unrecorded", len(entries)-start).Int("assets", len(entries)).
+				Msg("sync: stopped recording a failed sync's assets at shutdown; the unrecorded ones are retirable only once a later sync sees them")
+			return
+		}
+		chunk := entries[start:min(start+landedHashChunk, len(entries))]
+		if err := store.UpsertAssetHashEntries(wctx, connectorID, chunk); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("connector_id", connectorID).Int("unrecorded", len(entries)-start).Int("assets", len(entries)).
+				Msg("sync: assets a failed sync wrote are not recorded; a later deletion cannot retire them")
+			return
+		}
+	}
 }

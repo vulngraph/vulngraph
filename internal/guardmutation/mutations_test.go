@@ -17488,8 +17488,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_ShutdownAfterTheAnswerStillStoresIt", Pkg: "./internal/app/costdata",
 		File: "internal/app/costdata/service.go",
-		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotWriteTimeout)\n",
-		New:  "\twctx, cancel := context.WithTimeout(ctx, snapshotWriteTimeout)\n",
+		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.writeBudget)\n",
+		New:  "\twctx, cancel := context.WithTimeout(ctx, s.writeBudget)\n",
 		Why: "a deploy's shutdown after Cost Explorer answered discards the billed answer and records a " +
 			"store_error (\"Collect: SaveSnapshots: context canceled\")",
 	},
@@ -17510,8 +17510,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRecordLandedAssets_NewAssetsOfAFailedSyncCanBeRetired", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_hash_entries.go",
-		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), landedHashWriteTimeout)\n",
-		New:  "\twctx, cancel := context.WithTimeout(ctx, landedHashWriteTimeout)\n",
+		Old:  "\twctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)\n",
+		New:  "\twctx, cancel := context.WithTimeout(ctx, budget)\n",
 		Why: "a sync cut off by shutdown after its inventory write records no hash for its new assets, so they " +
 			"are never deletion candidates and stay in the inventory after the resource is gone",
 	},
@@ -17544,14 +17544,42 @@ var mutations = []Mutation{
 		File: "internal/jobs/sync_hash_entries.go",
 		Old:  "const landedHashChunk = 2000\n",
 		New:  "const landedHashChunk = 1 << 30\n",
-		Why:  "a failed first sync of a large estate writes every row in one call under one 10-second bound, and times out",
+		Why:  "a failed first sync of a large estate writes every row in one call, which a large estate cannot finish before its deadline",
 	},
 	{
 		Guard: "TestCollect_LargeAnswerIsSavedInChunks", Pkg: "./internal/app/costdata",
 		File: "internal/app/costdata/service.go",
-		Old:  "\tsnapshotWriteChunk   = 5000\n",
+		Old:  "\tsnapshotWriteChunk  = 5000\n",
 		New:  "\tsnapshotWriteChunk   = 1 << 30\n",
 		Why:  "a management account's answer is saved in one write under one bound, so a deadline loses all of it",
+	},
+	{
+		Guard: "TestCollect_ShutdownStopsTheSaveAfterTheChunkInFlight", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\t\tif start > 0 && ctx.Err() != nil {\n",
+		New:  "\t\tif start > 0 && false {\n",
+		Why:  "a stopping worker keeps saving cost chunks after SIGTERM and runs past the 60 seconds it has",
+	},
+	{
+		Guard: "TestCollect_SaveStopsAtItsBudget", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/service.go",
+		Old:  "\t\tif err := s.repo.SaveSnapshots(wctx, chunk); err != nil {\n",
+		New:  "\t\tif err := s.repo.SaveSnapshots(context.WithoutCancel(wctx), chunk); err != nil {\n",
+		Why:  "the cost save has no overall deadline, so a slow store holds a stopping worker past its stop timeout",
+	},
+	{
+		Guard: "TestRecordLandedAssets_ShutdownStopsAfterTheFirstChunk", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\t\tif start > 0 && ctx.Err() != nil {\n",
+		New:  "\t\tif start > 0 && false {\n",
+		Why:  "a stopping worker keeps recording a failed sync's assets after SIGTERM and runs past the 60 seconds it has",
+	},
+	{
+		Guard: "TestRecordLandedAssets_StopsAtItsBudget", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_hash_entries.go",
+		Old:  "\t\tif err := store.UpsertAssetHashEntries(wctx, connectorID, chunk); err != nil {\n",
+		New:  "\t\tif err := store.UpsertAssetHashEntries(context.WithoutCancel(wctx), connectorID, chunk); err != nil {\n",
+		Why:  "the landed-asset write has no overall deadline, so a slow store holds a stopping worker past its stop timeout",
 	},
 }
 

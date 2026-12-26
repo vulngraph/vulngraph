@@ -32,8 +32,13 @@ type fakeRepo struct {
 	// write that ran on a cancelled context.
 	statusCtxErr error
 	// saveCtxErr is the context error SaveSnapshots saw.
-	saveCtxErr    error
-	saveCalls     int
+	saveCtxErr error
+	saveCalls  int
+	// saveDelay is how long one SaveSnapshots call takes, cut short by its
+	// context; onSave runs after each call.
+	saveDelay     time.Duration
+	onSave        func()
+	pruneCalls    int
 	run           RunState
 	runSaved      []RunState
 	connectors    []ConnectorRef
@@ -43,6 +48,16 @@ type fakeRepo struct {
 func (f *fakeRepo) SaveSnapshots(ctx context.Context, snaps []CostSnapshot) error {
 	f.saveCtxErr = ctx.Err()
 	f.saveCalls++
+	if f.onSave != nil {
+		defer f.onSave()
+	}
+	if f.saveDelay > 0 {
+		select {
+		case <-time.After(f.saveDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if f.saveEr != nil {
 		return f.saveEr
 	}
@@ -58,7 +73,10 @@ func (f *fakeRepo) ListWindow(context.Context, int) ([]CostSnapshot, error) {
 	return f.recent, f.recentErr
 }
 
-func (f *fakeRepo) PruneSnapshots(context.Context, string, int) error { return nil }
+func (f *fakeRepo) PruneSnapshots(context.Context, string, int) error {
+	f.pruneCalls++
+	return nil
+}
 
 func (f *fakeRepo) AWSConnectors(context.Context) ([]ConnectorRef, error) {
 	return f.connectors, f.connectorsErr
@@ -414,6 +432,48 @@ func TestCollect_LargeAnswerIsSavedInChunks(t *testing.T) {
 	require.Equal(t, OutcomeOK, st.Outcome)
 	require.Equal(t, 3, repo.saveCalls)
 	require.Len(t, repo.saved, len(entries))
+}
+
+// largeAnswer is a Cost Explorer answer of n snapshot chunks.
+func largeAnswer(n int) []collectaws.CostEntry {
+	day := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	entries := make([]collectaws.CostEntry, n*snapshotWriteChunk)
+	for i := range entries {
+		entries[i] = collectaws.CostEntry{AccountID: fmt.Sprintf("%012d", i), Service: "Amazon EC2", CostUSD: 1, Date: day}
+	}
+	return entries
+}
+
+// A shutdown during a chunked save lets the chunk in flight finish and starts
+// no other: a stopping worker has 60 seconds, and every further chunk would
+// run past them. The save is reported unfinished and nothing is pruned.
+func TestCollect_ShutdownStopsTheSaveAfterTheChunkInFlight(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	repo := &fakeRepo{onSave: cancel}
+	svc := NewService(repo)
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) { return largeAnswer(3), nil }
+	st, err := svc.Collect(ctx, "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.ErrorContains(t, err, "unsaved")
+	require.Equal(t, OutcomeStoreError, st.Outcome)
+	require.Equal(t, 1, repo.saveCalls, "only the chunk in flight is written")
+	require.Len(t, repo.saved, snapshotWriteChunk)
+	require.Zero(t, repo.pruneCalls, "a save cut short prunes nothing")
+}
+
+// The save and prune share one deadline, so a slow store cannot hold a
+// stopping worker one bound per chunk.
+func TestCollect_SaveStopsAtItsBudget(t *testing.T) {
+	repo := &fakeRepo{saveDelay: 40 * time.Millisecond}
+	svc := NewService(repo)
+	svc.writeBudget = 100 * time.Millisecond
+	svc.fetchCost = func(context.Context, awssdk.Config, int) ([]collectaws.CostEntry, error) { return largeAnswer(10), nil }
+	began := time.Now()
+	st, err := svc.Collect(context.Background(), "c-1", "", awssdk.Config{Region: "us-east-1"})
+	require.Error(t, err)
+	require.Equal(t, OutcomeStoreError, st.Outcome)
+	require.Less(t, time.Since(began), time.Second, "the save ran past its budget")
+	require.LessOrEqual(t, repo.saveCalls, 3)
+	require.Zero(t, repo.pruneCalls)
 }
 
 // A cancelled call (a deploy's shutdown) is not a Cost Explorer failure: it

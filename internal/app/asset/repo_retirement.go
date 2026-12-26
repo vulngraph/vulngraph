@@ -25,8 +25,15 @@ const retireEdgeVersions = `DELETE FROM graph_edges WHERE
 // proved them superseded, of edges a complete edge set no longer holds. The
 // src_id IN list prunes on the table's sort key; the pair list names the exact
 // edges, so a live edge of another source in the batch is never touched.
+//
+// The cutoff binds as Unix nanoseconds into a DateTime64(9), the column's own
+// type. A bound time.Time arrives as a whole-second DateTime, and ClickHouse
+// 26.8.34's statistics part pruning (use_statistics_for_part_pruning) drops a
+// part whose synced_at falls in the second before a DateTime bound from
+// `synced_at < bound`, so the delete matched nothing and the superseded edge
+// stayed.
 const retireSupersededEdgeVersions = `DELETE FROM graph_edges WHERE src_id IN (%s) AND edge_type = ?
- AND has(arrayZip(?, ?), (src_id, dst_id)) AND synced_at < ?
+ AND has(arrayZip(?, ?), (src_id, dst_id)) AND synced_at < fromUnixTimestamp64Nano(toInt64(?))
  SETTINGS lightweight_deletes_sync = 1`
 
 // maxSupersededEdges bounds one superseded-edge delete.
@@ -81,7 +88,7 @@ func supersededEdgeDelete(edgeType string, edges []Edge, before time.Time) (stri
 		pairDst = append(pairDst, e.DstID)
 	}
 	srcIn, args := dbutil.CHIn(srcs)
-	args = append(args, edgeType, pairSrc, pairDst, before.UTC())
+	args = append(args, edgeType, pairSrc, pairDst, before.UnixNano())
 	return fmt.Sprintf(retireSupersededEdgeVersions, srcIn), args
 }
 

@@ -46,8 +46,9 @@ func adminGatedRoutes(t *testing.T) []Route {
 // routeRegistration is one HandleFunc call found in server.go.
 type routeRegistration struct {
 	route       Route
-	roleGated   bool // auth.RequireRole appears somewhere in the handler expression
-	sessionOnly bool // authH.RequireSession appears somewhere in it
+	roleGated   bool   // auth.RequireRole appears somewhere in the handler expression
+	minRole     string // the auth.Role constant RequireRole is given ("RoleAdmin"), "" when ungated
+	sessionOnly bool   // authH.RequireSession appears somewhere in it
 }
 
 // parseRouteRegistrations returns every mux.HandleFunc("METHOD /path", handler)
@@ -79,6 +80,7 @@ func parseRouteRegistrations(t *testing.T) []routeRegistration {
 		out = append(out, routeRegistration{
 			route:       Route{Method: method, Path: path},
 			roleGated:   callTreeMentions(call.Args[1], "auth", "RequireRole"),
+			minRole:     requireRoleArg(call.Args[1]),
 			sessionOnly: callTreeMentions(call.Args[1], "authH", "RequireSession"),
 		})
 		return true
@@ -112,6 +114,30 @@ func callTreeMentions(e ast.Expr, pkg, name string) bool {
 		return true
 	})
 	return found
+}
+
+// requireRoleArg returns the name of the auth.Role constant given to the first
+// auth.RequireRole call inside e ("RoleViewer"), or "" when there is none.
+func requireRoleArg(e ast.Expr) string {
+	role := ""
+	ast.Inspect(e, func(n ast.Node) bool {
+		if role != "" {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		fn, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || fn.Sel.Name != "RequireRole" {
+			return true
+		}
+		if arg, ok := call.Args[0].(*ast.SelectorExpr); ok {
+			role = arg.Sel.Name
+		}
+		return false
+	})
+	return role
 }
 
 // concreteRoute substitutes a placeholder for every {param} segment so the
@@ -192,6 +218,32 @@ var ungatedWriteRoutes = map[string]string{
 	"POST /api/queue/deny-link/{token}":     "HMAC bearer token, same contract as approve-link",
 	"POST /api/webhooks/connectors/{id}":    "relay webhook authenticated by connector-specific timestamped HMAC",
 	"POST /api/webhooks/github/{id}":        "unauthenticated by design — GitHub cannot hold a session; authenticity is the HMAC signature check in Webhook.GitHub",
+}
+
+// anyRoleWriteRoutes are the non-GET routes gated at auth.RoleViewer on
+// purpose: every signed-in role reaches the handler, so a viewer is not
+// refused with 403. TestServerRouting_AllWritesRequireAdmin skips its viewer
+// 403 probe for exactly these (its unauthenticated 401 probe still runs), and
+// TestAnyRoleWriteRoutesAreViewerGated keeps each entry registered at viewer.
+//
+// The viewer-gated ingest routes (package inventory, IaC plan, runtime events)
+// are not listed: their handlers refuse a session with 403 and accept only a
+// scoped key, so the viewer probe holds for them.
+var anyRoleWriteRoutes = map[string]string{
+	"POST /api/correctness/reports":             "ADR 114 (#414): any signed-in role may file a correctness report; moving or pinning one is admin-only",
+	"POST /api/correctness/truth-cases/recheck": "ADR 114: read-only, runs the probes and returns the outcomes without recording them; budgeted per user",
+}
+
+func TestAnyRoleWriteRoutesAreViewerGated(t *testing.T) {
+	minRole := map[string]string{}
+	for _, reg := range parseRouteRegistrations(t) {
+		minRole[reg.route.String()] = reg.minRole
+	}
+	for r, reason := range anyRoleWriteRoutes {
+		require.NotEmptyf(t, reason, "%s is listed with an empty reason", r)
+		require.Equalf(t, "RoleViewer", minRole[r],
+			"anyRoleWriteRoutes names %s, which is not registered with auth.RequireRole(auth.RoleViewer, ...): delete the entry", r)
+	}
 }
 
 func TestEveryWriteRouteIsGatedOrExempt(t *testing.T) {

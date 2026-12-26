@@ -28,15 +28,17 @@ func TestContentHash_IgnoresUnhashedMetadataKeys(t *testing.T) {
 // the cutoff, an edge of another type and a live edge of a source in the batch
 // all survive.
 func TestSupersededEdgeDelete_PinsTypePairsAndCutoff(t *testing.T) {
-	before := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("x", 3600))
+	before := time.Date(2026, 1, 2, 3, 4, 5, 678, time.FixedZone("x", 3600))
 	query, args := supersededEdgeDelete("runs_image", []Edge{
 		{SrcID: "svc-a", DstID: "image/old1", EdgeType: "runs_image"},
 		{SrcID: "svc-a", DstID: "image/old2", EdgeType: "runs_image"},
 		{SrcID: "svc-b", DstID: "image/old1", EdgeType: "runs_image"},
 	}, before)
 	require.Contains(t, query, "DELETE FROM graph_edges WHERE src_id IN (?, ?) AND edge_type = ?")
-	require.Contains(t, query, "AND has(arrayZip(?, ?), (src_id, dst_id)) AND synced_at < ?")
+	require.Contains(t, query, "AND has(arrayZip(?, ?), (src_id, dst_id)) AND synced_at < fromUnixTimestamp64Nano(toInt64(?))")
 	require.NotContains(t, query, "concat")
+	// The cutoff keeps its nanoseconds and is zone-free: a whole-second
+	// DateTime bound is what ClickHouse 26.8.34's statistics pruning mis-compares.
 	require.Equal(t, []any{"svc-a", "svc-b", "runs_image",
-		[]string{"svc-a", "svc-a", "svc-b"}, []string{"image/old1", "image/old2", "image/old1"}, before.UTC()}, args)
+		[]string{"svc-a", "svc-a", "svc-b"}, []string{"image/old1", "image/old2", "image/old1"}, int64(1767319445000000678)}, args)
 }

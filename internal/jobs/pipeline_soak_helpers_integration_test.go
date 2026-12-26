@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -342,12 +343,36 @@ func soakQueueCounts(ctx context.Context, pool *pgxpool.Pool) (map[string]int, i
 			completed += n
 		case "priority_promoted", "future_periodic":
 		case "cancelled", "discarded":
-			return nil, 0, fmt.Errorf("%d %s jobs in %s", n, state, queue)
+			return nil, 0, fmt.Errorf("%d %s jobs in %s: %s", n, state, queue, soakFailedJobs(ctx, pool, queue, state))
 		default:
 			pending[queue] += n
 		}
 	}
 	return pending, completed, rows.Err()
+}
+
+// soakFailedJobs names the kind, attempt and last error of up to three jobs in
+// a failed state, so a red soak says which job failed and why.
+func soakFailedJobs(ctx context.Context, pool *pgxpool.Pool, queue, state string) string {
+	rows, err := pool.Query(ctx, `SELECT kind, attempt, COALESCE(errors[array_length(errors, 1)]->>'error', '')
+		FROM river_job WHERE queue = $1 AND state = $2::river_job_state ORDER BY id LIMIT 3`, queue, state)
+	if err != nil {
+		return "unreadable: " + err.Error()
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var kind, lastErr string
+		var attempt int
+		if err := rows.Scan(&kind, &attempt, &lastErr); err != nil {
+			return "unreadable: " + err.Error()
+		}
+		out = append(out, fmt.Sprintf("%s (attempt %d): %s", kind, attempt, lastErr))
+	}
+	if err := rows.Err(); err != nil {
+		return "unreadable: " + err.Error()
+	}
+	return strings.Join(out, "; ")
 }
 
 func waitSoakQueues(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queues []string, peak map[string]int) int {

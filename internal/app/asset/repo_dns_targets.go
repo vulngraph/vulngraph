@@ -17,19 +17,22 @@ const dnsTargetChunk = 500
 
 // dnsTargetHolders reads every inventory resource with a row that holds one of
 // the looked-up values: a public IP (public_ip is comma-joined), a host name
-// (domain) or, for a bucket, its id. The match runs on every stored version, so
-// an instance that has since let an address go is still returned: its latest
-// public_ip (argMax) lacks an address its matched versions carried
-// (groupUniqArray). A merge that drops the old version drops that evidence
-// too, and the resource then reads as never having held the address.
+// (domain) or, for a bucket, its id. The match picks the ids on every stored
+// version (the inner key select); the aggregation then reads ALL versions of
+// those ids, so an instance that has since let an address go is still
+// returned, and its latest public_ip (argMax) lacks an address an older
+// version carried (groupUniqArrayIf). The match must not filter the rows the
+// argMax reads: a newer version without the address does not match, and
+// argMax over the matched rows alone would return the released address as the
+// current one. A merge that drops the old version drops that evidence too,
+// and the resource then reads as never having held the address.
 //
-// Filtered by type and value before the GROUP BY, so the aggregation holds
-// only matching resources, and argMax rather than FINAL (CLAUDE.md). The
-// grouped columns are re-projected under their own names before
-// inventoryReadCond, so the gate reads each resource's latest type and newest
-// last_seen, and IaC declared_* rows never count as holders. %s is the type
-// list (db.CHIn); the three value lists bind as arrays, which an empty list
-// cannot break.
+// The key select bounds the aggregation to matching resources, and argMax
+// rather than FINAL (CLAUDE.md). The grouped columns are re-projected under
+// their own names before inventoryReadCond, so the gate reads each resource's
+// latest type and newest last_seen, and IaC declared_* rows never count as
+// holders. Both %s are the type list (db.CHIn), the outer one first; the three
+// value lists bind as arrays, which an empty list cannot break.
 //
 // Not a const: it concatenates inventoryReadCond, a package-level var.
 var dnsTargetHolders = `SELECT id, type, account_id, region, connector_id, public_ip, past_ips, domain, last_seen FROM (
@@ -43,14 +46,17 @@ var dnsTargetHolders = `SELECT id, type, account_id, region, connector_id, publi
 				argMax(region, synced_at) AS holder_region,
 				argMax(JSONExtractString(metadata, 'prov_connector_id'), synced_at) AS holder_connector,
 				argMax(public_ip, synced_at) AS holder_ip,
-				groupUniqArray(public_ip) AS holder_past_ips,
+				groupUniqArrayIf(public_ip, public_ip != '') AS holder_past_ips,
 				argMax(domain, synced_at) AS holder_domain,
 				max(last_seen) AS seen
 			FROM assets
-			WHERE type IN (%s)
-			  AND (hasAny(arrayMap(x -> trimBoth(x), splitByChar(',', public_ip)), CAST(? AS Array(String)))
-				OR has(CAST(? AS Array(String)), lower(trim(TRAILING '.' FROM domain)))
-				OR (type = '` + DNSTargetBucketType + `' AND has(CAST(? AS Array(String)), id)))
+			WHERE type IN (%s) AND id IN (
+				SELECT id FROM assets
+				WHERE type IN (%s)
+				  AND (hasAny(arrayMap(x -> trimBoth(x), splitByChar(',', public_ip)), CAST(? AS Array(String)))
+					OR has(CAST(? AS Array(String)), lower(trim(TRAILING '.' FROM domain)))
+					OR (type = '` + DNSTargetBucketType + `' AND has(CAST(? AS Array(String)), id)))
+			)
 			GROUP BY id
 		)
 	)
@@ -62,13 +68,13 @@ var dnsTargetHolders = `SELECT id, type, account_id, region, connector_id, publi
 func (r *CHRepo) DNSTargetHolders(ctx context.Context, q DNSTargetQuery) ([]DNSTargetHolder, error) {
 	types := slices.Concat(DNSTargetIPTypes, DNSTargetDomainTypes, []string{DNSTargetBucketType})
 	placeholders, typeArgs := dbutil.CHIn(types)
-	query := fmt.Sprintf(dnsTargetHolders, placeholders)
+	query := fmt.Sprintf(dnsTargetHolders, placeholders, placeholders)
 	seen := map[string]bool{}
 	var out []DNSTargetHolder
 	read := func(ips, domains, buckets []string) error {
 		qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		args := append(slices.Clip(typeArgs), nonNil(ips), nonNil(domains), nonNil(buckets))
+		args := slices.Concat(typeArgs, typeArgs, []any{nonNil(ips), nonNil(domains), nonNil(buckets)})
 		return r.ch.Select(qCtx, func(rows driver.Rows) error {
 			for rows.Next() {
 				var h DNSTargetHolder

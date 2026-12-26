@@ -40,7 +40,7 @@ func (q DNSTargetQuery) Empty() bool {
 
 // DNSTargetHolder is one inventory resource whose rows hold, or once held, a
 // value of a DNSTargetQuery. PublicIP and Domain are its latest version's;
-// PastPublicIPs is every public_ip value a stored version that matched carried,
+// PastPublicIPs is every non-empty public_ip value a stored version carried,
 // so an address in it but not in PublicIP is one the resource let go. LastSeen
 // is when a sync last saw it and ConnectorID the connector that did.
 type DNSTargetHolder struct {

@@ -307,6 +307,9 @@ func TestServerRouting_AuthAndRoleGates(t *testing.T) {
 // automatically. If a newly derived route fails, either its handler is nil in
 // buildServer (wire it) or the gate isn't doing what the router claims.
 //
+// Routes in anyRoleWriteRoutes are gated at viewer by design (ADR 114), so
+// their viewer probe is skipped; their 401 probe still runs.
+//
 // Not covered here, by construction: routes with no RequireRole wrapper.
 // /api/keys uses a per-caller privilege clamp instead of a role gate;
 // /api/graph/*, /api/chat and the read/compute template endpoints are
@@ -322,6 +325,9 @@ func TestServerRouting_AllWritesRequireAdmin(t *testing.T) {
 	for _, rt := range routes {
 		path := concreteRoute(rt.Path)
 		t.Run("viewer 403 "+rt.Method+" "+rt.Path, func(t *testing.T) {
+			if reason, ok := anyRoleWriteRoutes[rt.String()]; ok {
+				t.Skipf("open to every signed-in role: %s", reason)
+			}
 			code := do(srv, rt.Method, path, viewer, "{}").Code
 			require.Equal(t, http.StatusForbidden, code,
 				"%s %s must reject a viewer with 403 — is it wrapped in auth.RequireRole, and is its handler wired in buildServer?", rt.Method, rt.Path)

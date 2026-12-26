@@ -156,6 +156,35 @@ func (s *Service) VerifyKubernetesInventory(ctx context.Context, c Connector, sc
 	return s.repo.VerifyKubernetesCluster(ctx, c.ID, scope, uid)
 }
 
+// KubernetesScopeStates returns every registered Kubernetes inventory scope
+// with its owner's state. A scope whose owner row is missing reads as owned by
+// no connector, never as a healthy one.
+func (s *Service) KubernetesScopeStates(ctx context.Context) ([]KubernetesScopeState, error) {
+	scopes, err := s.repo.KubernetesScopes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("KubernetesScopeStates: %w", err)
+	}
+	conns, err := s.List(ctx, false)
+	if err != nil {
+		return nil, fmt.Errorf("KubernetesScopeStates: %w", err)
+	}
+	byID := make(map[string]Connector, len(conns))
+	for _, c := range conns {
+		byID[c.ID] = c
+	}
+	now := s.now()
+	for i := range scopes {
+		c, ok := byID[scopes[i].ConnectorID]
+		if !ok || c.Type != TypeKubernetes {
+			scopes[i].ConnectorID = ""
+			continue
+		}
+		scopes[i].ConnectorName, scopes[i].Enabled = c.Name, c.Enabled
+		scopes[i].Health, scopes[i].SyncError = c.Health(now), c.SyncError
+	}
+	return scopes, nil
+}
+
 // QuarantinedKubernetesPods returns historical IDs for a fresh absence check.
 // Their old proof alone cannot authorize any action.
 func (s *Service) QuarantinedKubernetesPods(ctx context.Context, id, scope string) ([]string, error) {

@@ -78,6 +78,8 @@ paths:
     $ref: './domains/asset.yaml#/components/pathItems/listAssets'
   /api/assets/summary:
     $ref: './domains/asset.yaml#/components/pathItems/getAssetsSummary'
+  /api/assets/kubernetes-coverage:
+    $ref: './domains/asset.yaml#/components/pathItems/getKubernetesCoverage'
   /api/assets/finding-counts:
     $ref: './domains/asset.yaml#/components/pathItems/getAssetFindingCounts'
   /api/assets/facets:

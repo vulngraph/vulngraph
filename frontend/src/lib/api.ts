@@ -227,6 +227,10 @@ export type AssetRow = Schemas["AssetRow"];
 export type AssetFacets = Schemas["AssetFacets"];
 export type AssetTagValues = Schemas["AssetTagValues"];
 export type AssetSummary = Schemas["AssetSummary"];
+// Whether a Kubernetes connector reads inside each managed cluster
+// (GET /api/assets/kubernetes-coverage). Uncovered is unknown, never clean.
+export type KubernetesCoverage = Schemas["KubernetesCoverage"];
+export type KubernetesCoverageRow = Schemas["KubernetesCoverageRow"];
 export type AssetFindingCounts = Schemas["AssetFindingCounts"];
 // The identity census. Deliberately NOT derivable from AssetSummary.by_type —
 // a person is not an asset row, and "workload identity" is not one asset type.

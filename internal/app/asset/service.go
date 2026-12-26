@@ -46,6 +46,7 @@ type Repo interface {
 	List(ctx context.Context, f Filter) ([]Asset, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]Asset, error)
 	ListRuntimeAssets(ctx context.Context, limit int) ([]Asset, bool, error)
+	ListClusterCoverageAssets(ctx context.Context, limit int) ([]Asset, bool, error)
 	RuntimeHighWaters(ctx context.Context) (map[RuntimeScope]time.Time, error)
 	LivePackageIDs(ctx context.Context) (map[string]bool, error)
 	PackageCoordsAfter(ctx context.Context, after string) ([]PackageCoord, string, error)
@@ -101,6 +102,9 @@ type Service struct {
 	sweepMarker    sweepMarkerCache
 	sbomCoverage   sbomCoverageCache
 	ownerCfg       OwnerConfigSource // nil = no stored owner keys or aliases
+	// k8sScopes is the Kubernetes scope registry; nil = cluster coverage is
+	// unjudged (ErrClusterCoverageUnwired).
+	k8sScopes KubernetesScopeSource
 }
 
 type DeletionProofs interface {

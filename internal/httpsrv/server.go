@@ -195,6 +195,7 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/assets/finding-counts", authH.RequireAuth(h.Asset.FindingCounts))
 	mux.HandleFunc("GET /api/assets/facets", authH.RequireAuth(h.Asset.Facets))
 	mux.HandleFunc("GET /api/assets/tag-values", authH.RequireAuth(h.Asset.TagValues))
+	mux.HandleFunc("GET /api/assets/kubernetes-coverage", authH.RequireAuth(h.Asset.KubernetesCoverage))
 	mux.HandleFunc("GET /api/assets/{id}", authH.RequireAuth(h.Asset.Get))
 	mux.HandleFunc("GET /api/assets/{id}/blast-radius", authH.RequireAuth(h.Asset.BlastRadius))
 	mux.HandleFunc("GET /api/assets/{id}/locations", authH.RequireAuth(h.Asset.Locations))

@@ -630,6 +630,36 @@ A refused best-effort read, such as roles behind a missing grant, makes the sync
 note names each refused resource, and nothing outside what was read is retired. The sync note and
 health show the same cause in the UI, in `GET /api/connectors` and in MCP `list_connectors`.
 
+### Managed clusters a Kubernetes connector does not cover
+
+The AWS, GCP, Azure and Oracle Cloud connectors inventory EKS, GKE, AKS and OKE clusters, but they do not
+read inside a cluster. Its workloads, pods, RBAC and images come only from a Kubernetes connector: one
+in-cluster, or for EKS one in [remote mode](#remote-eks-clusters) (`config.mode` `eks`). GKE, AKS and OKE
+clusters are read only in-cluster. A cluster no Kubernetes connector covers has no workload inventory, and
+Vulngraph says so rather than showing it as empty.
+
+A managed cluster is covered only when all of the following hold, whichever mode the connector runs in:
+
+- the `k8s_cluster` asset a Kubernetes connector wrote is the same physical cluster: its OIDC issuer equals
+  the EKS cluster's `oidc_issuer`, or for GKE its issuer names the `gke_cluster` asset;
+- that connector owns the asset's scope (`cluster_name`) and verified the same kube-system UID;
+- the connector is enabled and its last sync is healthy (not failed, partial, stale or interrupted);
+- its last listing of the cluster is less than 48 hours old.
+
+A `cluster_name` that matches the cloud cluster's name proves nothing on its own. AKS and OKE clusters
+cannot be matched to a Kubernetes connector yet, so they always read as not covered. Otherwise the
+cluster's coverage reads one of:
+
+- **no Kubernetes connector for this cluster**: create a Kubernetes connector for it, in remote mode for
+  an EKS cluster or with a Vulngraph worker in the cluster and the read-only RBAC above;
+- **connector present but last listing failed or partial**: fix that connector's sync;
+- **connector disabled**: enable the connector.
+
+Coverage is derived on every read, never stored. The asset page of an uncovered cluster shows a banner, the
+Connectors and Posture pages list the uncovered clusters, and the cluster's unmeasured blast radius says its
+workloads were not read either. `GET /api/assets/kubernetes-coverage`, MCP `get_asset_context`
+(`kubernetes_coverage`) and `list_connectors` (`uncovered_clusters`) return the same rows.
+
 ## Oracle Cloud Infrastructure
 
 By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and their VNIC networking evidence, Kubernetes Engine (OKE) clusters, and the posture settings that the CIS Oracle Cloud Infrastructure Foundations Benchmark checks: block and boot volumes, file systems, subnets, security lists, network security groups, Vault keys and service logs. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.

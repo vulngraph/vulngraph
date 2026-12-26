@@ -12,6 +12,7 @@ import { findingsListSearch } from "../lib/findingLinks";
 import { timeAgo } from "../lib/format";
 import { ConnectSourceNotice, useNoConnectors } from "../components/ConnectSourceNotice";
 import { ComplianceRequirements } from "./ComplianceRequirements";
+import { UncoveredClusters } from "../components/KubernetesCoverage";
 
 type ControlStatus = ComplianceCoverage["controls"][number];
 type FailingCheck = ControlStatus["failing_checks"][number];
@@ -240,6 +241,7 @@ export function Compliance() {
         </div>
       )}
       {noConnectors && <ConnectSourceNotice variant="banner" />}
+      <UncoveredClusters />
       {isLoading && <Loading />}
       {isError && <ErrorNote message={(error as Error).message} />}
       {clusters.isError && (

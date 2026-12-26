@@ -13,6 +13,7 @@ import {
   type CostSpendSummary,
   type CostStatusResponse,
   type InstallSkillResponse,
+  type KubernetesCoverage,
   type OwnerKeySuggestions,
   type OwnerSettings,
   type PreviewSkillResponse,
@@ -975,6 +976,22 @@ export function useAssetTagValues(key: string, kind = "") {
 }
 
 // useAssetSummary fetches inventory counts by provider/type — drives the filters.
+// useKubernetesCoverage reads whether a Kubernetes connector reads inside each
+// managed cluster. clusterId keeps one cluster (the asset page); uncovered
+// keeps the uncovered ones (the Connectors and Posture lists). MCP
+// get_asset_context and list_connectors return the same rows.
+export function useKubernetesCoverage(opts: { clusterId?: string; uncovered?: boolean; enabled?: boolean } = {}) {
+  const params = new URLSearchParams();
+  if (opts.clusterId) params.set("cluster_id", opts.clusterId);
+  if (opts.uncovered) params.set("uncovered", "true");
+  const qs = params.toString();
+  return useQuery({
+    queryKey: ["kubernetes-coverage", opts.clusterId ?? "", !!opts.uncovered],
+    queryFn: () => api.get<KubernetesCoverage>(`/api/assets/kubernetes-coverage${qs ? `?${qs}` : ""}`),
+    enabled: opts.enabled ?? true,
+  });
+}
+
 export function useAssetSummary() {
   return useQuery({
     queryKey: ["asset-summary"],

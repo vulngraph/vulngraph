@@ -102,7 +102,7 @@ CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.a
 
 | Area | Coverage |
 |---|---|
-| **Sources** | AWS, GCP, Azure, GitHub, Kubernetes; Okta and Google Workspace identity; Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM); Cloudflare (DNS records, Access applications and policies, Tunnels). [Connecting](https://docs.vulngraph.ai/connecting/) |
+| **Sources** | AWS, GCP, Azure, GitHub, Kubernetes; Okta and Google Workspace identity; Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM); Cloudflare (DNS records, Access applications and policies, Tunnels). An EKS, GKE, AKS or OKE cluster no Kubernetes connector reads inside is shown as not covered, with why and what to do. [Connecting](https://docs.vulngraph.ai/connecting/) |
 | **Posture** | About 950 checks across AWS, GCP, Azure, Oracle Cloud, Cloudflare, Kubernetes and GitHub, mapped control by control to CIS Benchmarks and AWS FSBP. [Coverage](https://docs.vulngraph.ai/cspm-coverage/) |
 | **Posture page** | Leads with the failing controls, the resources each fails on and the fix. Clouds you have not connected are out of scope; an admin can mark a resource intended for one check, with a reason and an expiry; PCI-DSS and HIPAA are reported only when you opt in. [Posture](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
 | **Identity** | 66 privilege-escalation techniques across AWS, GCP and Azure. [CIEM](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |

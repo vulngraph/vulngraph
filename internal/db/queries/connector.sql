@@ -296,6 +296,13 @@ UPDATE kubernetes_inventory_scopes SET kube_system_uid = @uid
 WHERE scope = @scope AND connector_id = @connector_id::uuid
 AND (kube_system_uid = '' OR kube_system_uid = @uid);
 
+-- name: KubernetesScopes :many
+-- Every Kubernetes inventory scope, with the connector that owns it ('' once
+-- that connector is deleted) and the kube-system UID its listing verified
+-- ('' until one has).
+SELECT scope, COALESCE(connector_id::text, '')::text AS connector_id, kube_system_uid
+FROM kubernetes_inventory_scopes ORDER BY scope;
+
 -- name: HasKubernetesInventoryScope :one
 SELECT EXISTS(SELECT 1 FROM kubernetes_inventory_scopes WHERE connector_id = @connector_id::uuid);
 

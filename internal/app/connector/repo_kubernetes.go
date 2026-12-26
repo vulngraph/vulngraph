@@ -61,6 +61,20 @@ func (r *PGRepo) HasKubernetesInventoryScope(ctx context.Context, id string) (bo
 	return r.q.HasKubernetesInventoryScope(ctx, id)
 }
 
+// KubernetesScopes returns every registered scope with its owner id and
+// verified UID; the owner's state is the service's to join.
+func (r *PGRepo) KubernetesScopes(ctx context.Context) ([]KubernetesScopeState, error) {
+	rows, err := r.q.KubernetesScopes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("KubernetesScopes: %w", err)
+	}
+	out := make([]KubernetesScopeState, len(rows))
+	for i, row := range rows {
+		out[i] = KubernetesScopeState{Scope: row.Scope, ConnectorID: row.ConnectorID, KubeSystemUID: row.KubeSystemUid}
+	}
+	return out, nil
+}
+
 func (r *PGRepo) QuarantinedKubernetesPods(ctx context.Context, id, scope string) ([]string, error) {
 	return r.q.QuarantinedKubernetesPods(ctx, sqlcgen.QuarantinedKubernetesPodsParams{ConnectorID: id, Scope: scope})
 }

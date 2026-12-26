@@ -224,6 +224,8 @@ type Handler struct {
 	assetFacets     AssetFacetReader      // get_asset_summary's facets and tag_values; nil => refused
 	workloads       asset.WorkloadReacher // a workload's reach through its pods; nil => a workload's blast radius reads unmeasured
 	queueClusters   finding.QueueClusters // list_findings' cluster argument; nil => cluster is refused
+	// clusterCoverage is managed-cluster Kubernetes coverage; nil => it reads unknown.
+	clusterCoverage ClusterCoverageReader
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
@@ -243,7 +245,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"On a package, advisory_check.state other than checked (not_checked: the advisory match has NOT REACHED it yet; not_checkable; other_feed; unknown) means risk_known is false: 0 findings is not clean; on a github_repo, advisory_check counts its SBOM packages not checked (not_checked of packages), and any of them makes its risk_known false. " +
 			"On an AWS IAM role or user, admin_known false means its admin signal is UNKNOWN (a policy, boundary or SCP was not fully read), never 'not admin'; is_admin is present only beside admin_known true, and admin_denies names the narrow Denies an admin holds (a region lock, a guardrail); admin_unless_scp true (beside admin_known false) means its own and boundary policies grant admin and only the unread SCPs keep it unknown: admin unconfirmed, never admin; admin_grant true (beside admin_known false) means its own policies hold an admin-wide grant, unconfirmed (SCP-gated when admin_unless_scp is also true), the same two fields get_identity_summary counts unconfirmed admins by. " + fixLocationDescription +
 			" " + knowledgeDescription + " " + precedentsDescription + " " + locationsDescription + " " + packageFindingsDescription +
-			" " + assetPageDescription + " The integration point for external triage tools.",
+			" " + assetPageDescription + " " + clusterCoverageDescription + " The integration point for external triage tools.",
 		InputSchema: objSchema(map[string]any{
 			"asset_id":        strProp("the asset id"),
 			"direction":       map[string]any{"type": "string", "enum": blastDirections, "description": "the walk blast_radius and reachable read: attack (default), in (what reaches this asset: the asset page's Reached by), out or both"},
@@ -278,6 +280,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			h.addLocations(ctx, out, a)
 			h.addFootprint(ctx, out, a)
 			h.addPackageFindings(ctx, out, a)
+			h.addClusterCoverage(ctx, out, a)
 			if withChanges {
 				h.addChanges(ctx, out, id)
 			}

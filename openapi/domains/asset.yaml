@@ -94,6 +94,32 @@ components:
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
 
+    getKubernetesCoverage:
+      get:
+        operationId: getKubernetesCoverage
+        tags: [assets]
+        summary: Whether a Kubernetes connector reads inside each managed cluster
+        description: >-
+          Derived on every read, never stored. An EKS, GKE, AKS or OKE cluster is covered only when a
+          k8s_cluster a Kubernetes connector wrote proves the same physical cluster (the OIDC issuer, or
+          for GKE the issuer naming the cluster), that connector owns the scope with the same verified
+          kube-system UID, is enabled, its last sync is healthy, and the listing is current. A matching
+          cluster_name alone proves nothing. Uncovered clusters come first: their workloads, pods, RBAC and
+          images were not read, which is unknown, never "runs nothing". The asset page, the Connectors and
+          Posture pages, MCP get_asset_context and list_connectors read the same rows.
+        parameters:
+          - { name: cluster_id, in: query, required: false, description: 'Keep only this cluster.', schema: { type: string } }
+          - { name: uncovered, in: query, required: false, description: 'true keeps only uncovered clusters.', schema: { type: string, enum: ['true', 'false'] } }
+        responses:
+          '200':
+            description: Each managed cluster's coverage, uncovered first.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/KubernetesCoverage' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '503': { $ref: '../openapi.yaml#/components/responses/ServiceUnavailable' }
+
     getAssetsSummary:
       get:
         operationId: getAssetsSummary
@@ -458,6 +484,37 @@ components:
         values:
           type: array
           items: { $ref: '#/components/schemas/AssetFacetValue' }
+    KubernetesCoverage:
+      type: object
+      required: [clusters, total, uncovered, truncated]
+      properties:
+        clusters:
+          type: array
+          items: { $ref: '#/components/schemas/KubernetesCoverageRow' }
+        total: { type: integer, description: 'Managed clusters in the report, before any filter.' }
+        uncovered: { type: integer, description: 'Managed clusters no Kubernetes connector reads inside, before any filter.' }
+        truncated: { type: boolean, description: 'The cluster read hit its cap; more clusters exist and are not listed.' }
+    KubernetesCoverageRow:
+      type: object
+      required: [cluster_id, name, type, account_id, region, covered, state, detail]
+      properties:
+        cluster_id: { type: string }
+        name: { type: string }
+        type: { type: string, description: 'eks_cluster, gke_cluster, azure_aks_cluster or oci_oke_cluster.' }
+        account_id: { type: string }
+        region: { type: string }
+        covered: { type: boolean }
+        state: { type: string, enum: [covered, no_connector, listing_failed, connector_disabled] }
+        reason:
+          type: string
+          description: >-
+            Absent when covered: "no Kubernetes connector for this cluster", "connector present but last
+            listing failed or partial" or "connector disabled".
+        detail: { type: string, description: 'What was observed.' }
+        guidance: { type: string, description: 'What to do; absent when covered.' }
+        connector_id: { type: string, description: 'The Kubernetes connector the state is about, when one maps.' }
+        connector_name: { type: string }
+        scope: { type: string, description: 'The cluster_name prefix of its Kubernetes asset IDs, when a listing maps.' }
     AssetSummary:
       type: object
       description: Inventory counts total, by provider, and by type (drives the filter UI).

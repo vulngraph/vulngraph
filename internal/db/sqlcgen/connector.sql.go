@@ -288,6 +288,40 @@ func (q *Queries) KubernetesScopeOwner(ctx context.Context, scope string) (strin
 	return owner, err
 }
 
+const kubernetesScopes = `-- name: KubernetesScopes :many
+SELECT scope, COALESCE(connector_id::text, '')::text AS connector_id, kube_system_uid
+FROM kubernetes_inventory_scopes ORDER BY scope
+`
+
+type KubernetesScopesRow struct {
+	Scope         string
+	ConnectorID   string
+	KubeSystemUid string
+}
+
+// Every Kubernetes inventory scope, with the connector that owns it (” once
+// that connector is deleted) and the kube-system UID its listing verified
+// (” until one has).
+func (q *Queries) KubernetesScopes(ctx context.Context) ([]KubernetesScopesRow, error) {
+	rows, err := q.db.Query(ctx, kubernetesScopes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KubernetesScopesRow
+	for rows.Next() {
+		var i KubernetesScopesRow
+		if err := rows.Scan(&i.Scope, &i.ConnectorID, &i.KubeSystemUid); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAWSOrgAccounts = `-- name: ListAWSOrgAccounts :many
 SELECT a.org_connector_id, a.account_id, a.name, a.email, a.aws_state, a.ou_path,
        a.status, a.status_detail, COALESCE(a.child_connector_id::text, '')::text AS child_connector_id,

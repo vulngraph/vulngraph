@@ -21,6 +21,7 @@ import { timeAgo } from "../lib/format";
 import { HEALTH_LABEL, HEALTH_TONE, countConnectorHealth, lastFullReads, syncFailureAdvice, type ConnectorHealth } from "../lib/connectorHealth";
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { ConnectorEnvironment } from "../components/ConnectorEnvironment";
+import { UncoveredClusters } from "../components/KubernetesCoverage";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
 import { KubernetesAccessGuide, KubernetesTestPanel } from "../components/KubernetesConnector";
 
@@ -46,6 +47,8 @@ export function ConnectorsSection() {
   return (
     <div>
       {isAdmin && <CreateConnectorForm />}
+
+      <UncoveredClusters />
 
       {all.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-3">

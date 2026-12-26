@@ -18,6 +18,15 @@ func TestEdgeReadCaps(t *testing.T) {
 	require.Contains(t, into, fmt.Sprintf("LIMIT %d", graphschema.MaxDependentEdges+1))
 	require.Contains(t, into, "ORDER BY src_id, edge_type")
 	require.NotContains(t, edgesOutBatchQuery("?"), "LIMIT", "EdgesOutBatch's callers read every edge")
+	// The page reads return, per id, exactly what the per-id reads return.
+	intoBatch := edgesIntoTypesBatchQuery("?", "?")
+	require.Contains(t, intoBatch, fmt.Sprintf("ORDER BY dst_id, src_id, edge_type LIMIT %d BY dst_id", graphschema.MaxDependentEdges+1))
+	outBatch := edgesOutTypesBatchQuery("?", "?")
+	require.NotContains(t, outBatch, "LIMIT", "EdgesOut is uncapped")
+	require.Contains(t, outBatch, readOwnWrites, "EdgesOut's exposure answer reads acknowledged writes")
+	for _, q := range []string{intoBatch, outBatch} {
+		require.Contains(t, q, graphschema.EdgeFreshnessCond)
+	}
 }
 
 // A defined_in row written for a mere identifier mention, before mentions

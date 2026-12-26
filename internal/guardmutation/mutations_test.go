@@ -15845,6 +15845,58 @@ var mutations = []Mutation{
 		New:  "\treturn strings.Join(strings.FieldsFunc(strings.ToLower(summary), func(r rune) bool { return r == ' ' || r == '_' || r == '-' }), \" \")",
 		Why:  "app-admin and app_admin digest the same, so an approval of one applies to the other",
 	},
+	{
+		Guard: "TestEnrichBatch_ReadsAreConstantPerPage", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/service_batch.go",
+		Old:  "\ts.preloadPage(ctx, rows)\n",
+		New:  "",
+		Why:  "an enrich page reads each resource's asset row and six safety edge sets one resource at a time",
+	},
+	{
+		Guard: "TestEnrichBatch_FailedPageReadIsUnknownForEveryResource", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/page_preload.go",
+		Old:  "\t\tcase err != nil:\n\t\t\tpagePrime(ctx, s.safety, \"get\", id, asset.Asset{}, fmt.Errorf(\"seed rows: %w\", err))\n",
+		New:  "\t\tcase err != nil:\n",
+		Why:  "a failed page row read sends every finding back to read its row alone, against the store that just failed",
+	},
+	{
+		Guard: "TestBlastRadius_HeldSeedRowIsNotReadAgain", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_blast.go",
+		Old:  "\tseed, held := CurrentRow(ctx, seedID)\n",
+		New:  "\tseed, held := Asset{}, false\n",
+		Why:  "every full blast walk re-reads the wide seed row its caller already holds",
+	},
+	{
+		Guard: "TestCrossCluster_PageCountsItsChecksAtOnce", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_graph.go",
+		Old:  "\tb, ok := c.Findings.(crossClusterBatchCounter)\n",
+		New:  "\tb, ok := crossClusterBatchCounter(nil), false\n",
+		Why:  "an enrich page counts each of its checks in its own systemic-count query",
+	},
+	{
+		Guard: "TestIdentityHygiene_PageReadsFederationAtOnce", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_identity.go",
+		Old:  "\tb, ok := h.Edges.(identityPageEdges)\n",
+		New:  "\tb, ok := identityPageEdges(nil), false\n",
+		Why:  "every privilege-escalation role of a page reads its federated edges and humans on its own",
+	},
+	{
+		Guard: "TestCrossCluster_FailedPageCountIsNotAZero", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_graph.go",
+		Old:  "\t\t\t\tMsg(\"cross cluster: page count failed; each finding counts its own check\")\n\t\t\tcontinue\n",
+		New: "\t\t\t\tMsg(\"cross cluster: page count failed; each finding counts its own check\")\n" +
+			"\t\t\tc.mu.Lock()\n\t\t\tif c.cache == nil {\n\t\t\t\tc.cache = make(map[string]crossClusterEntry)\n\t\t\t}\n" +
+			"\t\t\tfor _, check := range checks {\n\t\t\t\tc.cache[source+\"\\x00\"+check] = crossClusterEntry{count: 0, expires: now.Add(crossClusterCacheTTL)}\n\t\t\t}\n" +
+			"\t\t\tc.mu.Unlock()\n\t\t\tcontinue\n",
+		Why: "a failed page count is cached as 0 resources for 30 minutes: every systemic check reads as not systemic",
+	},
+	{
+		Guard: "TestIdentityHygiene_CappedRoleReadsItsOwnEdges", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_identity.go",
+		Old:  "\t\tif len(byRole[role]) > graphschema.MaxDependentEdges {\n",
+		New:  "\t\tif len(byRole[role]) > graphschema.MaxDependentEdges*1000 {\n",
+		Why:  "a role whose federated edges the page read cut is answered from the cut read, missing a human without MFA",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

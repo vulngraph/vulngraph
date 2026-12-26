@@ -53,3 +53,15 @@ func TestWorkloadBlast(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, asset.BlastUnwalkableReason(err), "no pod is unmeasured, never 0")
 }
+
+// An enrichment holding the seed row (asset.WithCurrentRow) does not read it
+// again to learn whether it is a workload.
+func TestWorkloadBlast_HeldSeedRowIsNotReadAgain(t *testing.T) {
+	role := asset.Asset{ID: "prod/clusterrole/payments-secrets-reader", Type: "k8s_cluster_role"}
+	g := fakeGraph{pods: []asset.Asset{ownedPod}, reach: []asset.Asset{role}, outReach: []asset.Asset{role}}
+	wb := NewWorkloadBlast(seedRows{}, NewWorkloadReach(g))
+	br, ok, err := wb.WorkloadBlastRadius(asset.WithCurrentRow(context.Background(), deployment), deployment.ID, deployment.Type)
+	require.NoError(t, err)
+	require.True(t, ok, "answered from the held row; the empty reader would say not found")
+	require.Equal(t, 1, br.ReachableCount())
+}

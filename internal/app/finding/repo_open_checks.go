@@ -3,11 +3,13 @@ package finding
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 // distinctCheckIDs lists unique check_ids with at least one currently OPEN
@@ -167,4 +169,69 @@ func (r *CHRepo) CountByCheckID(ctx context.Context, source, checkID string) (in
 		return 0, fmt.Errorf("CountByCheckID: %w", err)
 	}
 	return int(n), nil
+}
+
+// countsByCheckIDsQuery is countByCheckID for many checks of one source at
+// once: each check's count is the same distinct current open resources.
+// placeholders is a db.CHIn list, bound twice after the source twice.
+func countsByCheckIDsQuery(placeholders string) string {
+	return fmt.Sprintf(openFindingsCTE,
+		"WHERE source = ? AND cityHash64(id) IN (SELECT cityHash64(id) FROM findings WHERE source = ? AND check_id IN ("+placeholders+"))",
+		"check_id IN ("+placeholders+")") +
+		` SELECT check_id, uniqExact(resource_id) FROM open_findings WHERE resource_id != '' GROUP BY check_id`
+}
+
+// countsByCheckIDsBatch bounds the checks one CountsByCheckIDs query counts.
+const countsByCheckIDsBatch = 32
+
+// CountsByCheckIDs is CountByCheckID for many check ids of one source, at
+// most countsByCheckIDsBatch checks a read. A check with no current open
+// resource is 0.
+func (r *CHRepo) CountsByCheckIDs(ctx context.Context, source string, checkIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(checkIDs))
+	if source == "" {
+		for _, c := range checkIDs {
+			out[c] = 0
+		}
+		return out, nil
+	}
+	// Each query holds the union of its checks' candidate sets in memory, and
+	// the client semaphore bounds query count, not bytes: a few checks a query.
+	var batches [][]string
+	for chunk := range slices.Chunk(checkIDs, countsByCheckIDsBatch) {
+		b, err := dbutil.CHStringBatches(chunk)
+		if err != nil {
+			return nil, fmt.Errorf("CountsByCheckIDs: %w", err)
+		}
+		batches = append(batches, b...)
+	}
+	for _, batch := range batches {
+		placeholders, ids := dbutil.CHIn(batch)
+		args := append([]any{source, source}, ids...)
+		args = append(args, ids...)
+		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+			for rows.Next() {
+				var (
+					check string
+					n     uint64
+				)
+				if err := rows.Scan(&check, &n); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				out[check] = int(n)
+			}
+			return rows.Err()
+		}, countsByCheckIDsQuery(placeholders), args...)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("CountsByCheckIDs: %w", err)
+		}
+		for _, c := range batch {
+			if _, ok := out[c]; !ok {
+				out[c] = 0
+			}
+		}
+	}
+	return out, nil
 }

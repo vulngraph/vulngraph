@@ -747,6 +747,24 @@ func (f *fakeRepo) EdgesOutBatch(_ context.Context, srcIDs []string, edgeType st
 	return out, nil
 }
 
+func (f *fakeRepo) EdgesOutTypesBatch(ctx context.Context, srcIDs, edgeTypes []string) ([]Edge, error) {
+	var out []Edge
+	for _, typ := range edgeTypes {
+		edges, _ := f.EdgesOutBatch(ctx, srcIDs, typ)
+		out = append(out, edges...)
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) EdgesIntoTypesBatch(ctx context.Context, dstIDs, edgeTypes []string) ([]Edge, error) {
+	var out []Edge
+	for _, id := range dstIDs {
+		edges, _ := f.EdgesIntoTypes(ctx, id, edgeTypes)
+		out = append(out, edges...)
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) CurrentHashesByConnector(_ context.Context, connectorID string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, a := range f.assets {

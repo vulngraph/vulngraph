@@ -32,6 +32,7 @@ type Repo interface {
 	OpenResourceCounts(ctx context.Context, pairs []ControlCheck, excl []ExcludedScope) (byControl, byCheck map[string]ResourceCount, err error)
 	OpenGradeCounts(ctx context.Context, pairs []ControlCheck, excluded []ControlCheckResource, excl []ExcludedScope) (map[ControlCheck]GradeCounts, error)
 	CountByCheckID(ctx context.Context, source, checkID string) (int, error)
+	CountsByCheckIDs(ctx context.Context, source string, checkIDs []string) (map[string]int, error)
 	OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error)
 	UnenrichedCounts(ctx context.Context) ([]SeverityCount, error)
 	MustFixCoverage(ctx context.Context) ([]ClassificationCoverage, error)
@@ -520,4 +521,14 @@ func (s *Service) CountByCheckID(ctx context.Context, source, checkID string) (i
 		return 0, fmt.Errorf("CountByCheckID: %w", err)
 	}
 	return n, nil
+}
+
+// CountsByCheckIDs is CountByCheckID for many check ids of one source in one
+// read: an enrich page's CrossCluster counts together.
+func (s *Service) CountsByCheckIDs(ctx context.Context, source string, checkIDs []string) (map[string]int, error) {
+	out, err := s.repo.CountsByCheckIDs(ctx, source, checkIDs)
+	if err != nil {
+		return nil, fmt.Errorf("CountsByCheckIDs: %w", err)
+	}
+	return out, nil
 }

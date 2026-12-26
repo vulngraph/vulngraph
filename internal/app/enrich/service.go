@@ -202,7 +202,9 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 	if f.AlertOnly() {
 		return Score{}, fmt.Errorf("Enrich: %s: %w", f.ID, ErrAlertOnly)
 	}
-	prepared, err := s.prepare(withPageMemo(ctx), f, s.scoringSources(ctx, []finding.Finding{f}))
+	page := withPageMemo(ctx)
+	s.preloadPage(page, []finding.Finding{f})
+	prepared, err := s.prepare(page, f, s.scoringSources(ctx, []finding.Finding{f}))
 	if err != nil {
 		return Score{}, err
 	}

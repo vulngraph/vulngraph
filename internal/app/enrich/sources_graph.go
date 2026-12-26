@@ -3,10 +3,12 @@ package enrich
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // ResourceFindings supplies the open peer evidence required by the three scorers.
@@ -294,6 +296,58 @@ type CrossCluster struct {
 }
 
 func (*CrossCluster) Name() string { return sourceCrossCluster }
+
+// crossClusterBatchCounter counts many checks of one source in one read.
+// finding.Service implements it.
+type crossClusterBatchCounter interface {
+	CountsByCheckIDs(ctx context.Context, source string, checkIDs []string) (map[string]int, error)
+}
+
+// preloadPage counts, in one read per source, every check of the page that
+// has no live count yet, so the page's findings each find theirs cached
+// instead of counting it alone. A failed read caches nothing: the count is
+// shared beyond this page, so each finding then counts its own check and an
+// error stays that finding's unmeasured source, never a 0.
+func (c *CrossCluster) preloadPage(ctx context.Context, rows []finding.Finding) {
+	b, ok := c.Findings.(crossClusterBatchCounter)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	missing := map[string][]string{}
+	c.mu.Lock()
+	for _, f := range rows {
+		if f.CheckID == "" || f.Source == "" {
+			continue
+		}
+		key := f.Source + "\x00" + f.CheckID
+		if e, ok := c.cache[key]; ok && now.Before(e.expires) {
+			continue
+		}
+		if !slices.Contains(missing[f.Source], f.CheckID) {
+			missing[f.Source] = append(missing[f.Source], f.CheckID)
+		}
+	}
+	c.mu.Unlock()
+	for source, checks := range missing {
+		counts, err := b.CountsByCheckIDs(ctx, source, checks)
+		if err != nil {
+			log.FromContext(ctx).Debug().Err(err).Str("source", source).
+				Msg("cross cluster: page count failed; each finding counts its own check")
+			continue
+		}
+		c.mu.Lock()
+		if c.cache == nil {
+			c.cache = make(map[string]crossClusterEntry)
+		}
+		for _, check := range checks {
+			if n, ok := counts[check]; ok {
+				c.cache[source+"\x00"+check] = crossClusterEntry{count: n, expires: now.Add(crossClusterCacheTTL)}
+			}
+		}
+		c.mu.Unlock()
+	}
+}
 
 func (c *CrossCluster) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
 	if f.CheckID == "" || f.Source == "" {

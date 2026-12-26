@@ -320,7 +320,9 @@ type soakReport struct {
 var soakQueues = []string{queueSync, queueEnrich, queueCorrelate, queueGraph}
 
 func soakQueueCounts(ctx context.Context, pool *pgxpool.Pool) (map[string]int, int, error) {
-	rows, err := pool.Query(ctx, `SELECT queue,state,count(*) FROM river_job GROUP BY queue,state`)
+	// envelopeQueueStatesQ: an enrich_batch wakeup cancelled only because a
+	// proven higher-priority successor replaced it is neither work nor a failure.
+	rows, err := pool.Query(ctx, envelopeQueueStatesQ, soakQueues)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -338,6 +340,7 @@ func soakQueueCounts(ctx context.Context, pool *pgxpool.Pool) (map[string]int, i
 		switch state {
 		case "completed":
 			completed += n
+		case "priority_promoted", "future_periodic":
 		case "cancelled", "discarded":
 			return nil, 0, fmt.Errorf("%d %s jobs in %s", n, state, queue)
 		default:
@@ -367,6 +370,29 @@ func waitSoakQueues(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queue
 		select {
 		case <-ctx.Done():
 			t.Fatal("queues did not drain: ", pending, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+// waitSoakDrained waits for every soak queue to drain and for no finding to
+// remain pending in enrichwork: a page's findings wait in enrichment_pending
+// between wakeups, so empty queues alone can look drained with work left.
+func waitSoakDrained(t *testing.T, ctx context.Context, pool *pgxpool.Pool, peak map[string]int) int {
+	t.Helper()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		completed := waitSoakQueues(t, ctx, pool, soakQueues, peak)
+		var pending int
+		require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM enrichment_pending").Scan(&pending))
+		peak["enrichment_pending"] = max(peak["enrichment_pending"], pending)
+		if pending == 0 {
+			return completed
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("enrichment pending did not drain: ", pending, ctx.Err())
 		case <-ticker.C:
 		}
 	}

@@ -222,7 +222,8 @@ func TestEnrichBatch_PageSharesRepeatedReads(t *testing.T) {
 
 	assert.Equal(t, 13, before.reads["blast_walk"], "alone, every finding on a walkable resource walks it")
 	assert.Equal(t, 3, after.reads["blast_walk"], "one walk per walkable resource; the package is never walked")
-	assert.Equal(t, 4, after.reads["get"], "one row read per resource on the page, a missing one included")
+	assert.Zero(t, after.reads["get"], "no resource's row is read on its own")
+	assert.Equal(t, 1, after.reads["by_ids"], "every resource's row, a missing one included, in one read")
 	assert.Equal(t, 72, before.reads["lineage_sources"], "alone, each package finding read its lineage six times")
 	assert.Equal(t, 3, after.reads["lineage_sources"], "the page reads runs_package, depends_on and runs_image once")
 	t.Logf("reads per page: %d before, %d after (%v → %v)", before.total(), after.total(), before.reads, after.reads)

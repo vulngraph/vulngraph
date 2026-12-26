@@ -56,6 +56,19 @@ func (s *Service) ExposureAssess(ctx context.Context, a Asset) (string, Exposure
 	if err != nil {
 		return ExposureTierUnknown, ExposureUnknownReadFailed, fmt.Errorf("ExposureTier: %w", err)
 	}
+	sweep := func() (Sweep, error) { return s.repo.LatestSweep(ctx, ExposureReachabilityRule) }
+	written := func() (time.Time, error) { return s.repo.AssetWrittenAt(ctx, a.ID) }
+	tier, why, err := s.exposureVerdict(a, edges, sweep, written)
+	if err != nil {
+		return tier, why, fmt.Errorf("ExposureTier: %w", err)
+	}
+	return tier, why, nil
+}
+
+// exposureVerdict is the exposure rule over what ExposureAssess reads. The
+// sweep marker and the row's write time are read only when the rule gets to
+// them, so a read that is not needed is never made.
+func (s *Service) exposureVerdict(a Asset, edges []Edge, readSweep func() (Sweep, error), readWritten func() (time.Time, error)) (string, ExposureUnknown, error) {
 	if tier := ExposureEdgesTier(edges); tier != PublicAccessNone {
 		return tier, "", nil
 	}
@@ -65,9 +78,9 @@ func (s *Service) ExposureAssess(ctx context.Context, a Asset) (string, Exposure
 	if ExposureClaimed(a) {
 		return ExposureTierUnknown, ExposureUnknownClaimed, nil
 	}
-	sweep, err := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
+	sweep, err := readSweep()
 	if err != nil {
-		return ExposureTierUnknown, ExposureUnknownNoSweep, fmt.Errorf("ExposureTier: %w", err)
+		return ExposureTierUnknown, ExposureUnknownNoSweep, err
 	}
 	if !SweepFresh(sweep, s.now()) {
 		return ExposureTierUnknown, ExposureUnknownNoSweep, nil
@@ -78,9 +91,9 @@ func (s *Service) ExposureAssess(ctx context.Context, a Asset) (string, Exposure
 	if slices.Contains(ephemeralTypes, a.Type) && a.LastSeen.Before(sweep.ViewVersion.Add(-ephemeralLivenessWindow+exposureClockSkew)) {
 		return ExposureTierUnknown, ExposureUnknownEphemeralGone, nil
 	}
-	written, err := s.repo.AssetWrittenAt(ctx, a.ID)
+	written, err := readWritten()
 	if err != nil {
-		return ExposureTierUnknown, ExposureUnknownReadFailed, fmt.Errorf("ExposureTier: %w", err)
+		return ExposureTierUnknown, ExposureUnknownReadFailed, err
 	}
 	if written.IsZero() || !written.Before(sweep.ViewVersion.Add(-exposureClockSkew)) {
 		if FirstSeenAfterView(a, sweep.ViewVersion) {
@@ -89,6 +102,61 @@ func (s *Service) ExposureAssess(ctx context.Context, a Asset) (string, Exposure
 		return ExposureTierUnknown, ExposureUnknownRewritten, nil
 	}
 	return PublicAccessNone, "", nil
+}
+
+// ExposureAssessment is one asset's exposure tier and, when the tier is
+// unknown, why (ExposureAssess).
+type ExposureAssessment struct {
+	Tier string
+	Why  ExposureUnknown
+}
+
+// ExposureAssessByIDs is ExposureAssessByID for many ids in a fixed number of
+// reads: the rows, their exposure edges, the sweep marker and the rows' write
+// times, each read once for all of them. Every id is in the answer; one no
+// asset row names is ExposureUnknownNotInInventory. Any failed read fails the
+// whole call, so no id reads as an answer on partial evidence.
+func (s *Service) ExposureAssessByIDs(ctx context.Context, ids []string) (map[string]ExposureAssessment, error) {
+	out := make(map[string]ExposureAssessment, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.repo.ByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ExposureAssessByIDs: %w", err)
+	}
+	edges, err := s.repo.ExposureEdgesBatch(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ExposureAssessByIDs: %w", err)
+	}
+	sweep, sweepErr := s.repo.LatestSweep(ctx, ExposureReachabilityRule)
+	if sweepErr != nil {
+		return nil, fmt.Errorf("ExposureAssessByIDs: %w", sweepErr)
+	}
+	written, err := s.repo.AssetsWrittenAt(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ExposureAssessByIDs: %w", err)
+	}
+	bySrc := map[string][]Edge{}
+	for _, e := range edges {
+		bySrc[e.SrcID] = append(bySrc[e.SrcID], e)
+	}
+	found := make(map[string]Asset, len(rows))
+	for _, a := range rows {
+		found[a.ID] = a
+	}
+	for _, id := range ids {
+		a, ok := found[id]
+		if !ok {
+			out[id] = ExposureAssessment{Tier: ExposureTierUnknown, Why: ExposureUnknownNotInInventory}
+			continue
+		}
+		tier, why, _ := s.exposureVerdict(a, bySrc[id],
+			func() (Sweep, error) { return sweep, nil },
+			func() (time.Time, error) { return written[id], nil })
+		out[id] = ExposureAssessment{Tier: tier, Why: why}
+	}
+	return out, nil
 }
 
 // ExposureAssessByID is ExposureAssess for the asset id names. An id no asset

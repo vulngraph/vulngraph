@@ -28,6 +28,32 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// The two snapd entries a production Ubuntu 24.04 host's AWS:Application
+// list carries: the deb, and the snap snapd installs itself as. The snap is
+// never read as a package, with or without its deb twin.
+func TestSSMEntryPackage_SnapIsNotADeb(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	debEntry := map[string]string{"Name": "snapd", "PackageId": "snapd_2.78+ubuntu24.04_amd64.deb", "Version": "2.78+ubuntu24.04", "Architecture": "x86_64", "ApplicationType": "devel"}
+	snapEntry := map[string]string{"Name": "snapd", "PackageId": "pkg:snap/canonical**/snapd@2.78", "Version": "2.78", "Architecture": "", "Publisher": "canonical**", "ApplicationType": "admin"}
+
+	_, ok := ssmEntryPackage(noble, snapEntry)
+	require.False(t, ok, "a snap never becomes a deb purl")
+	deb, ok := ssmEntryPackage(noble, debEntry)
+	require.True(t, ok)
+	require.Equal(t, "pkg:deb/ubuntu/snapd@2.78+ubuntu24.04", pkginventory.PURL(deb.pkg))
+
+	fake := &fakeSSM{
+		nodes:    []ssmtypes.InstanceInformation{linuxNode("i-noble", "Ubuntu", "24.04")},
+		entries:  map[string][]map[string]string{"i-noble": {debEntry, snapEntry}},
+		captured: map[string]string{"i-noble": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)},
+		pageSize: 50,
+	}
+	got, err := collectSSMInventory(context.Background(), fake, newInventoryCache(), freshBudget(), "acct/eu-west-1", allAdvisory, time.Now())
+	require.NoError(t, err)
+	require.Len(t, got["i-noble"].pkgs, 1)
+	require.Equal(t, "2.78+ubuntu24.04", got["i-noble"].pkgs[0].Version)
+}
+
 // One deb name at two versions is dpkg's package and another installer's:
 // the snap-installed snapd (2.78) beside the deb (2.78+ubuntu24.04) raised
 // every snapd finding twice on the host. Only dpkg's entry is kept; what the

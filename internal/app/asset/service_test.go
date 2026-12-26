@@ -63,8 +63,9 @@ type fakeRepo struct {
 	writtenErr error
 	// firstSeenErr fails AssetFirstSeen.
 	firstSeenErr error
-	// sweepReads counts LatestSweep calls, firstSeenReads AssetFirstSeen calls.
-	sweepReads, firstSeenReads int
+	// sweepReads counts LatestSweep calls, firstSeenReads AssetFirstSeen calls,
+	// writtenBatchReads AssetsWrittenAt calls.
+	sweepReads, firstSeenReads, writtenBatchReads int
 }
 
 func newFakeRepo() *fakeRepo {
@@ -283,6 +284,24 @@ func (f *fakeRepo) RecordSweep(context.Context, string, time.Time) error { retur
 
 func (f *fakeRepo) AssetWrittenAt(_ context.Context, id string) (time.Time, error) {
 	return f.written[id], f.writtenErr
+}
+
+func (f *fakeRepo) ExposureEdgesBatch(ctx context.Context, ids []string) ([]Edge, error) {
+	return f.EdgesOutBatch(ctx, ids, "exposed_to_internet")
+}
+
+func (f *fakeRepo) AssetsWrittenAt(_ context.Context, ids []string) (map[string]time.Time, error) {
+	f.writtenBatchReads++
+	if f.writtenErr != nil {
+		return nil, f.writtenErr
+	}
+	out := map[string]time.Time{}
+	for _, id := range ids {
+		if w, ok := f.written[id]; ok && !w.IsZero() {
+			out[id] = w
+		}
+	}
+	return out, nil
 }
 
 // AssetFirstSeen reads the stored asset's first-seen time (FirstSeen). A

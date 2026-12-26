@@ -3,6 +3,7 @@ package enrich
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,8 +18,53 @@ type workloadTier struct {
 	err  error
 }
 
-func (w workloadTier) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
-	return w.tier, w.why, w.err
+func (w workloadTier) ExposureAssessByIDs(_ context.Context, ids []string) (map[string]asset.ExposureAssessment, error) {
+	if w.err != nil {
+		return nil, w.err
+	}
+	out := map[string]asset.ExposureAssessment{}
+	for _, id := range ids {
+		out[id] = asset.ExposureAssessment{Tier: w.tier, Why: w.why}
+	}
+	return out, nil
+}
+
+// countedTier is workloadTier recording every batch it is asked for.
+type countedTier struct {
+	workloadTier
+	calls [][]string
+}
+
+func (c *countedTier) ExposureAssessByIDs(ctx context.Context, ids []string) (map[string]asset.ExposureAssessment, error) {
+	c.calls = append(c.calls, ids)
+	return c.workloadTier.ExposureAssessByIDs(ctx, ids)
+}
+
+// Every workload a page's findings run on is read in one batch, once per page:
+// a package on 200 unreachable pods costs one batched read, not one per pod,
+// and the next finding on the same pods costs none.
+func TestWorkloadExposure_ReadsTheWorkloadsOnceInOneBatch(t *testing.T) {
+	var pods []string
+	for i := range maxSupplyChainWorkloads {
+		pods = append(pods, fmt.Sprintf("pod-%d", i))
+	}
+	tier := &countedTier{workloadTier: unexposedWorkloads}
+	sc := SupplyChainExposure{Graph: fakeLineage{}, Reach: fakeReach{hops: reachNone, ok: true}, Exposure: tier}
+	ctx := withPageMemo(context.Background())
+	for range 2 {
+		exposed, unknown, err := sc.workloadExposure(ctx, pods)
+		require.NoError(t, err)
+		require.False(t, exposed)
+		require.False(t, unknown)
+	}
+	require.Len(t, tier.calls, 1, "one batched read for the page")
+	require.Len(t, tier.calls[0], len(pods))
+
+	failing := &countedTier{workloadTier: workloadTier{err: errors.New("ch down")}}
+	sc.Exposure = failing
+	_, unknown, err := sc.workloadExposure(withPageMemo(context.Background()), pods)
+	require.NoError(t, err)
+	require.True(t, unknown, "a failed batch confirms nothing")
 }
 
 // unexposedWorkloads confirms every unreachable walk: each workload's own

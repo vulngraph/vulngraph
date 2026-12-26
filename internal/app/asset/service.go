@@ -69,6 +69,8 @@ type Repo interface {
 	RecordSweep(ctx context.Context, rule string, viewVersion time.Time) error
 	LatestSweep(ctx context.Context, rule string) (Sweep, error)
 	AssetWrittenAt(ctx context.Context, id string) (time.Time, error)
+	AssetsWrittenAt(ctx context.Context, ids []string) (map[string]time.Time, error)
+	ExposureEdgesBatch(ctx context.Context, ids []string) ([]Edge, error)
 	AssetFirstSeen(ctx context.Context, id string) (time.Time, error)
 	AllEdgesForSync(ctx context.Context, proj SyncProjection) (EdgeSyncResult, error)
 	ListAllForSync(ctx context.Context, proj SyncProjection) (AssetSyncResult, error)

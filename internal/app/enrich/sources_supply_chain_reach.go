@@ -6,11 +6,14 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// WorkloadExposureReader reads one workload's exposure tier by id, by the rule
-// the finding detail uses. asset.Service implements it.
+// WorkloadExposureReader reads workloads' exposure tiers by id in one batch,
+// by the rule the finding detail uses. asset.Service implements it.
 type WorkloadExposureReader interface {
-	ExposureAssessByID(ctx context.Context, id string) (string, asset.ExposureUnknown, error)
+	ExposureAssessByIDs(ctx context.Context, ids []string) (map[string]asset.ExposureAssessment, error)
 }
+
+// workloadExposureOp keys the page memo's per-workload exposure answers.
+const workloadExposureOp = "exposure_assess_by_ids"
 
 // workloadExposure consults runtime nodes, so package reachability does not
 // require projecting every installed package membership into the graph engine.
@@ -28,6 +31,7 @@ func (s SupplyChainExposure) workloadExposure(ctx context.Context, ids []string)
 	if s.Reach == nil {
 		return false, true, nil
 	}
+	var unreached []string
 	for _, id := range ids {
 		hops, known, err := s.Reach.InternetHops(ctx, id)
 		if err != nil || !known {
@@ -37,23 +41,48 @@ func (s SupplyChainExposure) workloadExposure(ctx context.Context, ids []string)
 		if hops >= 0 {
 			return true, false, nil
 		}
-		if !s.unreachableConfirmed(ctx, id) {
+		unreached = append(unreached, id)
+	}
+	confirmed := s.unreachableConfirmed(ctx, unreached)
+	for _, id := range unreached {
+		if !confirmed[id] {
 			unknown = true
 		}
 	}
 	return false, unknown, nil
 }
 
-// unreachableConfirmed reads the workload's exposure tier, once per page, and
-// reports whether it agrees with an unreachable walk. No reader confirms
-// nothing.
-func (s SupplyChainExposure) unreachableConfirmed(ctx context.Context, id string) bool {
-	if s.Exposure == nil {
-		return false
+// unreachableConfirmed reports, per id, whether the workload's own exposure
+// read agrees with an unreachable walk. The ids the page has not read yet are
+// read in one batch, and each answer is shared with the rest of the page. No
+// reader, or a failed read, confirms nothing.
+func (s SupplyChainExposure) unreachableConfirmed(ctx context.Context, ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	if s.Exposure == nil || len(ids) == 0 {
+		return out
 	}
-	got, err := pageRead(ctx, s.Exposure, "exposure_assess_by_id", id, nil, func() (tierRead, error) {
-		t, why, err := s.Exposure.ExposureAssessByID(ctx, id)
-		return tierRead{t, why}, err
-	})
-	return confirmsUnreachable(got.tier, got.why, err == nil)
+	var missing []string
+	for _, id := range ids {
+		if a, ok := pageCached[asset.ExposureAssessment](ctx, s.Exposure, workloadExposureOp, id); ok {
+			out[id] = confirmsUnreachable(a.Tier, a.Why, true)
+			continue
+		}
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return out
+	}
+	got, err := s.Exposure.ExposureAssessByIDs(ctx, missing)
+	if err != nil {
+		return out
+	}
+	for _, id := range missing {
+		a, ok := got[id]
+		if !ok {
+			continue
+		}
+		pageKeep(ctx, s.Exposure, workloadExposureOp, id, a)
+		out[id] = confirmsUnreachable(a.Tier, a.Why, true)
+	}
+	return out
 }

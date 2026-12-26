@@ -413,10 +413,8 @@ func readInventory(ctx context.Context, client ssmInventoryAPI, pace <-chan time
 			entry.captured = parseCaptureTime(awssdk.ToString(out.CaptureTime))
 		}
 		for _, e := range out.Entries {
-			if p, ok := pkginventory.InventoryPackage(ecosystem, e["Name"], e["Version"], e["Release"], e["Epoch"], ssmApplicationType); ok {
-				// rpm's PackageId is the SOURCERPM; dpkg's is a binary file name.
-				p.SourceName = pkginventory.SourceRPMName(e["PackageId"])
-				read = append(read, ssmPackage{pkg: p, packageID: e["PackageId"]})
+			if p, ok := ssmEntryPackage(ecosystem, e); ok {
+				read = append(read, p)
 			}
 		}
 		if lastPage(out.NextToken) {
@@ -440,6 +438,28 @@ func readInventory(ctx context.Context, client ssmInventoryAPI, pace <-chan time
 type ssmPackage struct {
 	pkg       pkginventory.InstalledPackage
 	packageID string
+}
+
+// ssmSnapPackageID prefixes the PackageId SSM gives a snap
+// ("pkg:snap/canonical**/snapd@2.78").
+const ssmSnapPackageID = "pkg:snap/"
+
+// ssmEntryPackage reads one AWS:Application entry as an OS package. A snap is
+// not one: it is installed by snapd, not the distribution's package manager,
+// so the distribution's advisories do not describe it, and read as a deb it
+// would raise every advisory for its name against a version the
+// distribution never shipped.
+func ssmEntryPackage(ecosystem string, e map[string]string) (ssmPackage, bool) {
+	if strings.HasPrefix(e["PackageId"], ssmSnapPackageID) {
+		return ssmPackage{}, false
+	}
+	p, ok := pkginventory.InventoryPackage(ecosystem, e["Name"], e["Version"], e["Release"], e["Epoch"], ssmApplicationType)
+	if !ok {
+		return ssmPackage{}, false
+	}
+	// rpm's PackageId is the SOURCERPM; dpkg's is a binary file name.
+	p.SourceName = pkginventory.SourceRPMName(e["PackageId"])
+	return ssmPackage{pkg: p, packageID: e["PackageId"]}, true
 }
 
 // dpkgOnly drops, from a deb inventory, the entries dpkg did not write. dpkg

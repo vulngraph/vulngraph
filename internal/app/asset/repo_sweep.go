@@ -6,12 +6,15 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 const (
-	insertSweep    = `INSERT INTO correlate_sweeps (rule,view_version)`
-	assetWrittenAt = `SELECT max(synced_at) FROM assets WHERE id = ?` + readOwnWrites
-	assetFirstSeen = `SELECT count(), minIf(first_discovered_at, first_discovered_at > toDateTime(0)),
+	insertSweep     = `INSERT INTO correlate_sweeps (rule,view_version)`
+	assetWrittenAt  = `SELECT max(synced_at) FROM assets WHERE id = ?` + readOwnWrites
+	assetsWrittenAt = `SELECT id, max(synced_at) FROM assets WHERE id IN (%s) GROUP BY id` + readOwnWrites
+	assetFirstSeen  = `SELECT count(), minIf(first_discovered_at, first_discovered_at > toDateTime(0)),
  minIf(discovered_at, discovered_at > toDateTime(0)) FROM assets WHERE id = ?`
 	latestSweep = `SELECT view_version, completed_at FROM correlate_sweeps WHERE rule = ?
  ORDER BY completed_at DESC LIMIT 1` + readOwnWrites
@@ -47,6 +50,76 @@ func (r *CHRepo) LatestSweep(ctx context.Context, rule string) (Sweep, error) {
 	}, latestSweep, rule)
 	if err != nil {
 		return Sweep{}, fmt.Errorf("LatestSweep: %w", err)
+	}
+	return out, nil
+}
+
+// exposureEdgesBatchQuery is edgesOutBatchQuery for exposed_to_internet, read
+// after the writes this replica acknowledged, as the single-asset read is
+// (outgoingExposureEdges): a "none" must not rest on an edge it missed.
+func exposureEdgesBatchQuery(placeholders string) string {
+	return edgesOutBatchQuery(placeholders) + readOwnWrites
+}
+
+// ExposureEdgesBatch is EdgesOutBatch of exposed_to_internet for many ids,
+// one query per assetsWrittenAtBatch of them, seeing this replica's own writes.
+func (r *CHRepo) ExposureEdgesBatch(ctx context.Context, ids []string) ([]Edge, error) {
+	var edges []Edge
+	for start := 0; start < len(ids); start += assetsWrittenAtBatch {
+		ph, args := dbutil.CHIn(ids[start:min(start+assetsWrittenAtBatch, len(ids))])
+		args = append(args, "exposed_to_internet")
+		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+			for rows.Next() {
+				var (
+					e        Edge
+					propJSON string
+				)
+				if err := rows.Scan(&e.SrcID, &e.SrcType, &e.DstID, &e.DstType, &e.EdgeType, &propJSON); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				e.Properties = decodeMap(propJSON)
+				edges = append(edges, e)
+			}
+			return rows.Err()
+		}, exposureEdgesBatchQuery(ph), args...)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("ExposureEdgesBatch: %w", err)
+		}
+	}
+	return edges, nil
+}
+
+// assetsWrittenAtBatch bounds one AssetsWrittenAt and ExposureEdgesBatch IN list.
+const assetsWrittenAtBatch = 500
+
+// AssetsWrittenAt is AssetWrittenAt for many ids, one query per
+// assetsWrittenAtBatch of them. An id no row has is absent.
+func (r *CHRepo) AssetsWrittenAt(ctx context.Context, ids []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(ids))
+	for start := 0; start < len(ids); start += assetsWrittenAtBatch {
+		ph, args := dbutil.CHIn(ids[start:min(start+assetsWrittenAtBatch, len(ids))])
+		qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+			for rows.Next() {
+				var (
+					id      string
+					written time.Time
+				)
+				if err := rows.Scan(&id, &written); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				if written.Unix() > 0 {
+					out[id] = written
+				}
+			}
+			return rows.Err()
+		}, fmt.Sprintf(assetsWrittenAt, ph), args...)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("AssetsWrittenAt: %w", err)
+		}
 	}
 	return out, nil
 }

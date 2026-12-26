@@ -16893,7 +16893,7 @@ var mutations = []Mutation{
 		Guard: "TestListFindings_FlagsAScoreWalkThatMoved", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_findings.go",
 		Old:  "\t\t\tif moved {\n\t\t\t\tout[\"score_order_moved\"] = true\n",
-		New:  "\t\t\tif false {\n\t\t\t\tout[\"score_order_moved\"] = true\n",
+		New:  "\t\t\tif moved && false {\n\t\t\t\tout[\"score_order_moved\"] = true\n",
 		Why:  "a score-sorted walk whose findings were re-scored while it paged skips or repeats rows and still ends on a page that reads as the whole set",
 	},
 	{
@@ -16921,7 +16921,7 @@ var mutations = []Mutation{
 		Guard: "TestInternetReach", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/observed_exposure.go",
 		Old:  "\tif !confirmsUnreachable(m.tier, m.why, m.read) {\n",
-		New:  "\tif false {\n",
+		New:  "\tif !confirmsUnreachable(m.tier, m.why, m.read) && false {\n",
 		Why:  "the engine's unreachable answer for a row rewritten after the last sweep takes the -25 penalty, so two findings on one instance score 25 apart by when each was enriched",
 	},
 	{
@@ -16941,8 +16941,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPackageExposureUsesRuntimeReach", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_supply_chain_reach.go",
-		Old:  "\t\tif !s.unreachableConfirmed(ctx, id) {\n",
-		New:  "\t\tif false {\n",
+		Old:  "\t\tif !confirmed[id] {\n",
+		New:  "\t\tif !confirmed[id] && false {\n",
 		Why:  "a workload rewritten after the last sweep reads unreachable on the walk's stale answer, so a package it runs is classed contained",
 	},
 	{
@@ -16956,8 +16956,43 @@ var mutations = []Mutation{
 		Guard: "TestClient_Known", Pkg: "./internal/intel/osv",
 		File: "internal/intel/osv/osv.go",
 		Old:  "\t\t\tif len(res.Vulns) > 0 {\n",
-		New:  "\t\t\tif true {\n",
+		New:  "\t\t\tif len(res.Vulns) >= 0 {\n",
 		Why:  "a source name OSV names in no advisory reads as known, so an empty answer for it is taken as clean and withdraws findings",
+	},
+	{
+		Guard: "TestListFindings_FlagsAScoreWalkThatMoved", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_findings.go",
+		Old:  "\t\t\t\tmoved = true\n",
+		New:  "\t\t\t\tmoved = false\n",
+		Why:  "list_findings serves a score walk whose re-score check failed as one whose order held",
+	},
+	{
+		Guard: "TestSSMEntryPackage_SnapIsNotADeb", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/vminventory.go",
+		Old:  "\tif strings.HasPrefix(e[\"PackageId\"], ssmSnapPackageID) {\n",
+		New:  "\tif false {\n",
+		Why:  "a snap from the SSM inventory becomes a deb purl, matched against the distribution's advisories at a version it never shipped",
+	},
+	{
+		Guard: "TestWorkloadExposure_ReadsTheWorkloadsOnceInOneBatch", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_supply_chain_reach.go",
+		Old:  "\t\tpageKeep(ctx, s.Exposure, workloadExposureOp, id, a)\n",
+		New:  "",
+		Why:  "every finding on a page re-reads the exposure of the same workloads, one batch each, instead of once per page",
+	},
+	{
+		Guard: "TestWorkloadExposure_ReadsTheWorkloadsOnceInOneBatch", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_supply_chain_reach.go",
+		Old:  "\tif err != nil {\n\t\treturn out\n\t}\n",
+		New:  "\tif err != nil {\n\t\tfor _, id := range missing {\n\t\t\tout[id] = true\n\t\t}\n\t\treturn out\n\t}\n",
+		Why:  "a failed exposure read confirms every workload unreachable, so a package they run is classed contained on no evidence",
+	},
+	{
+		Guard: "TestExposureAssessByIDs_BoundedReads", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/exposure_tier.go",
+		Old:  "\tsweep, sweepErr := s.repo.LatestSweep(ctx, ExposureReachabilityRule)\n\tif sweepErr != nil {\n",
+		New:  "\tsweep, sweepErr := s.repo.LatestSweep(ctx, ExposureReachabilityRule)\n\tif false {\n",
+		Why:  "an unreadable sweep marker reads as no sweep for every workload of the batch instead of failing it",
 	},
 	{
 		Guard: "TestScoreOrderMoved", Pkg: "./internal/app/finding",
@@ -16970,7 +17005,7 @@ var mutations = []Mutation{
 		Guard: "TestOSVWorker_EmptyAnswerForAnInferredSource", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
 		Old:  "\t\tif !known[p] {\n\t\t\tunknown[p] = true\n",
-		New:  "\t\tif true {\n\t\t\tunknown[p] = true\n",
+		New:  "\t\tif !known[p] || true {\n\t\t\tunknown[p] = true\n",
 		Why:  "a backported kernel whose own OSV source leaves its version unaffected stays incomplete forever, so the findings the old binary-name question raised are never withdrawn",
 	},
 	{

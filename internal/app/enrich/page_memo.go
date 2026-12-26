@@ -53,6 +53,37 @@ func withPageMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, pageMemoKey{}, &pageMemo{entries: map[pageKey]*pageEntry{}})
 }
 
+// pageCached and pageKeep share per-id answers that a caller reads in
+// batches: pageCached returns the answer pageKeep recorded for one id on
+// this page, and the caller reads only the ids it misses, in one batch. An
+// op used here is never read through pageRead, so every entry under it is
+// complete when stored.
+func pageCached[T any](ctx context.Context, prov any, op, args string) (T, bool) {
+	var zero T
+	m, _ := ctx.Value(pageMemoKey{}).(*pageMemo)
+	if m == nil || prov == nil || reflect.ValueOf(prov).Kind() != reflect.Pointer {
+		return zero, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.entries[pageKey{prov: prov, op: op, args: args}]
+	if e == nil {
+		return zero, false
+	}
+	v, ok := e.v.(T)
+	return v, ok
+}
+
+func pageKeep(ctx context.Context, prov any, op, args string, v any) {
+	m, _ := ctx.Value(pageMemoKey{}).(*pageMemo)
+	if m == nil || prov == nil || reflect.ValueOf(prov).Kind() != reflect.Pointer || ctx.Err() != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.entries[pageKey{prov: prov, op: op, args: args}] = &pageEntry{v: v, kept: true}
+}
+
 // pageRead answers read from the page's memo, reading it once. keep says
 // which errors are answers worth sharing (nil keeps none). Without a memo on
 // ctx, or for a provider that is not a pointer, it just reads.

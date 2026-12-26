@@ -167,6 +167,7 @@ var livenessExemptAssetQueries = map[string]string{
 	"latestSweep":                "reads correlate_sweeps, not the assets table",
 	"assetFirstSeen":             "asks when the asset was first observed, to judge whether a completed correlation sweep could have held it; it reads one id's history, not inventory, and a dead asset's blast walk must still answer.",
 	"assetWrittenAt":             "asks when the asset's newest row was written, to judge whether a completed sweep could have seen it; liveness is the question's subject, not a filter on it, and a dead asset's page must still answer.",
+	"assetsWrittenAt":            "assetWrittenAt for a batch of ids (ExposureAssessByIDs): the same question, asked once for a page of workloads.",
 	"selectChangeLog":            "reads asset_change_log, a plain append-only audit log — not the assets table",
 	"assetArgMaxSelect":          "the shared by-name SELECT prefix; the gate belongs to whichever reader composes it",
 	"derivedVersionsByIDs":       "the source of selectAssetsByIDs, behind GetAsset and ByIDs. GetAsset is a by-id detail read. An asset page reached from a link, an alert or a finding must still render for a resource that has stopped being collected — that is exactly when an operator needs to see last_seen. Absence here would be a 404 that looks like the asset never existed.",

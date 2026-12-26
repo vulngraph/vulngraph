@@ -62,7 +62,10 @@ func (fx *rankedPageFixture) write(id, source string, offset int, resolved bool)
 	if resolved {
 		f.ResolvedAt = fx.version
 	}
-	require.NoError(fx.t, fx.r.Upsert(fx.ctx, []Finding{f}))
+	// Each write is stamped at its own offset, as if by another process: one
+	// repo never stamps behind its own last write (version).
+	at := fx.version
+	require.NoError(fx.t, NewCHRepo(fx.r.ch, WithClock(func() time.Time { return at })).Upsert(fx.ctx, []Finding{f}))
 }
 
 // enrichRow writes one enrichment version for id, offset seconds after base.

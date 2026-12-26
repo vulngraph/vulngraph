@@ -53,7 +53,10 @@ func TestOverviewLatestLifecycle(t *testing.T) {
 		if resolved {
 			f.ResolvedAt = version
 		}
-		require.NoError(t, repo.Upsert(ctx, []Finding{f}))
+		// Each write is stamped at its own offset, as if by another process: one
+		// repo never stamps behind its own last write (version).
+		at := version
+		require.NoError(t, NewCHRepo(ch, WithClock(func() time.Time { return at })).Upsert(ctx, []Finding{f}))
 	}
 	enrich := func(key string, score uint8, band, owner, ownerSource, env string, offset int) {
 		t.Helper()

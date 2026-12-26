@@ -32,9 +32,9 @@ The engine process holds a projection of the current row of every finding, keyed
    `first_detected_at` of its findings, and their `finding_enrichment` outputs.
 2. **The projection supplies the content of exactly that version.** A row is served only for an
    exact `(source, id, synced_at)` match; anything else is a miss, hydrated from ClickHouse as
-   today. `Upsert`, the only writer, keeps one row per identity per call and never repeats a
-   `synced_at` in a process (`TestUpsertVersionsNeverRepeat`), so a version names one row and a
-   stale projection costs bytes, never a wrong score.
+   today. `Upsert`, the only production writer, keeps one row per identity per call and never
+   repeats a `synced_at` for one repo, one per process (`TestUpsertVersionsNeverRepeat`), so a
+   version names one row and a stale projection costs bytes, never a wrong score.
 3. **Build in pages, in place.** By source in `(source, id)` key order, 4,096 findings a page with
    in-order aggregation, rows stamped with the build's generation and older ones dropped at the end:
    no single `GROUP BY` over the table (578 MB of ClickHouse memory today, about 5.8 GB at 10x) and

@@ -6109,7 +6109,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestFindingsHaveOneVersionedWriter", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/repo.go",
-		Old:  "\tnow := r.version()\n",
+		Old:  "\tnow := r.version(ctx)\n",
 		New:  "\tnow := r.now()\n",
 		Why:  "Upsert stamps the raw clock again, which can repeat a version",
 	},

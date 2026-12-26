@@ -144,8 +144,10 @@ func checkLatestRowLifecycle(t *testing.T, ctx context.Context, admin, app *db.C
 	stale := current[1]
 	stale.Severity = finding.SeverityLow
 	stale.ResolvedAt = now
-	version = now.Add(time.Second)
-	require.NoError(t, repo.Upsert(ctx, []finding.Finding{stale}))
+	// A late write of an older version comes from another process, whose
+	// repo has its own clock (a repo never stamps behind its own last write).
+	late := finding.NewCHRepo(app, finding.WithClock(func() time.Time { return now.Add(time.Second) }))
+	require.NoError(t, late.Upsert(ctx, []finding.Finding{stale}))
 	staleEnrichment := newer
 	staleEnrichment.Score = 1
 	staleEnrichment.ScoreBand = "low"

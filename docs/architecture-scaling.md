@@ -357,11 +357,16 @@ outputs (one query per source). It asks the projection for exactly those `(sourc
 triples. A row is served only on an exact match; anything else (older, newer, not held, over budget,
 engine down, a refusal) is a miss, and the page hydrates its misses from ClickHouse as it does
 today. A finding absent from the version read is deleted, as an absent row is today. The content of
-a version never changes: `Upsert` is the only writer of `findings`, it keeps one row per
-`(source, id)` in a call, and its `synced_at` never repeats in a process, even on a clock that stands
-still or steps back (`TestUpsertVersionsNeverRepeat`, `TestFindingsHaveOneVersionedWriter`). Two
-processes stamping the same nanosecond for the same finding is the one case left; the projection
-then serves one of the two rows, as `argMax` does. So a stale projection costs bytes, never a wrong
+a version never changes: `Upsert` is the only writer of `findings` in production code
+(`TestFindingsHaveOneVersionedWriter` checks `cmd`, `internal` and `pkg`; tests seed fixtures and
+migrations move whole tables), it keeps one row per `(source, id)` in a call, and the `synced_at` it
+appends never repeats for one repo, even on a clock that stands still or steps back
+(`TestUpsertVersionsNeverRepeat`). The order is per `CHRepo`, and production builds one per process
+(serve and the worker). When the clock steps back, versions run ahead of it by one nanosecond a
+write until it catches up, and a step of more than a second is logged once: for that window a
+row's `synced_at` is later than the wall clock, which only the overlaps below have to allow for.
+Two processes stamping the same nanosecond for the same finding is the one case left; the
+projection then serves one of the two rows, as `argMax` does. So a stale projection costs bytes, never a wrong
 score, and no write path has to update it.
 
 The options weighed:

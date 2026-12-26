@@ -60,7 +60,8 @@ func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 	if !reachabilityMeaningful(f) {
 		return Factor{}, false, nil
 	}
-	hops, ok, err := r.Reach.InternetHops(ctx, f.ResourceID)
+	// A none that the resource's own exposure tier does not confirm is unknown.
+	hops, ok, err := gateReachNone(r.Reach, r.Exposure).InternetHops(ctx, f.ResourceID)
 	if err != nil {
 		return Factor{}, false, err
 	}

@@ -22,6 +22,11 @@ const (
 	maxFindingsLimit     = 100
 )
 
+// scoreOrderMovedHint is what a sort=score page says when findings were
+// re-scored after its walk began.
+const scoreOrderMovedHint = "findings were re-scored after this walk's first page, so rows may have been skipped or repeated and these pages do not add up to the set; " +
+	"to enumerate it, page again with sort=detected (first-seen order, which re-scoring does not move)"
+
 var listFindingsArgs = listArgs{
 	strs:  []string{"source", "provider", "resource_id", "check_id", "ids", "cluster", "owner", "environment", "must_fix_class", "category", "q", "sort", "cursor"},
 	bools: []string{"must_fix", "safe", "include_resolved", "live_only"},
@@ -39,7 +44,8 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"Each row carries its suppression standing: is_suppressed / exception_expired are only present when suppression_known is true; " +
 			"suppression_known false means NOT MEASURED, never 'not suppressed'. " +
 			"Resolved findings are left out unless include_resolved is true. " +
-			"To enumerate a whole set (for example every must-fix finding, as the Findings Urgent tab shows), page with cursor until next_cursor is absent and the result has no response_truncated; " +
+			"To enumerate a whole set (for example every must-fix finding, as the Findings Urgent tab shows), page with sort=detected and cursor until next_cursor is absent and the result has no response_truncated: " +
+			"scores are rewritten while findings are re-scored, so a sort=score walk can skip or repeat rows, and a page that says score_order_moved true means this walk's pages do not add up to the set. " +
 			"count is the rows on this page, never the size of the set. " +
 			"A page over the response cap is shortened: response_truncated says how many rows were kept, count is then those rows, and next_cursor is left out (next_cursor_dropped) because it would skip the dropped rows, so follow its how_to_page rather than stopping. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
@@ -119,6 +125,14 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			}
 			if next := finding.NextCursor(fs, f); next != "" {
 				out["next_cursor"] = next
+			}
+			moved, err := findings.ScoreOrderMoved(ctx, f)
+			if err != nil {
+				return nil, fmt.Errorf("list_findings: %w", err)
+			}
+			if moved {
+				out["score_order_moved"] = true
+				out["how_to_enumerate"] = scoreOrderMovedHint
 			}
 			return out, nil
 		},

@@ -23,9 +23,11 @@ type ExposureTierReader interface {
 // the read is given. It lives for one finding's prepare; the tier read under
 // it is shared within the page (pageRead), never across sweeps.
 type exposureMemo struct {
-	seed  asset.Asset
-	once  sync.Once
-	value string
+	seed asset.Asset
+	once sync.Once
+	tier string
+	why  asset.ExposureUnknown // "" when tier is an answer
+	read bool                  // the tier was read without error
 }
 
 type exposureMemoKey struct{}
@@ -51,22 +53,61 @@ type tierRead struct {
 // unread tier, which leaves the check's own observation standing and adds
 // none. Under a memo the tier is read once per finding.
 func publicAccess(ctx context.Context, r ExposureTierReader, f finding.Finding) string {
+	m := exposureTierOf(ctx, r, f.ResourceID)
+	return asset.PublicAccessOf(isExposure(f), m.tier, m.read && m.why == "")
+}
+
+// exposureTierOf is the exposure read of the finding's resource, made once per
+// finding under its memo. Without a memo, a reader or the seed row for
+// resourceID it is unread (read false).
+func exposureTierOf(ctx context.Context, r ExposureTierReader, resourceID string) *exposureMemo {
 	m, _ := ctx.Value(exposureMemoKey{}).(*exposureMemo)
-	if m == nil || r == nil {
-		return asset.PublicAccessOf(isExposure(f), "", false)
+	if m == nil || r == nil || resourceID == "" || m.seed.ID != resourceID {
+		return &exposureMemo{}
 	}
 	m.once.Do(func() {
-		tier, known := "", false
-		if f.ResourceID != "" && m.seed.ID == f.ResourceID {
-			got, err := pageRead(ctx, r, "exposure_assess", f.ResourceID, nil, func() (tierRead, error) {
-				t, why, err := r.ExposureAssess(ctx, m.seed)
-				return tierRead{t, why}, err
-			})
-			tier, known = got.tier, err == nil && got.why == ""
-		}
-		m.value = asset.PublicAccessOf(isExposure(f), tier, known)
+		got, err := pageRead(ctx, r, "exposure_assess", resourceID, nil, func() (tierRead, error) {
+			t, why, err := r.ExposureAssess(ctx, m.seed)
+			return tierRead{t, why}, err
+		})
+		m.tier, m.why, m.read = got.tier, got.why, err == nil
 	})
-	return m.value
+	return m
+}
+
+// exposureGatedReach reports a resource definitively unreachable (reachNone)
+// only when the resource's own exposure read agrees: a known none (a sweep
+// evaluated the current row and found no exposure), or a type the exposure
+// rules do not evaluate, whose reach the engine alone measures. The engine's
+// answer can be older than the row (rewritten after the last sweep), and the
+// finding page then says the exposure is unknown; a penalty or a contained
+// class resting on it would make two findings on one resource disagree by
+// when each was enriched. Anything else unread is unknown, never none. Every
+// other answer passes through.
+type exposureGatedReach struct {
+	reach    ReachProvider
+	exposure ExposureTierReader
+}
+
+func (g exposureGatedReach) InternetHops(ctx context.Context, resourceID string) (int, bool, error) {
+	hops, ok, err := g.reach.InternetHops(ctx, resourceID)
+	if err != nil || !ok || hops != reachNone {
+		return hops, ok, err
+	}
+	m := exposureTierOf(ctx, g.exposure, resourceID)
+	knownNone := m.read && m.why == "" && m.tier == asset.PublicAccessNone
+	if !knownNone && (!m.read || m.why != asset.ExposureUnknownNotEvaluated) {
+		return 0, false, nil
+	}
+	return hops, true, nil
+}
+
+// gateReachNone wraps reach in exposureGatedReach; nil stays nil.
+func gateReachNone(reach ReachProvider, exposure ExposureTierReader) ReachProvider {
+	if reach == nil {
+		return nil
+	}
+	return exposureGatedReach{reach: reach, exposure: exposure}
 }
 
 // ObservedExposureNoExploitEvidence and PossibleExposureNoExploitEvidence are

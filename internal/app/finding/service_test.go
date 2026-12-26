@@ -29,6 +29,8 @@ func (f *fakeRepo) UpsertEnrichment(_ context.Context, enrichments []Enrichment)
 	return nil
 }
 
+func (*fakeRepo) EnrichedSince(context.Context, time.Time) (bool, error) { return false, nil }
+
 func (f *fakeRepo) List(_ context.Context, filter Filter) ([]Finding, error) {
 	f.filter = filter
 	return f.stored, nil

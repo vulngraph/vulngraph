@@ -66,9 +66,14 @@ var (
 	// resource in the account. Its rel is bfs_only for the same reason.
 	// defined_in records the repository that declares a resource: holding a
 	// bucket does not hand an attacker the repository that declares it.
+	// github_workflow_call ends at a job's own declaration of the reusable
+	// workflow it calls (a github_workflow_reference, a blast sink): one
+	// workflow file's jobs named the same local file 80 times, and counting
+	// the declarations as reached assets gave it the top blast band.
 	attackInertTypes = map[string]bool{
-		"owns":       true,
-		"defined_in": true,
+		"owns":                 true,
+		"defined_in":           true,
+		"github_workflow_call": true,
 	}
 	attackReverseTypes = map[string]bool{
 		"exposed_to_internet": true,

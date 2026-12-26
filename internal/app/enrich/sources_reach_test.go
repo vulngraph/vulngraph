@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -62,7 +63,8 @@ func TestInternetReach(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			factor, applied, err := InternetReach{Reach: tc.reach}.Evaluate(ctx, tc.f)
+			// The resource's own exposure is a known none, so a reachNone stands.
+			factor, applied, err := InternetReach{Reach: tc.reach, Exposure: fakeTier{tier: asset.PublicAccessNone}}.Evaluate(seeded(tc.f), tc.f)
 			if err != nil && tc.reach.err == nil {
 				t.Fatalf("unexpected err: %v", err)
 			}
@@ -84,6 +86,26 @@ func TestInternetReach(t *testing.T) {
 			if sign != tc.wantPointsSign {
 				t.Errorf("points %d sign = %d, want %d", factor.Points, sign, tc.wantPointsSign)
 			}
+		})
+	}
+
+	// The engine's reachNone can predate the resource's row. Unless the row's
+	// own exposure tier is a known none, it is no answer: no penalty, so two
+	// findings on one instance cannot differ by when each was enriched.
+	for name, tc := range map[string]struct {
+		ctx      context.Context
+		exposure ExposureTierReader
+	}{
+		"rewritten after the sweep": {seeded(reachNetworkFinding()), fakeTier{tier: asset.ExposureTierUnknown, why: asset.ExposureUnknownRewritten}},
+		"exposure unreadable":       {seeded(reachNetworkFinding()), fakeTier{err: errors.New("ch down")}},
+		"exposure possible":         {seeded(reachNetworkFinding()), fakeTier{tier: asset.PublicAccessPossible}},
+		"no exposure reader":        {seeded(reachNetworkFinding()), nil},
+		"no seed row":               {ctx, fakeTier{tier: asset.PublicAccessNone}},
+	} {
+		t.Run("unconfirmed none is unknown: "+name, func(t *testing.T) {
+			_, applied, err := InternetReach{Reach: fakeReach{reachNone, true, nil}, Exposure: tc.exposure}.Evaluate(tc.ctx, reachNetworkFinding())
+			require.NoError(t, err)
+			require.False(t, applied, "an unconfirmed none must never demote")
 		})
 	}
 

@@ -66,6 +66,10 @@ type filterAwareFindings struct {
 	called []finding.Filter
 }
 
+func (*filterAwareFindings) ScoreOrderMoved(context.Context, finding.Filter) (bool, error) {
+	return false, nil
+}
+
 func (f *filterAwareFindings) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
 	f.called = append(f.called, flt)
 	if f.errFor != "" && flt.Source == f.errFor {

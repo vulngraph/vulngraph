@@ -338,7 +338,7 @@ ORDER BY gcpSA.score DESC
 LIMIT 30
 
 // vulngraph-corpus: full_blast_radius_3hop
-MATCH p = (seed {id: $id})-[:Accesses|AccessesK8sWorkload|AccessesSecret|AssignedTo|Binds|BindsK8sWorkload|CanAssume|CanEscalateTo|ConnectedViaSG|ContainsData|DeploysTo|DeploysToService|DnsPointsTo|ExecutesAs|ExecutesAsK8sServiceAccount|ExecutesAsK8sWorkload|FederatedAccess|FederatedAccessAsset|FederatedAccessK8sWorkload|GitHubAppInstallation|GitHubGrantRepository|GitHubInstallationGrant|GitHubTokenGrant|GitHubTokenRepository|GitHubWorkflow|GitHubWorkflowCall|GitHubWorkflowToken|GrantsAccessTo|GrantsAdmin|HasRole|HoldsSecret|KeyExposedIn|MemberOf|MemberOfGroup|ProtectedBy|RunsImage|RunsImageAsset*1..3]->(reached)
+MATCH p = (seed {id: $id})-[:Accesses|AccessesK8sWorkload|AccessesSecret|AssignedTo|Binds|BindsK8sWorkload|CanAssume|CanEscalateTo|ConnectedViaSG|ContainsData|DeploysTo|DeploysToService|DnsPointsTo|ExecutesAs|ExecutesAsK8sServiceAccount|ExecutesAsK8sWorkload|FederatedAccess|FederatedAccessAsset|FederatedAccessK8sWorkload|GitHubAppInstallation|GitHubGrantRepository|GitHubInstallationGrant|GitHubTokenGrant|GitHubTokenRepository|GitHubWorkflow|GitHubWorkflowToken|GrantsAccessTo|GrantsAdmin|HasRole|HoldsSecret|KeyExposedIn|MemberOf|MemberOfGroup|ProtectedBy|RunsImage|RunsImageAsset*1..3]->(reached)
 RETURN p
 LIMIT 100
 

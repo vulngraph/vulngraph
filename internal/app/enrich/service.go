@@ -314,7 +314,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 					Msg("enrich: safety assessment panicked; left unknown")
 			}
 		}()
-		sig = assessSafety(ctx, safety, s.reach, f, seed, s.now())
+		sig = assessSafety(ctx, safety, gateReachNone(s.reach, s.exposure), f, seed, s.now())
 	}()
 	go func() {
 		defer wg.Done()
@@ -325,7 +325,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 					Msg("enrich: must-fix assessment panicked; left unknown")
 			}
 		}()
-		mustFixClass, mustFixReason = assessMustFix(ctx, f, seed, s.reach, s.blast, s.scReach, s.sso, s.rbac, s.now())
+		mustFixClass, mustFixReason = assessMustFix(ctx, f, seed, gateReachNone(s.reach, s.exposure), s.blast, s.scReach, s.sso, s.rbac, s.now())
 		mustFixReason = observedExposureReason(ctx, s.exposure, f, mustFixClass, mustFixReason)
 	}()
 	wg.Wait()

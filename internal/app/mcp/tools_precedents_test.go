@@ -21,6 +21,10 @@ type checkLister struct {
 	got    finding.Filter
 }
 
+func (*checkLister) ScoreOrderMoved(context.Context, finding.Filter) (bool, error) {
+	return false, nil
+}
+
 func (l *checkLister) List(_ context.Context, f finding.Filter) ([]finding.Finding, error) {
 	l.got = f
 	var out []finding.Finding

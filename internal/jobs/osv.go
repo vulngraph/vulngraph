@@ -37,6 +37,9 @@ type OSVQuerier interface {
 	// resolve findings on those, since an absent advisory may be a transient miss
 	// rather than a withdrawal).
 	Query(ctx context.Context, pkgs []osv.Package) (result map[osv.Package][]osv.Vuln, incomplete map[osv.Package]bool, err error)
+	// Known returns the packages OSV names in any advisory at any version: an
+	// empty answer at a version is clean only for a name OSV knows.
+	Known(ctx context.Context, pkgs []osv.Package) (map[osv.Package]bool, error)
 }
 
 // PackageStore is the slice of the asset service the advisory jobs need: one
@@ -277,14 +280,14 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// hydrate) is retried soon, not at the next daily run (osvRetryIncomplete).
 	hydrateIncomplete := len(incomplete)
 	// An unsourced kernel asked by the source its version names
-	// (distro.UbuntuKernelSource) that OSV answers with nothing has not been
-	// shown clean: the inferred name may be one OSV does not know. It is
+	// (distro.UbuntuKernelSource) that OSV answers with nothing is clean only
+	// when OSV knows the name (unknownInferredSources). Otherwise it is
 	// incomplete: never stamped scanned, never reconciled by absence.
-	for p := range purlFor {
-		if len(affected[p]) == 0 && inferredSourceOnly(p, purlFor[p], unsourced) {
-			if incomplete == nil {
-				incomplete = map[osv.Package]bool{}
-			}
+	if unknown := w.unknownInferredSources(ctx, purlFor, affected, unsourced, incomplete); len(unknown) > 0 {
+		if incomplete == nil {
+			incomplete = map[osv.Package]bool{}
+		}
+		for p := range unknown {
 			incomplete[p] = true
 		}
 	}
@@ -568,6 +571,36 @@ func raisedByQuery(f finding.Finding, q unsourcedQuestion) bool {
 		return true
 	}
 	return f.Metadata["fixed_package"] == q.binary
+}
+
+// unknownInferredSources returns the packages asked by an inferred source
+// name (inferredSourceOnly) that OSV answered with nothing and that OSV does
+// not name in any advisory. A name OSV knows answered with nothing is clean:
+// the backported kernel's own advisories leave its version unaffected, and
+// the findings the old binary-name question raised on it are withdrawn. A
+// failed check leaves every such package unknown.
+func (w *OSVWorker) unknownInferredSources(ctx context.Context, purlFor map[osv.Package][]string, affected map[osv.Package][]osv.Vuln, unsourced map[string]string, incomplete map[osv.Package]bool) map[osv.Package]bool {
+	var empty []osv.Package
+	for p := range purlFor {
+		if len(affected[p]) == 0 && !incomplete[p] && inferredSourceOnly(p, purlFor[p], unsourced) {
+			empty = append(empty, p)
+		}
+	}
+	if len(empty) == 0 {
+		return nil
+	}
+	unknown := make(map[osv.Package]bool, len(empty))
+	known, err := w.querier.Known(ctx, empty)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Int("packages", len(empty)).
+			Msg("osv: could not check inferred kernel sources — their empty answers stay unknown")
+	}
+	for _, p := range empty {
+		if !known[p] {
+			unknown[p] = true
+		}
+	}
+	return unknown
 }
 
 // inferredSourceOnly reports whether every purl of p is an unsourced binary

@@ -57,23 +57,24 @@ func TestBlastUnwalkedReason(t *testing.T) {
 // two cannot count different reach for one seed.
 func TestBlastWalked(t *testing.T) {
 	cases := map[string]bool{
-		"can_assume":          true,
-		"executes_as":         true,
-		"connected_via_sg":    true,
-		"exposed_to_internet": true,
-		"in_vpc":              false, // unsynced
-		"in_subnet":           false, // unsynced
-		"runs_in":             false, // unsynced, though its default rel is loaded
-		"member_of_zone":      false, // unsynced
-		"runs_package":        false, // on demand
-		"depends_on":          false, // on demand
-		"peered_with":         false, // rel not loaded
-		"runs_container":      false, // rel not loaded
-		"has_policy":          false, // rel not loaded
-		"owns":                false, // not an attack step
-		"defined_in":          false, // not an attack step
-		"holds_image":         false, // no attack direction
-		"a_new_producer_edge": true,  // unknown types fail open
+		"can_assume":           true,
+		"executes_as":          true,
+		"connected_via_sg":     true,
+		"exposed_to_internet":  true,
+		"in_vpc":               false, // unsynced
+		"in_subnet":            false, // unsynced
+		"runs_in":              false, // unsynced, though its default rel is loaded
+		"member_of_zone":       false, // unsynced
+		"runs_package":         false, // on demand
+		"depends_on":           false, // on demand
+		"peered_with":          false, // rel not loaded
+		"runs_container":       false, // rel not loaded
+		"has_policy":           false, // rel not loaded
+		"owns":                 false, // not an attack step
+		"defined_in":           false, // not an attack step
+		"github_workflow_call": false, // ends at the job's own call declaration
+		"holds_image":          false, // no attack direction
+		"a_new_producer_edge":  true,  // unknown types fail open
 	}
 	for typ, want := range cases {
 		assert.Equal(t, want, BlastWalked(typ), typ)
@@ -110,6 +111,8 @@ func TestBlastUnwalkedSeedReason(t *testing.T) {
 func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
 	assert.Equal(t, DirNone, AttackDirection("owns"))
 	assert.Equal(t, DirNone, AttackDirection("defined_in"))
+	assert.Equal(t, DirNone, AttackDirection("github_workflow_call"), "a call declaration is not reached by holding the workflow")
+	assert.Equal(t, DirForward, DirectionFor("github_workflow_call"), "its risk still propagates in the BFS")
 	assert.False(t, exitLabels[NodeCloudAccount])
 }
 

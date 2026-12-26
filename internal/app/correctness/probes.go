@@ -90,7 +90,7 @@ type probe struct {
 var probes = map[string]probe{
 	"finding_context": {
 		subject: SubjectFinding,
-		about:   "any field path into the finding context, in the shape of GET /api/findings/{id} (for example exposure.internet_facing or blast.blast_radius)",
+		about:   "any field path into the finding context, in the shape of GET /api/findings/{id} (for example exposure.internet_facing or blast.count)",
 		read:    readFindingContext,
 	},
 	"finding_dependents": {

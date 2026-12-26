@@ -389,7 +389,7 @@ func refreshInventories(ctx context.Context, client ssmInventoryAPI, cache *inve
 func readInventory(ctx context.Context, client ssmInventoryAPI, pace <-chan time.Time, id, ecosystem string, now time.Time) (cachedInventory, []pkginventory.InstalledPackage, error) {
 	entry := cachedInventory{fetchedAt: now, ecosystem: ecosystem}
 	var (
-		pkgs  []pkginventory.InstalledPackage
+		read  []ssmPackage
 		token *string
 	)
 	for page := 0; ; page++ {
@@ -416,7 +416,7 @@ func readInventory(ctx context.Context, client ssmInventoryAPI, pace <-chan time
 			if p, ok := pkginventory.InventoryPackage(ecosystem, e["Name"], e["Version"], e["Release"], e["Epoch"], ssmApplicationType); ok {
 				// rpm's PackageId is the SOURCERPM; dpkg's is a binary file name.
 				p.SourceName = pkginventory.SourceRPMName(e["PackageId"])
-				pkgs = append(pkgs, p)
+				read = append(read, ssmPackage{pkg: p, packageID: e["PackageId"]})
 			}
 		}
 		if lastPage(out.NextToken) {
@@ -427,11 +427,74 @@ func readInventory(ctx context.Context, client ssmInventoryAPI, pace <-chan time
 		}
 		token = out.NextToken
 	}
+	pkgs := dpkgOnly(read)
 	if len(pkgs) == 0 || entry.captured.IsZero() {
 		entry.gap = gapNoInventoryData
 		return entry, nil, nil
 	}
 	return entry, pkgs, nil
+}
+
+// ssmPackage is one AWS:Application entry read as a package, with the
+// entry's PackageId.
+type ssmPackage struct {
+	pkg       pkginventory.InstalledPackage
+	packageID string
+}
+
+// dpkgOnly drops, from a deb inventory, the entries dpkg did not write. dpkg
+// holds one version of a package name, but AWS:Application also lists what
+// other installers put on the host: Ubuntu's snapd is both a deb
+// (2.78+ubuntu24.04) and a snap (2.78), and the snap read as a deb doubled
+// the host's findings under two version spellings. When one name carries
+// several versions, the entries dpkg wrote are kept: those with a .deb
+// PackageId, else those whose version carries a Debian revision or a
+// distribution suffix. When neither singles them out, every entry stays.
+func dpkgOnly(read []ssmPackage) []pkginventory.InstalledPackage {
+	byName := map[string][]int{}
+	for i, r := range read {
+		if strings.HasPrefix(pkginventory.PURL(r.pkg), "pkg:deb/") {
+			byName[r.pkg.Name] = append(byName[r.pkg.Name], i)
+		}
+	}
+	dropped := map[int]bool{}
+	for _, group := range byName {
+		versions := map[string]bool{}
+		for _, i := range group {
+			versions[read[i].pkg.Version] = true
+		}
+		if len(versions) < 2 {
+			continue
+		}
+		for _, wrote := range dpkgWrote {
+			var others []int
+			for _, i := range group {
+				if !wrote(read[i]) {
+					others = append(others, i)
+				}
+			}
+			if len(others) > 0 && len(others) < len(group) {
+				for _, i := range others {
+					dropped[i] = true
+				}
+				break
+			}
+		}
+	}
+	out := make([]pkginventory.InstalledPackage, 0, len(read))
+	for i, r := range read {
+		if !dropped[i] {
+			out = append(out, r.pkg)
+		}
+	}
+	return out
+}
+
+// dpkgWrote are the signs, strongest first, that dpkg wrote an entry: a .deb
+// PackageId, and a version with a Debian revision or a distribution suffix.
+var dpkgWrote = []func(ssmPackage) bool{
+	func(r ssmPackage) bool { return strings.HasSuffix(r.packageID, ".deb") },
+	func(r ssmPackage) bool { return strings.ContainsAny(r.pkg.Version, "-+~") },
 }
 
 // parseCaptureTime reads SSM's capture timestamp ("2024-05-01T10:00:00Z").

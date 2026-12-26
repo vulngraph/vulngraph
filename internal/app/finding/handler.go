@@ -148,6 +148,11 @@ type findingPage struct {
 	// scan did not read every pending decision, so the cluster may hold more
 	// findings than these.
 	ClusterComplete *bool `json:"cluster_complete,omitempty"`
+	// ScoreOrderMoved, on a score-sorted page read from a cursor, is true
+	// when findings were re-scored after the walk began (or that cannot be
+	// checked): rows may have been skipped or repeated, so the pages do not
+	// add up to the set. ?sort=detected pages in an order that does not move.
+	ScoreOrderMoved bool `json:"score_order_moved,omitempty"`
 }
 
 // List returns a page of findings, filterable by ?source= and ?severity= with
@@ -210,6 +215,13 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		page.SourceGroupsKnown = &known
 	}
+	moved, err := h.svc.ScoreOrderMoved(r.Context(), f)
+	if err != nil {
+		// Unchecked is not unmoved: the page says the order may have moved.
+		log.FromContext(r.Context()).Warn().Err(err).Msg("score order check failed")
+		moved = true
+	}
+	page.ScoreOrderMoved = moved
 	writeJSON(r.Context(), w, http.StatusOK, page)
 }
 

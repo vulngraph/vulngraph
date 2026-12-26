@@ -192,7 +192,13 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // severity and class; a contained or controlled belief names the high score
 // only on a high or page band. Stored classes, scores and beliefs re-enrich
 // once.
-const LogicVersion = "v36"
+// v37: a resource the reach walk reads as unreachable takes the -25 penalty
+// and the contained class only when its own exposure read agrees (a known
+// none, or a type the exposure rules do not evaluate), so a row rewritten
+// after the last sweep reads reach unknown on every finding on it; a GitHub
+// workflow's own reusable-workflow call declarations no longer count as its
+// blast radius. Stored scores and classes re-enrich once.
+const LogicVersion = "v37"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

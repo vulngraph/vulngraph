@@ -102,6 +102,10 @@ func buildNarrative(pack respond.ContextPack) string {
 		if pack.Blast.LowerBound != "" {
 			s = append(s, "That is a lower bound: "+pack.Blast.LowerBound+".")
 		}
+	} else if pack.Blast.LowerBound != "" {
+		// A zero that is a floor is no answer: the reach is unmeasured, as
+		// where.blast says, never "touches nothing".
+		s = append(s, "The blast radius is unmeasured: nothing modelled is reachable from it, but that is a lower bound: "+pack.Blast.LowerBound+".")
 	} else {
 		s = append(s, "The graph walk returned no reachable assets.")
 	}

@@ -6202,6 +6202,7 @@
         "module:internal/app/finding/repo_read_budget.go",
         "module:internal/app/finding/repo_resolution_candidates.go",
         "module:internal/app/finding/repo_resource_rank.go",
+        "module:internal/app/finding/repo_score_order.go",
         "module:internal/app/finding/repo_sweep_candidates.go",
         "module:internal/app/finding/repo_sweep_keys.go",
         "module:internal/app/finding/repo_write_size.go",

@@ -23,11 +23,30 @@ type fakeOSVQuerier struct {
 	incomplete map[osv.Package]bool
 	queried    []osv.Package
 	err        error
+	// known is what Known answers (by name; the version is ignored), and
+	// knownErr fails it; checked records what it was asked.
+	known    map[string]bool
+	knownErr error
+	checked  []osv.Package
 }
 
 func (f *fakeOSVQuerier) Query(_ context.Context, pkgs []osv.Package) (map[osv.Package][]osv.Vuln, map[osv.Package]bool, error) {
 	f.queried = append(f.queried, pkgs...)
 	return f.affected, f.incomplete, f.err
+}
+
+func (f *fakeOSVQuerier) Known(_ context.Context, pkgs []osv.Package) (map[osv.Package]bool, error) {
+	f.checked = append(f.checked, pkgs...)
+	if f.knownErr != nil {
+		return nil, f.knownErr
+	}
+	out := map[osv.Package]bool{}
+	for _, p := range pkgs {
+		if f.known[p.Name] {
+			out[p] = true
+		}
+	}
+	return out, nil
 }
 
 type fakePackageStore struct {
@@ -685,26 +704,65 @@ func TestOSVWorker_UnsourcedBackportedKernelAskedByItsSource(t *testing.T) {
 	require.Equal(t, finding.ReasonWithdrawn, store.reasons[staleID])
 }
 
-// An inferred kernel source OSV answers with nothing is unknown, not clean:
-// the name may be one OSV does not know. Nothing resolves on it.
-func TestOSVWorker_EmptyAnswerForAnInferredSourceClosesNothing(t *testing.T) {
+// An inferred kernel source OSV answers with nothing is unknown, not clean,
+// when the name may be one OSV does not know: nothing resolves on it. When
+// OSV names the source in its advisories, the empty answer is the answer: the
+// installed kernel is past every fix (the live linux-aws 7.0.0-1021.22 case,
+// where 296 findings the old binary-name question raised stayed open), so
+// those findings are withdrawn and the vm_vuln copies follow them.
+func TestOSVWorker_EmptyAnswerForAnInferredSource(t *testing.T) {
 	const noble = "Ubuntu:24.04:LTS"
 	const version = "7.0.0-1021.22~24.04.1"
 	purl := "pkg:deb/ubuntu/linux-aws@" + version
+	src := osv.Package{Ecosystem: noble, Name: "linux-aws-7.0", Version: version}
 	staleID := dbutil.DeterministicID("CVE-2026-0001", purl)
-	store := &fakeFindingStore{list: []finding.Finding{
-		{ID: staleID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0001", Metadata: map[string]string{"advisory": "UBUNTU-CVE-2026-0001"}},
-	}}
-	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+	for name, tc := range map[string]struct {
+		known     map[string]bool
+		knownErr  error
+		withdrawn bool
+	}{
+		"OSV does not know the name": {},
+		"the check failed":           {known: map[string]bool{"linux-aws-7.0": true}, knownErr: errors.New("osv down")},
+		"OSV knows the name":         {known: map[string]bool{"linux-aws-7.0": true}, withdrawn: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeFindingStore{list: []finding.Finding{
+				{ID: staleID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0001", Metadata: map[string]string{"advisory": "UBUNTU-CVE-2026-0001"}},
+			}}
+			q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}, known: tc.known, knownErr: tc.knownErr}
+			w := &OSVWorker{
+				querier:  q,
+				assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, noble, "linux-aws", version)}},
+				findings: store,
+			}
+			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+			require.Equal(t, []osv.Package{src}, q.queried)
+			require.Equal(t, []osv.Package{src}, q.checked, "only the empty inferred answer is checked")
+			require.Empty(t, store.recorded)
+			if !tc.withdrawn {
+				require.Empty(t, store.resolved, "an empty answer to an unconfirmed question resolves nothing")
+				return
+			}
+			require.Len(t, store.resolved, 1)
+			require.Equal(t, finding.ReasonWithdrawn, store.reasons[staleID])
+		})
+	}
+}
+
+// A non-empty answer, or a sourced package, needs no name check.
+func TestOSVWorker_KnownIsAskedOnlyForEmptyInferredAnswers(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	const version = "7.0.0-1021.22~24.04.1"
+	purl := "pkg:deb/ubuntu/linux-aws@" + version
+	src := osv.Package{Ecosystem: noble, Name: "linux-aws-7.0", Version: version}
+	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{src: {ubuntuRecord(t, "CVE-2026-0002", noble, "linux-aws-7.0", version)}}}
 	w := &OSVWorker{
 		querier:  q,
 		assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, noble, "linux-aws", version)}},
-		findings: store,
+		findings: &fakeFindingStore{},
 	}
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
-	require.Equal(t, []osv.Package{{Ecosystem: noble, Name: "linux-aws-7.0", Version: version}}, q.queried)
-	require.Empty(t, store.recorded)
-	require.Empty(t, store.resolved, "an empty answer to an inferred question resolves nothing")
+	require.Empty(t, q.checked)
 }
 
 func TestRaisedByQuery(t *testing.T) {

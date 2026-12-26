@@ -28,6 +28,56 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// One deb name at two versions is dpkg's package and another installer's:
+// the snap-installed snapd (2.78) beside the deb (2.78+ubuntu24.04) raised
+// every snapd finding twice on the host. Only dpkg's entry is kept; what the
+// signs cannot single out, and every rpm inventory, is kept whole.
+func TestDpkgOnly(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	deb := func(name, version, packageID string) ssmPackage {
+		return ssmPackage{pkg: pkginventory.InstalledPackage{Ecosystem: noble, Name: name, Version: version}, packageID: packageID}
+	}
+	versions := func(pkgs []pkginventory.InstalledPackage) []string {
+		var out []string
+		for _, p := range pkgs {
+			out = append(out, p.Name+"@"+p.Version)
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		read []ssmPackage
+		want []string
+	}{
+		"the snap beside the deb": {
+			[]ssmPackage{deb("snapd", "2.78", ""), deb("snapd", "2.78+ubuntu24.04", ""), deb("bash", "5.2.21-2ubuntu4", "")},
+			[]string{"snapd@2.78+ubuntu24.04", "bash@5.2.21-2ubuntu4"},
+		},
+		"a .deb PackageId outranks the version": {
+			[]ssmPackage{deb("tool", "1.0-1", ""), deb("tool", "1.0-2", "tool_1.0-2_amd64.deb")},
+			[]string{"tool@1.0-2"},
+		},
+		"no sign singles one out": {
+			[]ssmPackage{deb("tool", "1.0", ""), deb("tool", "1.1", "")},
+			[]string{"tool@1.0", "tool@1.1"},
+		},
+		"one version on two architectures": {
+			[]ssmPackage{deb("libc6", "2.39-0ubuntu8", ""), deb("libc6", "2.39-0ubuntu8", "")},
+			[]string{"libc6@2.39-0ubuntu8", "libc6@2.39-0ubuntu8"},
+		},
+		"an rpm inventory is kept whole": {
+			[]ssmPackage{
+				{pkg: pkginventory.InstalledPackage{Ecosystem: "Red Hat:9", Name: "kernel", Version: "5.14.0-1.el9"}},
+				{pkg: pkginventory.InstalledPackage{Ecosystem: "Red Hat:9", Name: "kernel", Version: "5.14.0-2.el9"}},
+			},
+			[]string{"kernel@5.14.0-1.el9", "kernel@5.14.0-2.el9"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, versions(dpkgOnly(tc.read)))
+		})
+	}
+}
+
 // fakeSSM serves DescribeInstanceInformation from nodes and ListInventoryEntries
 // from entries (per instance, paged by pageSize).
 type fakeSSM struct {

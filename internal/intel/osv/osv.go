@@ -282,6 +282,44 @@ func (c *Client) queryIDs(ctx context.Context, pkgs []Package) (out map[Package]
 	return out, partial, nil
 }
 
+// nameQuery is a /v1/querybatch query by package name alone: every advisory
+// that names the package, at any version.
+type nameQuery struct {
+	Package struct {
+		Ecosystem string `json:"ecosystem"`
+		Name      string `json:"name"`
+	} `json:"package"`
+}
+
+// Known reports which packages OSV names in at least one advisory, at any
+// version, reading only the first page of each name-only query. An empty
+// answer for a package at its version means "no advisory affects it" only for
+// a name OSV knows; for one it does not, it means nothing.
+func (c *Client) Known(ctx context.Context, pkgs []Package) (map[Package]bool, error) {
+	known := map[Package]bool{}
+	for start := 0; start < len(pkgs); start += maxBatch {
+		chunk := pkgs[start:min(start+maxBatch, len(pkgs))]
+		queries := make([]nameQuery, len(chunk))
+		for i, p := range chunk {
+			queries[i].Package.Ecosystem = targetFor(p.Ecosystem).queryEcosystem
+			queries[i].Package.Name = p.Name
+		}
+		results, err := c.queryBatch(ctx, queries)
+		if err != nil {
+			return nil, fmt.Errorf("Known: %w", err)
+		}
+		if len(results) != len(chunk) {
+			return nil, fmt.Errorf("Known: got %d results for %d queries", len(results), len(chunk))
+		}
+		for i, res := range results {
+			if len(res.Vulns) > 0 {
+				known[chunk[i]] = true
+			}
+		}
+	}
+	return known, nil
+}
+
 // errInvalidQuery is OSV's 400 for one unacceptable query in a batch:
 // {"code":3,"message":"error in query at index 7: ... invalid ecosystem"}.
 type errInvalidQuery struct{ index int }
@@ -305,7 +343,7 @@ func parseInvalidQuery(body []byte) *errInvalidQuery {
 	return &errInvalidQuery{index: idx}
 }
 
-func (c *Client) queryBatch(ctx context.Context, queries []batchQuery) ([]batchResult, error) {
+func (c *Client) queryBatch(ctx context.Context, queries any) ([]batchResult, error) {
 	payload, err := json.Marshal(map[string]any{"queries": queries})
 	if err != nil {
 		return nil, fmt.Errorf("queryBatch: %w", err)

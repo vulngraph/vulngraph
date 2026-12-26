@@ -506,6 +506,55 @@ outside enrichment.
 4. `finding_enrichment` with small granules.
 5. Privesc counts, peer signals and fleet listings answered from the projection.
 
+## Logic re-scores are budgeted
+
+Bumping the enrichment logic version (`enrichcache.LogicVersion`) changes every finding's
+change-gate fingerprint at once, so every open finding is due a re-score under the new logic. Only one
+producer does that work: the re-enrichment pass on the `reenrich` lane (one round every 5 minutes),
+admitting at most `REENRICH_FINDINGS_PER_MINUTE` findings a minute (default 230, at most 1,500;
+[Configuration](configuration.md)). The drift sweep leaves a finding whose fingerprint missed only
+because the version moved (its inputs, the context fingerprint, are unchanged, and it is inside the
+`ENRICH_MAX_AGE` backstop) to the pass, and still admits everything whose inputs moved. A finding a sync
+changes, a correlate invalidates or the backstop reaches is scored under the new logic as part of that
+work, at the rate those produce it anyway.
+
+What ran before: the drift sweep admitted every logic-stale finding. On production the v36 bump
+(about 11:42 UTC on 2026-12-26) re-scored about 97,000 distinct findings in two hours, peaking at
+2,585 a minute (12:00 to 12:10) with enrichment at about 3,120 findings a minute and ClickHouse at about
+2.3 of 4 cores. The pass itself admitted 1,150 a round, about 17,000 of them. Change-driven findings
+from CloudTrail-triggered syncs waited 4 to 10 minutes between being recorded and being scored at the
+peak, against under a minute once it passed. Earlier that day the passes for v31 and v32 had skipped
+every round for hours on a pending backlog over the pass's 8,000 ceiling: the pass was never what drove
+a wave.
+
+Order and priority:
+
+- A new pass walks the stale findings whose stored (old-logic) verdict is in the `page` band, then
+  `high`, then the known-exploited findings, then the rest of the corpus by id, then any finding still on
+  an older version. The urgent bands and known-exploited findings are admitted at the drift priority;
+  the rest one below it.
+- Every round's findings wait behind fresh changes: River runs a higher priority first, a pending shard
+  serves its rows by priority, routine work may fill a shard only to three quarters
+  (`enrichwork.shardLimits`), and a round skips while the pending backlog is at 8,000 or more.
+- At the default budget a 100,000-finding stale set takes about 7 hours, a 250,000 one about 18, with
+  the urgent bands first. The budget is the whole cost of a bump however large the estate: 230 a minute
+  is under a tenth of the enrichment rate measured above.
+
+Progress: every productive round logs `reenrich: round enqueued` with `phase`, `stale` (findings still on
+an older version), `eta_minutes` and `budget_per_minute`; `graph_enrich_stale_logic_findings` and
+`graph_reenrich_admitted_total` carry the same on `/metrics`, and `stale_logic` in
+`GET /api/findings/summary` (and the `get_findings_summary` MCP tool) counts them. A finding the pass has
+not reached keeps its old verdict and its old logic version; nothing marks it re-scored. A failed count
+is logged as unknown and the gauge goes absent.
+
+**Next: scoped logic changes (not built).** A bump marks every finding stale because the version is one
+string hashed into every fingerprint. A logic change that touches one source or a few checks could
+declare that scope (a set of sources, check ids, or fingerprint terms), and only the findings in it
+would miss the change-gate. That needs a version per scope in the fingerprint and in `enrich_cache`
+(the stored version becomes a set, and `stale_logic` counts per scope), and a review rule that a
+declared scope really covers every finding the change can move. A scope too narrow would leave findings
+on the old logic reading as current, so this waits until the budgeted pass is too slow in practice.
+
 ## Tiers
 
 | tier | shape | status |

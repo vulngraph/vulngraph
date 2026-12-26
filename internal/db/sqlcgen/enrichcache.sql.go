@@ -88,19 +88,27 @@ func (q *Queries) InvalidateEnrichFingerprints(ctx context.Context, findingIds [
 const listStaleLogicEnrichCache = `-- name: ListStaleLogicEnrichCache :many
 SELECT finding_id FROM enrich_cache
 WHERE input_fp <> '' AND logic_version <> $1::text AND finding_id > $2::text
+  AND ($3::text = '' OR score_band = $3::text)
 ORDER BY finding_id
-LIMIT $3::int
+LIMIT $4::int
 `
 
 type ListStaleLogicEnrichCacheParams struct {
 	LogicVersion string
 	AfterID      string
+	Band         string
 	Lim          int32
 }
 
-// The ids CountStaleLogicEnrichCache counts, in id order after @after_id.
+// The ids CountStaleLogicEnrichCache counts, in id order after @after_id;
+// with a @band, only those whose stored verdict is in that score band.
 func (q *Queries) ListStaleLogicEnrichCache(ctx context.Context, arg ListStaleLogicEnrichCacheParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listStaleLogicEnrichCache, arg.LogicVersion, arg.AfterID, arg.Lim)
+	rows, err := q.db.Query(ctx, listStaleLogicEnrichCache,
+		arg.LogicVersion,
+		arg.AfterID,
+		arg.Band,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

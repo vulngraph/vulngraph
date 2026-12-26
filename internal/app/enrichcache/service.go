@@ -28,7 +28,7 @@ type Repo interface {
 	// CountStaleLogic and StaleLogicIDs count and list the open entries
 	// computed under another LogicVersion (see StaleLogic).
 	CountStaleLogic(ctx context.Context) (int, error)
-	StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error)
+	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
 }
 
 // Service is the read/write seam the enrich worker depends on.
@@ -135,9 +135,10 @@ func (s *Service) StaleLogic(ctx context.Context) (int, error) {
 }
 
 // StaleLogicIDs lists the findings StaleLogic counts, in id order after
-// afterID, at most limit.
-func (s *Service) StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error) {
-	ids, err := s.repo.StaleLogicIDs(ctx, afterID, limit)
+// afterID, at most limit. A non-empty band lists only the findings whose
+// stored verdict (the one still on the old logic) is in that score band.
+func (s *Service) StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error) {
+	ids, err := s.repo.StaleLogicIDs(ctx, band, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
 	}

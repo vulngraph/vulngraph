@@ -35,6 +35,17 @@ func workerRespondWorkers(getenv func(string) string) (int, error) {
 	return n, nil
 }
 
+// workerReenrichRate resolves REENRICH_FINDINGS_PER_MINUTE (unset is
+// jobs.DefaultReenrichPerMinute) so an invalid value stops the worker before it
+// touches a datastore.
+func workerReenrichRate(getenv func(string) string) (int, error) {
+	n, err := jobs.ParseReenrichRate(getenv("REENRICH_FINDINGS_PER_MINUTE"))
+	if err != nil {
+		return 0, fmt.Errorf("workerReenrichRate: %w", err)
+	}
+	return n, nil
+}
+
 // startControlWork runs the boot-time work that belongs to the control lanes,
 // on a process that holds them; any other process first waits for a River
 // leader, and refuses to start if none appears.

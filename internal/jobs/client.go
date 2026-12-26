@@ -247,6 +247,9 @@ type Deps struct {
 	// reenrich lane. Nil disables the full-pass mechanism entirely — correct for the
 	// serve/scanner pods, which must not drive a corpus-wide re-enrichment.
 	FullPass fullPassMarker
+	// ReenrichPerMinute is the full pass's budget in findings per minute
+	// (REENRICH_FINDINGS_PER_MINUTE); zero uses DefaultReenrichPerMinute.
+	ReenrichPerMinute int
 	// Forget evaluates, per proven-complete collector scope, what deletion
 	// enforcement WOULD forget. Nil disables the evaluation entirely —
 	// correct for any pod that does not sync connectors, and the default until
@@ -583,7 +586,12 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		// Gated on the same dep the reenrich lane is: a pod that must not drive a
 		// corpus-wide re-enrichment must not consume the lane either, and
 		// consumedQueues derives the lane from this registration.
-		river.AddWorker(workers, &ReenrichWorker{findings: deps.Findings, cache: deps.FullPass})
+		var reenrichMetrics ReenrichObserver // a nil *obs.Metrics must not become a non-nil interface
+		if deps.Metrics != nil {
+			reenrichMetrics = deps.Metrics
+		}
+		river.AddWorker(workers, &ReenrichWorker{findings: deps.Findings, cache: deps.FullPass,
+			perMinute: deps.ReenrichPerMinute, metrics: reenrichMetrics})
 	}
 	if deps.SCC != nil {
 		river.AddWorker(workers, &SCCWorker{

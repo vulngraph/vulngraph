@@ -159,9 +159,9 @@ func (r *PGRepo) CountStaleLogic(ctx context.Context) (int, error) {
 }
 
 // StaleLogicIDs lists, in id order after afterID, up to limit of the ids
-// CountStaleLogic counts.
-func (r *PGRepo) StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error) {
-	ids, err := r.q.ListStaleLogicEnrichCache(ctx, sqlcgen.ListStaleLogicEnrichCacheParams{LogicVersion: LogicVersion, AfterID: afterID, Lim: int32(limit)})
+// CountStaleLogic counts; a non-empty band keeps only that stored score band.
+func (r *PGRepo) StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error) {
+	ids, err := r.q.ListStaleLogicEnrichCache(ctx, sqlcgen.ListStaleLogicEnrichCacheParams{LogicVersion: LogicVersion, AfterID: afterID, Band: band, Lim: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
 	}

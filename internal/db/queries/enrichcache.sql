@@ -23,9 +23,11 @@ SELECT count(*) FROM enrich_cache
 WHERE input_fp <> '' AND logic_version <> @logic_version::text;
 
 -- name: ListStaleLogicEnrichCache :many
--- The ids CountStaleLogicEnrichCache counts, in id order after @after_id.
+-- The ids CountStaleLogicEnrichCache counts, in id order after @after_id;
+-- with a @band, only those whose stored verdict is in that score band.
 SELECT finding_id FROM enrich_cache
 WHERE input_fp <> '' AND logic_version <> @logic_version::text AND finding_id > @after_id::text
+  AND (@band::text = '' OR score_band = @band::text)
 ORDER BY finding_id
 LIMIT @lim::int;
 

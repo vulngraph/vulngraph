@@ -60,7 +60,7 @@ func (f *fakeVersionRepo) CountStaleLogic(context.Context) (int, error) {
 	return f.stale, f.staleErr
 }
 
-func (f *fakeVersionRepo) StaleLogicIDs(context.Context, string, int) ([]string, error) {
+func (f *fakeVersionRepo) StaleLogicIDs(context.Context, string, string, int) ([]string, error) {
 	return nil, f.staleErr
 }
 

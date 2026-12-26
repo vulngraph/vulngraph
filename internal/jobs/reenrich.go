@@ -26,17 +26,18 @@ import (
 // costs more wall-clock time but carries none of that risk: it is the same code
 // that already scores everything, paced so it never starves live enrichment.
 const (
-	// reenrichChunk is how many findings one round enqueues, sized to the PESSIMISTIC
-	// drain rate rather than the average: a version bump defeats the per-job
-	// change-gate, so during a full pass every enqueued job does real (slow) work,
-	// not the cheap skip most jobs normally take. Set below the worst-case
-	// drain rate so queue depth trends down, not up, across a pass.
-	// See TestReenrichPacingDrainsEachRoundAndFinishesWithinADay, which asserts this arithmetic.
-	reenrichChunk = 1_150
 	// reenrichRoundDelay paces the rounds so enrichment drains between them. This is
 	// what keeps the job short-lived: each round enqueues and exits in seconds
 	// instead of one job babysitting a multi-hour drain.
 	reenrichRoundDelay = 5 * time.Minute
+	// reenrichChunk is how many findings one round enqueues at the default
+	// budget (DefaultReenrichPerMinute), sized to the PESSIMISTIC drain rate
+	// rather than the average: during a pass every enqueued job does real
+	// (slow) work, not the cheap skip most jobs normally take. Set below the
+	// worst-case drain rate so queue depth trends down, not up, across a pass.
+	// See TestReenrichPacingDrainsEachRoundAndFinishesWithinADay, which asserts this arithmetic.
+	// REENRICH_FINDINGS_PER_MINUTE sets another budget (reenrichChunkFor).
+	reenrichChunk = DefaultReenrichPerMinute * int(reenrichRoundDelay/time.Minute)
 	// reenrichQueueCeiling skips a round when the enrich queue is already deeper than
 	// this, so the pass never dumps a full corpus's worth of jobs onto a backlogged
 	// worker (enrich.go's sweepHasCapacity guards the same risk). In batch mode
@@ -47,14 +48,6 @@ const (
 	// round budget is sized for. Raise it if a deployment's open-finding count
 	// approaches it.
 	reenrichCorpusHigh = 250_000
-	// reenrichMaxRounds backstops a finding that never stamps enriched_at — a
-	// permanently failing enrich would otherwise make the pass loop forever, since
-	// rounds terminate on "nothing left older than the cutoff". Derived from the
-	// corpus size with real headroom rather than a hand-picked constant, since a
-	// tight margin turns this into a coin flip on whether the pass converges at all.
-	// Aborting is not a soft failure: it leaves the new enrichcache.LogicVersion
-	// unapplied to whatever fraction of the corpus the pass did not reach.
-	reenrichMaxRounds = 3 * (reenrichCorpusHigh/reenrichChunk + 1)
 	// reenrichMaxSkips bounds consecutive backpressure skips, on their own budget
 	// separate from Round: a skipped round enqueues nothing, so charging it against
 	// the round budget would let sustained enrich-queue depth abort the pass without
@@ -139,6 +132,11 @@ type ReenrichAllArgs struct {
 	// logic change is most likely to move a KEV finding's band, and in id
 	// order a stale page-band verdict could wait the whole pass.
 	Corpus bool `json:"corpus,omitempty"`
+	// Urgent is the score band (reenrichUrgentBands) whose stale findings
+	// this walk is on, before the known-exploited walk; "" once they are
+	// walked. A new pass starts at the first band; a chain scheduled before
+	// the band walk existed carries "" and continues as it was.
+	Urgent string `json:"urgent,omitempty"`
 }
 
 func (ReenrichAllArgs) Kind() string { return "reenrich_all" }
@@ -168,7 +166,15 @@ type reenrichPager interface {
 type fullPassMarker interface {
 	MarkFullPassComplete(ctx context.Context) error
 	StaleLogic(ctx context.Context) (int, error)
-	StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error)
+	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
+}
+
+// ReenrichObserver records the pass's progress. *obs.Metrics implements it.
+type ReenrichObserver interface {
+	// ObserveStaleLogic records the findings still on an older logic version;
+	// known false means the count failed and the reading is unknown.
+	ObserveStaleLogic(n int, known bool)
+	ObserveReenrichAdmitted(n int)
 }
 
 // ReenrichWorker runs one round of the full pass. A nil findings pager disables it.
@@ -176,6 +182,11 @@ type ReenrichWorker struct {
 	river.WorkerDefaults[ReenrichAllArgs]
 	findings reenrichPager
 	cache    fullPassMarker
+	// perMinute is the findings a pass admits per minute
+	// (REENRICH_FINDINGS_PER_MINUTE); zero is DefaultReenrichPerMinute.
+	perMinute int
+	// metrics is nil when the process exports none.
+	metrics ReenrichObserver
 	// clock is injectable so tests can assert cutoff handling without sleeping.
 	clock func() time.Time
 	// pending replaces the enrichwork repo the middleware puts in the context,
@@ -218,9 +229,13 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 		logger.Warn().Str("from_version", args.Version).Str("to_version", enrichcache.LogicVersion).
 			Int("abandoned_round", args.Round).
 			Msg("reenrich: logic version changed mid-pass — restarting against the current version")
-		args = ReenrichAllArgs{Version: enrichcache.LogicVersion}
+		args = ReenrichAllArgs{Version: enrichcache.LogicVersion, Urgent: reenrichUrgentBands[0]}
+	}
+	if w.cache == nil {
+		args.Urgent = "" // the band walk reads the cache; without one it starts at the KEV walk
 	}
 	round := args.Round
+	chunk := reenrichChunkFor(w.perMinute)
 
 	// Stamp the cutoff on the first round and carry it forward, so the pass targets
 	// the corpus as it stood when the version changed. Re-deriving "now" each round
@@ -231,7 +246,7 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 		cutoff = w.now()
 	}
 
-	if round >= reenrichMaxRounds {
+	if round >= reenrichMaxRoundsFor(chunk) {
 		// Something is not stamping enriched_at — a permanently failing enrich, or a
 		// corpus larger than this backstop anticipated. Either way, stopping loudly
 		// beats looping forever, and NOT marking the pass complete is deliberate: the
@@ -260,7 +275,14 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 		}
 	}
 
-	ids, err := w.page(ctx, args, cutoff)
+	ids, err := w.page(ctx, args, cutoff, chunk)
+	for err == nil && len(ids) == 0 && args.Urgent != "" {
+		// An empty band moves straight on to the next one, then to the KEV
+		// walk, in this round: an estate with nothing stale in the urgent
+		// bands pays no extra rounds for them.
+		args.Urgent, args.AfterID = nextUrgentBand(args.Urgent), ""
+		ids, err = w.page(ctx, args, cutoff, chunk)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ReenrichWorker: %w", err)
 	}
@@ -276,10 +298,10 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 	}
 
 	admitted := w.enqueue(ctx, queue, ids, args.Corpus || args.StaleWalk)
-	logger.Info().
-		Int("round", round).Int("candidates", len(ids)).Int("enqueued", admitted).
-		Time("cutoff", cutoff).
-		Msg("reenrich: round enqueued")
+	if w.metrics != nil {
+		w.metrics.ObserveReenrichAdmitted(admitted)
+	}
+	w.logRound(ctx, args, cutoff, len(ids), admitted)
 	if admitted == 0 {
 		// Nothing landed: keep the cursor so the next round retries this page.
 		next := nextRound(args, cutoff, true, args.AfterID)
@@ -290,17 +312,58 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 	return &next, nil
 }
 
-// page is the round's walk: the known-exploited findings, then the corpus
-// behind the cutoff, then (StaleWalk) only the findings the cache records
-// under an older logic version.
-func (w *ReenrichWorker) page(ctx context.Context, args ReenrichAllArgs, cutoff time.Time) ([]string, error) {
+// page is the round's walk: the stale findings in each urgent band, the
+// known-exploited findings, then the corpus behind the cutoff, then
+// (StaleWalk) only the findings the cache records under an older logic version.
+func (w *ReenrichWorker) page(ctx context.Context, args ReenrichAllArgs, cutoff time.Time, chunk int) ([]string, error) {
 	switch {
 	case args.StaleWalk && w.cache != nil:
-		return w.cache.StaleLogicIDs(ctx, args.AfterID, reenrichChunk)
+		return w.cache.StaleLogicIDs(ctx, "", args.AfterID, chunk)
+	case args.Urgent != "" && w.cache != nil:
+		return w.cache.StaleLogicIDs(ctx, args.Urgent, args.AfterID, chunk)
 	case args.Corpus:
-		return w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)
+		return w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, chunk)
 	}
-	return w.findings.OpenKEVIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)
+	return w.findings.OpenKEVIDsBehindCutoff(ctx, cutoff, args.AfterID, chunk)
+}
+
+// logRound logs a productive round with the pass's progress: how many
+// findings are still on an older logic version and, at the budget, about how
+// long they take. An unread count is logged as unknown (and the stale gauge
+// goes absent), never as zero left.
+func (w *ReenrichWorker) logRound(ctx context.Context, args ReenrichAllArgs, cutoff time.Time, candidates, admitted int) {
+	perMinute := w.perMinute
+	if perMinute <= 0 {
+		perMinute = DefaultReenrichPerMinute
+	}
+	ev := log.FromContext(ctx).Info().
+		Int("round", args.Round).Int("candidates", candidates).Int("enqueued", admitted).
+		Str("phase", reenrichPhase(args)).Int("budget_per_minute", perMinute).Time("cutoff", cutoff)
+	if w.cache != nil {
+		stale, err := w.cache.StaleLogic(ctx)
+		if w.metrics != nil {
+			w.metrics.ObserveStaleLogic(stale, err == nil)
+		}
+		if err != nil {
+			ev = ev.Bool("stale_known", false).AnErr("stale_err", err)
+		} else {
+			ev = ev.Bool("stale_known", true).Int("stale", stale).Int("eta_minutes", (stale+perMinute-1)/perMinute)
+		}
+	}
+	ev.Msg("reenrich: round enqueued")
+}
+
+// reenrichPhase names the walk a round is on, for its log line.
+func reenrichPhase(args ReenrichAllArgs) string {
+	switch {
+	case args.StaleWalk:
+		return "stale"
+	case args.Urgent != "":
+		return "band_" + args.Urgent
+	case args.Corpus:
+		return "corpus"
+	}
+	return "kev"
 }
 
 // converge ends a walk. The walk passed every finding behind the cutoff, but
@@ -325,6 +388,9 @@ func (w *ReenrichWorker) converge(ctx context.Context, queue reenrichQueue, args
 		}
 	}
 	stale, err := w.cache.StaleLogic(ctx)
+	if w.metrics != nil {
+		w.metrics.ObserveStaleLogic(stale, err == nil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("ReenrichWorker: %w", err)
 	}
@@ -357,6 +423,7 @@ func drainWait(cur ReenrichAllArgs, cutoff time.Time) ReenrichAllArgs {
 	return ReenrichAllArgs{
 		Round: cur.Round, Skips: cur.Skips, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: cur.AfterID,
 		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits + 1,
+		Urgent: cur.Urgent,
 	}
 }
 
@@ -379,12 +446,12 @@ func nextRound(cur ReenrichAllArgs, cutoff time.Time, skipped bool, lastID strin
 	if skipped {
 		return ReenrichAllArgs{
 			Round: cur.Round, Skips: cur.Skips + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: cur.AfterID,
-			Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts,
+			Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent,
 		}
 	}
 	return ReenrichAllArgs{
 		Round: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,
-		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts,
+		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent,
 	}
 }
 

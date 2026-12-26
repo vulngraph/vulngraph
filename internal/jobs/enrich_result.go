@@ -60,6 +60,19 @@ func (w *EnrichWorker) enrichmentFresh(score uint8, cached enrichcache.Entry, hi
 	return score > 0 && hit && cached.InputFP == fp && w.clock().Sub(cached.EnrichedAt) < w.backstop()
 }
 
+// logicOnlyStale reports a finding whose stored verdict misses the change-gate
+// only because enrichcache.LogicVersion moved: its inputs (context
+// fingerprint) are unchanged and it is within the freshness backstop. Such a
+// finding is still on the old logic (enrichcache.StaleLogic counts it), but
+// nothing about it drifted, so re-scoring it belongs to the budgeted
+// re-enrichment pass (ReenrichWorker), not to the drift sweep. An entry
+// explicitly invalidated (InputFP "") or still marked by an unfinished batch is
+// never logic-only.
+func (w *EnrichWorker) logicOnlyStale(score uint8, cached enrichcache.Entry, hit bool, fp, ctxFP string) bool {
+	return score > 0 && hit && cached.InputFP != "" && !enrichcache.IsPendingBatch(cached.InputFP) &&
+		cached.InputFP != fp && cached.ContextFP == ctxFP && w.clock().Sub(cached.EnrichedAt) < w.backstop()
+}
+
 // storedFingerprints are the fingerprints to record for an enrichment. fp and
 // ctxFP hashed the must-fix reason stored before this visit, which decides the
 // repository SBOM coverage term; the next visit hashes the reason this one

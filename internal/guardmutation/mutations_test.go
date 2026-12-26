@@ -15608,8 +15608,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReenrichWorker_KEVFindingsFirst", Pkg: "./internal/jobs",
 		File: "internal/jobs/reenrich.go",
-		Old:  "\treturn w.findings.OpenKEVIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)\n",
-		New:  "\treturn w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, reenrichChunk)\n",
+		Old:  "\treturn w.findings.OpenKEVIDsBehindCutoff(ctx, cutoff, args.AfterID, chunk)\n",
+		New:  "\treturn w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, chunk)\n",
 		Why:  "a Debian-unimportant KEV keeps its page band for hours while an id-ordered pass works through everything else first",
 	},
 	{
@@ -15618,6 +15618,63 @@ var mutations = []Mutation{
 		Old:  "\t\treturn enrichSweepPriority\n",
 		New:  "\t\treturn reenrichPriority\n",
 		Why:  "the KEV walk's jobs wait behind the whole corpus pass at the lowest priority",
+	},
+	// ── A logic bump is re-scored under a budget, page and high band first ──
+	{
+		Guard: "TestSweepCheckLeavesLogicOnlyStaleToTheBudgetedPass", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_sweep_check.go",
+		Old:  "\t\t\tif c.worker.logicOnlyStale(f.Score, cached, hit, fp, enrichcache.ContextFingerprint(in)) {\n",
+		New:  "\t\t\tif false {\n",
+		Why:  "a logic bump re-scores the whole corpus through the drift sweep in one wave, around the pass's budget, and saturates ClickHouse",
+	},
+	{
+		Guard: "TestSweepCheckLeavesLogicOnlyStaleToTheBudgetedPass", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_result.go",
+		Old:  "cached.InputFP != fp && cached.ContextFP == ctxFP && w.clock()",
+		New:  "cached.InputFP != fp && w.clock()",
+		Why:  "the drift sweep skips a finding whose inputs moved during a logic bump, so it serves its old verdict until the pass reaches it",
+	},
+	{
+		Guard: "TestReenrichWorker_BudgetBoundsEveryRound", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\tchunk := reenrichChunkFor(w.perMinute)\n",
+		New:  "\tchunk := reenrichChunk\n",
+		Why:  "REENRICH_FINDINGS_PER_MINUTE is read and ignored, so the pass runs at the built-in rate whatever the operator set",
+	},
+	{
+		Guard: "TestReenrichWorker_StaleSetYieldsToChangeDrivenWork", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\tif derr != nil || depth >= reenrichQueueCeiling {\n",
+		New:  "\t\tif derr != nil || depth > reenrichQueueCeiling {\n",
+		Why:  "a round admits logic re-scores onto a backlog of change-driven work already at the ceiling",
+	},
+	{
+		Guard: "TestReenrichWorker_UrgentBandsFirst", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\targs = ReenrichAllArgs{Version: enrichcache.LogicVersion, Urgent: reenrichUrgentBands[0]}\n",
+		New:  "\t\targs = ReenrichAllArgs{Version: enrichcache.LogicVersion}\n",
+		Why:  "a new pass skips the band walk, so a stale page-band verdict waits behind the KEV walk and the id-ordered corpus",
+	},
+	{
+		Guard: "TestReenrichWorker_ReportsStaleProgress", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\t\tw.metrics.ObserveStaleLogic(stale, err == nil)\n",
+		New:  "\t\t\tw.metrics.ObserveStaleLogic(stale, true)\n",
+		Why:  "a failed stale count is exported as zero stale findings, so an unread pass reads as finished",
+	},
+	{
+		Guard: "TestParseReenrichRate", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich_budget.go",
+		Old:  "n < MinReenrichPerMinute || n > MaxReenrichPerMinute",
+		New:  "n < MinReenrichPerMinute",
+		Why:  "a budget above the backlog ceiling is accepted, so one round can fill the backlog its own backpressure measures",
+	},
+	{
+		Guard: "TestStaleLogicUnknownIsAbsentNotZero", Pkg: "./internal/obs",
+		File: "internal/obs/metrics_reenrich.go",
+		Old:  "\t\tm.reenrich.stale.Reset()\n",
+		New:  "",
+		Why:  "a failed stale count leaves the last reading exported as current",
 	},
 	// ── A package shipped in images says so ────────────────────────────────
 	{
@@ -15812,7 +15869,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestNextRound_CarriesThePhase", Pkg: "./internal/jobs",
 		File: "internal/jobs/reenrich.go",
-		Old:  "\t\tRound: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,\n\t\tCorpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts,\n",
+		Old:  "\t\tRound: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,\n\t\tCorpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent,\n",
 		New:  "\t\tRound: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,\n",
 		Why:  "the corpus walk falls back to the KEV walk and restarts from the first id every other round, and the stale-walk limit never binds",
 	},

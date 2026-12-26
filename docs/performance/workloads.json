@@ -5303,6 +5303,7 @@
         "module:internal/jobs/enrichwork/repo_wakeup.go",
         "module:internal/jobs/enrichwork/worker.go",
         "module:internal/jobs/reenrich.go",
+        "module:internal/jobs/reenrich_budget.go",
         "module:internal/jobs/reenrich_queue.go",
         "worker:EnrichChangesWorker",
         "worker:enrichwork.NewWorker"

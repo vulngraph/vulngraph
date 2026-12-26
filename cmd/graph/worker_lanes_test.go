@@ -35,6 +35,24 @@ func TestWorkerRefusesInvalidRespondWorkers(t *testing.T) {
 	}
 }
 
+// A bad REENRICH_FINDINGS_PER_MINUTE stops the worker before it touches a
+// datastore, rather than running the logic re-score pass at a budget nobody set.
+func TestWorkerRefusesInvalidReenrichRate(t *testing.T) {
+	for _, bad := range []string{"0", "1501", "-5", "fast"} {
+		getenv := func(key string) string {
+			if key == "REENRICH_FINDINGS_PER_MINUTE" {
+				return bad
+			}
+			return ""
+		}
+		err := worker(t.Context(), getenv)
+		require.ErrorIs(t, err, jobs.ErrInvalidReenrichRate, bad)
+	}
+	n, err := workerReenrichRate(func(string) string { return "" })
+	require.NoError(t, err)
+	require.Equal(t, jobs.DefaultReenrichPerMinute, n, "unset is the default budget")
+}
+
 func TestWorkerLanesDefaultToAll(t *testing.T) {
 	lanes, err := workerLanes(t.Context(), func(string) string { return "" })
 	require.NoError(t, err)

@@ -5267,6 +5267,7 @@
         "module:internal/jobs/enrich_fetch.go",
         "module:internal/jobs/enrich_correlation_sweep.go",
         "module:internal/jobs/enrich_fingerprint.go",
+        "module:internal/jobs/enrich_sbom_coverage.go",
         "module:internal/jobs/enrich_registration.go",
         "module:internal/jobs/enrich_result.go",
         "module:internal/jobs/enrich_sweep_batch.go",

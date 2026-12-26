@@ -57,6 +57,10 @@ func (r *changeFindingRepo) BySourceIDs(ctx context.Context, _ string, ids []str
 	return r.ByIDs(ctx, ids)
 }
 
+func (r *changeFindingRepo) ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error) {
+	return resolutionStatesOf(r.ByIDs(ctx, ids))
+}
+
 func (r *changeFindingRepo) RecordChanges(_ context.Context, batch string, refs []finding.ObservedRef) error {
 	if r.recordErr != nil {
 		return r.recordErr

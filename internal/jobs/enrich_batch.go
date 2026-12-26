@@ -22,6 +22,9 @@ import (
 type batchEnrichmentFindingReader interface {
 	ByIDs(context.Context, []string) ([]finding.Finding, error)
 	BySourceIDs(context.Context, string, []string) ([]finding.Finding, error)
+	// ResolutionStates is the resolution recheck's narrow read: whether each
+	// stored finding is resolved, never its row.
+	ResolutionStates(context.Context, []string) (map[string]bool, error)
 }
 
 type batchEnricher interface {
@@ -200,22 +203,21 @@ func (b *batchEnrichmentProcessor) score(ctx context.Context, scorer batchEnrich
 	if len(scores) != len(prepared) {
 		return fmt.Errorf("ProcessEnrichment: scorer result count mismatch")
 	}
-	// Resolve/delete can race scoring. One fresh bounded read covers alertable
-	// outputs; failure retains pending work and emits no downstream alerts.
+	// Resolve/delete can race scoring. One fresh bounded read of the alertable
+	// findings' resolution (not their rows) covers them; failure retains
+	// pending work and emits no downstream alerts.
 	var recheck []string
 	for i, score := range scores {
 		if alertable(score) {
 			recheck = append(recheck, prepared[i].finding.ID)
 		}
 	}
-	current := map[string]finding.Finding{}
+	resolved := map[string]bool{}
 	if len(recheck) > 0 {
-		fresh, err := b.findings.ByIDs(dbutil.ReadOwnWrites(ctx), recheck)
+		var err error
+		resolved, err = b.findings.ResolutionStates(dbutil.ReadOwnWrites(ctx), recheck)
 		if err != nil {
 			return fmt.Errorf("ProcessEnrichment: resolution recheck: %w", err)
-		}
-		for _, f := range fresh {
-			current[f.ID] = f
 		}
 	}
 	var entries []enrichcache.Entry
@@ -223,8 +225,7 @@ func (b *batchEnrichmentProcessor) score(ctx context.Context, scorer batchEnrich
 	for i, score := range scores {
 		p := prepared[i]
 		if alertable(score) {
-			f, exists := current[p.finding.ID]
-			if !exists || f.Resolved() {
+			if isResolved, exists := resolved[p.finding.ID]; !exists || isResolved {
 				continue
 			}
 		}

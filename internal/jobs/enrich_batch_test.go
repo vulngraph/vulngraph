@@ -37,6 +37,23 @@ type batchWorkReader struct {
 func (r *batchWorkReader) ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error) {
 	return r.BySourceIDs(ctx, "", ids)
 }
+
+func (r *batchWorkReader) ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error) {
+	return resolutionStatesOf(r.ByIDs(ctx, ids))
+}
+
+// resolutionStatesOf is what finding.Service.ResolutionStates answers over
+// the rows a ByIDs read returns.
+func resolutionStatesOf(rows []finding.Finding, err error) (map[string]bool, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(rows))
+	for _, f := range rows {
+		out[f.ID] = f.Resolved()
+	}
+	return out, nil
+}
 func (r *batchWorkReader) BySourceIDs(_ context.Context, source string, ids []string) ([]finding.Finding, error) {
 	if r.err != nil {
 		return nil, r.err

@@ -89,33 +89,30 @@ type rootCauseRef struct {
 // capped (fewer listed ids than running_images) contributes nothing: an image it
 // did not list may still be one of its members, but "may" is not enough to stay
 // silent.
+//
+// More root causes than the bounded listing holds (Truncated) is safe as it
+// stands: an image on an unread one reads as uncovered and keeps alerting.
 func (s SupplyChainExposure) baseImageRootCauses(ctx context.Context) (map[string]rootCauseRef, error) {
-	out := map[string]rootCauseRef{}
-	cursor := ""
-	for range maxFleetListPages {
-		page, err := pageFleets{s.Fleets}.List(ctx, finding.Filter{Source: baseImageSource, CheckID: baseImageRootCauseID, Limit: fleetListPageLimit, Cursor: cursor})
-		if err != nil {
-			return nil, fmt.Errorf("baseImageRootCauses: %w", err)
-		}
-		for _, rc := range page {
-			listed := splitIDs(rc.Metadata["affected_image_ids"])
-			running, err := strconv.Atoi(rc.Metadata["running_images"])
-			if err != nil || running != len(listed) {
-				continue
-			}
-			for _, id := range listed {
-				out[id] = rootCauseRef{id: rc.ID, band: Band(rc.ScoreBand)}
-			}
-		}
-		if len(page) < fleetListPageLimit {
-			return out, nil
-		}
-		cursor = finding.EncodeCursor(page[len(page)-1], false)
+	l, err := pageFleets{s.Fleets}.open(ctx, baseImageSource, baseImageRootCauseID, rootCauseMetaKeys)
+	if err != nil {
+		return nil, fmt.Errorf("baseImageRootCauses: %w", err)
 	}
-	// More root causes than the bounded read covers: an image on an unread one
-	// reads as uncovered and keeps alerting, which is the safe direction.
+	out := map[string]rootCauseRef{}
+	for _, rc := range l.Members {
+		listed := splitIDs(rc.Metadata["affected_image_ids"])
+		running, err := strconv.Atoi(rc.Metadata["running_images"])
+		if err != nil || running != len(listed) {
+			continue
+		}
+		for _, id := range listed {
+			out[id] = rootCauseRef{id: rc.ID, band: Band(rc.ScoreBand)}
+		}
+	}
 	return out, nil
 }
+
+// rootCauseMetaKeys are the only metadata keys read of a base-image root cause.
+var rootCauseMetaKeys = []string{"affected_image_ids", "running_images"}
 
 // isBaseLayerPackage mirrors the base-image job's attribution heuristic: a
 // distribution package (its ecosystem is a distro's, or its purl type is a

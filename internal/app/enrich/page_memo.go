@@ -272,12 +272,21 @@ func ownerKey(a asset.Asset, tagKeys []string) string {
 	return fmt.Sprintf("%q\x00%q\x00%q\x00%t\x00%q\x00%q", a.ID, a.Type, a.Metadata[asset.MetaCodeowners], tagKeys == nil, keys, tags)
 }
 
-// pageFleets is a FleetFindingLister whose listings are shared within a page.
+// pageFleets is a FleetFindingLister whose listings are shared within a page,
+// one check at a time; SupplyChainExposure.preloadPage primes the page's.
 type pageFleets struct{ FleetFindingLister }
 
-func (p pageFleets) List(ctx context.Context, f finding.Filter) ([]finding.Finding, error) {
-	out, err := pageRead(ctx, p.FleetFindingLister, "list", fmt.Sprintf("%#v", f), nil, func() ([]finding.Finding, error) {
-		return p.FleetFindingLister.List(ctx, f)
+const opOpenByChecks = "open_by_checks"
+
+func checkListingKey(source, check string, metadataKeys []string) string {
+	return pageIDs(source+"\x00"+check, metadataKeys)
+}
+
+func (p pageFleets) open(ctx context.Context, source, check string, metadataKeys []string) (finding.CheckListing, error) {
+	l, err := pageRead(ctx, p.FleetFindingLister, opOpenByChecks, checkListingKey(source, check, metadataKeys), nil, func() (finding.CheckListing, error) {
+		listings, err := p.OpenByChecks(ctx, source, []string{check}, metadataKeys)
+		return listings[check], err
 	})
-	return slices.Clone(out), err
+	l.Members = slices.Clone(l.Members)
+	return l, err
 }

@@ -41,3 +41,7 @@ type withSourceReads struct{ batchFindingReader }
 func (r withSourceReads) BySourceIDs(ctx context.Context, _ string, ids []string) ([]finding.Finding, error) {
 	return r.ByIDs(ctx, ids)
 }
+
+func (r withSourceReads) ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error) {
+	return resolutionStatesOf(r.ByIDs(ctx, ids))
+}

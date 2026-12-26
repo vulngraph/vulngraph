@@ -31,3 +31,31 @@ func (s *Service) KnownExploited(ctx context.Context, ids []string) (map[string]
 	}
 	return out, nil
 }
+
+// OpenByChecks lists, per check, the open findings of source whose latest row
+// carries it, with only metadataKeys of their metadata and their score band.
+// Every check asked for has an entry; a capped one is Truncated. A failed
+// read is an error, never an empty listing.
+func (s *Service) OpenByChecks(ctx context.Context, source string, checkIDs, metadataKeys []string) (map[string]CheckListing, error) {
+	if len(checkIDs) == 0 {
+		return map[string]CheckListing{}, nil
+	}
+	out, err := s.repo.OpenByChecks(ctx, source, checkIDs, metadataKeys)
+	if err != nil {
+		return nil, fmt.Errorf("OpenByChecks: %w", err)
+	}
+	return out, nil
+}
+
+// ResolutionStates reports whether each stored id's latest row is resolved;
+// a missing id is absent (deleted). A failed read is an error, never "open".
+func (s *Service) ResolutionStates(ctx context.Context, ids []string) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return map[string]bool{}, nil
+	}
+	out, err := s.repo.ResolutionStates(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ResolutionStates: %w", err)
+	}
+	return out, nil
+}

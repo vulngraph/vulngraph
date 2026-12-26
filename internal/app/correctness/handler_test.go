@@ -1,0 +1,123 @@
+package correctness
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/findingctx"
+)
+
+func serve(t *testing.T, h http.HandlerFunc, ctx context.Context, method, path, body string, pathID string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+	if pathID != "" {
+		req.SetPathValue("id", pathID)
+	}
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	return rec
+}
+
+// The service checks the admin role itself, so a viewer or analyst who
+// reaches the handler past the router is still refused.
+func TestMove_NonAdmin_403(t *testing.T) {
+	repo := newMemRepo()
+	svc := newTestService(repo, Sources{})
+	r := fileReport(t, svc, SubjectAsset, "lb-1")
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleAnalyst} {
+		rec := serve(t, NewHandler(svc).Move, session(role), http.MethodPost, "/", `{"status":"confirmed"}`, r.ID)
+		assert.Equalf(t, http.StatusForbidden, rec.Code, "%s: %s", role, rec.Body.String())
+	}
+	assert.Equal(t, StatusReported, repo.reports[r.ID].Status)
+}
+
+func TestPin_NonAdmin_403(t *testing.T) {
+	repo := newMemRepo()
+	svc := newTestService(repo, Sources{})
+	r := fileReport(t, svc, SubjectAsset, "lb-1")
+	confirm(t, svc, r.ID)
+	body := `{"probe":"asset_present","field":"present","predicate":"equals","expected":true}`
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleAnalyst} {
+		rec := serve(t, NewHandler(svc).Pin, session(role), http.MethodPost, "/", body, r.ID)
+		assert.Equalf(t, http.StatusForbidden, rec.Code, "%s: %s", role, rec.Body.String())
+	}
+	assert.Empty(t, repo.cases)
+
+	rec := serve(t, NewHandler(svc).Pin, session(auth.RoleAdmin), http.MethodPost, "/", body, r.ID)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, true, got["expected"])
+	assert.Equal(t, "pending", got["state"])
+}
+
+func TestCreate_And_Get(t *testing.T) {
+	svc := newTestService(newMemRepo(), Sources{})
+	rec := serve(t, NewHandler(svc).Create, session(auth.RoleViewer), http.MethodPost, "/",
+		`{"subject_kind":"asset","subject_id":"lb-1","claim":"unreachable","expected":"internet-facing","links":["https://example.com/x"]}`, "")
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var created map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	assert.Equal(t, "reported", created["status"])
+	assert.NotContains(t, created, "reporter_user_id", "the user id stays off the wire")
+
+	rec = serve(t, NewHandler(svc).Get, session(auth.RoleViewer), http.MethodGet, "/", "", created["id"].(string))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	rec = serve(t, NewHandler(svc).Get, session(auth.RoleViewer), http.MethodGet, "/", "", "not-a-uuid")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	rec = serve(t, NewHandler(svc).Create, session(auth.RoleViewer), http.MethodPost, "/", `{"subject_kind":"asset"}`, "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	limited := NewService(newMemRepo(), Sources{}).WithLimiters(denyAll{}, denyAll{})
+	rec = serve(t, NewHandler(limited).Create, session(auth.RoleViewer), http.MethodPost, "/",
+		`{"subject_kind":"asset","subject_id":"lb-1","claim":"c","expected":"e"}`, "")
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+}
+
+func TestRecheck_EmptyBodyRunsTheFirstCases(t *testing.T) {
+	svc := newTestService(newMemRepo(), Sources{})
+	pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: false})
+	rec := serve(t, NewHandler(svc).Recheck, session(auth.RoleViewer), http.MethodPost, "/", "", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var got RecheckResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, 1, got.Unknown, "no asset source: unknown, never pass")
+	assert.Zero(t, got.Pass)
+}
+
+type fakeFindingCtx struct{ fc findingctx.FindingContext }
+
+func (f fakeFindingCtx) Context(context.Context, string) (findingctx.FindingContext, error) {
+	return f.fc, nil
+}
+
+// The finding probes read the finding page's own shape, and an unmeasured
+// dependents count reads unknown.
+func TestFindingProbes(t *testing.T) {
+	fc := findingctx.FindingContext{}
+	fc.Finding = finding.Finding{ID: "f-1", Title: "Public load balancer"}
+	src := Sources{Findings: fakeFindingCtx{fc: fc}}
+
+	got, err := observe(context.Background(), src, TruthCase{Probe: "finding_context", SubjectID: "f-1", Field: "title"})
+	require.NoError(t, err)
+	assert.Equal(t, known("Public load balancer"), got)
+
+	got, err = observe(context.Background(), src, TruthCase{Probe: "finding_dependents", SubjectID: "f-1", Field: "dependents"})
+	require.NoError(t, err)
+	assert.False(t, got.Known, "dependents_known false: dependents is unknown, never 0")
+
+	got, err = observe(context.Background(), src, TruthCase{Probe: "finding_dependents", SubjectID: "f-1", Field: "dependents_known"})
+	require.NoError(t, err)
+	assert.Equal(t, known(false), got)
+}

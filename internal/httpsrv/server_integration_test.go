@@ -23,6 +23,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/correctness"
 	"github.com/vulngraph/vulngraph/internal/app/diskscan"
 	"github.com/vulngraph/vulngraph/internal/app/driftanalysis"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
@@ -150,8 +151,11 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		// write routes too (unwired handlers fall through to the SPA catch-all).
 		Executor: executor.NewHandler(executor.NewService(connSvc).WithAudit(executor.NewCHAuditRepo(ch))),
 		// The agent queue's person routes; its planner is never reached by a viewer or an unauthenticated caller.
-		MCPAuth:    mcpauth.NewHandler(mcpAuthSvc, authHandler.ClientAddr, nil),
-		AgentWork:  agentwork.NewHandler(agentwork.NewService(agentwork.NewPGRepo(pool), executor.NewService(connSvc))),
+		MCPAuth:   mcpauth.NewHandler(mcpAuthSvc, authHandler.ClientAddr, nil),
+		AgentWork: agentwork.NewHandler(agentwork.NewService(agentwork.NewPGRepo(pool), executor.NewService(connSvc))),
+		// Reports are read and filed by any signed-in role; the probes have no sources here, so a re-check reads unknown.
+		Correctness: correctness.NewHandler(correctness.NewService(correctness.NewPGRepo(pool), correctness.Sources{}).
+			WithLimiters(auth.NewKeyedLimiter(1000, 1000), auth.NewKeyedLimiter(1000, 1000))),
 		Alert:      notify.NewHandler(notify.NewService(notify.NewPGRepo(pool, cipher))),
 		SavedQuery: savedquery.NewHandler(savedquery.NewService(savedquery.NewPGRepo(pool))),
 		Policy:     policy.NewHandler(policy.NewService(policy.NewPGRepo(pool))),

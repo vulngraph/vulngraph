@@ -85,6 +85,7 @@ nav:
       - Graph schema: graph-schema.md
       - Agent access and optional AI: agent-access.md
       - Team knowledge and notes: notes.md
+      - Correctness reports and truth cases: correctness.md
       - Agent skills: skills.md
       - Runtime events from Falco and Tetragon: runtime-events.md
       - Check a Terraform plan in CI: iac-plan.md

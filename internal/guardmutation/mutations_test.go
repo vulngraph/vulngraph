@@ -678,6 +678,18 @@ var mutations = []Mutation{
 		Why: "the agent-access guide's tool table loses a registered MCP tool and keeps a name that is not one, so the guide is wrong in both directions",
 	},
 	{
+		Guard: "TestProbeAllowlistIsDocumented", Pkg: "./internal/app/correctness",
+		File: "docs/correctness.md",
+		Old:  "| `edge_present` | edge | `present` |", New: "| `edge_presence` | edge | `present` |",
+		Why: "the correctness page's probe table loses a registered truth-case probe and names one that does not exist, so an admin pins a probe the server refuses",
+	},
+	{
+		Guard: "TestProbeAllowlistIsDocumented", Pkg: "./internal/app/correctness",
+		File: "openapi/domains/correctness.yaml",
+		Old:  "asset_present, edge_present]", New: "asset_present]",
+		Why: "the OpenAPI pin request's probe enum drops a registered probe, so the generated UI client cannot pin it",
+	},
+	{
 		Guard: "TestEveryMCPToolDeclaresAnnotations", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_suppress.go",
 		Old:  "\t\tAnnotations: annDestructiveWrite,\n", New: "\t\tAnnotations: annRead,\n",

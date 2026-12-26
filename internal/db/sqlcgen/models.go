@@ -338,6 +338,27 @@ type ConnectorUnreachableScope struct {
 	Since       time.Time
 }
 
+type CorrectnessReport struct {
+	ID              string
+	SubjectKind     string
+	SubjectID       string
+	Claim           string
+	Expected        string
+	Evidence        string
+	EvidenceLinks   []string
+	ReporterKind    string
+	Reporter        string
+	ReporterUserID  string
+	Status          string
+	StatusNote      string
+	StatusBy        string
+	FixProposalID   string
+	Regressions     int32
+	LastRegressedAt pgtype.Timestamptz
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
 type CorrelatePending struct {
 	AssetID     string
 	FirstSeenAt time.Time
@@ -1030,6 +1051,31 @@ type Skill struct {
 	Enabled     bool
 	Required    bool
 	DeletedAt   pgtype.Timestamptz
+}
+
+type TruthCase struct {
+	ID           string
+	ReportID     string
+	SubjectKind  string
+	SubjectID    string
+	Probe        string
+	Field        string
+	Predicate    string
+	Expected     []byte
+	State        string
+	LastRunAt    pgtype.Timestamptz
+	LastResult   string
+	LastObserved string
+	LastDetail   string
+	History      []byte
+	PinnedBy     string
+	CreatedAt    time.Time
+}
+
+type TruthCaseRecheckState struct {
+	Singleton bool
+	Version   string
+	CheckedAt time.Time
 }
 
 type User struct {

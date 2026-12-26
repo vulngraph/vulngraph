@@ -565,6 +565,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	refreshCounter := graphstore.NewPGRefreshRequestRepo(pool)
 	refresher := engineRefresher(graphDB, engineSyncFn(graphDB, assetSvc, findingSvc, loadSetSvc, epssCache, metrics), refreshCounter, loadSetSvc,
 		parseDuration(getenv("GRAPH_PARTIAL_REFRESH_INTERVAL")))
+	truths := workerTruths(pool, ch, assetSvc, findingSvc, signalRepo, reasonCache, suppressSvc, noteSvc, epssCache, ownerTagKeys(getenv))
 	client, err := jobs.NewClient(pool, jobs.Deps{
 		Capacity:           capacity,
 		RespondWorkers:     respondWorkers,
@@ -595,7 +596,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 			Executions: workerProposals{agentwork.NewPGRepo(pool)}, Approvers: auth.NewPGRepo(pool, cipher),
 			Connectors: connectorSvc, SyncInterval: parseDuration(getenv("SYNC_INTERVAL")), TagKeys: ownerTagKeys(getenv),
 		}),
-		Respond: respondSvc,
+		Truths: truths,
+		// BinaryVersion is what a re-check records, so a deploy re-checks at boot.
+		BinaryVersion: version,
+		Respond:       respondSvc,
 		// Plans decided under an older reasoning logic version are re-decided
 		// hourly, bounded, within the reasoning budget.
 		StaleReasoning: reasonCache,
@@ -657,7 +661,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		bootEngine(ctx, graphDB, refresher, &graphSignalSource{findings: findingSvc, epss: epssCache})
 	}
 
-	if err := startControlWork(ctx, client, pool, enrichCacheSvc, lanes); err != nil {
+	if err := startControlWork(ctx, client, pool, enrichCacheSvc, truths, lanes); err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
 

@@ -1247,6 +1247,121 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/correctness/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List correctness reports, newest first (signed-in people) */
+        get: operations["listCorrectnessReports"];
+        put?: never;
+        /**
+         * Report that one of Vulngraph's answers is wrong (any signed-in role)
+         * @description Rate-limited per user (429). At most 50 open (reported or verifying) reports per reporter and 5,000 in all (409). Links are absolute http or https URLs, stored as text and never fetched.
+         */
+        post: operations["createCorrectnessReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/correctness/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One correctness report with its truth case, if pinned */
+        get: operations["getCorrectnessReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/correctness/reports/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a correctness report through its lifecycle (admin)
+         * @description reported → verifying, confirmed or refuted; verifying → confirmed or refuted; confirmed → fix_proposed, fixed_pending_deploy or refuted; fix_proposed → fixed_pending_deploy or confirmed; fixed_pending_deploy → confirmed; refuted → verifying. fix_proposed needs fix_proposal_id, an existing code_fix proposal. passing is never set by hand (409): only a truth case's observed pass earns it. A report that changed meanwhile is a 409.
+         */
+        post: operations["moveCorrectnessReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/correctness/reports/{id}/truth-case": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pin a confirmed report as a truth case (admin)
+         * @description The report must be confirmed, fix_proposed or fixed_pending_deploy, and have no truth case yet (409); at most 1,000 truth cases (409). The probe is one of a fixed allowlist, and the field one the probe answers (any dotted path for finding_context). subject_id is optional: empty reads the report's own subject, which must then be of the probe's kind.
+         */
+        post: operations["pinTruthCase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/correctness/truth-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List truth cases, oldest first (signed-in people) */
+        get: operations["listTruthCases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/correctness/truth-cases/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run truth cases' probes now (any signed-in role)
+         * @description Read-only: it records nothing and moves no state; only the scheduled re-check does. case_ids picks up to 50 cases; without it, the first limit (at most 50). Rate-limited per user (429). unknown means the probe could not read, or Vulngraph marks the field not measured, and is never a pass.
+         */
+        post: operations["recheckTruthCases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oauth/status": {
         parameters: {
             query?: never;
@@ -5263,6 +5378,88 @@ export interface components {
             /** Format: date-time */
             completed_at: string | null;
             result: string;
+        };
+        TruthCase: {
+            id: string;
+            report_id: string;
+            /** @enum {string} */
+            subject_kind: "finding" | "asset" | "edge";
+            subject_id: string;
+            probe: string;
+            field: string;
+            /** @enum {string} */
+            predicate: "equals" | "not_equals" | "is_unknown" | "at_least" | "contains";
+            expected: string | number | boolean | null;
+            /**
+             * @description pending has never passed; regressed passed once and fails now.
+             * @enum {string}
+             */
+            state: "pending" | "passing" | "regressed";
+            /** Format: date-time */
+            last_run_at: string | null;
+            /**
+             * @description The last scheduled run's result; empty before the first. unknown is never a pass.
+             * @enum {string}
+             */
+            last_result: "" | "pass" | "fail" | "unknown";
+            /** @description The observed value as JSON; unknown when not measured; empty when the read failed. */
+            last_observed: string;
+            last_detail: string;
+            /** @description The last 20 scheduled runs, oldest first. */
+            history: {
+                /** Format: date-time */
+                at: string;
+                /** @enum {string} */
+                result: "pass" | "fail" | "unknown";
+            }[];
+            pinned_by: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        CorrectnessReport: {
+            id: string;
+            /** @enum {string} */
+            subject_kind: "finding" | "asset" | "edge";
+            subject_id: string;
+            claim: string;
+            expected: string;
+            evidence: string;
+            links: string[];
+            /** @enum {string} */
+            reporter_kind: "person" | "agent";
+            /** @description An email, or the agent credential identity:<id>, oauth:<grant id> or key:<id>. */
+            reporter: string;
+            /** @enum {string} */
+            status: "reported" | "verifying" | "confirmed" | "refuted" | "fix_proposed" | "fixed_pending_deploy" | "passing";
+            status_note: string;
+            status_by: string;
+            /** @description The code_fix proposal that fixes it; empty when none. */
+            fix_proposal_id: string;
+            /** @description How often its truth case passed and then failed. */
+            regressions: number;
+            /** Format: date-time */
+            last_regressed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            truth_case?: components["schemas"]["TruthCase"];
+        };
+        TruthRecheck: {
+            pass: number;
+            fail: number;
+            unknown: number;
+            outcomes: {
+                case_id: string;
+                report_id: string;
+                probe: string;
+                field: string;
+                predicate: string;
+                /** @enum {string} */
+                result: "pass" | "fail" | "unknown";
+                observed: string;
+                detail: string;
+            }[];
         };
         OAuthStatus: {
             enabled: boolean;
@@ -9641,6 +9838,239 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listCorrectnessReports: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated statuses to include; empty is all. */
+                status?: string;
+                subject_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reports, newest first. truncated is true when more matched than limit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reports: components["schemas"]["CorrectnessReport"][];
+                        truncated: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createCorrectnessReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    subject_kind: "finding" | "asset" | "edge";
+                    /** @description A finding id, an asset id, or for an edge <src_id>|<edge_type>|<dst_id>. */
+                    subject_id: string;
+                    /** @description What Vulngraph says. */
+                    claim: string;
+                    /** @description What is true instead. */
+                    expected: string;
+                    evidence?: string;
+                    links?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The report, status reported. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectnessReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    getCorrectnessReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectnessReport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    moveCorrectnessReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "verifying" | "confirmed" | "refuted" | "fix_proposed" | "fixed_pending_deploy";
+                    note?: string;
+                    fix_proposal_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The moved report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorrectnessReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    pinTruthCase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    probe: "finding_context" | "finding_dependents" | "asset_exposure_tier" | "asset_blast_radius" | "belief_claim" | "asset_present" | "edge_present";
+                    field: string;
+                    /** @enum {string} */
+                    predicate: "equals" | "not_equals" | "is_unknown" | "at_least" | "contains";
+                    /** @description A number for at_least, null or absent for is_unknown. */
+                    expected?: string | number | boolean | null;
+                    subject_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The truth case, state pending. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TruthCase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listTruthCases: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated states (pending, passing, regressed); empty is all. */
+                state?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Truth cases, oldest first. truncated is true when more matched than limit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        truth_cases: components["schemas"]["TruthCase"][];
+                        truncated: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    recheckTruthCases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    case_ids?: string[];
+                    limit?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Each case's result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TruthRecheck"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getOAuthStatus: {

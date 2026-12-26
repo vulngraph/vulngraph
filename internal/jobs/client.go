@@ -265,7 +265,11 @@ type Deps struct {
 	ClaimRecheckMax int
 	// CodeFix tracks the pull requests linked to findings (ADR 107); nil leaves it a no-op.
 	CodeFix CodeFixTracker
-	Respond *respond.Service
+	// Truths re-checks the truth cases (ADR 114) and BinaryVersion is the
+	// version a run records; nil Truths leaves the re-check a no-op.
+	Truths        TruthRechecker
+	BinaryVersion string
+	Respond       *respond.Service
 	// StaleReasoning lists stale cached plans for the stale-reason sweep,
 	// LLMBudget its reasoning budget check, and Reasoning says an LLM is
 	// configured. Nil StaleReasoning, or Reasoning false, leaves the sweep a
@@ -563,6 +567,11 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	river.AddWorker(workers, NewNoteContextSyncWorker(deps.ContextClaims, contextRepos))
 	river.AddWorker(workers, NewNoteClaimRecheckWorker(deps.Claims, claimAssets, claimAccounts, claimFindings, deps.ClaimTagKeys, deps.ClaimRecheckMax))
 	river.AddWorker(workers, NewCodeFixTrackWorker(deps.CodeFix))
+	var truthMetrics TruthCaseObserver // a nil *obs.Metrics must not become a non-nil interface
+	if deps.Metrics != nil {
+		truthMetrics = deps.Metrics
+	}
+	river.AddWorker(workers, NewTruthRecheckWorker(deps.Truths, deps.BinaryVersion, truthMetrics))
 	// Always registered: the sweep periodic is unconditional.
 	river.AddWorker(workers, &RuntimeAlertWorker{alerts: deps.RuntimeAlerts})
 	river.AddWorker(workers, &RuntimeAlertSweepWorker{alerts: deps.RuntimeAlerts, inserts: riverRuntimeAlertInserter{}})

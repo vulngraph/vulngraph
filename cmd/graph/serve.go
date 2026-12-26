@@ -20,6 +20,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/codefix"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/correctness"
 	"github.com/vulngraph/vulngraph/internal/app/costdata"
 	"github.com/vulngraph/vulngraph/internal/app/driftanalysis"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
@@ -328,12 +329,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithExcludedRegions(excludedRegionsByConnector(connectorSvc)).
 		WithScoreWriteMarker(connectorScoreMarker{connectors: connectorSvc})
 	ownerCfgSvc.WithSuggester(assetList)
-	findingCtxSvc := findingctx.NewService(
-		findingSvc,
-		newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk),
-		reasonCacheSvc,
-		signalRepo,
-	).WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
+	findingRead := newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk)
+	findingCtxSvc := findingctx.NewService(findingSvc, findingRead, reasonCacheSvc, signalRepo).
+		WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
 	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).
 		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
@@ -609,7 +607,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
 		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList).
 		WithClusterCoverage(assetSvc).WithAssetInternetReach(assetReach)
-	mcpHandler.WithCostSecurityAnomalies(costdataSvc)
+	correctnessSvc := correctnessService(pool, probeFindingContext(findingSvc, findingRead, reasonCacheSvc, signalRepo, assetSvc, suppressSvc, noteSvc), assetSvc, beliefSvc).
+		WithProposals(agentWorkSvc).WithLimiters(auth.NewKeyedLimiter(correctnessReportsPerMinute, correctnessReportsBurst),
+		auth.NewKeyedLimiter(correctnessRechecksPerMinute, correctnessRechecksBurst))
+	mcpHandler.WithCostSecurityAnomalies(costdataSvc).WithCorrectness(correctnessSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
 	apiKeySvc.WithKnownTools(mcpHandler.IsTool)
@@ -637,6 +638,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		MCP:             mcpHandler,
 		AgentWork:       agentwork.NewHandler(agentWorkSvc),
 		CodeFix:         codefix.NewHandler(codeFixSvc),
+		Correctness:     correctness.NewHandler(correctnessSvc),
 		DriftAnalysis:   driftanalysis.NewHandler(driftAnalyses),
 		PkgInv:          pkginv.NewHandler(pkgInvSvc),
 		// 30 plans a minute per key, bursting 5, charged before the body is read.

@@ -58,6 +58,7 @@ resources and their relationships.
 - [Detection and response](use-cases/detection-response.md)
 - [Agent access and optional AI](agent-access.md): connect an agent with OAuth or a key, limit it to some tools and accounts, and let it propose fixes
 - [Notes on assets and findings](notes.md)
+- [Correctness reports and truth cases](correctness.md): report a wrong answer, pin it as a truth case, and re-check it after every deploy
 - [Runtime events from Falco and Tetragon](runtime-events.md)
 - [Check a Terraform plan in CI](iac-plan.md)
 

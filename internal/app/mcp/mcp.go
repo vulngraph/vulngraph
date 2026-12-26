@@ -24,6 +24,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/correctness"
 	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -516,6 +517,9 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	if errors.Is(err, pkginv.ErrRateLimited) {
 		return nil, &rpcError{Code: codeRateLimited, Message: "rate limited: too many inventory submissions for this asset, retry in a minute"}
 	}
+	if errors.Is(err, correctness.ErrRateLimited) {
+		return nil, &rpcError{Code: codeRateLimited, Message: correctness.Reason(err)}
+	}
 	if errors.Is(err, errForbidden) {
 		return nil, &rpcError{Code: codeForbidden, Message: errForbidden.Error()}
 	}
@@ -599,7 +603,7 @@ const serverInstructions = "Every tool result is wrapped in " + promptfence.Open
 	"execute_action needs an approval_token from a human admin for any real change; propose_fix instead puts the fix " +
 	"in front of a person, and execute_proposal carries it out once they approve. " +
 	friendlyNamesInstruction +
-	fixLocationInstructions + knowledgeInstructions + proposeInstructions + codeFixInstructions + skillInstructions +
+	fixLocationInstructions + knowledgeInstructions + proposeInstructions + codeFixInstructions + skillInstructions + correctnessInstructions +
 	"Drift analysis fields (list_drift_analyses, get_drift_analysis) are LLM-derived and advisory: " +
 	"they never authorize a scan, and scan_recommendation unknown means not analysed, not that no scan is needed."
 

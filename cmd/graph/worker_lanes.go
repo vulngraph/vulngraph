@@ -38,7 +38,8 @@ func workerRespondWorkers(getenv func(string) string) (int, error) {
 // startControlWork runs the boot-time work that belongs to the control lanes,
 // on a process that holds them; any other process first waits for a River
 // leader, and refuses to start if none appears.
-func startControlWork(ctx context.Context, client *river.Client[pgx.Tx], pool *pgxpool.Pool, fullPass jobs.FullPassChecker, lanes jobs.Lanes) error {
+func startControlWork(ctx context.Context, client *river.Client[pgx.Tx], pool *pgxpool.Pool, fullPass jobs.FullPassChecker,
+	truths jobs.TruthRechecker, lanes jobs.Lanes) error {
 	if !lanes.Electable() {
 		if err := jobs.WaitForRiverLeader(ctx, pool, lanes); err != nil {
 			return fmt.Errorf("startControlWork: %w", err)
@@ -57,5 +58,8 @@ func startControlWork(ctx context.Context, client *river.Client[pgx.Tx], pool *p
 	// only invalidates the change-gate — it cannot re-enqueue findings whose assets
 	// never change, which is most of them.
 	jobs.TriggerFullPassIfVersionChanged(ctx, pool, fullPass)
+	// A binary version no truth-case re-check has run under is a deploy:
+	// re-check every truth case once it has correlated (ADR 114).
+	jobs.EnqueueTruthRecheckOnNewVersion(ctx, client, truths, version)
 	return nil
 }

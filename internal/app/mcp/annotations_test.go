@@ -182,6 +182,9 @@ var writeTools = map[string]string{
 	"request_second_opinion":         "annWrite",
 	toolProposeCodeFix:               "annWrite",
 	toolPlanCodeFix:                  "annWrite", // stores a tag for an admin agent
+	toolReportIncorrect:              "annWrite",
+	toolPinTruthCase:                 "annWrite",
+	toolUpdateCorrectness:            "annDestructiveWrite",
 	"suppress_finding":               "annDestructiveWrite",
 	"revise_proposal":                "annDestructiveWrite",
 	"withdraw_proposal":              "annDestructiveWrite",

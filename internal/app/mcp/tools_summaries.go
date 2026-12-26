@@ -163,7 +163,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
 			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours (unattached EBS volumes, unassociated Elastic IPs) priced as ESTIMATED monthly savings (kind estimated) " +
-			"at the list prices in pricing_basis. savings.items_total counts the idle resources; savings_items is one page of them, largest saving first then the unpriced ones " +
+			"at the list prices in pricing_basis. savings.items_total counts the idle resources listed; the read stops at 500, and savings.truncated true means more exist, so it is then a floor; savings_items is one page of them, largest saving first then the unpriced ones " +
 			fmt.Sprintf("(limit, default %d, at most %d; next_cursor, present while more remain, passed back as cursor reads the next page), ", defaultSavingsLimit, maxSavingsLimit) +
 			"each with evidence, the action, monthly_usd (absent when not priced, with not_priced_reason), owner, environment and asset_path (the UI link). " +
 			"savings.monthly_usd sums every priced item, not only this page, and is absent when no figure can be given; monthly_is_floor true means the real figure can only be higher " +
@@ -233,7 +233,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			savingsResp := costdata.NewOpportunitiesResponse(idle)
 			items := savingsResp.Items
 			// A cursor past the end (the list shrank since) is an empty page
-			// beside the true items_total.
+			// beside items_total.
 			page := items[min(offset, len(items)):min(offset+limit, len(items))]
 			out := map[string]any{
 				"spend":         costdata.NewSpendResponse(billed),

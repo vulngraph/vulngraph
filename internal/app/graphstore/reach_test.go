@@ -717,7 +717,8 @@ func TestInternetHopsDocNamesThePossibleSeedDepth(t *testing.T) {
 	for _, p := range label.Props {
 		if p.Name == "internet_hops" {
 			assert.Contains(t, p.Doc, "possible-tier exposure")
-			assert.Contains(t, p.Doc, "can itself read "+strconv.Itoa(possibleSeedDepth)+":")
+			assert.Contains(t, p.Doc, "ExposedToInternetK8sWorkload on a K8sWorkload", "the doc is shared with K8sWorkload")
+			assert.Contains(t, p.Doc, "itself reads "+strconv.Itoa(possibleSeedDepth)+":")
 			return
 		}
 	}

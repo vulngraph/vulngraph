@@ -5,7 +5,7 @@
 The node labels, properties and relationships the graph holds, the rules a Cypher query must
 follow, and worked examples. Agents read the same schema from `GET /api/graph/schema` and the MCP
 `get_graph_schema` tool, and can check a query with `validate_cypher` before running it.
-Schema fingerprint: `21c6c5b4f4257c93`.
+Schema fingerprint: `ccb4d9f8e48ff1be`.
 
 ## Query rules
 
@@ -41,7 +41,7 @@ generic cloud resources: every asset type without its own label. Common types: e
 | `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
 | `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
-| `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure (one unverified control in the way) can itself read 1: match ExposedToInternet, not internet_hops = 0, for every exposed asset | -2, -1, 0, 1, 2, 3 |
+| `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure itself reads 1: find every exposed asset by its ExposedToInternet edge (ExposedToInternetK8sWorkload on a K8sWorkload), not internet_hops = 0 | -2, -1, 0, 1, 2, 3 |
 | `encrypted` | int | encryption at rest for storage: 0 = observed unencrypted, 1 = observed encrypted, 2 = not observed (unknown). Test = 0 for an alarm | 0, 1, 2 |
 | `public` | flag | 1 = public_tier is 1 or 2: configuration makes it public or possibly public (a public S3 or GCS bucket, a public resource policy, a publicly accessible RDS/CloudSQL instance), 0 = not public or not observed. Distinct from exposed |  |
 | `public_tier` | int | grade of public: 0 = not public, 1 = possible (configuration permits it), 2 = confirmed (a public policy, ACL or IAM binding; a publicly accessible database is 1), 3 = unknown (exposure reads failed). SG: by ingress | 0, 1, 2, 3 |
@@ -102,7 +102,7 @@ Asset types: `iam_role`, `iam_user`, `iam_group`, `gcp_service_account`, `azure_
 | `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
 | `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
-| `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure (one unverified control in the way) can itself read 1: match ExposedToInternet, not internet_hops = 0, for every exposed asset | -2, -1, 0, 1, 2, 3 |
+| `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure itself reads 1: find every exposed asset by its ExposedToInternet edge (ExposedToInternetK8sWorkload on a K8sWorkload), not internet_hops = 0 | -2, -1, 0, 1, 2, 3 |
 | `trust_entry` | string | who can assume the role, from its trust policy: public = wildcard, mixed, federated = IdP or OIDC only (human SSO and machine OIDC alike), cross_account, same_account, service = AWS services only; empty when not collected. Not a compensating control | public, mixed, federated, cross_account, same_account, service |
 | `is_admin` | flag | AWS iam_role/iam_user: 1 = admin (Allow * on * no boundary or SCP narrows, no Deny of *, iam:*, IAM policy writes or PassRole; narrower Denies allowed), 0 = not. Only meaningful with admin_known = 1: admin is admin_known = 1 AND is_admin = 1, never a risk score |  |
 | `admin_known` | flag | 1 = is_admin was decided from fully read policies, boundary and SCPs; 0 = unknown (never not-admin) or not an AWS role/user |  |
@@ -129,7 +129,7 @@ Asset types: `k8s_pod`, `k8s_deployment`, `k8s_daemonset`, `k8s_statefulset`, `k
 | `toxic_combo` | flag | 1 = a workload within 2 hops of the internet (internet_hops 0-2) that executes as an identity (ExecutesAs, HasRole, ExecutesAsK8sWorkload, or via its ServiceAccount) with privesc_count > 0. Never 1 on an identity. The bound is on the workload; finding enrichment bounds the identity at 2 hops instead, so a workload at hop 2 can be flagged while its identity's privesc finding is not floored. 0 = not observed or not reachable within 2 hops, including internet_hops = -2 (reach not measured), so 0 is not proof of safety |  |
 | `max_score` | int | worst enriched finding score on the resource, 0-100; 0 when it has no findings |  |
 | `privesc_count` | int | number of open ciem_privesc findings (privilege-escalation techniques) on the resource |  |
-| `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure (one unverified control in the way) can itself read 1: match ExposedToInternet, not internet_hops = 0, for every exposed asset | -2, -1, 0, 1, 2, 3 |
+| `internet_hops` | int | attacker-movement distance from the internet: 0 = directly exposed on a confirmed path, 1-3 = reachable in that many hops, -1 = measured unreachable within 3 hops, -2 = not measured (unknown, never unreachable). A possible-tier exposure itself reads 1: find every exposed asset by its ExposedToInternet edge (ExposedToInternetK8sWorkload on a K8sWorkload), not internet_hops = 0 | -2, -1, 0, 1, 2, 3 |
 
 ### Subnet
 

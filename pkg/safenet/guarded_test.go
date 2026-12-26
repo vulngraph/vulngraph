@@ -111,3 +111,25 @@ func TestParseAllowPrefixes(t *testing.T) {
 		require.Error(t, err, bad)
 	}
 }
+
+// NewGuardedDialer is the same guard as the transports: a private destination
+// is refused with ErrSSRFBlocked unless allowed, and the metadata range never.
+func TestNewGuardedDialer(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	_, err = NewGuardedDialer(time.Second, nil)(t.Context(), "tcp", ln.Addr().String())
+	require.ErrorIs(t, err, ErrSSRFBlocked)
+	assert.Contains(t, err.Error(), "SSRF blocked", "callers match the marker text")
+
+	conn, err := NewGuardedDialer(time.Second, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})(t.Context(), "tcp", ln.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	allow, err := ParseAllowPrefixes("10.0.0.0/8")
+	require.NoError(t, err)
+	_, err = NewGuardedDialer(time.Second, allow)(t.Context(), "tcp", "169.254.169.254:80")
+	require.ErrorIs(t, err, ErrSSRFBlocked)
+}

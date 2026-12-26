@@ -377,6 +377,28 @@ var (
 
 var ErrKubernetesScopeConflict = errors.New("connector: Kubernetes inventory scope conflict")
 
+// A Kubernetes connector's config "mode" says how the worker reaches the
+// cluster: empty, the default, is the cluster the worker runs in; "eks" is an
+// EKS cluster read from outside it, named by region and cluster_name.
+const (
+	KubernetesKeyMode = "mode"
+	KubernetesModeEKS = "eks"
+)
+
+var (
+	ErrNoConnectionTest   = errors.New("connector: connection tests are available for aws_org connectors and kubernetes connectors in eks mode")
+	ErrNoKubernetesTester = errors.New("connector: EKS connection tests are not wired in this process")
+)
+
+// ConnectionCheck is one step of a live connection test, in the order run.
+// A failed step's Detail names its likely cause; the steps after a failed
+// one that needs it are not run.
+type ConnectionCheck struct {
+	Name   string
+	OK     bool
+	Detail string
+}
+
 // AssetHashEntry carries the full context for a richer hash upsert that tracks
 // per-asset change history in connector_asset_hashes.
 type AssetHashEntry struct {

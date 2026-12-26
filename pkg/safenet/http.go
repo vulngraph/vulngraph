@@ -181,11 +181,27 @@ func (d *ssrfDialer) DialContext(ctx context.Context, network, addr string) (net
 	}
 	for _, ipStr := range ips {
 		if d.blocked(net.ParseIP(ipStr)) {
-			return nil, fmt.Errorf("safenet: SSRF blocked — %s resolves to private address %s", host, ipStr)
+			return nil, fmt.Errorf("%w — %s resolves to private address %s", ErrSSRFBlocked, host, ipStr)
 		}
 	}
 
 	return d.inner.DialContext(ctx, network, net.JoinHostPort(ips[0], port))
+}
+
+// ErrSSRFBlocked is the dial guard refusing a destination that resolves to a
+// private or reserved address the allow list does not open.
+var ErrSSRFBlocked = errors.New("safenet: SSRF blocked")
+
+// NewGuardedDialer returns the dial guard alone, for a client library that
+// builds its own transport around a caller-supplied dial function and must
+// keep doing so (client-go: the TLS configuration it builds from a cluster's
+// certificate authority cannot be combined with a caller-built transport).
+// allow is as for NewGuardedTransport. The caller must not route the dial
+// through a proxy, or the guard would see the proxy's address instead of the
+// destination's.
+func NewGuardedDialer(timeout time.Duration, allow []netip.Prefix) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &ssrfDialer{inner: &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}, allow: allow}
+	return d.DialContext
 }
 
 // New returns an *http.Client configured with:

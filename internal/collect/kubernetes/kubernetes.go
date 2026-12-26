@@ -1,8 +1,9 @@
 // Package kubernetes collects pod, service, deployment, namespace, and RBAC
-// inventory from the cluster the binary is running in. Authentication is
-// in-cluster only: no kubeconfig file is accepted; the pod's service
-// account token is the credential. Cross-cluster support can be added later
-// via OIDC-issued tokens, following the same no-static-secret principle.
+// inventory from a cluster: by default the one the binary runs in, with the
+// pod's service account token as the credential, or (config mode "eks") an
+// EKS cluster read from outside it with short-lived tokens signed by the
+// connector's AWS identity (eks.go). No kubeconfig or static token is
+// accepted in either mode.
 package kubernetes
 
 import (
@@ -74,7 +75,22 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
+	result, err := collectCluster(ctx, client, clusterName)
+	if s, ok := client.(sweepSettler); ok {
+		return s.settle(result, err)
+	}
+	return result, err
+}
 
+// sweepSettler is a client that judges a finished sweep by what it saw on
+// the wire: a remote EKS read names the cause of every refusal and makes the
+// sweep partial over it (eks_session.go).
+type sweepSettler interface {
+	settle(collect.Result, error) (collect.Result, error)
+}
+
+// collectCluster reads one cluster through client.
+func collectCluster(ctx context.Context, client k8sAPI, clusterName string) (collect.Result, error) {
 	now := time.Now()
 	var result collect.Result
 

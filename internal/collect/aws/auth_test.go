@@ -31,6 +31,23 @@ func TestBaseConfig_RequiresSomeCredential(t *testing.T) {
 	require.ErrorContains(t, err, "role_arn or aws_access_key_id is required")
 }
 
+// RoleConfig is BaseConfig without the stored-credential demand: the ambient
+// identity alone is a valid base, and role_arn is layered on when set. No
+// credential is retrieved, so no AWS call is made.
+func TestRoleConfig_AmbientOrRole(t *testing.T) {
+	_, err := RoleConfig(t.Context(), map[string]string{})
+	require.ErrorContains(t, err, "region is required")
+	ambient, err := RoleConfig(t.Context(), map[string]string{"region": "eu-west-1"})
+	require.NoError(t, err)
+	require.Equal(t, "eu-west-1", ambient.Region)
+	role, err := RoleConfig(t.Context(), map[string]string{
+		"region": "eu-west-1", "role_arn": "arn:aws:iam::111111111111:role/vulngraph-eks-reader", "external_id": "ext",
+	})
+	require.NoError(t, err)
+	_, assumed := role.Credentials.(*awssdk.CredentialsCache)
+	require.True(t, assumed, "role_arn installs the cached assume-role provider")
+}
+
 func TestBaseConfig_StaticKeyNeedsSecret(t *testing.T) {
 	_, err := baseConfig(context.Background(), map[string]string{
 		"region":            "eu-west-1",

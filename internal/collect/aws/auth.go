@@ -112,6 +112,19 @@ func buildConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, err
 	if cfg["aws_access_key_id"] == "" && cfg["role_arn"] == "" {
 		return awssdk.Config{}, fmt.Errorf("baseConfig: role_arn or aws_access_key_id is required")
 	}
+	return RoleConfig(ctx, cfg)
+}
+
+// RoleConfig is the connector's AWS config without BaseConfig's demand for a
+// stored credential: the base identity (static keys, else the process's own
+// ambient identity, such as an ECS task role or IRSA), then role_arn assumed
+// from it when set, presenting external_id. region is required. It is for
+// connectors whose role is optional, such as a remote EKS Kubernetes
+// connector; an AWS connector keeps BaseConfig.
+func RoleConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, error) {
+	if cfg["region"] == "" {
+		return awssdk.Config{}, fmt.Errorf("RoleConfig: region is required")
+	}
 	awsCfg, err := identityConfig(ctx, cfg)
 	if err != nil {
 		return awssdk.Config{}, err

@@ -2298,7 +2298,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Test an aws_org connector (admin only): hub credential, organization listing via the management role, and member-role assumption in a sample of active accounts, each with its likely cause on failure. */
+        /** Test a connector's live connection (admin only). aws_org: hub credential, organization listing via the management role, and member-role assumption in a sample of active accounts. kubernetes in eks mode: the AWS identity, eks:DescribeCluster, the API server's TLS against the cluster CA and its OIDC issuer against DescribeCluster's, and a namespace listing with the kube-system UID. Each step names its likely cause on failure. Any other connector is 400. */
         post: operations["testConnector"];
         delete?: never;
         options?: never;
@@ -6389,6 +6389,7 @@ export interface components {
         CreateConnectorRequest: {
             type: components["schemas"]["ConnectorType"];
             name: string;
+            /** @description Provider settings, never returned. kubernetes: cluster_name and kube_system_uid scope the inventory; mode "eks" reads an EKS cluster from outside it and requires region and cluster_name (the EKS cluster name), with optional cluster_arn, role_arn, external_id and endpoint_allow_cidrs (private address ranges the API endpoint may resolve to). See docs/connecting.md. */
             config: {
                 [key: string]: string;
             };
@@ -6475,6 +6476,19 @@ export interface components {
             account_count: number;
             list_error?: string;
             members: components["schemas"]["OrgMemberCheck"][];
+        };
+        ConnectionCheck: {
+            /** @enum {string} */
+            name: "config" | "aws_identity" | "describe_cluster" | "cluster_identity" | "list_namespaces";
+            ok: boolean;
+            /** @description What the step found, or the likely cause of its failure. */
+            detail?: string;
+        };
+        /** @description The connection test of a kubernetes connector in eks mode. Steps after a failed one are not run. */
+        KubernetesTestReport: {
+            /** @description True only when every step passed. */
+            ok: boolean;
+            checks: components["schemas"]["ConnectionCheck"][];
         };
         MonitoredDomain: {
             id: string;
@@ -10962,7 +10976,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgTestReport"];
+                    "application/json": components["schemas"]["OrgTestReport"] | components["schemas"]["KubernetesTestReport"];
                 };
             };
             400: components["responses"]["BadRequest"];

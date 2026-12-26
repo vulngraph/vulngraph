@@ -531,3 +531,63 @@ test("reads a region does not offer show as N/A, apart from any gap", async () =
   expect(screen.queryByTestId("coverage-gap")).not.toBeInTheDocument();
   expect(screen.queryByText(/Partial sync:/)).not.toBeInTheDocument();
 });
+
+test("an admin creates a kubernetes connector in eks mode", async () => {
+  const captured: { body: { type?: string; config?: Record<string, string> } | null } = { body: null };
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([])),
+    http.post("/api/connectors", async ({ request }) => {
+      captured.body = (await request.json()) as { type?: string; config?: Record<string, string> };
+      return HttpResponse.json({ ...conn, type: "kubernetes", name: "remote" }, { status: 201 });
+    }),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
+  fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "kubernetes" } });
+  // In-cluster asks for nothing.
+  expect(screen.getByLabelText("cluster_name (optional)")).not.toBeRequired();
+  expect(screen.queryByLabelText("region")).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Access"), { target: { value: "eks" } });
+  expect(screen.getByTestId("eks-guide")).toHaveTextContent("eks:DescribeCluster");
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "remote" } });
+  fireEvent.change(screen.getByLabelText("region"), { target: { value: "eu-west-1" } });
+  fireEvent.change(screen.getByLabelText("cluster_name"), { target: { value: "example-cluster" } });
+  fireEvent.change(screen.getByLabelText("role_arn (optional)"), { target: { value: "arn:aws:iam::111111111111:role/r" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  await waitFor(() => expect(captured.body?.type).toBe("kubernetes"));
+  expect(captured.body?.config).toEqual({
+    mode: "eks",
+    region: "eu-west-1",
+    cluster_name: "example-cluster",
+    role_arn: "arn:aws:iam::111111111111:role/r",
+  });
+});
+
+test("a kubernetes connector's connection test lists each step", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, type: "kubernetes", name: "remote" }])),
+    http.post("/api/connectors/c1/test", () =>
+      HttpResponse.json({
+        ok: false,
+        checks: [
+          { name: "aws_identity", ok: true, detail: "arn:aws:iam::111111111111:role/r" },
+          { name: "describe_cluster", ok: true, detail: "ACTIVE" },
+          { name: "cluster_identity", ok: false, detail: "the API server of EKS cluster example-cluster rejected arn:aws:iam::111111111111:role/r: no EKS access entry" },
+        ],
+      }),
+    ),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Test connection" }));
+  const report = await screen.findByTestId("eks-test-report");
+  expect(report).toHaveTextContent("eks:DescribeCluster");
+  expect(report).toHaveTextContent("no EKS access entry");
+});

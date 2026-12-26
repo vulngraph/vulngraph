@@ -98,17 +98,50 @@ type orgTestResponse struct {
 	Members      []memberCheckResponse `json:"members"`
 }
 
-// TestConnection runs the aws_org connection test: hub credential,
-// organization listing, and member role assumption in a sample of accounts.
-// Admin-only: it makes live AWS calls with the connector's credential.
+type connectionCheckResponse struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// kubernetesTestResponse is the connection test of a kubernetes connector in
+// eks mode: ok only when every step passed.
+type kubernetesTestResponse struct {
+	OK     bool                      `json:"ok"`
+	Checks []connectionCheckResponse `json:"checks"`
+}
+
+// TestConnection runs a connector's live connection test. aws_org: hub
+// credential, organization listing, and member role assumption in a sample of
+// accounts. kubernetes in eks mode: AWS identity, DescribeCluster, the API
+// server's TLS and identity, and a namespace listing. Admin-only: it makes
+// live calls with the connector's credential.
 func (h *Handler) TestConnection(w http.ResponseWriter, r *http.Request) {
+	checks, err := h.svc.TestKubernetes(r.Context(), r.PathValue("id"))
+	switch {
+	case err == nil:
+		out := kubernetesTestResponse{OK: true, Checks: make([]connectionCheckResponse, len(checks))}
+		for i, c := range checks {
+			out.Checks[i] = connectionCheckResponse(c)
+			out.OK = out.OK && c.OK
+		}
+		writeJSON(r.Context(), w, http.StatusOK, out)
+		return
+	case errors.Is(err, ErrNotFound):
+		errs.WriteHTTPError(w, errs.NotFound("connector not found"))
+		return
+	case !errors.Is(err, ErrNoConnectionTest):
+		log.FromContext(r.Context()).Error().Err(err).Msg("kubernetes connection test failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to run the connection test"))
+		return
+	}
 	rep, err := h.svc.TestOrg(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		errs.WriteHTTPError(w, errs.NotFound("connector not found"))
 		return
 	case errors.Is(err, ErrNotOrgConnector):
-		errs.WriteHTTPError(w, errs.InvalidInput("connection tests are available for aws_org connectors"))
+		errs.WriteHTTPError(w, errs.InvalidInput("connection tests are available for aws_org connectors and kubernetes connectors in eks mode"))
 		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("org connection test failed")

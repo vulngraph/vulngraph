@@ -133,6 +133,8 @@ func effectiveLimit(requested int) int {
 type CHRepo struct {
 	ch  *db.CH
 	now func() time.Time // synced_at source; injectable for deterministic tests
+	// checkMembers is OpenByChecks' per-check cap (MaxCheckMembers).
+	checkMembers int
 }
 
 // Option configures a CHRepo.
@@ -142,8 +144,12 @@ type Option func(*CHRepo)
 // Tests can model rapid successive writes without wall-clock sleeps.
 func WithClock(now func() time.Time) Option { return func(r *CHRepo) { r.now = now } }
 
+// WithCheckMemberCap lowers OpenByChecks' per-check cap from MaxCheckMembers,
+// so tests can reach a truncated listing with a few rows.
+func WithCheckMemberCap(n int) Option { return func(r *CHRepo) { r.checkMembers = n } }
+
 func NewCHRepo(ch *db.CH, opts ...Option) *CHRepo {
-	r := &CHRepo{ch: ch, now: time.Now}
+	r := &CHRepo{ch: ch, now: time.Now, checkMembers: MaxCheckMembers}
 	for _, o := range opts {
 		o(r)
 	}

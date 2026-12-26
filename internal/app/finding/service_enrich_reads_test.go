@@ -145,3 +145,9 @@ func TestEnrichReadQueriesStayNarrow(t *testing.T) {
 		"the latest row's check and resolution decide")
 	require.Contains(t, openByChecksQ, "LIMIT ? BY m.cur_check", "each check's listing is bounded")
 }
+
+// OpenByChecks caps each check at MaxCheckMembers unless a test lowers it.
+func TestCheckMemberCapDefaultsToMaxCheckMembers(t *testing.T) {
+	require.Equal(t, MaxCheckMembers, NewCHRepo(nil).checkMembers)
+	require.Equal(t, 2, NewCHRepo(nil, WithCheckMemberCap(2)).checkMembers)
+}

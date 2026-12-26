@@ -4,6 +4,7 @@ package finding
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -196,4 +197,56 @@ func TestCheckListingsLatestRowDecides(t *testing.T) {
 	require.Error(t, err, "a failed read is an error, never an empty listing")
 	_, err = r.ResolutionStates(canceled, []string{prefix + "open"})
 	require.Error(t, err)
+}
+
+// A listing returns the latest row's tags whole: a key the latest row
+// dropped is not resurrected from an older one. A check past the cap is
+// Truncated; one exactly at it is not.
+func TestCheckListingsTagsAndCap(t *testing.T) {
+	if os.Getenv("TEST_CLICKHOUSE_URL") == "" {
+		t.Skip("requires migrated ClickHouse")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ch, err := db.NewCH(ctx, os.Getenv("TEST_CLICKHOUSE_URL"), 2)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+
+	const prefix = "check-listing-cap-test-"
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		for _, table := range []string{"findings", "finding_enrichment"} {
+			require.NoError(t, ch.Exec(cleanup, "DELETE FROM "+table+" WHERE startsWith(id,'"+prefix+"') SETTINGS mutations_sync=1"))
+		}
+	})
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	version := base
+	r := NewCHRepo(ch, WithClock(func() time.Time { return version }), WithCheckMemberCap(2))
+	write := func(id, check string, offset int, meta map[string]string) {
+		t.Helper()
+		version = base.Add(time.Duration(offset) * time.Second)
+		require.NoError(t, r.Upsert(ctx, []Finding{{ID: prefix + id, Source: "vm_vuln", Type: "vulnerable_package", CheckID: check,
+			ResourceID: prefix + "host", Severity: SeverityHigh, DetectedAt: base, Metadata: meta}}))
+	}
+	keys := []string{"package_finding_id", "affected_instances"}
+	tags, over, at := prefix+"CVE-TAGS", prefix+"CVE-OVER", prefix+"CVE-AT"
+	write("shrunk", tags, 1, map[string]string{"package_finding_id": "pkg-old", "affected_instances": "3"})
+	write("shrunk", tags, 2, map[string]string{"package_finding_id": "pkg-new"})
+	for i := range 3 {
+		write(fmt.Sprintf("over-%d", i), over, 1, map[string]string{"package_finding_id": "pkg"})
+	}
+	for i := range 2 {
+		write(fmt.Sprintf("at-%d", i), at, 1, map[string]string{"package_finding_id": "pkg"})
+	}
+
+	got, err := r.OpenByChecks(ctx, "vm_vuln", []string{tags, over, at}, keys)
+	require.NoError(t, err)
+	require.Len(t, got[tags].Members, 1)
+	require.Equal(t, map[string]string{"package_finding_id": "pkg-new"}, got[tags].Members[0].Metadata,
+		"the latest row's tags, whole: affected_instances is not resurrected from v1")
+	require.True(t, got[over].Truncated, "three members past a cap of two")
+	require.Len(t, got[over].Members, 2)
+	require.False(t, got[at].Truncated, "exactly at the cap is the whole set")
+	require.Len(t, got[at].Members, 2)
 }

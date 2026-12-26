@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -51,7 +52,7 @@ func TestPGRepo_MarkerProtocol(t *testing.T) {
 	require.NoError(t, svc.End(ctx, restamp, nil))
 	after, err := svc.State(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, loadsetState(start.Version+1, false), after)
+	assertState(t, pool, start.Version+1, false, after)
 
 	// A write that failed stores no write time: NULL reads back as unknown.
 	failed, err := svc.Begin(ctx, "it:failed", []byte("d1"), 0)
@@ -88,7 +89,7 @@ func TestPGRepo_MarkerProtocol(t *testing.T) {
 	}
 	bumped, err := svc.State(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, loadsetState(after.Version+writers, false), bumped)
+	assertState(t, pool, after.Version+writers, false, bumped)
 
 	// A hold stays open, forgets digests, and is reaped with a bump.
 	require.NoError(t, svc.Hold(ctx))
@@ -106,4 +107,15 @@ func TestPGRepo_MarkerProtocol(t *testing.T) {
 	assert.Greater(t, reaped.Version, held.Version)
 }
 
-func loadsetState(version uint64, open bool) State { return State{Version: version, WritesOpen: open} }
+// assertState checks a State's version and open flag, and that ReadAt is a
+// reading of the database clock: set, and no later than its now().
+func assertState(t *testing.T, pool *pgxpool.Pool, version uint64, open bool, got State) {
+	t.Helper()
+	assert.Equal(t, version, got.Version)
+	assert.Equal(t, open, got.WritesOpen)
+	var dbNow time.Time
+	require.NoError(t, pool.QueryRow(context.Background(), "SELECT now()").Scan(&dbNow))
+	assert.False(t, got.ReadAt.IsZero(), "ReadAt is the read's database time")
+	assert.False(t, got.ReadAt.After(dbNow))
+	assert.WithinDuration(t, dbNow, got.ReadAt, time.Minute)
+}

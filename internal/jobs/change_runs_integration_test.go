@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/obs"
+	"github.com/vulngraph/vulngraph/migrations"
 )
 
 // change_runs over Postgres: each stage measures a run once, a rebuild only
@@ -63,6 +65,14 @@ func TestChangeRunsRepo_StagesMeasureEachRunOnce(t *testing.T) {
 func TestChangeRunsRepo_VisibleComparesTheDatabaseClock(t *testing.T) {
 	ctx := t.Context()
 	f := newCorrelatePendingFixture(t, ctx)
+	// The fixture's schema holds only change_runs' own migrations; the marker
+	// the refresher reads needs its table too.
+	for _, file := range []string{"postgres/00015_load_set_marker.sql", "postgres/00016_load_set_written_at.sql"} {
+		data, err := migrations.FS.ReadFile(file)
+		require.NoError(t, err)
+		_, err = f.pool.Exec(ctx, strings.Split(string(data), "-- +goose Down")[0])
+		require.NoError(t, err)
+	}
 	runs := changeRunsFor(f.pool)
 	marker := loadset.NewPGRepo(f.pool)
 	now := time.Now()

@@ -38,6 +38,10 @@ type rescueRegistration struct {
 	register         func(*river.Workers) error
 	timeout          time.Duration // River-visible rescue timeout
 	executionTimeout time.Duration // time reserved for the real callback
+	// rescueAge is a short kind's rescue age (shortRescueKinds), applied by
+	// RunShortRescuer and the capacity middleware. Zero leaves River's age,
+	// max(capacityRescueAfter, timeout).
+	rescueAge time.Duration
 }
 
 // rescueEntry derives the kind string from the args type itself so a key can
@@ -52,10 +56,14 @@ func rescueEntry[T river.JobArgs](real river.Worker[T]) func() (string, rescueRe
 		if long, ok := real.(interface{ executionBudget() time.Duration }); ok {
 			execution = long.executionBudget()
 		}
-		return args.Kind(), rescueRegistration{
+		reg := rescueRegistration{
 			register: func(workers *river.Workers) error { return river.AddWorkerSafely(workers, w) },
 			timeout:  timeout, executionTimeout: execution,
 		}
+		if shortRescueKinds[args.Kind()] {
+			reg.rescueAge = shortRescueAge(execution)
+		}
+		return args.Kind(), reg
 	}
 }
 

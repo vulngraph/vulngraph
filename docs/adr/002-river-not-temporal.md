@@ -1,6 +1,6 @@
 # ADR 002 — River job queue replaces Temporal
 
-**Status:** accepted · amended 2026-08-04 (a queue is a pod-affinity lane, not a concern), 2026-08-24 (graceful soft stop on shutdown), 2026-11-29 (shared worker admission), 2026-12-26 (durable correlate coalescing) · superseded in part by ADR 087 (no execute-class jobs)
+**Status:** accepted · amended 2026-08-04 (a queue is a pod-affinity lane, not a concern), 2026-08-24 (graceful soft stop on shutdown), 2026-11-29 (shared worker admission), 2026-12-26 (durable correlate coalescing; singleton leases, short rescue ages, interrupted syncs snooze) · superseded in part by ADR 087 (no execute-class jobs)
 
 ## Context
 
@@ -178,3 +178,36 @@ has no final flush (`workerShutdownBudget` is the River stop alone). The domain 
 ClickHouse, so a crash between them and the upsert loses the invalidation; the full sweep stays the
 backstop. The size threshold no longer flushes ahead of the next tick: a batch past it goes out at
 most 5 seconds later.
+
+## Amendment (2026-12-26) — singleton leases, short rescue ages, interrupted syncs snooze
+
+`queueWorkerCounts` bounds concurrency per client: a singleton lane (one worker) ran one job at
+a time only because one process ran it. Two control processes overlapping during a deploy would
+each run a correlate sweep. River OSS has no global concurrency limit; River Pro does.
+
+**Decision.**
+
+- **Leases.** A job on `correlate`, `reenrich`, `dangling`, `adjudicate`, `drift`, `feeds` or
+  `maintain` (`singletonLanes`, `internal/jobs/lane_lease.go`) runs only while it holds the lane's
+  row in `lane_leases` (migration 00064). The lease middleware is outermost, ahead of admission.
+  It takes a free or expired lease (2-minute TTL, on the database clock), renews it every 30
+  seconds and deletes it when the job ends. A lane held elsewhere snoozes the job for 30 seconds,
+  which spends no attempt. If a renewal finds the lease gone, or renewals fail for longer than the
+  lease could last, the job's context is cancelled with `errLaneLeaseLost`. A TTL is used rather
+  than a session advisory lock because a vanished Fargate task's connection can stay open on the
+  server until TCP keepalive notices, and because it holds no connection for a 20-minute sweep.
+- **Rescue ages.** River rescues after the larger of `RescueStuckJobsAfter` (an hour) and the
+  kind's timeout, so it cannot rescue one kind sooner. `RunShortRescuer`, on the electable process,
+  rescues `enrich_batch` after 11 minutes and `sync_connector` after 46 (execution, 5 minutes of
+  admission and a minute of margin), every minute. It uses River's driver (`JobGetStuck`,
+  `JobRescueMany`), so the state change is River's own. The capacity middleware's horizon for those
+  kinds is the same age. Every other kind keeps River's age.
+- **Interrupted syncs snooze.** A sync that the worker's own shutdown cut off returns
+  `river.JobSnooze(0)` (`interruptedSnooze`), not an error. It is still recorded as interrupted,
+  so a deploy or a Spot reclaim spends none of its `MaxAttempts`.
+
+**Consequences.** With the default single process nothing contends: leases are taken and released
+uncontended, at three small writes per singleton job plus one renewal every 30 seconds. A job
+whose holder is partitioned for longer than the TTL is stopped, and its lane may run elsewhere in
+the meantime. Lease expiry uses the database clock. A callback that ignores cancellation can still
+overlap the next holder, as it can after a River rescue.

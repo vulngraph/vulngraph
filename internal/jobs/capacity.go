@@ -15,7 +15,8 @@ import (
 )
 
 // River's global rescue age is measured from the database fetch. Long-running
-// kinds report their own larger rescue window and enforce execution time in Work.
+// kinds report their own larger rescue window and enforce execution time in Work;
+// the short kinds (shortRescueKinds) are rescued sooner by RunShortRescuer.
 const capacityRescueAfter = time.Hour
 const longJobAdmissionSlack = 5 * time.Minute
 
@@ -62,7 +63,7 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 			if execution == 0 {
 				execution = river.JobTimeoutDefault
 			}
-			horizon := max(m.rescueAfter, registration.timeout)
+			horizon := m.rescueHorizon(registration)
 			rescueDeadline := job.AttemptedAt.Add(horizon - min(time.Minute, horizon/10))
 			latestStart = rescueDeadline.Add(-execution)
 			var cancel context.CancelFunc
@@ -83,6 +84,16 @@ func (m *capacityMiddleware) Work(ctx context.Context, job *rivertype.JobRow, in
 		return river.JobSnooze(worklimit.RetryAfter)
 	}
 	return err
+}
+
+// rescueHorizon is how long after its fetch an attempt of this kind may be
+// rescued: a short kind's own age, else River's. Admission and the hard stop
+// end inside it, so a live attempt is never rescued.
+func (m *capacityMiddleware) rescueHorizon(reg rescueRegistration) time.Duration {
+	if reg.rescueAge > 0 {
+		return reg.rescueAge
+	}
+	return max(m.rescueAfter, reg.timeout)
 }
 
 // heldKey names the work whose memory use repeats between executions: one

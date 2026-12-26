@@ -675,6 +675,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		recordNotOffered(ctx, w.connectors, c, res)
 	}
 	if runErr != nil {
+		if snooze := interruptedSnooze(ctx, runErr); snooze != nil {
+			return snooze
+		}
 		// A permanent failure (e.g. the hub can't assume this account's role)
 		// will fail identically on every retry, so cancel instead of burning
 		// attempts and worker slots.

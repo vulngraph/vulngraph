@@ -692,6 +692,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// nothing is buffered here, so shutdown needs no final flush.
 	if lanes.Electable() {
 		safego(ctx, "correlate-coalescer", func() { jobs.RunCorrelateCoalescer(ctx, pool, client) })
+		// Retries a killed sync or enrich batch within minutes, not River's hour.
+		safego(ctx, "short-lane-rescuer", func() { jobs.RunShortRescuer(ctx, pool) })
 	}
 
 	// pprof listener — env-gated and bound to loopback only: profiles expose

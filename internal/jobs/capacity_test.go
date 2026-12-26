@@ -78,6 +78,7 @@ func TestCapacityAttemptAgeIncludesAdmissionAndWork(t *testing.T) {
 }
 
 func TestManagedKindsHaveExecutionAndAdmissionTime(t *testing.T) {
+	mw := newCapacityMiddleware(nil)
 	for kind, reg := range capacityJobKinds {
 		if _, managed := capacityClass(kind); managed {
 			execution := reg.executionTimeout
@@ -85,7 +86,7 @@ func TestManagedKindsHaveExecutionAndAdmissionTime(t *testing.T) {
 				execution = river.JobTimeoutDefault
 			}
 			require.Positive(t, execution, kind)
-			require.Less(t, execution, max(capacityRescueAfter, reg.timeout)-time.Minute, kind)
+			require.Less(t, execution, mw.rescueHorizon(reg)-time.Minute, kind)
 		}
 	}
 }

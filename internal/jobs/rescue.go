@@ -2,6 +2,9 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -18,8 +21,11 @@ import (
 // doesn't consume the kind's queue (TestEveryPresetWorksEveryKindOnItsLanes).
 // If that ever changes, a fetched job is handed back, not failed: an error
 // would consume an attempt and discard the job at its last one, though another
-// pod could run it. The snooze does not count an attempt, and the error line is
-// the tripwire.
+// pod could run it. The snooze does not count an attempt, so the hand-back is
+// capped (rescueOnlyMaxHandBacks): past it no pod has taken the job, and the
+// stub fails it as a real error, which the error alarms and River's retry and
+// discard see. Until then each run is counted as graph_job_runs_total
+// status="rescue_only" (GraphJobRescueOnly), apart from ordinary snoozes.
 //
 // It embeds the kind's REAL worker (a zero value — only its Timeout and
 // NextRetry are ever called) so the rescuer applies that worker's Timeout. The
@@ -35,10 +41,39 @@ type rescueOnlyWorker[T river.JobArgs] struct {
 // waits before it is available again, to any consumer of its queue.
 const rescueOnlyHandBack = time.Minute
 
+// rescueOnlyMaxHandBacks caps the hand-backs, about an hour of them: a job no
+// pod took in that time has no pod that can run it.
+const rescueOnlyMaxHandBacks = 60
+
+// rescueOnlyLogEvery logs the first hand-back and every this-many after it.
+const rescueOnlyLogEvery = 10
+
+// errRescueOnly marks a run of a kind this pod has no worker for. Wrapping a
+// snooze, it is a hand-back (status rescue_only); alone, the capped failure.
+var errRescueOnly = errors.New("rescueOnlyWorker: job kind is not workable on this pod")
+
 func (rescueOnlyWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
-	log.FromContext(ctx).Error().Str("kind", job.Args.Kind()).Int64("job_id", job.ID).
-		Msg("rescueOnlyWorker: job kind is not workable on this pod; handed back for a pod that can run it")
-	return river.JobSnooze(rescueOnlyHandBack)
+	snoozes := jobSnoozes(job.Metadata)
+	if snoozes >= rescueOnlyMaxHandBacks {
+		return fmt.Errorf("%w: %q handed back %d times and no pod took it", errRescueOnly, job.Args.Kind(), snoozes)
+	}
+	if snoozes%rescueOnlyLogEvery == 0 {
+		log.FromContext(ctx).Error().Str("kind", job.Args.Kind()).Int64("job_id", job.ID).Int("hand_backs", snoozes).
+			Msg("rescueOnlyWorker: job kind is not workable on this pod; handed back for a pod that can run it")
+	}
+	return fmt.Errorf("%w: %w", errRescueOnly, river.JobSnooze(rescueOnlyHandBack))
+}
+
+// jobSnoozes is how many times River has snoozed the job (its metadata's
+// snoozes count); 0 when unset or unreadable.
+func jobSnoozes(metadata []byte) int {
+	var m struct {
+		Snoozes int `json:"snoozes"`
+	}
+	if json.Unmarshal(metadata, &m) != nil {
+		return 0
+	}
+	return m.Snoozes
 }
 
 // rescueRegistration is one kind's rescue-only fill-in. timeout is what the

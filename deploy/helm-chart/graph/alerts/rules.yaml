@@ -1021,6 +1021,25 @@ groups:
             is a database write timeout during data ingestion, which reads as a
             connector problem from every other angle.
 
+      # A process fetched a job kind it has no worker for and handed it back
+      # (internal/jobs/rescue.go). The guards keep every GRAPH_LANES preset from
+      # consuming such a kind, so any run here is a routing or registration
+      # mistake, and the job waits on it. Past an hour of hand-backs the job
+      # fails as a real error, which GraphJobErrorRateHigh then sees.
+      - alert: GraphJobRescueOnly
+        expr: sum by (namespace, worker) (increase(graph_job_runs_total{namespace="__NAMESPACE__", status="rescue_only"}[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "graph: {{ $labels.worker }} jobs are fetched by a process with no worker for them"
+          description: >-
+            A worker process consumes the queue of {{ $labels.worker }} but has no
+            worker for that kind, so it hands each job back a minute later
+            (graph_job_runs_total status="rescue_only"). Check GRAPH_LANES and the
+            worker's optional dependencies, and look for "not workable on this pod"
+            in the worker logs.
+
       - alert: GraphJobQueueBacklog
         expr: max by (namespace, queue) (graph_river_queue_depth{namespace="__NAMESPACE__", state="available", queue!="enrich"}) > 5000
         for: 6h

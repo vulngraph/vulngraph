@@ -173,8 +173,10 @@ func TestRemoteEngine_FailureIsUnknownNeverZero(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":503,"detail":"` + graphstore.EnrichLaneFullMessage + `"}`))
 		}, remoteFallbackBusy, 1},
 		"server error": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }, remoteFallbackUnavailable, 2},
-		"timeout":      {slow, remoteFallbackUnavailable, 2},
-		"bad body":     {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }, remoteFallbackUnavailable, 1},
+		// The engine's own deadline passed: a retry would only wait it out again.
+		"engine deadline": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGatewayTimeout) }, remoteFallbackUnavailable, 1},
+		"timeout":         {slow, remoteFallbackUnavailable, 2},
+		"bad body":        {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }, remoteFallbackUnavailable, 1},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

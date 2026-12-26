@@ -41,7 +41,10 @@ func isolatedFindingDB(t *testing.T) (ch, admin *db.CH) {
 	name := "test_finding_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	root, err := db.NewCH(ctx, adminDSN, 1)
 	require.NoError(t, err)
-	require.NoError(t, root.Exec(ctx, "CREATE DATABASE "+name))
+	if err := root.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		_ = root.Close()
+		require.NoError(t, err)
+	}
 	t.Cleanup(func() {
 		drop, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()

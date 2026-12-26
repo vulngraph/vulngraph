@@ -32,6 +32,8 @@ func (mw *obsMiddleware) Work(ctx context.Context, job *rivertype.JobRow, doInne
 	status := "ok"
 	if errors.Is(err, worklimit.ErrDeferred) || errors.Is(context.Cause(ctx), worklimit.ErrDeferred) {
 		status = "deferred"
+	} else if errors.As(err, &snooze) && errors.Is(err, errRescueOnly) {
+		status = "rescue_only"
 	} else if errors.As(err, &snooze) {
 		status = "snoozed"
 	} else if err != nil {

@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -114,16 +116,43 @@ func TestRescueOnlyWorkerReportsRealTimeout(t *testing.T) {
 }
 
 // A pod that fetches a kind it cannot work hands the job back without
-// spending an attempt, so it is never discarded for want of a worker here.
+// spending an attempt, so it is never discarded for want of a worker here. It
+// logs the first hand-back and every rescueOnlyLogEvery-th, not each one.
 func TestRescueOnlyWorkerHandsTheJobBack(t *testing.T) {
 	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
-	job := &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Attempt: 3, MaxAttempts: 3}}
-	out := captureLog(t, func() {
-		err := w.Work(t.Context(), job)
+	for snoozes, logged := range map[int]bool{0: true, 1: false, rescueOnlyLogEvery: true, rescueOnlyLogEvery + 1: false} {
+		job := &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Attempt: 3, MaxAttempts: 3,
+			Metadata: []byte(fmt.Sprintf(`{"snoozes":%d}`, snoozes))}}
+		out := captureLog(t, func() {
+			err := w.Work(t.Context(), job)
+			var snooze *river.JobSnoozeError
+			require.ErrorAs(t, err, &snooze)
+			assert.Equal(t, rescueOnlyHandBack, snooze.Duration)
+			require.ErrorIs(t, err, errRescueOnly)
+		})
+		if logged {
+			assert.Contains(t, out, `"kind":"refresh_osv"`, snoozes)
+			assert.Contains(t, out, "not workable on this pod", snoozes)
+		} else {
+			assert.Empty(t, out, snoozes)
+		}
+	}
+}
+
+// Past the cap no pod has taken the job: the stub fails it as a real error,
+// which spends an attempt and reaches River's retry and discard, the error
+// handler and the job error alarms, instead of being handed back forever.
+func TestRescueOnlyWorkerFailsTheJobPastTheCap(t *testing.T) {
+	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
+	for _, metadata := range []string{fmt.Sprintf(`{"snoozes":%d}`, rescueOnlyMaxHandBacks), fmt.Sprintf(`{"snoozes":%d}`, rescueOnlyMaxHandBacks+5)} {
+		err := w.Work(t.Context(), &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Metadata: []byte(metadata)}})
+		require.ErrorIs(t, err, errRescueOnly)
 		var snooze *river.JobSnoozeError
-		require.ErrorAs(t, err, &snooze)
-		assert.Equal(t, rescueOnlyHandBack, snooze.Duration)
-	})
-	assert.Contains(t, out, `"kind":"refresh_osv"`)
-	assert.Contains(t, out, "not workable on this pod")
+		require.False(t, errors.As(err, &snooze), "a capped job is failed, not snoozed again")
+	}
+	for _, metadata := range []string{"", "{}", "not json", fmt.Sprintf(`{"snoozes":%d}`, rescueOnlyMaxHandBacks-1)} {
+		err := w.Work(t.Context(), &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{ID: 7, Metadata: []byte(metadata)}})
+		var snooze *river.JobSnoozeError
+		require.ErrorAs(t, err, &snooze, metadata)
+	}
 }

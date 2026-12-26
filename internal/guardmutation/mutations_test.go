@@ -17222,8 +17222,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRescueOnlyWorkerHandsTheJobBack", Pkg: "./internal/jobs",
 		File: "internal/jobs/rescue.go",
-		Old:  "\treturn river.JobSnooze(rescueOnlyHandBack)\n",
-		New:  "\treturn river.JobCancel(nil)\n",
+		Old:  "\treturn fmt.Errorf(\"%w: %w\", errRescueOnly, river.JobSnooze(rescueOnlyHandBack))\n",
+		New:  "\treturn fmt.Errorf(\"%w: %w\", errRescueOnly, river.JobCancel(nil))\n",
 		Why:  "a pod that fetches a kind it cannot work ends the job, so work another pod could run is lost",
 	},
 	{
@@ -17246,6 +17246,27 @@ var mutations = []Mutation{
 		Old:  "\tremoteEnrichTimeout = 2500 * time.Millisecond\n",
 		New:  "\tremoteEnrichTimeout = 2 * time.Second\n",
 		Why:  "the client gives up on an enrich-context call when the engine does, so a slow read shows as a client timeout instead of the engine's 504",
+	},
+	{
+		Guard: "TestRescueOnlyWorkerFailsTheJobPastTheCap", Pkg: "./internal/jobs",
+		File: "internal/jobs/rescue.go",
+		Old:  "\tif snoozes >= rescueOnlyMaxHandBacks {\n",
+		New:  "\tif snoozes < 0 {\n",
+		Why:  "a kind no pod can work is handed back every minute forever: no error, no retry or discard, and its uniqueness slot blocks later inserts",
+	},
+	{
+		Guard: "TestObsMiddleware_RescueOnlyHasItsOwnStatus", Pkg: "./internal/jobs",
+		File: "internal/jobs/obs.go",
+		Old:  "\t\tstatus = \"rescue_only\"\n",
+		New:  "\t\tstatus = \"snoozed\"\n",
+		Why:  "a hand-back by a pod with no worker for the kind counts as an ordinary snooze, so GraphJobRescueOnly never fires",
+	},
+	{
+		Guard: "TestRemoteEngine_FailureIsUnknownNeverZero", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_remote.go",
+		Old:  "\tcase resp.StatusCode == http.StatusGatewayTimeout:\n\t\treturn false,",
+		New:  "\tcase resp.StatusCode == http.StatusGatewayTimeout:\n\t\treturn true,",
+		Why:  "a 504 from the engine's own deadline is retried, so a deterministic slow read costs the caller a second timeout",
 	},
 }
 

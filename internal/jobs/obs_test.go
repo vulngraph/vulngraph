@@ -71,6 +71,23 @@ func TestObsMiddleware_SnoozeIsNotAnError(t *testing.T) {
 	require.Zero(t, testutil.CollectAndCount(m.Registry(), "graph_feed_last_success_timestamp_seconds"), "a snoozed refresh must not stamp the feed")
 }
 
+// A rescue-only hand-back is counted apart from ordinary snoozes, so it can be
+// alerted on (GraphJobRescueOnly); the capped failure counts as an error.
+func TestObsMiddleware_RescueOnlyHasItsOwnStatus(t *testing.T) {
+	m := obs.New()
+	mw := &obsMiddleware{m: m}
+	w := rescueOnlyWorker[RefreshOSVArgs]{Worker: &OSVWorker{}}
+	for _, metadata := range []string{`{}`, fmt.Sprintf(`{"snoozes":%d}`, rescueOnlyMaxHandBacks)} {
+		job := &river.Job[RefreshOSVArgs]{JobRow: &rivertype.JobRow{Kind: "refresh_osv", Queue: "enrich", Metadata: []byte(metadata)}}
+		_ = mw.Work(context.Background(), job.JobRow, func(ctx context.Context) error { return w.Work(ctx, job) })
+	}
+	got := map[string]float64{}
+	for _, sample := range gatherMetric(t, m.Registry(), "graph_job_runs_total") {
+		got[labelValue(sample, "status")] = sample.GetCounter().GetValue()
+	}
+	require.Equal(t, map[string]float64{"rescue_only": 1, "error": 1}, got)
+}
+
 // Regression guard: obsMiddleware records a failure as a
 // metric but never logs it, and never even runs on a panic (which unwinds
 // past its err := doInner(ctx) line) — jobErrorLogger (River's ErrorHandler)

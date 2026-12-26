@@ -54,45 +54,84 @@ var roleReuseRules = map[string]string{
 	"aws-privesc-30": "it acts as the service role of whatever stack its change set targets; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
 }
 
-// identityTargetRules are the techniques that grant authority to an IAM user
-// or group rather than to the holder. A user holds it by construction; a role
-// never signs in as a user and is never a group member, so for a role the
-// authority reaches it only through a user it can take over (and, for a
-// group, add to that group). identityTakeoverActions are those takeovers.
-var identityTargetRules = map[string]bool{
-	"aws-privesc-03": false, // iam:AttachUserPolicy
-	"aws-privesc-05": false, // iam:PutUserPolicy
-	"aws-privesc-20": false, // iam:CreateUser+iam:AttachUserPolicy
-	"aws-privesc-21": true,  // iam:AttachGroupPolicy
-	"aws-privesc-22": true,  // iam:PutGroupPolicy
-	"aws-privesc-23": true,  // iam:AddUserToGroup
+// identityTarget is a technique that grants authority to an IAM user or group
+// rather than to the holder. A user holds it by construction; a role never
+// signs in as a user and is never a group member, so for a role the authority
+// reaches it only through a user it can take over: for a user technique, one
+// the technique can reach (target), and for a group technique, any user it can
+// then add to a group the technique reaches.
+type identityTarget struct {
+	group    bool
+	target   string   // the action whose resource is the user or group granted
+	takeover []string // the actions that hand the holder a user's credentials
 }
 
-var identityTakeoverActions = []string{"iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"}
+// userTakeover are the actions that hand the holder an existing user's
+// credentials. A user the holder just created has no login profile to update.
+var (
+	userTakeover    = []string{"iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"}
+	newUserTakeover = []string{"iam:CreateAccessKey", "iam:CreateLoginProfile"}
+)
+
+var identityTargetRules = map[string]identityTarget{
+	"aws-privesc-03": {target: "iam:AttachUserPolicy", takeover: userTakeover},
+	"aws-privesc-05": {target: "iam:PutUserPolicy", takeover: userTakeover},
+	"aws-privesc-20": {target: "iam:AttachUserPolicy", takeover: newUserTakeover},
+	"aws-privesc-21": {group: true, target: "iam:AttachGroupPolicy", takeover: userTakeover},
+	"aws-privesc-22": {group: true, target: "iam:PutGroupPolicy", takeover: userTakeover},
+	"aws-privesc-23": {group: true, target: "iam:AddUserToGroup", takeover: userTakeover},
+}
 
 const (
-	roleUserTargetUnproven  = "a role never acts as an IAM user, and this one holds none of iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile to take one over, so the authority this grants a user is not shown to reach it"
-	roleGroupTargetUnproven = "a role is never a group member, and this one cannot both take over an IAM user (iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile) and add it to a group (iam:AddUserToGroup), so the authority this grants a group is not shown to reach it"
+	roleUserTargetUnproven  = "a role never acts as an IAM user, and this one holds no unconditional iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile on a user this technique reaches, so the authority it grants a user is not shown to reach the role"
+	roleGroupTargetUnproven = "a role is never a group member, and this one cannot both take over an IAM user (an unconditional iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile) and add it (an unconditional iam:AddUserToGroup) to a group this technique reaches, so the authority it grants a group is not shown to reach the role"
 )
 
 // roleIdentityTargetUnproven returns why a user- or group-target technique on
 // a role principal is not a proven escalation, or "" when it is (or the rule
-// or principal is not of that shape).
+// or principal is not of that shape). A takeover grant counts only where its
+// resource scope overlaps the technique's target and no Condition gates it:
+// an unevaluated Condition may make the takeover impossible.
 func roleIdentityTargetUnproven(ruleID, principalType string, perms []EffectivePermission) string {
-	group, ok := identityTargetRules[ruleID]
+	rule, ok := identityTargetRules[ruleID]
 	if !ok || principalType != "iam_role" {
 		return ""
 	}
-	takeover := slices.ContainsFunc(identityTakeoverActions, func(action string) bool {
-		return principalHasAllActions(perms, []string{action})
-	})
-	switch {
-	case !group && !takeover:
-		return roleUserTargetUnproven
-	case group && (!takeover || !principalHasAllActions(perms, []string{"iam:AddUserToGroup"})):
+	targets := AllowedResourceScopes(perms, rule.target)
+	reaches := func(action string, within []string) bool {
+		return slices.ContainsFunc(unconditionalScopes(perms, action), func(s string) bool {
+			return within == nil || slices.ContainsFunc(within, func(t string) bool { return patternsIntersect(s, t, true) })
+		})
+	}
+	if !rule.group {
+		if !slices.ContainsFunc(rule.takeover, func(a string) bool { return reaches(a, targets) }) {
+			return roleUserTargetUnproven
+		}
+		return ""
+	}
+	if !slices.ContainsFunc(rule.takeover, func(a string) bool { return reaches(a, nil) }) || !reaches("iam:AddUserToGroup", targets) {
 		return roleGroupTargetUnproven
 	}
 	return ""
+}
+
+// unconditionalScopes are the resource scopes on which action is allowed by a
+// grant no Condition gates and no Deny covers.
+func unconditionalScopes(perms []EffectivePermission, action string) []string {
+	var out []string
+	for _, p := range perms {
+		if p.Effect != EffectAllow || len(p.Conditions) > 0 || !p.MatchesAction(action) {
+			continue
+		}
+		scope := p.Resource
+		if scope == "" {
+			scope = "*"
+		}
+		if !scopeDenied(perms, action, scope, p.Grant) {
+			out = append(out, scope)
+		}
+	}
+	return out
 }
 
 // Escalation proof details, per rule shape.

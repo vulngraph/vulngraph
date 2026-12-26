@@ -40,11 +40,11 @@ func (r *Repo) Backlog(ctx context.Context) (Backlog, error) {
 
 // Forwarded is one ForwardStranded run: the jobs it moved into the pending
 // table, the stranded jobs it left on River because their shard was full, and
-// those it skipped because their arguments name no finding.
+// those it cancelled because their arguments name no finding.
 type Forwarded struct {
 	Forwarded int
 	Left      int
-	Skipped   int
+	Cancelled int
 }
 
 // strandedBatch is one shard's stranded jobs at one priority.
@@ -63,7 +63,7 @@ type strandedBatch struct {
 // own jobs on River and never blocks another shard's. A shard found full is
 // not tried again in this run. Nothing is dropped, and a second run finds only
 // what is still stranded. findingID decodes a job's arguments; a job it cannot
-// decode to a finding is logged, counted as Skipped and left on River.
+// decode to a finding is cancelled on River and logged once, with its id.
 func (r *Repo) ForwardStranded(ctx context.Context, client *river.Client[pgx.Tx], kind string, staleFor time.Duration, findingID func(encodedArgs []byte) (string, error)) (Forwarded, error) {
 	before := time.Now().Add(-staleFor)
 	var out Forwarded
@@ -86,11 +86,7 @@ func (r *Repo) ForwardStranded(ctx context.Context, client *river.Client[pgx.Tx]
 		}
 		after = page.Jobs[len(page.Jobs)-1].ID
 		batches, poison := batchStranded(page.Jobs, findingID)
-		for _, p := range poison {
-			log.FromContext(ctx).Warn().Int64("job_id", p.jobID).Err(p.err).
-				Msg("enrich: stranded enrich job names no usable finding; skipped, the rest are forwarded")
-		}
-		out.Skipped += len(poison)
+		out.Cancelled += cancelPoison(ctx, client, poison)
 		keys := make([]strandedBatch, 0, len(batches))
 		for key := range batches {
 			keys = append(keys, key)
@@ -153,6 +149,25 @@ func batchStranded(jobs []*rivertype.JobRow, findingID func([]byte) (string, err
 		batches[key] = append(batches[key], job.ID)
 	}
 	return batches, poison
+}
+
+// cancelPoison cancels jobs whose arguments name no finding. Decoding stored
+// arguments is deterministic, so no retry would ever forward one, and left
+// available it would be listed, and warned about, on every sweep. River's
+// cancel takes no reason, so the reason is the one warning logged here. A
+// failed cancel leaves the job for the next sweep to try again.
+func cancelPoison(ctx context.Context, client *river.Client[pgx.Tx], poison []poisonJob) int {
+	cancelled := 0
+	for _, p := range poison {
+		logger := log.FromContext(ctx).Warn().Int64("job_id", p.jobID).AnErr("reason", p.err)
+		if _, err := client.JobCancel(ctx, p.jobID); err != nil {
+			logger.Err(err).Msg("enrich: stranded enrich job names no usable finding; cancelling it failed, the next sweep retries")
+			continue
+		}
+		cancelled++
+		logger.Msg("enrich: stranded enrich job names no usable finding; cancelled, the rest are forwarded")
+	}
+	return cancelled
 }
 
 // forwardShard deletes the listed jobs that are still available and admits

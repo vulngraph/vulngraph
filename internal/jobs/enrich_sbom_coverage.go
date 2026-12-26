@@ -3,10 +3,10 @@ package jobs
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
@@ -53,13 +53,18 @@ func repoSBOMCoverage(assets *asset.Service) *stickySBOMCoverage {
 }
 
 // repoSBOMCoverageFor is the fingerprint's coverage term for a finding: "full"
-// or "partial" for a language package, whose contained class rests on every
-// repository SBOM having been read (enrich supplyChainContained), and "" for
-// every other finding, including a distro package, which stands on its
-// runtime lineage alone. An unread coverage before any good read is "" too:
-// the classifier's own read fails the same way and reads the class unknown.
+// or "partial" only for a supply-chain finding whose stored must-fix reason
+// turned on whether every repository SBOM was read (contained on a full read,
+// or unknown because the repository lineage was unread;
+// enrich.RestsOnRepoSBOMCoverage). Coverage is one estate-wide flag, so
+// hashing it into every package would re-enrich the whole package set each
+// time one repository's SBOM read failed. Every other finding gets "", as
+// does an unread coverage before any good read: the classifier's own read
+// fails the same way and reads the class unknown. The term follows the reason
+// stored before the visit, so a finding whose reason moves into or out of that
+// set is enriched once more on its next visit, and is then stable.
 func (w *EnrichWorker) repoSBOMCoverageFor(ctx context.Context, f finding.Finding) string {
-	if w.coverage == nil || f.Source != "supply_chain" || !strings.HasPrefix(f.ResourceID, "pkg:") || asset.RuntimeOnlyPackage(f.ResourceID) {
+	if w.coverage == nil || f.Source != "supply_chain" || !enrich.RestsOnRepoSBOMCoverage(f.MustFixReason) {
 		return ""
 	}
 	full, err := w.coverage.fullyRead(ctx)

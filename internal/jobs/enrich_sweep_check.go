@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
@@ -15,7 +16,7 @@ type enrichmentDriftChecker interface {
 }
 
 type enrichmentCheckReader interface {
-	EnrichmentCheckPage(context.Context, finding.SweepRange, string, int, time.Time, []string) (finding.SweepKeyPage, []finding.EnrichmentCheck, error)
+	EnrichmentCheckPage(context.Context, finding.SweepRange, string, int, time.Time, []string, []string) (finding.SweepKeyPage, []finding.EnrichmentCheck, error)
 }
 
 // A drift check reads each finding's graph signals and peers, a few reads per
@@ -53,7 +54,11 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 	if scope.Source == "cspm" {
 		keys = append(keys, finding.GKEOpenEndpointKey)
 	}
-	page, rows, err := c.findings.EnrichmentCheckPage(ctx, scope, after, limit, before, keys)
+	var reasons []string
+	if scope.Source == "supply_chain" {
+		reasons = enrich.RepoSBOMCoverageReasons()
+	}
+	page, rows, err := c.findings.EnrichmentCheckPage(ctx, scope, after, limit, before, keys, reasons)
 	if err != nil {
 		return finding.SweepKeyPage{}, nil, fmt.Errorf("check enrichment inputs: %w", err)
 	}
@@ -97,7 +102,7 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 			if start+i > 0 && !now().Before(stop) {
 				return checkedPrefix(page, rows[start+i-1].ID), needed, nil
 			}
-			f := finding.Finding{ID: row.ID, Source: row.Source, Type: row.Type, Severity: row.Severity, ResourceID: row.ResourceID, CheckID: row.CheckID, ResolvedAt: row.ResolvedAt, Score: row.Score, KnownExploited: row.KnownExploited, Metadata: row.Metadata}
+			f := finding.Finding{ID: row.ID, Source: row.Source, Type: row.Type, Severity: row.Severity, ResourceID: row.ResourceID, CheckID: row.CheckID, ResolvedAt: row.ResolvedAt, Score: row.Score, KnownExploited: row.KnownExploited, Metadata: row.Metadata, MustFixReason: row.MustFixReason}
 			if f.Resolved() || f.AlertOnly() {
 				continue
 			}

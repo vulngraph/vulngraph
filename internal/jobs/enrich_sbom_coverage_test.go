@@ -35,7 +35,8 @@ var (
 // state is stable, and a failed coverage read moves nothing.
 func TestEnrichWorker_RepoSBOMCoverageDropReEnrichesAPackage(t *testing.T) {
 	f := finding.Finding{ID: "f1", Source: "supply_chain", CheckID: "GO-2024-0001", ResourceID: "pkg:golang/golang.org/x/net@v0.27.0",
-		Severity: finding.SeverityHigh, Score: enrich.ThresholdPipeline}
+		Severity: finding.SeverityHigh, Score: enrich.ThresholdPipeline, MustFixClass: enrich.MustFixContained,
+		MustFixReason: enrich.RepoSBOMCoverageReasons()[0]}
 	in := fingerprintInput(f)
 	in.RepoSBOMCoverage = "full"
 	cache := newFakeEnrichCache()
@@ -61,32 +62,60 @@ func TestEnrichWorker_RepoSBOMCoverageDropReEnrichesAPackage(t *testing.T) {
 	require.Equal(t, 1, e.calls, "an unreadable coverage keeps the last state read")
 }
 
-// Only a language package's class rests on the repository lineage. A distro
-// package stands on its runtime lineage and any other finding on neither, so
-// their fingerprints never carry the term.
+// Coverage is one estate-wide flag: one repository's SBOM read failing must
+// not re-enrich every package. A finding whose class did not turn on it keeps
+// its fingerprint through a flip.
+func TestEnrichWorker_RepoSBOMCoverageFlipLeavesUnaffectedFindings(t *testing.T) {
+	f := finding.Finding{ID: "f1", Source: "supply_chain", CheckID: "GO-2024-0001", ResourceID: "pkg:golang/golang.org/x/net@v0.27.0",
+		Severity: finding.SeverityHigh, Score: enrich.ThresholdPipeline, MustFixClass: enrich.MustFixElevated,
+		MustFixReason: "vulnerable package runs on a workload with a modeled internet path (container image or VM)"}
+	cache := newFakeEnrichCache()
+	cache.entries["f1"] = cachedFP(f, 10*time.Minute)
+	e := &fakeEnricher{score: enrich.Score{Value: enrich.ThresholdPipeline - 1, Band: enrich.BandMonitor}}
+	w := gatedWorker(e, cache, f)
+	src := &scriptedSBOMCoverage{cov: sbomFull}
+	w.coverage = &stickySBOMCoverage{src: src}
+	job := &river.Job[EnrichArgs]{Args: EnrichArgs{FindingID: f.ID}}
+	for _, cov := range []asset.RepoSBOMCoverage{sbomFull, sbomPartial, sbomFull} {
+		src.cov = cov
+		require.NoError(t, w.Work(context.Background(), job))
+	}
+	require.Zero(t, e.calls, "a coverage flip moves no fingerprint whose class did not rest on it")
+}
+
+// Only a supply-chain finding whose stored reason turned on the repository
+// lineage carries the term. A distro package's contained reason rests on its
+// runtime lineage, and every other reason was decided before coverage.
 func TestRepoSBOMCoverageFor(t *testing.T) {
 	src := &scriptedSBOMCoverage{cov: sbomPartial}
 	w := &EnrichWorker{coverage: &stickySBOMCoverage{src: src}}
 	ctx := context.Background()
+	reasons := enrich.RepoSBOMCoverageReasons()
+	pkg := func(reason string) finding.Finding {
+		return finding.Finding{Source: "supply_chain", ResourceID: "pkg:npm/tar@6.2.0", MustFixReason: reason}
+	}
 	for _, tc := range []struct {
 		name string
 		f    finding.Finding
 		want string
 	}{
-		{"language package", finding.Finding{Source: "supply_chain", ResourceID: "pkg:npm/tar@6.2.0"}, "partial"},
-		{"distro package", finding.Finding{Source: "supply_chain", ResourceID: "pkg:deb/ubuntu/libc6@2.35"}, ""},
-		{"code scanning alert on a repository", finding.Finding{Source: "supply_chain", ResourceID: "example-org/example-repo"}, ""},
-		{"not supply chain", finding.Finding{Source: "vm_vuln", ResourceID: "pkg:npm/tar@6.2.0"}, ""},
+		{"contained on a full repository read", pkg(reasons[0]), "partial"},
+		{"unknown: repository lineage unread", pkg(reasons[1]), "partial"},
+		{"reason with an appended suffix", pkg(reasons[0] + " · peer note"), "partial"},
+		{"elevated on exposure", pkg("vulnerable package runs on a workload with a modeled internet path (container image or VM)"), ""},
+		{"distro package contained on its runtime lineage", finding.Finding{Source: "supply_chain", ResourceID: "pkg:deb/ubuntu/libc6@2.35",
+			MustFixReason: "distro package runs only on workloads with no modeled internet path"}, ""},
+		{"not yet enriched", pkg(""), ""},
+		{"not supply chain", finding.Finding{Source: "vm_vuln", ResourceID: "pkg:npm/tar@6.2.0", MustFixReason: reasons[0]}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, w.repoSBOMCoverageFor(ctx, tc.f))
 		})
 	}
 	src.cov = sbomFull
-	require.Equal(t, "full", w.repoSBOMCoverageFor(ctx, finding.Finding{Source: "supply_chain", ResourceID: "pkg:npm/tar@6.2.0"}))
+	require.Equal(t, "full", w.repoSBOMCoverageFor(ctx, pkg(reasons[0])))
 
 	fresh := &EnrichWorker{coverage: &stickySBOMCoverage{src: &scriptedSBOMCoverage{err: errors.New("ch down")}}}
-	require.Empty(t, fresh.repoSBOMCoverageFor(ctx, finding.Finding{Source: "supply_chain", ResourceID: "pkg:npm/tar@6.2.0"}),
-		"no coverage read yet: unread, never a full read")
-	require.Empty(t, (&EnrichWorker{}).repoSBOMCoverageFor(ctx, finding.Finding{Source: "supply_chain", ResourceID: "pkg:npm/tar@6.2.0"}))
+	require.Empty(t, fresh.repoSBOMCoverageFor(ctx, pkg(reasons[0])), "no coverage read yet: unread, never a full read")
+	require.Empty(t, (&EnrichWorker{}).repoSBOMCoverageFor(ctx, pkg(reasons[0])))
 }

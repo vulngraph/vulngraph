@@ -5,28 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 )
 
 type sweepCheckReader struct {
-	rows  map[string]finding.Finding
-	ids   []string
-	calls []int
-	keys  []string
-	err   error
-	after func()
-	extra bool
+	rows    map[string]finding.Finding
+	ids     []string
+	calls   []int
+	keys    []string
+	reasons []string
+	err     error
+	after   func()
+	extra   bool
 }
 
-func (r *sweepCheckReader) EnrichmentCheckPage(_ context.Context, scope finding.SweepRange, _ string, limit int, _ time.Time, keys []string) (finding.SweepKeyPage, []finding.EnrichmentCheck, error) {
+func (r *sweepCheckReader) EnrichmentCheckPage(_ context.Context, scope finding.SweepRange, _ string, limit int, _ time.Time, keys, reasons []string) (finding.SweepKeyPage, []finding.EnrichmentCheck, error) {
 	r.calls = append(r.calls, limit)
-	r.keys = keys
+	r.keys, r.reasons = keys, reasons
 	if r.err != nil {
 		return finding.SweepKeyPage{}, nil, r.err
 	}
@@ -40,7 +45,11 @@ func (r *sweepCheckReader) EnrichmentCheckPage(_ context.Context, scope finding.
 		if !ok || f.Source != scope.Source {
 			continue
 		}
-		out = append(out, finding.EnrichmentCheck{ID: f.ID, Source: f.Source, Type: f.Type, Severity: f.Severity, ResourceID: f.ResourceID, CheckID: f.CheckID, ResolvedAt: f.ResolvedAt, Score: f.Score, KnownExploited: f.KnownExploited, Metadata: maps.Clone(f.Metadata)})
+		row := finding.EnrichmentCheck{ID: f.ID, Source: f.Source, Type: f.Type, Severity: f.Severity, ResourceID: f.ResourceID, CheckID: f.CheckID, ResolvedAt: f.ResolvedAt, Score: f.Score, KnownExploited: f.KnownExploited, Metadata: maps.Clone(f.Metadata)}
+		if slices.ContainsFunc(reasons, func(p string) bool { return strings.HasPrefix(f.MustFixReason, p) }) {
+			row.MustFixReason = f.MustFixReason
+		}
+		out = append(out, row)
 	}
 	if r.extra {
 		out = append(out, finding.EnrichmentCheck{ID: "unrequested", Source: scope.Source})
@@ -243,4 +252,32 @@ func TestSweepCheckDirtyRowsAreRehydratedBeforeScoring(t *testing.T) {
 	require.NoError(t, (&batchEnrichmentProcessor{worker: worker, findings: reader}).processAll(t, t.Context(), []enrichwork.Input{{ID: f.ID, Source: f.Source}}))
 	require.Equal(t, cachedFP(f, time.Minute).InputFP, cache.entries[f.ID].InputFP)
 	require.Equal(t, []string{f.ID}, scorer.ids)
+}
+
+// The drift check reads a supply-chain finding's stored reason, so it hashes
+// repository SBOM coverage exactly as the worker does: a coverage drop admits
+// a contained package, and an unchanged coverage admits nothing.
+func TestSweepCheckHashesRepoSBOMCoverageLikeTheWorker(t *testing.T) {
+	f := finding.Finding{ID: "id", Source: "supply_chain", Type: "vulnerable_dependency", CheckID: "GO-2024-0001",
+		ResourceID: "pkg:golang/golang.org/x/net@v0.27.0", Severity: finding.SeverityHigh, Score: 30,
+		MustFixReason: enrich.RepoSBOMCoverageReasons()[0]}
+	in := fingerprintInput(f)
+	in.RepoSBOMCoverage = "full"
+	for _, tc := range []struct {
+		name string
+		cov  asset.RepoSBOMCoverage
+		want bool
+	}{{"coverage unchanged", sbomFull, false}, {"coverage dropped", sbomPartial, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}
+			cache.entries[f.ID] = enrichcache.Entry{FindingID: f.ID, InputFP: enrichcache.Fingerprint(in), EnrichedAt: gateNow.Add(-time.Minute)}
+			reader := &sweepCheckReader{rows: map[string]finding.Finding{f.ID: f}}
+			worker := &EnrichWorker{cache: cache, now: func() time.Time { return gateNow },
+				coverage: &stickySBOMCoverage{src: &scriptedSBOMCoverage{cov: tc.cov}}}
+			got, err := checkTestIDs(&enrichmentSweepChecker{worker: worker, findings: reader}, t.Context(), f.Source, []string{f.ID})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, len(got) == 1)
+			require.Equal(t, enrich.RepoSBOMCoverageReasons(), reader.reasons)
+		})
+	}
 }

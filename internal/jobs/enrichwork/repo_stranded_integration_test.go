@@ -164,3 +164,33 @@ func TestForwardStrandedAdmitsEveryShardWithRoomPastAFullOne(t *testing.T) {
 	require.Equal(t, len(blocked), pendingOf(blocked))
 	require.Zero(t, availableOf(blocked))
 }
+
+// A stranded job naming no finding used to fail the whole forward, and paging
+// restarts from the lowest id, so every job after it stayed stranded. It is
+// cancelled, once, and the jobs after it are still forwarded.
+func TestForwardStrandedCancelsAJobNamingNoFinding(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	client := strandedClient(t, repo, schema)
+	strand(t, ctx, repo, client, "", 3)
+	strand(t, ctx, repo, client, "after-poison", 3)
+
+	got, err := repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
+	require.NoError(t, err)
+	require.Equal(t, Forwarded{Forwarded: 1, Cancelled: 1}, got)
+	var states []string
+	rows, err := repo.pool.Query(ctx, "SELECT state::text FROM river_job WHERE kind = $1", legacyFindingArgs{}.Kind())
+	require.NoError(t, err)
+	for rows.Next() {
+		var state string
+		require.NoError(t, rows.Scan(&state))
+		states = append(states, state)
+	}
+	require.NoError(t, rows.Err())
+	require.Equal(t, []string{string(rivertype.JobStateCancelled)}, states, "the forwarded job is deleted, the poison one cancelled")
+
+	got, err = repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)
+	require.NoError(t, err)
+	require.Equal(t, Forwarded{}, got, "a cancelled job is not listed, or warned about, again")
+}

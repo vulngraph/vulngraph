@@ -17,18 +17,28 @@ const enrichmentCheckPageQuery = `WITH page AS (
  argMax(f.severity,f.synced_at),argMax(f.resource_id,f.synced_at),
  argMax(f.check_id,f.synced_at),argMax(f.resolved_at,f.synced_at),
  fe.score,fe.known_exploited,argMax(mapFilter((k,v)->has(?,k),f.tags),f.synced_at),
- coalesce(fe.enr_at,toDateTime64(0,3)) FROM findings f
+ coalesce(fe.enr_at,toDateTime64(0,3)),
+ if(arrayExists(p->startsWith(fe.reason,p),CAST(? AS Array(String))),fe.reason,'') FROM findings f
  LEFT JOIN (SELECT id,max(enriched_at) AS enr_at,
- argMax(score,enriched_at) AS score,argMax(known_exploited,enriched_at) AS known_exploited
+ argMax(score,enriched_at) AS score,argMax(known_exploited,enriched_at) AS known_exploited,
+ argMax(must_fix_reason,enriched_at) AS reason
  FROM finding_enrichment WHERE id IN (SELECT id FROM page) GROUP BY id) fe ON fe.id=f.id
  WHERE f.source=? AND f.id IN (SELECT id FROM page)
- GROUP BY f.id,fe.score,fe.known_exploited,fe.enr_at ORDER BY f.id`
+ GROUP BY f.id,fe.score,fe.known_exploited,fe.enr_at,fe.reason ORDER BY f.id`
+
+// nonNilStrings binds a nil list as an empty array, never NULL.
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
 
 // EnrichmentCheckPage combines drift enumeration with its narrow input read.
 // Raw keys advance even for resolved/current findings. Byte caps bound modeled
 // retained data, not driver buffers or hard heap. A clipped page drains the
 // query and resumes after its retained prefix; an oversized row fails explicitly.
-func (r *CHRepo) EnrichmentCheckPage(ctx context.Context, scope SweepRange, after string, limit int, before time.Time, metadataKeys []string) (SweepKeyPage, []EnrichmentCheck, error) {
+func (r *CHRepo) EnrichmentCheckPage(ctx context.Context, scope SweepRange, after string, limit int, before time.Time, metadataKeys, reasonPrefixes []string) (SweepKeyPage, []EnrichmentCheck, error) {
 	if scope.Source == "" || before.IsZero() || limit < 1 || limit > 8192 || len(metadataKeys) > 16 {
 		return SweepKeyPage{}, nil, fmt.Errorf("EnrichmentCheckPage: source and cutoff required, limit 1..8192, at most16 metadata keys")
 	}
@@ -47,7 +57,7 @@ func (r *CHRepo) EnrichmentCheckPage(ctx context.Context, scope SweepRange, afte
 			var severity string
 			var known uint8
 			var enriched time.Time
-			if err := rows.Scan(&row.ID, &row.Source, &row.Type, &severity, &row.ResourceID, &row.CheckID, &row.ResolvedAt, &row.Score, &known, &row.Metadata, &enriched); err != nil {
+			if err := rows.Scan(&row.ID, &row.Source, &row.Type, &severity, &row.ResourceID, &row.CheckID, &row.ResolvedAt, &row.Score, &known, &row.Metadata, &enriched, &row.MustFixReason); err != nil {
 				return err
 			}
 			raw++
@@ -58,7 +68,7 @@ func (r *CHRepo) EnrichmentCheckPage(ctx context.Context, scope SweepRange, afte
 				continue
 			}
 			row.Severity, row.KnownExploited = Severity(severity), known != 0
-			charge := 256 + len(row.ID) + len(row.Source) + len(row.Type) + len(row.ResourceID) + len(row.CheckID) + len(severity)
+			charge := 256 + len(row.ID) + len(row.Source) + len(row.Type) + len(row.ResourceID) + len(row.CheckID) + len(severity) + len(row.MustFixReason)
 			for k, v := range row.Metadata {
 				charge += 64 + len(k) + len(v)
 			}
@@ -82,7 +92,7 @@ func (r *CHRepo) EnrichmentCheckPage(ctx context.Context, scope SweepRange, afte
 			}
 		}
 		return rows.Err()
-	}, enrichmentCheckPageQuery, scope.Source, after, scope.ThroughID, limit, metadataKeys, scope.Source)
+	}, enrichmentCheckPageQuery, scope.Source, after, scope.ThroughID, limit, metadataKeys, nonNilStrings(reasonPrefixes), scope.Source)
 	if err != nil {
 		return SweepKeyPage{}, nil, fmt.Errorf("EnrichmentCheckPage: %w", err)
 	}

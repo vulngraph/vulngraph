@@ -28,6 +28,10 @@ type EnrichmentCheck struct {
 	Score                                 uint8
 	KnownExploited                        bool
 	Metadata                              map[string]string
+	// MustFixReason is the stored must-fix reason, read only when it starts
+	// with one of the caller's reason prefixes (empty otherwise), so the page
+	// stays narrow.
+	MustFixReason string
 }
 
 const (

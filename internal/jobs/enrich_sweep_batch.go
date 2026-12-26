@@ -206,15 +206,15 @@ const strandedEnrichAfter = 10 * time.Minute
 func forwardStrandedEnrich(ctx context.Context, repo *enrichwork.Repo, client *river.Client[pgx.Tx]) {
 	got, err := repo.ForwardStranded(ctx, client, EnrichArgs{}.Kind(), strandedEnrichAfter, enrichArgsFindingID)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Int("forwarded", got.Forwarded).Int("left", got.Left).Int("skipped", got.Skipped).
+		log.FromContext(ctx).Warn().Err(err).Int("forwarded", got.Forwarded).Int("left", got.Left).Int("cancelled", got.Cancelled).
 			Msg("enrich sweep: forwarding stranded enrich jobs failed; the next sweep retries the rest")
 		return
 	}
-	if got.Forwarded > 0 || got.Left > 0 || got.Skipped > 0 {
+	if got.Forwarded > 0 || got.Left > 0 || got.Cancelled > 0 {
 		// Left counts the jobs whose shard was full: they stay queued on River
 		// until the shard's pending rows drain below the admission limit.
-		// Skipped counts jobs naming no finding, each logged with its id.
-		log.FromContext(ctx).Info().Int("forwarded", got.Forwarded).Int("left", got.Left).Int("skipped", got.Skipped).
+		// Cancelled counts jobs naming no finding, each logged once with its id.
+		log.FromContext(ctx).Info().Int("forwarded", got.Forwarded).Int("left", got.Left).Int("cancelled", got.Cancelled).
 			Msg("enrich sweep: forwarded stranded enrich jobs to pending enrichment")
 	}
 }

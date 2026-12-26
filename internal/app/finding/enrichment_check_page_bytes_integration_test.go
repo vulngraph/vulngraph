@@ -48,7 +48,7 @@ func TestEnrichmentCheckPageBoundsAndRawProgress(t *testing.T) {
 	scope := SweepRange{Source: source, ThroughID: source + "-z"}
 	after := ""
 	for i := range 3 {
-		page, checks, err := repo.EnrichmentCheckPage(ctx, scope, after, 8192, now, []string{SecretValidityKey})
+		page, checks, err := repo.EnrichmentCheckPage(ctx, scope, after, 8192, now, []string{SecretValidityKey}, nil)
 		require.NoError(t, err)
 		require.Equal(t, []string{rows[i].ID}, page.IDs, "two2MiB values plus their fields cannot fit a4MiB retained page")
 		require.Equal(t, i == 2, page.Done, "clipping is not EOF, even with fewer than8192 query rows")
@@ -63,12 +63,12 @@ func TestEnrichmentCheckPageBoundsAndRawProgress(t *testing.T) {
 	}
 	// Row count and result eligibility are separate. A full final raw page
 	// needs an empty next query; deleting its seek row cannot change that rule.
-	last, checks, err := repo.EnrichmentCheckPage(ctx, scope, rows[1].ID, 1, now, []string{SecretValidityKey})
+	last, checks, err := repo.EnrichmentCheckPage(ctx, scope, rows[1].ID, 1, now, []string{SecretValidityKey}, nil)
 	require.NoError(t, err)
 	require.Len(t, checks, 1)
 	require.False(t, last.Done)
 	require.NoError(t, ch.Exec(ctx, "DELETE FROM findings WHERE source=? AND id=? SETTINGS mutations_sync=1", source, last.AfterID))
-	empty, checks, err := repo.EnrichmentCheckPage(ctx, scope, last.AfterID, 1, now, []string{SecretValidityKey})
+	empty, checks, err := repo.EnrichmentCheckPage(ctx, scope, last.AfterID, 1, now, []string{SecretValidityKey}, nil)
 	require.NoError(t, err)
 	require.True(t, empty.Done)
 	require.Empty(t, empty.IDs)
@@ -76,12 +76,12 @@ func TestEnrichmentCheckPageBoundsAndRawProgress(t *testing.T) {
 	// A row too large to retain fails without returning a checkpoint.
 	oversized := Finding{ID: source + "-z", Source: source, Metadata: map[string]string{SecretValidityKey: strings.Repeat("z", 4<<20)}}
 	require.NoError(t, repo.Upsert(ctx, []Finding{oversized}))
-	bad, _, err := repo.EnrichmentCheckPage(ctx, scope, last.AfterID, 8192, now, []string{SecretValidityKey})
+	bad, _, err := repo.EnrichmentCheckPage(ctx, scope, last.AfterID, 8192, now, []string{SecretValidityKey}, nil)
 	require.ErrorContains(t, err, "single projected row exceeds logical byte bound")
 	require.Empty(t, bad.IDs)
 	require.False(t, bad.Done)
 	// Fields outside the fingerprint projection do not consume its byte cap.
-	projected, checks, err := repo.EnrichmentCheckPage(ctx, scope, last.AfterID, 8192, now, nil)
+	projected, checks, err := repo.EnrichmentCheckPage(ctx, scope, last.AfterID, 8192, now, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{oversized.ID}, projected.IDs)
 	require.True(t, projected.Done)

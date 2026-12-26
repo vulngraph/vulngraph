@@ -2,6 +2,7 @@ package enrich
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -57,22 +58,40 @@ func advisoryPlatform(f finding.Finding) string {
 }
 
 // An exclusion names a platform to say the advisory does NOT apply there:
-// "on non-Windows hosts", "except on Windows", "Windows systems are not
-// affected". "-" is a word boundary, so the limit patterns alone read
-// "non-Windows hosts" as "Windows hosts", the inverse of the truth. Go's
-// regexp has no lookbehind, so each mention's surroundings are checked.
+// "on non-Windows hosts", "unless the server runs on Windows", "Windows hosts
+// are safe". "-" is a word boundary, so the limit patterns alone read
+// "non-Windows hosts" as "Windows hosts", the inverse of the truth.
+//
+// Exclusions are phrased too many ways to enumerate, and a missed one caps a
+// Linux-affecting advisory to medium, the costly error. So the test is broad:
+// any exclusion word within platformExclusionWindow words of a mention, in the
+// same sentence, is an exclusion. A false exclusion only keeps an advisory at
+// its own severity.
+const platformExclusionWindow = 6
+
 var (
-	platformNegatedBefore = regexp.MustCompile(`(?i)(?:\bnon[- ]?|\b(?:except|excluding|other than|besides|outside(?: of)?|apart from|not on|not affected on|not vulnerable on|not exploitable on|unaffected on|does not affect|do not affect|doesn't affect|don't affect)\s+(?:on\s+|for\s+)?(?:a\s+|the\s+)?(?:microsoft\s+|apple\s+)?)$`)
-	platformNegatedAfter  = regexp.MustCompile(`(?i)^(?:[- ]\w+)?(?:\s+\w+)?,?\s*(?:(?:it|this|the\s+\w+)\s+)?(?:(?:is|are)(?:\s+not|\s+never|n't)\s+(?:affected|vulnerable|impacted|exploitable)|(?:is|are)\s+unaffected|(?:does|do)(?:\s+not|n't)\s+(?:apply|affect))`)
+	platformExclusionWord   = regexp.MustCompile(`(?i)^(?:not|never|cannot|except|excepting|unless|excluding|excluded|exclude[sd]?|safe|immune|unaffected|besides|outside|non|non-.*|.*n['’]t)$`)
+	platformExclusionPhrase = regexp.MustCompile(`(?i)\b(?:other than|apart from)\b`)
+	platformWord            = regexp.MustCompile(`[\p{L}\p{N}'’-]+`)
+	sentenceBreak           = regexp.MustCompile(`[.!?;](?:\s|$)|\n`)
 )
 
 // platformNegated reports whether any mention of the platform in text is an
 // exclusion, which says the advisory applies elsewhere: never a limit to it.
 func platformNegated(mention *regexp.Regexp, text string) bool {
 	for _, loc := range mention.FindAllStringIndex(text, -1) {
-		before := text[max(0, loc[0]-48):loc[0]]
-		after := text[loc[1]:min(len(text), loc[1]+64)]
-		if platformNegatedBefore.MatchString(before) || platformNegatedAfter.MatchString(after) {
+		start := 0
+		for _, b := range sentenceBreak.FindAllStringIndex(text[:loc[0]], -1) {
+			start = b[1]
+		}
+		end := len(text)
+		if b := sentenceBreak.FindStringIndex(text[loc[1]:]); b != nil {
+			end = loc[1] + b[0]
+		}
+		before := platformWord.FindAllString(text[start:loc[0]], -1)
+		after := platformWord.FindAllString(text[loc[1]:end], platformExclusionWindow)
+		window := append(before[max(0, len(before)-platformExclusionWindow):], after...)
+		if slices.ContainsFunc(window, platformExclusionWord.MatchString) || platformExclusionPhrase.MatchString(strings.Join(window, " ")) {
 			return true
 		}
 	}

@@ -1,6 +1,6 @@
 # ADR 002 — River job queue replaces Temporal
 
-**Status:** accepted · amended 2026-08-04 (a queue is a pod-affinity lane, not a concern), 2026-08-24 (graceful soft stop on shutdown), 2026-11-29 (shared worker admission) · superseded in part by ADR 087 (no execute-class jobs)
+**Status:** accepted · amended 2026-08-04 (a queue is a pod-affinity lane, not a concern), 2026-08-24 (graceful soft stop on shutdown), 2026-11-29 (shared worker admission), 2026-12-26 (durable correlate coalescing) · superseded in part by ADR 087 (no execute-class jobs)
 
 ## Context
 
@@ -156,3 +156,25 @@ an allocator bound or automatic infrastructure resizing. A single operation can
 still exceed available memory. The measured small lifecycle replay passes; the
 large 4-GiB diagnostic remains incomplete because graph headroom was refused.
 No full-estate capacity guarantee follows from avoiding an observed OOM.
+
+## Amendment (2026-12-26) — durable correlate coalescing
+
+The partial-correlate coalescer kept its invalidations in process memory. A crash lost the
+buffer, the shutdown had to stop River, then flush, in that order, and a second sync process
+would have run a second coalescer of its own.
+
+**Decision.** A sync completion upserts the asset ids it changed into the Postgres table
+`correlate_pending` (migration 00063), on a context detached from the job so a sync that finishes
+inside the soft stop still records them. One coalescer, started only by the River-electable process,
+checks the table every 5 seconds. It keeps the in-memory timing: a 10-second quiet period since
+the last write, a one-minute maximum wait, a busy-lane hold, promotion to a full follow-up past
+10,000 ids, and no partial when a pending (not running) full sweep already covers the claim. Each
+flush is one transaction: `pg_try_advisory_xact_lock` so only one process drains, a
+`DELETE … RETURNING` claim with `SKIP LOCKED`, then `InsertTx` of the job. A failed check, an
+insert error or a crash rolls the claim back, so the rows stay pending.
+
+**Consequences.** No invalidation is lost to a coalescer crash or shutdown, and the worker shutdown
+has no final flush (`workerShutdownBudget` is the River stop alone). The domain writes are still
+ClickHouse, so a crash between them and the upsert loses the invalidation; the full sweep stays the
+backstop. The size threshold no longer flushes ahead of the next tick: a batch past it goes out at
+most 5 seconds later.

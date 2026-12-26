@@ -686,29 +686,13 @@ func worker(ctx context.Context, getenv func(string) string) error {
 
 	log.FromContext(ctx).Info().Msg("graph worker started")
 
-	// Coalesce partial-correlate enqueues from bursty sync completions into a
-	// small number of CorrelateArgs jobs per burst instead
-	// of one per completion — see internal/jobs/correlate_coalescer.go.
-	//
-	// coalesceStop, NOT ctx, tells the loop to do its final flush and return —
-	// see RunCorrelateCoalescer's doc for why. It is closed only after
-	// client.Stop(stopCtx) has returned, i.e. after every in-flight job
-	// (including one still finishing inside River's grace window that can
-	// still call enqueuePartialCorrelate → Add) has completed. Closing it
-	// earlier — in particular on ctx.Done(), which fires immediately at
-	// SIGTERM — would let the loop return before those late Adds happen,
-	// losing whatever they buffered.
-	//
-	// coalescerDone is closed once RunCorrelateCoalescer's final flush has run
-	// (deferred ahead of safego's own recover, so it always fires); the
-	// shutdown wait below on this channel makes sure the process does not
-	// exit before that flush's Insert has gone out.
-	coalesceStop := make(chan struct{})
-	coalescerDone := make(chan struct{})
-	safego(ctx, "correlate-coalescer", func() {
-		defer close(coalescerDone)
-		jobs.RunCorrelateCoalescer(ctx, coalesceStop, client)
-	})
+	// Turn the partial-correlate invalidations sync completions record in
+	// Postgres into a few CorrelateArgs jobs per burst — see
+	// internal/jobs/correlate_coalescer.go. Only a control process drains them;
+	// nothing is buffered here, so shutdown needs no final flush.
+	if lanes.Electable() {
+		safego(ctx, "correlate-coalescer", func() { jobs.RunCorrelateCoalescer(ctx, pool, client) })
+	}
 
 	// pprof listener — env-gated and bound to loopback only: profiles expose
 	// memory contents and /debug/pprof/profile burns CPU on demand, so nothing
@@ -744,21 +728,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 
 	<-ctx.Done()
-	// client.Stop must run — and fully return — BEFORE the coalescer is told
-	// to do its final flush. Stop itself already waits (up to
-	// workerSoftStopTimeout) for every in-flight job to finish, including a
-	// sync job still running in that grace window that calls
-	// enqueuePartialCorrelate → Add on its way out. Signalling coalesceStop any
-	// earlier would let the coalescer stop draining before those late Adds
-	// happen, silently losing them. Only once Stop has returned is it safe to
-	// say "no more Adds are coming" and let the coalescer perform its last drain.
 	stopCtx, cancel := context.WithTimeout(context.Background(), jobs.WorkerStopTimeout)
 	defer cancel()
-	stopErr := client.Stop(stopCtx)
-	close(coalesceStop)
-	<-coalescerDone
-	if stopErr != nil {
-		return fmt.Errorf("worker: stop: %w", stopErr)
+	if err := client.Stop(stopCtx); err != nil {
+		return fmt.Errorf("worker: stop: %w", err)
 	}
 	return nil
 }

@@ -93,6 +93,9 @@ type SyncWorker struct {
 	// inventory applies package-inventory sources outside the collectors (disk
 	// scan, later a customer's agent); nil applies none (sync_diskscan.go).
 	inventory *inventoryOverlay
+	// pending records changed assets for the correlate coalescer; nil records
+	// none.
+	pending correlateInvalidations
 }
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
@@ -184,8 +187,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if job.Args.TrackRefresh {
 			return queueRefreshStage(ctx, CorrelateArgs{ChangedIDs: ids, RefreshID: job.ID})
 		}
-		enqueuePartialCorrelate(ids)
-		return nil
+		return w.enqueuePartialCorrelate(ctx, ids)
 	}
 	if c.Type == connector.TypeKubernetes {
 		if err := w.connectors.ReserveKubernetesInventory(ctx, c); err != nil {
@@ -630,7 +632,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			for id := range changedAssetIDs {
 				ids = append(ids, id)
 			}
-			enqueuePartialCorrelate(ids)
+			if err := w.enqueuePartialCorrelate(ctx, ids); err != nil {
+				// The sync's writes landed; only the prompt partial correlate is
+				// lost. The next full correlate sweep covers these assets.
+				logger.Error().Err(err).Str("connector_id", c.ID).Int("changed_ids", len(ids)).
+					Msg("sync: partial correlate not recorded; the next full sweep covers it")
+			}
 			enqueueAdvisoryMatch(ctx, res.Assets, changedAssetIDs, currentHashes)
 		}
 	}

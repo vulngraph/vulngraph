@@ -180,14 +180,14 @@ const (
 	// fired, so a shorter Stop deadline silently cuts the soft stop short (a 30s
 	// Stop deadline cuts a 100s soft stop to 30s).
 	//
-	// Worker shutdown = WorkerStopTimeout (30s) + the correlate coalescer's
-	// final flush (correlateCoalesceFlushTimeout, 10s) + closing the graph engine/DB
-	// pools: deployment-worker.yaml's grace period is 50s to cover it.
+	// Worker shutdown = WorkerStopTimeout (30s) + closing the graph engine/DB
+	// pools: deployment-worker.yaml's grace period is 50s to cover it. The
+	// correlate coalescer keeps nothing in process, so it adds no final flush.
 	// TestShutdownFitsTerminationGracePeriod pins both charts to these.
 	WorkerStopTimeout  = workerSoftStopTimeout + hardStopDrain
 	ScannerStopTimeout = scannerSoftStopTimeout + hardStopDrain
 
-	workerShutdownBudget  = WorkerStopTimeout + correlateCoalesceFlushTimeout
+	workerShutdownBudget  = WorkerStopTimeout
 	scannerShutdownBudget = ScannerStopTimeout
 )
 
@@ -446,7 +446,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		pool: pool, connectors: deps.Connectors, registry: deps.Registry, assets: deps.Assets,
 		findings: deps.Findings, checks: deps.Checks, metrics: deps.Metrics,
 		forget: deps.Forget, suppressions: suppressionCarrier(deps.Suppress),
-		inventory: deps.inventoryOverlay(),
+		inventory: deps.inventoryOverlay(), pending: newCorrelatePendingRepo(pool),
 	})
 	// baseSyncInterval mirrors buildPeriodicJobs' own SYNC_INTERVAL-or-default
 	// fallback, so an operator override scales EnqueueWorker's backoff schedule

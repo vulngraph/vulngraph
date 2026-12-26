@@ -4,7 +4,7 @@
 // Kept out of sync.go, under the file-length ceiling, as its own cohesive unit
 // alongside the deletion-scoping code in sync_deletion_scope.go.
 //
-// The enqueue itself is a buffer merge, not an Insert — see
+// The enqueue itself is a correlate_pending upsert, not an Insert — see
 // correlate_coalescer.go, which owns the flush.
 package jobs
 
@@ -36,23 +36,28 @@ func correlateQueueDepth(ctx context.Context, client jobLister) (int, error) {
 	return len(list.Jobs), nil
 }
 
-// enqueuePartialCorrelate feeds the given changed asset IDs into the
-// process-wide partial-correlate coalescer (correlate_coalescer.go) instead of
-// enqueueing a River job directly. A burst of connector syncs completing
-// together each call this; the coalescer batches all of them into one or more
-// CorrelateArgs jobs — chunked at maxPartialCorrelateIDs each — covering the
-// union of changed IDs per burst (see correlateCoalesceQuiet), rather than one
-// job per sync completion landing on the single-worker correlate queue.
+// enqueuePartialCorrelate records the given changed asset IDs in
+// correlate_pending instead of enqueueing a River job directly. A burst of
+// connector syncs completing together each call this; the coalescer
+// (correlate_coalescer.go) batches all of them into one CorrelateArgs job
+// covering the union of changed IDs per burst (see correlateCoalesceQuiet),
+// rather than one job per sync completion landing on the single-worker
+// correlate queue.
 //
-// Takes no context: Add() is a pure in-memory buffer merge (correlateBuffer).
-// Any I/O this batch eventually causes happens later inside flush(), on its
-// own context detached from whichever sync happened to trigger it (see
-// RunCorrelateCoalescer) — a context accepted here would describe the wrong
-// operation's lifetime. flush()'s own logging carries the per-chunk detail
-// (chunk index, size, total coalesced IDs).
-//
-// Best-effort across process crashes. Failed enqueues retain a bounded full
-// request for retry; recovery still requires a successful sweep.
-func enqueuePartialCorrelate(changedIDs []string) {
-	partialCorrelateCoalescer.Add(changedIDs)
+// The write runs on a context detached from the job's, bounded by
+// correlatePendingWriteTimeout: the sync's own writes have already landed,
+// and a sync finishing inside the shutdown grace window must still record
+// what it changed. The domain writes are ClickHouse, so a crash between them
+// and this write loses the invalidation; the full correlate sweep is the
+// backstop (ADR 002).
+func (w *SyncWorker) enqueuePartialCorrelate(ctx context.Context, changedIDs []string) error {
+	if w.pending == nil || len(changedIDs) == 0 {
+		return nil
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), correlatePendingWriteTimeout)
+	defer cancel()
+	if err := w.pending.Add(writeCtx, changedIDs); err != nil {
+		return fmt.Errorf("enqueuePartialCorrelate: %w", err)
+	}
+	return nil
 }

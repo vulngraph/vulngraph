@@ -97,9 +97,8 @@ spec:
       {{- end }}
       # 50s covers the worker's whole shutdown (internal/jobs/client.go,
       # WorkerStopTimeout): River's 20s soft stop + 10s hard-cancel drain, then
-      # the correlate coalescer's 10s final flush, then closing the graph engine and the DB
-      # pools. At 30s Kubernetes SIGKILLed the process mid-flush, losing
-      # buffered partial-correlate enqueues.
+      # closing the graph engine and the DB pools. Partial-correlate
+      # invalidations are durable in Postgres, so nothing is flushed at exit.
       terminationGracePeriodSeconds: 50
       volumes:
         # The correlate sweep stages its snapshot files in os.TempDir()

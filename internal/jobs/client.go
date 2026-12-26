@@ -406,7 +406,10 @@ func NewClient(pool *pgxpool.Pool, deps Deps) (*river.Client[pgx.Tx], error) {
 		return nil, fmt.Errorf("NewClient: %w", err)
 	}
 
-	middleware := WorkerMiddleware(deps.Capacity, deps.Metrics, enrichwork.NewRepo(pool))
+	// The lane lease is outermost: a job waiting for admission keeps its lane,
+	// and one whose lane another process holds snoozes before it is admitted.
+	middleware := append([]rivertype.Middleware{newLeaseMiddleware(pool)},
+		WorkerMiddleware(deps.Capacity, deps.Metrics, enrichwork.NewRepo(pool))...)
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		RescueStuckJobsAfter:   capacityRescueAfter,
 		Queues:                 lanes.queues,

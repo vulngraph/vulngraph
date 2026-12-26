@@ -119,12 +119,25 @@ period, and at most a minute's wait. It claims the rows and enqueues the job in 
 Postgres lock keeps two overlapping `control` processes from draining at once. A crash, or a flush cut
 off by shutdown, leaves the rows pending for the next coalescer.
 
+**Singleton lanes.** `correlate`, `reenrich`, `dangling`, `adjudicate`, `drift`, `feeds` and `maintain`
+run one job at a time across all processes, not only within one. A job on one of them first takes the
+lane's lease in the Postgres table `lane_leases`, renews it every 30 seconds while it runs, and
+releases it when it ends. A job whose lane another process holds snoozes for 30 seconds without
+spending an attempt, so two `control` processes overlapping during a deploy never run two correlate
+sweeps. A lease whose holder died expires 2 minutes after its last renewal, and the next job takes it
+over. A holder that cannot renew stops its job before the lease can lapse.
+
+**Rescue.** River rescues a job left running by a dead process after an hour. A connector sync is
+rescued after 46 minutes and an enrichment batch after 11, by a check on the `control` process every
+minute. Every other kind keeps River's hour.
+
 **Shutdown.** Every lane set stops the same way: River's 20-second soft stop for in-flight jobs, then a
 10-second drain. Nothing is buffered in process, so there is no final flush. The existing grace periods
-(Helm 50 s, ECS `stopTimeout` 60 s) therefore fit any lane set. A process that cannot lead holds no leadership to
-hand over; the leader resigns on stop, and another `control` process, if one runs, is elected within
-seconds. Longer per-role soft stops, sync jobs that snooze rather than fail when Spot interrupts them,
-and enrich batches that stop taking units at shutdown come with the per-role services (planned).
+(Helm 50 s, ECS `stopTimeout` 60 s) therefore fit any lane set. A sync that the shutdown cuts off
+snoozes instead of failing, so a deploy or a Spot reclaim spends none of its attempts. A process that
+cannot lead holds no leadership to hand over; the leader resigns on stop, and another `control` process,
+if one runs, is elected within seconds. Longer per-role soft stops, and enrich batches that stop taking
+units at shutdown, come with the per-role services (planned).
 
 ## Tiers
 

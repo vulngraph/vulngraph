@@ -6827,6 +6827,7 @@
         "module:internal/db/sqlcgen/github_repo_derivations.sql.go",
         "module:internal/db/sqlcgen/graph_fidelity_refusal.sql.go",
         "module:internal/db/sqlcgen/kev.sql.go",
+        "module:internal/db/sqlcgen/lane_lease.sql.go",
         "module:internal/db/sqlcgen/llm_usage.sql.go",
         "module:internal/db/sqlcgen/load_set.sql.go",
         "module:internal/db/sqlcgen/mcp_oauth.sql.go",
@@ -6935,6 +6936,7 @@
         "migration:migrations/postgres/00061_enrichment_pending_first_admitted_at.sql",
         "migration:migrations/postgres/00062_cost_usage_snapshots.sql",
         "migration:migrations/postgres/00063_correlate_pending.sql",
+        "migration:migrations/postgres/00064_lane_leases.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"
@@ -7007,8 +7009,10 @@
       "entries": [
         "module:internal/jobs/capacity.go",
         "module:internal/jobs/client.go",
+        "module:internal/jobs/lane_lease.go",
         "module:internal/jobs/leader_wait.go",
-        "module:internal/jobs/rescue.go"
+        "module:internal/jobs/rescue.go",
+        "module:internal/jobs/rescue_short.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

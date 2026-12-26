@@ -673,6 +673,14 @@ type KubernetesInventoryScope struct {
 	LegacyUnverified bool
 }
 
+type LaneLease struct {
+	Lane       string
+	Holder     string
+	JobID      int64
+	AcquiredAt time.Time
+	ExpiresAt  time.Time
+}
+
 type LlmUsage struct {
 	ID               int64
 	Ts               time.Time

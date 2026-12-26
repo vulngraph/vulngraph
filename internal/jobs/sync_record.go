@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/riverqueue/river"
+
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
@@ -124,6 +126,18 @@ func interruptedOutcome(ctx context.Context, runErr error) error {
 		return runErr
 	}
 	return fmt.Errorf("%w: %w", connector.ErrSyncInterrupted, runErr)
+}
+
+// interruptedSnooze is the River result for a sync the worker's own shutdown
+// cut off (interruptedOutcome): a snooze, so a deploy or a Spot reclaim does
+// not spend one of its attempts, and the job runs again as soon as a worker
+// fetches it. Nil for any other outcome. recordSyncNoted has already recorded
+// the sync as interrupted, never as a success.
+func interruptedSnooze(ctx context.Context, runErr error) error {
+	if !errors.Is(interruptedOutcome(ctx, runErr), connector.ErrSyncInterrupted) {
+		return nil
+	}
+	return river.JobSnooze(0)
 }
 
 // onlyCanceled reports whether every branch of err's tree ends in

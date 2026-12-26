@@ -23,6 +23,13 @@ type fakePending struct {
 	priorities []int
 	// fullAfter refuses every admission once this many ids are pending; 0 never.
 	fullAfter int
+	// freshBacklog is the change-driven backlog served; freshErr fails its read.
+	freshBacklog enrichwork.Backlog
+	freshErr     error
+}
+
+func (f *fakePending) FreshBacklog(context.Context) (enrichwork.Backlog, error) {
+	return f.freshBacklog, f.freshErr
 }
 
 func (f *fakePending) Enqueue(_ context.Context, _ *river.Client[pgx.Tx], inputs []enrichwork.Input, priority int) error {

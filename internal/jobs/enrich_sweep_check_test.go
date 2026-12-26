@@ -325,3 +325,48 @@ func TestSweepCheckHashesRepoSBOMCoverageLikeTheWorker(t *testing.T) {
 		})
 	}
 }
+
+// A logic bump misses every finding's change-gate at once, and the drift check
+// admitted all of them: the v36 bump re-scored ~97,000 findings in two hours
+// through the drift sweep, around the re-enrichment pass's budget. A miss
+// caused only by the version (context unchanged, inside the backstop) is left
+// to the budgeted pass; anything that really moved is still admitted. The
+// check writes nothing, so a skipped finding keeps its old logic version and
+// stays counted as stale; once the pass admits it, the worker re-scores it
+// (TestEnrichWorker_VersionBumpOnly_SameBand_SkipsDecideAndAlert).
+func TestSweepCheckLeavesLogicOnlyStaleToTheBudgetedPass(t *testing.T) {
+	base := finding.Finding{ID: "id", Source: "vm_vuln", Type: "vulnerability", CheckID: "cve",
+		ResourceID: "resource", Severity: finding.SeverityHigh, Score: 30}
+	tests := []struct {
+		name string
+		edit func(*finding.Finding, *enrichcache.Entry)
+		want bool
+	}{
+		{"logic only", func(*finding.Finding, *enrichcache.Entry) {}, false},
+		{"logic and inputs moved", func(f *finding.Finding, _ *enrichcache.Entry) { f.Severity = finding.SeverityCritical }, true},
+		{"logic and context fingerprint differs", func(_ *finding.Finding, e *enrichcache.Entry) { e.ContextFP = "other-context" }, true},
+		{"logic past the backstop", func(_ *finding.Finding, e *enrichcache.Entry) { e.EnrichedAt = gateNow.Add(-25 * time.Hour) }, true},
+		{"logic and explicitly invalidated", func(_ *finding.Finding, e *enrichcache.Entry) { e.InputFP = "" }, true},
+		{"logic and an unfinished batch", func(_ *finding.Finding, e *enrichcache.Entry) {
+			e.InputFP = enrichcache.PendingBatchPrefix + "attempt"
+		}, true},
+		{"logic and never scored", func(f *finding.Finding, _ *enrichcache.Entry) { f.Score = 0 }, true},
+		{"no stored context fingerprint", func(_ *finding.Finding, e *enrichcache.Entry) { e.ContextFP = "" }, true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := base
+			entry := versionOnlyEntry(base, enrich.BandHigh, time.Minute)
+			test.edit(&f, &entry)
+			cache := &batchWorkCache{fakeEnrichCache: newFakeEnrichCache()}
+			cache.entries[f.ID] = entry
+			reader := &sweepCheckReader{rows: map[string]finding.Finding{f.ID: f}}
+			worker := &EnrichWorker{cache: cache, now: func() time.Time { return gateNow }}
+			got, err := checkTestIDs(&enrichmentSweepChecker{worker: worker, findings: reader}, t.Context(), f.Source, []string{f.ID})
+			require.NoError(t, err)
+			require.Equal(t, test.want, len(got) == 1)
+			require.Equal(t, entry, cache.entries[f.ID], "the check never re-stamps a stale verdict as fresh")
+			require.Zero(t, cache.writes)
+		})
+	}
+}

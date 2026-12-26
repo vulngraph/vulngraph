@@ -93,6 +93,7 @@ func rescueRegistrations() map[string]rescueRegistration {
 		rescueEntry[CorrelateArgs](&CorrelateWorker{}),
 		rescueEntry[EngineRebuildArgs](&EngineRebuildWorker{}),
 		rescueEntry[ReenrichAllArgs](&ReenrichWorker{}),
+		rescueEntry[ReenrichTriggerArgs](&ReenrichTriggerWorker{}),
 		rescueEntry[DomainMonitorArgs](&DomainMonitorWorker{}),
 		rescueEntry[RunSavedQueriesArgs](&SavedQueryWorker{}),
 		rescueEntry[RefreshImageVulnArgs](&ImageVulnWorker{}),

@@ -332,7 +332,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	findingRead := newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk)
 	findingCtxSvc := findingctx.NewService(findingSvc, findingRead, reasonCacheSvc, signalRepo).
 		WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
-	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).
+	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithScoreLogic(enrichCache).
 		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).

@@ -65,6 +65,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
+	reenrichFloor, reenrichCeiling, err := workerReenrichRates(getenv)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
 	// Metrics and the graph RPC's status routes come up before the migration
 	// wait: a worker held for migrations does nothing else, so these are the
 	// only places it can say so.
@@ -567,30 +571,32 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		parseDuration(getenv("GRAPH_PARTIAL_REFRESH_INTERVAL")))
 	truths := workerTruths(pool, ch, assetSvc, findingSvc, signalRepo, reasonCache, suppressSvc, noteSvc, connectorSvc, epssCache, ownerTagKeys(getenv))
 	client, err := jobs.NewClient(pool, jobs.Deps{
-		Capacity:           capacity,
-		RespondWorkers:     respondWorkers,
-		Metrics:            metrics,
-		CostCollect:        costCollect,
-		ImageVuln:          imageVulnScanner,
-		ImageExecutables:   runtimeevent.NewCHRepo(ch),
-		BaseImageCatalogue: baseCatalogue,
-		Connectors:         connectorSvc,
-		Registry:           registry,
-		Assets:             assetSvc,
-		Findings:           findingSvc,
-		Checks:             checks.Default(),
-		Enrich:             enrichSvc,
-		EnrichCache:        enrichCacheSvc,
-		AlertCarriers:      supplyChainExposure,
-		FullPass:           enrichCacheSvc,
-		EnrichMaxAge:       enrichMaxAge(getenv),
-		Forget:             forgetSvc,
-		Suppress:           suppressSvc,
-		Notes:              noteSvc,
-		Claims:             noteSvc,
-		ContextClaims:      noteSvc,
-		ClaimTagKeys:       ownerTagKeys(getenv),
-		ClaimRecheckMax:    claimRecheckMax(getenv),
+		Capacity:             capacity,
+		RespondWorkers:       respondWorkers,
+		Metrics:              metrics,
+		CostCollect:          costCollect,
+		ImageVuln:            imageVulnScanner,
+		ImageExecutables:     runtimeevent.NewCHRepo(ch),
+		BaseImageCatalogue:   baseCatalogue,
+		Connectors:           connectorSvc,
+		Registry:             registry,
+		Assets:               assetSvc,
+		Findings:             findingSvc,
+		Checks:               checks.Default(),
+		Enrich:               enrichSvc,
+		EnrichCache:          enrichCacheSvc,
+		AlertCarriers:        supplyChainExposure,
+		FullPass:             enrichCacheSvc,
+		ReenrichPerMinute:    reenrichFloor,
+		ReenrichMaxPerMinute: reenrichCeiling,
+		EnrichMaxAge:         enrichMaxAge(ctx, getenv),
+		Forget:               forgetSvc,
+		Suppress:             suppressSvc,
+		Notes:                noteSvc,
+		Claims:               noteSvc,
+		ContextClaims:        noteSvc,
+		ClaimTagKeys:         ownerTagKeys(getenv),
+		ClaimRecheckMax:      claimRecheckMax(getenv),
 		CodeFix: codeFixService(codeFixDeps{
 			Pool: pool, Assets: assetSvc, Findings: findingSvc, Knowledge: noteSvc, Proposals: workerProposals{agentwork.NewPGRepo(pool)},
 			Executions: workerProposals{agentwork.NewPGRepo(pool)}, Approvers: auth.NewPGRepo(pool, cipher),

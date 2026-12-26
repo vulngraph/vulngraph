@@ -71,6 +71,17 @@ type Response struct {
 	OwnerConfidence string `json:"owner_confidence,omitempty"`
 	Environment     string `json:"environment"`
 
+	// The enrichment logic version the stored score, band and must-fix class
+	// were computed under ("" when scored before versions were recorded).
+	// score_logic_stale=true means an older version than the deployed one: a
+	// logic re-score pass has not reached the finding, and the verdict is the
+	// old logic's. Both are absent when the finding was never scored (there is
+	// no verdict to be current) and when score_logic_known is false (the read
+	// failed), so neither reads as "current".
+	ScoreLogicKnown   bool   `json:"score_logic_known"`
+	ScoreLogicVersion string `json:"score_logic_version,omitempty"`
+	ScoreLogicStale   *bool  `json:"score_logic_stale,omitempty"`
+
 	// Suppression standing, so the panel's Suppress/Unsuppress toggle reflects
 	// reality. suppression_known=false means the read failed: is_suppressed is
 	// then unmeasured and the client must not offer a toggle built on it.
@@ -491,6 +502,7 @@ func ToResponse(fc FindingContext) Response {
 		ReasoningStatus:  fc.ReasoningStatus,
 		FactorsKnown:     fc.FactorsKnown,
 		NotesKnown:       fc.NotesKnown,
+		ScoreLogicKnown:  fc.ScoreLogicKnown,
 		Notes:            noteResponses(fc.Notes),
 		CodeLinksKnown:   fc.CodeLinksKnown,
 		CodeLinks:        codeLinkResponses(fc.CodeLinks),
@@ -580,6 +592,10 @@ func ToResponse(fc FindingContext) Response {
 		}
 	}
 	out.FactorsAsOf = enrichedTime(fc.FactorsAsOf)
+	if fc.ScoreLogicKnown && fc.ScoreLogic.Scored {
+		stale := fc.ScoreLogic.Stale
+		out.ScoreLogicVersion, out.ScoreLogicStale = fc.ScoreLogic.Version, &stale
+	}
 	for _, ft := range fc.Factors {
 		out.Factors = append(out.Factors, factorResp{
 			Source: ft.Source, Points: ft.Points, Floor: ft.Floor, Ceiling: ft.Ceiling,

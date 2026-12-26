@@ -506,6 +506,82 @@ outside enrichment.
 4. `finding_enrichment` with small granules.
 5. Privesc counts, peer signals and fleet listings answered from the projection.
 
+## Logic re-scores are budgeted
+
+Bumping the enrichment logic version (`enrichcache.LogicVersion`) changes every finding's
+change-gate fingerprint at once, so every open finding is due a re-score under the new logic. Only one
+producer does that work: the re-enrichment pass on the `reenrich` lane, one round every 5 minutes. The
+drift sweep leaves a finding whose fingerprint missed only because the version moved (its inputs, the
+context fingerprint, are unchanged, and it is inside the `ENRICH_MAX_AGE` backstop) to the pass, and
+still admits everything whose inputs moved. A finding a sync changes, a correlate invalidates or the
+backstop reaches is scored under the new logic as part of that work, at the rate those produce it
+anyway.
+
+What ran before: the drift sweep admitted every logic-stale finding. On production the v36 bump
+(about 11:42 UTC on 2026-12-26) re-scored about 97,000 distinct findings in two hours, peaking at
+2,585 a minute (12:00 to 12:10) with enrichment at about 3,120 findings a minute and ClickHouse at about
+2.3 of 4 cores. The pass itself admitted 1,150 a round, about 17,000 of them. Change-driven findings
+from CloudTrail-triggered syncs waited 4 to 10 minutes between being recorded and being scored at the
+peak, against under a minute once it passed. Earlier that day the passes for v31 and v32 had skipped
+every round for hours on a pending backlog over the pass's 8,000 ceiling: the pass was never what drove
+a wave.
+
+**Rate.** Each round chooses its budget. It runs at the ceiling, `REENRICH_FINDINGS_PER_MINUTE_MAX`
+(default 1,000), while change-driven work is idle: fewer than 1,000 pending rows at the default
+priority (fresh changes and backfill) and the oldest of them waiting under a minute. Otherwise, and
+whenever that backlog is unread or cannot be measured (River mode), it runs at the floor,
+`REENRICH_FINDINGS_PER_MINUTE` (default 230). Both are 1 to 1,500 ([Configuration](configuration.md)). At
+the ceiling a 250,000-finding stale set takes about 4 hours; at the floor about 18. A severity-raising
+fix therefore reaches an idle estate in hours, and a busy one never pays for it in change latency.
+
+**Order.** A pass walks, each walk falling through to the next in the same round when it is empty:
+
+1. the known-exploited findings behind the pass's cutoff;
+2. the bump's hot scope, `enrichcache.LogicVersionHotScope`, declared next to `LogicVersion`: the sources
+   and check ids the change touched. It only orders the pass (every finding is still re-scored), so a
+   scope too narrow costs time, never correctness; it is left empty when the change reaches every
+   source, as v36's does;
+3. the stale findings whose stored (old-logic) verdict is in the `page` band, then `high`;
+4. the rest of the corpus by id;
+5. any finding still on an older version (a pod on the old binary during a rolling deploy).
+
+The first three walks are small and the most likely to change, so they are admitted at the drift
+priority even while the pending backlog is at 8,000 or more; the corpus walk skips a round there and
+is admitted one priority lower. Every walk still waits behind fresh changes: River runs a higher
+priority first, a pending shard serves its rows by priority, and routine work may fill a shard only to
+three quarters (`enrichwork.shardLimits`).
+
+**Worst case.** The pass is not the only bound: the `ENRICH_MAX_AGE` backstop re-scores every finding
+within its age anyway, under the deployed logic. So the longest a finding serves an older logic's
+verdict is the shorter of the pass and `ENRICH_MAX_AGE` (24 hours by default). The worker warns at
+startup when `ENRICH_MAX_AGE` is over 48 hours. Every 6 hours the `reenrich_trigger` job finishes what
+a pass left, without waiting for the next boot. It never starts a whole-corpus pass (only the boot
+trigger does, once per version): with no pass running and the version's pass not recorded complete,
+it records completion when no finding is on an older version, and otherwise walks only those findings,
+at most 4 times per version (counted in `enrich_logic_version`, migration 00069), then logs a warning
+and leaves the rest to the backstop. The boot trigger and the periodic one insert with the same
+statement, which takes no lock: two landing in the same instant could both start a chain. The lane
+runs one round at a time, so the cost is a second chain sharing it until one converges.
+
+**Progress.** Every productive round logs `reenrich: round enqueued` with `phase`,
+`budget_per_minute` and `budget_reason` (`idle`, `change_work_waiting`, `unread`, `unmeasured`), the
+floor and ceiling, `stale` (findings still on an older version) and `eta_minutes`. `eta_minutes` is a
+lower bound: the stale count at the ceiling, as if no change work waited. `graph_enrich_stale_logic_findings`
+and `graph_reenrich_admitted_total` carry the same on `/metrics`, and `stale_logic` in
+`GET /api/findings/summary` (and the `get_findings_summary` MCP tool) counts them. Per finding,
+`GET /api/findings/{id}` and the `get_finding_context` MCP tool carry `score_logic_version` and
+`score_logic_stale`: a finding the pass has not reached keeps its old verdict and says so. Both are
+absent for a finding never scored, and `score_logic_known` false means the version was not read; neither
+reads as current. A failed count
+is logged as unknown and the gauge goes absent.
+
+**Next: scoped invalidation (not built).** The hot scope orders the pass, but a bump still marks every
+finding stale because the version is one string hashed into every fingerprint. Invalidating only the
+declared scope would need a version per scope in the fingerprint and in `enrich_cache` (the stored
+version becomes a set, and `stale_logic` counts per scope), and a review rule that a declared scope
+really covers every finding the change can move. A scope too narrow would then leave findings on the
+old logic reading as current, so this waits until the adaptive pass is too slow in practice.
+
 ## Tiers
 
 | tier | shape | status |

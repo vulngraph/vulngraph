@@ -25,6 +25,9 @@ type fakePager struct {
 	calls    int
 	kevPages [][]string
 	kevCalls int
+	// scopedPages scripts the hot-scope walk; scopes records what it was asked.
+	scopedPages [][]string
+	scopes      []enrichcache.HotScope
 }
 
 func (f *fakePager) OpenKEVIDsBehindCutoff(_ context.Context, cutoff time.Time, _ string, _ int) ([]string, error) {
@@ -38,6 +41,18 @@ func (f *fakePager) OpenKEVIDsBehindCutoff(_ context.Context, cutoff time.Time, 
 		return f.kevPages[i], nil
 	}
 	return nil, nil
+}
+
+// OpenScopedIDsBehindCutoff serves scopedPages and records the scopes asked for.
+func (f *fakePager) OpenScopedIDsBehindCutoff(_ context.Context, cutoff time.Time, sources, checkIDs []string, _ string, _ int) ([]string, error) {
+	f.cutoffs = append(f.cutoffs, cutoff)
+	f.scopes = append(f.scopes, enrichcache.HotScope{Sources: sources, CheckIDs: checkIDs})
+	if len(f.scopedPages) == 0 {
+		return nil, f.err
+	}
+	page := f.scopedPages[0]
+	f.scopedPages = f.scopedPages[1:]
+	return page, f.err
 }
 
 func (f *fakePager) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
@@ -60,14 +75,31 @@ type fakeMarker struct {
 	err      error
 	stale    int
 	staleErr error
-	// stalePages scripts StaleLogicIDs; staleAfter records its cursors.
+	// stalePages scripts StaleLogicIDs over every band; staleAfter records its
+	// cursors. bandPages scripts it per urgent band; bands records each call's band.
 	stalePages [][]string
 	staleAfter []string
+	bandPages  map[string][][]string
+	bands      []string
+	// complete is the recorded full pass; retriggers counts RecordRetrigger.
+	complete     bool
+	neededErr    error
+	retriggers   int
+	retriggerErr error
 }
 
 func (f *fakeMarker) StaleLogic(context.Context) (int, error) { return f.stale, f.staleErr }
 
-func (f *fakeMarker) StaleLogicIDs(_ context.Context, afterID string, _ int) ([]string, error) {
+func (f *fakeMarker) StaleLogicIDs(_ context.Context, band, afterID string, _ int) ([]string, error) {
+	f.bands = append(f.bands, band)
+	if band != "" {
+		pages := f.bandPages[band]
+		if len(pages) == 0 {
+			return nil, f.staleErr
+		}
+		f.bandPages[band] = pages[1:]
+		return pages[0], f.staleErr
+	}
 	f.staleAfter = append(f.staleAfter, afterID)
 	if len(f.stalePages) == 0 {
 		return nil, f.staleErr
@@ -75,6 +107,18 @@ func (f *fakeMarker) StaleLogicIDs(_ context.Context, afterID string, _ int) ([]
 	page := f.stalePages[0]
 	f.stalePages = f.stalePages[1:]
 	return page, f.staleErr
+}
+
+func (f *fakeMarker) FullPassNeeded(context.Context) (bool, string, error) {
+	return !f.complete, "", f.neededErr
+}
+
+func (f *fakeMarker) RecordRetrigger(context.Context) (int, error) {
+	if f.retriggerErr != nil {
+		return 0, f.retriggerErr
+	}
+	f.retriggers++
+	return f.retriggers, nil
 }
 
 func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
@@ -145,6 +189,10 @@ func TestNextRound_CarriesThePhase(t *testing.T) {
 		nextRound(cur, cutoff, false, "f-200"))
 	require.Equal(t, ReenrichAllArgs{Round: 7, Skips: 3, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "f-100", Corpus: true, StaleWalk: true, Restarts: 2},
 		nextRound(cur, cutoff, true, "ignored"))
+	band := ReenrichAllArgs{Round: 1, Cutoff: cutoff.Unix(), Version: "v24", AfterID: "p-1", Urgent: "high"}
+	require.Equal(t, "high", nextRound(band, cutoff, false, "p-2").Urgent, "a band walk stays on its band")
+	require.Equal(t, "high", nextRound(band, cutoff, true, "").Urgent)
+	require.Equal(t, "high", drainWait(band, cutoff).Urgent)
 }
 
 // A converged walk's wait for the enrich queue to drain spends its own budget,
@@ -238,7 +286,7 @@ func TestReenrichWorker_RoundBackstopStopsWithoutMarking(t *testing.T) {
 	marker := &fakeMarker{}
 	w := &ReenrichWorker{findings: pager, cache: marker}
 
-	require.NoError(t, w.Work(context.Background(), reenrichJob(reenrichMaxRounds, 0)))
+	require.NoError(t, w.Work(context.Background(), reenrichJob(reenrichMaxRoundsFor(reenrichChunk), 0)))
 	require.Zero(t, marker.marked, "hitting the backstop is not convergence")
 	require.Zero(t, pager.calls, "the backstop must trip before doing more work")
 }
@@ -325,7 +373,7 @@ func TestReenrichBudgetHasThreefoldHeadroomOverTheCorpusCeiling(t *testing.T) {
 	rounds := roundsForCorpus(reenrichCorpusHigh)
 	want := int(math.Ceil(float64(reenrichCorpusHigh) / float64(reenrichChunk)))
 	require.Equal(t, want, rounds, "design-ceiling corpus size / page size per round, rounded up")
-	require.GreaterOrEqual(t, reenrichMaxRounds, 3*rounds,
+	require.GreaterOrEqual(t, reenrichMaxRoundsFor(reenrichChunk), 3*rounds,
 		"the round backstop must leave 3x headroom over the sized corpus")
 }
 

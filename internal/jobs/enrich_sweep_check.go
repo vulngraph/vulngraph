@@ -119,9 +119,18 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 			cached, hit := cache[f.ID]
 			in, _ := c.worker.fingerprintFor(pageCtx, f, cached.Graph)
 			in.PeerInputs = peers[f.ID]
-			if !c.worker.enrichmentFresh(f.Score, cached, hit, enrichcache.Fingerprint(in)) {
-				needed = append(needed, f.ID)
+			fp := enrichcache.Fingerprint(in)
+			if c.worker.enrichmentFresh(f.Score, cached, hit, fp) {
+				continue
 			}
+			// A logic bump misses every finding's gate at once. Admitting
+			// them here re-scored the whole corpus in one wave behind the
+			// re-enrichment pass's budget, so the drift sweep takes only
+			// findings whose inputs moved; the pass re-scores the rest.
+			if c.worker.logicOnlyStale(f.Score, cached, hit, fp, enrichcache.ContextFingerprint(in)) {
+				continue
+			}
+			needed = append(needed, f.ID)
 		}
 	}
 	if err := ctx.Err(); err != nil {

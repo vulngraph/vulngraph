@@ -17,6 +17,9 @@ type reenrichQueue interface {
 	depth(ctx context.Context, ceiling int) (int, error)
 	// admit queues ids and returns how many leading ids it admitted.
 	admit(ctx context.Context, ids []string, corpus bool) (int, error)
+	// fresh is the change-driven backlog the pass yields to; known false when
+	// this queue cannot measure it.
+	fresh(ctx context.Context) (enrichwork.Backlog, bool, error)
 }
 
 // reenrichPending is the durable pending table batch-mode enrichment reads.
@@ -24,6 +27,7 @@ type reenrichQueue interface {
 type reenrichPending interface {
 	Enqueue(ctx context.Context, client *river.Client[pgx.Tx], inputs []enrichwork.Input, priority int) error
 	Depth(ctx context.Context) (int, error)
+	FreshBacklog(ctx context.Context) (enrichwork.Backlog, error)
 }
 
 // queue is the pending table when the enrichwork middleware runs, as in
@@ -60,6 +64,12 @@ func (q riverReenrichQueue) depth(ctx context.Context, ceiling int) (int, error)
 	return enrichQueueDepth(ctx, q.client, ceiling)
 }
 
+// fresh is unmeasured: River's job count cannot tell change-driven work from
+// routine work waiting, so a River-mode pass runs at its floor.
+func (riverReenrichQueue) fresh(context.Context) (enrichwork.Backlog, bool, error) {
+	return enrichwork.Backlog{}, false, nil
+}
+
 // admit is one bounded InsertMany, all or nothing.
 func (q riverReenrichQueue) admit(ctx context.Context, ids []string, corpus bool) (int, error) {
 	if _, err := q.client.InsertMany(ctx, reenrichInsertParams(ids, corpus)); err != nil {
@@ -84,6 +94,14 @@ func (q pendingReenrichQueue) depth(ctx context.Context, _ int) (int, error) {
 		return 0, fmt.Errorf("pendingReenrichQueue: %w", err)
 	}
 	return n, nil
+}
+
+func (q pendingReenrichQueue) fresh(ctx context.Context) (enrichwork.Backlog, bool, error) {
+	b, err := q.pending.FreshBacklog(ctx)
+	if err != nil {
+		return enrichwork.Backlog{}, false, fmt.Errorf("pendingReenrichQueue: %w", err)
+	}
+	return b, true, nil
 }
 
 // admit commits prefixes of ids; a full shard stops it with the admitted

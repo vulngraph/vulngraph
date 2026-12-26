@@ -248,6 +248,30 @@ func (q *Queries) PendingEnrichmentDepth(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const pendingEnrichmentFreshBacklog = `-- name: PendingEnrichmentFreshBacklog :one
+SELECT count(*)::bigint AS pending_rows,
+       coalesce(min(first_admitted_at), now())::timestamptz AS oldest_admitted_at,
+       now()::timestamptz AS read_at
+FROM enrichment_pending WHERE priority <= 1
+`
+
+type PendingEnrichmentFreshBacklogRow struct {
+	PendingRows      int64
+	OldestAdmittedAt time.Time
+	ReadAt           time.Time
+}
+
+// The change-driven part of the backlog: rows at the default priority (fresh
+// changes and backfill, which routine work never outranks), the oldest one's
+// first admission and the database's clock, so the age is measured on one
+// clock. With no such rows the oldest admission is the read time.
+func (q *Queries) PendingEnrichmentFreshBacklog(ctx context.Context) (PendingEnrichmentFreshBacklogRow, error) {
+	row := q.db.QueryRow(ctx, pendingEnrichmentFreshBacklog)
+	var i PendingEnrichmentFreshBacklogRow
+	err := row.Scan(&i.PendingRows, &i.OldestAdmittedAt, &i.ReadAt)
+	return i, err
+}
+
 const pendingEnrichmentPage = `-- name: PendingEnrichmentPage :many
 SELECT finding_id, source, revision, change_origin_ms, change_run_id, change_origin, change_connector_id FROM enrichment_pending
 WHERE shard = $1 ORDER BY priority, revision LIMIT $2

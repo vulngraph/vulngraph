@@ -21,6 +21,9 @@ type Repo interface {
 	// corpus re-enrichment last completed for (see LogicVersion).
 	LastFullPassVersion(ctx context.Context) (string, error)
 	SetLastFullPassVersion(ctx context.Context, v string) error
+	// CountRetrigger records a periodic pass restart for a version and
+	// returns how many it has had.
+	CountRetrigger(ctx context.Context, version string) (int, error)
 	AlertState(ctx context.Context, findingID string) (AlertState, error)
 	RecordAlert(ctx context.Context, s AlertState) error
 	ClearAlertStates(ctx context.Context, findingIDs []string) error
@@ -28,7 +31,10 @@ type Repo interface {
 	// CountStaleLogic and StaleLogicIDs count and list the open entries
 	// computed under another LogicVersion (see StaleLogic).
 	CountStaleLogic(ctx context.Context) (int, error)
-	StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error)
+	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
+	// LogicVersionOf is the logic version one finding's stored verdict was
+	// computed under; ErrNotFound when none is stored.
+	LogicVersionOf(ctx context.Context, findingID string) (string, error)
 }
 
 // Service is the read/write seam the enrich worker depends on.
@@ -135,13 +141,39 @@ func (s *Service) StaleLogic(ctx context.Context) (int, error) {
 }
 
 // StaleLogicIDs lists the findings StaleLogic counts, in id order after
-// afterID, at most limit.
-func (s *Service) StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error) {
-	ids, err := s.repo.StaleLogicIDs(ctx, afterID, limit)
+// afterID, at most limit. A non-empty band lists only the findings whose
+// stored verdict (the one still on the old logic) is in that score band.
+func (s *Service) StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error) {
+	ids, err := s.repo.StaleLogicIDs(ctx, band, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
 	}
 	return ids, nil
+}
+
+// ScoreLogic reads which logic version a finding's stored verdict was
+// computed under. A finding with none stored is a measured ScoreLogic{}
+// (never scored); a failed read is an error, never "current".
+func (s *Service) ScoreLogic(ctx context.Context, findingID string) (ScoreLogic, error) {
+	v, err := s.repo.LogicVersionOf(ctx, findingID)
+	if errors.Is(err, ErrNotFound) {
+		return ScoreLogic{}, nil
+	}
+	if err != nil {
+		return ScoreLogic{}, fmt.Errorf("ScoreLogic: %w", err)
+	}
+	return scoreLogicOf(v), nil
+}
+
+// RecordRetrigger records one periodic restart of the deployed version's pass
+// and returns how many it has had, so the trigger can stop retrying a pass
+// that will not converge.
+func (s *Service) RecordRetrigger(ctx context.Context) (int, error) {
+	n, err := s.repo.CountRetrigger(ctx, LogicVersion)
+	if err != nil {
+		return 0, fmt.Errorf("RecordRetrigger: %w", err)
+	}
+	return n, nil
 }
 
 // MarkFullPassComplete records that a full pass finished for the deployed version.

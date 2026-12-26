@@ -724,7 +724,7 @@ components:
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, reasoning_status, factors_known, where]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, reasoning_status, factors_known, score_logic_known, where]
       properties:
         id: { type: string }
         source: { type: string }
@@ -785,6 +785,24 @@ components:
         suppressed_at: { type: string, format: date-time, description: 'When the current (or lapsed) suppression was created.' }
         suppression_last_reviewed_at: { type: string, format: date-time, description: 'When the suppression was last reviewed. Absent when nobody has reviewed it.' }
         suppression_reviewed_by: { type: string }
+        score_logic_known:
+          type: boolean
+          description: >
+            False when the enrichment logic version of the finding's stored verdict could not be
+            read. score_logic_version and score_logic_stale are then absent, never "current".
+        score_logic_version:
+          type: string
+          description: >
+            The enrichment logic version the stored score, band and must-fix class were computed
+            under. Absent when the finding was never scored, or was scored before versions were
+            recorded (score_logic_stale is then absent or true respectively).
+        score_logic_stale:
+          type: boolean
+          description: >
+            True when the stored verdict was computed under an older enrichment logic version than
+            the deployed one: a logic re-score pass has not reached this finding yet, and its score,
+            band and class are the old logic's. False when current. Absent when the finding was
+            never scored (there is no verdict to be current) and when score_logic_known is false.
         notes_known:
           type: boolean
           description: >

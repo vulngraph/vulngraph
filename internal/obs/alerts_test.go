@@ -119,6 +119,8 @@ func emittableMetricNames(t *testing.T) map[string]bool {
 	m.ObserveCostCollectSuccess("aws-1", 1720000000, 120)
 	m.ObserveNotifyDelivery("chan-1", "slack", "finding", "ok")
 	m.ObserveMetricsPublishFailure("river_queues")
+	m.ObserveStaleLogic(1, true)
+	m.ObserveReenrichAdmitted(1)
 	m.RegisterEnrichPending(func() (EnrichPendingStat, bool) {
 		return EnrichPendingStat{Rows: 1, OldestSeconds: 1, Shards: []EnrichPendingShardStat{{Shard: 3, Rows: 1, OldestSeconds: 1}}}, true
 	})
@@ -549,6 +551,12 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_enrich_pending_shard_rows":           true,
 		"graph_enrich_pending_shard_oldest_seconds": true,
 		"graph_metrics_publish_failures_total":      true,
+		// The logic re-enrichment pass's progress (metrics_reenrich.go). A
+		// pass is budgeted to take hours, so a large stale count is normal
+		// after a bump; an abandoned pass logs at error level, and the stale
+		// count also reads in the finding summary (stale_logic).
+		"graph_enrich_stale_logic_findings": true,
+		"graph_reenrich_admitted_total":     true,
 	}
 
 	referenced := map[string]bool{}

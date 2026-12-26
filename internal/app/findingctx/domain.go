@@ -11,6 +11,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
+	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
@@ -34,6 +35,13 @@ type FindingContext struct {
 	// A factor detail is a snapshot from then, while Narrative and the rest of
 	// the context are read live, so the two can differ.
 	FactorsAsOf time.Time
+	// ScoreLogic is which enrichment logic version the stored score, band and
+	// must-fix class were computed under, and whether that is older than the
+	// deployed one (a logic re-score pass has not reached the finding yet).
+	// ScoreLogicKnown is false when it could not be read (or no reader is
+	// wired): the zero value is then not "current".
+	ScoreLogic      enrichcache.ScoreLogic
+	ScoreLogicKnown bool
 	// Narrative is a deterministic plain-English risk story built from the graph
 	// signals (exposure, blast, identity, supply-chain) — the readable "why this
 	// matters (or doesn't)" rendered above the reasoning trace and returned by the

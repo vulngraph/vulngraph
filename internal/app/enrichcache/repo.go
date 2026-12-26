@@ -41,6 +41,19 @@ func (r *PGRepo) Get(ctx context.Context, findingID string) (Entry, error) {
 	}, nil
 }
 
+// LogicVersionOf reads the logic version of one finding's stored verdict;
+// ErrNotFound when the finding has none.
+func (r *PGRepo) LogicVersionOf(ctx context.Context, findingID string) (string, error) {
+	v, err := r.q.GetEnrichLogicVersion(ctx, findingID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("LogicVersionOf: %w", err)
+	}
+	return v, nil
+}
+
 func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 	err := r.q.UpsertEnrichCache(ctx, sqlcgen.UpsertEnrichCacheParams{
 		FindingID:    e.FindingID,
@@ -86,6 +99,21 @@ func (r *PGRepo) SetLastFullPassVersion(ctx context.Context, v string) error {
 		return fmt.Errorf("SetLastFullPassVersion: %w", err)
 	}
 	return nil
+}
+
+// CountRetrigger records one more periodic restart of a pass for version and
+// returns how many there have been for it; a different version starts at one.
+// Raw like the version row's other reads, in one statement so two triggers
+// never read the same count.
+func (r *PGRepo) CountRetrigger(ctx context.Context, version string) (int, error) {
+	var n int
+	err := r.pool.QueryRow(ctx, `UPDATE enrich_logic_version
+SET retriggers = CASE WHEN retrigger_version = $1 THEN retriggers + 1 ELSE 1 END, retrigger_version = $1
+WHERE id RETURNING retriggers`, version).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("CountRetrigger: %w", err)
+	}
+	return n, nil
 }
 
 // InvalidateFingerprints clears the stored input fingerprint of the given
@@ -159,9 +187,9 @@ func (r *PGRepo) CountStaleLogic(ctx context.Context) (int, error) {
 }
 
 // StaleLogicIDs lists, in id order after afterID, up to limit of the ids
-// CountStaleLogic counts.
-func (r *PGRepo) StaleLogicIDs(ctx context.Context, afterID string, limit int) ([]string, error) {
-	ids, err := r.q.ListStaleLogicEnrichCache(ctx, sqlcgen.ListStaleLogicEnrichCacheParams{LogicVersion: LogicVersion, AfterID: afterID, Lim: int32(limit)})
+// CountStaleLogic counts; a non-empty band keeps only that stored score band.
+func (r *PGRepo) StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error) {
+	ids, err := r.q.ListStaleLogicEnrichCache(ctx, sqlcgen.ListStaleLogicEnrichCacheParams{LogicVersion: LogicVersion, AfterID: afterID, Band: band, Lim: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
 	}

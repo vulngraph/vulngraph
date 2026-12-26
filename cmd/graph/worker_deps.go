@@ -407,12 +407,21 @@ func registryKeychain(getenv func(string) string, connectors connectorLister) au
 	return authn.NewMultiKeychain(chain...)
 }
 
+// enrichMaxAgeWarnAbove is the ENRICH_MAX_AGE past which the worker warns:
+// the backstop is also the latest a finding left on an older logic version
+// is re-scored, whatever the re-enrichment pass's pace.
+const enrichMaxAgeWarnAbove = 48 * time.Hour
+
 // enrichMaxAge is the freshness backstop for the enrich change-gate.
 // Unset or unparseable yields 0, which the worker reads as its built-in default.
-func enrichMaxAge(getenv func(string) string) time.Duration {
+func enrichMaxAge(ctx context.Context, getenv func(string) string) time.Duration {
 	d, err := time.ParseDuration(strings.TrimSpace(getenv("ENRICH_MAX_AGE")))
 	if err != nil {
 		return 0
+	}
+	if d > enrichMaxAgeWarnAbove {
+		log.FromContext(ctx).Warn().Dur("enrich_max_age", d).Dur("warn_above", enrichMaxAgeWarnAbove).
+			Msg("worker: ENRICH_MAX_AGE is long; a finding left on an older enrichment logic version may serve its old verdict this long")
 	}
 	return d
 }

@@ -20,6 +20,22 @@ type fakeVersionRepo struct {
 	setTo    []string
 	stale    int
 	staleErr error
+	// logic scripts LogicVersionOf: absent ids are ErrNotFound.
+	logic    map[string]string
+	logicErr error
+	// retriggers records CountRetrigger's versions.
+	retriggers []string
+}
+
+func (f *fakeVersionRepo) LogicVersionOf(_ context.Context, id string) (string, error) {
+	if f.logicErr != nil {
+		return "", f.logicErr
+	}
+	v, ok := f.logic[id]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return v, nil
 }
 
 func (f *fakeVersionRepo) GetSweepProgress(context.Context) (SweepProgress, error) {
@@ -60,8 +76,13 @@ func (f *fakeVersionRepo) CountStaleLogic(context.Context) (int, error) {
 	return f.stale, f.staleErr
 }
 
-func (f *fakeVersionRepo) StaleLogicIDs(context.Context, string, int) ([]string, error) {
+func (f *fakeVersionRepo) StaleLogicIDs(context.Context, string, string, int) ([]string, error) {
 	return nil, f.staleErr
+}
+
+func (f *fakeVersionRepo) CountRetrigger(_ context.Context, version string) (int, error) {
+	f.retriggers = append(f.retriggers, version)
+	return len(f.retriggers), nil
 }
 
 func (f *fakeVersionRepo) SetLastFullPassVersion(_ context.Context, v string) error {
@@ -222,4 +243,31 @@ func TestStaleLogic(t *testing.T) {
 	require.Equal(t, 336, n)
 	_, err = NewService(&fakeVersionRepo{staleErr: errors.New("pg down")}).StaleLogic(t.Context())
 	require.Error(t, err)
+}
+
+// A finding's score logic is read from its stored verdict: the current
+// version is not stale, an older or unrecorded one is, no verdict is a
+// measured never-scored, and a failed read is an error, never "current".
+func TestScoreLogic(t *testing.T) {
+	repo := &fakeVersionRepo{logic: map[string]string{"cur": LogicVersion, "old": "v1", "pre": ""}}
+	svc := NewService(repo)
+	for id, want := range map[string]ScoreLogic{
+		"cur":   {Version: LogicVersion, Scored: true},
+		"old":   {Version: "v1", Scored: true, Stale: true},
+		"pre":   {Version: "", Scored: true, Stale: true},
+		"never": {},
+	} {
+		got, err := svc.ScoreLogic(t.Context(), id)
+		require.NoError(t, err, id)
+		require.Equal(t, want, got, id)
+	}
+	n, err := svc.RecordRetrigger(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, []string{LogicVersion}, repo.retriggers, "a restart is counted for the deployed version")
+	repo.logicErr = errors.New("pg down")
+	_, err = svc.ScoreLogic(t.Context(), "cur")
+	require.Error(t, err)
+	require.True(t, HotScope{}.Empty())
+	require.False(t, HotScope{CheckIDs: []string{"c"}}.Empty())
 }

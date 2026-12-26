@@ -63,6 +63,8 @@ type Metrics struct {
 	change changeMetrics
 	// queuePublish is the queue-metrics publisher's — see metrics_queue_publish.go.
 	queuePublish queuePublishMetrics
+	// reenrich is the logic re-enrichment pass's — see metrics_reenrich.go.
+	reenrich reenrichMetrics
 
 	checkEvaluable  *prometheus.GaugeVec
 	checkApplicable *prometheus.GaugeVec
@@ -195,6 +197,7 @@ func New() *Metrics {
 		deletion:          newDeletionMetrics(),
 		change:            newChangeMetrics(),
 		queuePublish:      newQueuePublishMetrics(),
+		reenrich:          newReenrichMetrics(),
 		baseImageRunning:  newBaseImageRunning(),
 		packageDepartures: newPackageDepartures(),
 		malFeedSkipped:    newMalFeedSkipped(),
@@ -204,6 +207,7 @@ func New() *Metrics {
 	reg.MustRegister(m.deletion.collectors()...)
 	reg.MustRegister(m.change.collectors()...)
 	reg.MustRegister(m.queuePublish.collectors()...)
+	reg.MustRegister(m.reenrich.collectors()...)
 	reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),

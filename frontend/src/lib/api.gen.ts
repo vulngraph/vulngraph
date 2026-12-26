@@ -4633,6 +4633,12 @@ export interface components {
              */
             suppression_last_reviewed_at?: string;
             suppression_reviewed_by?: string;
+            /** @description False when the enrichment logic version of the finding's stored verdict could not be read. score_logic_version and score_logic_stale are then absent, never "current". */
+            score_logic_known: boolean;
+            /** @description The enrichment logic version the stored score, band and must-fix class were computed under. Absent when the finding was never scored, or was scored before versions were recorded (score_logic_stale is then absent or true respectively). */
+            score_logic_version?: string;
+            /** @description True when the stored verdict was computed under an older enrichment logic version than the deployed one: a logic re-score pass has not reached this finding yet, and its score, band and class are the old logic's. False when current. Absent when the finding was never scored (there is no verdict to be current) and when score_logic_known is false. */
+            score_logic_stale?: boolean;
             /** @description False when the finding's notes could not be read. notes is then absent, which is not the same as the finding having no notes. */
             notes_known: boolean;
             /** @description Unexpired notes people (or agents, until confirmed) attached to the finding, newest first. Context only: they never change the score or the suppression. Absent when notes_known is false or there are none. */

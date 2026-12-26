@@ -12,6 +12,12 @@ MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
 RETURN dc.id AS class, r.confidence AS confidence, a.type AS type,
        count(DISTINCT a) AS n
 
+// vulngraph-corpus: dspmConfidenceQuery
+MATCH (a:Asset)-[r:ContainsData]->(dc:DataClass)
+WHERE dc.id <> 'dataclass:internal'
+WITH a, max(CASE r.confidence WHEN 'high' THEN 2 WHEN 'medium' THEN 1 ELSE 0 END) AS strongest
+RETURN a.type AS type, strongest, count(DISTINCT a) AS n
+
 // vulngraph-corpus: dspmTotalQuery
 MATCH (a:Asset)-[:ContainsData]->(dc:DataClass)
 RETURN a.type AS type, count(DISTINCT a) AS n

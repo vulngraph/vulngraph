@@ -449,12 +449,12 @@ components:
             internal: { type: integer, description: "Stores with no sensitive class." }
         confidence:
           type: object
-          description: "How sensitivity was reached for the sensitive stores only (stores.sensitive): credential vaults are not counted here, unlike classes[].asserted."
+          description: "How sensitivity was reached for the sensitive stores only, each store once at its strongest sensitive class, so asserted + inferred + unknown = stores.sensitive. Credential vaults are not counted here, unlike classes[].asserted, and classes[] counts a store once per class."
           required: [asserted, inferred, unknown]
           properties:
             asserted: { type: integer, description: "Class came from an operator tag or the resource type." }
             inferred: { type: integer, description: "Class came from a resource-name pattern — a lead, not a finding." }
-            unknown: { type: integer, description: "Edge with no confidence recorded." }
+            unknown: { type: integer, description: "Store with no confidence recorded on any of its sensitive classes." }
         exposure:
           type: object
           required: [public_confirmed, public_possible, public_unobserved, network_exposed, public_or_exposed]

@@ -63,8 +63,9 @@ func (h *Handler) WithDSPMSummary(runner GraphCypher) *Handler {
 		Name:        "get_dspm_summary",
 		Annotations: annRead,
 		Description: "The data-security tiles, as GET /api/dspm/summary: classified stores (total, sensitive, secret vaults, internal), " +
-			"how sensitivity was reached for the sensitive stores only (confidence: asserted by a tag or resource type versus inferred from a name; " +
-			"credential vaults are not counted there, unlike classes[].asserted), exposure " +
+			"how sensitivity was reached for the sensitive stores only (confidence: asserted by a tag or resource type versus inferred from a name, " +
+			"each store once at its strongest class, summing to stores.sensitive; credential vaults are not counted there, unlike classes[], " +
+			"which counts a store once per class), exposure " +
 			"(public_confirmed, public_possible, public_unobserved, network_exposed), per-class counts, and encryption at rest. " +
 			"Read every figure with its denominator: encryption.unencrypted and encryption.encrypted are counts over the sensitive stores whose encryption is " +
 			"observed, encryption.unknown were never observed (neither an alarm nor a pass), encryption.coverage_pct is the observed share of sensitive stores, " +

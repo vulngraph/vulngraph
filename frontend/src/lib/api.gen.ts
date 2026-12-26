@@ -6236,13 +6236,13 @@ export interface components {
                 /** @description Stores with no sensitive class. */
                 internal: number;
             };
-            /** @description How sensitivity was reached for the sensitive stores only (stores.sensitive): credential vaults are not counted here, unlike classes[].asserted. */
+            /** @description How sensitivity was reached for the sensitive stores only, each store once at its strongest sensitive class, so asserted + inferred + unknown = stores.sensitive. Credential vaults are not counted here, unlike classes[].asserted, and classes[] counts a store once per class. */
             confidence: {
                 /** @description Class came from an operator tag or the resource type. */
                 asserted: number;
                 /** @description Class came from a resource-name pattern — a lead, not a finding. */
                 inferred: number;
-                /** @description Edge with no confidence recorded. */
+                /** @description Store with no confidence recorded on any of its sensitive classes. */
                 unknown: number;
             };
             exposure: {

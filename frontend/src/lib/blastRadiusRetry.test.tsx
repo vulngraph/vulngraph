@@ -29,13 +29,13 @@ test("useBlastRadius treats a 422 as final", async () => {
   expect(calls).toBe(1);
 });
 
-// A server failure still retries.
-test("useBlastRadius retries a 5xx", async () => {
+// A server failure, a timeout and a rate limit still retry.
+test.each([500, 408, 429])("useBlastRadius retries a %i", async (status) => {
   let calls = 0;
   server.use(
     http.get("/api/assets/:id/blast-radius", () => {
       calls++;
-      return HttpResponse.json({ detail: "boom" }, { status: 500 });
+      return HttpResponse.json({ detail: "try later" }, { status });
     }),
   );
   const { result } = renderHook(() => useBlastRadius("bucket-1"), { wrapper });

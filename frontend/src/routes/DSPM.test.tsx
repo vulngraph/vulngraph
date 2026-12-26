@@ -113,6 +113,32 @@ test("DSPM shows the heuristic caveat and the confidence split", async () => {
   ).toBeInTheDocument();
 });
 
+// Per-class rows count a two-class store once per class, so they can sum past
+// the store total; the line shows the per-store split, which sums to it.
+test("DSPM confidence line shows the per-store split when per-class sums exceed the store total", async () => {
+  server.use(
+    meHandler("viewer"),
+    summaryHandler({
+      stores: { total: 10, sensitive: 3, secret_vault: 0, internal: 7 },
+      confidence: { asserted: 1, inferred: 2, unknown: 0 },
+      classes: [
+        { class: "pii", stores: 3, asserted: 1, inferred: 2, sensitive: true },
+        { class: "financial", stores: 3, asserted: 1, inferred: 2, sensitive: true },
+      ],
+    }),
+    storesHandler(),
+  );
+
+  renderApp("/investigate/dspm");
+
+  expect(
+    await screen.findByText(
+      /Of the 3 sensitive data stores \(credential vaults not counted\): 1 asserted \(operator tag or resource type\) · 2 inferred from the resource name/,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/2 asserted \(operator tag/)).not.toBeInTheDocument();
+});
+
 test("DSPM distinguishes confirmed, possible and unobserved exposure per store", async () => {
   server.use(meHandler("viewer"), summaryHandler(), storesHandler());
 

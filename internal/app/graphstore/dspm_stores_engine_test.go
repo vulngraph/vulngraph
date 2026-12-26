@@ -14,6 +14,36 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
+// TestDSPMConfidenceCountsEachStoreOnceOnTheEngine runs the summary on the
+// engine: a bucket with a tagged and a name-guessed class is one asserted
+// store, so the split sums to the sensitive store count, and a store whose
+// only class is the internal floor is not in it.
+func TestDSPMConfidenceCountsEachStoreOnceOnTheEngine(t *testing.T) {
+	var assets []asset.Asset
+	for _, c := range []string{"pii", "financial", "internal"} {
+		assets = append(assets, catalogueAsset("dataclass:"+c, "data_class", nil))
+	}
+	class := func(store, c, confidence string) asset.Edge {
+		e := pathEdge(store, "s3_bucket", "dataclass:"+c, "data_class", "contains_data")
+		e.Properties = map[string]string{"confidence": confidence}
+		return e
+	}
+	for _, id := range []string{"two-class", "guessed", "floor-only"} {
+		assets = append(assets, catalogueAsset(id, "s3_bucket", nil))
+	}
+	edges := []asset.Edge{
+		class("two-class", "pii", "medium"), class("two-class", "financial", "high"), class("two-class", "internal", "low"),
+		class("guessed", "pii", "medium"), class("guessed", "internal", "low"),
+		class("floor-only", "internal", "low"),
+	}
+	svc := syncCatalogueFixture(t, assets, stubEdges{edges}, nil)
+
+	got, err := explore.DSPMSummaryFrom(t.Context(), svc)
+	require.NoError(t, err)
+	require.Equal(t, 2, got.Stores.Sensitive)
+	require.Equal(t, explore.DSPMConfidenceCounts{Asserted: 1, Inferred: 1}, got.Confidence)
+}
+
 // TestDSPMStoresPageRunsOnTheEngine runs the Data page worklist on the engine:
 // the page is limited on stores, then every class of each store comes back.
 func TestDSPMStoresPageRunsOnTheEngine(t *testing.T) {

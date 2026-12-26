@@ -25,6 +25,7 @@
   "catalogue.cypher unencrypted-stores-sensitive-data": "ok [\"s\",\"c\",\"d\"] rows=0 sha=e3b0c44298fc1c14",
   "dspm.cypher dspmAttrQuery": "ok [\"type\",\"public_tier\",\"exposed\",\"encrypted\",\"n\"] rows=18 sha=d7ef54602124dedc",
   "dspm.cypher dspmClassQuery": "ok [\"class\",\"confidence\",\"type\",\"n\"] rows=49 sha=8952e97e2542d8f2",
+  "dspm.cypher dspmConfidenceQuery": "ok [\"type\",\"strongest\",\"n\"] rows=14 sha=ee564ed31c317b87",
   "dspm.cypher dspmStoresQuery LensAll": "ok [\"a\",\"r\",\"dc\"] rows=60 sha=f721e227084683c7",
   "dspm.cypher dspmStoresQuery LensEncryptionUnknown": "ok [\"a\",\"r\",\"dc\"] rows=47 sha=ff23d83898779559",
   "dspm.cypher dspmStoresQuery LensNetworkExposed": "ok [\"a\",\"r\",\"dc\"] rows=24 sha=019f9d471aa2b56d",

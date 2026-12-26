@@ -417,6 +417,14 @@ test("a filter with no matches says no decisions match, not that there are none"
   expect(screen.getByText(/escalated verdicts waiting for a person are under/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Needs action" })).toBeInTheDocument();
   expect(screen.queryByText("No agent decisions yet.")).not.toBeInTheDocument();
+
+  // Like the banner, the link opens Needs action unfiltered: an action-class
+  // filter set here does not follow it.
+  fireEvent.click(screen.getByRole("button", { name: /Remediate/ }));
+  expect(await screen.findByText(/none of them is parked for approval and a remediate proposal/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Needs action" }));
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "parked_for_approval" } });
+  expect(await screen.findByText(/none of them is parked for approval\./)).toBeInTheDocument();
 });
 
 // The Must-fix tab is a pre-filtered worklist that may not hold the

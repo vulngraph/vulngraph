@@ -790,6 +790,12 @@ function isClientError(e: unknown): boolean {
   return e instanceof APIError && e.status >= 400 && e.status < 500;
 }
 
+// isFinalClientError is a 4xx that asking again cannot change: not a request
+// timeout (408) or a rate limit (429), which pass.
+function isFinalClientError(e: unknown): boolean {
+  return isClientError(e) && (e as APIError).status !== 408 && (e as APIError).status !== 429;
+}
+
 // defaultRetry applies the client's default query retry policy (in the app
 // graphAwareRetry) for a hook that only overrides it for some failures.
 function defaultRetry(qc: QueryClient, failures: number, e: unknown): boolean {
@@ -1032,8 +1038,9 @@ export function useBlastRadius(id: string, direction: "attack" | "in" | "both" |
     enabled: !!id && enabled,
     // A 4xx is final: 422 is "this type's reach is not measured", and asking
     // again only holds the notice behind a spinner for the retry backoff.
-    // Any other failure keeps the client's default policy.
-    retry: (failures, e) => !isClientError(e) && defaultRetry(qc, failures, e),
+    // A timeout (408) or rate limit (429) passes, and like any other failure
+    // keeps the client's default policy.
+    retry: (failures, e) => !isFinalClientError(e) && defaultRetry(qc, failures, e),
   });
 }
 

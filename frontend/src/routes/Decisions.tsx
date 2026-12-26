@@ -394,7 +394,7 @@ export function Decisions() {
               {outcome === "parked_for_approval" && (
                 <p className="text-[11px] text-text-3">
                   This counts decisions recorded as parked; escalated verdicts waiting for a person are under{" "}
-                  <button onClick={() => setOutcome("needs_action")} className="text-teal hover:underline">
+                  <button onClick={() => { setActionClass(""); setOutcome("needs_action"); }} className="text-teal hover:underline">
                     Needs action
                   </button>
                   .

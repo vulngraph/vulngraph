@@ -16360,6 +16360,8 @@ var mutations = []Mutation{
 		Old:  "\t\tif req.SignalsOnly {\n",
 		New:  "\t\tif false && req.SignalsOnly {\n",
 		Why:  "every asset page view runs a blast walk on the worker's enrich lane, which can starve enrichment",
+	},
+	{
 		Guard: "TestFrontendCVEGapWordsMatch", Pkg: "./internal/app/assetctx",
 		File: "frontend/src/lib/locations.ts",
 		Old:  "  no_source_package_names: \"its inventory lists binary package names only, and the advisory feed is keyed by source package\",\n",

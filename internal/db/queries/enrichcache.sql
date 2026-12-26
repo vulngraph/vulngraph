@@ -71,3 +71,8 @@ WHERE a.alerted_at < @older_than::timestamptz
     WHERE c.finding_id = a.finding_id AND c.enriched_at >= @older_than::timestamptz
   );
 
+
+-- name: GetEnrichLogicVersion :one
+-- The logic version a finding's stored verdict was computed under ('' when it
+-- predates versions being recorded). No row: never scored.
+SELECT logic_version FROM enrich_cache WHERE finding_id = @finding_id::text;

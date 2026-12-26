@@ -131,6 +131,12 @@ func (s *Service) OpenKEVIDsBehindCutoff(ctx context.Context, cutoff time.Time, 
 	return s.repo.OpenKEVIDsBehindCutoff(ctx, cutoff, afterID, limit)
 }
 
+// OpenScopedIDsBehindCutoff walks the open findings of a logic bump's hot
+// scope (listed sources or check ids) still behind a re-enrichment cutoff.
+func (s *Service) OpenScopedIDsBehindCutoff(ctx context.Context, cutoff time.Time, sources, checkIDs []string, afterID string, limit int) ([]string, error) {
+	return s.repo.OpenScopedIDsBehindCutoff(ctx, cutoff, sources, checkIDs, afterID, limit)
+}
+
 // OpenIDsBehindCutoff walks the open findings still behind a re-enrichment cutoff.
 func (s *Service) OpenIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
 	return s.repo.OpenIDsBehindCutoff(ctx, cutoff, afterID, limit)

@@ -49,6 +49,7 @@ type Repo interface {
 	// by id from a caller-held cursor (see reenrich.go).
 	OpenIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
 	OpenKEVIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
+	OpenScopedIDsBehindCutoff(ctx context.Context, cutoff time.Time, sources, checkIDs []string, afterID string, limit int) ([]string, error)
 	SourceActivity(ctx context.Context) ([]SourceActivity, error)
 }
 

@@ -57,6 +57,19 @@ func (q *Queries) GetEnrichCache(ctx context.Context, findingID string) (EnrichC
 	return i, err
 }
 
+const getEnrichLogicVersion = `-- name: GetEnrichLogicVersion :one
+SELECT logic_version FROM enrich_cache WHERE finding_id = $1::text
+`
+
+// The logic version a finding's stored verdict was computed under (” when it
+// predates versions being recorded). No row: never scored.
+func (q *Queries) GetEnrichLogicVersion(ctx context.Context, findingID string) (string, error) {
+	row := q.db.QueryRow(ctx, getEnrichLogicVersion, findingID)
+	var logic_version string
+	err := row.Scan(&logic_version)
+	return logic_version, err
+}
+
 const getFindingAlertState = `-- name: GetFindingAlertState :one
 SELECT finding_id, score_band, must_fix_class, alerted_at FROM finding_alert_state WHERE finding_id = $1
 `

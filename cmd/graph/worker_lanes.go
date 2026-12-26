@@ -35,15 +35,15 @@ func workerRespondWorkers(getenv func(string) string) (int, error) {
 	return n, nil
 }
 
-// workerReenrichRate resolves REENRICH_FINDINGS_PER_MINUTE (unset is
-// jobs.DefaultReenrichPerMinute) so an invalid value stops the worker before it
-// touches a datastore.
-func workerReenrichRate(getenv func(string) string) (int, error) {
-	n, err := jobs.ParseReenrichRate(getenv("REENRICH_FINDINGS_PER_MINUTE"))
+// workerReenrichRates resolves REENRICH_FINDINGS_PER_MINUTE and
+// REENRICH_FINDINGS_PER_MINUTE_MAX (unset is the default) so an invalid value
+// stops the worker before it touches a datastore.
+func workerReenrichRates(getenv func(string) string) (floor, ceiling int, err error) {
+	floor, ceiling, err = jobs.ParseReenrichRates(getenv("REENRICH_FINDINGS_PER_MINUTE"), getenv("REENRICH_FINDINGS_PER_MINUTE_MAX"))
 	if err != nil {
-		return 0, fmt.Errorf("workerReenrichRate: %w", err)
+		return 0, 0, fmt.Errorf("workerReenrichRates: %w", err)
 	}
-	return n, nil
+	return floor, ceiling, nil
 }
 
 // startControlWork runs the boot-time work that belongs to the control lanes,

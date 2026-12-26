@@ -38,6 +38,19 @@ func (r *Repo) Backlog(ctx context.Context) (Backlog, error) {
 	return newBacklog(shards), nil
 }
 
+// FreshBacklog reads the change-driven part of the backlog: the rows at the
+// default priority (fresh changes and backfill) and how long the oldest of
+// them has waited. No such rows is a measured zero; an error returns no
+// Backlog, never an idle one. Shards is not filled.
+func (r *Repo) FreshBacklog(ctx context.Context) (Backlog, error) {
+	row, err := sqlcgen.New(r.pool).PendingEnrichmentFreshBacklog(ctx)
+	if err != nil {
+		return Backlog{}, fmt.Errorf("FreshBacklog: %w", err)
+	}
+	s := shardBacklog(0, row.PendingRows, row.OldestAdmittedAt, row.ReadAt)
+	return Backlog{Rows: s.Rows, OldestAge: s.OldestAge}, nil
+}
+
 // Forwarded is one ForwardStranded run: the jobs it moved into the pending
 // table, the stranded jobs it left on River because their shard was full, and
 // those it cancelled because their arguments name no finding.

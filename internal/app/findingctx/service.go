@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
+	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
@@ -50,6 +51,12 @@ type Notes interface {
 	ForSubject(ctx context.Context, kind, subjectID string) ([]note.Note, error)
 }
 
+// ScoreLogicReader reads which enrichment logic a finding's stored verdict was
+// computed under. enrichcache.Service implements it.
+type ScoreLogicReader interface {
+	ScoreLogic(ctx context.Context, findingID string) (enrichcache.ScoreLogic, error)
+}
+
 // Requeuer queues a fresh decision for a finding. jobs.Enqueuer implements
 // it.
 type Requeuer interface {
@@ -67,8 +74,9 @@ type Service struct {
 	context      ContextBuilder
 	reason       Reasoner
 	factors      FactorReader
-	suppressions Suppressions // nil => suppression standing unknown
-	notes        Notes        // nil => notes unknown
+	suppressions Suppressions     // nil => suppression standing unknown
+	notes        Notes            // nil => notes unknown
+	scoreLogic   ScoreLogicReader // nil => score logic version unknown
 	// ownership and resourceFindings serve the code-to-cloud links; nil =>
 	// links unknown.
 	ownership        OwnershipEdges
@@ -99,6 +107,10 @@ func (s *Service) WithRequeuer(r Requeuer, reasoning bool) *Service {
 
 // WithNotes wires the notes read. Without it NotesKnown is false.
 func (s *Service) WithNotes(n Notes) *Service { s.notes = n; return s }
+
+// WithScoreLogic wires the score logic version read. Without it
+// ScoreLogicKnown is false.
+func (s *Service) WithScoreLogic(r ScoreLogicReader) *Service { s.scoreLogic = r; return s }
 
 // Context assembles the full detail for one finding. The finding must exist
 // (propagates finding.ErrNotFound); reasoning and factors degrade gracefully —
@@ -134,13 +146,16 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		installs      *asset.Locations
 		installsKnown bool
 
+		scoreLogic      enrichcache.ScoreLogic
+		scoreLogicKnown bool
+
 		wg sync.WaitGroup
 	)
 
 	logger := log.FromContext(ctx)
 
 	var ownerLink *OwnerLink
-	wg.Add(8)
+	wg.Add(9)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -262,6 +277,24 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		ownerLink = link
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: score logic read panicked; version unknown")
+			}
+		}()
+		if s.scoreLogic == nil {
+			return
+		}
+		sl, err := s.scoreLogic.ScoreLogic(ctx, id)
+		if err != nil {
+			// Unknown, not "current": the response says so (score_logic_known).
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: score logic read failed; version unknown")
+			return
+		}
+		scoreLogic, scoreLogicKnown = sl, true
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -274,7 +307,8 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 		Installs: installs, InstallsKnown: installsKnown,
-		OwnerLink: ownerLink,
+		OwnerLink:  ownerLink,
+		ScoreLogic: scoreLogic, ScoreLogicKnown: scoreLogicKnown,
 	}
 	out.FactorsKnown = factorsKnown
 	out.ReasoningStatus = reasoningStatus(reasonRead, reasonEntry)

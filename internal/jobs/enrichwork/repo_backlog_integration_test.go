@@ -69,6 +69,34 @@ func TestBacklogReadErrorIsNotEmpty(t *testing.T) {
 	require.NoError(t, err)
 	_, err = repo.Backlog(t.Context())
 	require.Error(t, err)
+	_, err = repo.FreshBacklog(t.Context())
+	require.Error(t, err)
+}
+
+// The fresh backlog counts only default-priority rows, the change-driven work
+// the logic re-score pass yields to, and measures zero when there are none.
+func TestFreshBacklogCountsOnlyChangeDrivenRows(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	client := pendingClient(t, repo, schema, func(context.Context, []Input) error { return nil })
+
+	fresh, err := repo.FreshBacklog(ctx)
+	require.NoError(t, err)
+	require.Zero(t, fresh.Rows)
+	require.Zero(t, fresh.OldestAge)
+
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "rescore-1", Source: "s"}, {ID: "rescore-2", Source: "s"}}, 3))
+	fresh, err = repo.FreshBacklog(ctx)
+	require.NoError(t, err)
+	require.Zero(t, fresh.Rows, "routine work is not change-driven")
+
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "change-1", Source: "s"}}, 1))
+	time.Sleep(20 * time.Millisecond)
+	fresh, err = repo.FreshBacklog(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), fresh.Rows)
+	require.Positive(t, fresh.OldestAge)
 }
 
 // The migration runs against rows already pending: it must give every one of

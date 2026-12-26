@@ -254,6 +254,10 @@ func (f *fakeRepo) OpenKEVIDsBehindCutoff(context.Context, time.Time, string, in
 	return nil, nil
 }
 
+func (f *fakeRepo) OpenScopedIDsBehindCutoff(context.Context, time.Time, []string, []string, string, int) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeRepo) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
 	var ids []string
 	for _, fnd := range f.stored {

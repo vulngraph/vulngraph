@@ -343,6 +343,14 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: false},
 		),
+		// RunOnStart: false — the worker's boot runs the same check
+		// (TriggerFullPassIfVersionChanged); this one restarts a pass that
+		// ended without converging, between boots.
+		river.NewPeriodicJob(
+			river.PeriodicInterval(reenrichTriggerInterval),
+			func() (river.JobArgs, *river.InsertOpts) { return ReenrichTriggerArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: false},
+		),
 		// RunOnStart: false — the boot sweep is EnqueueBootCorrelate, called by the
 		// worker itself (the leader may be the scanner, whose boot must not add a
 		// sweep). Unlike the 24h feeds above, a 30m interval cannot be starved by

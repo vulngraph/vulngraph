@@ -214,6 +214,10 @@ var oldFindingContextKeys = map[string]string{
 	"$.Impact.Unused":                          "$.impact.unused",
 	"$.Narrative":                              "$.narrative",
 	"$.NotesKnown":                             "$.notes_known",
+	"$.ScoreLogicKnown":                        "$.score_logic_known",
+	"$.ScoreLogic.Version":                     "$.score_logic_version",
+	"$.ScoreLogic.Stale":                       "$.score_logic_stale",
+	"$.ScoreLogic.Scored":                      "$.score_logic_known",
 	"$.Notes[].author":                         "$.notes[].author",
 	"$.Notes[].author_kind":                    "$.notes[].author_kind",
 	"$.Notes[].body":                           "$.notes[].body",
@@ -353,6 +357,7 @@ var derivedFromOtherSources = map[string]string{
 	"$.OwnerLink.Repo":                    "an input to the owner line, which names the repository the claim came from",
 	"$.OwnerLink.Confidence":              "an input to the owner line, which states the claim's confidence",
 	"$.OwnerLink.Provenance":              "an input to the owner line, which says how the claim was derived",
+	"$.ScoreLogic.Scored":                 "a never-scored finding reads as no version and not stale",
 }
 
 // get_finding_context dropped nothing when it moved off the domain struct:

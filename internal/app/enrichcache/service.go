@@ -29,6 +29,9 @@ type Repo interface {
 	// computed under another LogicVersion (see StaleLogic).
 	CountStaleLogic(ctx context.Context) (int, error)
 	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
+	// LogicVersionOf is the logic version one finding's stored verdict was
+	// computed under; ErrNotFound when none is stored.
+	LogicVersionOf(ctx context.Context, findingID string) (string, error)
 }
 
 // Service is the read/write seam the enrich worker depends on.
@@ -143,6 +146,20 @@ func (s *Service) StaleLogicIDs(ctx context.Context, band, afterID string, limit
 		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
 	}
 	return ids, nil
+}
+
+// ScoreLogic reads which logic version a finding's stored verdict was
+// computed under. A finding with none stored is a measured ScoreLogic{}
+// (never scored); a failed read is an error, never "current".
+func (s *Service) ScoreLogic(ctx context.Context, findingID string) (ScoreLogic, error) {
+	v, err := s.repo.LogicVersionOf(ctx, findingID)
+	if errors.Is(err, ErrNotFound) {
+		return ScoreLogic{}, nil
+	}
+	if err != nil {
+		return ScoreLogic{}, fmt.Errorf("ScoreLogic: %w", err)
+	}
+	return scoreLogicOf(v), nil
 }
 
 // MarkFullPassComplete records that a full pass finished for the deployed version.

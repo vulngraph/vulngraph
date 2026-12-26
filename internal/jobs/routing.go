@@ -36,6 +36,7 @@ func allJobArgs() []river.JobArgs {
 		EnrichSweepArgs{},
 		OptimizeAssetsArgs{},
 		ReenrichAllArgs{},
+		ReenrichTriggerArgs{},
 		RefreshBaseImagesArgs{},
 		RefreshDistroAdvisoriesArgs{},
 		RefreshEPSSArgs{},

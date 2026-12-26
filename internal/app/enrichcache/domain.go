@@ -200,6 +200,40 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // blast radius. Stored scores and classes re-enrich once.
 const LogicVersion = "v37"
 
+// LogicVersionHotScope names the findings the current LogicVersion's change
+// is most likely to move: the re-enrichment pass walks them right after the
+// known-exploited ones. It only orders the pass; every finding is still
+// re-scored, so a scope too narrow or empty costs time, never correctness.
+// Set it with each bump; leave it empty when the change reaches every source,
+// as v36's (package advisories in every package source, and beliefs) does.
+var LogicVersionHotScope = HotScope{}
+
+// HotScope is a set of finding sources and check ids; a finding is in it when
+// either matches.
+type HotScope struct {
+	Sources  []string
+	CheckIDs []string
+}
+
+// Empty reports a scope that names nothing.
+func (h HotScope) Empty() bool { return len(h.Sources) == 0 && len(h.CheckIDs) == 0 }
+
+// ScoreLogic is which enrichment logic a finding's stored verdict was
+// computed under. Scored false means no verdict is stored (never enriched);
+// Stale means the verdict predates the deployed LogicVersion, so a logic
+// re-score pass has not reached it yet.
+type ScoreLogic struct {
+	Version string
+	Scored  bool
+	Stale   bool
+}
+
+// scoreLogicOf is the ScoreLogic of a stored version; "" predates versions
+// being recorded and is stale like any other old version.
+func scoreLogicOf(version string) ScoreLogic {
+	return ScoreLogic{Version: version, Scored: true, Stale: version != LogicVersion}
+}
+
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //
 // InputFP is the FULL fingerprint (LogicVersion + context) — an exact match

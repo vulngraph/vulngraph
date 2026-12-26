@@ -78,3 +78,13 @@ SELECT shard, count(*)::bigint AS pending_rows,
        min(first_admitted_at)::timestamptz AS oldest_admitted_at,
        now()::timestamptz AS read_at
 FROM enrichment_pending GROUP BY shard ORDER BY shard;
+
+-- name: PendingEnrichmentFreshBacklog :one
+-- The change-driven part of the backlog: rows at the default priority (fresh
+-- changes and backfill, which routine work never outranks), the oldest one's
+-- first admission and the database's clock, so the age is measured on one
+-- clock. With no such rows the oldest admission is the read time.
+SELECT count(*)::bigint AS pending_rows,
+       coalesce(min(first_admitted_at), now())::timestamptz AS oldest_admitted_at,
+       now()::timestamptz AS read_at
+FROM enrichment_pending WHERE priority <= 1;

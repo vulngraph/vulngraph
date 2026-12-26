@@ -41,6 +41,19 @@ func (r *PGRepo) Get(ctx context.Context, findingID string) (Entry, error) {
 	}, nil
 }
 
+// LogicVersionOf reads the logic version of one finding's stored verdict;
+// ErrNotFound when the finding has none.
+func (r *PGRepo) LogicVersionOf(ctx context.Context, findingID string) (string, error) {
+	v, err := r.q.GetEnrichLogicVersion(ctx, findingID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("LogicVersionOf: %w", err)
+	}
+	return v, nil
+}
+
 func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 	err := r.q.UpsertEnrichCache(ctx, sqlcgen.UpsertEnrichCacheParams{
 		FindingID:    e.FindingID,

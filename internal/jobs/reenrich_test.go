@@ -25,6 +25,9 @@ type fakePager struct {
 	calls    int
 	kevPages [][]string
 	kevCalls int
+	// scopedPages scripts the hot-scope walk; scopes records what it was asked.
+	scopedPages [][]string
+	scopes      []enrichcache.HotScope
 }
 
 func (f *fakePager) OpenKEVIDsBehindCutoff(_ context.Context, cutoff time.Time, _ string, _ int) ([]string, error) {
@@ -38,6 +41,18 @@ func (f *fakePager) OpenKEVIDsBehindCutoff(_ context.Context, cutoff time.Time, 
 		return f.kevPages[i], nil
 	}
 	return nil, nil
+}
+
+// OpenScopedIDsBehindCutoff serves scopedPages and records the scopes asked for.
+func (f *fakePager) OpenScopedIDsBehindCutoff(_ context.Context, cutoff time.Time, sources, checkIDs []string, _ string, _ int) ([]string, error) {
+	f.cutoffs = append(f.cutoffs, cutoff)
+	f.scopes = append(f.scopes, enrichcache.HotScope{Sources: sources, CheckIDs: checkIDs})
+	if len(f.scopedPages) == 0 {
+		return nil, f.err
+	}
+	page := f.scopedPages[0]
+	f.scopedPages = f.scopedPages[1:]
+	return page, f.err
 }
 
 func (f *fakePager) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
@@ -88,6 +103,8 @@ func (f *fakeMarker) StaleLogicIDs(_ context.Context, band, afterID string, _ in
 	f.stalePages = f.stalePages[1:]
 	return page, f.staleErr
 }
+
+func (f *fakeMarker) FullPassNeeded(context.Context) (bool, string, error) { return true, "", nil }
 
 func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
 	f.marked++

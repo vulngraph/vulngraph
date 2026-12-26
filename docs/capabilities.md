@@ -374,7 +374,8 @@ most findings and the finding filters (KEV, must-fix, risk band) are cut from th
   matching assets by the risk score each shows, highest first, the assets with no score at all last,
   for up to 10,000 more and then says it stopped; a page cursor taken before a correlation sweep re-published the scores, or the
   ranking changed, asks to start again rather than skip or repeat assets.
-- **Each row explains itself**: the risk as the worst finding's score with the open finding count,
+- **Each row explains itself**: the risk as the worst finding's score (the Risk header's tooltip
+  says so once), the open finding count and distinct CVEs in their own **Findings** column,
   **Why** (the worst finding's title and CVE, KEV, the must-fix class and its evidence, such as
   "internet-reachable · KEV · blast 42"), the owner and where it came from (tag, CODEOWNERS or the
   declaring repository, never one whose file merely mentions the asset, such as a detection rule quoting
@@ -569,8 +570,8 @@ on such a floor gets a verification concern and goes to a person. See
 [known limitations](known-limitations.md).
 
 **An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
-the asset's risk as its worst open finding score (`max_score`), labelled "worst finding" beside the
-open finding count, with `risk_known` false when that rollup could not be read. A container image's
+the asset's risk as its worst open finding score (`max_score`), named as the worst finding's score
+beside the open finding count (on the Assets list, in the Risk header and a Findings column), with `risk_known` false when that rollup could not be read. A container image's
 findings sit on the packages it ships, so its own rollup counts none of them: the single-asset read
 (and `get_asset_context`) rolls its package findings in (`risk_includes_packages`), and a list row,
 which reads no package rollup, serves an image's risk as unmeasured with `risk_unknown_reason`, never

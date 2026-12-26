@@ -17,10 +17,13 @@ import { exposureView, isExposureClaim } from "../lib/exposure";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
 
-// RISK_TITLE explains the number on every row: it is the worst finding's
-// score, not a sum, which is why one KEV finding can outrank thousands.
+// RISK_TITLE explains the number on every row once, in the header: it is the
+// worst finding's score, not a sum, which is why one KEV finding can outrank
+// thousands.
 const RISK_TITLE =
-  "Risk is the score (0-100) of the asset's worst open finding, not a sum: one critical finding outranks many low ones. The count beside it is how many open findings it has.";
+  "Risk is the score (0-100) of the asset's worst open finding, not a sum: one critical finding outranks many low ones. The Findings column counts its open findings.";
+const FINDINGS_TITLE =
+  "Open findings on the asset, and the distinct issues among them after deduplicating by CVE. A + means at least that many.";
 
 export function Assets() {
   const { location } = useRouterState();
@@ -128,18 +131,26 @@ export function Assets() {
       )}
       {items.length > 0 && (
         <div className="vg-table-wrap">
-          <table className="w-full border-collapse text-sm max-md:table-fixed">
+          {/* Fixed column widths keep every row where the header put it. Below
+              the minimum width the table scrolls inside its frame; on a phone
+              the optional columns drop. */}
+          <table className="w-full table-fixed border-collapse text-sm md:min-w-[1200px]">
             <thead>
               <tr className="border-b border-border-subtle text-left text-[11px] uppercase tracking-wide text-text-3">
-                <th className="px-3 py-2 font-medium max-md:w-[110px]" title={RISK_TITLE}>Risk</th>
+                <th className="w-[84px] px-3 py-2 font-medium" title={RISK_TITLE}>
+                  <span className="cursor-help underline decoration-dotted">Risk</span>
+                </th>
                 <th className="px-3 py-2 font-medium">Asset</th>
-                <th className="vg-col-optional px-3 py-2 font-medium" title="The worst open finding and what makes it urgent">Why</th>
-                <th className="vg-col-optional px-3 py-2 font-medium">Where</th>
-                <th className="vg-col-optional px-3 py-2 font-medium">Owner</th>
-                <th className="vg-col-optional px-3 py-2 font-medium">Env</th>
-                <th className="vg-col-optional px-3 py-2 font-medium">Exposure</th>
-                <th className="vg-col-optional px-3 py-2 text-right font-medium">Seen</th>
-                <th className="w-0 px-3 py-2 font-medium max-md:w-11" />
+                <th className="w-[104px] px-3 py-2 text-right font-medium md:w-[150px]" title={FINDINGS_TITLE}>
+                  <span className="cursor-help underline decoration-dotted">Findings</span>
+                </th>
+                <th className="vg-col-optional w-[240px] px-3 py-2 font-medium" title="The worst open finding and what makes it urgent">Why</th>
+                <th className="vg-col-optional w-[150px] px-3 py-2 font-medium">Where</th>
+                <th className="vg-col-optional w-[112px] px-3 py-2 font-medium">Owner</th>
+                <th className="vg-col-optional w-[72px] px-3 py-2 font-medium">Env</th>
+                <th className="vg-col-optional w-[120px] px-3 py-2 font-medium">Exposure</th>
+                <th className="vg-col-optional w-[64px] px-3 py-2 text-right font-medium">Seen</th>
+                <th className="w-11 px-2 py-2 font-medium" />
               </tr>
             </thead>
             <tbody>
@@ -183,6 +194,7 @@ function AssetRowView({ a, accountNames, onOpen, member = false }: {
         <td className="px-3 py-2 align-top">
           <NameCell a={a} member={member} open={open} onToggle={members.length ? () => setOpen((v) => !v) : undefined} />
         </td>
+        <td className="px-3 py-2 text-right align-top"><FindingsCell a={a} /></td>
         <td className="vg-col-optional px-3 py-2 align-top"><WhyCell a={a} /></td>
         <td className="vg-col-optional px-3 py-2 align-top" onClick={(e) => e.stopPropagation()}>
           <WhereCell a={a} accountNames={accountNames} />
@@ -195,7 +207,7 @@ function AssetRowView({ a, accountNames, onOpen, member = false }: {
           </span>
         </td>
         <td className="vg-col-optional px-3 py-2 align-top"><ExposureBadge tier={a.exposure_tier} known={a.exposure_known} /></td>
-        <td className="vg-col-optional px-3 py-2 text-right align-top text-[11px] text-text-3">{timeAgo(a.last_seen)}</td>
+        <td className="vg-col-optional px-3 py-2 text-right align-top text-[11px] tabular-nums text-text-3">{timeAgo(a.last_seen)}</td>
         <td className="px-2 py-2 align-top" onClick={(e) => e.stopPropagation()}>
           <DropdownMenu
             variant="icon"
@@ -233,18 +245,32 @@ function RiskCell({ a }: { a: AssetRow }) {
     </span>;
   }
   if (a.finding_count === 0) return <span className="text-[11px] text-text-3" title="No open findings">—</span>;
+  return a.max_score > 0 ? <ScoreBadge score={a.max_score} band={a.risk_band} /> : (
+    <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">scoring…</span>
+  );
+}
+
+// FindingsCell counts the open findings and, when deduplicating by CVE folds
+// some together, the distinct issues. Each unit is unbreakable and the
+// separator belongs to the second, so a narrow column wraps between the two
+// and never leaves a "·" on a line of its own.
+function FindingsCell({ a }: { a: AssetRow }) {
+  if (!a.risk_known) {
+    return <span className="text-[11px] text-text-3" title={a.risk_unknown_reason || "The finding rollup could not be read"}>unknown</span>;
+  }
+  if (a.finding_count === 0) return <span className="text-[11px] text-text-3" title="No open findings">none</span>;
   const issues = a.group?.issues_known ? a.group.issues : a.why?.issues;
-  const deduped = issues != null && issues !== a.finding_count;
+  const atLeast = a.group?.issues_at_least || a.why?.issues_at_least;
   return (
-    <div className="flex flex-col items-start gap-0.5" title={RISK_TITLE}>
-      {a.max_score > 0 ? <ScoreBadge score={a.max_score} band={a.risk_band} /> : (
-        <span className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-3">scoring…</span>
-      )}
-      <span className="text-[10px] uppercase tracking-wide text-text-3">worst finding</span>
-      <span className="text-[11px] text-text-3">
+    <div className="flex flex-wrap justify-end gap-x-1 text-[11px] tabular-nums text-text-3">
+      <span className="whitespace-nowrap text-text-2">
         {a.finding_count.toLocaleString()} {a.finding_count === 1 ? "finding" : "findings"}
-        {deduped && <span title="Distinct issues: findings deduplicated by CVE"> · {issues!.toLocaleString()}{a.group?.issues_at_least || a.why?.issues_at_least ? "+" : ""} CVEs</span>}
       </span>
+      {issues != null && issues !== a.finding_count && (
+        <span className="whitespace-nowrap" title="Distinct issues: findings deduplicated by CVE">
+          · {issues.toLocaleString()}{atLeast ? "+" : ""} CVEs
+        </span>
+      )}
     </div>
   );
 }
@@ -264,8 +290,8 @@ function NameCell({ a, member, open, onToggle }: { a: AssetRow; member: boolean;
       <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${meta.bg}`}>
         <Icon className={`h-3.5 w-3.5 ${meta.color}`} />
       </span>
-      <span className="min-w-0">
-        <span className="flex items-center gap-1.5">
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
           <span className="block min-w-0 font-medium text-text transition-colors group-hover:text-teal max-md:wrap-anywhere md:truncate" title={a.name || a.id}>
             {a.group ? a.group.label : a.name || a.id}
           </span>
@@ -276,7 +302,7 @@ function NameCell({ a, member, open, onToggle }: { a: AssetRow; member: boolean;
         </span>
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-3">
           <span>{meta.label || assetTypeLabel(a.type)}</span>
-          {a.group && <span title={a.group.packages.join(", ")}>{a.group.packages.length} packages: {a.group.packages.join(", ")}</span>}
+          {a.group && <span className="min-w-0 truncate" title={a.group.packages.join(", ")}>{a.group.packages.length} packages: {a.group.packages.join(", ")}</span>}
           <span title={providerTitle(a.provider, a.type)} className={`inline-flex rounded border px-1 text-[10px] font-medium uppercase ${providerClass(a.provider)}`}>
             {providerLabel(a.provider)}
           </span>
@@ -293,24 +319,32 @@ function NameCell({ a, member, open, onToggle }: { a: AssetRow; member: boolean;
   );
 }
 
+// WhyCell is the worst finding on one line and what makes it urgent on at
+// most two more: the evidence behind a must-fix class can run to a
+// paragraph, so it is clamped, with all of it on hover.
 function WhyCell({ a }: { a: AssetRow }) {
   if (!a.why_known) return <span className="text-[11px] text-text-3" title="The worst finding could not be read">unknown (finding read failed)</span>;
   const w = a.why;
   if (!w) return <span className="text-[11px] text-text-3">—</span>;
   const mustFix = w.must_fix_class === "must_fix";
+  const kev = w.kev || w.any_kev;
+  const exposed = isExposureClaim(a.exposure_tier) ? exposureView(a.exposure_tier).label : "";
+  const detail = [w.check_id, kev ? "KEV" : "", mustFix ? "must fix" : "", exposed, w.must_fix_reason].filter(Boolean).join(" · ");
   return (
-    <div className="flex max-w-[320px] flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <Link to="/investigate/findings/$id" params={{ id: w.finding_id }} onClick={(e) => e.stopPropagation()}
         className="truncate text-[12px] text-text hover:text-teal" title={w.title}>
         {w.title}
       </Link>
-      <span className="flex flex-wrap items-center gap-1 text-[11px] text-text-3">
-        {w.check_id && <span className="font-mono">{w.check_id}</span>}
-        {(w.kev || w.any_kev) && <KevBadge />}
-        {mustFix && <span className="rounded border border-red/30 bg-red/10 px-1 text-[10px] font-semibold uppercase text-red" title="Classed must-fix from reachability, exploitability and blast evidence">must fix</span>}
-        {isExposureClaim(a.exposure_tier) && <span className="text-orange">{exposureView(a.exposure_tier).label}</span>}
-        {w.must_fix_reason && <span title="The evidence behind the urgency class">{w.must_fix_reason}</span>}
-      </span>
+      {detail && (
+        <p className="line-clamp-2 text-[11px] leading-snug text-text-3 [&>*]:mr-1" title={detail} data-testid="why-detail">
+          {w.check_id && <span className="font-mono">{w.check_id}</span>}
+          {kev && <KevBadge />}
+          {mustFix && <span className="rounded border border-red/30 bg-red/10 px-1 text-[10px] font-semibold uppercase text-red" title="Classed must-fix from reachability, exploitability and blast evidence">must fix</span>}
+          {exposed && <span className="text-orange">{exposed}</span>}
+          {w.must_fix_reason && <span>{w.must_fix_reason}</span>}
+        </p>
+      )}
     </div>
   );
 }
@@ -323,8 +357,8 @@ function WhereCell({ a, accountNames }: { a: AssetRow; accountNames: Map<string,
       ? [`${fp.workloads} ${fp.workloads === 1 ? "workload" : "workloads"}`]
       : [`${fp.images} ${fp.images === 1 ? "image" : "images"}`, `${fp.hosts} ${fp.hosts === 1 ? "host" : "hosts"}`, `${fp.repos} ${fp.repos === 1 ? "repo" : "repos"}`];
     return (
-      <div className="flex max-w-[260px] flex-col gap-0.5 text-[11px]">
-        <span className="text-text-2">{a.type === "container_image" ? "Run by " : "In "}{parts.join(" · ")}</span>
+      <div className="flex min-w-0 flex-col gap-0.5 text-[11px] leading-snug">
+        <span className="truncate text-text-2">{a.type === "container_image" ? "Run by " : "In "}{parts.join(" · ")}</span>
         <RunningBadge running={fp.running} why={fp.running_why} />
         {fp.top.map((l) => (
           <Link key={l.id} to="/investigate/assets/$id" params={{ id: l.id }} className="truncate text-text-3 hover:text-teal" title={`${assetTypeLabel(l.type)}: ${l.name || l.id}`}>
@@ -336,10 +370,10 @@ function WhereCell({ a, accountNames }: { a: AssetRow; accountNames: Map<string,
   }
   const account = a.account_id ? (a.account_name || accountNames.get(a.account_id) || a.account_id) : "";
   return (
-    <div className="flex flex-col gap-0.5 text-[11px]">
-      {account ? <span className="text-text-2" title={a.account_id}>{account}</span> : <span className="text-text-3">no account</span>}
-      {a.region && a.region !== "global" && <span className="font-mono text-text-3">{a.region}</span>}
-      {(a.private_ip || a.public_ip) && <span className="font-mono text-text-3">{a.public_ip || a.private_ip}</span>}
+    <div className="flex min-w-0 flex-col gap-0.5 text-[11px] leading-snug">
+      {account ? <span className="truncate text-text-2" title={a.account_id}>{account}</span> : <span className="text-text-3">no account</span>}
+      {a.region && a.region !== "global" && <span className="truncate font-mono text-text-3" title={a.region}>{a.region}</span>}
+      {(a.private_ip || a.public_ip) && <span className="truncate font-mono tabular-nums text-text-3" title={a.public_ip || a.private_ip}>{a.public_ip || a.private_ip}</span>}
     </div>
   );
 }

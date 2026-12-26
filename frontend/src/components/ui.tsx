@@ -87,7 +87,7 @@ export function ScoreBadge({ score, band }: { score: number; band?: string }) {
   const cls = bg[band ?? ""] ?? bg.monitor;
   // The circle carries no text of its own beyond the number — give it a title
   // so hovering explains what the number/colour mean, since most call sites
-  // don't add their own label next to it (Assets.tsx is the exception).
+  // don't add their own label next to it.
   const label = bandLabel(band);
   const title = score > 0
     ? `Risk score ${score}${label ? ` — ${label}` : ""}`

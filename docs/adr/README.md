@@ -156,3 +156,4 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [110](110-compliance-is-a-findings-view.md) | Compliance is a view of Findings; control exceptions are suppression rules | proposed |
 | [111](111-iac-findings-are-declared-evidence.md) | IaC findings are declared evidence, never a live compliance failure | accepted |
 | [112](112-remote-eks-kubernetes-connector.md) | Read EKS clusters from outside them, bound to the cluster and never stored | accepted |
+| [113](113-k8s-cronjob-templates.md) | CronJobs are collected as their pod template | accepted |

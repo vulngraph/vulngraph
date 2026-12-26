@@ -289,6 +289,17 @@ func TestCompute_AssessmentIsReadOrderIndependent(t *testing.T) {
 	require.True(t, diverged, "the corpus must catch key-set-only grouping's order dependence")
 }
 
+// A pod check's evidence is sampled from CronJob templates too, since it runs
+// on them (checks.Check.AssetTypes).
+func TestEvidenceSpec_PodChecksSamplePodTemplates(t *testing.T) {
+	reg := checks.Default()
+	chk, ok := reg.ByID("k8s-privileged-container")
+	require.True(t, ok)
+	spec := NewService(fakeFindings{}, &fakeInventory{}, reg, &fakeConnectors{}).evidenceSpec([]string{chk.ID})
+	require.Contains(t, spec.Types, "k8s_pod")
+	require.Contains(t, spec.Types, "k8s_cronjob")
+}
+
 // An Oracle event check whose rule delivery is unconfirmed is not evaluable,
 // and the reduction keeps the values that say so.
 func TestReduceEvidence_KeepsOCIEventDeliveryValues(t *testing.T) {

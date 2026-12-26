@@ -59,7 +59,7 @@ var KindTypes = map[Kind][]string{
 		"gcp_effective_firewalls", "gcp_firewall", "gcp_forwarding_rule", "gcp_image", "gcp_kms_key",
 		"gcp_organization", "gcp_secret", "gcp_ssl_certificate", "gcp_subnetwork", "gcp_target_proxy",
 		"gcs_bucket", "gke_cluster", "glue_job", "glue_ml_transform", "k8s_certificate", "k8s_cluster",
-		"k8s_configmap", "k8s_daemonset", "k8s_deployment", "k8s_ingress", "k8s_job", "k8s_namespace", "k8s_pod",
+		"k8s_configmap", "k8s_cronjob", "k8s_daemonset", "k8s_deployment", "k8s_ingress", "k8s_job", "k8s_namespace", "k8s_pod",
 		"k8s_service", "k8s_statefulset", "kinesis_stream", "kms_key", "lambda_function", "launch_template",
 		"load_balancer", "msk_cluster", "msk_connector", "network_acl", "oci_block_volume", "oci_boot_volume",
 		"oci_bucket", "oci_file_system", "oci_instance", "oci_kms_key", "oci_network_security_group",

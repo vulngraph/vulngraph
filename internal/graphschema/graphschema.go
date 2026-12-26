@@ -612,6 +612,13 @@ var EdgeTypes = []EdgeType{
 	// declaring it Loaded would assert a traversability that can never hold.
 	// Nothing queries it either (no `[:InVPC]` anywhere in named_queries.go, the
 	// expand view, or a frontend template), so leaving it unsynced costs nothing.
+	// controls: a Kubernetes controller and an object it created, from the
+	// object's controller ownerReference (CronJob → Job, collect/kubernetes).
+	// Lifecycle lineage, not a step or a dependency: the Job's reach is that of
+	// its pods, and the CronJob's own template carries its executes_as and
+	// runs_image edges. Kept in ClickHouse to say which CronJob a Job came from.
+	{Type: "controls", Tier: TierUnsynced, Dir: DirNone,
+		Doc: "k8s CronJob created this Job (the Job's controller ownerReference); unsynced ON PURPOSE — lineage carries no reach or risk (the CronJob's template has its own executes_as and runs_image edges, the Job's reach is its pods'), and stays readable in ClickHouse to say which CronJob a Job came from"},
 	{Type: "in_vpc", Rel: "InVPC", Tier: TierUnsynced, Weight: defaultWeight, Dir: DirForward,
 		Doc: "subnet/EC2/SG lives inside this VPC; unsynced ON PURPOSE — every destination type (vpc, azure_vnet via azure_subnet) is in NeverSyncTypes, so all fetched rows were discarded at COPY on every build, and no query, expand branch or frontend template traverses InVPC"},
 	{Type: "member_of_zone", Rel: "MemberOfZone", Tier: TierUnsynced, Weight: defaultWeight, Dir: DirForward,

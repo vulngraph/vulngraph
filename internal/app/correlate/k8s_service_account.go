@@ -70,7 +70,8 @@ func (K8sPodServiceAccount) Edges(g Graph) iter.Seq[asset.Edge] {
 		for _, w := range g.Workloads() {
 			// Pods only. A Deployment's spec.template carries a ServiceAccount too, but
 			// the collector does not record it, and inferring the parent's identity from
-			// its pods would invert the direction this edge is meant to run in.
+			// its pods would invert the direction this edge is meant to run in. A
+			// CronJob's template hop is emitted by the collector (cronJobAsset).
 			if w.Type != "k8s_pod" {
 				continue
 			}

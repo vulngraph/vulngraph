@@ -219,31 +219,9 @@ func podAsset(pod corev1.Pod, cluster string, now time.Time) (asset.Asset, []ass
 		}
 	}
 	for imgID, imgRef := range imageIDs {
-		imageAssetID := collect.ImageAssetID(imgID)
-		displayName := imgRef
-		if at := strings.Index(displayName, "@"); at >= 0 {
-			displayName = displayName[:at]
-		}
-		edges = append(edges, asset.Edge{
-			SrcID: id, SrcType: "k8s_pod",
-			DstID:      imageAssetID,
-			DstType:    "container_image",
-			EdgeType:   "runs_image",
-			Properties: map[string]string{"image_ref": imgRef},
-		})
-		imageAssets = append(imageAssets, asset.Asset{
-			ID:       imageAssetID,
-			Name:     displayName,
-			Type:     "container_image",
-			Provider: asset.ProviderKubernetes,
-			Region:   cluster,
-			Metadata: map[string]string{
-				"image_ref": imgRef,
-				"image_id":  imgID,
-				"cluster":   cluster,
-			},
-			DiscoveredAt: now, LastSeen: now,
-		})
+		img, edge := runsImage(id, "k8s_pod", imgID, imgRef, cluster, now)
+		edges = append(edges, edge)
+		imageAssets = append(imageAssets, img)
 	}
 	// Persist image digests on the pod for CSPM checks.
 	if len(imageIDs) > 0 {
@@ -256,6 +234,51 @@ func podAsset(pod corev1.Pod, cluster string, now time.Time) (asset.Asset, []ass
 	}
 	extraAssets := append(containerAssets, imageAssets...)
 	return a, extraAssets, edges
+}
+
+// runsImage returns the container_image asset of one resolved digest and the
+// runs_image edge from the workload that runs it.
+func runsImage(srcID, srcType, imgID, imgRef, cluster string, now time.Time) (asset.Asset, asset.Edge) {
+	imageAssetID := collect.ImageAssetID(imgID)
+	displayName := imgRef
+	if at := strings.Index(displayName, "@"); at >= 0 {
+		displayName = displayName[:at]
+	}
+	img := asset.Asset{
+		ID:       imageAssetID,
+		Name:     displayName,
+		Type:     "container_image",
+		Provider: asset.ProviderKubernetes,
+		Region:   cluster,
+		Metadata: map[string]string{
+			"image_ref": imgRef,
+			"image_id":  imgID,
+			"cluster":   cluster,
+		},
+		DiscoveredAt: now, LastSeen: now,
+	}
+	edge := asset.Edge{
+		SrcID: srcID, SrcType: srcType,
+		DstID:      imageAssetID,
+		DstType:    "container_image",
+		EdgeType:   "runs_image",
+		Properties: map[string]string{"image_ref": imgRef},
+	}
+	return img, edge
+}
+
+// templateMetadata maps a pod template through podAsset and keeps what the
+// template decides (declared.go): the runtime keys are dropped and the phase is
+// empty, which the pod checks read as a pod that may be running.
+func templateMetadata(namespace, name string, tmpl corev1.PodTemplateSpec) map[string]string {
+	pod := corev1.Pod{ObjectMeta: tmpl.ObjectMeta, Spec: tmpl.Spec}
+	pod.Namespace, pod.Name = namespace, name
+	a, _, _ := podAsset(pod, "", time.Time{})
+	for _, k := range declaredRuntimeKeys {
+		delete(a.Metadata, k)
+	}
+	a.Metadata["phase"] = ""
+	return a.Metadata
 }
 
 // imageTag extracts the tag from an image reference ("registry[:port]/repo:tag"),

@@ -40,6 +40,7 @@ type k8sAPI interface {
 	ListStatefulSets(ctx context.Context, ns string) ([]appsv1.StatefulSet, error)
 	ListDaemonSets(ctx context.Context, ns string) ([]appsv1.DaemonSet, error)
 	ListJobs(ctx context.Context, ns string) ([]batchv1.Job, error)
+	ListCronJobs(ctx context.Context, ns string) ([]batchv1.CronJob, error)
 	ListClusterRoles(ctx context.Context) ([]rbacv1.ClusterRole, error)
 	ListClusterRoleBindings(ctx context.Context) ([]rbacv1.ClusterRoleBinding, error)
 	ListRoles(ctx context.Context) ([]rbacv1.Role, error)
@@ -342,6 +343,37 @@ func collectCluster(ctx context.Context, client k8sAPI, clusterName string) (col
 			result.Assets = append(result.Assets, daemonSetAsset(ds, clusterName, now))
 		}
 
+		// CronJobs: best-effort, and a failed or forbidden list is partial with
+		// no claim, so no stored k8s_cronjob is retired over a read that did not
+		// happen. No isPermissionError carve-out: a grant the collector's role
+		// lacks (one installed before CronJobs were read) is exactly the case
+		// where every stored CronJob would otherwise look deleted.
+		cronJobs, cjErr := client.ListCronJobs(ctx, nsName)
+		listedCronJobs := make(map[string]bool, len(cronJobs))
+		if cjErr != nil {
+			log.FromContext(ctx).Warn().Err(cjErr).Str("namespace", nsName).
+				Msg("k8s cronjob collection skipped")
+			result.Partial = true
+		} else {
+			result.MarkComplete(nsName+"/cronjobs", []string{"k8s_cronjob"}, len(cronJobs))
+		}
+		for _, cj := range cronJobs {
+			a, images, edges := cronJobAsset(cj, clusterName, now, saAutomount, saErr == nil)
+			if nsPSAEnforce != "" {
+				a.Metadata["ns_psa_enforce"] = nsPSAEnforce
+			}
+			result.Assets = append(result.Assets, a)
+			for _, img := range images {
+				key := [2]string{img.ID, img.Metadata["image_ref"]}
+				if !seenImages[key] {
+					seenImages[key] = true
+					result.Assets = append(result.Assets, img)
+				}
+			}
+			result.Edges = append(result.Edges, edges...)
+			listedCronJobs[cj.Name] = true
+		}
+
 		jobs, err := client.ListJobs(ctx, nsName)
 		if err != nil {
 			return collect.Result{}, fmt.Errorf("Collect: list jobs %s: %w", nsName, err)
@@ -349,6 +381,9 @@ func collectCluster(ctx context.Context, client k8sAPI, clusterName string) (col
 		result.MarkComplete(nsName+"/jobs", []string{"k8s_job"}, len(jobs))
 		for _, job := range jobs {
 			result.Assets = append(result.Assets, jobAsset(job, clusterName, now))
+			if e, ok := cronJobControls(job, clusterName, listedCronJobs); ok {
+				result.Edges = append(result.Edges, e)
+			}
 		}
 
 		// Retain ingress hosts and default backends, including private topology.

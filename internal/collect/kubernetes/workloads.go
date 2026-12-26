@@ -2,16 +2,20 @@ package kubernetes
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-// This file maps the four Kubernetes workload controller kinds — Deployment,
-// StatefulSet, DaemonSet, Job — to asset.Asset. All four share one ID scheme,
+// This file maps the Kubernetes workload controller kinds — Deployment,
+// StatefulSet, DaemonSet, Job, CronJob — to asset.Asset. All share one ID scheme,
 // "<cluster>/<lowercase kind>/<namespace>/<name>", which is NOT incidental:
 // checks.go's workloadAggregator builds the same string from a pod's
 // owner_kind/owner_name metadata to re-address an aggregated per-pod finding
@@ -95,6 +99,89 @@ func jobAsset(job batchv1.Job, cluster string, now time.Time) asset.Asset {
 		},
 		DiscoveredAt: now, LastSeen: now,
 	}
+}
+
+// cronJobAsset maps a CronJob; ID scheme mirrors jobAsset. Its pods exist only
+// while a run is in flight, so the job template is the standing record of what
+// it runs: the template goes through the pod mapping (templateMetadata), which
+// gives the asset the security-context keys every k8s_pod check reads
+// (checks.podTemplateTypes), and the edges a running pod gets that the spec
+// alone decides. Those are its namespace; its ServiceAccount, only when the
+// namespace's ServiceAccounts were listed and it is among them (saAutomount
+// holds every listed one); and each image the template pins by digest. A tag
+// names no digest, so a tag-only image has no container_image to point at and
+// stays in the images key only.
+func cronJobAsset(cj batchv1.CronJob, cluster string, now time.Time, saAutomount map[string]*bool, saListed bool) (asset.Asset, []asset.Asset, []asset.Edge) {
+	id := cronJobID(cluster, cj.Namespace, cj.Name)
+	tmpl := cj.Spec.JobTemplate.Spec.Template
+	meta := templateMetadata(cj.Namespace, cj.Name, tmpl)
+	resolveAutomount(meta, saAutomount, saListed)
+	meta["schedule"] = cj.Spec.Schedule
+	meta["suspend"] = strconv.FormatBool(cj.Spec.Suspend != nil && *cj.Spec.Suspend)
+	meta["concurrency_policy"] = string(cj.Spec.ConcurrencyPolicy)
+	if cj.Spec.TimeZone != nil {
+		meta["time_zone"] = *cj.Spec.TimeZone
+	}
+	a := asset.Asset{
+		ID:           id,
+		Name:         cj.Name,
+		Type:         "k8s_cronjob",
+		Provider:     asset.ProviderKubernetes,
+		Region:       cluster,
+		Tags:         cj.Labels,
+		Metadata:     meta,
+		DiscoveredAt: now, LastSeen: now,
+	}
+	edges := []asset.Edge{{
+		SrcID: id, SrcType: "k8s_cronjob",
+		DstID:    fmt.Sprintf("%s/namespace/%s", cluster, cj.Namespace),
+		DstType:  "k8s_namespace",
+		EdgeType: "runs_in",
+	}}
+	sa := tmpl.Spec.ServiceAccountName
+	if sa == "" {
+		sa = "default"
+	}
+	if _, ok := saAutomount[sa]; ok && saListed {
+		edges = append(edges, asset.Edge{
+			SrcID: id, SrcType: "k8s_cronjob",
+			DstID: serviceAccountID(cluster, cj.Namespace, sa), DstType: "k8s_service_account",
+			EdgeType:   "executes_as",
+			Properties: map[string]string{"via": "pod_template"},
+		})
+	}
+	var images []asset.Asset
+	for _, c := range podContainers(corev1.Pod{Spec: tmpl.Spec}) {
+		at := strings.LastIndex(c.Image, "@")
+		if at < 0 || imageDigest(c.Image[at+1:]) == "" {
+			continue
+		}
+		img, edge := runsImage(id, "k8s_cronjob", c.Image[at+1:], c.Image[:at], cluster, now)
+		images = append(images, img)
+		edges = append(edges, edge)
+	}
+	return a, images, edges
+}
+
+// cronJobControls returns the controls edge from the CronJob that created job,
+// named by the job's controller ownerReference, when that CronJob is in listed
+// (the namespace's CronJobs read this sweep). A Job with no such owner, or one
+// whose owner was not read, gets none.
+func cronJobControls(job batchv1.Job, cluster string, listed map[string]bool) (asset.Edge, bool) {
+	ref := metav1.GetControllerOf(&job)
+	if ref == nil || ref.Kind != "CronJob" || !strings.HasPrefix(ref.APIVersion, "batch/") || !listed[ref.Name] {
+		return asset.Edge{}, false
+	}
+	return asset.Edge{
+		SrcID: cronJobID(cluster, job.Namespace, ref.Name), SrcType: "k8s_cronjob",
+		DstID:    fmt.Sprintf("%s/job/%s/%s", cluster, job.Namespace, job.Name),
+		DstType:  "k8s_job",
+		EdgeType: "controls",
+	}, true
+}
+
+func cronJobID(cluster, namespace, name string) string {
+	return fmt.Sprintf("%s/cronjob/%s/%s", cluster, namespace, name)
 }
 
 func derefInt32(p *int32) int32 {

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -182,7 +183,29 @@ func (c Check) Evaluable(a asset.Asset) bool {
 // stayed silent" from "this check never looked at this resource at all" — the
 // latter says nothing either way, and only the former can mean fixed.
 func (c Check) AppliesTo(a asset.Asset) bool {
-	return c.Provider == a.Provider && (c.AssetType == "" || c.AssetType == a.Type)
+	return c.Provider == a.Provider && (c.AssetType == "" || slices.Contains(c.AssetTypes(), a.Type))
+}
+
+// podTemplateTypes are the asset types that carry a pod template mapped
+// through the pod mapping (collect/kubernetes templateMetadata), so they hold
+// every key a k8s_pod check reads and those checks judge them as pods. A
+// CronJob's pods exist only while a run is in flight, which leaves its template
+// the only standing evidence of what it runs. A finding on one stays on the
+// template's own asset: WorkloadOwnerID rolls up only k8s_pod findings.
+var podTemplateTypes = []string{"k8s_cronjob"}
+
+// AssetTypes returns the asset types this check runs on: its AssetType, plus
+// podTemplateTypes for a k8s_pod check. Nil means every type of its provider.
+// Readers that select assets by check type use this, not AssetType, so they
+// see what AppliesTo sees.
+func (c Check) AssetTypes() []string {
+	switch c.AssetType {
+	case "":
+		return nil
+	case "k8s_pod":
+		return append([]string{c.AssetType}, podTemplateTypes...)
+	}
+	return []string{c.AssetType}
 }
 
 // applies reports whether this check should run against a given asset.

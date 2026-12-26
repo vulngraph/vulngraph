@@ -266,6 +266,10 @@ var producerEdges = []producerEdge{
 	// so it routes to ExecutesAsK8sServiceAccount; the K8sWorkload→IamRole reroute
 	// that serves every other k8s executes_as row would drop it on the dst label.
 	{"executes_as", "k8s_pod", "k8s_service_account", "correlate/k8s_service_account.go"},
+	// A CronJob's template: its ServiceAccount and its digest-pinned images,
+	// emitted by the collector like a running pod's (cronJobAsset).
+	{"executes_as", "k8s_cronjob", "k8s_service_account", "collect/kubernetes/workloads.go"},
+	{"runs_image", "k8s_cronjob", "container_image", "collect/kubernetes/workloads.go"},
 }
 
 // knownBrokenProducers is EMPTY, and must stay that way.

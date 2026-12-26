@@ -719,7 +719,7 @@ accounts of their own with no token, and the bundled Postgres and ClickHouse
 mount no token either. Set `kubernetesRBAC.collectorRead: true`
 to grant it: a ClusterRole
 with `list` on namespaces, pods, services, service accounts, config maps,
-deployments, stateful sets, daemon sets, jobs, RBAC objects, ingresses, network
+deployments, stateful sets, daemon sets, jobs, cron jobs, RBAC objects, ingresses, network
 policies and cert-manager certificates, plus `get` on the OIDC discovery
 document — never Secrets, never a write verb
 (`templates/kubernetes-collector-rbac.yaml`). Without it the connector's sync

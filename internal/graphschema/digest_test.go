@@ -17,7 +17,8 @@ import (
 // 16941: internet_hops says a possible-tier exposure reads 1, and which
 // exposure edge to match instead (ExposedToInternetK8sWorkload on a K8sWorkload);
 // max_score is not a container image's risk.
-const digestCharCap = 16941
+// 16945: k8s_cronjob in the K8sWorkload label's doc.
+const digestCharCap = 16945
 
 func TestDigestSizeCap(t *testing.T) {
 	assert.LessOrEqual(t, len(Digest()), digestCharCap, "the agent digest outgrew its cap")

@@ -504,6 +504,18 @@ accepts the same values through `K8S_CLUSTER_NAME` and `K8S_CLUSTER_UID`. Worker
 account. A shared River queue can dispatch a job to another cluster’s worker; verification rejects that
 attempt. There is no cluster-aware dispatch. Without an explicit UID, the first verified listing binds the scope.
 
+The connector lists namespaces, pods, services, service accounts, ConfigMaps, Deployments, StatefulSets,
+DaemonSets, Jobs, CronJobs, Ingresses, NetworkPolicies, RBAC roles and bindings, and cert-manager Certificates.
+It never reads Secrets. A CronJob is recorded with its schedule, whether it is suspended, its concurrency
+policy, and its pod template: the service account, the images and the security context. The pod security
+checks judge the template as they judge a running pod, so a CronJob that runs privileged is reported even
+between runs. Its edges are its namespace, its service account (when that account was listed), each
+image the template pins by digest (an image named only by tag has no digest to link to), and a `controls`
+edge to each Job it created. A CronJob list that fails or is refused makes the sync partial, so no CronJob
+is retired over it. An install whose collector RBAC predates CronJobs needs `list` on `batch/cronjobs`
+added (the chart template and `deploy/kubernetes/eks-remote-collector-rbac.yaml` grant it); until then
+every sync is partial.
+
 Each prefix belongs to one connector, including disabled connectors. An existing uncontested connector keeps
 its asset IDs. Legacy connectors sharing a prefix report an error before writing inventory or issuing deletion
 proofs. Register each affected cluster under a distinct new prefix and verify inventory before removing the

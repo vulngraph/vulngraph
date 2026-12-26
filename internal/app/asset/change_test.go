@@ -226,6 +226,9 @@ func TestFirstRecorded_Name(t *testing.T) {
 		{"a real rename", "i-0abc1234", "web-1", false},
 		{"a name that is only part of the id's number", "aws:123456789012", "9012", false},
 		{"volume known by its id", "vol-0abc1234", "vol-0abc1234", true},
+		{"EFS known by its file system id", "arn:aws:elasticfilesystem:us-east-1:123456789012:file-system/fs-0abc1234", "fs-0abc1234", true},
+		{"FSx known by its file system id", "arn:aws:fsx:us-east-1:123456789012:file-system/fs-0abc1234def", "fs-0abc1234def", true},
+		{"EFS with another file system's id as its name", "arn:aws:elasticfilesystem:us-east-1:123456789012:file-system/fs-0abc1234", "fs-0fff0000", false},
 		// An id that embeds the real name is no placeholder: the name equal
 		// to its tail is the resource's name, and a change to it is a rename.
 		{"a role named as its ARN's tail", "arn:aws:iam::123456789012:role/deploy", "deploy", false},

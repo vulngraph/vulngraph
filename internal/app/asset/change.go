@@ -49,11 +49,14 @@ func FirstRecorded(c FieldChange) bool {
 // the resource has none: the AWS EC2-family resources the collector names
 // nameTag(tags, id) (an instance, volume, snapshot, VPC, subnet, network ACL,
 // transit gateway, Elastic IP allocation, spot fleet request, VPN connection
-// or Client VPN endpoint, all keyed by their bare id), and an AWS account
-// "aws:<number>", named by its number until its alias is read (accountAsset).
+// or Client VPN endpoint, all keyed by their bare id). placeholderIDTail
+// matches the ids whose tail is the fallback: an EFS or FSx file system is
+// keyed by its ARN and named its "fs-…" id until it has a Name tag (efsName,
+// fsxName); an AWS account "aws:<number>" is named by its number until its
+// alias is read (accountAsset).
 var (
 	placeholderIDName = regexp.MustCompile(`^(i|vol|snap|vpc|subnet|acl|tgw|eipalloc|sfr|vpn|cvpn-endpoint)-[0-9a-f]+$`)
-	awsAccountID      = regexp.MustCompile(`^aws:([0-9]{12})$`)
+	placeholderIDTail = regexp.MustCompile(`^(?:aws:([0-9]{12})|arn:aws[a-z-]*:(?:elasticfilesystem|fsx):[a-z0-9-]+:[0-9]{12}:file-system/(fs-[0-9a-f]+))$`)
 )
 
 // PlaceholderName reports whether name is no name at all for the asset with
@@ -68,8 +71,8 @@ func PlaceholderName(id, name string) bool {
 	if name == id && placeholderIDName.MatchString(id) {
 		return true
 	}
-	m := awsAccountID.FindStringSubmatch(id)
-	return m != nil && m[1] == name
+	m := placeholderIDTail.FindStringSubmatch(id)
+	return m != nil && (m[1] == name || m[2] == name)
 }
 
 // HistoryComplete reports whether a change history holds no gap row.
@@ -246,6 +249,12 @@ var unknownWhenAbsentKeys = map[string][]string{
 func UnknownWhenAbsent(assetType, k string) bool {
 	return slices.Contains(unknownWhenAbsentKeys[assetType], k)
 }
+
+// UnreadPriorValue is the old value of a change-log row whose prior value is
+// unknown: a key written only when read (UnknownWhenAbsent) that the change
+// log holds no earlier read of. It is never "" so the row never reads as
+// first recorded.
+const UnreadPriorValue = "(not read)"
 
 // UnreadBefore returns the change-log fields ("meta:<key>") of the keys next
 // read that old lacks only because an earlier sync did not read them

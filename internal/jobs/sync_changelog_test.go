@@ -139,6 +139,8 @@ func TestSyncChangeLogDiffsAnUnreadSettingAgainstItsLastRead(t *testing.T) {
 	}
 	sweep(map[string]string{"default_branch": "main"})
 	sweep(map[string]string{"default_branch": "main", "dependabot_alerts": "enabled"})
+	require.Len(t, repo.changes, 1)
+	require.Equal(t, asset.UnreadPriorValue, repo.changes[0].OldValue, "absence was not a value: the prior is unknown")
 	before := len(repo.changes)
 	sweep(map[string]string{"default_branch": "main"})
 	require.Len(t, repo.changes, before, "a setting the sync did not read is no change")
@@ -155,6 +157,30 @@ func TestSyncChangeLogDiffsAnUnreadSettingAgainstItsLastRead(t *testing.T) {
 	before = len(repo.changes)
 	sweep(map[string]string{"default_branch": "main", "dependabot_alerts": "disabled"})
 	require.Len(t, repo.changes, before)
+
+	// A setting read on the asset's FIRST sync is never logged (a new asset's
+	// metadata is not diffed). Unread, then read with another value, it has no
+	// known prior value: its row says so, never "" → disabled as first
+	// recorded. The asset's other changes in that sweep are logged as usual.
+	fresh := &sweepRepo{rows: map[string]asset.Asset{}}
+	freshWorker := &SyncWorker{assets: asset.NewService(fresh)}
+	freshSweep := func(meta map[string]string) {
+		next := asset.Asset{ID: "acme/new", Type: "github_repo", Metadata: meta}
+		if _, ok := fresh.rows[next.ID]; ok {
+			freshWorker.writeAssetChangeLog(t.Context(), "gh", []asset.Asset{next}, []string{next.ID})
+		}
+		fresh.rows[next.ID] = next
+	}
+	freshSweep(map[string]string{"default_branch": "main", "dependabot_alerts": "enabled"})
+	freshSweep(map[string]string{"default_branch": "main"})
+	require.Empty(t, fresh.changes)
+	freshSweep(map[string]string{"default_branch": "trunk", "dependabot_alerts": "disabled"})
+	require.Len(t, fresh.changes, 2)
+	for _, c := range fresh.changes {
+		require.False(t, asset.FirstRecorded(c), "%s must not read as first recorded", c.Field)
+	}
+	require.Equal(t, asset.FieldChange{AssetID: "acme/new", Field: "meta:default_branch", OldValue: "main", NewValue: "trunk"}, fresh.changes[0])
+	require.Equal(t, asset.FieldChange{AssetID: "acme/new", Field: "meta:dependabot_alerts", OldValue: asset.UnreadPriorValue, NewValue: "disabled"}, fresh.changes[1])
 
 	// A failed lookup is a history gap, never a first recording.
 	sweep(map[string]string{"default_branch": "main"})

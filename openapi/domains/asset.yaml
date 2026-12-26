@@ -830,7 +830,7 @@ components:
           type: boolean
           description: >-
             A tag or metadata key no earlier sync recorded (old_value empty), or a name replacing
-            a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, or an AWS account aws:<number> named by its number: it may be newly collected, so it is not a change to the
+            a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: it may be newly collected, so it is not a change to the
             resource.
     DriftEventList:
       type: object
@@ -882,4 +882,4 @@ components:
         old_value: { type: string }
         new_value: { type: string }
         field: { type: string, description: What field changed. }
-        first_recorded: { type: boolean, description: "True on a name change from a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, or an AWS account aws:<number> named by its number: the first time a name was read, not a rename. Absent otherwise." }
+        first_recorded: { type: boolean, description: "True on a name change from a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number: the first time a name was read, not a rename. Absent otherwise." }

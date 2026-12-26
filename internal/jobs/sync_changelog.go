@@ -83,14 +83,32 @@ func (w *SyncWorker) diffChangeLogChunk(ctx context.Context, connectorID string,
 			out = append(out, asset.HistoryGap(id, "the asset's earlier version could not be read, so this sweep's changes to it were not recorded"))
 			continue
 		}
-		if len(asset.UnreadBefore(old, next)) > 0 {
-			if lastReadErr != nil {
-				out = append(out, asset.HistoryGap(id, "the value an earlier sync last read for a setting the previous sync did not read could not be looked up, so this sweep's changes to it were not recorded"))
-				continue
-			}
-			old = asset.WithLastRead(old, lastRead[id])
+		unread := asset.UnreadBefore(old, next)
+		if len(unread) == 0 {
+			out = append(out, asset.DiffFields(old, next)...)
+			continue
 		}
-		out = append(out, asset.DiffFields(old, next)...)
+		if lastReadErr != nil {
+			out = append(out, asset.HistoryGap(id, "the value an earlier sync last read for a setting the previous sync did not read could not be looked up, so this sweep's changes to it were not recorded"))
+			continue
+		}
+		out = append(out, diffWithLastRead(old, next, unread, lastRead[id])...)
+	}
+	return out
+}
+
+// diffWithLastRead diffs next against old with the last-read values of the
+// keys the previous sync did not read. A key with no logged value has no
+// known prior value: it was read only on the asset's first sync, whose
+// metadata is not diffed, or never. Its row would read "" → value, first
+// recorded, hiding a change from that unlogged first read, so its old value
+// is asset.UnreadPriorValue instead: the value is logged, the prior is unknown.
+func diffWithLastRead(old, next asset.Asset, unread []string, last map[string]string) []asset.FieldChange {
+	out := asset.DiffFields(asset.WithLastRead(old, last), next)
+	for i, c := range out {
+		if _, known := last[c.Field]; !known && slices.Contains(unread, c.Field) {
+			out[i].OldValue = asset.UnreadPriorValue
+		}
 	}
 	return out
 }

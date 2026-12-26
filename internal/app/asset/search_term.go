@@ -216,9 +216,11 @@ func ARNResourceID(arn string) (string, bool) {
 		return "", false
 	}
 	res := parts[5]
-	if strings.EqualFold(parts[2], "s3") {
-		// An S3 resource is bucket[/key]: an object ARN names its bucket,
-		// never a bucket called after the object's file name.
+	if strings.EqualFold(parts[2], "s3") && parts[3] == "" && parts[4] == "" {
+		// A bucket or object ARN (arn:aws:s3:::bucket[/key]) names its
+		// bucket, never a bucket called after the object's file name. An
+		// access point or a Batch Operations job carries a region and an
+		// account and is not a bucket.
 		bucket, _, _ := strings.Cut(res, "/")
 		return bucket, bucket != ""
 	}

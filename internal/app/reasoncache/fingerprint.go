@@ -110,9 +110,11 @@ type FingerprintInput struct {
 // reachable rather than exposure unknown. Plans cached under v1 were reasoned
 // over "blast_radius 0, known" and re-reason on their next Decide. The cost is
 // bounded: one LLM call per cached entry, only when Decide is next enqueued for
-// its finding (at the latest at the 24h enrich backstop), run one at a time
-// (respondWorkers = 1) behind a 500-deep queue guard (respondQueueMax); every
-// entry would re-reason within maxCacheAge (7 days) anyway.
+// its finding (at the latest at the 24h enrich backstop), queued
+// behind a 500-deep guard (respondQueueMax) and paid for out of the llmusage
+// budget, so respond concurrency (GRAPH_RESPOND_WORKERS) changes only how fast
+// the re-reasoning drains; every entry would re-reason within maxCacheAge
+// (7 days) anyway.
 //
 // v3: the decide prompt states an identity's CIEM privilege tier, or that it
 // is unknown, and no longer lists "privileged" among the exposure flags, so an

@@ -40,8 +40,9 @@ const (
 	queueReenrich   = "reenrich"   // dedicated lane: full-pass rounds must not occupy an enrich slot
 	// queueFeeds is the dedicated lane for low-urgency periodic feed refreshes
 	// (domain_monitor, refresh_kev, refresh_epss). They must not share
-	// queueRespond: respondWorkers is pinned at 1 for its own decide traffic, so
-	// anything else riding that lane can queue behind it indefinitely. None of these three
+	// queueRespond: its decide jobs run defaultRespondWorkers at a time unless
+	// GRAPH_RESPOND_WORKERS raises that, so anything else riding that lane can
+	// queue behind them indefinitely. None of these three
 	// need respond's low latency; they need their own lane so a busy decide
 	// backlog can't starve them (CLAUDE.md: "periodic work must never starve
 	// agent runs").
@@ -73,12 +74,15 @@ const (
 	// enrichWorkers: sized against ClickHouse's memory limit and the worker
 	// pod's own memory, which is the binding constraint here, not CPU. Step
 	// back down if worker memory climbs toward its limit under sustained load.
-	enrichWorkers     = 10
-	respondWorkers    = 1 // decide jobs are LLM-bound; one at a time keeps the backlog steady, and respondQueueMax caps depth
-	correlateWorkers  = 1 // one whole-graph join at a time; never starves sync
-	adjudicateWorkers = 1 // one long (≤20m) adjudication sweep at a time, isolated from respond
-	driftWorkers      = 1 // one LLM drift analysis at a time; spend is bounded by the llmusage budget
-	danglingWorkers   = 1 // one dangling-finding resolve sweep at a time
+	enrichWorkers = 10
+	// defaultRespondWorkers is respond's concurrency when GRAPH_RESPOND_WORKERS is
+	// unset. Decide jobs are LLM-bound; spend is bounded by the llmusage budget and
+	// respondQueueMax, so more workers only drain the backlog faster.
+	defaultRespondWorkers = 1
+	correlateWorkers      = 1 // one whole-graph join at a time; never starves sync
+	adjudicateWorkers     = 1 // one long (≤20m) adjudication sweep at a time, isolated from respond
+	driftWorkers          = 1 // one LLM drift analysis at a time; spend is bounded by the llmusage budget
+	danglingWorkers       = 1 // one dangling-finding resolve sweep at a time
 	// feedsWorkers: domain_monitor/refresh_kev/refresh_epss are all-or-nothing
 	// periodic ticks (hours to a day apart), not a queue that needs to drain
 	// fast — one worker is plenty and keeps them from ever competing with each
@@ -383,6 +387,9 @@ type Deps struct {
 	// Lanes are the queues this process consumes (GRAPH_LANES). The zero value
 	// is every lane, today's single-worker topology.
 	Lanes Lanes
+	// RespondWorkers is the respond queue's concurrency (GRAPH_RESPOND_WORKERS).
+	// Zero is defaultRespondWorkers.
+	RespondWorkers int
 	// LiveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
 	// stored credentials — shared with the MCP/chat live-read tools. Required for
 	// VerifyCIRoleWorker; nil disables VerifyCIRoleWorker registration.
@@ -403,6 +410,10 @@ func NewClient(pool *pgxpool.Pool, deps Deps) (*river.Client[pgx.Tx], error) {
 	// GRAPH_LANES leave out the control lanes is not electable and carries none.
 	lanes, err := deps.Lanes.clientConfig(rescueOnly, deps.periodicConfig())
 	if err != nil {
+		return nil, fmt.Errorf("NewClient: %w", err)
+	}
+
+	if err := applyRespondWorkers(lanes.queues, deps.RespondWorkers); err != nil {
 		return nil, fmt.Errorf("NewClient: %w", err)
 	}
 

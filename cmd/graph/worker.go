@@ -61,6 +61,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
+	respondWorkers, err := workerRespondWorkers(getenv)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
 	// Metrics and the graph RPC's status routes come up before the migration
 	// wait: a worker held for migrations does nothing else, so these are the
 	// only places it can say so.
@@ -560,6 +564,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	}
 	client, err := jobs.NewClient(pool, jobs.Deps{
 		Capacity:           capacity,
+		RespondWorkers:     respondWorkers,
 		Metrics:            metrics,
 		CostCollect:        costCollect,
 		ImageVuln:          imageVulnScanner,

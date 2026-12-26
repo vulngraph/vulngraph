@@ -89,7 +89,7 @@ func queueOfKind() map[string]string {
 var queueWorkerCounts = map[string]int{
 	queueSync:       syncWorkers,
 	queueEnrich:     enrichWorkers,
-	queueRespond:    respondWorkers,
+	queueRespond:    defaultRespondWorkers,
 	queueCorrelate:  correlateWorkers,
 	queueDangling:   danglingWorkers,
 	queueMaintain:   maintainWorkers,

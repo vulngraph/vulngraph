@@ -39,12 +39,18 @@ func (w *WorkloadBlast) WorkloadBlastRadius(ctx context.Context, id, assetType s
 	if assetType != "" && !workloadTypes[assetType] {
 		return asset.BlastRadius{}, false, nil
 	}
-	seed, err := w.seeds.Get(ctx, id)
-	if errors.Is(err, asset.ErrNotFound) {
-		return asset.BlastRadius{}, false, nil
-	}
-	if err != nil {
-		return asset.BlastRadius{}, false, fmt.Errorf("WorkloadBlastRadius: seed: %w", err)
+	// A current row the caller holds (asset.WithCurrentRow) is the seed; only
+	// without one is it read.
+	seed, held := asset.CurrentRow(ctx, id)
+	if !held {
+		var err error
+		seed, err = w.seeds.Get(ctx, id)
+		if errors.Is(err, asset.ErrNotFound) {
+			return asset.BlastRadius{}, false, nil
+		}
+		if err != nil {
+			return asset.BlastRadius{}, false, fmt.Errorf("WorkloadBlastRadius: seed: %w", err)
+		}
 	}
 	br, _, ok, err := w.reach.WorkloadReach(ctx, seed, graphschema.BlastDepthFor("k8s_pod"), asset.DirAttack)
 	if err != nil {

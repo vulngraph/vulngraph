@@ -356,6 +356,14 @@ func (f *fakeRepo) CountByCheckID(_ context.Context, source, checkID string) (in
 	return len(seen), nil
 }
 
+func (f *fakeRepo) CountsByCheckIDs(ctx context.Context, source string, checkIDs []string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, c := range checkIDs {
+		out[c], _ = f.CountByCheckID(ctx, source, c)
+	}
+	return out, nil
+}
+
 func (f *fakeRepo) OpenResourcesByCheck(_ context.Context, checkIDs []string, _ []ExcludedScope) (map[string][]string, error) {
 	want := map[string]bool{}
 	for _, id := range checkIDs {

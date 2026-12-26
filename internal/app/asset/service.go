@@ -40,6 +40,8 @@ type Repo interface {
 	EdgesIntoTypes(ctx context.Context, dstID string, edgeTypes []string) ([]Edge, error)
 	EdgesOut(ctx context.Context, srcID, edgeType string) ([]Edge, error)
 	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]Edge, error)
+	EdgesOutTypesBatch(ctx context.Context, srcIDs, edgeTypes []string) ([]Edge, error)
+	EdgesIntoTypesBatch(ctx context.Context, dstIDs, edgeTypes []string) ([]Edge, error)
 	ListExternal(ctx context.Context, limit int) ([]Asset, error)
 	List(ctx context.Context, f Filter) ([]Asset, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]Asset, error)
@@ -360,6 +362,26 @@ func (s *Service) EdgesOut(ctx context.Context, srcID, edgeType string) ([]Edge,
 	return s.repo.EdgesOut(ctx, srcID, edgeType)
 }
 
+// EdgesOutTypesBatch returns the outgoing edges of any of edgeTypes for all
+// srcIDs, as EdgesOut returns them per source and type, in one read.
+func (s *Service) EdgesOutTypesBatch(ctx context.Context, srcIDs, edgeTypes []string) ([]Edge, error) {
+	edges, err := s.repo.EdgesOutTypesBatch(ctx, srcIDs, edgeTypes)
+	if err != nil {
+		return nil, fmt.Errorf("EdgesOutTypesBatch: %w", err)
+	}
+	return edges, nil
+}
+
+// EdgesIntoTypesBatch returns, for every dstID, exactly what EdgesIntoTypes
+// returns for it (the same per-destination cap), in one read.
+func (s *Service) EdgesIntoTypesBatch(ctx context.Context, dstIDs, edgeTypes []string) ([]Edge, error) {
+	edges, err := s.repo.EdgesIntoTypesBatch(ctx, dstIDs, edgeTypes)
+	if err != nil {
+		return nil, fmt.Errorf("EdgesIntoTypesBatch: %w", err)
+	}
+	return edges, nil
+}
+
 // EdgesOutBatch returns outgoing edges for all srcIDs filtered to edgeType in one query.
 func (s *Service) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]Edge, error) {
 	return s.repo.EdgesOutBatch(ctx, srcIDs, edgeType)
@@ -431,16 +453,26 @@ func (s *Service) IsExposedEdge(ctx context.Context, assetID string) (bool, erro
 // resource an internet entry point at all", so a possible-tier load balancer is
 // present. A read error is an error, never false.
 func (s *Service) HasExposureEdge(ctx context.Context, assetID string) (bool, error) {
-	edges, err := s.repo.EdgesOut(ctx, assetID, "exposed_to_internet")
+	edges, err := s.repo.EdgesOut(ctx, assetID, EdgeTypeExposedToInternet)
 	if err != nil {
 		return false, fmt.Errorf("HasExposureEdge: %w", err)
 	}
+	return AnyExposureEdge(edges), nil
+}
+
+// EdgeTypeExposedToInternet is the edge an exposure rule writes from an asset
+// to the internet sentinel.
+const EdgeTypeExposedToInternet = "exposed_to_internet"
+
+// AnyExposureEdge is HasExposureEdge's answer over one asset's
+// exposed_to_internet edges: any of them that draws a tier.
+func AnyExposureEdge(edges []Edge) bool {
 	for _, e := range edges {
-		if ExposureEdgeTier(e.Properties) != PublicAccessNone {
-			return true, nil
+		if e.EdgeType == EdgeTypeExposedToInternet && ExposureEdgeTier(e.Properties) != PublicAccessNone {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // ListByType returns every asset of one type, newest first.

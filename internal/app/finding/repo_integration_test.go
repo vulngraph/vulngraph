@@ -984,6 +984,11 @@ func TestCHRepo_CountByCheckID_ExcludesResolved(t *testing.T) {
 	n, err = repo.CountByCheckID(ctx, src, checkID)
 	require.NoError(t, err)
 	require.Equal(t, 2, n, "a resolved finding no longer counts")
+
+	// The page read answers each check as CountByCheckID does, an absent one 0.
+	counts, err := repo.CountsByCheckIDs(ctx, src, []string{checkID, "absent-" + suffix})
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{checkID: 2, "absent-" + suffix: 0}, counts)
 }
 
 // A finding can move resource, change its check, or lose its check entirely.

@@ -100,6 +100,7 @@ var alertOnlyExempt = map[string]string{
 	"app/finding/repo_ranked_page.go:rankedPageKeys":                            "the risk-sorted finding list shows runtime alerts; they carry no score and sort last",
 	"app/finding/repo_open_checks.go:checkCandidates":                           "a candidate prefilter spliced into openFindingsCTE, which applies the condition",
 	"app/finding/repo_open_checks.go:countByCheckID":                            "built on openFindingsCTE, which applies the condition",
+	"app/finding/repo_open_checks.go:countsByCheckIDsQuery":                     "built on openFindingsCTE, which applies the condition",
 	"app/finding/repo_resolution_candidates.go:resolutionCandidatesByResources": "restricted to the cspm and iac_terraform sources",
 	"app/finding/repo_enrichment_checks.go:enrichmentCheckPageQuery":            "keyed by a source from SweepRanges, whose sweepSourceRanges applies the condition",
 	"app/finding/repo_sweep_candidates.go:sweepCandidatesQ":                     "keyed by a source from SweepRanges, whose sweepSourceRanges applies the condition",

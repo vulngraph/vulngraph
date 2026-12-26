@@ -25,9 +25,14 @@ type blastWalk struct {
 // (SweepCovers): it returns the seed alone and a *BlastStaleError. Sentinel
 // nodes the walk reaches go to Sentinels, never Assets.
 func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth int, dir Direction) (BlastRadius, error) {
-	seed, err := s.repo.GetAsset(ctx, seedID)
-	if err != nil {
-		return BlastRadius{}, fmt.Errorf("BlastRadius: seed: %w", err)
+	// A current row the caller holds (WithCurrentRow) is the seed; only
+	// without one is it read.
+	seed, held := CurrentRow(ctx, seedID)
+	if !held {
+		var err error
+		if seed, err = s.repo.GetAsset(ctx, seedID); err != nil {
+			return BlastRadius{}, fmt.Errorf("BlastRadius: seed: %w", err)
+		}
 	}
 	if maxDepth <= 0 {
 		maxDepth = graphschema.BlastDepthFor(seed.Type)
@@ -246,14 +251,16 @@ type firstSeenMemo struct {
 	mu   sync.Mutex
 	seen map[string]time.Time
 	// current holds the account and type of the current rows the caller
-	// passed to WithCurrentRow.
+	// passed to WithCurrentRow, and rows the rows themselves.
 	current map[string]AccountType
+	rows    map[string]Asset
 }
 
 // WithCurrentRow is WithFirstSeen for a full current row (Get's answer): its
 // account and type are remembered too, so a blast walk from it reads neither
-// (KnownAccountType). Only a row read whole may be passed: a projection that
-// left the account out would be remembered as accountless.
+// (KnownAccountType), and the row itself, so a full walk from it does not
+// read it again (CurrentRow). Only a row read whole may be passed: a
+// projection that left the account out would be remembered as accountless.
 func WithCurrentRow(ctx context.Context, row Asset) context.Context {
 	ctx = WithFirstSeen(ctx, row)
 	if row.ID == "" || row.Type == "" {
@@ -263,10 +270,25 @@ func WithCurrentRow(ctx context.Context, row Asset) context.Context {
 	m.mu.Lock()
 	if m.current == nil {
 		m.current = map[string]AccountType{}
+		m.rows = map[string]Asset{}
 	}
 	m.current[row.ID] = AccountType{AccountID: row.AccountID, Type: row.Type}
+	m.rows[row.ID] = row
 	m.mu.Unlock()
 	return ctx
+}
+
+// CurrentRow returns the current row of id the ctx's memo holds
+// (WithCurrentRow).
+func CurrentRow(ctx context.Context, id string) (Asset, bool) {
+	m, _ := ctx.Value(firstSeenMemoKey{}).(*firstSeenMemo)
+	if m == nil {
+		return Asset{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.rows[id]
+	return a, ok
 }
 
 // KnownAccountType returns the account and type of a current row the ctx's

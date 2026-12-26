@@ -3,11 +3,13 @@ package enrich
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // neverUsedSentinel is what the AWS IAM collector writes to last_used_days when
@@ -240,19 +242,11 @@ func (h IdentityHygiene) humanMFAGap(ctx context.Context, roleID string) (int, s
 	if h.Edges == nil {
 		return 0, "", nil
 	}
-	edges, err := pageEdges{h.Edges}.EdgesInto(ctx, roleID, "federated_access")
+	edges, err := pageEdges{h.Edges}.EdgesInto(ctx, roleID, federatedAccess)
 	if err != nil {
 		return 0, "", fmt.Errorf("humanMFAGap: federated edges: %w", err)
 	}
-	ids := make([]string, 0, len(edges))
-	for _, e := range edges {
-		if e.SrcType == "human_identity" && e.SrcID != "" {
-			ids = append(ids, e.SrcID)
-			if len(ids) >= maxFederatedHumans {
-				break
-			}
-		}
-	}
+	ids := federatedHumans(edges)
 	if len(ids) == 0 {
 		return 0, "", nil
 	}
@@ -266,6 +260,95 @@ func (h IdentityHygiene) humanMFAGap(ctx context.Context, roleID string) (int, s
 		}
 	}
 	return 0, "", nil
+}
+
+const federatedAccess = "federated_access"
+
+// federatedHumans is the human identities humanMFAGap reads of a role's
+// federated_access edges, at most maxFederatedHumans of them.
+func federatedHumans(edges []asset.Edge) []string {
+	ids := make([]string, 0, len(edges))
+	for _, e := range edges {
+		if e.SrcType == "human_identity" && e.SrcID != "" {
+			ids = append(ids, e.SrcID)
+			if len(ids) >= maxFederatedHumans {
+				break
+			}
+		}
+	}
+	return ids
+}
+
+// identityPageEdges reads the federated edges of many roles, and the humans
+// behind them, at once. asset.Service implements it.
+type identityPageEdges interface {
+	EdgesIntoTypesBatch(ctx context.Context, dstIDs, edgeTypes []string) ([]asset.Edge, error)
+}
+
+// preloadPage reads, for every privilege-escalation role finding of the page
+// at once, the federated_access edges and human identities humanMFAGap reads
+// per role: two reads for the page, not two per role. The edge read is capped
+// per role (asset.EdgesIntoTypesBatch); a role whose edges reach the cap is
+// left to read its own, uncapped. A failed read primes nothing, so each role
+// reads for itself and a failure stays its unmeasured source, never "no
+// unMFA'd human".
+func (h IdentityHygiene) preloadPage(ctx context.Context, rows []finding.Finding) {
+	b, ok := h.Edges.(identityPageEdges)
+	if h.Assets == nil || !ok {
+		return
+	}
+	var roles []string
+	for _, f := range rows {
+		if f.ResourceType == "iam_role" && f.ResourceID != "" && isPrivesc(f) && !slices.Contains(roles, f.ResourceID) {
+			roles = append(roles, f.ResourceID)
+		}
+	}
+	if len(roles) == 0 {
+		return
+	}
+	edges, err := b.EdgesIntoTypesBatch(ctx, roles, []string{federatedAccess})
+	if err != nil {
+		return
+	}
+	byRole := map[string][]asset.Edge{}
+	for _, e := range edges {
+		byRole[e.DstID] = append(byRole[e.DstID], e)
+	}
+	humansOf := map[string][]string{}
+	var all []string
+	for _, role := range roles {
+		if len(byRole[role]) > graphschema.MaxDependentEdges {
+			continue
+		}
+		pagePrime(ctx, h.Edges, "edges_into", role+"\x00"+federatedAccess, byRole[role], nil)
+		humansOf[role] = federatedHumans(byRole[role])
+		all = append(all, humansOf[role]...)
+	}
+	slices.Sort(all)
+	all = slices.Compact(all)
+	if len(all) == 0 {
+		return
+	}
+	humans, err := h.Edges.ByIDs(ctx, all)
+	if err != nil {
+		return
+	}
+	byID := make(map[string]asset.Asset, len(humans))
+	for _, a := range humans {
+		byID[a.ID] = a
+	}
+	for _, ids := range humansOf {
+		if len(ids) == 0 {
+			continue
+		}
+		var found []asset.Asset
+		for _, id := range ids {
+			if a, ok := byID[id]; ok {
+				found = append(found, a)
+			}
+		}
+		pagePrime(ctx, h.Edges, "by_ids", pageIDs("", ids), found, nil)
+	}
 }
 
 // factorFromPoints builds the source's Factor from an accumulated point total,

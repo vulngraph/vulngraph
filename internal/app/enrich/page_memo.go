@@ -88,6 +88,27 @@ func pageRead[T any](ctx context.Context, prov any, op, args string, keep func(e
 	return e.v.(T), e.err
 }
 
+// pagePrime records v and err as the page's answer to a read no finding has
+// made yet, so every finding that makes it reads the answer instead
+// (preloadPage). It is pageRead's kept entry, error included; nothing is
+// recorded outside a page, for a provider that is not a pointer, or once ctx
+// has ended.
+func pagePrime[T any](ctx context.Context, prov any, op, args string, v T, err error) {
+	m, _ := ctx.Value(pageMemoKey{}).(*pageMemo)
+	if m == nil || prov == nil || reflect.ValueOf(prov).Kind() != reflect.Pointer || ctx.Err() != nil {
+		return
+	}
+	key := pageKey{prov: prov, op: op, args: args}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.entries[key] != nil {
+		return
+	}
+	e := &pageEntry{v: v, err: err, kept: true}
+	e.once.Do(func() {})
+	m.entries[key] = e
+}
+
 // pageIDs is the args of a read over ids, in the order the read is given them.
 func pageIDs(head string, ids []string) string {
 	return head + "\x00" + strconv.Itoa(len(ids)) + "\x00" + strings.Join(ids, "\x00")

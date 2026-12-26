@@ -69,7 +69,10 @@ func TestScoreOrderMoved(t *testing.T) {
 			}
 			require.Equal(t, tc.want, got)
 			if tc.asks {
-				require.Equal(t, []time.Time{start}, tc.repo.asked)
+				// A re-score stamped at prepare time, before the walk began,
+				// can land after it: the probe reaches back by the margin.
+				require.Equal(t, []time.Time{start.Add(-scoreOrderMargin)}, tc.repo.asked)
+				require.GreaterOrEqual(t, scoreOrderMargin, 7*time.Minute, "an enrich job's 5 minutes plus 2 minutes of clock skew")
 			} else {
 				require.Empty(t, tc.repo.asked)
 			}

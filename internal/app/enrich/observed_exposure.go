@@ -95,11 +95,21 @@ func (g exposureGatedReach) InternetHops(ctx context.Context, resourceID string)
 		return hops, ok, err
 	}
 	m := exposureTierOf(ctx, g.exposure, resourceID)
-	knownNone := m.read && m.why == "" && m.tier == asset.PublicAccessNone
-	if !knownNone && (!m.read || m.why != asset.ExposureUnknownNotEvaluated) {
+	if !confirmsUnreachable(m.tier, m.why, m.read) {
 		return 0, false, nil
 	}
 	return hops, true, nil
+}
+
+// confirmsUnreachable reports whether an exposure read agrees with a walk that
+// found no internet path: a known none, or a type the exposure rules do not
+// evaluate, whose reach the walk alone measures. An unread tier, or any other
+// unknown, does not.
+func confirmsUnreachable(tier string, why asset.ExposureUnknown, read bool) bool {
+	if !read {
+		return false
+	}
+	return why == "" && tier == asset.PublicAccessNone || why == asset.ExposureUnknownNotEvaluated
 }
 
 // gateReachNone wraps reach in exposureGatedReach; nil stays nil.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/assetctx"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // FindingSummarizer counts the open findings. *finding.Service implements it.
@@ -128,7 +129,9 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			}
 			moved, err := findings.ScoreOrderMoved(ctx, f)
 			if err != nil {
-				return nil, fmt.Errorf("list_findings: %w", err)
+				// As GET /api/findings: unchecked is not unmoved.
+				log.FromContext(ctx).Warn().Err(err).Msg("list_findings: score order check failed")
+				moved = true
 			}
 			if moved {
 				out["score_order_moved"] = true

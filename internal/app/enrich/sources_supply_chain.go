@@ -105,6 +105,9 @@ type SupplyChainExposure struct {
 	// too). See FleetCanonical and AlertCarrier.
 	Fleets FleetFindingLister
 	Reach  ReachProvider
+	// Exposure confirms a workload the walk reads as unreachable. Optional:
+	// nil confirms nothing, so such a workload's exposure is unknown.
+	Exposure WorkloadExposureReader
 	// Inventory decides whether "no workload runs this" is an observation.
 	// Optional: nil never proves absence, so such a package is deploy-unknown.
 	Inventory InventoryProvider

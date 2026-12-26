@@ -104,7 +104,7 @@ func TestAssessMustFix_ExposedECSServiceWithKEVPackage(t *testing.T) {
 		notKEV := f
 		notKEV.KnownExploited = false
 		class, _ = assessMustFix(context.Background(), notKEV, asset.Asset{}, nil, nil,
-			SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}, Inventory: &fakeInventory{inv: ecsOnly}}, nil, nil, time.Now())
+			SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}, Exposure: unexposedWorkloads, Inventory: &fakeInventory{inv: ecsOnly}}, nil, nil, time.Now())
 		require.Equal(t, MustFixContained, class, "runs only on an inventoried ECS service with no internet path")
 	})
 }
@@ -129,12 +129,12 @@ func TestAssessMustFix_DistroPackageContainedNeedsRuntimeProof(t *testing.T) {
 		sc   SupplyChainExposure
 		want string
 	}{
-		{"inventoried ECS only, no internet path", SupplyChainExposure{Graph: running, Reach: unreached, Inventory: &fakeInventory{inv: ecsOnly}}, MustFixContained},
-		{"an EKS cluster has no workload inventory", SupplyChainExposure{Graph: running, Reach: unreached, Inventory: &fakeInventory{inv: unreadEKS}}, ""},
-		{"inventory unreadable", SupplyChainExposure{Graph: running, Reach: unreached, Inventory: &fakeInventory{err: errors.New("ch down")}}, ""},
-		{"no inventory wired", SupplyChainExposure{Graph: running, Reach: unreached}, ""},
-		{"no workload runs the image", SupplyChainExposure{Graph: unrun, Reach: unreached, Inventory: &fakeInventory{inv: ecsOnly}}, ""},
-		{"no workload runs the image, an EKS cluster uninventoried", SupplyChainExposure{Graph: unrun, Reach: unreached, Inventory: &fakeInventory{inv: unreadEKS}}, ""},
+		{"inventoried ECS only, no internet path", SupplyChainExposure{Graph: running, Reach: unreached, Exposure: unexposedWorkloads, Inventory: &fakeInventory{inv: ecsOnly}}, MustFixContained},
+		{"an EKS cluster has no workload inventory", SupplyChainExposure{Graph: running, Reach: unreached, Exposure: unexposedWorkloads, Inventory: &fakeInventory{inv: unreadEKS}}, ""},
+		{"inventory unreadable", SupplyChainExposure{Graph: running, Reach: unreached, Exposure: unexposedWorkloads, Inventory: &fakeInventory{err: errors.New("ch down")}}, ""},
+		{"no inventory wired", SupplyChainExposure{Graph: running, Reach: unreached, Exposure: unexposedWorkloads}, ""},
+		{"no workload runs the image", SupplyChainExposure{Graph: unrun, Reach: unreached, Exposure: unexposedWorkloads, Inventory: &fakeInventory{inv: ecsOnly}}, ""},
+		{"no workload runs the image, an EKS cluster uninventoried", SupplyChainExposure{Graph: unrun, Reach: unreached, Exposure: unexposedWorkloads, Inventory: &fakeInventory{inv: unreadEKS}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			class, reason := assessMustFix(context.Background(), f, asset.Asset{}, unreached, nil, tc.sc, nil, nil, time.Now())
@@ -149,7 +149,7 @@ func TestAssessMustFix_DistroPackageContainedNeedsRuntimeProof(t *testing.T) {
 func TestPackageDeployState_RunningPackageIsDeployedButUnprovenWithoutInventory(t *testing.T) {
 	const pkg = "pkg:deb/debian/openssl@3.0.11-1~deb12u1"
 	g := containerWorkloadLineage(pkg, "image/sha256:abc", "arn:aws:ecs:eu-west-1:1:service/prod/worker", false)
-	sc := SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}, Inventory: &fakeInventory{err: errors.New("ch down")}}
+	sc := SupplyChainExposure{Graph: g, Reach: fakeReach{hops: reachNone, ok: true}, Exposure: unexposedWorkloads, Inventory: &fakeInventory{err: errors.New("ch down")}}
 	state, _, err := sc.PackageDeployState(t.Context(), pkg)
 	require.NoError(t, err)
 	require.Equal(t, asset.DeployDeployed, state)

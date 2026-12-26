@@ -252,7 +252,7 @@ func softwareFixLocation(routed RoutedOwner) FixLocation {
 	if !ok || repo == "" || routed.Source != string(asset.OwnerSourceIaC) {
 		return FixLocation{Kind: FixUnknown, Hint: "Rebuild it with a fixed version and redeploy what runs it; no source repository is linked to it"}
 	}
-	hint := "Rebuild it from " + repo + " and redeploy what runs it"
+	hint := "Rebuild it from " + repo + ", the repository that declares it, and redeploy what runs it"
 	if routed.Confidence != asset.OwnerConfidenceHigh {
 		conf := routed.Confidence
 		if conf == "" {

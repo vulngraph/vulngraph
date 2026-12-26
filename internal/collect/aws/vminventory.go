@@ -447,9 +447,9 @@ type ssmPackage struct {
 // other installers put on the host: Ubuntu's snapd is both a deb
 // (2.78+ubuntu24.04) and a snap (2.78), and the snap read as a deb doubled
 // the host's findings under two version spellings. When one name carries
-// several versions, the entries dpkg wrote are kept: those with a .deb
-// PackageId, else those whose version carries a Debian revision or a
-// distribution suffix. When neither singles them out, every entry stays.
+// several versions and some of its entries carry a .deb PackageId (the file
+// dpkg installed), the entries without one are dropped. Without that
+// evidence every entry stays: a version's shape proves nothing.
 func dpkgOnly(read []ssmPackage) []pkginventory.InstalledPackage {
 	byName := map[string][]int{}
 	for i, r := range read {
@@ -466,18 +466,15 @@ func dpkgOnly(read []ssmPackage) []pkginventory.InstalledPackage {
 		if len(versions) < 2 {
 			continue
 		}
-		for _, wrote := range dpkgWrote {
-			var others []int
-			for _, i := range group {
-				if !wrote(read[i]) {
-					others = append(others, i)
-				}
+		var others []int
+		for _, i := range group {
+			if !strings.HasSuffix(read[i].packageID, ".deb") {
+				others = append(others, i)
 			}
-			if len(others) > 0 && len(others) < len(group) {
-				for _, i := range others {
-					dropped[i] = true
-				}
-				break
+		}
+		if len(others) < len(group) {
+			for _, i := range others {
+				dropped[i] = true
 			}
 		}
 	}
@@ -488,13 +485,6 @@ func dpkgOnly(read []ssmPackage) []pkginventory.InstalledPackage {
 		}
 	}
 	return out
-}
-
-// dpkgWrote are the signs, strongest first, that dpkg wrote an entry: a .deb
-// PackageId, and a version with a Debian revision or a distribution suffix.
-var dpkgWrote = []func(ssmPackage) bool{
-	func(r ssmPackage) bool { return strings.HasSuffix(r.packageID, ".deb") },
-	func(r ssmPackage) bool { return strings.ContainsAny(r.pkg.Version, "-+~") },
 }
 
 // parseCaptureTime reads SSM's capture timestamp ("2024-05-01T10:00:00Z").

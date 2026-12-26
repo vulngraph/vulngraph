@@ -321,7 +321,7 @@ func TestFixLocationOf(t *testing.T) {
 			name: "an image whose owner is its declaring repo is rebuilt there, with a caveat",
 			prov: iacOwner("repo:example/agent", "low"), resourceType: "container_image",
 			wantKind: FixSourceRepo, wantRepo: "example/agent",
-			wantHintIn:  "Rebuild it from example/agent and redeploy what runs it (the link to the repository is low confidence",
+			wantHintIn:  "Rebuild it from example/agent, the repository that declares it, and redeploy what runs it (the link to the repository is low confidence",
 			wantHintOut: "console",
 		},
 		{

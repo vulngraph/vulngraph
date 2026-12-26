@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +35,7 @@ type memFindingRepo struct {
 	sources  []string // source of each Summary call
 	// rescored is what EnrichedSince answers; walkStarts records its calls.
 	rescored   bool
+	rescoreErr error
 	walkStarts []time.Time
 }
 
@@ -111,7 +113,7 @@ func (m *memFindingRepo) List(_ context.Context, f finding.Filter) ([]finding.Fi
 
 func (m *memFindingRepo) EnrichedSince(_ context.Context, t time.Time) (bool, error) {
 	m.walkStarts = append(m.walkStarts, t)
-	return m.rescored, nil
+	return m.rescored, m.rescoreErr
 }
 
 func contains(xs []string, x string) bool {
@@ -447,12 +449,18 @@ func TestListFindings_FlagsAScoreWalkThatMoved(t *testing.T) {
 	cursor := first["next_cursor"].(string)
 	assert.NotContains(t, call(map[string]any{"limit": 2, "cursor": cursor}), "score_order_moved", "nothing re-scored")
 	require.Len(t, repo.walkStarts, 1)
-	assert.WithinDuration(t, time.Now(), repo.walkStarts[0], time.Minute, "the check reads from the walk's first page")
+	assert.WithinDuration(t, time.Now(), repo.walkStarts[0], 15*time.Minute, "the check reads back from the walk's first page")
 
 	repo.rescored = true
 	moved := call(map[string]any{"limit": 2, "cursor": cursor})
 	assert.Equal(t, true, moved["score_order_moved"])
 	assert.Contains(t, moved["how_to_enumerate"], "sort=detected")
+
+	repo.rescored, repo.rescoreErr = false, errors.New("ch down")
+	failed := call(map[string]any{"limit": 2, "cursor": cursor})
+	assert.Equal(t, true, failed["score_order_moved"], "a failed check is not an order that held, and the page is still served")
+	assert.Contains(t, failed["how_to_enumerate"], "sort=detected")
+	repo.rescoreErr = nil
 
 	legacy := finding.EncodeCursor(finding.Finding{ID: "f2", Score: 70}, true)
 	repo.rescored = false

@@ -49,16 +49,16 @@ func TestDpkgOnly(t *testing.T) {
 		want []string
 	}{
 		"the snap beside the deb": {
-			[]ssmPackage{deb("snapd", "2.78", ""), deb("snapd", "2.78+ubuntu24.04", ""), deb("bash", "5.2.21-2ubuntu4", "")},
+			[]ssmPackage{deb("snapd", "2.78", ""), deb("snapd", "2.78+ubuntu24.04", "snapd_2.78+ubuntu24.04_amd64.deb"), deb("bash", "5.2.21-2ubuntu4", "")},
 			[]string{"snapd@2.78+ubuntu24.04", "bash@5.2.21-2ubuntu4"},
 		},
-		"a .deb PackageId outranks the version": {
-			[]ssmPackage{deb("tool", "1.0-1", ""), deb("tool", "1.0-2", "tool_1.0-2_amd64.deb")},
-			[]string{"tool@1.0-2"},
+		"without a .deb PackageId the version shape proves nothing": {
+			[]ssmPackage{deb("snapd", "2.78", ""), deb("snapd", "2.78+ubuntu24.04", "")},
+			[]string{"snapd@2.78", "snapd@2.78+ubuntu24.04"},
 		},
-		"no sign singles one out": {
-			[]ssmPackage{deb("tool", "1.0", ""), deb("tool", "1.1", "")},
-			[]string{"tool@1.0", "tool@1.1"},
+		"every entry with a .deb PackageId stays": {
+			[]ssmPackage{deb("tool", "1.0-1", "tool_1.0-1_amd64.deb"), deb("tool", "1.0-2", "tool_1.0-2_amd64.deb")},
+			[]string{"tool@1.0-1", "tool@1.0-2"},
 		},
 		"one version on two architectures": {
 			[]ssmPackage{deb("libc6", "2.39-0ubuntu8", ""), deb("libc6", "2.39-0ubuntu8", "")},

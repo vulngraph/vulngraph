@@ -115,10 +115,10 @@ replacement modules. There are currently no govulncheck exceptions.
 | github.com/aws/aws-sdk-go-v2/service/identitystore | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/identitystore/v1.38.1/service/identitystore/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/inspector2 | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/inspector2/v1.61.3/service/inspector2/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/accept-encoding/v1.13.21/service/internal/accept-encoding/LICENSE.txt |
-| github.com/aws/aws-sdk-go-v2/service/internal/checksum | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/checksum/v1.9.13/service/internal/checksum/LICENSE.txt |
+| github.com/aws/aws-sdk-go-v2/service/internal/checksum | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/checksum/v1.11.3/service/internal/checksum/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/endpoint-discovery/v1.13.6/service/internal/endpoint-discovery/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/internal/presigned-url | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/presigned-url/v1.14.6/service/internal/presigned-url/LICENSE.txt |
-| github.com/aws/aws-sdk-go-v2/service/internal/s3shared | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/s3shared/v1.19.31/service/internal/s3shared/LICENSE.txt |
+| github.com/aws/aws-sdk-go-v2/service/internal/s3shared | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/internal/s3shared/v1.20.3/service/internal/s3shared/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/kafka | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/kafka/v1.65.4/service/kafka/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/kafkaconnect | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/kafkaconnect/v1.39.4/service/kafkaconnect/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/kinesis | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/kinesis/v1.56.4/service/kinesis/LICENSE.txt |
@@ -133,7 +133,7 @@ replacement modules. There are currently no govulncheck exceptions.
 | github.com/aws/aws-sdk-go-v2/service/redshift | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/redshift/v1.71.4/service/redshift/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/redshiftserverless | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/redshiftserverless/v1.44.4/service/redshiftserverless/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/route53 | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/route53/v1.63.3/service/route53/LICENSE.txt |
-| github.com/aws/aws-sdk-go-v2/service/s3 | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/s3/v1.99.0/service/s3/LICENSE.txt |
+| github.com/aws/aws-sdk-go-v2/service/s3 | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/s3/v1.113.1/service/s3/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/s3control | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/s3control/v1.72.0/service/s3control/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/sagemaker | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/sagemaker/v1.282.3/service/sagemaker/LICENSE.txt |
 | github.com/aws/aws-sdk-go-v2/service/secretsmanager | Apache-2.0 | https://github.com/aws/aws-sdk-go-v2/blob/service/secretsmanager/v1.42.3/service/secretsmanager/LICENSE.txt |

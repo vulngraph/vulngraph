@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -131,6 +133,9 @@ func (m *S3SnapshotMirror) Publish(ctx context.Context, localPath string, info S
 	if err != nil {
 		return fmt.Errorf("Publish: hash: %w", err)
 	}
+	if st, err := f.Stat(); err != nil || st.Size() != size {
+		return fmt.Errorf("Publish: %s changed while it was hashed", localPath)
+	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("Publish: rewind: %w", err)
 	}
@@ -221,6 +226,14 @@ func (m *S3SnapshotMirror) readManifest(ctx context.Context) (snapshotManifest, 
 	if err != nil {
 		if isS3NotFound(err) {
 			return snapshotManifest{}, "", ErrSnapshotMissing
+		}
+		// S3 answers a GET of a missing key with 403 unless the caller holds
+		// s3:ListBucket for it, and a ListBucket grant conditioned on s3:prefix
+		// does not cover a GET. Read it as "no manifest visible": a writer then
+		// creates one with If-None-Match: *, which S3 refuses with 412 if one
+		// does exist, so an unreadable manifest is never overwritten.
+		if isS3AccessDenied(err) {
+			return snapshotManifest{}, "", fmt.Errorf("readManifest: %w: %s answered 403 (no manifest yet, or no s3:GetObject on it)", ErrSnapshotMissing, m.manifestKey())
 		}
 		return snapshotManifest{}, "", fmt.Errorf("readManifest: %w", err)
 	}
@@ -318,15 +331,35 @@ func hashFile(path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-// isS3NotFound reports a missing key. Without s3:ListBucket on the bucket, S3
-// answers a missing key with 403 instead, which is reported as an error.
+// isS3NotFound reports a missing key (404).
 func isS3NotFound(err error) bool {
 	var nsk *types.NoSuchKey
 	if errors.As(err, &nsk) {
 		return true
 	}
 	var api smithy.APIError
-	return errors.As(err, &api) && (api.ErrorCode() == "NoSuchKey" || api.ErrorCode() == "NotFound")
+	if errors.As(err, &api) && (api.ErrorCode() == "NoSuchKey" || api.ErrorCode() == "NotFound") {
+		return true
+	}
+	return s3Status(err) == http.StatusNotFound
+}
+
+// isS3AccessDenied reports a 403.
+func isS3AccessDenied(err error) bool {
+	var api smithy.APIError
+	if errors.As(err, &api) && api.ErrorCode() == "AccessDenied" {
+		return true
+	}
+	return s3Status(err) == http.StatusForbidden
+}
+
+// s3Status is the HTTP status of a failed S3 call, 0 when there was no response.
+func s3Status(err error) int {
+	var re *smithyhttp.ResponseError
+	if errors.As(err, &re) {
+		return re.HTTPStatusCode()
+	}
+	return 0
 }
 
 // isS3ConditionFailed reports a conditional write that lost: 412

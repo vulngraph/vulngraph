@@ -6426,8 +6426,8 @@ var mutations = []Mutation{
 		Guard: "TestCollectGCPDNS_RecordIDCarriesType", Pkg: "./internal/collect/gcp",
 		File: "internal/collect/gcp/dns.go",
 		Old:  "\t\t\tinv.Superseded[legacy] = append(inv.Superseded[legacy], id)\n",
-		New:  "",
-		Why:  "the name-only Cloud DNS ids are never reported superseded",
+		New:  "\t\t\tinv.Superseded[legacy] = nil\n",
+		Why:  "the name-only Cloud DNS ids are reported superseded by nothing, so their findings' suppressions and alert episodes are not carried",
 	},
 	{
 		Guard: "TestKnownExploited", Pkg: "./internal/app/finding",

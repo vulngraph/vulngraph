@@ -867,6 +867,28 @@ func (q *Queries) ReserveKubernetesScope(ctx context.Context, arg ReserveKuberne
 	return result.RowsAffected(), nil
 }
 
+const setAssetHashAccounts = `-- name: SetAssetHashAccounts :exec
+UPDATE connector_asset_hashes AS h
+SET account_id = v.account_id
+FROM (SELECT unnest($2::text[]) AS asset_id, unnest($3::text[]) AS account_id) AS v
+WHERE h.connector_id = $1 AND h.asset_id = v.asset_id
+  AND h.account_id = '' AND v.account_id <> ''
+`
+
+type SetAssetHashAccountsParams struct {
+	ConnectorID string
+	AssetIds    []string
+	AccountIds  []string
+}
+
+// Fills the account of hash rows stored before it was recorded (an empty
+// account_id, migration 00055). Only an unknown account is ever filled: a row
+// that names one keeps it.
+func (q *Queries) SetAssetHashAccounts(ctx context.Context, arg SetAssetHashAccountsParams) error {
+	_, err := q.db.Exec(ctx, setAssetHashAccounts, arg.ConnectorID, arg.AssetIds, arg.AccountIds)
+	return err
+}
+
 const setConnectorEnabled = `-- name: SetConnectorEnabled :exec
 UPDATE connectors SET enabled = $2, updated_at = now() WHERE id = $1
 `
@@ -995,6 +1017,8 @@ SET sync_status = CASE
         WHEN sync_status = 'error' AND sync_error NOT LIKE 'interrupted by worker shutdowns in a row%' THEN sync_error
         WHEN sync_status IN ('interrupted', 'error')
             THEN 'interrupted by worker shutdowns in a row, so no sync has finished since the last success: ' || $2::text
+                || COALESCE(substring(sync_error from '; the last finished sync noted: .*$'), '')
+        WHEN sync_error <> '' THEN $2::text || '; the last finished sync noted: ' || sync_error
         ELSE $2::text END,
     last_synced_at = $3,
     last_success_at = COALESCE($4, last_success_at),
@@ -1036,7 +1060,10 @@ type SetConnectorSyncResultParams struct {
 // ('budget' or 'unreachable'), empty otherwise. See Connector.PartialCause.
 //
 // An 'interrupted' sync (the worker's shutdown cut it off) keeps the partial
-// streak and cause: it read nothing new about them. It never replaces a real
+// streak and cause: it read nothing new about them. It keeps the note that
+// explains them too, after the shutdown text ("; the last finished sync
+// noted: ..."), so the reason a connector is partial stays visible while it
+// reads interrupted, and through repeated interruptions. It never replaces a real
 // error: a prior 'error' that is not itself a repeated interruption keeps its
 // status and text, so an AccessDenied is not hidden behind "retrying". A
 // second interruption in a row, or any later one while the status is the

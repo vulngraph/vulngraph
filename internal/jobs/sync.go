@@ -616,6 +616,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 				deletionWork = true
 			}
 		}
+		repairHashAccounts(ctx, w.assets, w.connectors, c.ID, res, currentHashes)
 		out := reconcileDeletions(ctx, w.connectors, w.findings, c.ID, c.Type, res, currentHashes, start, deletionWork)
 		deletionCandidates, candidatesKnown, deletionWork = out.candidates, out.known, out.work
 

@@ -98,6 +98,12 @@ const (
 // and matches the same text.
 const InterruptedRepeatedly = "interrupted by worker shutdowns in a row"
 
+// LastFinishedNote joins an interrupted sync's text to the note the last
+// finished sync left (a partial sync's reason), which the interruption keeps,
+// as it keeps the partial streak and cause. The SQL in SetConnectorSyncResult
+// writes and matches the same text.
+const LastFinishedNote = "; the last finished sync noted: "
+
 // ErrSyncInterrupted marks a sync run the worker's shutdown cut off, so the
 // connector records it as interrupted rather than failed.
 var ErrSyncInterrupted = errors.New("connector: sync interrupted by a worker shutdown")

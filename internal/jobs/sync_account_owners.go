@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"maps"
 	"regexp"
 	"slices"
 	"time"
@@ -71,9 +72,9 @@ func stampTrustedAccountOwnership(ctx context.Context, conns awsAccountsSource, 
 			}
 		}
 		slices.Sort(own.Members)
-		metadata := make(map[string]string, len(a.Metadata)+1)
-		for k, v := range a.Metadata {
-			metadata[k] = v
+		metadata := maps.Clone(a.Metadata)
+		if metadata == nil {
+			metadata = map[string]string{}
 		}
 		metadata[checks.MetaTrustedAccountOwnership] = own.Encode()
 		a.Metadata = metadata

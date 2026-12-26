@@ -126,7 +126,7 @@ func TestTrackedProjectFirewallLifecycle(t *testing.T) {
 		}
 	}
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &SyncWorker{pool: pool, connectors: conns, assets: inv, findings: fs, registry: reg, checks: checks.Default()})
+	river.AddWorker(workers, &SyncWorker{pool: pool, connectors: conns, assets: inv, findings: fs, registry: reg, checks: checks.Default(), pending: newCorrelatePendingRepo(pool)})
 	rule := correlate.NewService(correlate.NewCHRepo(ch), inv, []correlate.Rule{correlate.InternetReachability{}}).WithStagedViews(correlate.DefaultStagedViewLimits())
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, soakSignals{fs}) })
 	river.AddWorker(workers, &CorrelateWorker{correlate: rule, refresh: syncRequester{syncGraph}})

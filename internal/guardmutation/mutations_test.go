@@ -6348,6 +6348,15 @@ var mutations = []Mutation{
 		New:   "\t\tsuppressions: suppressionCarrier(deps.Suppress),\n",
 		Why:   "Omitting SyncWorker.forget silently disables cleanup of stale assets.",
 	},
+	{
+		Guard: "TestPipelineTestsWireTheCorrelateCoalescer", Pkg: "./internal/jobs",
+		File: "internal/jobs/cloud_refresh_integration_test.go",
+		Old:  "checks: checks.Default(), pending: newCorrelatePendingRepo(pool)})\n",
+		New:  "checks: checks.Default()})\n",
+		Why: "the tracked-refresh lifecycle's SyncWorker records no correlate invalidations, so the partial its " +
+			"busy-delivery check waits for is never queued and the test fails on main behind the integration tag",
+		MutatesTest: true,
+	},
 
 	// ── Cross-package known-ness pairing ──
 	{

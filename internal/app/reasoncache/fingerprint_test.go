@@ -94,7 +94,7 @@ func TestFingerprint_VersionBumpInvalidatesEveryKey(t *testing.T) {
 	in := base()
 	underCurrent := Fingerprint(in)
 
-	for _, bumped := range []string{"v9", "v10", "vNext"} {
+	for _, bumped := range []string{"v10", "v11", "vNext"} {
 		require.NotEqual(t, bumped, LogicVersion, "test bump must differ from the real constant")
 		var b strings.Builder
 		b.WriteString(bumped)

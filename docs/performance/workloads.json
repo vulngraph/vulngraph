@@ -5192,6 +5192,7 @@
         "job:enrich_changes",
         "job:enrich_sweep",
         "job:reenrich_all",
+        "module:internal/app/enrich/advisory_platform.go",
         "module:internal/app/enrich/agent_guard.go",
         "module:internal/app/enrich/blast_memo.go",
         "module:internal/app/enrich/consistency.go",

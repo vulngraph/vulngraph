@@ -302,6 +302,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 			DecidedAt:  reasonEntry.DecidedAt,
 		}
 		reconcileBlast(out.Reasoning, pack.Blast)
+		withdrawRepoBlast(out.Reasoning, f)
 		s.markStale(ctx, f, out.Reasoning, reasonEntry, suppressionKnown && suppression.Suppressed, requeueAllowed(ctx))
 	}
 	_, scoped := estatescope.From(ctx)
@@ -363,6 +364,17 @@ func reconcileBlast(r *Reasoning, live respond.BlastSummary) {
 		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, live.UnmeasuredReason
 	case !live.Known:
 		r.BlastRadiusKnown, r.BlastRadiusUnmeasuredReason = false, "blast walk failed"
+	}
+}
+
+// withdrawRepoBlast reads a recorded blast radius as unmeasured for a finding
+// whose resource's reach is not its own (finding.RepoBlastNotItsOwn): a
+// decision recorded before that rule counted the repository's CI graph, which
+// is not what a leaked key or a declaration in code reaches.
+func withdrawRepoBlast(r *Reasoning, f finding.Finding) {
+	if why := finding.RepoBlastNotItsOwn(f); why != "" {
+		r.BlastRadius, r.BlastRadiusKnown = 0, false
+		r.BlastRadiusUnmeasuredReason, r.BlastRadiusLowerBoundReason = why, ""
 	}
 }
 

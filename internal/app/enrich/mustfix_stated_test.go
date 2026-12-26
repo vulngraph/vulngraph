@@ -32,7 +32,8 @@ func TestStatedReason(t *testing.T) {
 // to a free-text search for "internet".
 func TestUnknownReasonsAreNotReachEvidence(t *testing.T) {
 	for _, r := range []string{unknownNoResource, unknownNoEvidence, unknownDeploymentDetail, unknownLineageTruncated, unknownLineageUnread,
-		unknownLineageUnavailable, unknownRuntimeUnread, unknownRuntimeIncomplete, unknownRepoLineageUnread} {
+		unknownLineageUnavailable, unknownRuntimeUnread, unknownRuntimeIncomplete, unknownRepoLineageUnread,
+		unknownThreatBelowFloor} {
 		require.NotContains(t, strings.ToLower(r), "internet", r)
 		require.False(t, ReachabilityEvidenced(MustFixElevated, r), r)
 		require.True(t, strings.HasPrefix(r, "unknown: "), r)

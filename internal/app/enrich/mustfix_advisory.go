@@ -24,6 +24,27 @@ func advisoryDownrated(f finding.Finding) (reason string, ok bool) {
 	if r := f.Metadata[finding.DistroSeverityKey]; negligibleDistroRating(r) {
 		return "the distribution rates this CVE " + r + " for the package it ships, so exposure does not make it urgent", true
 	}
+	if reason, ok := informationalAdvisory(f); ok {
+		return reason, true
+	}
+	return "", false
+}
+
+// informationalAdvisory reports a package advisory that is a notice, not a
+// vulnerability: a distribution data notice (finding.DataNoticeKey, such as
+// "tzdata - new timezone database"), or any package advisory rated info. The
+// advisory's own severity carries the exploitability signal for a package, so
+// an informational one is never urgent on exposure alone.
+func informationalAdvisory(f finding.Finding) (reason string, ok bool) {
+	if findingPurl(f) == "" {
+		return "", false
+	}
+	if kind := f.Metadata[finding.DataNoticeKey]; kind != "" {
+		return "the advisory is a " + kind + " notice, not a vulnerability, so exposure does not make it urgent", true
+	}
+	if f.Severity == finding.SeverityInfo {
+		return "the advisory is informational (severity info), not a vulnerability, so exposure does not make it urgent", true
+	}
 	return "", false
 }
 

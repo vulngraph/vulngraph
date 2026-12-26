@@ -3,6 +3,7 @@ package govern
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -53,6 +54,37 @@ func TestClusterQueue_BlastRadiusLowerBound(t *testing.T) {
 	require.Equal(t, 12, items[0].BlastRadius)
 	require.True(t, items[0].BlastRadiusKnown)
 	require.True(t, items[0].BlastRadiusLowerBound)
+}
+
+// A decision recorded before the repository's CI graph stopped counting as an
+// IaC declaration's or a code finding's blast radius carried that reach as
+// known: iac-docker-pipe-to-shell|modify read 140 known. The queue card and
+// the approval payload read it unmeasured; a finding in the CI itself keeps
+// its count.
+func TestClusterQueue_RecordedRepoBlastIsNotKnown(t *testing.T) {
+	declared := finding.Finding{ID: "f1", Source: "iac", CheckID: "iac-docker-pipe-to-shell",
+		ResourceID: "example-org/example-repo", ResourceType: "github_repo",
+		Metadata: map[string]string{"iac_file": "docker/Dockerfile"}}
+	workflow := finding.Finding{ID: "f2", Source: "ghas_code_scanning", CheckID: "actions/code-injection/critical",
+		ResourceID: "example-org/example-repo", ResourceType: "github_repo"}
+	recorded := func(id string) reasoncache.Entry {
+		return reasoncache.Entry{FindingID: id, ActionClass: "modify", Summary: "s", ConfidenceBand: "high",
+			BlastRadius: 140, BlastRadiusKnown: true, BlastRadiusLowerBound: true}
+	}
+
+	items, _ := clusterQueue([]reasoncache.Entry{recorded("f1")}, map[string]finding.Finding{"f1": declared})
+	require.Len(t, items, 1)
+	require.Zero(t, items[0].BlastRadius)
+	require.False(t, items[0].BlastRadiusKnown)
+	require.False(t, items[0].BlastRadiusLowerBound)
+
+	items, _ = clusterQueue([]reasoncache.Entry{recorded("f2")}, map[string]finding.Finding{"f2": workflow})
+	require.Equal(t, 140, items[0].BlastRadius)
+	require.True(t, items[0].BlastRadiusKnown)
+
+	p := approvalPayload(ResolveInput{}, "k", "modify", []reasoncache.Entry{recorded("f1")}, []finding.Finding{declared}, time.Now())
+	require.Zero(t, p.BlastRadius)
+	require.False(t, p.BlastRadiusKnown)
 }
 
 // The approval email is the human-authorization surface: a floor reads "at

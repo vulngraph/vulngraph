@@ -67,8 +67,9 @@ type blastAdjacency struct {
 	// bound, so a walk through one is not a measurement of what they reach.
 	pruned map[string]bool
 	// unconfirmed holds the loaded nodes whose edges of some type were not all
-	// re-read (unconfirmedSources): confirmedEdges dropped the rest, so a walk
-	// through one counts a lower bound (graphschema.BlastUnconfirmedNote).
+	// re-read (unconfirmedSources), and both ends of every unconfirmed edge
+	// (graphschema.EdgeUnconfirmed), which the walk does not follow: a walk
+	// holding one counts a lower bound (graphschema.BlastUnconfirmedNote).
 	unconfirmed map[string]bool
 }
 
@@ -98,6 +99,7 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 
 	out := make(map[string][]blastNeighbor)
 	pruned := make(map[string]bool)
+	unconfirmed := unconfirmedSources(assets)
 	for _, e := range edges {
 		rel := relTableForEdge(e)
 		if rel == "" {
@@ -118,6 +120,12 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			}
 			continue
 		}
+		if graphschema.EdgeUnconfirmed(e.Properties) {
+			// Neither running nor stopped: not a hop, and neither end's count
+			// is a measurement.
+			unconfirmed[e.SrcID], unconfirmed[e.DstID] = true, true
+			continue
+		}
 		if dir != graphschema.DirReverse {
 			out[e.SrcID] = append(out[e.SrcID], blastNeighbor{id: e.DstID, edgeType: e.EdgeType})
 		}
@@ -125,7 +133,6 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			out[e.DstID] = append(out[e.DstID], blastNeighbor{id: e.SrcID, edgeType: e.EdgeType, reversed: true})
 		}
 	}
-	unconfirmed := unconfirmedSources(assets)
 	for id := range unconfirmed {
 		if _, loaded := meta[id]; !loaded {
 			delete(unconfirmed, id)

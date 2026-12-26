@@ -66,9 +66,10 @@ var engineRelProps = map[string][]relProp{
 	"DnsPointsTo": {{"matched", "via"}},
 	// RunsImage carries the pod's resolved image reference, not a `via` — the
 	// kubernetes collector emits Properties{"image_ref": …}.
-	"RunsImage":        {{"image_ref", "image_ref"}},
+	// confirmed is stamped by markConfirmed (confirmed_edges.go), not stored.
+	"RunsImage":        {{"image_ref", "image_ref"}, {graphschema.PropConfirmed, graphschema.PropConfirmed}},
 	"HoldsImage":       {{"image_ref", "image_ref"}},
-	"RunsImageAsset":   {{"image_ref", "image_ref"}},
+	"RunsImageAsset":   {{"image_ref", "image_ref"}, {graphschema.PropConfirmed, graphschema.PropConfirmed}},
 	"DeploysTo":        {{"confidence", "confidence"}},
 	"DeploysToService": {{"confidence", "confidence"}},
 	"FederatedAccess": {

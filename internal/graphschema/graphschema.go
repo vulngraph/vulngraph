@@ -187,7 +187,8 @@ type EdgeType struct {
 	// See EdgeTypeParityStat.ExpiredShareStepChange.
 	ExpiredShareStepBudget float64
 	// ConfirmedBy names the source metadata key that, when present, lists the
-	// destinations the source's latest sweep re-read (UnconfirmedEdge).
+	// destinations the source's latest sweep re-read (UnconfirmedEdge). The
+	// edge still loads, with PropConfirmed "false" when unconfirmed.
 	ConfirmedBy string
 }
 
@@ -531,7 +532,7 @@ var EdgeTypes = []EdgeType{
 	{Type: "holds_image", Rel: "HoldsImage", Tier: TierBulk, Dir: DirNone, Doc: "VM disk inventory contains this image digest. Execution is unknown; use runs_image for workload usage."},
 	{Type: "runs_image", Rel: "RunsImage", Tier: TierCritical, Inherit: true, Weight: defaultWeight, Dir: DirReverse,
 		Reroutes: []string{"RunsImageAsset"}, ConfirmedBy: RunningImageIDsKey,
-		Doc: "workload (k8s pod, ECS service, Cloud Run service) runs this container image (Inherit: the image's contents are the workload's own attack surface, not a hop away from it). Loaded and expand-traversable: it is the ONLY link from a container_image back to a running workload, so it is what answers \"which workloads run the image that contains package X\". Asset-labelled sources (ecs_service, cloudrun_service) reroute to RunsImageAsset in buildEdgeRows."},
+		Doc: "workload (k8s pod, ECS service, Cloud Run service) runs this container image (Inherit: the image's contents are the workload's own attack surface, not a hop away from it). Loaded and expand-traversable: it is the ONLY link from a container_image back to a running workload, so it is what answers \"which workloads run the image that contains package X\". Asset-labelled sources (ecs_service, cloudrun_service) reroute to RunsImageAsset in buildEdgeRows. ConfirmedBy: an edge an ECS service's latest sweep did not re-read loads with confirmed = 'false': it adds no blast reach, internet reach or supply-chain run as running, and what it touches is reported unknown or a lower bound."},
 	// DirReverse — contents: a workload that holds a plaintext credential is a
 	// higher-value target than one that does not. The exposed_secret node carries
 	// only a rule id, a fingerprint and a location, never the value.
@@ -771,14 +772,14 @@ var Rels = []Rel{
 	// bulk producer); the ECS and Cloud Run collectors emit the same edge from
 	// Asset-labelled services, which RunsImageAsset holds.
 	{Name: "RunsImage", From: NodeK8sWorkload, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package)", Props: relPropsImageRef},
+		Doc: "k8s pod runs this container image — the image side of the supply-chain chain (pod →RunsImage→ container_image →RunsPackage→ package); confirmed = 'false' marks an edge the workload's latest sweep did not re-read, whose running state is unknown", Props: relPropsRunsImage},
 	{Name: "HoldsSecret", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
 		Doc: "workload (Lambda function, VM instance) carries a plaintext credential in its configuration; dst is an exposed_secret asset (rule, fingerprint, location — never the value)", Props: relPropsVia},
 	{Name: "KeyExposedIn", From: NodeIamRole, To: NodeRepo, Loaded: true, Expand: true,
 		Doc: "iam_user whose live access key is committed in this repository (IamRole→Repo; the default DefinedInAsset is Asset→Repo)", Props: relPropsOwnership},
 	{Name: "HoldsImage", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true, Props: relPropsImageRef, Doc: "VM disk inventory holds this image. Disk evidence alone cannot establish execution."},
 	{Name: "RunsImageAsset", From: NodeAsset, To: NodeAsset, Loaded: true, Expand: true,
-		Doc: "ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY.", Props: relPropsImageRef},
+		Doc: "ECS service / Cloud Run service runs this container image — src is :Asset, not :K8sWorkload. Split of `runs_image`, which defaults to RunsImage (K8sWorkload→Asset); buildEdgeRows reroutes here when the source is not K8sWorkload-labeled, or every non-k8s workload→image row would be discarded at COPY. confirmed = 'false' marks an ECS service's edge its latest sweep did not re-read (an earlier deployment's image, or its unresolved container's): whether it runs is unknown.", Props: relPropsRunsImage},
 	// RunsContainer stays unloaded: `container` is a large asset population that
 	// always scores 0 and carries no open findings (image vulnerabilities key on
 	// `package` instead), so retaining it would blow the node budget to add nodes

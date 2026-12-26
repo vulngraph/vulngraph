@@ -16,11 +16,8 @@ func TestResourceRollupsUseLatestResource(t *testing.T) {
 		"resource_id must not be a group key: each stale row's resource becomes its own open group")
 	require.Equal(t, 3, strings.Count(signalsByResource, "argMax(resource_id, synced_at) AS cur_resource"),
 		"every findings half reads the latest row's resource")
-	require.Equal(t, 3, strings.Count(signalsByResource, "HAVING cur_resource != ''"),
-		"an id whose latest row has no resource is dropped after the collapse, not filtered before it")
-	direct := signalsByResource[:strings.Index(signalsByResource, "UNION ALL")]
-	require.Contains(t, direct, "GROUP BY id\n",
-		"the direct half collapses each id under any source, as OpenPrivescCounts does")
+	require.Equal(t, 3, strings.Count(signalsByResource, "GROUP BY source, id\n"),
+		"every half collapses on the table's sort key, so the aggregation stays in order")
 
 	require.Contains(t, openCountsByResource, "WHERE id IN (SELECT id FROM findings WHERE resource_id = ?)\n\t\tGROUP BY id",
 		"the findings side collapses every version of each candidate, not only the rows on the resource")

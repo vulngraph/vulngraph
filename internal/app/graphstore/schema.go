@@ -105,9 +105,9 @@ CREATE REL TABLE IF NOT EXISTS HasPolicy(FROM IamRole TO IamPolicy, via STRING);
 CREATE REL TABLE IF NOT EXISTS AllowsAction(FROM IamRole TO IamPolicy, category STRING, policy_name STRING);
 CREATE REL TABLE IF NOT EXISTS InSubnet(FROM Asset TO Subnet, via STRING);
 CREATE REL TABLE IF NOT EXISTS MemberOfZone(FROM Asset TO DNSZone, via STRING);
-CREATE REL TABLE IF NOT EXISTS RunsImage(FROM K8sWorkload TO Asset, image_ref STRING);
+CREATE REL TABLE IF NOT EXISTS RunsImage(FROM K8sWorkload TO Asset, image_ref STRING, confirmed STRING);
 CREATE REL TABLE IF NOT EXISTS HoldsImage(FROM Asset TO Asset, image_ref STRING);
-CREATE REL TABLE IF NOT EXISTS RunsImageAsset(FROM Asset TO Asset, image_ref STRING);
+CREATE REL TABLE IF NOT EXISTS RunsImageAsset(FROM Asset TO Asset, image_ref STRING, confirmed STRING);
 CREATE REL TABLE IF NOT EXISTS HoldsSecret(FROM Asset TO Asset, via STRING);
 CREATE REL TABLE IF NOT EXISTS KeyExposedIn(FROM IamRole TO Repo, confidence STRING, provenance STRING);
 CREATE REL TABLE IF NOT EXISTS RunsContainer(FROM Asset TO Asset, via STRING);
@@ -217,9 +217,9 @@ var edgeUnwindQ = map[string]string{
 	// is image_ref, not via — buildEdgeRows does not populate via for this rel.
 	// RunsImageAsset is the same edge from an Asset-labelled workload
 	// (ecs_service, cloudrun_service).
-	"RunsImage":      `UNWIND $rows AS r MATCH (s:K8sWorkload {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImage {image_ref: r.image_ref}]->(d)`,
+	"RunsImage":      `UNWIND $rows AS r MATCH (s:K8sWorkload {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImage {image_ref: r.image_ref, confirmed: r.confirmed}]->(d)`,
 	"HoldsImage":     `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:HoldsImage {image_ref: r.image_ref}]->(d)`,
-	"RunsImageAsset": `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImageAsset {image_ref: r.image_ref}]->(d)`,
+	"RunsImageAsset": `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:RunsImageAsset {image_ref: r.image_ref, confirmed: r.confirmed}]->(d)`,
 	"MemberOf":       "UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:`Group` {id: r.dst}) CREATE (s)-[:MemberOf {via: r.via}]->(d)",
 	"MemberOfGroup":  "UNWIND $rows AS r MATCH (s:`Group` {id: r.src}), (d:`Group` {id: r.dst}) CREATE (s)-[:MemberOfGroup {via: r.via}]->(d)",
 	"HoldsSecret":    `UNWIND $rows AS r MATCH (s:Asset {id: r.src}), (d:Asset {id: r.dst}) CREATE (s)-[:HoldsSecret {via: r.via}]->(d)`,

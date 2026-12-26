@@ -98,7 +98,23 @@ func buildBlastHopQueries() []string {
 		for _, l := range labels {
 			rels := side.rels[l]
 			sort.Strings(rels)
-			qs = append(qs, fmt.Sprintf(side.pattern, quoteLabel(l), strings.Join(rels, "|")))
+			// A rel carrying confirmed gets its own hop, which does not follow
+			// an unconfirmed edge (the retained adjacency does the same).
+			var plain, confirmed []string
+			for _, rel := range rels {
+				if slices.Contains(graphschema.ConfirmedRels(), rel) {
+					confirmed = append(confirmed, rel)
+				} else {
+					plain = append(plain, rel)
+				}
+			}
+			if len(plain) > 0 {
+				qs = append(qs, fmt.Sprintf(side.pattern, quoteLabel(l), strings.Join(plain, "|")))
+			}
+			if len(confirmed) > 0 {
+				q := fmt.Sprintf(side.pattern, quoteLabel(l), strings.Join(confirmed, "|"))
+				qs = append(qs, strings.Replace(q, "WHERE n.id IN $ids", "WHERE n.id IN $ids AND coalesce(r."+graphschema.PropConfirmed+", '') <> 'false'", 1))
+			}
 		}
 	}
 	return qs

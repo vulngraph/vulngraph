@@ -2,12 +2,23 @@ package gcp
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/dns/v1"
+
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
+
+// The GCP collect hands the DNS proof to the sync worker: without it the old
+// ids never retire and their findings stay open beside the new ones.
+func TestCollectHandsDNSSupersededToTheResult(t *testing.T) {
+	src, err := os.ReadFile("gcp.go")
+	require.NoError(t, err)
+	require.Contains(t, string(src), "result.Superseded = append(result.Superseded, dns.terminal()...)")
+}
 
 func TestZoneMetadata_DNSSEC(t *testing.T) {
 	on := zoneMetadata(&dns.ManagedZone{Name: "z", Visibility: "public", DnssecConfig: &dns.ManagedZoneDnsSecConfig{
@@ -66,8 +77,11 @@ func TestCollectGCPDNS_RecordIDCarriesType(t *testing.T) {
 	require.Equal(t, []string{
 		"proj/dns/z/A/www.example.com.", "proj/dns/z/AAAA/www.example.com.", "proj/dns/z/TXT/www.example.com.",
 	}, ids)
-	require.Equal(t, []string{"proj/dns/z/www.example.com."}, inv.Superseded)
-	require.NotContains(t, ids, inv.Superseded[0], "a superseded id is never one a record is emitted under")
+	require.Equal(t, map[string][]string{"proj/dns/z/www.example.com.": ids}, inv.Superseded,
+		"the one id the three shared is superseded by all three")
+	require.NotContains(t, ids, "proj/dns/z/www.example.com.", "a superseded id is never one a record is emitted under")
+	require.Equal(t, []collect.TerminalAsset{{ID: "proj/dns/z/www.example.com.", AssetType: "dns_record", Region: "global", ReplacedBy: ids}},
+		inv.terminal(), "the sync worker's proof names the type the stored row holds and the ids replacing it")
 	require.Len(t, inv.Edges, 3)
 	require.Equal(t, ids[1], inv.Edges[1].SrcID)
 }

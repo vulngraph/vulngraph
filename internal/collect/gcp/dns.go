@@ -3,6 +3,7 @@ package gcp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"google.golang.org/api/dns/v1"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
 type dnsAPI interface {
@@ -45,14 +47,28 @@ func (c *gcpDNSClient) ListRecords(ctx context.Context, projectID, zone string) 
 	return records, nil
 }
 
-// gcpDNSInventory is one project's Cloud DNS read. Superseded are the ids the
-// records were stored under before their id carried the record type
-// (legacyRecordID): each names nothing any more, so the sync worker retires
-// the stored one (collect.Result.Superseded).
+// gcpDNSInventory is one project's Cloud DNS read. Superseded maps each id
+// the records were stored under before their id carried the record type
+// (legacyRecordID) to the ids that replace it: each old id names nothing any
+// more, so the sync worker retires the stored one and carries its findings'
+// suppressions and alert episodes to the new ids (collect.Result.Superseded).
 type gcpDNSInventory struct {
 	Assets     []asset.Asset
 	Edges      []asset.Edge
-	Superseded []string
+	Superseded map[string][]string
+}
+
+// terminal is Superseded as the sync worker's proof (collect.Result.Superseded),
+// in id order. Each stored legacy id retires on any sweep, partial too; a
+// project with more of them than the sync's deletion cap retires them over
+// later sweeps once the cap's durable confirmation holds, its findings
+// already carried to the new ids.
+func (inv gcpDNSInventory) terminal() []collect.TerminalAsset {
+	out := make([]collect.TerminalAsset, 0, len(inv.Superseded))
+	for _, id := range slices.Sorted(maps.Keys(inv.Superseded)) {
+		out = append(out, collect.TerminalAsset{ID: id, AssetType: "dns_record", Region: "global", ReplacedBy: inv.Superseded[id]})
+	}
+	return out
 }
 
 // recordID is a record set's asset id. A record set is identified by its name
@@ -98,9 +114,11 @@ func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now tim
 		for _, rr := range records {
 			name := strings.TrimSuffix(rr.Name, ".")
 			id := recordID(projectID, zone.Name, rr.Type, rr.Name)
-			if legacy := legacyRecordID(projectID, zone.Name, rr.Name); !slices.Contains(inv.Superseded, legacy) {
-				inv.Superseded = append(inv.Superseded, legacy)
+			if inv.Superseded == nil {
+				inv.Superseded = map[string][]string{}
 			}
+			legacy := legacyRecordID(projectID, zone.Name, rr.Name)
+			inv.Superseded[legacy] = append(inv.Superseded[legacy], id)
 			inv.Assets = append(inv.Assets, asset.Asset{
 				ID:        id,
 				Name:      name,

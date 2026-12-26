@@ -59,7 +59,7 @@ var SyncMetadataKeys = []string{
 }
 
 // SyncProjection is what the bulk sync asks asset readers to materialise: the
-// metadata keys above plus every registry ConfirmedBy key (confirmedEdges
+// metadata keys above plus every registry ConfirmedBy key (markConfirmed
 // reads those through graphschema, never by literal), and no Tags at all.
 //
 // Tags are skipped because nothing under internal/app/graphstore reads them —

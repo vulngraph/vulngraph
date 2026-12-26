@@ -103,6 +103,9 @@ type SyncWorker struct {
 	// runs records the run's change origin for the stages after it; nil
 	// records none.
 	runs changeRunStore
+	// alerts carries a re-keyed resource's findings' alert episodes
+	// (sync_moved.go); nil carries none.
+	alerts alertStateCarrier
 }
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
@@ -331,7 +334,11 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			}
 			stampTrustedAccountOwnership(ctx, w.connectors, stored, res.Assets, start)
 		}
-		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, res.Assets)
+		var owners accountSyncReader
+		if w.connectors != nil {
+			owners = w.connectors
+		}
+		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, owners, res.Assets)
 		partial = partial || ciemUnread != ""
 	}
 	reads := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}
@@ -523,6 +530,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		// other rather than as one concatenated slice, which would hold a second
 		// copy of the collector's findings.
 		diff := observationDiff(changedAssetIDs)
+		recorded.moved, recorded.alerts = movedResources(res), w.alerts
 		runErr = w.checks.RunBatched(checkTargets, now, findingRecordChunk, func(batch []finding.Finding) error {
 			return recorded.record(ctx, w.findings, w.suppressions, batch, diff, "")
 		})

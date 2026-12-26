@@ -117,7 +117,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	if liveErr != nil {
 		return fmt.Errorf("SyncFromSources: %w", liveErr)
 	}
-	allEdges = confirmedEdges(allAssets, allEdges)
+	markConfirmed(allAssets, allEdges)
 	// reachComplete gates ReachNone: when any attacker-movement edge type was
 	// truncated or the whole bulk pass failed, a not-reached node gets
 	// ReachUnknown (fail-open) instead — asserting "no attack path" off an

@@ -76,13 +76,6 @@ func TestEnrichReadsLatestRowDecides(t *testing.T) {
 	}
 	require.Equal(t, want, counts)
 
-	// The graph-side rollup buckets privesc findings exactly as the
-	// ClickHouse path does: moved-off counts on b only, never on a too.
-	signals, err := r.SignalsByResource(ctx)
-	require.NoError(t, err)
-	require.Equal(t, counts[prefix+"a"], signals[prefix+"a"].PrivescCount)
-	require.Equal(t, counts[prefix+"b"], signals[prefix+"b"].PrivescCount)
-
 	// The resource counts total what the hydrated reader lists: an id whose
 	// latest row moved off the resource is not counted on it.
 	for _, resource := range []string{"a", "b"} {

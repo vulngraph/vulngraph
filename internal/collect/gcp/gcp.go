@@ -190,9 +190,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		}
 		result.Assets = append(result.Assets, dns.Assets...)
 		result.Edges = append(result.Edges, dns.Edges...)
-		for _, id := range dns.Superseded {
-			result.Superseded = append(result.Superseded, collect.TerminalAsset{ID: id, AssetType: "dns_record", Region: "global"})
-		}
+		result.Superseded = append(result.Superseded, dns.terminal()...)
 		return nil
 	})
 

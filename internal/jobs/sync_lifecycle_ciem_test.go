@@ -138,7 +138,7 @@ func TestAnalyzeIAM_CrossAccountAssumeChainUsesStoredGrades(t *testing.T) {
 			"trust_policy": `{"Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::` + acct + `:root"},"Action":"sts:AssumeRole"}]}`}}
 
 	verdict := func(store storedPrincipals) string {
-		_, res, _, err := analyzeIAM(context.Background(), store, []asset.Asset{source()})
+		_, res, _, err := analyzeIAM(context.Background(), store, nil, []asset.Asset{source()})
 		require.NoError(t, err)
 		for _, f := range res.Findings {
 			if f.RuleID == "aws-privesc-15" {

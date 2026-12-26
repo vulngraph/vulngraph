@@ -159,6 +159,13 @@ func (h *Handler) registerRunCypher(runner GraphCypher) {
 					w = append(w, note)
 				}
 			}
+			// An unconfirmed runs_image edge does not show the workload runs
+			// the image, so a query naming those rels says how many there are.
+			if explore.NamesConfirmedRel(q) {
+				if note := explore.UnconfirmedRunsNote(ctx, runner); note != "" {
+					w = append(w, note)
+				}
+			}
 			if len(w) > 0 {
 				out["warnings"] = w
 			}

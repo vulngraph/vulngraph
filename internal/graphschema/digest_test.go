@@ -18,7 +18,8 @@ import (
 // exposure edge to match instead (ExposedToInternetK8sWorkload on a K8sWorkload);
 // max_score is not a container image's risk.
 // 16945: k8s_cronjob in the K8sWorkload label's doc.
-const digestCharCap = 16945
+// 16970: RunsImage and RunsImageAsset list their confirmed property.
+const digestCharCap = 16970
 
 func TestDigestSizeCap(t *testing.T) {
 	assert.LessOrEqual(t, len(Digest()), digestCharCap, "the agent digest outgrew its cap")

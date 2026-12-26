@@ -170,6 +170,11 @@ type reachOverlay struct {
 	// ServiceAccounts no Kubernetes connector read (reach_federated.go): not
 	// reaching one is no measurement either.
 	eksTrustUnread map[string]bool
+	// unconfirmedReach are the assets a reached node leads to only over an
+	// unconfirmed edge (graphschema.EdgeUnconfirmed), which internetHops does
+	// not follow: an image only an earlier deployment of a reached ECS service
+	// linked is neither reached nor not reached.
+	unconfirmedReach map[string]bool
 }
 
 // newReachOverlay derives the overlay from the edge slice. This is the ONLY place
@@ -192,7 +197,29 @@ func newReachOverlay(assets []asset.Asset, edges []asset.Edge, view time.Time) r
 	}
 	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops),
 		identityDropped: dropped, claimed: claimed, uncorrelated: uncorrelated,
-		behindUnread: behindUnreadTargets(assets, hops), eksTrustUnread: eksTrustUnread(assets, edges, view)}
+		behindUnread: behindUnreadTargets(assets, hops), eksTrustUnread: eksTrustUnread(assets, edges, view),
+		unconfirmedReach: unconfirmedReach(edges, hops)}
+}
+
+// unconfirmedReach is each far end of an unconfirmed edge whose near end is
+// reached: whether reach continues over the edge is unknown.
+func unconfirmedReach(edges []asset.Edge, hops map[string]int) map[string]bool {
+	out := map[string]bool{}
+	for i := range edges {
+		e := &edges[i]
+		if !graphschema.EdgeUnconfirmed(e.Properties) {
+			continue
+		}
+		if _, reached := hops[e.SrcID]; reached {
+			out[e.DstID] = true
+		}
+		if inheritReverseEdgeTypes[e.EdgeType] {
+			if _, reached := hops[e.DstID]; reached {
+				out[e.SrcID] = true
+			}
+		}
+	}
+	return out
 }
 
 // signalsFor overlays the topology-derived fields onto a resource's finding-derived
@@ -231,6 +258,7 @@ const (
 	reachWhyUncorrelated    = "it was first seen after the last correlation sweep, which has not drawn its edges yet"
 	reachWhyBehindUnread    = "a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance"
 	reachWhyEKSTrustUnread  = "pods of an EKS cluster no Kubernetes connector reads can assume it"
+	reachWhyUnconfirmed     = "a reachable workload is linked to it only by an edge its latest sweep did not re-read (an earlier deployment's image, or its unresolved container's)"
 	reachWhyBeyondDepth     = "it is reached only past the depth the graph measures"
 	reachWhyEdgesIncomplete = "the graph's edge read was incomplete this rebuild"
 	reachWhySweepStale      = "the correlation sweep behind the graph is stale"
@@ -249,6 +277,8 @@ func (o reachOverlay) unmeasuredWhy(id string) string {
 		return reachWhyBehindUnread
 	case o.eksTrustUnread[id]:
 		return reachWhyEKSTrustUnread
+	case o.unconfirmedReach[id]:
+		return reachWhyUnconfirmed
 	}
 	return ""
 }
@@ -271,6 +301,9 @@ func internetHops(edges []asset.Edge) (map[string]int, int) {
 	seedDepth := make(map[string]int)
 	identitySeedsDropped := 0
 	for _, e := range edges {
+		if graphschema.EdgeUnconfirmed(e.Properties) {
+			continue // neither running nor stopped: unconfirmedReach says so
+		}
 		switch {
 		case e.EdgeType == "exposed_to_internet":
 			if graphschema.IsIdentityType(e.SrcType) {

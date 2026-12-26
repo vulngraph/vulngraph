@@ -11,10 +11,31 @@ import (
 // the images the sweep did resolve. Absent, every edge was re-read.
 const RunningImageIDsKey = "running_image_ids"
 
-// BlastUnconfirmedNote is why a blast walk holding such a workload counts a
-// lower bound: the walk follows only the edges its latest sweep re-read.
+// PropConfirmed is the edge property, and rel column, an edge type declaring
+// ConfirmedBy carries: "false" when UnconfirmedEdge, "true" otherwise.
+const PropConfirmed = "confirmed"
+
+// EdgeUnconfirmed reports an edge whose properties mark it unconfirmed.
+func EdgeUnconfirmed(props map[string]string) bool { return props[PropConfirmed] == "false" }
+
+// ConfirmedRels are the rel tables carrying PropConfirmed, sorted.
+func ConfirmedRels() []string {
+	var out []string
+	for _, r := range Rels {
+		for _, p := range r.Props {
+			if p.Name == PropConfirmed {
+				out = append(out, r.Name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// BlastUnconfirmedNote is why a blast walk holding either end of an
+// unconfirmed edge counts a lower bound: the walk does not follow the edge.
 const BlastUnconfirmedNote = "a workload's running images were not all resolved: an image only an earlier deployment " +
-	"linked is not counted as running, and the unresolved container's image is unknown"
+	"linked is not counted as running or as run, and the unresolved container's image is unknown"
 
 // confirmedByType maps each edge type declaring ConfirmedBy to its key.
 var confirmedByType = func() map[string]string {
@@ -40,11 +61,18 @@ func ConfirmedByKeys() []string {
 	return out
 }
 
+// DeclaresConfirmedBy reports an edge type whose edges carry PropConfirmed.
+func DeclaresConfirmedBy(edgeType string) bool {
+	_, ok := confirmedByType[edgeType]
+	return ok
+}
+
 // UnconfirmedEdge reports an edge of edgeType to dstID that its source's
 // latest sweep did not re-read: the source (metadata srcMeta) carries the
 // type's ConfirmedBy key and dstID is not among the ids it lists. Such an edge
 // is an earlier deployment's or the unresolved container's, and which is
-// unknown, so the graph neither loads it as running nor walks it.
+// unknown, so the graph loads it marked PropConfirmed "false" and walks it as
+// neither running nor stopped.
 func UnconfirmedEdge(edgeType string, srcMeta map[string]string, dstID string) bool {
 	key, ok := confirmedByType[edgeType]
 	if !ok {

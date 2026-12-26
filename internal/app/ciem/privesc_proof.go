@@ -205,15 +205,19 @@ type proofIndex struct {
 	// everything: a chain inside their account is moot.
 	identityAdmin map[string]bool
 	// external are principals outside the sweep that another connector
-	// already read (AnalyzeIAMAssetsWith): their read trust policy refutes
-	// an sts:AssumeRole target as one in the sweep does (trustRefuses).
+	// read recently, in a sync that completed (AnalyzeIAMAssetsWith): their
+	// read trust policy refutes an sts:AssumeRole target as one in the sweep
+	// does (trustRefuses).
 	external map[string]asset.Asset
+	// externalStale says, for a stored principal whose trust policy was read
+	// but cannot refute, why (ExternalReads.refutationGap).
+	externalStale map[string]string
 }
 
 func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier, perms map[string][]EffectivePermission) *proofIndex {
 	idx := &proofIndex{byID: map[string]asset.Asset{}, tiers: tiers, perms: perms,
 		roleAccounts: map[string]bool{}, escalates: map[string]bool{}, identityAdmin: map[string]bool{},
-		external: map[string]asset.Asset{}}
+		external: map[string]asset.Asset{}, externalStale: map[string]string{}}
 	for _, a := range assets {
 		if isIAMAsset(a.Type) {
 			idx.byID[a.ID] = a

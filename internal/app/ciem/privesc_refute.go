@@ -115,6 +115,8 @@ func (pp pendingProof) gaps(idx *proofIndex) []string {
 		if !inSweep {
 			switch ext, read := idx.external[t]; {
 			case idx.trustRefuses(pp.rule, t, pp.source):
+			case idx.externalStale[t] != "":
+				out = append(out, t+": "+idx.externalStale[t])
 			case read && ext.Metadata["trust_policy"] != "":
 				out = append(out, t+" is in another account, and its trust policy, read by its own connector, does not refuse this principal")
 			default:

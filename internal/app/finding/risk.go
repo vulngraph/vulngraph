@@ -54,11 +54,11 @@ type ResourceSignals struct {
 //
 // The latest row of each finding decides its resource, type and resolution:
 // resource_id is argMax'd, never a group key, so a finding that moved off a
-// resource does not keep counting there while its stale rows linger. The
-// direct half groups by id alone, under any source, as OpenPrivescCounts and
-// the hydrated readers do, so the graph's privesc count agrees with theirs.
-// The supply-chain halves filter on one source, where (source, id) is the
-// same key and keeps the aggregation in table order.
+// resource does not keep counting there while its stale rows linger, and the
+// graph's privesc count agrees with OpenPrivescCounts. Every half groups by
+// (source, id), the table's sort key, so the aggregation stays in order: a
+// finding id is DeterministicID(check, resource) under the one producer that
+// writes it, so it never crosses sources.
 //
 // Two signal sources are unioned:
 //  1. Direct: finding.resource_id → asset (CSPM, nuclei, CIEM)
@@ -83,7 +83,7 @@ type ResourceSignals struct {
 // is correct for those rows too, not just future writes.
 const signalsByResource = `
 -- Direct signals: the latest resource_id matches the asset directly.
--- Inner query collapses RMT versions per id; outer aggregates per resource.
+-- Inner query collapses RMT versions per (source, id); outer aggregates per resource.
 SELECT resource_id,
     max(max_score)                      AS max_score,
     max(has_kev)                        AS has_kev,
@@ -103,10 +103,9 @@ FROM (
             argMax(type, synced_at)     AS type,
             argMax(severity, synced_at) AS severity
         FROM findings
-        WHERE ` + NotAlertOnlyCond + `
-        GROUP BY id
-        HAVING cur_resource != ''
-            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        WHERE resource_id != '' AND ` + NotAlertOnlyCond + `
+        GROUP BY source, id
+        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,
@@ -133,10 +132,9 @@ INNER JOIN (
     FROM (
         SELECT id, argMax(resource_id, synced_at) AS cur_resource
         FROM findings
-        WHERE source = 'supply_chain'
+        WHERE resource_id != '' AND source = 'supply_chain'
         GROUP BY source, id
-        HAVING cur_resource != ''
-            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,
@@ -176,11 +174,10 @@ FROM (
             argMax(resource_id, synced_at) AS cur_resource,
             argMax(check_id, synced_at) AS latest_check_id
         FROM findings
-        WHERE source = 'supply_chain'
+        WHERE resource_id != '' AND source = 'supply_chain'
             AND check_id LIKE 'CVE-%'
         GROUP BY source, id
-        HAVING cur_resource != ''
-            AND argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
+        HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
     ) legacy
     LEFT JOIN (
         SELECT id,

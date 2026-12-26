@@ -30,6 +30,11 @@ type TerminalAsset struct {
 	ID        string
 	AssetType string
 	Region    string
+	// ReplacedBy, on a Superseded id, are the ids the same resource is now
+	// emitted under, so the sync carries the old id's findings' suppressions
+	// and alert episodes to the new ones. Empty when the collector does not
+	// know them.
+	ReplacedBy []string
 }
 
 // OCITerminalStates names, per Oracle asset type, the lifecycle state in which

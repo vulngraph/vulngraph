@@ -180,11 +180,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	switch {
 	case verdict.Refuse:
 		rec := s.fidelity.recordRefusal(cand, verdict.Reason, now.Unix())
-		if p := refusalRecordPath(s.snapshotPath); p != "" {
-			if perr := writeRefusalRecord(p, rec); perr != nil {
-				logger.Warn().Err(perr).Msg("graphstore: failed to persist the fidelity-gate refusal — a crash before the next sweep would restart the repeat clock (case 4)")
-			}
-		}
+		s.saveRefusal(ctx, rec)
 		logger.Error().
 			Str("reason", verdict.Reason).
 			Int("candidate_assets", cand.Assets).
@@ -240,7 +236,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			// after a warm start, where the snapshot seeds a digest that then matches and
 			// no full rebuild ever runs to set the baseline.
 			s.fidelity.publishedShape(cand)
-			clearRefusalRecord(refusalRecordPath(s.snapshotPath))
+			s.clearRefusal(ctx)
 			s.recordLoad(loadVersion)
 			s.recordSyncPath(syncPathNoop, time.Since(start))
 			logger.Info().Uint64("topo_digest", dig.Topo).Dur("elapsed", time.Since(start)).
@@ -278,7 +274,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			s.lastBuiltAt.Store(time.Now().UnixNano())
 			s.reachUntil.Store(reachClaimUntil(edgeRes.ExposureSweptAt))
 			s.fidelity.publishedShape(cand)
-			clearRefusalRecord(refusalRecordPath(s.snapshotPath))
+			s.clearRefusal(ctx)
 			s.recordLoad(loadVersion)
 			s.recordSyncPath(syncPathSignals, time.Since(start))
 			return nil
@@ -390,6 +386,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			logger.Warn().Err(snapErr).Msg("graphstore: snapshot write failed")
 		} else {
 			logger.Debug().Str("path", s.snapshotPath).Msg("graphstore: snapshot written")
+			s.publishSnapshot(ctx, snap)
 		}
 		phases.mark(phaseSnapshot)
 	}
@@ -404,7 +401,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// reason the digest is: a baseline for a graph that never went live would let the
 	// gate compare against something nobody is serving.
 	s.fidelity.publishedShape(cand)
-	clearRefusalRecord(refusalRecordPath(s.snapshotPath))
+	s.clearRefusal(ctx)
 	// Store the digest only now, after the swap succeeded — a failed rebuild must
 	// retry, not latch a digest for a graph it never loaded. Skipped when the digest
 	// could not be computed, so the next sweep rebuilds rather than comparing against

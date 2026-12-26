@@ -224,6 +224,14 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if graphDB != nil {
 		defer graphDB.Close()
 		graphDB.WithPackageInventory(explore.NewCHRepo(ch).WithDeletionVerifier(assetSvc), assetSvc)
+		graphDB.WithRefusalStore(graphstore.NewPGRefusalRepo(pool))
+		mirror, err := snapshotMirror(ctx, getenv)
+		if err != nil {
+			return fmt.Errorf("worker: %w", err)
+		}
+		if mirror != nil {
+			graphDB.WithSnapshotMirror(mirror)
+		}
 	}
 	if msg := workerGraphOffWarning(getenv); msg != "" {
 		log.FromContext(ctx).Warn().Msg(msg)
@@ -650,7 +658,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		} else {
 			// No usable snapshot (first boot, corrupt, or schema bump): do the full
 			// rebuild inline so the readiness probe has a graph to serve.
-			log.FromContext(ctx).Info().Err(snapErr).Msg("worker: snapshot unavailable — loading from ClickHouse")
+			log.FromContext(ctx).Info().Err(snapErr).Str("snapshot_source", "rebuild").Msg("worker: snapshot unavailable — loading from ClickHouse")
 			if err := syncFn.Sync(ctx); err != nil {
 				log.FromContext(ctx).Warn().Err(err).Msg("worker: initial graph engine sync failed — retrying in background")
 			}

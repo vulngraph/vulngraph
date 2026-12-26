@@ -213,7 +213,11 @@ or makes the gate's own memory durable.
    snapshot (`fidelity_persist.go`), written on every refusal, cleared on every publish,
    and restored by `LoadFromSnapshot` before the snapshot read. Deliberately not gated
    by `SchemaVersion`. A decode or read failure fails open into "nothing pending" —
-   one more refused sweep, never a false publish.
+   one more refused sweep, never a false publish. *2026-12 amendment:* the record moved
+   to the one-row Postgres table `graph_fidelity_refusal` (migration 00060,
+   `repo_refusal.go`), because a replacement task does not inherit the file beside the
+   snapshot. Same semantics: written on every refusal, cleared on every publish, read
+   by `LoadFromSnapshot`, failing open.
 
 The gate's memory is now split: `seedBaseline` (arms the Layer-2 comparison point
 only) versus `publishedShape` (arms the baseline and clears any pending refusal).

@@ -591,6 +591,17 @@ type GithubRepoDerivation struct {
 	StoredAt          time.Time
 }
 
+type GraphFidelityRefusal struct {
+	ID            int16
+	Assets        int32
+	TotalEdges    int32
+	EdgesByType   []byte
+	DeclineStreak int32
+	RefusedAt     time.Time
+	Reason        string
+	UpdatedAt     time.Time
+}
+
 type ImageScanState struct {
 	Digest      string
 	ScannedAt   pgtype.Timestamptz

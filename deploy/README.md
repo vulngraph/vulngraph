@@ -591,6 +591,74 @@ docs and that run do not settle, so confirm them on your service before relying 
   provider as `clickhouse_postgres_private_endpoint`, provider 3.45.0 or later, in beta). The IP
   filter and backup settings are not in Terraform; set them in the console or API.
 
+### Graph snapshot in S3
+
+The worker keeps its graph in memory and writes a warm-start snapshot after each
+full rebuild (`GRAPH_SNAPSHOT_PATH`). On a platform whose replacement task starts
+with empty storage, such as ECS on Fargate, that file is lost on every deploy and
+the graph is rebuilt from ClickHouse, which takes minutes. Set
+`GRAPH_SNAPSHOT_S3_BUCKET` (and optionally `GRAPH_SNAPSHOT_S3_PREFIX`, default
+`graph/`, and `GRAPH_SNAPSHOT_S3_REGION`) to keep a copy in S3; Docker Compose and
+the Helm chart with its volume do not need it. See
+[configuration](../docs/configuration.md) for each variable.
+
+How it works:
+
+- After a full rebuild the worker uploads the snapshot as
+  `<prefix>snapshot-<sha256>.gz` (streamed from disk, with an S3-verified SHA-256
+  checksum and `If-None-Match: *`), then points `<prefix>manifest.json` at it
+  with a conditional PUT (`If-Match` on the ETag it read, or `If-None-Match: *` for
+  the first one). Two writers racing produce one manifest, and an older build never
+  replaces a newer one. A failed upload is logged and the graph keeps serving.
+- At startup the worker reads the manifest, downloads the object to a temporary
+  file, checks its size and SHA-256 against the manifest and only then moves it
+  into place. The snapshot then passes the same checks as a local one: a different
+  `SchemaVersion` or a build older than 24 hours is rejected. Any rejection, or S3
+  being unreachable, falls back to the ClickHouse rebuild; a bad snapshot is never
+  served. The worker logs `snapshot_source` (`s3`, `local` or `rebuild`) and
+  `snapshot_age`.
+- The worker never deletes objects. Superseded `snapshot-*.gz` objects are left to
+  a lifecycle rule (expire them after about 7 days; with versioning on, also expire
+  noncurrent versions).
+
+The worker's task role needs (placeholders: `<bucket>`, `<prefix>` such as
+`graph/`, `<key-arn>`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "GraphSnapshotObjects",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::<bucket>/<prefix>*"
+    },
+    {
+      "Sid": "GraphSnapshotList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::<bucket>",
+      "Condition": { "StringLike": { "s3:prefix": ["<prefix>*"] } }
+    },
+    {
+      "Sid": "GraphSnapshotKMS",
+      "Effect": "Allow",
+      "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+      "Resource": "<key-arn>"
+    }
+  ]
+}
+```
+
+The KMS statement is needed only when the bucket encrypts with SSE-KMS (a customer
+key, either the bucket default or `GRAPH_SNAPSHOT_KMS_KEY_ID`); with SSE-S3, leave it
+out. `s3:ListBucket` makes S3 answer a missing manifest with 404, which the worker
+reads as "nothing published yet"; without it S3 answers 403 and the worker logs a
+restore failure and rebuilds from ClickHouse. No other role needs access: the
+snapshot holds the whole graph topology. Keep the bucket private and deny non-TLS
+access.
+
 ### Container memory limits
 
 A container has no cgroup memory limit unless the platform sets one. Without it

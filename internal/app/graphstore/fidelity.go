@@ -68,8 +68,8 @@ package graphstore
 //    last, confirm a ramp rather than a step and publish the latest one.
 //
 // (Case 4 — a crash between a refusal and its repeat wiping this state — is
-// handled in fidelity_persist.go: the refused shape, decline streak and wall
-// clock are persisted next to the topology snapshot.)
+// handled in repo_refusal.go: the refused shape, decline streak and wall
+// clock are persisted in Postgres, where a replacement task also sees them.)
 
 import (
 	"fmt"
@@ -344,7 +344,7 @@ type fidelityState struct {
 // LoadFromSnapshot: the snapshot's shape is the last known-good baseline, but
 // bootstrapping that is not the same claim as "a fresh decision just resolved"
 // — a refusal from before a crash is a separate question, restored
-// independently by fidelity_persist.go's rearm, and seedBaseline must not
+// independently by repo_refusal.go's rearm, and seedBaseline must not
 // clobber it (compare publishedShape, which deliberately does).
 func (f *fidelityState) seedBaseline(s fidelityShape) {
 	f.mu.Lock()
@@ -362,7 +362,7 @@ func (f *fidelityState) publishedShape(s fidelityShape) {
 	f.baseline, f.refused, f.declineStreak = s, nil, 0
 }
 
-// refusalRecord is the durable form of a pending refusal (see fidelity_persist.go):
+// refusalRecord is the durable form of a pending refusal (see repo_refusal.go):
 // small enough to write on every refusal, and independent of SchemaVersion — it
 // describes counts and a timestamp, not the graph engine DDL or the loading set. recordRefusal
 // returns one so the caller can persist it without a second lock round-trip.
@@ -423,7 +423,7 @@ func (f *fidelityState) recordRefusal(s fidelityShape, reason string, nowUnix in
 	return refusalRecord{Shape: s, DeclineStreak: f.declineStreak, RefusedUnix: f.lastRefusalUnix, Reason: reason}
 }
 
-// rearmRefusal restores a pending refusal persisted before a crash (fidelity_persist.go).
+// rearmRefusal restores a pending refusal persisted before a crash (repo_refusal.go).
 // Called once, at startup, after seedBaseline — never after publishedShape, which
 // deliberately clears this same state for a fresh decision.
 func (f *fidelityState) rearmRefusal(rec refusalRecord) {

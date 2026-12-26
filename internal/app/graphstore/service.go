@@ -106,10 +106,12 @@ type Service struct {
 	packageSeeds           atomic.Pointer[packageSeedSet]
 	mu                     sync.RWMutex
 	db                     GraphEngine
-	newEngine              EngineFactory // opens every replacement graph
-	replacementBytes       int64         // cold-start headroom for a replacement engine: nothing published to measure
-	snapshotPath           string        // GRAPH_SNAPSHOT_PATH; empty = snapshots disabled
-	synced                 atomic.Bool   // true once the first full sync has completed
+	newEngine              EngineFactory  // opens every replacement graph
+	replacementBytes       int64          // cold-start headroom for a replacement engine: nothing published to measure
+	snapshotPath           string         // GRAPH_SNAPSHOT_PATH; empty = snapshots disabled
+	snapshotMirror         SnapshotMirror // GRAPH_SNAPSHOT_S3_BUCKET; nil = the local file only
+	refusals               refusalStore   // the pending fidelity refusal across restarts; nil = memory only
+	synced                 atomic.Bool    // true once the first full sync has completed
 	// lastLoadVersion and lastLoadAt describe the last successful read of the
 	// whole load set, whichever path it then took: the load-set marker version
 	// read BEFORE that read, and when it finished. See SyncIfLoadSetChanged.

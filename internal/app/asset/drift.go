@@ -64,6 +64,9 @@ type DriftEvent struct {
 	OldValue string `json:"old_value,omitempty"` // previous state (for changes)
 	NewValue string `json:"new_value,omitempty"` // current state
 	Field    string `json:"field,omitempty"`     // what field changed
+	// FirstRecorded marks a name change from a placeholder (PlaceholderName):
+	// the first time a name was read, not a rename.
+	FirstRecorded bool `json:"first_recorded,omitempty"`
 }
 
 // driftCreatedRaw and driftCreatedSource read an asset's own creation time
@@ -456,6 +459,9 @@ func whyDriftEvent(e DriftEvent) string {
 		case "public_ip":
 			return fmt.Sprintf("Asset's public IP changed from %q to %q — verify this reassignment was expected.", e.OldValue, e.NewValue)
 		case "name":
+			if e.FirstRecorded {
+				return fmt.Sprintf("Name %q recorded for the first time (it was known only by its id, %q) — not a rename.", e.NewValue, e.OldValue)
+			}
 			if e.ImageTagMoved() {
 				return fmt.Sprintf("The tag this image digest is referenced by changed from %q to %q — a tag was moved or the image retagged; the image content (its digest) is unchanged.", e.OldValue, e.NewValue)
 			}
@@ -552,6 +558,7 @@ func classifyHashChange(ev *DriftEvent, prevName, prevIP string) {
 		ev.Field = "name"
 		ev.OldValue = prevName
 		ev.NewValue = ev.AssetName
+		ev.FirstRecorded = PlaceholderName(ev.AssetID, prevName)
 	}
 	switch {
 	case prevIP == "" && ev.PublicIP != "":

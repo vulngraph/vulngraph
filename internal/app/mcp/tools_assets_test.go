@@ -215,7 +215,6 @@ func TestSearchAssets_Params(t *testing.T) {
 		"region":                   {map[string]any{"region": "eu-west-1"}, []string{"2", "1"}},
 		"account_id":               {map[string]any{"account_id": "111"}, []string{"4", "1"}},
 		"exposed":                  {map[string]any{"exposed": true}, []string{"3", "1"}},
-		"exposed false":            {map[string]any{"exposed": false}, []string{"4", "3", "2", "1"}},
 		"min_score":                {map[string]any{"min_score": 60}, []string{"4", "1"}},
 		"filters combine":          {map[string]any{"type": "ec2_instance", "min_score": 70}, []string{"1"}},
 		"limit":                    {map[string]any{"limit": 2}, []string{"4", "3"}},
@@ -246,7 +245,7 @@ func TestSearchAssets_RowsCarryAccountAndNoFindingCount(t *testing.T) {
 func TestSearchAssets_LimitBounds(t *testing.T) {
 	repo := testAssets()
 	h, _ := assetsHandler(repo)
-	for limit, want := range map[any]int{nil: 10, 0: 10, -3: 10, 1: 1, 50: 50, 500: 50} {
+	for limit, want := range map[any]int{nil: 10, 1: 1, 50: 50} {
 		args := map[string]any{"query": "web"}
 		if limit != nil {
 			args["limit"] = limit
@@ -266,6 +265,10 @@ func TestSearchAssets_InvalidParams(t *testing.T) {
 		"min_score negative": {"query": "web", "min_score": -1},
 		"min_score string":   {"query": "web", "min_score": "high"},
 		"limit string":       {"query": "web", "limit": "5"},
+		"limit 0":            {"query": "web", "limit": 0},
+		"limit negative":     {"query": "web", "limit": -3},
+		"limit over the max": {"query": "web", "limit": 51},
+		"exposed false":      {"query": "web", "exposed": false},
 		"region number":      {"query": "web", "region": 5},
 		"account_id list":    {"query": "web", "account_id": []string{"111"}},
 		"cursor malformed":   {"query": "web", "cursor": "not-a-cursor"},

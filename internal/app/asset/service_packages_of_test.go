@@ -60,6 +60,10 @@ func TestPackagesOf_CVEMatchable(t *testing.T) {
 	p, err := svc.PackagesOf(context.Background(), "vm/nofeed", PackagesFilter{})
 	require.NoError(t, err)
 	require.True(t, p.InventoryKnown, "a complete list on an OS without a feed is still a complete list")
+	require.Equal(t, CVEGapNoAdvisorySource, p.CVEGap, "the gap travels with the list, so its reason can be named")
+	p, err = svc.PackagesOf(context.Background(), "vm/known", PackagesFilter{})
+	require.NoError(t, err)
+	require.Empty(t, p.CVEGap)
 }
 
 // The frontend mirrors packageHostTypes as VM_TYPES; the lists must not drift.

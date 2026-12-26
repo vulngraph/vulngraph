@@ -52,22 +52,48 @@ function runningSummary(loc: AssetLocations): string {
 // Mirrors packageHostTypes in internal/app/asset/packages_of.go (TestFrontendVMTypesMatch pins them).
 const VM_TYPES = new Set(["ec2_instance", "gce_instance", "azure_vm", "oci_instance"]);
 
-// hasPackageList is true for the assets whose packages carry findings that the
-// asset's own findings never include: container images and virtual machines.
+// hasPackageList is true for the assets whose packages carry findings of their
+// own: container images and virtual machines.
 export function hasPackageList(type: string | undefined): boolean {
-  return type === "container_image" || (type !== undefined && VM_TYPES.has(type));
+  return type === "container_image" || isVM(type);
 }
+
+export function isVM(type: string | undefined): boolean {
+  return type !== undefined && VM_TYPES.has(type);
+}
+
+// HOST_OVERLAP_NOTE says how a host's package findings relate to its own: the
+// host's vulnerability findings (vm_vuln) are derived from the same advisories
+// on the same packages, so the two counts are two views of one set.
+export const HOST_OVERLAP_NOTE =
+  "These overlap the host's own findings: each host vulnerability finding (vm_vuln) is one of these advisories placed on the host or its fleet, so do not add the two counts. This view groups them by package, where the fix lands.";
 
 const BOUND_WORDS: Record<string, string> = {
   packages_truncated: "its package list was cut short",
   inventory_unknown: "no complete package inventory is recorded",
-  cve_not_matchable: "its OS has no advisory feed that matches its packages",
   coverage_gap: "some of its packages were not matched or inventoried",
 };
 
+// CVE_GAP_WORDS name each package_cve_gap behind cve_not_matchable: the gaps
+// call for different fixes, so one sentence for all of them pointed at the
+// wrong one. Mirrors cveGapPhrases in internal/app/assetctx/package_findings.go
+// (TestFrontendCVEGapWordsMatch pins them).
+const CVE_GAP_WORDS: Record<string, string> = {
+  no_source_package_names: "its inventory lists binary package names only, and the advisory feed is keyed by source package",
+  eol_distro: "its OS release is past end of life, so no further advisories are published",
+  no_advisory_source: "its OS has no advisory feed that matches its packages",
+  unknown_release: "its OS release could not be read, so no advisory set applies",
+  advisory_source_disabled: "the advisory feed for its OS is switched off in this deployment",
+  package_db_unread: "its OS package database could not be read in full",
+  scan_incomplete: "the scan stopped before reading every layer",
+};
+const CVE_GAP_UNNAMED = "its packages cannot all be matched against an advisory feed";
+
 // boundReasons says in words why a package-findings count is a lower bound.
 export function boundReasons(r: PackageFindingsRollup): string[] {
-  return r.lower_bound_reasons.map((b) => BOUND_WORDS[b] ?? b);
+  return r.lower_bound_reasons.map((b) =>
+    b === "cve_not_matchable" ? CVE_GAP_WORDS[r.cve_gap ?? ""] ?? CVE_GAP_UNNAMED : BOUND_WORDS[b] ?? b,
+  );
 }
 
 // packageFindingsSummary says what a package-findings rollup found. A lower

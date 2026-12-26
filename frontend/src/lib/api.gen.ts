@@ -3391,9 +3391,11 @@ export interface components {
             inventory_known: boolean;
             /** @description False for a VM whose OS no advisory feed fully covers: its complete package list still cannot support a "no CVEs" verdict. Images carry the same gap as a coverage finding (coverage_gap). */
             cve_matchable: boolean;
+            /** @description Why cve_matchable is false, the VM's package_cve_gap: no_source_package_names (the inventory lists binary names only and the feed is keyed by source package), eol_distro, no_advisory_source, unknown_release, advisory_source_disabled, package_db_unread or scan_incomplete. Absent when cve_matchable is true or no reason was recorded. */
+            cve_gap?: string;
             /** @description The counts are a lower bound (see lower_bound_reasons); total 0 is then unmeasured, not "no findings". */
             count_at_least: boolean;
-            /** @description Why count_at_least is true. packages_truncated: the package list was cut; inventory_unknown: not a complete observation; cve_not_matchable: the OS has no advisory feed; coverage_gap: the image has an open coverage finding (some packages were not matched or inventoried). */
+            /** @description Why count_at_least is true. packages_truncated: the package list was cut; inventory_unknown: not a complete observation; cve_not_matchable: the packages cannot all be matched against an advisory feed (cve_gap says why); coverage_gap: the image has an open coverage finding (some packages were not matched or inventoried). */
             lower_bound_reasons: ("packages_truncated" | "inventory_unknown" | "cve_not_matchable" | "coverage_gap")[];
             /** @description Suppressed findings among top; meaningful only when every top row has suppression_known. total includes suppressed findings. */
             top_suppressed_count: number;
@@ -3417,7 +3419,7 @@ export interface components {
             new_value: string;
             /** Format: date-time */
             changed_at: string;
-            /** @description A tag or metadata key no earlier sync recorded (old_value empty): it may be newly collected, so it is not a change to the resource. */
+            /** @description A tag or metadata key no earlier sync recorded (old_value empty), or a name replacing a placeholder (no name, the asset's id, or the id's last ':' part): it may be newly collected, so it is not a change to the resource. */
             first_recorded: boolean;
         };
         AssetChangeList: {
@@ -3773,6 +3775,8 @@ export interface components {
             new_value?: string;
             /** @description What field changed. */
             field?: string;
+            /** @description True on a name change from a placeholder (no name, the asset's id, or the id's last ':' part, such as a cloud account named by its number): the first time a name was read, not a rename. Absent otherwise. */
+            first_recorded?: boolean;
         };
         DriftEventList: {
             events: components["schemas"]["DriftEvent"][];
@@ -7733,11 +7737,11 @@ export interface operations {
                 environment?: "prod" | "staging" | "dev" | "unknown";
                 /** @description `confirmed` or `possible` internet exposure claim from fresh exposed_to_internet edges, or `any` (either; the same as exposed=true). */
                 exposure?: "confirmed" | "possible" | "any";
-                /** @description `true` restricts to assets with an internet exposure claim (exposure=any). */
+                /** @description `true` restricts to assets with an internet exposure claim (exposure=any). Only `true` is accepted: any other value is a 400, never "not exposed". */
                 exposed?: boolean;
-                /** @description Only assets with an open known-exploited (CISA KEV) finding. */
+                /** @description Only assets with an open known-exploited (CISA KEV) finding. Only `true` is accepted: any other value is a 400, never "not KEV". */
                 kev?: boolean;
-                /** @description Only assets with an open finding classed must_fix. */
+                /** @description Only assets with an open finding classed must_fix. Only `true` is accepted: any other value is a 400, never "not must-fix". */
                 must_fix?: boolean;
                 /** @description Only assets whose worst open finding is in this score band (page is the top band, then high, pipeline and monitor). */
                 risk_band?: "page" | "high" | "pipeline" | "monitor";

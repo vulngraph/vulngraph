@@ -429,6 +429,24 @@ test("Home counts new exposures from their own read, not the capped feed", async
   expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
 });
 
+// A capped feed of first sightings holds none of the changes; Recent changes
+// ranks the changes' own read, so the worst change still leads.
+test("Home's Recent changes show a change the capped feed left out", async () => {
+  const sighting = { ...driftData.events[0], kind: "new_asset", asset_id: "i-new", asset_name: "new-host" };
+  const change = { ...driftData.events[0], kind: "changed", asset_id: "i-moved", asset_name: "moved-host", field: "name" };
+  server.use(
+    http.get("/api/drift/events", ({ request }) => {
+      const kind = new URL(request.url).searchParams.get("kind");
+      if (kind === "new_exposure") return HttpResponse.json({ events: [], truncated: false });
+      if (kind === "changed") return HttpResponse.json({ events: [change], truncated: false });
+      return HttpResponse.json({ events: Array.from({ length: 200 }, (_, i) => ({ ...sighting, asset_id: `i-${i}` })), truncated: true });
+    }),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("moved-host")).toBeInTheDocument();
+});
+
 // A feed the server cut below the 200 limit (truncated) is a floor: the tile
 // and the Recent changes note say "+" and capped, never an exact count.
 test("Home marks a truncated drift feed as capped even below 200", async () => {

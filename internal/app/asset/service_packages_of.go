@@ -29,6 +29,9 @@ func (s *Service) PackagesOf(ctx context.Context, id string, f PackagesFilter) (
 	if packageHostTypes[a.Type] {
 		out.InventoryKnown = PackageInventoryKnown(a.Metadata)
 		out.CVEMatchable = a.Metadata[MetaPackageCVEMatchable] == "true"
+		if !out.CVEMatchable {
+			out.CVEGap = a.Metadata[MetaPackageCVEGap]
+		}
 	}
 	return out, nil
 }

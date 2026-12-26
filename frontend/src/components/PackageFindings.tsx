@@ -1,14 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { useAssetPackageFindings } from "../lib/queries";
-import { boundReasons, packageFindingsSummary } from "../lib/locations";
+import { boundReasons, HOST_OVERLAP_NOTE, isVM, packageFindingsSummary } from "../lib/locations";
 import { ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "./ui";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 
 // PackageFindings is the image or host page's "Findings on its packages":
-// findings are keyed to the shared package asset, so the asset's own findings
-// never include them. A failed read is unknown, never a count of 0.
-export function PackageFindings({ assetId }: { assetId: string }) {
+// findings keyed to the shared package asset. An image's own findings never
+// include them. A host's do: its vm_vuln findings are derived from these same
+// advisories, placed on the host or its fleet, so the two counts overlap and
+// the card says so rather than let a reader add them. A failed read is
+// unknown, never a count of 0.
+export function PackageFindings({ assetId, assetType }: { assetId: string; assetType?: string }) {
   const q = useAssetPackageFindings(assetId);
   if (q.isLoading) return <Loading />;
   if (q.isError) {
@@ -22,6 +25,11 @@ export function PackageFindings({ assetId }: { assetId: string }) {
   return (
     <div data-testid="package-findings">
       <p className="text-[12px] text-text-2">{packageFindingsSummary(r)}</p>
+      {isVM(assetType) && r.total > 0 && (
+        <p className="mt-1 text-[11px] text-text-3" data-testid="package-findings-overlap">
+          {HOST_OVERLAP_NOTE}
+        </p>
+      )}
       {known && r.total > 0 && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-text-3">
           {SEVERITIES.filter((s) => (r.by_severity[s] ?? 0) > 0).map((s) => (

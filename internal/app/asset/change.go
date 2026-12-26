@@ -37,7 +37,19 @@ func HistoryGap(assetID, reason string) FieldChange {
 // it (a tag read added for a resource type) as a change to the resource, so
 // every surface shows it as first recorded, never as a change.
 func FirstRecorded(c FieldChange) bool {
+	if c.Field == "name" {
+		return PlaceholderName(c.AssetID, c.OldValue)
+	}
 	return c.OldValue == "" && (strings.HasPrefix(c.Field, "meta:") || strings.HasPrefix(c.Field, "tag:"))
+}
+
+// PlaceholderName reports whether name is no name at all for the asset with
+// this id: empty, the id itself (an EC2 instance before its Name tag or host
+// name was read), or the id's last ":" part (a cloud account "aws:<number>"
+// named by its number before its alias was read). Replacing it is the first
+// time a name was recorded, never a rename.
+func PlaceholderName(id, name string) bool {
+	return name == "" || name == id || strings.HasSuffix(id, ":"+name)
 }
 
 // HistoryComplete reports whether a change history holds no gap row.
@@ -180,6 +192,9 @@ func carriedUnknown(k string, next Asset) bool {
 	if _, present := next.Metadata[k]; present {
 		return false
 	}
+	if UnknownWhenAbsent(next.Type, k) {
+		return true
+	}
 	switch k {
 	case MetaInRegistryAsOf, MetaProviderAsOf:
 		return true
@@ -187,6 +202,29 @@ func carriedUnknown(k string, next Asset) bool {
 		return next.Type == "container_image" && next.Metadata[MetaInRegistry] != "true"
 	}
 	return false
+}
+
+// unknownWhenAbsentKeys are, per asset type, the metadata keys a collector
+// writes only for a value it read: a forbidden or failed request, or a sync
+// cut short by its time budget, leaves the key out, and every check reads the
+// absence as unknown. So the change log never records such a key as removed
+// ("enabled → ∅" read as Dependabot turned off). The GitHub collector pins its
+// keys to this list (internal/collect/github).
+var unknownWhenAbsentKeys = map[string][]string{
+	"github_repo": {
+		"secret_scanning", "secret_scanning_push_protection", "dependabot_alerts", "has_security_policy",
+		"deploy_keys_write", "allow_forking", "code_security",
+		"review_missing", "review_admins_exempt", "review_stale_kept", "force_push_allowed",
+		"status_checks_missing", "ruleset_bypass_present",
+		"ruleset_coverage", "ruleset_rule_types", "ruleset_bypass_actors",
+	},
+	"github_app_installation": {"third_party_high_risk_write", "third_party_all_repos_write", "third_party_suspended"},
+}
+
+// UnknownWhenAbsent reports whether metadata key k of an asset of this type
+// is written only when read, so its absence means not read, never removed.
+func UnknownWhenAbsent(assetType, k string) bool {
+	return slices.Contains(unknownWhenAbsentKeys[assetType], k)
 }
 
 // diffMaps returns the union of keys whose values differ between two maps,

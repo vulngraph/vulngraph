@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -117,13 +118,60 @@ func TestGetAssetSummary_Facets(t *testing.T) {
 }
 
 func TestGetDSPMSummary_LensAddsStores(t *testing.T) {
-	stores := explore.Result{Nodes: []explore.Node{{ID: "arn:aws:s3:::data", Type: "s3_bucket"}, {ID: "dataclass:pii", Type: "data_class"}}}
+	stores := explore.Result{Nodes: []explore.Node{{ID: "arn:aws:s3:::data", Type: "s3_bucket"}, {ID: "dataclass:pii", Type: "data_class"}},
+		Edges: []explore.Edge{{SrcID: "arn:aws:s3:::data", DstID: "dataclass:pii", EdgeType: "ContainsData"}}}
 	h := newHandler().WithDSPMSummary(fakeRunner{res: stores, log: &reads{}}).WithCypherLimit(unlimited{})
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_dspm_summary", map[string]any{"lens": "public-confirmed"}))
 	require.Equal(t, "public-confirmed", got["lens"])
-	require.Len(t, got["stores"].(map[string]any)["nodes"], 2)
+	require.Len(t, got["stores"], 1)
+	require.Len(t, got["classes"], 1)
 	require.Contains(t, got, "summary")
 	requireRPCError(t, callTool(t, viewerCtx(), h, "get_dspm_summary", map[string]any{"lens": "everything"}), codeInvalidParams)
+}
+
+// lens=all over the response cap showed nothing, not even the summary: the
+// ranking is handed over limit stores at a time, and every store of it is
+// reachable by following next_cursor.
+func TestGetDSPMSummary_PagesTheLensStores(t *testing.T) {
+	var res explore.Result
+	for i := range 5 {
+		id := fmt.Sprintf("store-%d", i)
+		res.Nodes = append(res.Nodes, explore.Node{ID: id, Type: "s3_bucket"})
+		res.Edges = append(res.Edges, explore.Edge{SrcID: id, DstID: "dataclass:pii", EdgeType: "ContainsData"})
+	}
+	res.Nodes = append(res.Nodes, explore.Node{ID: "dataclass:pii", Type: "data_class"})
+	h := newHandler().WithDSPMSummary(fakeRunner{res: res, log: &reads{}}).WithCypherLimit(unlimited{})
+
+	var seen []string
+	args := map[string]any{"lens": "all", "limit": 2}
+	for range 5 {
+		got := fencedBody(t, callTool(t, viewerCtx(), h, "get_dspm_summary", args))
+		require.Contains(t, got, "summary")
+		require.EqualValues(t, 5, got["ranked_stores"])
+		for _, s := range got["stores"].([]any) {
+			seen = append(seen, s.(map[string]any)["id"].(string))
+		}
+		require.Len(t, got["edges"], len(got["stores"].([]any)), "each page carries its own stores' edges only")
+		next, ok := got["next_cursor"].(string)
+		if !ok {
+			break
+		}
+		args["cursor"] = next
+	}
+	require.Equal(t, []string{"store-0", "store-1", "store-2", "store-3", "store-4"}, seen)
+
+	for name, bad := range map[string]map[string]any{
+		"limit 0":             {"lens": "all", "limit": 0},
+		"limit over the max":  {"lens": "all", "limit": maxDSPMStoreLimit + 1},
+		"cursor not a rank":   {"lens": "all", "cursor": "abc"},
+		"cursor negative":     {"lens": "all", "cursor": "-1"},
+		"limit without lens":  {"limit": 5},
+		"cursor without lens": {"cursor": "2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRPCError(t, callTool(t, viewerCtx(), h, "get_dspm_summary", bad), codeInvalidParams)
+		})
+	}
 }
 
 func TestListSavedQueries_RunHistory(t *testing.T) {

@@ -6,6 +6,7 @@ import { scoreTone } from "../lib/format";
 import { findingsListSearch } from "../lib/findingLinks";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { DriftAnalysisPanel } from "../components/DriftAnalysisPanel";
+import { driftKindCount, type DriftKind, type KindCount } from "../lib/driftCounts";
 
 // /api/drift/events is limit-capped server-side (default 200, max 500 —
 // internal/app/asset/drift.go). When the response is exactly the requested
@@ -25,6 +26,10 @@ const KIND_CONFIG: Record<string, { label: string; color: string; bg: string; ic
   removed_exposure: { label: "No longer exposed", color: "text-emerald", bg: "bg-emerald/10", icon: "✓" },
   changed:          { label: "Changed",        color: "text-amber",      bg: "bg-amber/10",      icon: "~" },
 };
+
+// A changed event whose old name was a placeholder (the id): the first name
+// read, not a rename to confirm.
+const FIRST_RECORDED = { label: "Name recorded", color: "text-text-2", bg: "bg-surface-3", icon: "+" };
 
 const KIND_EMPTY: Record<Exclude<DriftKindFilter, "all">, string> = {
   new_asset: "No first sightings",
@@ -65,6 +70,20 @@ function providerColor(p: string): string {
 
 type DriftKindFilter = "all" | "new_asset" | "changed" | "new_exposure" | "removed_exposure";
 
+// KindChip is one kind's count in the summary strip: "+" when its own read was
+// cut, "?" while that read is missing, and nothing for a known 0.
+function KindChip({ count, icon, label, color }: { count: KindCount; icon: string; label: string; color: string }) {
+  if (!count.known) {
+    return (
+      <span title={`${label}: not counted yet (its own read is loading or failed)`}>
+        <span className={`${color} font-medium`}>{icon}?</span> {label}
+      </span>
+    );
+  }
+  if (count.n === 0) return null;
+  return <span><span className={`${color} font-medium`}>{icon}{count.n}{count.atLeast ? "+" : ""}</span> {label}</span>;
+}
+
 export function Drift() {
   const [since, setSince] = useState("24h");
   const [kindFilter, setKindFilter] = useState<DriftKindFilter>("all");
@@ -76,10 +95,16 @@ export function Drift() {
   // a capped feed of first sightings holds none of the rarer kinds.
   const kindQuery = useDriftEvents(since, kindFilter === "all" ? undefined : kindFilter, kindFilter !== "all");
 
-  const newCount     = events.filter(e => e.kind === "new_asset").length;
-  const changedCount = events.filter(e => e.kind === "changed").length;
-  const exposedCount = events.filter(e => e.kind === "new_exposure").length;
-  const removedCount = events.filter(e => e.kind === "removed_exposure").length;
+  // A capped feed fills with the most numerous kind, so each kind's chip is
+  // counted from its own read then, never from the page.
+  const capped = Boolean(data?.truncated) || events.length >= DRIFT_EVENTS_LIMIT;
+  const kindReads = {
+    new_asset: useDriftEvents(since, "new_asset", capped),
+    changed: useDriftEvents(since, "changed", capped),
+    new_exposure: useDriftEvents(since, "new_exposure", capped),
+    removed_exposure: useDriftEvents(since, "removed_exposure", capped),
+  };
+  const countOf = (kind: DriftKind) => driftKindCount(kind, data, capped, kindReads[kind].data);
 
   const visibleEvents = kindFilter === "all" ? events : kindQuery.data?.events ?? [];
   const kindLoading = kindFilter !== "all" && kindQuery.isLoading;
@@ -133,12 +158,12 @@ export function Drift() {
         </div>
         {!isLoading && !isError && events.length > 0 && (
           <div className="flex gap-3 text-[11px] text-text-3">
-            {newCount > 0 && <span><span className="text-teal font-medium">+{newCount}</span> new</span>}
-            {changedCount > 0 && <span><span className="text-amber font-medium">~{changedCount}</span> changed</span>}
-            {exposedCount > 0 && <span><span className="text-red font-medium">⚠{exposedCount}</span> exposed</span>}
-            {removedCount > 0 && <span><span className="text-emerald font-medium">✓{removedCount}</span> removed</span>}
+            <KindChip count={countOf("new_asset")} icon="+" label="new" color="text-teal" />
+            <KindChip count={countOf("changed")} icon="~" label="changed" color="text-amber" />
+            <KindChip count={countOf("new_exposure")} icon="⚠" label="exposed" color="text-red" />
+            <KindChip count={countOf("removed_exposure")} icon="✓" label="removed" color="text-emerald" />
             <span className="text-text-3">
-              {data?.truncated || events.length >= DRIFT_EVENTS_LIMIT
+              {capped
                 ? `${events.length}+ changes (capped)`
                 : `${events.length} total changes`}
             </span>
@@ -176,7 +201,7 @@ export function Drift() {
 
       <div className="space-y-2">
         {visibleEvents.map((ev, i) => {
-          const cfg = KIND_CONFIG[ev.kind] ?? KIND_CONFIG.new_asset;
+          const cfg = ev.first_recorded ? FIRST_RECORDED : KIND_CONFIG[ev.kind] ?? KIND_CONFIG.new_asset;
           const hasFindings = ev.findings_count > 0;
           return (
             <div

@@ -68,6 +68,41 @@ test("a full page of drift events reads as capped, not a total", async () => {
   expect(await screen.findByText("200+ changes (capped)")).toBeInTheDocument();
 });
 
+// A capped feed of first sightings holds no changes; the changed chip comes
+// from the changed kind's own read, so the changes are counted, not dropped.
+test("a capped feed counts each kind from its own read", async () => {
+  const many = Array.from({ length: 200 }, (_, i) => ({ ...ev, asset_id: `i-${i}`, asset_name: `host-${i}` }));
+  const changed = Array.from({ length: 3 }, (_, i) => ({ ...ev, kind: "changed", asset_id: `c-${i}`, field: "name" }));
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/drift/events", ({ request }) => {
+      const kind = new URL(request.url).searchParams.get("kind");
+      if (kind === "changed") return HttpResponse.json({ events: changed, truncated: false });
+      if (kind === "new_asset") return HttpResponse.json({ events: many, truncated: true });
+      if (kind) return HttpResponse.json({ events: [], truncated: false });
+      return HttpResponse.json({ events: many, truncated: true });
+    }),
+  );
+
+  renderApp("/investigate/drift");
+
+  expect(await screen.findByText("~3")).toBeInTheDocument();
+  expect(screen.getByText("+200+")).toBeInTheDocument();
+});
+
+test("a name read for the first time is labelled as recorded, not changed", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/drift/events", () =>
+      HttpResponse.json({ events: [{ ...ev, kind: "changed", field: "name", old_value: "i-1", new_value: "web", first_recorded: true }] }),
+    ),
+  );
+
+  renderApp("/investigate/drift");
+
+  expect(await screen.findByText(/Name recorded/)).toBeInTheDocument();
+});
+
 test("a failed findings lookup reads as unknown, not as no findings", async () => {
   server.use(
     meHandler("viewer"),

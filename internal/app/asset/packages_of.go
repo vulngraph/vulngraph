@@ -17,6 +17,10 @@ var packageHostTypes = map[string]bool{
 	"ec2_instance": true, "gce_instance": true, "azure_vm": true, "oci_instance": true,
 }
 
+// IsPackageHost reports whether the type is a virtual machine whose package
+// list is its OS inventory.
+func IsPackageHost(assetType string) bool { return packageHostTypes[assetType] }
+
 // HasPackageList reports whether assets of the type have a package list: a
 // container image or a virtual machine.
 func HasPackageList(assetType string) bool {
@@ -48,4 +52,7 @@ type InstalledPackages struct {
 	// cannot support a "no CVEs" verdict. Images carry their own gap as a
 	// coverage finding, so it is true for them.
 	CVEMatchable bool
+	// CVEGap is why CVEMatchable is false (MetaPackageCVEGap, a CVEGap*
+	// value); "" when it is true or the collector named no reason.
+	CVEGap string
 }

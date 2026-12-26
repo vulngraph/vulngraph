@@ -63,6 +63,9 @@ func planFor(input string) plan {
 
 // planARN maps an ARN to its asset. An STS assumed-role session ARN names a
 // temporary session, never an asset: it collapses to the role it assumed.
+// Any other ARN matches the asset keyed by it, or the asset keyed by its
+// resource id alone (an EC2 instance is "i-…", a security group "sg-…"), as
+// the Assets search matches it.
 func planARN(p plan, arn string) plan {
 	parts := strings.SplitN(arn, ":", 6)
 	if len(parts) == 6 && parts[2] == "sts" && strings.HasPrefix(parts[5], "assumed-role/") {
@@ -84,7 +87,33 @@ func planARN(p plan, arn string) plan {
 		}
 	}
 	p.lookups = []lookup{idLookup(MatchARN, arn)}
+	if l, ok := arnResourceLookup(parts, arn); ok {
+		p.lookups = append(p.lookups, l)
+	}
 	return p
+}
+
+// arnResourceLookup matches the asset keyed by the ARN's resource id, in the
+// ARN's own account, so arn:aws:iam::111:role/deploy never finds another
+// account's "deploy". An S3 ARN names no account; its bucket name is matched
+// among buckets only. Any other ARN without an account gets no such lookup.
+// Mirrors asset.arnPred, the Assets search.
+func arnResourceLookup(parts []string, arn string) (lookup, bool) {
+	res, ok := asset.ARNResourceID(arn)
+	if !ok || len(parts) < 6 {
+		return lookup{}, false
+	}
+	account, service := parts[4], strings.ToLower(parts[2])
+	var accept func(asset.Asset) bool
+	switch {
+	case account != "":
+		accept = func(a asset.Asset) bool { return a.ID == res && a.AccountID == account }
+	case service == "s3":
+		accept = func(a asset.Asset) bool { return a.ID == res && a.Type == "s3_bucket" }
+	default:
+		return lookup{}, false
+	}
+	return lookup{matchType: MatchARN, conf: ConfExact, ids: []string{res}, accept: accept}, true
 }
 
 func planIP(p plan, addr netip.Addr) plan {

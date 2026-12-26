@@ -313,6 +313,11 @@ func (b BlastRadius) Evaluate(ctx context.Context, f finding.Finding) (Factor, b
 	if err != nil {
 		return Factor{}, false, fmt.Errorf("blast radius: %w", err)
 	}
+	if c.lowerBound != "" && c.n == 0 {
+		// A floor of zero is no answer: "at least 0" read as a measured
+		// zero beside a blast radius the page calls unknown.
+		return Factor{Source: sourceBlastRadius, Detail: blastZeroFloorDetail(c.lowerBound)}, true, nil
+	}
 	if c.lowerBound != "" {
 		// A floor scores on what it reached and never on an account
 		// discount: the grants it misses may sit in any account, as a

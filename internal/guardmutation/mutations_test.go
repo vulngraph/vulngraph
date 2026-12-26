@@ -16360,6 +16360,18 @@ var mutations = []Mutation{
 		Old:  "\t\tif req.SignalsOnly {\n",
 		New:  "\t\tif false && req.SignalsOnly {\n",
 		Why:  "every asset page view runs a blast walk on the worker's enrich lane, which can starve enrichment",
+		Guard: "TestFrontendCVEGapWordsMatch", Pkg: "./internal/app/assetctx",
+		File: "frontend/src/lib/locations.ts",
+		Old:  "  no_source_package_names: \"its inventory lists binary package names only, and the advisory feed is keyed by source package\",\n",
+		New:  "  no_source_package_names: \"its OS has no advisory feed that matches its packages\",\n",
+		Why:  "the asset page tells the operator of a host whose feed matched thousands of findings that its OS has no advisory feed, while get_asset_context names the binary-name gap",
+	},
+	{
+		Guard: "TestReadOnlyKeysAreUnknownWhenAbsentInTheChangeLog", Pkg: "./internal/collect/github",
+		File: "internal/app/asset/change.go",
+		Old:  "\"secret_scanning\", \"secret_scanning_push_protection\", \"dependabot_alerts\", \"has_security_policy\",",
+		New:  "\"secret_scanning\", \"secret_scanning_push_protection\", \"has_security_policy\",",
+		Why:  "a GitHub repo whose Dependabot setting a cut-short sync did not read shows in its change history as 'enabled → ∅', read as Dependabot turned off",
 	},
 }
 
@@ -16467,6 +16479,9 @@ var extraGuards = []string{
 	"TestEveryQueueDeclaresItsConcurrency",
 	"TestHeavyScanLanesAreSerial",
 	"TestHygieneCeilingChecksAreRegistered",
+	// Pins the GitHub collector's read-only metadata keys to the change log's
+	// unknownWhenAbsentKeys registry, which no source scan reaches.
+	"TestReadOnlyKeysAreUnknownWhenAbsentInTheChangeLog",
 	// Iterates hand-written row tables of real checks, not a production
 	// registry, but its rows call production predicates no source scan reaches.
 	"TestChecksNeverFireOnAbsentData",

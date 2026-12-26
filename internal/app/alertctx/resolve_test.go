@@ -24,13 +24,16 @@ func TestPlanFor_Classification(t *testing.T) {
 		normalized string
 		types      []MatchType
 	}{
-		{"arn", "arn:aws:iam::123456789012:role/admin", "arn:aws:iam::123456789012:role/admin", []MatchType{MatchARN}},
+		{"arn", "arn:aws:iam::123456789012:role/admin", "arn:aws:iam::123456789012:role/admin", []MatchType{MatchARN, MatchARN}},
+		{"ec2 instance arn", "arn:aws:ec2:us-west-2:123456789012:instance/i-0abc1234", "arn:aws:ec2:us-west-2:123456789012:instance/i-0abc1234", []MatchType{MatchARN, MatchARN}},
+		{"s3 arn names no account", "arn:aws:s3:::my-bucket", "arn:aws:s3:::my-bucket", []MatchType{MatchARN, MatchARN}},
+		{"accountless non-s3 arn matches whole only", "arn:aws:cloudfront::distribution/E1", "arn:aws:cloudfront::distribution/E1", []MatchType{MatchARN}},
 		{"assumed-role session collapses to role", "arn:aws:sts::123456789012:assumed-role/deploy/i-0abc/sess",
 			"arn:aws:iam::123456789012:role/deploy", []MatchType{MatchARN, MatchARN}},
 		{"govcloud partition kept", "arn:aws-us-gov:sts::111122223333:assumed-role/r/s",
 			"arn:aws-us-gov:iam::111122223333:role/r", []MatchType{MatchARN, MatchARN}},
 		{"federated-user is not collapsed", "arn:aws:sts::123456789012:federated-user/bob",
-			"arn:aws:sts::123456789012:federated-user/bob", []MatchType{MatchARN}},
+			"arn:aws:sts::123456789012:federated-user/bob", []MatchType{MatchARN, MatchARN}},
 		{"instance id", "i-0123456789abcdef0", "i-0123456789abcdef0", []MatchType{MatchInstanceID}},
 		{"public ipv4", "203.0.113.7", "203.0.113.7", []MatchType{MatchIP}},
 		{"ipv4-mapped ipv6 unmaps", "::ffff:10.0.0.5", "10.0.0.5", []MatchType{MatchIP}},
@@ -90,6 +93,36 @@ func TestPlanFor_Accept(t *testing.T) {
 	assert.True(t, email.accept(asset.Asset{Name: "alice@example.com"}))
 	assert.True(t, email.accept(asset.Asset{Domain: "ALICE@example.com"}))
 	require.False(t, email.accept(asset.Asset{Name: "malice@example.com"}))
+}
+
+// An EC2 or security group ARN names the asset the inventory keys by its bare
+// resource id, as the Assets search resolves it, and only in the ARN's own
+// account; an S3 ARN names a bucket by its name.
+func TestPlanFor_ARNResource(t *testing.T) {
+	inst := asset.Asset{ID: "i-0abc1234", Type: "ec2_instance", AccountID: "123456789012"}
+	sg := asset.Asset{ID: "sg-0def5678", Type: "security_group", AccountID: "123456789012"}
+	bucket := asset.Asset{ID: "my-bucket", Type: "s3_bucket"}
+	for _, tc := range []struct {
+		name  string
+		arn   string
+		asset asset.Asset
+		want  bool
+	}{
+		{"instance arn", "arn:aws:ec2:us-west-2:123456789012:instance/i-0abc1234", inst, true},
+		{"security group arn", "arn:aws:ec2:us-west-2:123456789012:security-group/sg-0def5678", sg, true},
+		{"another account's id", "arn:aws:ec2:us-west-2:999999999999:instance/i-0abc1234", inst, false},
+		{"another resource", "arn:aws:ec2:us-west-2:123456789012:instance/i-0fff0000", inst, false},
+		{"s3 bucket by name", "arn:aws:s3:::my-bucket", bucket, true},
+		{"s3 name on a non-bucket", "arn:aws:s3:::i-0abc1234", inst, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := planFor(tc.arn)
+			require.Len(t, p.lookups, 2)
+			l := p.lookups[1]
+			assert.Equal(t, ConfExact, l.conf)
+			assert.Equal(t, tc.want, l.accept(tc.asset))
+		})
+	}
 }
 
 func TestHostOf(t *testing.T) {

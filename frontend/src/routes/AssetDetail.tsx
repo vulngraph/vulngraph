@@ -240,7 +240,7 @@ export function AssetDetail() {
             {hasPackageList(asset.data.type) && (
               <Card className="md:col-span-2">
                 <span className="mb-2 block text-[11px] uppercase text-text-3">Findings on its packages</span>
-                <PackageFindings assetId={id} />
+                <PackageFindings assetId={id} assetType={asset.data.type} />
               </Card>
             )}
             <Card className="md:col-span-2">

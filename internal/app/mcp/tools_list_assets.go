@@ -59,14 +59,14 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			"owner":       strProp("optional: the resolved owner team (owner tag, else CODEOWNERS, else the declaring repository), matched across the team's alias group (Settings → Ownership) and without an email domain"),
 			"environment": strProp("optional: prod, staging, dev or unknown"),
 			"exposure":    strProp("optional: confirmed, possible or any (internet exposure claim)"),
-			"kev":         boolProp("optional: only assets with an open known-exploited (KEV) finding"),
-			"must_fix":    boolProp("optional: only assets with an open must-fix finding"),
+			"kev":         boolProp("optional, true only: only assets with an open known-exploited (KEV) finding; false is refused, never 'not KEV': omit it"),
+			"must_fix":    boolProp("optional, true only: only assets with an open must-fix finding; false is refused, never 'not must-fix': omit it"),
 			"risk_band":   strProp("optional: page, high, pipeline or monitor: the score band of the worst finding"),
 			"min_risk":    intProp("optional: only assets whose worst finding scores at least this (0-100)"),
 			"seen_within": strProp("optional: last seen within a window, e.g. 24h, 7d, 30d"),
 			"running":     strProp("optional, packages and images: yes, no or unknown"),
 			"sort":        strProp("optional: last_seen (default), name, risk or findings"),
-			"limit":       intProp("max rows (default 25, max 100)"),
+			"limit":       intProp("max rows (1-100, default 25; outside that is refused)"),
 			"cursor":      strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -86,11 +86,9 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_assets: %w: %s", errInvalidParams, err)
 			}
-			requested, err := optionalInt(args, "limit")
-			if err != nil {
+			if req.Limit, err = limitArg(args, 25, 100); err != nil {
 				return nil, fmt.Errorf("list_assets: %w", err)
 			}
-			req.Limit = clamp(requested, 25, 1, 100)
 			scoped := scopeAccounts(ctx)
 			req.AccountIn = scoped
 			page, err := l.Page(ctx, req)

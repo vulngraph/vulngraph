@@ -3,6 +3,9 @@ package assetctx
 import (
 	"context"
 	"errors"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -135,12 +138,70 @@ func TestInvestigate_ImageCoverageGapIsUnmeasuredNotZero(t *testing.T) {
 
 // A complete inventory on an OS with no advisory feed is not clean either.
 func TestInvestigate_VMWithoutAFeedIsUnmeasuredNotZero(t *testing.T) {
-	r := finding.PackageRollup{AssetType: "ec2_instance", InventoryKnown: true, CVEMatchable: false}
+	r := finding.PackageRollup{AssetType: "ec2_instance", InventoryKnown: true, CVEMatchable: false, CVEGap: asset.CVEGapNoAdvisorySource}
 	vm := asset.Asset{ID: "i-1", Type: "ec2_instance"}
 	svc := NewService(fakeBlast{a: vm}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
 	summary := svc.Investigate(context.Background(), vm, match, 20)["investigation_summary"].(string)
 	require.Contains(t, summary, "not measured (its OS has no advisory feed that matches its packages)")
 	require.NotContains(t, summary, "0 findings")
+}
+
+// A host's vm_vuln findings are its package findings placed on the host, so
+// its summary says the counts overlap; an image's own findings never hold
+// them, so its summary does not.
+func TestInvestigate_HostPackageFindingsSayTheyOverlap(t *testing.T) {
+	r := finding.PackageRollup{InventoryKnown: true, CVEMatchable: true, RollupCounts: finding.RollupCounts{Total: 4}}
+	vm := asset.Asset{ID: "i-1", Type: "ec2_instance"}
+	for _, tc := range []struct {
+		a    asset.Asset
+		want bool
+	}{{vm, true}, {imageAsset, false}} {
+		svc := NewService(fakeBlast{a: tc.a}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r})
+		summary := svc.Investigate(context.Background(), tc.a, match, 20)["investigation_summary"].(string)
+		require.Equal(t, tc.want, strings.Contains(summary, hostOverlapNote), tc.a.Type)
+	}
+}
+
+// The asset page words a package_cve_gap as get_asset_context does: one gap,
+// one sentence, on both surfaces.
+func TestFrontendCVEGapWordsMatch(t *testing.T) {
+	src, err := os.ReadFile("../../../frontend/src/lib/locations.ts")
+	require.NoError(t, err)
+	block := regexp.MustCompile(`(?s)const CVE_GAP_WORDS: Record<string, string> = \{(.*?)\n\};`).FindSubmatch(src)
+	require.NotNil(t, block, "CVE_GAP_WORDS not found in locations.ts")
+	fe := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*([a-z_]+): "([^"]*)",$`).FindAllSubmatch(block[1], -1) {
+		fe[string(m[1])] = string(m[2])
+	}
+	require.Equal(t, cveGapPhrases, fe)
+	unnamed := regexp.MustCompile(`const CVE_GAP_UNNAMED = "([^"]*)";`).FindSubmatch(src)
+	require.NotNil(t, unnamed, "CVE_GAP_UNNAMED not found in locations.ts")
+	require.Equal(t, cveGapPhrase("no such gap"), string(unnamed[1]))
+}
+
+// Each package_cve_gap names its own gap: a host whose feed matched thousands
+// of findings but whose inventory lists binary names only is not one with no
+// feed, and the two call for different fixes.
+func TestBoundPhrases_NameTheCVEGap(t *testing.T) {
+	for gap, want := range map[string]string{
+		asset.CVEGapNoSourceNames:          "binary package names only",
+		asset.CVEGapEOLDistro:              "past end of life",
+		asset.CVEGapNoAdvisorySource:       "no advisory feed",
+		asset.CVEGapUnknownRelease:         "release could not be read",
+		asset.CVEGapAdvisorySourceDisabled: "switched off",
+		asset.CVEGapPackageDBUnread:        "package database could not be read",
+		asset.CVEGapScanIncomplete:         "before reading every layer",
+		"":                                 "cannot all be matched",
+	} {
+		t.Run(gap, func(t *testing.T) {
+			got := boundPhrases(finding.PackageRollup{InventoryKnown: true, CVEMatchable: false, CVEGap: gap})
+			require.Len(t, got, 1)
+			require.Contains(t, got[0], want)
+			if gap != asset.CVEGapNoAdvisorySource {
+				require.NotContains(t, got[0], "no advisory feed")
+			}
+		})
+	}
 }
 
 func TestInvestigate_SuppressedTopFindingsAreCounted(t *testing.T) {

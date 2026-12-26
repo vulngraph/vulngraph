@@ -57,7 +57,7 @@ func (s *PackageRollupService) OnPackagesOf(ctx context.Context, assetID string,
 	}
 	out := PackageRollup{
 		AssetID: assetID, AssetType: pkgs.Type, PackagesRead: len(pkgs.PackageIDs),
-		PackagesTruncated: pkgs.Truncated, InventoryKnown: pkgs.InventoryKnown, CVEMatchable: pkgs.CVEMatchable,
+		PackagesTruncated: pkgs.Truncated, InventoryKnown: pkgs.InventoryKnown, CVEMatchable: pkgs.CVEMatchable, CVEGap: pkgs.CVEGap,
 		RollupCounts: RollupCounts{BySeverity: map[Severity]int{}},
 	}
 	if pkgs.Type == "container_image" {

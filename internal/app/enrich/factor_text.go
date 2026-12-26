@@ -42,12 +42,25 @@ var legacyInventoryGap = regexp.MustCompile(`no workload inventory \(([0-9]+ [a-
 
 var legacyRuntimeCount = regexp.MustCompile(`([0-9]+) ([a-z0-9_]+)`)
 
+// blastZeroFloorDetail is the blast factor of a walk that reached nothing but
+// counts only a floor (why): unmeasured, as the page's blast radius says.
+func blastZeroFloorDetail(why string) string {
+	return "unmeasured: nothing modelled is reachable from it, but that is a lower bound: " + why
+}
+
+// legacyZeroFloor is the zero floor's old detail, "at least 0 (<why>)
+// reachable assets", which read as a measured zero.
+var legacyZeroFloor = regexp.MustCompile(`^at least 0 \((.*)\) reachable assets$`)
+
 func currentFactorDetail(f Factor) string {
 	d := currentPlainWords(f.Detail)
 	switch f.Source {
 	case sourceBlastRadius:
 		if strings.HasPrefix(d, "unmeasured: ") {
 			return strings.TrimSuffix(d, legacyUnmeasuredVerdict)
+		}
+		if m := legacyZeroFloor.FindStringSubmatch(d); m != nil {
+			return blastZeroFloorDetail(m[1])
 		}
 	case sourceSignalFloor:
 		if m := legacySignalFloor.FindStringSubmatch(d); m != nil {

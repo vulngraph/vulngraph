@@ -489,6 +489,52 @@ func dspmTrimPage(res Result, limit int) Result {
 	return res
 }
 
+// DSPMStorePage is part of one worklist read: its stores in rank order, the
+// DataClass nodes and ContainsData edges those stores carry, and how many
+// stores the whole read held.
+type DSPMStorePage struct {
+	Stores  []Node
+	Classes []Node
+	Edges   []Edge
+	Ranked  int
+}
+
+// SliceDSPMStores cuts stores [offset, offset+limit) out of a worklist read
+// (DSPMStoresFrom), keeping only the classes and edges of the stores it
+// keeps, so a read too large for one answer can be handed over in parts.
+func SliceDSPMStores(res Result, offset, limit int) DSPMStorePage {
+	var stores, classes []Node
+	for _, n := range res.Nodes {
+		if strings.HasPrefix(n.ID, dspmClassPrefix) {
+			classes = append(classes, n)
+		} else {
+			stores = append(stores, n)
+		}
+	}
+	page := DSPMStorePage{Stores: []Node{}, Classes: []Node{}, Edges: []Edge{}, Ranked: len(stores)}
+	if offset >= len(stores) {
+		return page
+	}
+	page.Stores = append(page.Stores, stores[offset:min(offset+limit, len(stores))]...)
+	keep := map[string]bool{}
+	for _, n := range page.Stores {
+		keep[n.ID] = true
+	}
+	used := map[string]bool{}
+	for _, e := range res.Edges {
+		if keep[e.SrcID] {
+			page.Edges = append(page.Edges, e)
+			used[e.DstID] = true
+		}
+	}
+	for _, n := range classes {
+		if used[n.ID] {
+			page.Classes = append(page.Classes, n)
+		}
+	}
+	return page
+}
+
 // DSPMStores serves GET /api/dspm/stores?lens=…&limit=…, returning the same
 // {nodes, edges} shape as /api/graph/cypher so the worklist rendering is
 // unchanged — only the predicate and the ranking move server-side.

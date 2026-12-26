@@ -51,6 +51,7 @@ import {
   type DiskScanMode,
   type OrgAccount,
   type OrgTestReport,
+  type KubernetesTestReport,
   type CreateAPIKeyPayload,
   type CreateAPIKeyResponse,
   type CreateConnectorPayload,
@@ -1636,6 +1637,15 @@ export function useOrgAccounts(id: string, enabled: boolean) {
 export function useTestConnector() {
   return useMutation({
     mutationFn: (id: string) => api.post<OrgTestReport>(`/api/connectors/${encodeURIComponent(id)}/test`),
+  });
+}
+
+// useTestKubernetesConnector runs an eks-mode kubernetes connector's
+// connection test (live AWS and API server calls); an in-cluster connector is
+// refused with 400.
+export function useTestKubernetesConnector() {
+  return useMutation({
+    mutationFn: (id: string) => api.post<KubernetesTestReport>(`/api/connectors/${encodeURIComponent(id)}/test`),
   });
 }
 

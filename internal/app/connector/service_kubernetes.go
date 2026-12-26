@@ -3,7 +3,104 @@ package connector
 import (
 	"context"
 	"fmt"
+	"regexp"
+
+	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
+
+// KubernetesTester runs the live connection test of a kubernetes connector in
+// eks mode (collect/kubernetes). cfg is the connector's decrypted config.
+type KubernetesTester interface {
+	TestEKS(ctx context.Context, cfg map[string]string) []ConnectionCheck
+}
+
+// WithKubernetesTester wires EKS connection tests.
+func (s *Service) WithKubernetesTester(t KubernetesTester) *Service {
+	s.k8s = t
+	return s
+}
+
+// TestKubernetes runs an eks-mode kubernetes connector's connection test.
+// Any other connector is ErrNoConnectionTest.
+func (s *Service) TestKubernetes(ctx context.Context, id string) ([]ConnectionCheck, error) {
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("TestKubernetes: %w", err)
+	}
+	if c.Type != TypeKubernetes || c.Config[KubernetesKeyMode] != KubernetesModeEKS {
+		return nil, fmt.Errorf("TestKubernetes: %w", ErrNoConnectionTest)
+	}
+	if s.k8s == nil {
+		return nil, fmt.Errorf("TestKubernetes: %w", ErrNoKubernetesTester)
+	}
+	return s.k8s.TestEKS(ctx, c.Config), nil
+}
+
+// kubernetesCreateScope validates a new kubernetes connector's config and
+// returns the inventory scope to reserve with it; "" for any other type.
+func (s *Service) kubernetesCreateScope(ctx context.Context, typ Type, config map[string]string) (string, error) {
+	if typ != TypeKubernetes {
+		return "", nil
+	}
+	if err := validateKubernetesConfig(config); err != nil {
+		return "", err
+	}
+	scope := KubernetesScope(config)
+	if err := s.checkLegacyKubernetesScopes(ctx, "", scope); err != nil {
+		return "", err
+	}
+	return scope, nil
+}
+
+var (
+	// eksClusterNamePattern is EKS's own rule for a cluster name.
+	eksClusterNamePattern = regexp.MustCompile(`^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$`)
+	eksClusterARNPattern  = regexp.MustCompile(`^arn:aws[a-z-]*:eks:([a-z0-9-]+):\d{12}:cluster/([0-9A-Za-z][A-Za-z0-9_-]{0,99})$`)
+)
+
+// eksOnlyKeys configure the remote EKS read and mean nothing in-cluster, where
+// one would most likely be a forgotten mode.
+var eksOnlyKeys = []string{"region", "cluster_arn", "role_arn", "external_id", "endpoint_allow_cidrs"}
+
+// validateKubernetesConfig refuses a kubernetes config the collector would
+// reject on every sync.
+func validateKubernetesConfig(cfg map[string]string) error {
+	switch cfg[KubernetesKeyMode] {
+	case "":
+		for _, k := range eksOnlyKeys {
+			if cfg[k] != "" {
+				return fmt.Errorf("%w: %s applies only to mode %q", ErrInvalidConfig, k, KubernetesModeEKS)
+			}
+		}
+		return nil
+	case KubernetesModeEKS:
+	default:
+		return fmt.Errorf("%w: mode must be empty (in-cluster) or %q", ErrInvalidConfig, KubernetesModeEKS)
+	}
+	region, name := cfg["region"], cfg["cluster_name"]
+	if !awsRegionPattern.MatchString(region) {
+		return fmt.Errorf("%w: mode eks requires region, an AWS region name", ErrInvalidConfig)
+	}
+	if !eksClusterNamePattern.MatchString(name) {
+		return fmt.Errorf("%w: mode eks requires cluster_name, the EKS cluster's name", ErrInvalidConfig)
+	}
+	if arn := cfg["cluster_arn"]; arn != "" {
+		m := eksClusterARNPattern.FindStringSubmatch(arn)
+		if m == nil || m[1] != region || m[2] != name {
+			return fmt.Errorf("%w: cluster_arn must be the EKS cluster ARN of cluster_name in region", ErrInvalidConfig)
+		}
+	}
+	if role := cfg["role_arn"]; role != "" && !roleARNPattern.MatchString(role) {
+		return fmt.Errorf("%w: role_arn must be an IAM role ARN", ErrInvalidConfig)
+	}
+	if ext := cfg["external_id"]; ext != "" && (len(ext) < 2 || len(ext) > 1224 || !externalIDPattern.MatchString(ext)) {
+		return fmt.Errorf("%w: external_id must be 2-1224 characters of [A-Za-z0-9+=,.@:/_-]", ErrInvalidConfig)
+	}
+	if _, err := safenet.ParseAllowPrefixes(cfg["endpoint_allow_cidrs"]); err != nil {
+		return fmt.Errorf("%w: endpoint_allow_cidrs: %w", ErrInvalidConfig, err)
+	}
+	return nil
+}
 
 // KubernetesScope is the exact prefix used in Kubernetes asset IDs and pod
 // enumeration proofs. An omitted or empty label has always meant in-cluster.

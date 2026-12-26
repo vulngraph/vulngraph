@@ -2877,9 +2877,14 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/kubernetes:Collect",
+        "collection:internal/collect/kubernetes:collectCluster",
         "collector:TypeKubernetes",
         "module:internal/collect/kubernetes/client.go",
         "module:internal/collect/kubernetes/dynamic_client.go",
+        "module:internal/collect/kubernetes/eks.go",
+        "module:internal/collect/kubernetes/eks_check.go",
+        "module:internal/collect/kubernetes/eks_session.go",
+        "module:internal/collect/kubernetes/eks_token.go",
         "module:internal/collect/kubernetes/kubernetes.go",
         "module:internal/collect/kubernetes/pagination.go"
       ],
@@ -5452,6 +5457,7 @@
         "module:cmd/graph/diskscan_wiring.go",
         "module:cmd/graph/drift_wiring.go",
         "module:cmd/graph/ecr_tokens.go",
+        "module:cmd/graph/eks_wire.go",
         "module:cmd/graph/engine_blast.go",
         "module:cmd/graph/engine_blast_count.go",
         "module:cmd/graph/engine_risk.go",

@@ -186,16 +186,23 @@ components:
         operationId: testConnector
         tags: [connectors]
         summary: >-
-          Test an aws_org connector (admin only): hub credential, organization
-          listing via the management role, and member-role assumption in a
-          sample of active accounts, each with its likely cause on failure.
+          Test a connector's live connection (admin only). aws_org: hub
+          credential, organization listing via the management role, and
+          member-role assumption in a sample of active accounts. kubernetes in
+          eks mode: the AWS identity, eks:DescribeCluster, the API server's TLS
+          against the cluster CA and its OIDC issuer against DescribeCluster's,
+          and a namespace listing with the kube-system UID. Each step names its
+          likely cause on failure. Any other connector is 400.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':
             description: Test report. Failures are step results, not HTTP errors.
             content:
               application/json:
-                schema: { $ref: '#/components/schemas/OrgTestReport' }
+                schema:
+                  oneOf:
+                    - { $ref: '#/components/schemas/OrgTestReport' }
+                    - { $ref: '#/components/schemas/KubernetesTestReport' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
@@ -306,6 +313,24 @@ components:
         members:
           type: array
           items: { $ref: '#/components/schemas/OrgMemberCheck' }
+    ConnectionCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          enum: [config, aws_identity, describe_cluster, cluster_identity, list_namespaces]
+        ok: { type: boolean }
+        detail: { type: string, description: 'What the step found, or the likely cause of its failure.' }
+    KubernetesTestReport:
+      type: object
+      required: [ok, checks]
+      description: The connection test of a kubernetes connector in eks mode. Steps after a failed one are not run.
+      properties:
+        ok: { type: boolean, description: True only when every step passed. }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/ConnectionCheck' }
     PurgeResult:
       type: object
       properties:
@@ -389,4 +414,10 @@ components:
         config:
           type: object
           additionalProperties: { type: string }
+          description: >-
+            Provider settings, never returned. kubernetes: cluster_name and kube_system_uid scope the
+            inventory; mode "eks" reads an EKS cluster from outside it and requires region and
+            cluster_name (the EKS cluster name), with optional cluster_arn, role_arn, external_id and
+            endpoint_allow_cidrs (private address ranges the API endpoint may resolve to). See
+            docs/connecting.md.
         event_source: { type: string }

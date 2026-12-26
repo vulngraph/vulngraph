@@ -277,6 +277,8 @@ export type DeclaredEnvironment = Schemas["DeclaredEnvironment"];
 // aws_org connectors (ADR 091): discovered accounts and the connection test.
 export type OrgAccount = Schemas["OrgAccount"];
 export type OrgTestReport = Schemas["OrgTestReport"];
+// The connection test of a kubernetes connector in eks mode.
+export type KubernetesTestReport = Schemas["KubernetesTestReport"];
 export type Decision = Schemas["Decision"];
 // Approve-and-run from the decision panel (/api/decisions/{id}/execution*).
 export type DecisionExecutionPlan = Schemas["DecisionExecutionPlan"];
@@ -359,9 +361,8 @@ export interface CreateAPIKeyResponse extends APIKey {
 // connectorConfigKeys mirrors connector/domain.go:requiredKeys — the per-provider
 // config inputs the create form renders. Keep in sync with the backend. Cloud
 // auth is OIDC-only: AWS/GCP take a role/project reference, no secret;
-// only GitHub still supplies a credential. `kubernetes` is a valid connector type
-// (it's in the spec enum) but is in-cluster with no form config — the create form
-// does not offer it (see connectorTypes in routes/Connectors.tsx).
+// only GitHub still supplies a credential. `kubernetes` needs no config in-cluster;
+// in eks mode the form uses kubernetesEKSConfigKeys instead.
 export const connectorConfigKeys: Record<ConnectorType, string[]> = {
   aws: ["role_arn", "region"],
   aws_org: ["management_role_arn", "external_id"],
@@ -376,6 +377,18 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
   demo: [],
 };
 
+// kubernetesEKSConfigKeys and kubernetesEKSOptionalConfigKeys are a kubernetes
+// connector's inputs in eks mode (config mode "eks"): an EKS cluster Vulngraph
+// reads from outside it, mirroring connector/service_kubernetes.go.
+export const kubernetesEKSConfigKeys = ["region", "cluster_name"];
+export const kubernetesEKSOptionalConfigKeys = [
+  "cluster_arn",
+  "role_arn",
+  "external_id",
+  "endpoint_allow_cidrs",
+  "kube_system_uid",
+];
+
 // connectorOptionalConfigKeys are config inputs the form offers but does not
 // require. webhook_secret opts a GitHub connector into event-driven sync:
 // set it here and point a GitHub webhook at /api/webhooks/github/{id}.
@@ -384,6 +397,8 @@ export const connectorConfigKeys: Record<ConnectorType, string[]> = {
 export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]>> = {
   oci: ["discovery_mode"],
   github: ["webhook_secret", "repo_security_settings"],
+  // In-cluster: the inventory prefix and the cluster's kube-system UID.
+  kubernetes: ["cluster_name", "kube_system_uid"],
   // excluded_regions: comma-separated region names left out of the collection on
   // purpose; Posture names them as a coverage gap.
   aws: ["event_queue_name", "excluded_regions"],

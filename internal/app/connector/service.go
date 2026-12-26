@@ -127,8 +127,9 @@ type Service struct {
 	cipher   *Cipher
 	assets   AssetPurger
 	findings FindingResolver
-	org      OrgDiscoverer // nil: aws_org discovery and tests are unavailable
-	audit    AuditRecorder // nil: no audit rows (the worker and CLI, which make no admin changes)
+	org      OrgDiscoverer    // nil: aws_org discovery and tests are unavailable
+	audit    AuditRecorder    // nil: no audit rows (the worker and CLI, which make no admin changes)
+	k8s      KubernetesTester // nil: EKS connection tests are unavailable
 	now      func() time.Time
 }
 
@@ -198,12 +199,9 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 		return Connector{}, fmt.Errorf("Create: %w", err)
 	}
 
-	var scope string
-	if typ == TypeKubernetes {
-		scope = KubernetesScope(config)
-		if err := s.checkLegacyKubernetesScopes(ctx, "", scope); err != nil {
-			return Connector{}, fmt.Errorf("Create: %w", err)
-		}
+	scope, err := s.kubernetesCreateScope(ctx, typ, config)
+	if err != nil {
+		return Connector{}, fmt.Errorf("Create: %w", err)
 	}
 	stored, err := s.repo.Create(ctx, Connector{
 		inventoryScope: scope, Type: typ, Name: name, Enabled: true, EventSource: eventSource,

@@ -21,8 +21,9 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 )
 
-// client.go holds the real, in-cluster implementation of k8sAPI; the mappers
-// and the collection order live in kubernetes.go.
+// client.go holds the real implementation of k8sAPI, in-cluster here and
+// remote EKS in eks.go; the mappers and the collection order live in
+// kubernetes.go.
 
 type realK8s struct {
 	cs          *kubernetes.Clientset
@@ -30,6 +31,9 @@ type realK8s struct {
 	clusterName string
 	// ownNamespace is the namespace Vulngraph runs in (nodeposture_client.go).
 	ownNamespace string
+	// remote is the EKS session of a client reading the cluster from
+	// outside it (eks.go); nil in-cluster.
+	remote *eksSession
 }
 
 func (r *realK8s) ListNamespaces(ctx context.Context) ([]corev1.Namespace, error) {
@@ -221,7 +225,10 @@ func newTypedClient(cfg *rest.Config) (*kubernetes.Clientset, error) {
 	return kubernetes.NewForConfig(cfg)
 }
 
-func defaultClient(_ context.Context, cfg map[string]string) (k8sAPI, string, error) {
+func defaultClient(ctx context.Context, cfg map[string]string) (k8sAPI, string, error) {
+	if cfg[connector.KubernetesKeyMode] == connector.KubernetesModeEKS {
+		return eksClient(ctx, cfg)
+	}
 	clusterName := connector.KubernetesScope(cfg)
 	rc, err := rest.InClusterConfig()
 	if err != nil {

@@ -1,0 +1,78 @@
+# Read-only RBAC for a Kubernetes connector in eks mode: Vulngraph runs outside
+# the cluster (ECS, another cluster) and reads it with its AWS identity, which
+# an EKS access entry maps to the Kubernetes group bound here. Apply it once
+# per cluster:
+#
+#   kubectl apply -f deploy/kubernetes/eks-remote-collector-rbac.yaml
+#
+# and create the access entry with --kubernetes-groups vulngraph-collector
+# (docs/connecting.md, "Remote EKS clusters"). The rules are the Helm chart's
+# kubernetes-collector and policy-engine-reader ClusterRoles: list on exactly
+# the resources the collector reads, plus the OIDC discovery document it
+# checks the cluster's identity against. No Secrets, no wildcards, no write
+# verbs. A read this does not grant makes the sync partial with the refused
+# resource named, never an empty cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: vulngraph-collector
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces", "pods", "services", "serviceaccounts", "configmaps"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["list"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations", "validatingadmissionpolicybindings"]
+    verbs: ["list"]
+  - apiGroups: ["kyverno.io"]
+    resources: ["clusterpolicies", "policies"]
+    verbs: ["list"]
+  - apiGroups: ["constraints.gatekeeper.sh"]
+    resources:
+      - k8spspallowedusers
+      - k8spspallowprivilegeescalationcontainer
+      - k8spspapparmor
+      - k8spspautomountserviceaccounttokenpod
+      - k8spspcapabilities
+      - k8spspflexvolumes
+      - k8spspforbiddensysctls
+      - k8spspfsgroup
+      - k8spsphostfilesystem
+      - k8spsphostnamespace
+      - k8spsphostnetworkingports
+      - k8spspprivilegedcontainer
+      - k8spspprocmount
+      - k8spspreadonlyrootfilesystem
+      - k8spspseccomp
+      - k8spspselinuxv2
+      - k8spspvolumetypes
+    verbs: ["list"]
+  - nonResourceURLs: ["/.well-known/openid-configuration"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vulngraph-collector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: vulngraph-collector
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: vulngraph-collector

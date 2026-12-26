@@ -726,6 +726,30 @@ document — never Secrets, never a write verb
 fails with `Forbidden`. `kubernetesRBAC.policyEngineRead` (on by default) adds
 the admission-policy reads for CIS 5.2.1.
 
+### EKS clusters Vulngraph does not run in
+
+A Vulngraph outside the cluster (ECS Fargate, another cluster) reads an EKS
+cluster through a kubernetes connector in `mode: eks`
+([Remote EKS clusters](../docs/connecting.md#remote-eks-clusters)). The
+chart's RBAC does not apply there. For each cluster:
+
+- **IAM:** the collector role (Vulngraph's task role, or the connector's
+  `role_arn`) needs `eks:DescribeCluster` on
+  `arn:aws:eks:<REGION>:<ACCOUNT_ID>:cluster/<CLUSTER_NAME>`. It needs nothing
+  else in AWS. This repository creates no IAM for it.
+- **Access entry:** run `aws eks create-access-entry --cluster-name <CLUSTER_NAME>
+  --region <REGION> --principal-arn <COLLECTOR_ROLE_ARN> --type STANDARD
+  --kubernetes-groups vulngraph-collector`, then `kubectl apply -f
+  deploy/kubernetes/eks-remote-collector-rbac.yaml`. That file holds the same
+  rules as the chart's collector and policy-engine ClusterRoles, bound to the
+  group. `AmazonEKSViewPolicy` alone lacks the RBAC objects and the
+  issuer document.
+- **Network:** a public endpoint whose `publicAccessCidrs` admit Vulngraph's
+  egress address, or a private endpoint routable and resolvable from
+  Vulngraph's VPC, with 443 open from its security group and the VPC CIDR in
+  the connector's `endpoint_allow_cidrs`. The connection is direct: the dial
+  is SSRF-guarded and no proxy is used.
+
 ## Cloud auth: OIDC
 
 AWS and GCP connectors can run with no stored cloud secret: the worker (and

@@ -527,6 +527,109 @@ A cluster recreated with a new UID needs a new prefix. When a legacy connector w
 could be verified, its prefix stays reserved because historical assets can still carry it. A new connector
 deleted before its first collection can release its unused prefix.
 
+### Remote EKS clusters
+
+A Vulngraph that does not run in the cluster, for example on ECS Fargate, reads an EKS cluster with
+`config.mode` set to `eks`. Nothing is stored: no kubeconfig and no token. Vulngraph's own AWS identity
+(the ECS task role, or IRSA), or `config.role_arn` assumed from it, calls `eks:DescribeCluster` for the
+API endpoint and certificate authority and signs a 15-minute token the way `aws eks get-token` does,
+renewed before it expires. Before anything is collected, the read is bound to the cluster. TLS verifies
+the API server against the cluster's CA, and verification is never skipped. The endpoint must be that
+region's EKS domain. The API server's OIDC issuer must equal the one DescribeCluster names. The
+kube-system UID is pinned to the prefix as for an in-cluster connector, so a remote and an in-cluster
+connector for the same `cluster_name` cannot both exist, and neither can read another cluster under
+that prefix.
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `mode` | yes | `eks` |
+| `region` | yes | The cluster's region, for example `eu-west-1`. |
+| `cluster_name` | yes | The EKS cluster name. It is also the inventory prefix. |
+| `cluster_arn` | no | `arn:aws:eks:<REGION>:<ACCOUNT_ID>:cluster/<CLUSTER_NAME>`. When set, the cluster DescribeCluster returns must have this ARN, which pins the account. |
+| `role_arn`, `external_id` | no | A role to assume from Vulngraph's identity. Without it, Vulngraph's own identity reads the cluster. |
+| `endpoint_allow_cidrs` | no | Private ranges the API endpoint may resolve to, such as the cluster VPC's CIDR. A private address is refused without it. Link-local and metadata addresses are always refused. |
+| `kube_system_uid` | no | As for in-cluster. Without it, the first verified listing binds the prefix. |
+
+Below, `<COLLECTOR_ROLE_ARN>` is the role that reads the cluster. It is `role_arn` when set, otherwise
+Vulngraph's own role, such as the ECS task role. The values in angle brackets are placeholders.
+
+**1. IAM.** The collector role needs `eks:DescribeCluster` on the cluster, and nothing else in AWS:
+
+```sh
+aws iam put-role-policy --role-name <COLLECTOR_ROLE_NAME> --policy-name vulngraph-eks-describe \
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"eks:DescribeCluster",
+    "Resource":"arn:aws:eks:<REGION>:<ACCOUNT_ID>:cluster/<CLUSTER_NAME>"}]}'
+```
+
+With `role_arn`, Vulngraph's own role also needs `sts:AssumeRole` on it, and the role's trust policy must
+trust Vulngraph's role (with `sts:ExternalId` when `external_id` is set).
+
+**2. Kubernetes access.** The cluster's authentication mode must allow access entries (`API` or
+`API_AND_CONFIG_MAP`):
+
+```sh
+aws eks describe-cluster --name <CLUSTER_NAME> --region <REGION> \
+  --query cluster.accessConfig.authenticationMode
+# if it prints CONFIG_MAP:
+aws eks update-cluster-config --name <CLUSTER_NAME> --region <REGION> \
+  --access-config authenticationMode=API_AND_CONFIG_MAP
+```
+
+Then map the role to the read-only RBAC Vulngraph needs. This is the recommended setup: the collector's
+ClusterRole is the Helm chart's, bound to a group.
+
+```sh
+aws eks create-access-entry --cluster-name <CLUSTER_NAME> --region <REGION> \
+  --principal-arn <COLLECTOR_ROLE_ARN> --type STANDARD --kubernetes-groups vulngraph-collector
+kubectl apply -f deploy/kubernetes/eks-remote-collector-rbac.yaml   # with a cluster-admin context
+```
+
+[`deploy/kubernetes/eks-remote-collector-rbac.yaml`](../deploy/kubernetes/eks-remote-collector-rbac.yaml)
+grants `list` on exactly what the collector reads, and `get` on `/.well-known/openid-configuration`, the
+issuer it checks. It grants no Secrets and no write verbs. The EKS managed policy
+`AmazonEKSViewPolicy` can be associated as well (`aws eks associate-access-policy --cluster-name
+<CLUSTER_NAME> --region <REGION> --principal-arn <COLLECTOR_ROLE_ARN> --policy-arn
+arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy --access-scope type=cluster`). It is not
+enough on its own: it lacks the RBAC objects and the issuer document. Without the group binding, the sync
+fails with the refused read named. A cluster still on `aws-auth` can map the role to the same group
+(`groups: [vulngraph-collector]`) instead of an access entry.
+
+**3. Network.** Vulngraph must reach the API endpoint on 443, and connects directly, without a proxy.
+
+- **Public endpoint:** allow Vulngraph's egress address, for example the NAT gateway's:
+  `aws eks update-cluster-config --name <CLUSTER_NAME> --region <REGION> --resources-vpc-config
+  endpointPublicAccess=true,publicAccessCidrs="<EGRESS_IP>/32"`.
+- **Private endpoint:** run Vulngraph in the cluster's VPC, or in one routed to it (peering, Transit
+  Gateway) that resolves the endpoint's private DNS. Allow 443 from Vulngraph's security group:
+  `aws ec2 authorize-security-group-ingress --group-id <CLUSTER_SECURITY_GROUP_ID> --protocol tcp
+  --port 443 --source-group <VULNGRAPH_SECURITY_GROUP_ID>`. Set `endpoint_allow_cidrs` to the
+  cluster VPC's CIDR. Without it, the private address is refused.
+
+**4. Create and test.** Create the connector (Settings → Connectors → kubernetes, Access "EKS"), or:
+
+```sh
+curl -X POST https://<VULNGRAPH_HOST>/api/connectors -H 'Content-Type: application/json' -b <SESSION> \
+  -d '{"type":"kubernetes","name":"<CLUSTER_NAME>","config":{"mode":"eks","region":"<REGION>",
+       "cluster_name":"<CLUSTER_NAME>","cluster_arn":"arn:aws:eks:<REGION>:<ACCOUNT_ID>:cluster/<CLUSTER_NAME>"}}'
+```
+
+**Test connection** on the connector card (`POST /api/connectors/{id}/test`) runs four steps in order:
+the AWS identity, DescribeCluster, the API server's TLS and issuer, and a namespace listing. Each step
+names its cause on failure.
+
+A sync never reads a failure as an empty cluster. Each of these fails with its cause named, and no
+deletion proofs are issued:
+
+- no access entry for the role;
+- an endpoint that is private, refused or not admitted;
+- a certificate that does not verify;
+- an issuer that does not match;
+- a token rejected mid-sync.
+
+A refused best-effort read, such as roles behind a missing grant, makes the sync partial instead. The
+note names each refused resource, and nothing outside what was read is retired. The sync note and
+health show the same cause in the UI, in `GET /api/connectors` and in MCP `list_connectors`.
+
 ## Oracle Cloud Infrastructure
 
 By default an OCI connector inventories **one compartment in one region**. It reads Object Storage bucket configuration, Compute instances and their VNIC networking evidence, Kubernetes Engine (OKE) clusters, and the posture settings that the CIS Oracle Cloud Infrastructure Foundations Benchmark checks: block and boot volumes, file systems, subnets, security lists, network security groups, Vault keys and service logs. In this mode, two compartments in two regions require four connectors if you want all four combinations. Selecting the parent compartment does not enumerate its children. For pods or workloads inside OKE, configure the Kubernetes connector separately.

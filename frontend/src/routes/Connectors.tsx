@@ -2,6 +2,8 @@ import { useState } from "react";
 import {
   connectorConfigKeys,
   connectorOptionalConfigKeys,
+  kubernetesEKSConfigKeys,
+  kubernetesEKSOptionalConfigKeys,
   type Connector,
   type ConnectorType,
 } from "../lib/api";
@@ -20,6 +22,7 @@ import { HEALTH_LABEL, HEALTH_TONE, countConnectorHealth, lastFullReads, syncFai
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { ConnectorEnvironment } from "../components/ConnectorEnvironment";
 import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
+import { KubernetesAccessGuide, KubernetesTestPanel } from "../components/KubernetesConnector";
 
 // Rendered as the Connectors section inside Settings.
 export function ConnectorsSection() {
@@ -337,6 +340,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         </div>
       )}
       {c.type === "aws_org" && <AwsOrgPanel connector={c} isAdmin={isAdmin} />}
+      {c.type === "kubernetes" && isAdmin && <KubernetesTestPanel connector={c} />}
       <ConnectorDiskScan connector={c} isAdmin={isAdmin} />
       <ConnectorEnvironment connector={c} isAdmin={isAdmin} />
       {isAdmin && (
@@ -364,7 +368,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
   );
 }
 
-const connectorTypes: ConnectorType[] = ["aws", "aws_org", "gcp", "azure", "oci", "cloudflare", "github", "okta", "google_workspace", "demo"];
+const connectorTypes: ConnectorType[] = ["aws", "aws_org", "gcp", "azure", "oci", "kubernetes", "cloudflare", "github", "okta", "google_workspace", "demo"];
 
 // initialConfig pre-fills what the form can choose for the operator: an
 // aws_org connector gets a fresh random ExternalId to paste into the StackSet.
@@ -378,15 +382,20 @@ function CreateConnectorForm() {
   const [type, setType] = useState<ConnectorType>("aws");
   const [name, setName] = useState("");
   const [config, setConfig] = useState<Record<string, string>>({});
+  // A kubernetes connector reads the cluster Vulngraph runs in, or (eks) an
+  // EKS cluster from outside it.
+  const [k8sAccess, setK8sAccess] = useState<"in_cluster" | "eks">("in_cluster");
+  const eks = type === "kubernetes" && k8sAccess === "eks";
 
-  const keys = connectorConfigKeys[type];
-  const optionalKeys = [...(connectorOptionalConfigKeys[type] ?? [])];
+  const keys = eks ? kubernetesEKSConfigKeys : connectorConfigKeys[type];
+  const optionalKeys = [...(eks ? kubernetesEKSOptionalConfigKeys : (connectorOptionalConfigKeys[type] ?? []))];
   if (type !== "demo" && type !== "aws_org") optionalKeys.push("change_event_secret");
 
   function reset() {
     setName("");
     setConfig({});
     setType("aws");
+    setK8sAccess("in_cluster");
     setOpen(false);
   }
 
@@ -398,7 +407,8 @@ function CreateConnectorForm() {
     const optional = Object.fromEntries(
       optionalKeys.filter((k) => config[k]).map((k) => [k, config[k]]),
     );
-    create.mutate({ type, name, config: { ...required, ...optional } }, { onSuccess: reset });
+    const mode: Record<string, string> = eks ? { mode: "eks" } : {};
+    create.mutate({ type, name, config: { ...required, ...optional, ...mode } }, { onSuccess: reset });
   }
 
   if (!open) {
@@ -463,6 +473,23 @@ function CreateConnectorForm() {
             externalId={config.external_id ?? ""}
             onRegenerate={() => setConfig((prev) => ({ ...prev, external_id: generateExternalId() }))}
           />
+        )}
+        {type === "kubernetes" && (
+          <>
+            <FormField
+              as="select"
+              label="Access"
+              value={k8sAccess}
+              onChange={(e) => {
+                setK8sAccess(e.target.value as "in_cluster" | "eks");
+                setConfig({});
+              }}
+            >
+              <option value="in_cluster">in-cluster (Vulngraph runs in this cluster)</option>
+              <option value="eks">EKS, read from outside the cluster</option>
+            </FormField>
+            {eks && <KubernetesAccessGuide />}
+          </>
         )}
         {keys.map((k) => fieldControl(k, true))}
         {optionalKeys.map((k) => fieldControl(k, false))}

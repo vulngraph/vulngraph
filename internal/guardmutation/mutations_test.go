@@ -2897,6 +2897,22 @@ var mutations = []Mutation{
 			"with Forbidden on a fresh install",
 	},
 	{
+		Guard: "TestCollectorChartRBACMatchesReads", Pkg: "./internal/collect/kubernetes",
+		File: "deploy/kubernetes/eks-remote-collector-rbac.yaml",
+		Old:  `resources: ["clusterroles", "clusterrolebindings", "roles", "rolebindings"]`,
+		New:  `resources: ["clusterroles", "clusterrolebindings"]`,
+		Why: "an eks-mode connector bound to the remote manifest is refused a read the collector makes, " +
+			"so every sync is partial and nothing is ever retired",
+	},
+	{
+		Guard: "TestRemoteRBACIncludesPolicyEngineReads", Pkg: "./internal/collect/kubernetes",
+		File: "deploy/kubernetes/eks-remote-collector-rbac.yaml",
+		Old:  "      - k8spspseccomp\n",
+		New:  "",
+		Why: "the remote manifest drifts from the chart's policy-engine grant, so a remote sweep is refused " +
+			"a Gatekeeper constraint list and finishes partial",
+	},
+	{
 		Guard: "TestRBACCapabilityChecks", Pkg: "./internal/checks",
 		File: "internal/checks/k8s_rbac_grants.go",
 		Old:  "\tif a.Type != \"k8s_cluster_role\" && a.Type != \"k8s_role\" {\n\t\treturn nil\n\t}\n",

@@ -168,14 +168,14 @@ func TestForgetNeverActsWithoutProvenCompleteness(t *testing.T) {
 	everythingGone := Population{Stored: 20_000, Absent: 20_000, Confirmed: 20_000}
 
 	for _, key := range []string{
-		"eu-west-1/kms:keys",      // declares nothing: the kms catalogue entry has no family
-		"eu-west-1/s3:buckets",    // declares nothing
-		"global/container.pods",   // declares nothing
-		"ec2:instances",           // no region component
-		"eu-west-1/",              // empty family
-		"/ec2:instances",          // empty region
-		"eu-west-1/ec2:instance",  // one character off an audited family
-		"EU-WEST-1/EC2:INSTANCES", // case is not normalised anywhere
+		"eu-west-1/kms:keys",         // declares nothing: the kms catalogue entry has no family
+		"eu-west-1/s3:access-points", // declares nothing
+		"global/container.pods",      // declares nothing
+		"ec2:instances",              // no region component
+		"eu-west-1/",                 // empty family
+		"/ec2:instances",             // empty region
+		"eu-west-1/ec2:instance",     // one character off an audited family
+		"EU-WEST-1/EC2:INSTANCES",    // case is not normalised anywhere
 	} {
 		sc, ok := ParseScope(key)
 		require.False(t, ok, "%s must not parse as an enforceable scope", key)
@@ -207,7 +207,7 @@ func TestForgetNeverActsWithoutProvenCompleteness(t *testing.T) {
 // far side of the seam, which no amount of running the code can do.
 func TestEnforceableFamiliesAreDeclaredByACollector(t *testing.T) {
 	sources := map[string]string{}
-	for _, f := range []string{"../../collect/aws/aws.go", "../../collect/aws/regional_catalogue.go", "../../collect/gcp/gcp.go", "../../collect/azure/azure.go", "../../collect/github/github.go", "../../collect/github/source_coverage.go", "../../collect/kubernetes/kubernetes.go"} {
+	for _, f := range []string{"../../collect/aws/aws.go", "../../collect/aws/regional_catalogue.go", "../../collect/aws/global_claims.go", "../../collect/gcp/gcp.go", "../../collect/azure/azure.go", "../../collect/github/github.go", "../../collect/github/source_coverage.go", "../../collect/kubernetes/kubernetes.go"} {
 		b, err := os.ReadFile(f)
 		require.NoError(t, err)
 		sources[f] = string(b)
@@ -226,14 +226,20 @@ func TestEnforceableFamiliesAreDeclaredByACollector(t *testing.T) {
 	}
 }
 
-// Only the AWS regional families may retire on a partial sweep: their claims
-// sit beside each region's own error handling. A GitHub or Kubernetes claim
-// may lean on the whole sweep having read everything.
+// Only the AWS regional families and the AWS account-wide bucket listing may
+// retire on a partial sweep: their claims sit beside each listing's own error
+// handling. A GitHub or Kubernetes claim may lean on the whole sweep having
+// read everything.
 func TestPartialSweepSafeFamilies(t *testing.T) {
 	for family, f := range enforceableFamilies {
-		if f.PartialSweepSafe {
+		if f.PartialSweepSafe && family != "s3:buckets" {
 			require.True(t, f.RegionScoped, family)
 		}
+	}
+	for _, key := range []string{"global/iam:roles", "global/s3:buckets"} {
+		sc, ok := ParseScope(key)
+		require.True(t, ok, key)
+		require.True(t, sc.Family.PartialSweepSafe, key)
 	}
 	for _, key := range []string{"github/github:repos", "c/kubernetes:pods", "global/compute.instances"} {
 		sc, ok := ParseScope(key)
@@ -247,7 +253,7 @@ func TestPartialSweepSafeFamilies(t *testing.T) {
 
 func TestEnforceableTypes(t *testing.T) {
 	require.Equal(t,
-		[]string{"acm_certificate", "acmpca_certificate_authority", "agentcore_browser", "agentcore_gateway", "agentcore_runtime", "api_gateway_domain", "api_gateway_stage", "appsync_graphql_api", "athena_workgroup", "autoscaling_group", "autoscaling_launch_configuration", "aws_rds_settings", "azure_vm", "backup_vault", "client_vpn_endpoint", "cloudformation_stack", "codebuild_project", "codebuild_report_group", "cognito_identity_pool", "cognito_user_pool", "connect_instance", "datasync_task", "dax_cluster", "declared_ci_access", "dms_endpoint", "dms_replication_instance", "dms_replication_task", "docdb_cluster", "dynamodb_table", "ebs_snapshot", "ebs_volume", "ec2_instance", "ecr_repository", "efs_access_point", "efs_file_system", "eks_cluster", "elastic_ip", "elasticache_cluster", "elasticache_replication_group", "elasticbeanstalk_environment", "emr_cluster", "emr_security_configuration", "firehose_delivery_stream", "fsx_file_system", "gce_instance", "github_app_grant", "github_app_installation", "github_app_token_scope", "github_org", "github_pat", "github_repo", "github_workflow", "github_workflow_reference", "glue_job", "glue_ml_transform", "k8s_pod", "kinesis_stream", "lambda_function", "launch_template", "lb_target_group", "mq_broker", "msk_cluster", "msk_connector", "neptune_cluster", "network_acl", "network_firewall", "network_firewall_policy", "network_firewall_rule_group", "opensearch_domain", "rds_cluster", "rds_instance", "rds_proxy", "rds_snapshot", "redshift_cluster", "redshift_serverless_workgroup", "s3_directory_bucket", "sagemaker_endpoint_config", "sagemaker_feature_group", "sagemaker_model", "sagemaker_monitoring_job_definition", "sagemaker_monitoring_schedule", "sagemaker_notebook", "secretsmanager_secret", "security_group", "servicecatalog_portfolio", "ses_configuration_set", "sns_topic", "spot_fleet_request", "ssm_parameter", "stepfunctions_state_machine", "subnet", "transfer_connector", "transfer_server", "transit_gateway", "vpc", "vpn_connection", "workspaces_workspace"},
+		[]string{"acm_certificate", "acmpca_certificate_authority", "agentcore_browser", "agentcore_gateway", "agentcore_runtime", "api_gateway_domain", "api_gateway_stage", "appsync_graphql_api", "athena_workgroup", "autoscaling_group", "autoscaling_launch_configuration", "aws_rds_settings", "azure_vm", "backup_vault", "client_vpn_endpoint", "cloudformation_stack", "codebuild_project", "codebuild_report_group", "cognito_identity_pool", "cognito_user_pool", "connect_instance", "datasync_task", "dax_cluster", "declared_ci_access", "dms_endpoint", "dms_replication_instance", "dms_replication_task", "docdb_cluster", "dynamodb_table", "ebs_snapshot", "ebs_volume", "ec2_instance", "ecr_repository", "efs_access_point", "efs_file_system", "eks_cluster", "elastic_ip", "elasticache_cluster", "elasticache_replication_group", "elasticbeanstalk_environment", "emr_cluster", "emr_security_configuration", "firehose_delivery_stream", "fsx_file_system", "gce_instance", "github_app_grant", "github_app_installation", "github_app_token_scope", "github_org", "github_pat", "github_repo", "github_workflow", "github_workflow_reference", "glue_job", "glue_ml_transform", "iam_role", "k8s_pod", "kinesis_stream", "lambda_function", "launch_template", "lb_target_group", "mq_broker", "msk_cluster", "msk_connector", "neptune_cluster", "network_acl", "network_firewall", "network_firewall_policy", "network_firewall_rule_group", "opensearch_domain", "rds_cluster", "rds_instance", "rds_proxy", "rds_snapshot", "redshift_cluster", "redshift_serverless_workgroup", "s3_bucket", "s3_directory_bucket", "sagemaker_endpoint_config", "sagemaker_feature_group", "sagemaker_model", "sagemaker_monitoring_job_definition", "sagemaker_monitoring_schedule", "sagemaker_notebook", "secretsmanager_secret", "security_group", "servicecatalog_portfolio", "ses_configuration_set", "sns_topic", "spot_fleet_request", "ssm_parameter", "stepfunctions_state_machine", "subnet", "transfer_connector", "transfer_server", "transit_gateway", "vpc", "vpn_connection", "workspaces_workspace"},
 		EnforceableTypes(),
 		"the audited type set is a deliberate, reviewed list — widening it is a considered decision")
 }

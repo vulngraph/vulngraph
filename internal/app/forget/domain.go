@@ -24,6 +24,7 @@ package forget
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -241,6 +242,11 @@ type Family struct {
 	// service): only scopes read in full retire. Every other family retires
 	// only on a sweep with no partial scope at all.
 	PartialSweepSafe bool
+	// ConfirmAbsence says an asset of this family retires only once it was
+	// absent from two complete listings ConfirmWindow apart, however small
+	// the set: a wrongly retired IAM role hides the escalation paths through
+	// it, which is worth a sweep of lag.
+	ConfirmAbsence bool
 }
 
 // enforceableFamilies is the audited allow-list: a family here has had its
@@ -279,7 +285,8 @@ var enforceableFamilies = map[string]Family{
 	// classic/v2 load balancers (shared types), WAF, SSM documents, EKS node
 	// groups, ECS, AMIs, S3 access points, ECR images (content-addressed ids
 	// shared across accounts and regions, and a capped window), and every
-	// global service (AWS-managed IAM policies are shared by every account).
+	// global service but IAM roles and S3 buckets (AWS-managed IAM policies
+	// are shared by every account).
 	"ec2:volumes":                        awsRegional("ebs_volume"),
 	"ec2:snapshots":                      awsRegional("ebs_snapshot"),
 	"lambda:functions":                   awsRegional("lambda_function"),
@@ -339,7 +346,15 @@ var enforceableFamilies = map[string]Family{
 	"emr:clusters":                       awsRegional("emr_cluster", "emr_security_configuration"),
 	"appsync:graphql-apis":               awsRegional("appsync_graphql_api"),
 	"elasticbeanstalk:environments":      awsRegional("elasticbeanstalk_environment"),
-	"compute.instances":                  {Types: []string{"gce_instance"}, RegionScoped: false},
+	// AWS account-wide listings claimed by the global services scope, each
+	// beside its own error handling (internal/collect/aws/global_claims.go):
+	// the role listing fails whole on any page error, and the bucket claim
+	// needs every listed bucket emitted. Roles are stored under the region
+	// "global"; a bucket under its own region, so its family covers every
+	// region of the claim's account. Both confirm absence (ConfirmAbsence).
+	"iam:roles":         {Types: []string{"iam_role"}, RegionScoped: true, PartialSweepSafe: true, ConfirmAbsence: true},
+	"s3:buckets":        {Types: []string{"s3_bucket"}, RegionScoped: false, PartialSweepSafe: true, ConfirmAbsence: true},
+	"compute.instances": {Types: []string{"gce_instance"}, RegionScoped: false},
 	// Subscription/installation-wide pagers fail closed on truncated or
 	// malformed inventory. NIC or repository enrichment cannot omit these rows.
 	"compute:vms":          {Types: []string{"azure_vm"}, RegionScoped: false},
@@ -441,6 +456,17 @@ func EnforceableTypes() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ConfirmsAbsence reports an asset type an enforceable family enumerates with
+// ConfirmAbsence: its absence retires it only once confirmed.
+func ConfirmsAbsence(assetType string) bool {
+	for _, f := range enforceableFamilies {
+		if f.ConfirmAbsence && slices.Contains(f.Types, assetType) {
+			return true
+		}
+	}
+	return false
 }
 
 // Population is what storage holds for one (scope, type) pair, as counted

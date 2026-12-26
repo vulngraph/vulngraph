@@ -211,6 +211,14 @@ var blastLowerBoundTypes = map[string]string{
 // out. Every lower-bound type shares it today.
 const BlastLowerBoundNote = awsIdentityUnmodelled
 
+// BlastUnresolvedTargetNote is why a walk through a load balancer's target
+// group is a lower bound when the group's registrations or the balancer's
+// listeners were not read, the group is not in the inventory, or it registers
+// an address no asset the walk reached holds: traffic reaches whatever holds
+// that address, uncounted.
+const BlastUnresolvedTargetNote = "a target group it holds or forwards to registers an address no inventoried asset the walk reached holds " +
+	"(a pod, task or host outside the inventory), or its registrations or the balancer's listeners were not read, so what that traffic reaches is not counted"
+
 // BlastNodeBudget is the reachable assets every blast walk may count, the
 // seed not among them: the ClickHouse walk, the engine's count and its
 // adjacency walk all stop there, so a walk cut short reads exactly this.

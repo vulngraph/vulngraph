@@ -15433,7 +15433,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\t\tresult.LowerBound = blastLowerBoundFor(dir, seed, result.Assets)\n\t\treturn result, nil\n\t}\n\tids :=",
+		Old:  "\t\tif result.LowerBound, err = s.blastLowerBound(ctx, dir, seed, result.Assets); err != nil {\n\t\t\treturn result, fmt.Errorf(\"BlastRadius: %w\", err)\n\t\t}\n\t\treturn result, nil\n\t}\n\tids :=",
 		New:  "\t\treturn result, nil\n\t}\n\tids :=",
 		Why: "a role whose grants have no edge returns blast {count:0, lower_bound:false}, so the Where card says " +
 			"\"reaches no other asset\" and the decision reasons the role's damage potential as limited",
@@ -15920,8 +15920,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGlobalServicesStampEveryAsset", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/globalservices.go",
-		Old:  "append(result.Assets, globalScope(s3Buckets)...)",
-		New:  "append(result.Assets, s3Buckets...)",
+		Old:  "append(result.Assets, globalScope(read.assets)...)",
+		New:  "append(result.Assets, read.assets...)",
 		Why:  "the buckets the global scope lists go unstamped, read as region-scoped, and a deleted one in a left-out region lingers",
 	},
 	{
@@ -16498,9 +16498,10 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach_federated.go",
-		Old:  "\t\tif e.EdgeType == \"federated_access\" && e.SrcType == \"k8s_service_account\" {\n",
-		New:  "\t\tif e.EdgeType == \"federated_access\" {\n",
-		Why:  "a repository federating into an EKS-trusted role reads as the cluster being read, so the role is served measured unreachable",
+		Old: "\t\tif e.EdgeType != \"federated_access\" || e.SrcType != \"k8s_service_account\" {\n\t\t\tcontinue\n\t\t}\n" +
+			"\t\tif cluster, ok := saCluster[e.SrcID]; ok && read.clusters[cluster] {\n",
+		New: "\t\tif e.EdgeType != \"federated_access\" {\n\t\t\tcontinue\n\t\t}\n\t\t{\n",
+		Why: "a repository federating into an EKS-trusted role reads as the cluster being read, so the role is served measured unreachable",
 	},
 	{
 		Guard: "TestRun_SeedListAtTheCapIsTruncated", Pkg: "./internal/app/explore",
@@ -16554,8 +16555,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/reach_federated.go",
-		Old:  "iss != \"\" && !read[iss] {\n",
-		New:  "iss != \"\" && !read[\"https://\"+iss] {\n",
+		Old:  "iss != \"\" && !read.issuers[iss] {\n",
+		New:  "iss != \"\" && !read.issuers[\"https://\"+iss] {\n",
 		Why:  "the role's issuer is compared in another form than the cluster's, so a role of an EKS cluster whose ServiceAccounts were read reads not measured instead of measured unreachable",
 	},
 	{
@@ -16634,6 +16635,118 @@ var mutations = []Mutation{
 		Old:  "\"secret_scanning\", \"secret_scanning_push_protection\", \"dependabot_alerts\", \"has_security_policy\",",
 		New:  "\"secret_scanning\", \"secret_scanning_push_protection\", \"has_security_policy\",",
 		Why:  "a GitHub repo whose Dependabot setting a cut-short sync did not read shows in its change history as 'enabled → ∅', read as Dependabot turned off",
+	},
+	// ── Deleted IAM roles and S3 buckets retire on a whole listing ─────────
+	{
+		Guard: "TestReconcileDeletions_GlobalListingsRetireDeletedRolesAndBuckets", Pkg: "./internal/jobs",
+		File: "internal/app/forget/domain.go",
+		Old:  "\t\"iam:roles\":         {Types: []string{\"iam_role\"}, RegionScoped: true, PartialSweepSafe: true, ConfirmAbsence: true},\n",
+		New:  "",
+		Why:  "a role a whole listing of its account no longer returns stays live in the inventory, the graph and the census, its findings open, until the 180-day TTL",
+	},
+	{
+		Guard: "TestReconcileDeletions_GlobalListingsConfirmAbsenceFirst", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_deletion_scope.go",
+		Old:  "\t\tif !decision.ConfirmFirst[id] || isConfirmed[id] {\n",
+		New:  "\t\tif !decision.ConfirmFirst[id] || isConfirmed[id] || true {\n",
+		Why:  "a role one complete listing missed retires at once, and a single bad listing hides every escalation path through it",
+	},
+	{
+		Guard: "TestClaimRoleListing_EmptyListingClaimsNothing", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/global_claims.go",
+		Old:  "\tif n == 0 {\n\t\treturn\n\t}\n",
+		New:  "",
+		Why:  "a successful but empty role listing claims zero roles, so every stored role of the account retires in one sweep",
+	},
+	{
+		Guard: "TestReadBuckets_DroppedBucketClaimsNothing", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/s3.go",
+		Old:  "bucketsComplete: !partial,",
+		New:  "bucketsComplete: true,",
+		Why:  "a bucket that panicked or the deadline left unqueued is missing from a listing claimed complete, so it retires with its findings",
+	},
+	{
+		Guard: "TestReadBuckets_DroppedBucketClaimsNothing", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/global_claims.go",
+		Old:  "\tif accountID == \"\" || !complete {\n",
+		New:  "\tif accountID == \"\" {\n",
+		Why:  "a bucket listing that dropped buckets is still claimed, so the dropped buckets retire",
+	},
+	{
+		Guard: "TestBlastRadius_ForwardToAnUnresolvedAddressIsAFloor", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/blast_targets.go",
+		Old:  "\t\t\tif !known {\n",
+		New:  "\t\t\tif false && !known {\n",
+		Why:  "an ELBv2 balancer whose listeners were not all read reads blast radius 0, known",
+	},
+	{
+		Guard: "TestClaimRoleListing_PartialListingClaimsNothing", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/global_claims.go",
+		Old:  "\t\tif a.Metadata[ciem.MetaAWSRoleListingComplete] != \"true\" {\n",
+		New:  "\t\tif a.Metadata[ciem.MetaAWSRoleListingComplete] == \"\\x00\" {\n",
+		Why:  "roles that did not come from a whole listing are claimed complete, so every role the partial listing missed retires with its findings",
+	},
+	// ── Seeds and neighbours carry encryption and public exposure ──────────
+	{
+		Guard: "TestSeedAndNeighborNodesCarryLabelSignals", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/repo.go",
+		Old:  "{NodeAsset, seedColsAsset, true, true},",
+		New:  "{NodeAsset, seedCols, true, true},",
+		Why:  "a graph_query seed bucket whose exposure reads failed (public_tier 3) answers public_tier 0, not public",
+	},
+	// ── An admin Cypher filter says what it cannot match ───────────────────
+	{
+		Guard: "TestRunCypher_AdminFilterCarriesUnconfirmedNote", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_cypher.go",
+		Old:  "if explore.AppliesIAMAdmin(explore.CypherFilterText(q)) {",
+		New:  "if false {",
+		Why:  "run_cypher roles-escalating-to-admin returns nothing with no warning while 31 admins are unconfirmed, read as 'no role escalates to admin'",
+	},
+	// ── An image only an earlier deployment links is running unknown ───────
+	{
+		Guard: "TestImageFootprint", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/footprint.go",
+		Old:  "\tcase w.Unconfirmed > 0:\n\t\tfp.Running, fp.RunningWhy = RunningUnknown, unconfirmedRunnerGap\n",
+		New:  "",
+		Why:  "an image only an unresolved ECS service links reads running no, or yes once counted, beside a locations block that says unknown",
+	},
+	{
+		Guard: "TestRunningCond", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_footprint.go",
+		Old:  "runningImageIDs   = linkedImageIDs + ` AND (src_id, dst_id) NOT IN (` + unconfirmedRunsImage + `)`",
+		New:  "runningImageIDs   = linkedImageIDs",
+		Why:  "list_assets running=yes returns 14 superseded Vulngraph images an unresolved service still links",
+	},
+	{
+		Guard: "TestRunningImageIDsWriters", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/repo_footprint.go",
+		Old:  "FROM assets WHERE type = 'ecs_service'",
+		New:  "FROM assets WHERE type = 'ecs_task'",
+		Why:  "the unconfirmed-edge read looks at a type that never carries running_image_ids, so every earlier deployment's image reads running again",
+	},
+	// ── A refusing trust refutes an sts:AssumeRole target ──────────────────
+	{
+		Guard: "TestAnalyze_RefusingTrustWritesNoEscalationEdge", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/privesc_refute.go",
+		Old:  "\t\tif idx.trustRefuses(pp.rule, t, pp.source) {\n",
+		New:  "\t\tif false && idx.trustRefuses(pp.rule, t, pp.source) {\n",
+		Why:  "serve-task keeps a CanEscalateTo edge and an open aws-privesc-15 into GraphReadOnly, whose read trust names only the worker",
+	},
+	// ── A partly read cluster's ServiceAccount measures no role ────────────
+	{
+		Guard: "TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/reach_federated.go",
+		Old:  "ok && read.clusters[cluster] {",
+		New:  "ok && cluster != \"\\x00\" {",
+		Why:  "a role one known ServiceAccount of a partly listed cluster federates into reads ReachNone, though the unread ones may front internet-facing pods",
+	},
+	// ── A forward to an unresolved address is a blast floor ────────────────
+	{
+		Guard: "TestBlastRadius_ForwardToAnUnresolvedAddressIsAFloor", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/blast_targets.go",
+		Old:  "\t\twhy, err := s.unresolvedTargetFloor(ctx, assets)\n\t\tif err != nil || why != \"\" {\n\t\t\treturn why, err\n\t\t}\n",
+		New:  "",
+		Why:  "an internal NLB whose only target is an address no inventoried asset holds reads blast_radius 0, known",
 	},
 }
 

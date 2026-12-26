@@ -50,7 +50,22 @@ func confirmedDeletionBatch(ctx context.Context, store deletionObserver, connect
 	if decision.Refused > 0 {
 		return confirmed, nil
 	}
-	return decision.Deleted, nil
+	if len(decision.ConfirmFirst) == 0 {
+		return decision.Deleted, nil
+	}
+	// A type whose family confirms absence (forget.ConfirmsAbsence) retires
+	// only once confirmed, however small the set.
+	isConfirmed := make(map[string]bool, len(confirmed))
+	for _, id := range confirmed {
+		isConfirmed[id] = true
+	}
+	var out []string
+	for _, id := range decision.Deleted {
+		if !decision.ConfirmFirst[id] || isConfirmed[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // deletionDecision is the outcome of scope-aware deletion reconciliation for
@@ -85,6 +100,10 @@ type deletionDecision struct {
 	// Deleted remains nil here; confirmedDeletionBatch can admit a bounded
 	// batch only after repeated complete observations across ConfirmWindow.
 	Refused int
+	// ConfirmFirst are the candidates whose type confirms absence
+	// (forget.ConfirmsAbsence): they leave Deleted only once
+	// confirmedDeletionBatch finds them confirmed.
+	ConfirmFirst map[string]bool
 }
 
 // coverageKey is one (region, type) pair a completed scope this sweep proved
@@ -213,6 +232,7 @@ func findDeletedAssets(storedHashes map[string]connector.StoredAssetHash, collec
 		seen[a.ID] = true
 	}
 	var candidates []string
+	var confirmFirst map[string]bool
 	var considered, unscopedNoType, unscopedUncovered int
 	for id, h := range storedHashes {
 		if seen[id] {
@@ -228,6 +248,12 @@ func findDeletedAssets(storedHashes map[string]connector.StoredAssetHash, collec
 			continue
 		}
 		candidates = append(candidates, id)
+		if forget.ConfirmsAbsence(h.AssetType) {
+			if confirmFirst == nil {
+				confirmFirst = map[string]bool{}
+			}
+			confirmFirst[id] = true
+		}
 	}
 	var refused int
 	allCandidates := candidates
@@ -242,6 +268,7 @@ func findDeletedAssets(storedHashes map[string]connector.StoredAssetHash, collec
 		UnscopedNoType:    unscopedNoType,
 		UnscopedUncovered: unscopedUncovered,
 		Refused:           refused,
+		ConfirmFirst:      confirmFirst,
 	}
 }
 

@@ -296,8 +296,9 @@ limits are in [capabilities](capabilities.md).
 - **Some AWS resources are never retired by a sync.** KMS keys, SQS queues, EventBridge buses (the
   default bus is not inventoried unless it has a policy), API Gateway REST and
   HTTP APIs, load balancers, WAF ACLs and rule groups, SSM documents, EKS node groups, ECS clusters,
-  services and task definitions, AMIs, S3 access points, ECR images and every global resource (IAM,
-  S3 buckets, CloudFront, Route 53) have no deletion scope yet: their listing either drops a resource
+  services and task definitions, AMIs, S3 access points, ECR images and every global resource but
+  IAM roles and S3 buckets (IAM users, groups and policies, CloudFront, Route 53) have no deletion
+  scope yet: their listing either drops a resource
   when a per-resource read fails, shares an asset type with another collector, or (IAM's AWS-managed
   policies, ECR image digests) has an id other accounts share. A deleted one stays in inventory, with
   its open findings, until the asset freshness expiry.

@@ -21,7 +21,7 @@ import (
 type listFake struct {
 	*fakeRepo
 	runners    map[string][]RunnerCount
-	running    map[string]int
+	running    map[string]ImageRuns
 	workloads  map[string]RunnerCount
 	names      map[string]string
 	runnersErr error
@@ -41,7 +41,7 @@ type listFake struct {
 func (f *listFake) ActiveFindingRiskDigest(context.Context) (string, error) { return f.riskDigest, nil }
 
 func newListFake() *listFake {
-	return &listFake{fakeRepo: newFakeRepo(), runners: map[string][]RunnerCount{}, running: map[string]int{},
+	return &listFake{fakeRepo: newFakeRepo(), runners: map[string][]RunnerCount{}, running: map[string]ImageRuns{},
 		workloads: map[string]RunnerCount{}, names: map[string]string{}}
 }
 
@@ -75,7 +75,7 @@ func (f *listFake) PackageRunnerCounts(_ context.Context, ids []string) (map[str
 	return f.runners, f.runnersErr
 }
 
-func (f *listFake) PackageRunningImages(context.Context, []string) (map[string]int, error) {
+func (f *listFake) PackageRunningImages(context.Context, []string) (map[string]ImageRuns, error) {
 	return f.running, nil
 }
 
@@ -538,7 +538,7 @@ func TestList_PackageFootprint(t *testing.T) {
 		{Type: "ec2_instance", Count: 2, Sample: []string{"vm-1"}},
 		{Type: "github_repo", Count: 1, Sample: []string{"org/repo"}},
 	}
-	lf.running["pkg:deb/debian/curl@8"] = 1
+	lf.running["pkg:deb/debian/curl@8"] = ImageRuns{Running: 1}
 	h := listHandler(lf, nil, nil)
 	code, page, body := getList(t, h, "type=package")
 	require.Equal(t, http.StatusOK, code, body)

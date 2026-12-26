@@ -151,7 +151,15 @@ func (h *Handler) registerRunCypher(runner GraphCypher) {
 					out["empty_result_hints"] = hints
 				}
 			}
-			if w := append(cypherWarnings(q), h.prunedCoverage(ctx, runner, queryTypes(q))...); len(w) > 0 {
+			w := append(cypherWarnings(q), h.prunedCoverage(ctx, runner, queryTypes(q))...)
+			// An admin filter cannot match a principal whose admin only its
+			// unread SCPs leave unconfirmed, so the answer says how many.
+			if explore.AppliesIAMAdmin(explore.CypherFilterText(q)) {
+				if note := explore.UnconfirmedAdmins(ctx, runner).Note(); note != "" {
+					w = append(w, note)
+				}
+			}
+			if len(w) > 0 {
 				out["warnings"] = w
 			}
 			if id, _ := args["example_id"].(string); id != "" {

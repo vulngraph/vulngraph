@@ -35,6 +35,17 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 	partial := cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE", fixtureSweepView.Add(-time.Hour))
 	delete(partial.Metadata, asset.MetaServiceAccountsComplete)
 	fresh, stale := fixtureSweepView.Add(-time.Hour), fixtureSweepView.Add(-graphschema.EdgeFreshnessWindow-time.Hour)
+	// A ServiceAccount of cluster "apps" (its Region), whose own issuer the
+	// role does not trust first, and that cluster read in full or in part.
+	sa := asset.Asset{ID: "apps/namespace/ns/serviceaccount/sa", Type: "k8s_service_account", Region: "apps"}
+	appsCluster := func(complete bool) asset.Asset {
+		c := cluster("https://oidc.eks.eu-west-1.amazonaws.com/id/APPS", fresh)
+		c.Region = "apps"
+		if !complete {
+			delete(c.Metadata, asset.MetaServiceAccountsComplete)
+		}
+		return c
+	}
 	type row struct {
 		name     string
 		role     asset.Asset
@@ -51,6 +62,12 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE", stale)}},
 		{name: "EKS trust, another cluster read", role: role("r", "oidc", eksProvider), want: ReachUnknown,
 			clusters: []asset.Asset{cluster("https://oidc.eks.us-east-2.amazonaws.com/id/OTHER", fresh)}},
+		{name: "EKS trust, a ServiceAccount of a read cluster federates in", role: role("r", "oidc", eksProvider), want: ReachNone,
+			edges: []asset.Edge{irsa(sa.ID, "r")}, clusters: []asset.Asset{sa, appsCluster(true)}},
+		{name: "EKS trust, a ServiceAccount of a partly read cluster federates in", role: role("r", "oidc", eksProvider), want: ReachUnknown,
+			edges: []asset.Edge{irsa(sa.ID, "r")}, clusters: []asset.Asset{sa, appsCluster(false)}},
+		{name: "EKS trust, a ServiceAccount of an unread cluster federates in", role: role("r", "oidc", eksProvider), want: ReachUnknown,
+			edges: []asset.Edge{irsa(sa.ID, "r")}, clusters: []asset.Asset{sa}},
 	}
 	for _, tc := range []struct {
 		name  string
@@ -60,7 +77,6 @@ func TestReach_RoleEnteredFromAnUnreadEKSClusterIsUnknown(t *testing.T) {
 	}{
 		{"EKS trust, cluster not read", role("r", "oidc", eksProvider), nil, ReachUnknown},
 		{"EKS trust as an issuer URL", role("r", "oidc", "https://oidc.eks.us-east-2.amazonaws.com/id/EXAMPLE"), nil, ReachUnknown},
-		{"EKS trust, a read ServiceAccount federates in", role("r", "oidc", eksProvider), []asset.Edge{irsa("cluster/namespace/ns/serviceaccount/sa", "r")}, ReachNone},
 		{"EKS trust, a repository federates in", role("r", "oidc", eksProvider),
 			[]asset.Edge{{SrcID: "repo", SrcType: "github_repo", DstID: "r", DstType: "iam_role", EdgeType: "federated_access"}}, ReachUnknown},
 		{"EKS trust, an exposed instance runs as it", role("r", "oidc", eksProvider), []asset.Edge{

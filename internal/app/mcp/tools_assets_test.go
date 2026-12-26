@@ -103,7 +103,7 @@ func (m *memAssetRepo) MatchingIDs(ctx context.Context, f asset.Filter, limit in
 func (m *memAssetRepo) PackageRunnerCounts(context.Context, []string) (map[string][]asset.RunnerCount, error) {
 	return nil, nil
 }
-func (m *memAssetRepo) PackageRunningImages(context.Context, []string) (map[string]int, error) {
+func (m *memAssetRepo) PackageRunningImages(context.Context, []string) (map[string]asset.ImageRuns, error) {
 	return nil, nil
 }
 func (m *memAssetRepo) ImageWorkloads(context.Context, []string) (map[string]asset.RunnerCount, error) {

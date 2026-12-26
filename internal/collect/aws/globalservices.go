@@ -73,6 +73,7 @@ func collectGlobalServices(
 			resultMu.Lock()
 			result.Assets = append(result.Assets, globalScope(iamAssets)...)
 			result.Edges = append(result.Edges, iamEdges...)
+			claimRoleListing(result, accountID, iamAssets)
 			resultMu.Unlock()
 		}},
 		// IAM Identity Center (SSO) — the human-access layer. Clean no-op on
@@ -126,16 +127,17 @@ func collectGlobalServices(
 			resultMu.Unlock()
 		}},
 		{"s3", func() {
-			s3Buckets, s3Edges, partial, acct, err := collectS3(ctx, cfg, accountID, now)
-			settings.set(accountBPASettings(acct))
+			read, err := collectS3(ctx, cfg, accountID, now)
+			settings.set(accountBPASettings(read.acct))
 			if err != nil {
 				skip(err, "", "s3")
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, globalScope(s3Buckets)...)
-			result.Edges = append(result.Edges, s3Edges...)
-			result.Partial = result.Partial || partial
+			result.Assets = append(result.Assets, globalScope(read.assets)...)
+			result.Edges = append(result.Edges, read.edges...)
+			result.Partial = result.Partial || read.partial
+			claimBucketListing(result, accountID, read.assets, read.bucketsComplete)
 			resultMu.Unlock()
 		}},
 		// CloudTrail audit trails — global service, best-effort. Absence or

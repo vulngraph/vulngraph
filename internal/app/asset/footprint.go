@@ -33,15 +33,19 @@ const (
 	runningWhyHosts    = "installed on %d %s; whether a process loads it is not collected"
 	runningWhyRepoOnly = "declared only as a repository dependency; no deployed copy was seen"
 	runningWhyNowhere  = "no install location was recorded"
+	// runningWhyUnconfirmed is unconfirmedRunnerGap for a package: an image
+	// shipping it is linked only by a workload that did not re-read it.
+	runningWhyUnconfirmed = "an image shipping it is linked only to a workload that did not resolve every running container's image digest, so whether that image still runs is unknown"
 )
 
 // PackageFootprint is a package's footprint from its runner counts by type,
-// the number of its images a workload runs, and the workload inventory's gap
-// ("" when complete). It is the verdict runningCond selects by: running
-// through a running image; not running only when every location is an image,
-// none runs and the inventory would have seen it; otherwise unknown, saying
+// how many of its images a workload runs (and how many only unconfirmed edges
+// link), and the workload inventory's gap ("" when complete). It is the
+// verdict runningCond selects by: running through a running image; not
+// running only when every location is an image, no workload is linked to any
+// of them and the inventory would have seen one; otherwise unknown, saying
 // why.
-func PackageFootprint(counts []RunnerCount, runningImages int, inventoryGap string) Footprint {
+func PackageFootprint(counts []RunnerCount, runs ImageRuns, inventoryGap string) Footprint {
 	var fp Footprint
 	var images, hosts, repos []string
 	for _, rc := range counts {
@@ -57,12 +61,14 @@ func PackageFootprint(counts []RunnerCount, runningImages int, inventoryGap stri
 			hosts = append(hosts, rc.Sample...)
 		}
 	}
-	fp.RunningImages = runningImages
+	fp.RunningImages = runs.Running
 	switch {
-	case runningImages > 0:
+	case runs.Running > 0:
 		fp.Running = RunningYes
 	case fp.Hosts > 0:
 		fp.Running, fp.RunningWhy = RunningUnknown, fmt.Sprintf(runningWhyHosts, fp.Hosts, pluralVerb(fp.Hosts, "host", "hosts"))
+	case runs.Unconfirmed > 0:
+		fp.Running, fp.RunningWhy = RunningUnknown, runningWhyUnconfirmed
 	case fp.Images > 0 && inventoryGap == "":
 		fp.Running = RunningNo
 	case fp.Images > 0:
@@ -85,13 +91,17 @@ func PackageFootprint(counts []RunnerCount, runningImages int, inventoryGap stri
 	return fp
 }
 
-// ImageFootprint is an image's footprint: the workloads running it. Running
-// on nothing is a measurement only with a complete workload inventory.
+// ImageFootprint is an image's footprint: the workloads running it. An image
+// only unconfirmed edges link (unconfirmedRunner) is unknown, as its
+// locations read says, and running on nothing is a measurement only with a
+// complete workload inventory.
 func ImageFootprint(w RunnerCount, inventoryGap string) Footprint {
 	fp := Footprint{Workloads: w.Count}
 	switch {
 	case w.Count > 0:
 		fp.Running = RunningYes
+	case w.Unconfirmed > 0:
+		fp.Running, fp.RunningWhy = RunningUnknown, unconfirmedRunnerGap
 	case inventoryGap == "":
 		fp.Running = RunningNo
 	default:

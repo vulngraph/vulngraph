@@ -69,9 +69,13 @@ func principalCount(roles, users int) string {
 // user admin signal (admin_known, is_admin or admin_unless_scp): the answer
 // that UnconfirmedAdmins completes.
 func AsksIAMAdmin(question, filterText string) bool {
-	if !adminFilter.terms.MatchString(filterQuestion(question)) {
-		return false
-	}
+	return adminFilter.terms.MatchString(filterQuestion(question)) && AppliesIAMAdmin(filterText)
+}
+
+// AppliesIAMAdmin reports a query whose filters (CypherFilterText) apply the
+// AWS role and user admin signal: a caller's own Cypher or a worked example,
+// whose answer UnconfirmedAdmins completes as it does an NL one.
+func AppliesIAMAdmin(filterText string) bool {
 	tokens := queryTokens(filterText)
 	return tokens["admin_known"] || tokens["is_admin"] || tokens["admin_unless_scp"]
 }

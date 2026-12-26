@@ -3,6 +3,10 @@ package asset
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,18 +26,22 @@ func TestPackageFootprint(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		counts  []RunnerCount
-		running int
+		running ImageRuns
 		gap     string
 		want    RunningState
 		why     string
 	}{
-		{"a running image", []RunnerCount{img(3)}, 1, gap, RunningYes, ""},
-		{"running beats a host", []RunnerCount{img(3), host}, 2, "", RunningYes, ""},
-		{"images, none running, inventory complete", []RunnerCount{img(3)}, 0, "", RunningNo, ""},
-		{"images, none running, inventory gap", []RunnerCount{img(3)}, 0, gap, RunningUnknown, gap},
-		{"a host makes it unknown", []RunnerCount{img(3), host}, 0, "", RunningUnknown, "installed on 2 hosts; whether a process loads it is not collected"},
-		{"a repository dependency only", []RunnerCount{repo}, 0, "", RunningUnknown, runningWhyRepoOnly},
-		{"nowhere recorded", nil, 0, "", RunningUnknown, runningWhyNowhere},
+		{"a running image", []RunnerCount{img(3)}, ImageRuns{Running: 1}, gap, RunningYes, ""},
+		{"running beats a host", []RunnerCount{img(3), host}, ImageRuns{Running: 2}, "", RunningYes, ""},
+		{"images, none running, inventory complete", []RunnerCount{img(3)}, ImageRuns{Running: 0}, "", RunningNo, ""},
+		{"images, none running, inventory gap", []RunnerCount{img(3)}, ImageRuns{Running: 0}, gap, RunningUnknown, gap},
+		{"a host makes it unknown", []RunnerCount{img(3), host}, ImageRuns{Running: 0}, "", RunningUnknown, "installed on 2 hosts; whether a process loads it is not collected"},
+		{"a repository dependency only", []RunnerCount{repo}, ImageRuns{Running: 0}, "", RunningUnknown, runningWhyRepoOnly},
+		{"nowhere recorded", nil, ImageRuns{Running: 0}, "", RunningUnknown, runningWhyNowhere},
+		// An image only an earlier deployment's edge links: not running, not
+		// stopped, whatever the inventory says.
+		{"an image only unconfirmed edges link", []RunnerCount{img(3)}, ImageRuns{Unconfirmed: 1}, "", RunningUnknown, runningWhyUnconfirmed},
+		{"a running image beats an unconfirmed one", []RunnerCount{img(3)}, ImageRuns{Running: 1, Unconfirmed: 2}, "", RunningYes, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fp := PackageFootprint(tc.counts, tc.running, tc.gap)
@@ -44,7 +52,7 @@ func TestPackageFootprint(t *testing.T) {
 			}
 		})
 	}
-	fp := PackageFootprint([]RunnerCount{repo, host, img(4)}, 0, "")
+	fp := PackageFootprint([]RunnerCount{repo, host, img(4)}, ImageRuns{}, "")
 	require.Equal(t, 4, fp.Images)
 	require.Equal(t, 2, fp.Hosts)
 	require.Equal(t, 1, fp.Repos)
@@ -58,15 +66,55 @@ func TestImageFootprint(t *testing.T) {
 	fp := ImageFootprint(RunnerCount{}, gap)
 	require.Equal(t, RunningUnknown, fp.Running)
 	require.Equal(t, gap, fp.RunningWhy)
+
+	// An image from an earlier deployment, linked only by a workload that did
+	// not re-read it: unknown, as its locations read says, never yes.
+	fp = ImageFootprint(RunnerCount{Unconfirmed: 2}, "")
+	require.Equal(t, RunningUnknown, fp.Running)
+	require.Equal(t, unconfirmedRunnerGap, fp.RunningWhy)
+	require.Zero(t, fp.Workloads)
 }
 
 // runningCond and the verdict agree on "no": without a complete inventory
-// it selects nothing.
+// it selects nothing. Running is over confirmed edges only, and not running
+// over every linked image, so an image only unconfirmed edges link is
+// neither.
 func TestRunningCond(t *testing.T) {
 	require.Equal(t, "0", runningCond(RunningFilter{State: RunningNo}))
-	require.Contains(t, runningCond(RunningFilter{State: RunningNo, NoMeasurable: true}), "id NOT IN ("+hostedPackageIDs+")")
+	no := runningCond(RunningFilter{State: RunningNo, NoMeasurable: true})
+	require.Contains(t, no, "id NOT IN ("+hostedPackageIDs+")")
+	require.Contains(t, no, "id NOT IN ("+linkedImageIDs+")")
+	require.Contains(t, no, "id NOT IN ("+linkedPackageIDs+")")
+	require.NotContains(t, no, unconfirmedRunsImage)
 	require.Contains(t, runningCond(RunningFilter{State: RunningUnknown}), "AND NOT 0")
-	require.Contains(t, runningCond(RunningFilter{State: RunningYes}), runningPackageIDs)
+	yes := runningCond(RunningFilter{State: RunningYes})
+	require.Contains(t, yes, runningPackageIDs)
+	require.Contains(t, runningImageIDs, "(src_id, dst_id) NOT IN ("+unconfirmedRunsImage+")")
+	require.Contains(t, imageWorkloads, unconfirmedRunsImage)
+	require.Contains(t, packageRunningImages, unconfirmedRunsImage)
+}
+
+// Only an ECS service writes MetaRunningImageIDs, which is why
+// incompleteImageRunners reads only that type's rows: a collector that starts
+// writing it for another workload type must widen that read.
+func TestRunningImageIDsWriters(t *testing.T) {
+	var writers []string
+	err := filepath.WalkDir("../../collect", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(b), "asset.MetaRunningImageIDs") {
+			writers = append(writers, filepath.ToSlash(path))
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"../../collect/aws/ecs.go"}, writers)
+	require.Contains(t, incompleteImageRunners, "type = 'ecs_service'")
 }
 
 func TestSourceGroupKey(t *testing.T) {

@@ -275,6 +275,15 @@ func nodeSignalByID(q GraphQuerier, id string) (explore.Node, bool, error) {
 const seedCols = `n.id AS nid, n.name AS nname, n.type AS ntype, n.provider AS nprov, n.region AS nreg, n.account_id AS nacct, n.score AS nscore, ` +
 	`n.exposed AS exposed, n.has_kev AS has_kev, n.exploitable AS exploitable, n.toxic_combo AS toxic_combo, n.max_score AS max_score, n.privesc_count AS privesc_count, n.internet_hops AS internet_hops`
 
+// seedColsAsset and seedColsIamRole add the label-only signal columns to
+// seedCols: an Asset's encryption and public exposure (public_tier 3 is
+// unknown), an IamRole's trust_entry. Left out, a seeded store read
+// encryption "" and public_tier 0, which the wire reads as not public.
+const (
+	seedColsAsset   = seedCols + `, n.encrypted AS encrypted, n.public AS public, n.public_tier AS public_tier`
+	seedColsIamRole = seedCols + `, n.trust_entry AS trust_entry`
+)
+
 // seedColsBasic is seedCols without the signal columns (exposed/has_kev/
 // exploitable/toxic_combo/max_score/privesc_count/internet_hops) — those don't
 // exist on Subnet (schema.go only gives it
@@ -377,8 +386,8 @@ var seedLabelCols = []struct {
 	// hasProvider is false for Package, which carries no provider column.
 	hasProvider bool
 }{
-	{NodeAsset, seedCols, true, true},
-	{NodeIamRole, seedCols, true, true},
+	{NodeAsset, seedColsAsset, true, true},
+	{NodeIamRole, seedColsIamRole, true, true},
 	{NodeK8sWorkload, seedCols, true, true},
 	{NodeSubnet, seedColsBasic, true, true},
 	{NodePackage, seedColsPackage, false, false},
@@ -505,6 +514,13 @@ const neighborNodeCols = `m.id AS m_id, m.name AS m_name, m.type AS m_type, m.pr
 	`m.exposed AS exposed, m.has_kev AS has_kev, m.exploitable AS exploitable, ` +
 	`m.toxic_combo AS toxic_combo, m.max_score AS max_score, m.privesc_count AS privesc_count`
 
+// neighborNodeColsAsset and neighborNodeColsIamRole add the label-only signal
+// columns, as seedColsAsset and seedColsIamRole do for seeds.
+const (
+	neighborNodeColsAsset   = neighborNodeCols + `, m.encrypted AS encrypted, m.public AS public, m.public_tier AS public_tier`
+	neighborNodeColsIamRole = neighborNodeCols + `, m.trust_entry AS trust_entry`
+)
+
 // neighborNodeColsMinimal is for labels lacking the shape above — the SSO graph's
 // Group/PermissionSet/CloudAccount/Repo Expand endpoints have no type/region/
 // account_id/score/signal columns, so projecting neighborNodeCols against them
@@ -533,6 +549,10 @@ const neighborNodeColsPackage = `m.id AS m_id, m.name AS m_name, m.score AS m_sc
 // neighborColsFor returns the widest projection a given endpoint label can bind.
 func neighborColsFor(label string) string {
 	switch {
+	case label == NodeAsset:
+		return neighborNodeColsAsset
+	case label == NodeIamRole:
+		return neighborNodeColsIamRole
 	case neighborFullShapeLabels[label]:
 		return neighborNodeCols
 	case label == NodePackage:

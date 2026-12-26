@@ -117,10 +117,11 @@ type EnrichWorker struct {
 	graph    GraphContextProvider // nil => graph context omitted from fingerprint
 	maxAge   time.Duration        // freshness backstop; <=0 => defaultEnrichMaxAge
 	now      func() time.Time
-	notify   NoticeDeliverer  // nil => no outbound alerting
-	carriers AlertCarrier     // nil => every alertable finding alerts for itself
-	sweep    CorrelationSweep // nil => correlation state omitted from fingerprint
-	metrics  *obs.Metrics     // nil => change latency not measured
+	notify   NoticeDeliverer     // nil => no outbound alerting
+	carriers AlertCarrier        // nil => every alertable finding alerts for itself
+	sweep    CorrelationSweep    // nil => correlation state omitted from fingerprint
+	coverage *stickySBOMCoverage // nil => repository SBOM coverage omitted from fingerprint
+	metrics  *obs.Metrics        // nil => change latency not measured
 }
 
 // CorrelationSweep reports whether a current correlation sweep stands behind

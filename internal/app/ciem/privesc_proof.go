@@ -54,6 +54,47 @@ var roleReuseRules = map[string]string{
 	"aws-privesc-30": "it acts as the service role of whatever stack its change set targets; the account's stacks and their roles are not collected, so what that role grants is unmeasured",
 }
 
+// identityTargetRules are the techniques that grant authority to an IAM user
+// or group rather than to the holder. A user holds it by construction; a role
+// never signs in as a user and is never a group member, so for a role the
+// authority reaches it only through a user it can take over (and, for a
+// group, add to that group). identityTakeoverActions are those takeovers.
+var identityTargetRules = map[string]bool{
+	"aws-privesc-03": false, // iam:AttachUserPolicy
+	"aws-privesc-05": false, // iam:PutUserPolicy
+	"aws-privesc-20": false, // iam:CreateUser+iam:AttachUserPolicy
+	"aws-privesc-21": true,  // iam:AttachGroupPolicy
+	"aws-privesc-22": true,  // iam:PutGroupPolicy
+	"aws-privesc-23": true,  // iam:AddUserToGroup
+}
+
+var identityTakeoverActions = []string{"iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"}
+
+const (
+	roleUserTargetUnproven  = "a role never acts as an IAM user, and this one holds none of iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile to take one over, so the authority this grants a user is not shown to reach it"
+	roleGroupTargetUnproven = "a role is never a group member, and this one cannot both take over an IAM user (iam:CreateAccessKey, iam:CreateLoginProfile or iam:UpdateLoginProfile) and add it to a group (iam:AddUserToGroup), so the authority this grants a group is not shown to reach it"
+)
+
+// roleIdentityTargetUnproven returns why a user- or group-target technique on
+// a role principal is not a proven escalation, or "" when it is (or the rule
+// or principal is not of that shape).
+func roleIdentityTargetUnproven(ruleID, principalType string, perms []EffectivePermission) string {
+	group, ok := identityTargetRules[ruleID]
+	if !ok || principalType != "iam_role" {
+		return ""
+	}
+	takeover := slices.ContainsFunc(identityTakeoverActions, func(action string) bool {
+		return principalHasAllActions(perms, []string{action})
+	})
+	switch {
+	case !group && !takeover:
+		return roleUserTargetUnproven
+	case group && (!takeover || !principalHasAllActions(perms, []string{"iam:AddUserToGroup"})):
+		return roleGroupTargetUnproven
+	}
+	return ""
+}
+
 // Escalation proof details, per rule shape.
 type proofWording struct{ proven, unknown string }
 

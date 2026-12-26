@@ -11,6 +11,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // Depth is how many invalidations are pending across every shard: the batch
@@ -38,10 +39,12 @@ func (r *Repo) Backlog(ctx context.Context) (Backlog, error) {
 }
 
 // Forwarded is one ForwardStranded run: the jobs it moved into the pending
-// table, and the stranded jobs it left on River because their shard was full.
+// table, the stranded jobs it left on River because their shard was full, and
+// those it skipped because their arguments name no finding.
 type Forwarded struct {
 	Forwarded int
 	Left      int
+	Skipped   int
 }
 
 // strandedBatch is one shard's stranded jobs at one priority.
@@ -59,7 +62,8 @@ type strandedBatch struct {
 // the transaction that admits their findings, so a full shard leaves only its
 // own jobs on River and never blocks another shard's. A shard found full is
 // not tried again in this run. Nothing is dropped, and a second run finds only
-// what is still stranded. findingID decodes a job's arguments.
+// what is still stranded. findingID decodes a job's arguments; a job it cannot
+// decode to a finding is logged, counted as Skipped and left on River.
 func (r *Repo) ForwardStranded(ctx context.Context, client *river.Client[pgx.Tx], kind string, staleFor time.Duration, findingID func(encodedArgs []byte) (string, error)) (Forwarded, error) {
 	before := time.Now().Add(-staleFor)
 	var out Forwarded
@@ -81,18 +85,12 @@ func (r *Repo) ForwardStranded(ctx context.Context, client *river.Client[pgx.Tx]
 			return out, nil
 		}
 		after = page.Jobs[len(page.Jobs)-1].ID
-		batches := map[strandedBatch][]int64{}
-		for _, job := range page.Jobs {
-			id, err := findingID(job.EncodedArgs)
-			if err != nil {
-				return out, fmt.Errorf("ForwardStranded: job %d: %w", job.ID, err)
-			}
-			if id == "" {
-				return out, fmt.Errorf("ForwardStranded: job %d: empty finding ID", job.ID)
-			}
-			key := strandedBatch{shard: shardFor(id), priority: job.Priority}
-			batches[key] = append(batches[key], job.ID)
+		batches, poison := batchStranded(page.Jobs, findingID)
+		for _, p := range poison {
+			log.FromContext(ctx).Warn().Int64("job_id", p.jobID).Err(p.err).
+				Msg("enrich: stranded enrich job names no usable finding; skipped, the rest are forwarded")
 		}
+		out.Skipped += len(poison)
 		keys := make([]strandedBatch, 0, len(batches))
 		for key := range batches {
 			keys = append(keys, key)
@@ -125,6 +123,36 @@ func (r *Repo) ForwardStranded(ctx context.Context, client *river.Client[pgx.Tx]
 			return out, nil
 		}
 	}
+}
+
+// poisonJob is a stranded job whose arguments name no finding.
+type poisonJob struct {
+	jobID int64
+	err   error
+}
+
+var errEmptyFindingID = errors.New("empty finding ID")
+
+// batchStranded groups one page of stranded jobs by shard and priority. A job
+// whose arguments do not decode, or name no finding, is returned as poison
+// rather than failing the page: paging restarts from the lowest id every
+// sweep, so one such job would otherwise strand every job after it for good.
+func batchStranded(jobs []*rivertype.JobRow, findingID func([]byte) (string, error)) (map[strandedBatch][]int64, []poisonJob) {
+	batches := map[strandedBatch][]int64{}
+	var poison []poisonJob
+	for _, job := range jobs {
+		id, err := findingID(job.EncodedArgs)
+		if err == nil && id == "" {
+			err = errEmptyFindingID
+		}
+		if err != nil {
+			poison = append(poison, poisonJob{jobID: job.ID, err: err})
+			continue
+		}
+		key := strandedBatch{shard: shardFor(id), priority: job.Priority}
+		batches[key] = append(batches[key], job.ID)
+	}
+	return batches, poison
 }
 
 // forwardShard deletes the listed jobs that are still available and admits

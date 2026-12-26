@@ -37,7 +37,7 @@ func advisoryPlatform(f finding.Finding) string {
 	text := f.Title + "\n" + f.Description
 	found := ""
 	for _, p := range advisoryPlatforms {
-		if p.limited == nil || !p.limited.MatchString(text) {
+		if p.limited == nil || !p.limited.MatchString(text) || platformNegated(p.mention, text) {
 			continue
 		}
 		if found != "" {
@@ -54,6 +54,29 @@ func advisoryPlatform(f finding.Finding) string {
 		}
 	}
 	return found
+}
+
+// An exclusion names a platform to say the advisory does NOT apply there:
+// "on non-Windows hosts", "except on Windows", "Windows systems are not
+// affected". "-" is a word boundary, so the limit patterns alone read
+// "non-Windows hosts" as "Windows hosts", the inverse of the truth. Go's
+// regexp has no lookbehind, so each mention's surroundings are checked.
+var (
+	platformNegatedBefore = regexp.MustCompile(`(?i)(?:\bnon[- ]?|\b(?:except|excluding|other than|besides|outside(?: of)?|apart from|not on|not affected on|not vulnerable on|not exploitable on|unaffected on|does not affect|do not affect|doesn't affect|don't affect)\s+(?:on\s+|for\s+)?(?:a\s+|the\s+)?(?:microsoft\s+|apple\s+)?)$`)
+	platformNegatedAfter  = regexp.MustCompile(`(?i)^(?:[- ]\w+)?(?:\s+\w+)?,?\s*(?:(?:it|this|the\s+\w+)\s+)?(?:(?:is|are)(?:\s+not|\s+never|n't)\s+(?:affected|vulnerable|impacted|exploitable)|(?:is|are)\s+unaffected|(?:does|do)(?:\s+not|n't)\s+(?:apply|affect))`)
+)
+
+// platformNegated reports whether any mention of the platform in text is an
+// exclusion, which says the advisory applies elsewhere: never a limit to it.
+func platformNegated(mention *regexp.Regexp, text string) bool {
+	for _, loc := range mention.FindAllStringIndex(text, -1) {
+		before := text[max(0, loc[0]-48):loc[0]]
+		after := text[loc[1]:min(len(text), loc[1]+64)]
+		if platformNegatedBefore.MatchString(before) || platformNegatedAfter.MatchString(after) {
+			return true
+		}
+	}
+	return false
 }
 
 // platformUnknownReason is the must-fix reason for a package advisory limited

@@ -87,6 +87,9 @@ var ecosystemNouns = map[string]string{
 	"apk": "Alpine package", "rpm": "RPM package", "pub": "Dart package", "hex": "Elixir package",
 }
 
+// distroPurlTypes are the purl types whose namespace is the distribution.
+var distroPurlTypes = map[string]bool{"deb": true, "rpm": true, "apk": true}
+
 // packageWhat names a package finding's package in plain words, e.g.
 // "Python package brotlicffi 1.2.0.1".
 func packageWhat(f finding.Finding) string {
@@ -94,6 +97,14 @@ func packageWhat(f finding.Finding) string {
 	eco := strings.ToLower(f.Metadata["ecosystem"])
 	if purl, ok := strings.CutPrefix(f.ResourceID, "pkg:"); ok {
 		typ, rest, _ := strings.Cut(purl, "/")
+		// A distro purl's namespace is its vendor ("pkg:deb/ubuntu/<name>"),
+		// which names the ecosystem better than the type and is not part of
+		// the package name. Other namespaces ("@scope", a Go module path, a
+		// Maven group) are part of the name.
+		if vendor, after, ok := strings.Cut(rest, "/"); ok && distroPurlTypes[typ] && ecosystemNouns[strings.ToLower(vendor)] != "" {
+			rest = after
+			typ = strings.ToLower(vendor)
+		}
 		if eco == "" {
 			eco = typ
 		}

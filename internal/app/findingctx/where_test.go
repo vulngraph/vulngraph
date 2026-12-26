@@ -478,6 +478,20 @@ func TestWhereText(t *testing.T) {
 	assert.True(t, versionLess("1.99.0", "1.100.0"))
 	assert.Equal(t, "Go module example.com/m v1.2.3", packageWhat(finding.Finding{ResourceID: "pkg:golang/example.com/m@v1.2.3"}))
 	assert.Equal(t, "Debian package openssl 3.0", packageWhat(finding.Finding{ResourceID: "pkg:deb/debian/x@1", Metadata: map[string]string{"ecosystem": "Debian:12", "package": "openssl", "version": "3.0"}}))
+	for _, tc := range []struct{ purl, meta, want string }{
+		{"pkg:deb/ubuntu/linux-image-6.17.0-1019-aws@6.17.0-1019.19~24.04.1?arch=amd64", "", "Ubuntu package linux-image-6.17.0-1019-aws 6.17.0-1019.19~24.04.1"},
+		{"pkg:deb/debian/openssl@3.0.15-1", "", "Debian package openssl 3.0.15-1"},
+		{"pkg:apk/alpine/busybox@1.36.1-r2", "", "Alpine package busybox 1.36.1-r2"},
+		{"pkg:rpm/redhat/openssl@3.0.7", "", "RPM package redhat/openssl 3.0.7"},
+		{"pkg:deb/ubuntu/libc6@2.35", "Ubuntu:22.04", "Ubuntu package libc6 2.35"},
+		{"pkg:maven/org.apache/commons@1.2", "", "Java package org.apache/commons 1.2"},
+	} {
+		f := finding.Finding{ResourceID: tc.purl}
+		if tc.meta != "" {
+			f.Metadata = map[string]string{"ecosystem": tc.meta}
+		}
+		assert.Equal(t, tc.want, packageWhat(f), tc.purl)
+	}
 	assert.Equal(t, "an S3 bucket", article("S3 bucket"))
 	assert.Equal(t, "a Lambda function", article("Lambda function"))
 	assert.Equal(t, "an IAM role", article(typeNoun("iam_role")))

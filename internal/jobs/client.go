@@ -479,7 +479,8 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		enrich: deps.Enrich, findings: newEnrichFindingFetcher(deps.Findings), suppress: deps.Suppress,
 		cache: deps.EnrichCache, maxAge: deps.EnrichMaxAge,
 		graph: deps.GraphContext, now: time.Now, notify: noticeDeliverer(deps.Notify),
-		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets), metrics: deps.Metrics,
+		carriers: deps.AlertCarriers, sweep: correlationSweep(deps.Assets), coverage: repoSBOMCoverage(deps.Assets),
+		metrics: deps.Metrics,
 	}, deps.Findings)
 	// metrics is not optional in practice: without it recordSweepPhase silently
 	// no-ops and the sweep-effectiveness signal — the whole point of which is that

@@ -55,6 +55,17 @@ func bandToSeverity(band string) finding.Severity {
 	}
 }
 
+// highScoreOverstates is the clause a capping class adds about the score. Only
+// a page or high band is a high score; on a lower band the cap stands alone,
+// or the claim would contradict the score evidence beside it.
+func highScoreOverstates(band string) string {
+	switch band {
+	case string(enrich.BandPage), string(enrich.BandHigh):
+		return ", so the high score overstates true severity"
+	}
+	return ""
+}
+
 // Reconcile derives a grounded true-severity Belief from a finding's enrich score
 // and must-fix classification. must-fix is strong evidence and can cap the raw
 // score band — closing the "score 92 but not urgent" incoherence. Every branch
@@ -77,7 +88,7 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 	switch in.MustFixClass {
 	case "controlled":
 		sev = finding.SeverityLow
-		claim = "controlled — an observed compensating control (MFA-required or non-admin SSO entry, or an inactive or MFA-gated keyless user) gates the path, so the high score overstates true severity"
+		claim = "controlled — an observed compensating control (MFA-required or non-admin SSO entry, or an inactive or MFA-gated keyless user) gates the path" + highScoreOverstates(in.Band)
 		// Fact is the instance-specific control detail (in.MustFixReason),
 		// not the coarse class label "controlled" — two DIFFERENT resources'
 		// controlled-by-different-controls facts must never collapse under
@@ -94,7 +105,7 @@ func Reconcile(in SeverityInputs, now time.Time) Belief {
 		}
 	case "contained":
 		sev = finding.SeverityLow
-		claim = "contained — a real finding whose risk is capped, so the high score overstates true severity"
+		claim = "contained — a real finding whose risk is capped" + highScoreOverstates(in.Band)
 		// Contained has several grounds, and only some are about the internet
 		// path: a revoked credential in a public repository is readable by
 		// anyone yet works for no one. Cite the instance's own reason, as the

@@ -206,6 +206,9 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 			if why, reuse := roleReuseRules[p.Rule.ID]; reuse {
 				escalation, detail = EscalationUnknown, why
 			}
+			if why := roleIdentityTargetUnproven(p.Rule.ID, a.Type, perms); why != "" {
+				escalation, detail = EscalationUnknown, why
+			}
 			if len(p.ConditionGated) > 0 {
 				// A grant that holds only under an unevaluated Condition proves
 				// nothing: graded unknown, and no higher than medium.

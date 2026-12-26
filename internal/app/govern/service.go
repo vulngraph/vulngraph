@@ -383,6 +383,18 @@ func (s *Service) annotateTeachingValue(ctx context.Context, items []QueueItem, 
 	return items
 }
 
+// recordedBlast is a decision's recorded blast radius for f: its count,
+// whether it is known, and whether it is a floor. A finding whose resource's
+// reach is not its own (finding.RepoBlastNotItsOwn) reads unmeasured: a
+// decision recorded before that rule counted the repository's CI graph,
+// which is not what a leaked key or a declaration in code reaches.
+func recordedBlast(e reasoncache.Entry, f finding.Finding) (radius int, known, lowerBound bool) {
+	if finding.RepoBlastNotItsOwn(f) != "" {
+		return 0, false, false
+	}
+	return e.BlastRadius, e.BlastRadiusKnown, e.BlastRadiusLowerBound
+}
+
 // clusterQueue groups pending decisions by check + action class into one card
 // each, carrying the worst score and the union of CoVe concerns. It also
 // returns, per cluster key, the dominant resource type across the cluster's
@@ -452,17 +464,18 @@ func clusterQueue(pending []reasoncache.Entry, byID map[string]finding.Finding) 
 		if respond.UrgentEvidence(f) != "" {
 			it.Urgent = true
 		}
-		if e.BlastRadius > it.BlastRadius {
-			it.BlastRadius = e.BlastRadius
+		radius, known, lowerBound := recordedBlast(e, f)
+		if radius > it.BlastRadius {
+			it.BlastRadius = radius
 		}
 		// A cluster's BlastRadius is a max over its findings, so a single
 		// unmeasured walk anywhere in the cluster makes the max itself
 		// untrustworthy — AND, not OR: one bad apple poisons the cluster's cap
 		// check, on purpose.
-		it.BlastRadiusKnown = it.BlastRadiusKnown && e.BlastRadiusKnown
+		it.BlastRadiusKnown = it.BlastRadiusKnown && known
 		// OR, not AND: one floor anywhere means the cluster's max may be
 		// exceeded by what that finding's walk could not model.
-		it.BlastRadiusLowerBound = it.BlastRadiusLowerBound || e.BlastRadiusLowerBound
+		it.BlastRadiusLowerBound = it.BlastRadiusLowerBound || lowerBound
 		it.SafetyBand = respond.WorstSafetyBand(it.SafetyBand, e.SafetyBand)
 		if f.Unused {
 			it.UnusedCount++

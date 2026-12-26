@@ -57,7 +57,11 @@ import "time"
 // most medium, as one under aws:ResourceTag already was, never proven; a
 // resource-tag condition does not restrict a holder with a free Allow of
 // the service's tag action (or tag:TagResources) over the gated resources.
-const LogicVersion = "v9"
+// v10: tag:TagResources alone no longer counts as setting the resource tag:
+// AWS authorizes it only alongside the service's own tag action, so a grant
+// gated on a resource tag whose holder has only tag:TagResources is an
+// unknown escalation at most medium, never proven.
+const LogicVersion = "v10"
 
 // An IAM user's group policies, kept apart from its own "policies" (posture
 // checks read those as direct grants). MetaGroupPolicies is the merged

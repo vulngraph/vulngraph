@@ -65,15 +65,14 @@ func resourceTagKey(key string) bool {
 }
 
 // tagActions are the actions that set a tag a service's resource-tag
-// condition key reads. tagFallbackAction (the Resource Groups Tagging API)
-// tags a resource of any service.
+// condition key reads. The Resource Groups Tagging API's tag:TagResources is
+// not one: AWS authorizes it only for a caller that also holds the service's
+// own tag action, so on its own it sets no tag.
 var tagActions = map[string][]string{
 	"ec2": {"ec2:CreateTags"},
 	"iam": {"iam:TagRole", "iam:TagUser", "iam:TagPolicy", "iam:TagInstanceProfile"},
 	"s3":  {"s3:PutObjectTagging"},
 }
-
-const tagFallbackAction = "tag:TagResources"
 
 // holderSetsTag reports whether the holder can set the resource tag that key
 // (a condition on an Allow of action over scope) reads: a free Allow (no
@@ -90,8 +89,7 @@ func holderSetsTag(permissions []EffectivePermission, key, action, scope string,
 	if service == "aws" {
 		service, _, _ = strings.Cut(strings.ToLower(action), ":")
 	}
-	actions := append(slices.Clone(tagActions[service]), tagFallbackAction)
-	for _, tagAction := range actions {
+	for _, tagAction := range tagActions[service] {
 		for _, t := range permissions {
 			if t.Effect != EffectAllow || !t.MatchesAction(tagAction) || !t.CoversResource(scope) {
 				continue

@@ -1069,9 +1069,15 @@ func TestAssessMustFix_ThreatFindingIsNeverRoutine(t *testing.T) {
 		{"threat by type alone", finding.Finding{Source: "falco", Type: "threat", CheckID: "x", Severity: finding.SeverityLow, ResourceType: "ec2_instance", ResourceID: "i-1"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			class, _ := assessMustFix(context.Background(), tc.f, seed, unknownReach, fakeCounter{count: 1}, nil, nil, nil, time.Now())
+			class, reason := assessMustFix(context.Background(), tc.f, seed, unknownReach, fakeCounter{count: 1}, nil, nil, nil, time.Now())
 			require.NotEqual(t, MustFixRoutine, class)
 			require.Equal(t, tc.want, class)
+			if class == "" {
+				// The routine verdict was withdrawn; no evidence was missing,
+				// so the blank never reads "the evidence was not available".
+				require.Equal(t, unknownThreatBelowFloor, reason)
+				require.Equal(t, unknownThreatBelowFloor, statedReason(class, reason))
+			}
 		})
 	}
 	t.Run("a non-threat finding with no evidence is still routine", func(t *testing.T) {

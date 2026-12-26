@@ -60,9 +60,8 @@ func TestAnalyze_OnlyRestrictingConditionKeysLeaveAPathUnproven(t *testing.T) {
 // read as unconditional and graded a proven escalation. A service-prefixed
 // resource tag restricts the holder as aws:ResourceTag does, so the path is
 // unknown, at most medium, unless the holder can set the tag itself: a free
-// Allow of the service's tag action (or tag:TagResources) over the gated
-// scope lets it tag any instance and then modify it, so the path stays
-// proven.
+// Allow of the service's tag action over the gated scope lets it tag any
+// instance and then modify it, so the path stays proven.
 func TestAnalyze_ResourceTagConditionRestrictsUnlessTheHolderSetsTheTag(t *testing.T) {
 	const instances = "arn:aws:ec2:us-east-2:111111111111:instance/*"
 	tagged := func(key, value string) map[string]any {
@@ -81,7 +80,12 @@ func TestAnalyze_ResourceTagConditionRestrictsUnlessTheHolderSetsTheTag(t *testi
 			EscalationUnknown, SeverityMedium, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)"},
 		{"unconditional ec2:CreateTags", "aws-privesc-18", []map[string]any{modify, condAllow("ec2:CreateTags", "*", nil)},
 			EscalationProven, SeverityHigh, ""},
-		{"tag:TagResources fallback", "aws-privesc-18", []map[string]any{modify, condAllow("tag:TagResources", "*", nil)},
+		// AWS authorizes tag:TagResources only for a caller that also holds
+		// the service's own tag action, so on its own it sets no tag.
+		{"tag:TagResources alone", "aws-privesc-18", []map[string]any{modify, condAllow("tag:TagResources", "*", nil)},
+			EscalationUnknown, SeverityMedium, "ec2:ModifyInstanceAttribute (ec2:ResourceTag/Name)"},
+		{"tag:TagResources with ec2:CreateTags", "aws-privesc-18",
+			[]map[string]any{modify, condAllow("tag:TagResources", "*", nil), condAllow("ec2:CreateTags", "*", nil)},
 			EscalationProven, SeverityHigh, ""},
 		{"ec2:CreateTags under its own resource tag", "aws-privesc-18",
 			[]map[string]any{modify, condAllow("ec2:CreateTags", "*", tagged("ec2:ResourceTag/Name", "web-1"))},

@@ -334,12 +334,14 @@ func isCredentialExfiltration(f finding.Finding) bool {
 // active threat short of the page-level compromise families, so elevated —
 // the class for "an active threat but short of must-fix". One with no floor
 // (Recon:*, an uncorroborated DNS lookup, a low-severity verdict) has no
-// verdict here: blank renders as unknown, never as "not urgent".
+// verdict here: blank renders as unknown, never as "not urgent", and its
+// reason says the routine verdict was withdrawn, not that evidence was
+// missing (the reach and exposure were read).
 func threatNotRoutine(f finding.Finding) (class, reason string) {
 	if threatFloor(f) > 0 {
 		return MustFixElevated, "active-threat detection (" + f.Source + ") — behavioral evidence of activity on this resource, short of the compromise families that page"
 	}
-	return "", ""
+	return "", unknownThreatBelowFloor
 }
 
 // supplyChainMustFix classifies must-fix urgency for a package finding.
@@ -398,6 +400,12 @@ func supplyChainMustFix(ctx context.Context, f finding.Finding, scReach SupplyCh
 		if canonical, instances, err := scReach.FleetCanonical(ctx, f); err == nil && canonical {
 			return MustFixRoutine, fleetCanonicalDetail(instances)
 		}
+	}
+	// An advisory limited to one operating system applies only where the
+	// package runs on it, which no producer records: unknown, neither urgent
+	// on exposure nor routine.
+	if platform := advisoryPlatform(f); platform != "" && !f.KnownExploited {
+		return "", platformUnknownReason(platform)
 	}
 
 	imageKnown, imageExposed := false, false

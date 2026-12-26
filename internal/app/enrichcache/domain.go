@@ -171,7 +171,15 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // API gateway, whose onward relationships are not recorded, read their blast
 // radius unmeasured, never a measured 0. An IAM group's radius is a lower
 // bound, as a user's is. So beliefs, stored reasons and scores re-enrich once.
-const LogicVersion = "v32"
+// v33: an informational package advisory (a data notice such as a tzdata
+// update, or severity info) is routine, never elevated on exposure; a package
+// advisory limited to one operating system (an RCE "on windows-hosted
+// servers") has a blank must-fix class saying the platform of what runs it
+// is unknown, and its critical or high severity scores as medium; a threat
+// detection with no alerting floor says its routine verdict was withdrawn,
+// not that evidence was missing. So stored classes, reasons and scores
+// re-enrich once.
+const LogicVersion = "v33"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

@@ -18,6 +18,12 @@ const (
 	unknownNoEvidence = "unknown: the evidence this finding's urgency rests on (its resource's reach, exposure or deployment) was not available, so no class was given"
 )
 
+// unknownThreatBelowFloor is the reason for a threat detection whose family
+// and severity earn no alerting floor (threatNotRoutine): the classifier read
+// its resource and reached routine, which a threat detection contradicts, and
+// nothing else decides how urgent it is.
+const unknownThreatBelowFloor = "unknown: a behavioral threat detection whose family and severity earn no alerting floor; routine is not a valid verdict for a threat, and nothing else decides how urgent it is"
+
 // statedReason is reason, or unknownNoEvidence for a blank class without one.
 func statedReason(class, reason string) string {
 	if class == "" && reason == "" {

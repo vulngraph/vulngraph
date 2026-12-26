@@ -154,7 +154,13 @@ type FingerprintInput struct {
 //
 // v8: v6 and v7 were cut on separate branches; v8 holds both, so a plan
 // cached under either re-reasons on its next Decide.
-const LogicVersion = "v8"
+//
+// v9: the decide prompt reads the blast radius of a leaked secret, an IaC
+// declaration or a non-CI code finding as unmeasured
+// (finding.RepoBlastNotItsOwn), where it was the repository's CI graph. Plans
+// cached under v8 could cite "build workflows reach N assets" as the
+// finding's own reach; a read shows them stale and queues them again.
+const LogicVersion = "v9"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing

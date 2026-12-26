@@ -44,7 +44,11 @@ func (BaseSeverity) Name() string { return sourceBaseSeverity }
 
 func (BaseSeverity) Evaluate(_ context.Context, f finding.Finding) (Factor, bool, error) {
 	pts := 2 // unknown/info
-	switch f.Severity {
+	sev, detail, limited := platformLimitedSeverity(f)
+	if !limited {
+		detail = string(f.Severity)
+	}
+	switch sev {
 	case finding.SeverityCritical:
 		pts = 40
 	case finding.SeverityHigh:
@@ -54,7 +58,7 @@ func (BaseSeverity) Evaluate(_ context.Context, f finding.Finding) (Factor, bool
 	case finding.SeverityLow:
 		pts = 8
 	}
-	return Factor{Source: sourceBaseSeverity, Points: pts, Detail: string(f.Severity)}, true, nil
+	return Factor{Source: sourceBaseSeverity, Points: pts, Detail: detail}, true, nil
 }
 
 // ── KEV / threat intel ──────────────────────────────────────────────────────

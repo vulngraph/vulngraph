@@ -117,6 +117,10 @@ func approvalPayload(in ResolveInput, clusterKey, actionClass string, entries []
 		ApprovedBy: in.Actor, ApprovedAt: now.UTC().Format("2006-01-02T15:04:05Z"), Note: in.Note,
 		ClusterKey: clusterKey, ActionClass: actionClass, BlastRadiusKnown: true,
 	}
+	byID := make(map[string]finding.Finding, len(findings))
+	for _, f := range findings {
+		byID[f.ID] = f
+	}
 	concerns := map[string]bool{}
 	for i, e := range entries {
 		if i == 0 {
@@ -129,11 +133,12 @@ func approvalPayload(in ResolveInput, clusterKey, actionClass string, entries []
 		}
 		p.Count++
 		p.FindingIDs = append(p.FindingIDs, e.FindingID)
-		if e.BlastRadius > p.BlastRadius {
-			p.BlastRadius = e.BlastRadius
+		radius, known, lowerBound := recordedBlast(e, byID[e.FindingID])
+		if radius > p.BlastRadius {
+			p.BlastRadius = radius
 		}
-		p.BlastRadiusKnown = p.BlastRadiusKnown && e.BlastRadiusKnown
-		p.BlastRadiusLowerBound = p.BlastRadiusLowerBound || e.BlastRadiusLowerBound
+		p.BlastRadiusKnown = p.BlastRadiusKnown && known
+		p.BlastRadiusLowerBound = p.BlastRadiusLowerBound || lowerBound
 		for _, c := range e.CoVeConcerns {
 			concerns[c] = true
 		}

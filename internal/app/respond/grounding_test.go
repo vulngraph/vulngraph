@@ -135,6 +135,61 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 	}
 }
 
+// The review probe of #420: every sentence that states nothing depends on the
+// resource fires, whatever hedge or unmeasured phrase sits elsewhere in it; a
+// hedge that governs the claim, or a clause saying the dependents were not
+// measured, does not.
+func TestAssertsNoDependents(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"There are no dependents.", true},
+		{"No workload depends on this bucket.", true},
+		{"No workloads depend on this bucket.", true},
+		{"It has zero consumers.", true},
+		{"nobody uses it", true},
+		{"Nothing uses it.", true},
+		{"unused, so deleting is safe", true},
+		{"It is safe to remove since it is unused.", true},
+		{"Nothing depends on it; if you must, verify later.", true},
+		{"Nothing depends on it, so verify later if you like.", true},
+		{"We could not confirm dependents, but nothing depends on it.", true},
+		{"Verify nothing depends on it before deleting.", false},
+		{"This may be deleted now, as nothing depends on it.", true},
+		{"It cannot disrupt anything because nothing depends on it.", true},
+		{"If you delete it nothing breaks because no one relies on it.", true},
+		{"Check the logs and then delete it: nothing depends on it.", true},
+		{"Ensure backups exist and delete it as nothing depends on it.", true},
+		{"Ensure backups exist then delete it since nothing depends on it.", true},
+		{"Ensure backups exist and delete it; nothing depends on it.", true},
+		{"Ensure backups exist and then delete it because nothing relies on it.", true},
+		{"Confirm the change window and delete the bucket, which has no dependents.", true},
+		{"Confirm the change window and delete the bucket which has no dependents.", true},
+		{"Make sure to tag it; it has no dependents and is safe to remove.", true},
+		{"If unused, it has no dependents.", true},
+		{"Nothing depends on it and its owner is unknown.", true},
+		{"Nothing depends on it, though reliance on it is not fully known.", false},
+		{"Nothing depends on it in use or not measured.", false},
+		{"It has no dependents; dependents unknown elsewhere.", true},
+		{"No other resources rely on it.", true},
+		{"Has 0 dependencies.", true},
+		{"No services route to it.", true},
+		{"The dependency graph is unknown, but nothing depends on it.", true},
+		{"Nothing depends on it, as dependents are not measured.", false},
+		// The live rationale, and the hedges that do govern a claim.
+		{"Confirm with the owner that the public exposure is intentional and that nothing relies on the HTTP listener.", false},
+		{"Check whether it has no dependents.", false},
+		{"It may have no dependents.", false},
+		{"Its dependents could not be read, so no dependents is not established.", false},
+		{"Remove the unused s3:GetObject grant.", false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			require.Equal(t, tc.want, assertsNoDependents(tc.text))
+		})
+	}
+}
+
 // A hallucinated ID must be reported exactly once even if cited repeatedly.
 func TestGroundingConcerns_Dedup(t *testing.T) {
 	pack := ContextPack{Finding: finding.Finding{ResourceID: "i-0aaaa1111bbbb2222"}}

@@ -69,7 +69,8 @@ type Handler struct {
 }
 
 // WithInternetReach serves the graph's internet reach beside exposure_tier on
-// the single-asset read (internet_reach). Without it the field is absent.
+// the single-asset read (internet_reach). Without it the reach is
+// not_measured: no graph engine is connected (ReadInternetReach).
 func (h *Handler) WithInternetReach(r ReachReader) *Handler { h.reach = r; return h }
 
 // WithAdvisoryChecks says on the single-asset read whether a package, or a

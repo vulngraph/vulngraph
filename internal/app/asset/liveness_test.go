@@ -89,6 +89,7 @@ func TestQueriesEmbeddingLivenessDoNotShadowItsColumns(t *testing.T) {
 		"driftNewAssets":    driftNewAssets,
 		"driftNewExposures": driftNewExposures,
 		"pgAssetContext":    pgAssetContext,
+		"dnsTargetHolders":  dnsTargetHolders,
 	} {
 		require.Contains(t, q, EphemeralLivenessCond,
 			"%s is in this table because it embeds the condition — keep them together", name)

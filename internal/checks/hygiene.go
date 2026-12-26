@@ -160,14 +160,13 @@ var awsSGWorldOpenAdminPort = Check{
 
 // knownTakeoverServices is a list of external service endpoint suffixes that are
 // commonly abused for subdomain takeover when a CNAME or ALIAS points there but
-// the service account/bucket/app is no longer claimed.
+// the service account/bucket/app is no longer claimed. S3, CloudFront and load
+// balancer targets are not here: they are joined to the inventory instead
+// (dns_takeover.go).
 // Source: https://github.com/EdOverflow/can-i-take-over-xyz (updated 2025)
 var knownTakeoverServices = []string{
 	// AWS
-	".s3.amazonaws.com",
-	".s3-website",
 	".elasticbeanstalk.com",
-	".cloudfront.net", // AWS CloudFront — most common AWS takeover vector
 	// Azure
 	".azurewebsites.net",
 	".cloudapp.azure.com",
@@ -213,34 +212,78 @@ func isWildcardCNAME(a asset.Asset) bool {
 	return strings.HasPrefix(a.Name, "*.") || strings.HasPrefix(a.Name, "\\052.")
 }
 
-// cnameTakeoverViolates is the shared check logic for AWS and GCP.
+// cnameTakeoverViolates is the predicate every DNS takeover check shares. A
+// record whose target joins the inventory fires when the target is gone
+// (StampDNSTakeoverTargets' "missing"); a live one passes. A CNAME or alias to
+// any other platform falls back to the hostname pattern. The verdict keys are
+// spelled out (metaTakeoverTarget and its values): keyscan reads literals.
 func cnameTakeoverViolates(a asset.Asset) bool {
-	t := a.Metadata["type"]
-	if t != "CNAME" && t != "ALIAS" {
+	if a.Type != "dns_record" {
 		return false
 	}
-	values := strings.ToLower(a.Metadata["values"])
-	for _, svc := range knownTakeoverServices {
-		if strings.Contains(values, svc) {
-			return true
+	switch a.Metadata["takeover_target"] {
+	case "missing":
+		return true
+	case "none":
+		t := a.Metadata["type"]
+		if t != "CNAME" && t != "ALIAS" {
+			return false
+		}
+		values := strings.ToLower(a.Metadata["values"])
+		for _, svc := range knownTakeoverServices {
+			if strings.Contains(values, svc) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// dnsTakeoverConclusive leaves a record unknown when its target could not be
+// judged: an IP no account Vulngraph reads ever held, an inventory read that
+// failed, or a zone listed in part. Unknown is neither a finding nor clean.
+func dnsTakeoverConclusive(a asset.Asset) bool {
+	return a.Metadata["takeover_target"] != "unknown"
+}
+
+// dnsTakeoverTitle names the gone target when the inventory decided, so the
+// finding no longer reads as a pattern-only candidate.
+func dnsTakeoverTitle(pattern string) func(asset.Asset) string {
+	return func(a asset.Asset) string {
+		if a.Metadata["takeover_target"] == "missing" {
+			return "DNS record points to a resource that no longer exists in inventory (subdomain takeover risk)"
+		}
+		return pattern
+	}
+}
+
+// dnsTakeoverEvidence names the targets the inventory no longer holds.
+func dnsTakeoverEvidence(a asset.Asset) map[string]string {
+	if m := a.Metadata[metaTakeoverMissing]; m != "" {
+		return map[string]string{"missing_targets": m}
+	}
+	return nil
+}
+
+const dnsTakeoverDescription = "The DNS record points at something another party could claim. An A or AAAA record to a public IP, and a CNAME or alias to an AWS load balancer, an S3 bucket (website or regional endpoint) or a CloudFront distribution, is joined to the inventory: it fires only when the target is gone — an IP an inventoried Elastic IP or instance used to hold and no longer does, or a load balancer, bucket or distribution no inventoried resource holds. A released Elastic IP can be allocated by anyone, and a deleted bucket or distribution name can be claimed. An IP no account Vulngraph reads ever held, and a record in a zone read only in part, are unknown, not passing. A CNAME to another platform (Heroku, GitHub Pages, Azure and the like) is matched on the hostname only: confirm that target is unclaimed before treating it as a takeover."
+
+const dnsTakeoverRemediation = "If the target is gone, delete or repoint the record now, before someone claims the address or name. If the target exists in an account Vulngraph does not read, connect that account so the record can be judged. For a third-party platform, verify the app, site or bucket is still claimed by you."
+
 var dnsRecordCNAMETakeoverRisk = Check{
 	ID:          "dns-cname-takeover-risk",
 	Title:       "CNAME points to a takeover-prone service endpoint (verify ownership)",
-	Description: "The DNS CNAME or Alias record points to a third-party service platform (S3, Heroku, GitHub Pages, CloudFront, Azure, etc.). If the corresponding resource on that platform is deleted or unclaimed, an attacker can register it and serve content from this subdomain. This is a candidate flagged by pattern only — a correctly-owned, live target is NOT vulnerable and this fires on it too; confirm the target is unclaimed before treating it as a takeover.",
-	Remediation: "Verify the target resource (S3 bucket, Heroku app, GitHub Pages site, CloudFront distribution, etc.) is actively claimed and owned. Delete the CNAME if the service is deprovisioned.",
+	Description: dnsTakeoverDescription,
+	Remediation: dnsTakeoverRemediation,
 	Type:        "hygiene",
 	// Non-wildcard only: wildcards fire the High wildcard check below instead,
-	// so a record never gets both. Pattern-match only, so this is a
-	// review-severity candidate, not a confirmed takeover.
-	Severity:  finding.SeverityMedium,
-	Provider:  asset.ProviderAWS,
-	AssetType: "dns_record",
-	Violates:  func(a asset.Asset) bool { return !isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	// so a record never gets both.
+	Severity:    finding.SeverityMedium,
+	Provider:    asset.ProviderAWS,
+	AssetType:   "dns_record",
+	Violates:    func(a asset.Asset) bool { return !isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	Conclusive:  dnsTakeoverConclusive,
+	TitleFor:    dnsTakeoverTitle("CNAME points to a takeover-prone service endpoint (verify ownership)"),
+	EvidenceFor: dnsTakeoverEvidence,
 }
 
 // dnsWildcardCNAMETakeoverRisk is the High-severity variant that fires only
@@ -249,38 +292,44 @@ var dnsRecordCNAMETakeoverRisk = Check{
 var dnsWildcardCNAMETakeoverRisk = Check{
 	ID:          "dns-wildcard-cname-takeover-risk",
 	Title:       "Wildcard CNAME points to a service endpoint susceptible to subdomain takeover",
-	Description: "The wildcard DNS record (*.subdomain.example.com) points to a third-party service. If the target is deleted or unclaimed, an attacker can serve content from ANY subdomain matching the wildcard — a single takeover compromises all *.subdomain.example.com endpoints. Pattern-matched only: confirm the target is actually unclaimed, as a live owned target fires this too.",
-	Remediation: "Verify the target resource is owned. If the service is deprovisioned, delete the wildcard CNAME urgently — a wildcard takeover enables phishing, session hijacking (SameSite cookie bypass), and TLS certificate issuance.",
+	Description: "The wildcard DNS record (*.subdomain.example.com) points at something another party could claim, so a single takeover serves content from ANY subdomain matching the wildcard. Targets that join the inventory (public IPs, AWS load balancers, S3 buckets, CloudFront distributions) fire only when gone; other platforms are matched on the hostname only, so confirm that target is actually unclaimed.",
+	Remediation: "If the target is gone, delete the wildcard record urgently — a wildcard takeover enables phishing, session hijacking (SameSite cookie bypass), and TLS certificate issuance. For a third-party platform, verify the target is still owned.",
 	Type:        "hygiene",
-	// Higher than the specific-CNAME candidate because a wildcard takeover is far
-	// broader, but still short of Critical since dangling is not verified.
+	// Higher than the specific-record check because a wildcard takeover is far
+	// broader.
 	Severity:  finding.SeverityHigh,
 	Provider:  asset.ProviderAWS,
 	AssetType: "dns_record",
 	Violates: func(a asset.Asset) bool {
 		return isWildcardCNAME(a) && cnameTakeoverViolates(a)
 	},
+	Conclusive:  dnsTakeoverConclusive,
+	TitleFor:    dnsTakeoverTitle("Wildcard CNAME points to a service endpoint susceptible to subdomain takeover"),
+	EvidenceFor: dnsTakeoverEvidence,
 }
 
 // gcpDNSCNAMETakeoverRisk mirrors the AWS check for GCP-hosted DNS records.
 var gcpDNSCNAMETakeoverRisk = Check{
 	ID:          "gcp-dns-cname-takeover-risk",
 	Title:       "GCP-hosted CNAME points to a takeover-prone service endpoint (verify ownership)",
-	Description: "The GCP Cloud DNS CNAME record points to a third-party service platform. If the target resource is deleted or unclaimed, an attacker can register it and serve content from this subdomain. Pattern-matched only — a live, owned target fires this too; confirm the target is unclaimed.",
-	Remediation: "Verify the target resource is actively claimed. Delete the CNAME if the service is deprovisioned.",
+	Description: dnsTakeoverDescription,
+	Remediation: dnsTakeoverRemediation,
 	Type:        "hygiene",
 	Severity:    finding.SeverityMedium,
 	Provider:    asset.ProviderGCP,
 	AssetType:   "dns_record",
 	Violates:    func(a asset.Asset) bool { return !isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	Conclusive:  dnsTakeoverConclusive,
+	TitleFor:    dnsTakeoverTitle("GCP-hosted CNAME points to a takeover-prone service endpoint (verify ownership)"),
+	EvidenceFor: dnsTakeoverEvidence,
 }
 
 // gcpDNSWildcardCNAMETakeoverRisk is the GCP wildcard variant.
 var gcpDNSWildcardCNAMETakeoverRisk = Check{
 	ID:          "gcp-dns-wildcard-cname-takeover-risk",
 	Title:       "GCP wildcard CNAME points to a service endpoint susceptible to subdomain takeover",
-	Description: "The wildcard GCP Cloud DNS record points to a third-party service. An attacker who claims the target can serve from any matching subdomain. Pattern-matched only: confirm the target is actually unclaimed.",
-	Remediation: "Verify the target resource is owned and delete the wildcard CNAME if deprovisioned.",
+	Description: "The wildcard GCP Cloud DNS record points at something another party could claim; a takeover serves from any matching subdomain. Inventory-joined targets fire only when gone; other platforms are matched on the hostname only, so confirm that target is actually unclaimed.",
+	Remediation: "Delete the wildcard record if its target is gone, or verify a third-party target is still owned.",
 	Type:        "hygiene",
 	Severity:    finding.SeverityHigh,
 	Provider:    asset.ProviderGCP,
@@ -288,6 +337,9 @@ var gcpDNSWildcardCNAMETakeoverRisk = Check{
 	Violates: func(a asset.Asset) bool {
 		return isWildcardCNAME(a) && cnameTakeoverViolates(a)
 	},
+	Conclusive:  dnsTakeoverConclusive,
+	TitleFor:    dnsTakeoverTitle("GCP wildcard CNAME points to a service endpoint susceptible to subdomain takeover"),
+	EvidenceFor: dnsTakeoverEvidence,
 }
 
 // There is no private-zone-record check. It would report a fact, not a

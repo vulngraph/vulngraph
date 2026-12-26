@@ -301,6 +301,8 @@ func TestRestampWriteIntervalFitsEveryStampReader(t *testing.T) {
 		"a repo the graph already treats as gone must not read as fresh")
 	assert.GreaterOrEqual(t, compliance.SweepAllowance, oldest,
 		"compliance would drop a live asset a complete sync left unwritten as one that sync did not see")
+	assert.Equal(t, compliance.SweepAllowance, dnsHolderAllowance,
+		"a DNS target's holder is live on the same evidence compliance reads")
 	assert.GreaterOrEqual(t, forget.StampLag, asset.RestampWriteInterval,
 		"forget must allow for the oldest stamp a live asset can carry when it first goes missing")
 }

@@ -97,6 +97,19 @@ func TestChecks_FindTheSeededMisconfigurations(t *testing.T) {
 	require.Equal(t, ciem.TierAdmin, analysis.Tiers[adminRole].Tier)
 	ciem.StampAWSOrganizationCoverage(assets, analysis.OrganizationPolicyCoverage)
 	ciem.StampTiers(assets, analysis.Tiers)
+	// ...and judges DNS targets against the inventory: the status page's bucket is not in it.
+	buckets := map[string]bool{}
+	for _, a := range assets {
+		if a.Type == "s3_bucket" {
+			buckets[a.ID] = true
+		}
+	}
+	checks.StampDNSTakeoverTargets(assets, func(t checks.DNSTarget) checks.Holding {
+		if t.Kind == checks.TargetBucket && buckets[t.Key] {
+			return checks.HoldingLive
+		}
+		return checks.HoldingUnseen
+	})
 	got := map[string]bool{}
 	for _, f := range checks.Default().Run(assets, time.Now()) {
 		got[f.CheckID] = true

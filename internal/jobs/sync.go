@@ -326,6 +326,11 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			res.Partial, partial = false, false
 		}
 	}
+	// Before the fingerprint, like the CIEM stamps: a DNS target that goes away
+	// changes its record's verdict, and so what the takeover checks see.
+	if runErr == nil && w.assets != nil && w.connectors != nil {
+		stampDNSTakeoverTargets(ctx, w.assets, w.connectors, c, res.Assets, partial, start)
+	}
 	if runErr == nil {
 		needBackfill = stored.checksFP != checksFP
 

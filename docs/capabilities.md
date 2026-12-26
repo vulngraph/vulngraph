@@ -17,7 +17,15 @@ records get the subdomain-takeover checks and its Access policies get three
 posture checks, and a tunnel hostname with no Access application gets one candidate check.
 Route 53 record names, alias targets and values are decoded from AWS's `\NNN` escapes (`\052` is
 `*`), so takeover checks and matching read the real name, and the Assets list shows each DNS
-record's type (A, AAAA, CNAME…) beside its name.
+record's type (A, AAAA, CNAME…) beside its name. Each set of a weighted, latency, geolocation,
+failover or multivalue group is its own asset (its id ends in the set identifier).
+The subdomain-takeover checks join every DNS record (Route 53, Cloud DNS, Cloudflare) to the
+inventory: an A or AAAA record's public IP to the Elastic IPs and instance addresses that hold
+it, and a CNAME or alias to an AWS load balancer, an S3 bucket (website, regional or global
+endpoint) or a CloudFront distribution. A target that exists passes; a gone one (a released
+Elastic IP, a deleted bucket, load balancer or distribution) is a finding. An IP no connected
+account ever held, a record in a zone read only in part, and an unread inventory are unknown,
+never passing. CNAMEs to other platforms are matched on the host name.
 Inventory lands in ClickHouse, and a
 correlation sweep turns it into a property graph of typed edges (`graphschema.EdgeTypes`:
 `ExposedToInternet`, `CanAssume`, `DeploysTo`, `ConnectedViaSG`, …; package edges such as `RunsPackage`

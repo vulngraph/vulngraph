@@ -50,15 +50,18 @@ func collectGlobalServices(
 	var membership string
 	tasks := []globalTask{
 		{"route53", func() {
-			dnsRecords, dnsEdges, partial, err := collectRoute53(ctx, cfg, accountID, now)
+			dns, err := collectRoute53(ctx, cfg, accountID, now)
 			if err != nil {
 				skip(err, "", "route53")
 				return
 			}
 			resultMu.Lock()
-			result.Assets = append(result.Assets, globalScope(dnsRecords)...)
-			result.Edges = append(result.Edges, dnsEdges...)
-			result.Partial = result.Partial || partial
+			result.Assets = append(result.Assets, globalScope(dns.Assets)...)
+			result.Edges = append(result.Edges, dns.Edges...)
+			for _, id := range dns.Superseded {
+				result.Superseded = append(result.Superseded, collect.TerminalAsset{ID: id, AssetType: "dns_record", Region: "global"})
+			}
+			result.Partial = result.Partial || dns.Partial
 			resultMu.Unlock()
 		}},
 		{"iam", func() {

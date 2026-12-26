@@ -87,6 +87,17 @@ func TestTakeoverProbe_BothOrgansAgree_Refutes(t *testing.T) {
 	require.Equal(t, BandMonitor, got.Band)
 }
 
+// A record whose target the inventory found gone is not refuted by a live
+// response: a released address or a re-registered name serves the claimant.
+func TestTakeoverProbe_InventoryGoneTargetIsNotRefuted(t *testing.T) {
+	assets := hostAssetWithTarget("app.example.com", "203.0.113.10")
+	assets.a.Metadata["takeover_target"] = "missing"
+	src := TakeoverProbe{Assets: assets, HTTP: fakeHTTP{status: 200, body: "<html>welcome</html>"}, Resolver: fakeResolver{found: true}}
+	_, ok, err := src.Evaluate(context.Background(), probeFinding())
+	require.NoError(t, err)
+	require.False(t, ok, "an inventory-decided finding keeps its grade")
+}
+
 // The refutation must dominate regardless of how much positive weight the rest
 // of the sources contributed — clamping the positive subtotal to 100
 // before negatives apply, so takeoverRefutedPoints alone must be enough.

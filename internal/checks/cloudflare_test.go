@@ -74,7 +74,9 @@ func TestCloudflareAccessChecksUnknownWithoutPolicies(t *testing.T) {
 
 func TestCloudflareCNAMETakeover(t *testing.T) {
 	rec := func(name, kind, values string) asset.Asset {
-		return asset.Asset{ID: "r", Name: name, Type: "dns_record", Provider: asset.ProviderCloudflare, Metadata: map[string]string{"type": kind, "values": values}}
+		a := []asset.Asset{{ID: "r", Name: name, Type: "dns_record", Provider: asset.ProviderCloudflare, Metadata: map[string]string{"type": kind, "values": values}}}
+		StampDNSTakeoverTargets(a, func(DNSTarget) Holding { return HoldingUnseen })
+		return a[0]
 	}
 	specific, wildcard := mustCheck(t, "cloudflare-dns-cname-takeover-risk"), mustCheck(t, "cloudflare-dns-wildcard-cname-takeover-risk")
 	a := rec("app.example.test", "CNAME", "old.herokuapp.com")

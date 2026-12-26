@@ -184,7 +184,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // unknown, never measured unreachable, while an address in the group resolves
 // to no instance; an image tag led by a full commit SHA
 // ("<sha>-<suffix>") is checked as a commit tag. Findings re-enrich once.
-const LogicVersion = "v34"
+// v35: the takeover HTTP probe no longer refutes a DNS takeover finding whose
+// target the inventory found gone (takeover_target "missing"): a 200 from a
+// released address may be the claimant's. Takeover findings re-enrich once.
+const LogicVersion = "v35"
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
 //

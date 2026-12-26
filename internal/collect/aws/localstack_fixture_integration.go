@@ -22,10 +22,11 @@ func (LocalStackSyncFixture) Collect(ctx context.Context, _ map[string]string) (
 	const account = "000000000000"
 	cfg := sdk.Config{BaseEndpoint: sdk.String("http://vg-sync-localstack:4566"), Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("test", "test", "")}
 	now := time.Now().UTC()
-	a, e, partial, err := collectDNSRecords(ctx, route53.NewFromConfig(cfg), account, now)
+	dns, err := collectDNSRecords(ctx, route53.NewFromConfig(cfg), account, now)
 	if err != nil {
 		return collect.Result{}, err
 	}
+	a, e, partial := dns.Assets, dns.Edges, dns.Partial
 	ec := ec2.NewFromConfig(cfg)
 	sg, sgEdges, err := collectSecurityGroups(ctx, ec, cfg.Region, account, now)
 	if err != nil {

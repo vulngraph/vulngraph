@@ -106,7 +106,8 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	now := time.Now()
 	res := collect.Result{}
 	for _, z := range zones {
-		zoneAsset := asset.Asset{ID: "cloudflare:zone:" + z.ID, Type: "dns_zone", Name: z.Name, Domain: z.Name, Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", LastSeen: now, DiscoveredAt: now}
+		zoneAsset := asset.Asset{ID: "cloudflare:zone:" + z.ID, Type: "dns_zone", Name: z.Name, Domain: z.Name, Provider: asset.ProviderCloudflare, AccountID: account, Region: "global", LastSeen: now, DiscoveredAt: now,
+			Metadata: map[string]string{asset.MetaRecordsRead: asset.RecordsReadComplete}}
 		records, edges, err := c.dnsRecords(ctx, z, account, token, now, zoneAsset.ID)
 		if err != nil {
 			if !allZones || ctx.Err() != nil {
@@ -114,6 +115,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 			}
 			// One zone's failed DNS read must not hide the others. Partial keeps
 			// the sync from retiring anything absent from this sweep.
+			zoneAsset.Metadata[asset.MetaRecordsRead] = asset.RecordsReadPartial
 			res.Assets = append(res.Assets, zoneAsset)
 			res.Partial = true
 			continue

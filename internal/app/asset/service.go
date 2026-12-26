@@ -86,6 +86,7 @@ type Repo interface {
 	WriteAccountIaCRollup(ctx context.Context, rows []RollupRow) error
 	AccountIaCRollup(ctx context.Context, accounts []string, limit int) ([]RollupRow, error)
 	AttributedAccounts(ctx context.Context, after string, minResources, limit int) ([]string, error)
+	DNSTargetHolders(ctx context.Context, q DNSTargetQuery) ([]DNSTargetHolder, error)
 }
 
 // maxNodeBudget bounds a walk's reachable nodes, the seed not among them (as

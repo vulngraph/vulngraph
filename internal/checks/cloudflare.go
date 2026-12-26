@@ -136,19 +136,25 @@ var cloudflareAccessNoPolicies = Check{
 var cloudflareDNSCNAMETakeoverRisk = Check{
 	ID:          "cloudflare-dns-cname-takeover-risk",
 	Title:       "Cloudflare CNAME points to a takeover-prone service endpoint (verify ownership)",
-	Description: "The Cloudflare DNS CNAME record points to a third-party service platform. If the target resource is deleted or unclaimed, an attacker can register it and serve content from this subdomain. Pattern-matched only: a live, owned target fires this too; confirm the target is unclaimed before treating it as a takeover.",
-	Remediation: "Verify the target resource is actively claimed. Delete the CNAME if the service is deprovisioned.",
+	Description: dnsTakeoverDescription,
+	Remediation: dnsTakeoverRemediation,
 	Type:        "hygiene", Severity: finding.SeverityMedium, Provider: asset.ProviderCloudflare, AssetType: "dns_record",
-	Violates: func(a asset.Asset) bool { return !isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	Violates:    func(a asset.Asset) bool { return !isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	Conclusive:  dnsTakeoverConclusive,
+	TitleFor:    dnsTakeoverTitle("Cloudflare CNAME points to a takeover-prone service endpoint (verify ownership)"),
+	EvidenceFor: dnsTakeoverEvidence,
 }
 
 var cloudflareDNSWildcardCNAMETakeoverRisk = Check{
 	ID:          "cloudflare-dns-wildcard-cname-takeover-risk",
 	Title:       "Cloudflare wildcard CNAME points to a service endpoint susceptible to subdomain takeover",
-	Description: "The wildcard Cloudflare DNS record points to a third-party service. An attacker who claims the target can serve from any matching subdomain. Pattern-matched only: confirm the target is actually unclaimed.",
-	Remediation: "Verify the target resource is owned and delete the wildcard CNAME if deprovisioned.",
+	Description: "The wildcard Cloudflare DNS record points at something another party could claim; a takeover serves from any matching subdomain. Inventory-joined targets fire only when gone; other platforms are matched on the hostname only, so confirm that target is actually unclaimed.",
+	Remediation: "Delete the wildcard record if its target is gone, or verify a third-party target is still owned.",
 	Type:        "hygiene", Severity: finding.SeverityHigh, Provider: asset.ProviderCloudflare, AssetType: "dns_record",
-	Violates: func(a asset.Asset) bool { return isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	Violates:    func(a asset.Asset) bool { return isWildcardCNAME(a) && cnameTakeoverViolates(a) },
+	Conclusive:  dnsTakeoverConclusive,
+	TitleFor:    dnsTakeoverTitle("Cloudflare wildcard CNAME points to a service endpoint susceptible to subdomain takeover"),
+	EvidenceFor: dnsTakeoverEvidence,
 }
 
 // cloudflareIngressRule is one entry of a tunnel's "ingress" metadata.

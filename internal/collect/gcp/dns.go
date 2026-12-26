@@ -122,7 +122,9 @@ func newDNSClient(ctx context.Context) (*gcpDNSClient, error) {
 // get no state. The key algorithms are those defaultKeySpecs names for each
 // key type, comma-joined.
 func zoneMetadata(zone *dns.ManagedZone) map[string]string {
-	md := map[string]string{"zone_id": zone.Name, "provider": "gcp", "visibility": zone.Visibility}
+	// A record listing error fails the whole collection, so a zone that is
+	// returned had every record read.
+	md := map[string]string{"zone_id": zone.Name, "provider": "gcp", "visibility": zone.Visibility, asset.MetaRecordsRead: asset.RecordsReadComplete}
 	if zone.Visibility == "" {
 		md["visibility"] = "public" // the API default for a managed zone
 	}

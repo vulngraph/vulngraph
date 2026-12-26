@@ -124,6 +124,12 @@ func (p TakeoverProbe) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 	if status != http.StatusOK {
 		return Factor{}, false, nil // non-200 without a signature — inconclusive, stays a candidate
 	}
+	// The inventory decided this record: its target is gone (a released
+	// address, a deleted bucket or distribution). An owned-looking response
+	// may then be the claimant's, so it refutes nothing.
+	if a.Metadata["takeover_target"] == "missing" {
+		return Factor{}, false, nil
+	}
 	// HTTP layer alone says live and owned. Refutation needs the DNS layer to
 	// agree the record's own target actually resolves — fail toward caution if
 	// it doesn't (or can't be checked).

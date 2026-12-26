@@ -244,6 +244,7 @@ var (
 	ErrBudgetExceeded    = errors.New("graphstore: node/edge budget exceeded")
 	ErrSnapshotMissing   = errors.New("graphstore: snapshot file not found — cold start from ClickHouse")
 	ErrSnapshotStale     = errors.New("graphstore: snapshot schema or topology version mismatch — rebuild required")
+	ErrSnapshotCorrupt   = errors.New("graphstore: snapshot does not match its manifest — rebuild required")
 	// ErrRebuildRefused means a candidate rebuild failed the fidelity gate and was
 	// ABANDONED: the previous graph is still serving, unchanged. It is deliberately
 	// an error and not a silent skip — the correlate job must fail visibly, because

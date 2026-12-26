@@ -11,9 +11,12 @@ package graphstore
 //
 // The snapshot does NOT replace ClickHouse as the source of truth — it is a
 // disposable cache. Delete it and the next correlate sweep rebuilds from CH.
+// A SnapshotMirror (repo_snapshot_s3.go) copies it off the task, so a
+// replacement task without the PVC still warm-starts.
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/gob"
 	"fmt"
 	"os"
@@ -65,6 +68,43 @@ type GraphSnapshot struct {
 // Older than this, a cold ClickHouse rebuild is preferred over serving a stale
 // topology that LastBuiltAt would (correctly) report as days old.
 const snapshotMaxAge = 24 * time.Hour
+
+// Where a warm start's snapshot came from, logged as snapshot_source. The
+// worker logs "rebuild" for a cold start from ClickHouse.
+const (
+	snapshotSourceS3    = "s3"
+	snapshotSourceLocal = "local"
+)
+
+// SnapshotMirror keeps the snapshot file somewhere a replacement task can read
+// it (S3, GRAPH_SNAPSHOT_S3_BUCKET). The local file stays the working copy: a
+// build writes it and then publishes it, and a boot restores it before
+// LoadFromSnapshot reads it, so every acceptance check applies to a restored
+// file exactly as to a local one.
+type SnapshotMirror interface {
+	// Restore writes the latest published snapshot to localPath, verified
+	// against its checksum, and returns snapshotSourceS3, or snapshotSourceLocal
+	// when localPath already held it. ErrSnapshotMissing when none is published.
+	Restore(ctx context.Context, localPath string) (string, error)
+	// Publish makes the snapshot file at localPath the latest published one,
+	// unless a newer build is already published.
+	Publish(ctx context.Context, localPath string, info SnapshotInfo) error
+}
+
+// SnapshotInfo describes a written snapshot for its manifest.
+type SnapshotInfo struct {
+	SchemaVersion string
+	BuiltAt       time.Time
+	Assets        int
+	Edges         int
+}
+
+// Bounds on the mirror calls. A restore longer than a cold rebuild is not worth
+// waiting for; a publish holds the writer lock, so it must not stall the next build.
+const (
+	snapshotRestoreTimeout = 2 * time.Minute
+	snapshotPublishTimeout = 2 * time.Minute
+)
 
 // WriteSnapshot serialises snap to path as gob+gzip. Writes to a temp file in
 // the same directory then renames atomically so a partial write never corrupts.

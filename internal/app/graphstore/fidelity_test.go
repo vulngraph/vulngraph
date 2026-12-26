@@ -656,41 +656,93 @@ func TestFidelityState_RecordRefusal_NewEpisodeResetsTheAgeClock(t *testing.T) {
 
 // ─── case 4: a durable refusal survives a crash between refusal and repeat ───────
 
-// TestFidelityPersist_WriteReadClearRoundTrip pins the sidecar file's basic contract:
-// round-trips a written record, and a cleared or never-written path reads back as
-// "nothing pending" rather than erroring.
-func TestFidelityPersist_WriteReadClearRoundTrip(t *testing.T) {
-	path := refusalRecordPath(filepath.Join(t.TempDir(), "graph engine.snap"))
-	require.NotEmpty(t, path)
-
-	_, ok := readRefusalRecord(path)
-	require.False(t, ok, "no file yet: nothing pending")
-
-	rec := refusalRecord{
-		Shape:         fidelityShape{Assets: 100, TotalEdges: 200, ByType: map[string]int{"has_role": 200}},
-		DeclineStreak: 2,
-		RefusedUnix:   12345,
-		Reason:        "test reason",
-	}
-	require.NoError(t, writeRefusalRecord(path, rec))
-	got, ok := readRefusalRecord(path)
-	require.True(t, ok)
-	assert.Equal(t, rec, got)
-
-	clearRefusalRecord(path)
-	_, ok = readRefusalRecord(path)
-	assert.False(t, ok, "cleared record must read back as nothing pending")
+// memRefusals is an in-memory refusalStore: the Postgres row, without Postgres.
+// It outlives the Services a test opens, as the row outlives a task.
+type memRefusals struct {
+	rec     *refusalRecord
+	saves   int
+	clears  int
+	loadErr error
 }
 
-// TestFidelityPersist_EmptySnapshotPathIsANoOp: snapshots disabled (no PVC) must
-// never attempt to write anywhere — refusalRecordPath returns "" and every function
-// downstream is a documented no-op on that path.
-func TestFidelityPersist_EmptySnapshotPathIsANoOp(t *testing.T) {
-	assert.Equal(t, "", refusalRecordPath(""))
-	require.NoError(t, writeRefusalRecord("", refusalRecord{}))
-	_, ok := readRefusalRecord("")
-	assert.False(t, ok)
-	clearRefusalRecord("") // must not panic
+func (m *memRefusals) LoadRefusal(context.Context) (refusalRecord, bool, error) {
+	if m.loadErr != nil {
+		return refusalRecord{}, false, m.loadErr
+	}
+	if m.rec == nil {
+		return refusalRecord{}, false, nil
+	}
+	return *m.rec, true, nil
+}
+
+func (m *memRefusals) SaveRefusal(_ context.Context, rec refusalRecord) error {
+	m.rec = &rec
+	m.saves++
+	return nil
+}
+
+func (m *memRefusals) ClearRefusal(context.Context) error {
+	m.rec = nil
+	m.clears++
+	return nil
+}
+
+// TestFidelityRefusal_PersistedOnRefusalClearedOnPublish: a refusal is written
+// to the store the moment the gate refuses, and cleared once a build publishes,
+// so a resolved refusal is never rearmed by a later boot.
+func TestFidelityRefusal_PersistedOnRefusalClearedOnPublish(t *testing.T) {
+	ctx := context.Background()
+	var assets []asset.Asset
+	var edges, degraded []asset.Edge
+	for i := range 40 {
+		lb, role := fmt.Sprintf("lb-%d", i), fmt.Sprintf("role-%d", i)
+		assets = append(assets,
+			asset.Asset{ID: lb, Name: lb, Type: "load_balancer", Provider: "aws", RiskScore: 50},
+			asset.Asset{ID: role, Name: role, Type: "iam_role", Provider: "aws", RiskScore: 40})
+		exposed := asset.Edge{SrcID: lb, SrcType: "load_balancer", DstID: "internet", DstType: "internet", EdgeType: "exposed_to_internet"}
+		edges = append(edges, asset.Edge{SrcID: lb, SrcType: "load_balancer", DstID: role, DstType: "iam_role", EdgeType: "has_role"}, exposed)
+		degraded = append(degraded, exposed)
+	}
+	store := &memRefusals{}
+	svc, err := Open(64, 0, filepath.Join(t.TempDir(), "graph.snap"))
+	require.NoError(t, err)
+	defer svc.Close()
+	svc.WithRefusalStore(store)
+
+	src := &fidelityEdges{res: asset.EdgeSyncResult{Edges: edges}}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, src, stubSignals{nil}))
+	require.Nil(t, store.rec)
+
+	src.res = asset.EdgeSyncResult{Edges: degraded}
+	require.ErrorIs(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, src, stubSignals{nil}), ErrRebuildRefused)
+	require.NotNil(t, store.rec, "a refusal must be persisted when the gate refuses (case 4)")
+	assert.Equal(t, len(degraded), store.rec.Shape.TotalEdges)
+	assert.Equal(t, 1, store.rec.DeclineStreak)
+
+	src.res = asset.EdgeSyncResult{Edges: edges}
+	require.NoError(t, svc.SyncFromSources(ctx, 0, stubAssets{assets}, src, stubSignals{nil}))
+	assert.Nil(t, store.rec, "a publish resolves the refusal, so the persisted one must go")
+}
+
+// TestLoadFromSnapshot_RefusalReadFailureFailsOpen: an unreadable refusal row
+// means "nothing pending", never a failed boot.
+func TestLoadFromSnapshot_RefusalReadFailureFailsOpen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "graph.snap")
+	assets, edges, sigs := digestFixture()
+	first, err := Open(64, 0, path)
+	require.NoError(t, err)
+	require.NoError(t, first.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
+	first.Close()
+
+	second, err := Open(64, 0, path)
+	require.NoError(t, err)
+	defer second.Close()
+	second.WithRefusalStore(&memRefusals{loadErr: errors.New("postgres down")})
+	require.NoError(t, second.LoadFromSnapshot(ctx, stubSignals{sigs}))
+	second.fidelity.mu.Lock()
+	defer second.fidelity.mu.Unlock()
+	assert.Nil(t, second.fidelity.refused)
 }
 
 // TestLoadFromSnapshot_RearmsAPendingRefusalAfterACrash is case 4 end-to-end: a
@@ -704,25 +756,28 @@ func TestLoadFromSnapshot_RearmsAPendingRefusalAfterACrash(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "graph engine.snap")
 	assets, edges, sigs := digestFixture()
 
+	store := &memRefusals{}
 	first, err := Open(64, 0, path)
 	require.NoError(t, err)
+	first.WithRefusalStore(store)
 	require.NoError(t, first.SyncFromSources(ctx, 0, stubAssets{assets}, stubEdges{edges}, stubSignals{sigs}))
-	require.NoError(t, first.LoadFromSnapshot(ctx, stubSignals{sigs})) // no-op path aside; ensures a snapshot exists (already written by the full sync above)
 
-	// A degraded rebuild is refused, and — the point of this test — persisted to disk
+	// A degraded rebuild is refused, and — the point of this test — persisted
 	// with a timestamp already minRepeatAge in the past, mimicking a refusal that
 	// happened, then a crash, then a slow restart.
 	degraded := fidelityShape{Assets: len(assets) / 2, TotalEdges: len(edges) / 3, ByType: map[string]int{}}
 	oldEnough := time.Now().Add(-(minRepeatAge + time.Minute)).Unix()
 	rec := refusalRecord{Shape: degraded, DeclineStreak: 1, RefusedUnix: oldEnough, Reason: "simulated pre-crash refusal"}
-	require.NoError(t, writeRefusalRecord(refusalRecordPath(path), rec))
+	require.NoError(t, store.SaveRefusal(ctx, rec))
 	first.Close() // simulate the crash: this process's in-memory fidelityState is gone
 
-	// Second life: a brand-new Service, fresh in-memory state.
-	second, err := Open(64, 0, path)
+	// Second life: a brand-new Service, fresh in-memory state, on a new task:
+	// no local snapshot, only the shared store.
+	second, err := Open(64, 0, filepath.Join(t.TempDir(), "graph.snap"))
 	require.NoError(t, err)
 	defer second.Close()
-	require.NoError(t, second.LoadFromSnapshot(ctx, stubSignals{sigs}))
+	second.WithRefusalStore(store)
+	require.ErrorIs(t, second.LoadFromSnapshot(ctx, stubSignals{sigs}), ErrSnapshotMissing)
 
 	second.fidelity.mu.Lock()
 	refused := second.fidelity.refused

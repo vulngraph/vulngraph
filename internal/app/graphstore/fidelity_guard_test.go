@@ -56,6 +56,7 @@ func TestFidelityGateAbandonsBeforeAnySideEffect(t *testing.T) {
 		"s.nodeCount.Store(":         "the readiness and node-budget gauges",
 		"s.synced.Store(":            "readiness",
 		"WriteSnapshot(":             "a snapshot of a refused build becomes the baseline a restart trusts",
+		"s.publishSnapshot(":         "a published snapshot of a refused build becomes the baseline every replacement task trusts",
 		"s.prewarmSignalCache(":      "the signal cache enrich reads next",
 		"s.recordSyncPath(":          "the sync-path metric would count a refusal as a completed build",
 		"s.fidelity.publishedShape(": "recording a shape as published is the definition of publishing it",

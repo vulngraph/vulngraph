@@ -26,9 +26,6 @@ func (s *Service) LoadFromSnapshot(ctx context.Context, signals SignalSource) er
 func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) error {
 	s.writerMu.Lock()
 	defer s.writerMu.Unlock()
-	if s.snapshotPath == "" {
-		return ErrSnapshotMissing
-	}
 	logger := log.FromContext(ctx)
 	start := time.Now()
 
@@ -36,14 +33,21 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	// wiped from memory before it could reach minRepeatAge, along with its decline
 	// streak. Independent of whether the snapshot itself is usable below — a
 	// refusal's shape and clock have no SchemaVersion or loading-set dependency, see
-	// fidelity_persist.go — and must run before any publishedShape call in this
+	// repo_refusal.go — and must run before any publishedShape call in this
 	// function, which deliberately clears this same state for a FRESH decision.
-	if rec, ok := readRefusalRecord(refusalRecordPath(s.snapshotPath)); ok {
-		s.fidelity.rearmRefusal(rec)
-	}
+	s.rearmRefusal(ctx)
 
+	if s.snapshotPath == "" {
+		return ErrSnapshotMissing
+	}
+	source, restoreErr := s.restoreSnapshot(ctx)
 	snap, err := ReadSnapshot(s.snapshotPath, SchemaVersion)
 	if err != nil {
+		// The mirror failed (corrupt, unreachable) and there is no local file:
+		// say why, rather than reporting a plain missing snapshot.
+		if restoreErr != nil && errors.Is(err, ErrSnapshotMissing) {
+			return fmt.Errorf("LoadFromSnapshot: %w", restoreErr)
+		}
 		// Case 1: a SchemaVersion bump makes ReadSnapshot reject the file
 		// (ErrSnapshotStale). Layer 2 must still get a baseline here, or the very
 		// first post-deploy build — exactly the moment a producer regression is
@@ -65,7 +69,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		// is still the last published one, so it arms the fidelity baseline (as
 		// in case 1 above).
 		s.fidelity.seedBaseline(shapeOf(snap.Assets, snap.Edges))
-		return fmt.Errorf("LoadFromSnapshot: %w: built %s ago (max %s)", ErrSnapshotStale, age.Round(time.Second), snapshotMaxAge)
+		return fmt.Errorf("LoadFromSnapshot: %w: %s snapshot built %s ago (max %s)", ErrSnapshotStale, source, age.Round(time.Second), snapshotMaxAge)
 	}
 
 	// Re-query signals — they change frequently and aren't stored in the snapshot.
@@ -185,7 +189,114 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 		Int("assets", len(snap.Assets)).
 		Int("edges", len(snap.Edges)).
 		Int("boosted", len(boosted)).
+		Str("snapshot_source", source).
+		Dur("snapshot_age", time.Since(snap.BuiltAt)).
 		Str("snapshot_built_at", snap.BuiltAt.Format(time.RFC3339)).
 		Msg("graphstore: loaded from snapshot (skipped ClickHouse read)")
 	return nil
+}
+
+// WithSnapshotMirror copies every written snapshot to m and restores from it at
+// boot, so a replacement task without the local file still warm-starts.
+func (s *Service) WithSnapshotMirror(m SnapshotMirror) *Service {
+	s.snapshotMirror = m
+	return s
+}
+
+// refusalStore persists the fidelity gate's pending refusal (repo_refusal.go).
+type refusalStore interface {
+	LoadRefusal(ctx context.Context) (refusalRecord, bool, error)
+	SaveRefusal(ctx context.Context, rec refusalRecord) error
+	ClearRefusal(ctx context.Context) error
+}
+
+// WithRefusalStore persists the fidelity gate's pending refusal in r (case 4).
+func (s *Service) WithRefusalStore(r refusalStore) *Service {
+	s.refusals = r
+	return s
+}
+
+// refusalStoreTimeout bounds each refusal read or write: they run under the
+// writer lock, and a stalled Postgres must not stall the graph build.
+const refusalStoreTimeout = 5 * time.Second
+
+// rearmRefusal restores a persisted pending refusal. A failed read fails OPEN
+// into "nothing pending": losing a real refusal costs one sweep (refused again,
+// repeat clock restarted), never a false publish.
+func (s *Service) rearmRefusal(ctx context.Context) {
+	if s.refusals == nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, refusalStoreTimeout)
+	defer cancel()
+	rec, ok, err := s.refusals.LoadRefusal(rctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("graphstore: could not read the pending fidelity refusal — treating none as pending (case 4)")
+		return
+	}
+	if ok {
+		s.fidelity.rearmRefusal(rec)
+	}
+}
+
+func (s *Service) saveRefusal(ctx context.Context, rec refusalRecord) {
+	if s.refusals == nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, refusalStoreTimeout)
+	defer cancel()
+	if err := s.refusals.SaveRefusal(rctx, rec); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("graphstore: failed to persist the fidelity-gate refusal — a crash before the next sweep would restart the repeat clock (case 4)")
+	}
+}
+
+// clearRefusal drops the persisted refusal once the gate publishes, so a
+// resolved refusal is never replayed into a later, unrelated restart.
+func (s *Service) clearRefusal(ctx context.Context) {
+	if s.refusals == nil {
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, refusalStoreTimeout)
+	defer cancel()
+	if err := s.refusals.ClearRefusal(rctx); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("graphstore: failed to clear the persisted fidelity refusal — the next boot may rearm a resolved refusal")
+	}
+}
+
+// restoreSnapshot brings the mirror's latest snapshot to the local path and
+// returns where the file LoadFromSnapshot is about to read came from. A mirror
+// failure leaves the local file as it was and is returned, so the caller can
+// still use a local file or report why there is none.
+func (s *Service) restoreSnapshot(ctx context.Context) (string, error) {
+	if s.snapshotMirror == nil {
+		return snapshotSourceLocal, nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, snapshotRestoreTimeout)
+	defer cancel()
+	source, err := s.snapshotMirror.Restore(rctx, s.snapshotPath)
+	switch {
+	case err == nil:
+		return source, nil
+	case errors.Is(err, ErrSnapshotMissing):
+		log.FromContext(ctx).Info().Err(err).Msg("graphstore: no snapshot published to the mirror")
+		return snapshotSourceLocal, nil
+	default:
+		log.FromContext(ctx).Warn().Err(err).Msg("graphstore: snapshot restore from the mirror failed — using the local snapshot if there is one")
+		return snapshotSourceLocal, err
+	}
+}
+
+// publishSnapshot copies the snapshot just written to the mirror. Best-effort,
+// like the local write: the graph is already live, and a failed publish only
+// means a replacement task rebuilds from ClickHouse.
+func (s *Service) publishSnapshot(ctx context.Context, snap GraphSnapshot) {
+	if s.snapshotMirror == nil {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, snapshotPublishTimeout)
+	defer cancel()
+	info := SnapshotInfo{SchemaVersion: snap.SchemaVersion, BuiltAt: snap.BuiltAt, Assets: len(snap.Assets), Edges: len(snap.Edges)}
+	if err := s.snapshotMirror.Publish(pctx, s.snapshotPath, info); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("graphstore: snapshot publish to the mirror failed — a replacement task rebuilds from ClickHouse until a later build publishes")
+	}
 }

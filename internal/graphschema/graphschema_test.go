@@ -239,6 +239,21 @@ func TestDependentsModelled(t *testing.T) {
 	}
 }
 
+// A public address is pointed at from DNS outside the connected zones, CDN
+// origins and ingress hostnames, none with an edge: its count is a floor and
+// the gap is named. Anything else names no gap.
+func TestPublicAddressDependentsAreAFloorWithAGap(t *testing.T) {
+	for _, typ := range []string{"load_balancer", "elastic_ip", "gcp_forwarding_rule", "azure_public_ip"} {
+		assert.True(t, DependentsFloor(typ), typ)
+		assert.False(t, DependentsModelled(typ), typ)
+		assert.Contains(t, DependentGap(typ), "CloudFront", typ)
+	}
+	for _, typ := range []string{"", "cloudflare_tunnel", "iam_role", "security_group", "ec2_instance"} {
+		assert.Empty(t, DependentGap(typ), typ)
+	}
+	assert.True(t, DependentsModelled("cloudflare_tunnel"), "the tunnel collector reads every route its account sends to it")
+}
+
 // TestReachRelsIncludeRerouteTargets pins that ReachRels includes reroute
 // targets, not just each edge type's default Rel — the K8s reroute targets
 // carry the entire k8s half of the reach graph, and a rel absent from the set

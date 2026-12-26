@@ -322,6 +322,13 @@ type exposureResp struct {
 	// none), present only when EdgeKnown.
 	EdgeKnown bool   `json:"edge_known"`
 	EdgeTier  string `json:"edge_tier,omitempty"`
+	// EdgeUnknownReason says why edge_known is false: a failed read, or a
+	// resource no exposure rule grades (a security group), which is not one.
+	EdgeUnknownReason string `json:"edge_unknown_reason,omitempty"`
+	// MemberTier is, for a group no exposure rule grades, the strongest
+	// exposure among its members (confirmed or possible): the evidence where's
+	// exposure line rests on when the group itself has no edge.
+	MemberTier string `json:"member_tier,omitempty"`
 	// PublicAccess is the public-access verdict (asset.PublicAccessOf):
 	// observed, possible, or absent for neither. The page's pills and badge
 	// read it, so they say what the stored must-fix reason and score factor
@@ -495,6 +502,8 @@ func ToResponse(fc FindingContext) Response {
 			InternetReachable:  internetReachable(fc),
 			EdgeKnown:          fc.Exposure.EdgeKnown,
 			EdgeTier:           edgeTier(fc.Exposure),
+			EdgeUnknownReason:  edgeUnknownReason(fc),
+			MemberTier:         fc.Exposure.MemberTier,
 			PublicAccess:       fc.Exposure.PublicAccess(),
 			PrivilegeTier:      fc.PrivilegeTier,
 		},
@@ -618,6 +627,17 @@ func edgeTier(e respond.ExposureFlags) string {
 		return ""
 	}
 	return e.EdgeTier
+}
+
+// edgeUnknownReason is why the exposure edge read is unknown, in where's
+// words, or "" when it is known or no exposure read applies (no resource, or
+// a finding whose context never reads one): no reason was recorded, so none
+// is claimed.
+func edgeUnknownReason(fc FindingContext) string {
+	if fc.Exposure.EdgeKnown || fc.Exposure.EdgeUnknown == "" || fc.Finding.ResourceID == "" {
+		return ""
+	}
+	return exposureUnknownReason(fc.Exposure.EdgeUnknown, fc.Finding.ResourceType)
 }
 
 func blastAssets(refs []respond.AssetRef) []blastAssetResp {

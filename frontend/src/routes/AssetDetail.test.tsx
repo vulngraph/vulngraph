@@ -161,6 +161,38 @@ test("the header tells exposure unknown from not exposed", async () => {
   }
 });
 
+// exposure_tier grades only the asset's own entry point. An EKS node behind a
+// load balancer the graph could not resolve read "Not internet-exposed" alone
+// while its graph reach was not measured; the header now says so, in the
+// sentence get_asset_context returns.
+test("the header states a reach the graph could not measure beside exposure none", async () => {
+  const summary = "internet reach not measured: a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance";
+  for (const [reach, shown] of [
+    [{ state: "not_measured", reason: "x", summary }, true],
+    [{ state: "not_reachable", summary: "no internet path reaches it in the graph" }, false],
+    [undefined, false],
+  ] as const) {
+    const node = { ...asset, id: "i-node", exposure_tier: "none", internet_reach: reach };
+    server.use(
+      meHandler("viewer"),
+      http.get("/api/assets/:id", () => HttpResponse.json(node)),
+      http.get("/api/assets/:id/blast-radius", () =>
+        HttpResponse.json({ seed_id: node.id, max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [node], edges: [] }),
+      ),
+      http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    );
+    const { unmount } = renderApp(`/investigate/assets/${node.id}`);
+    expect(await screen.findByText("Not internet-exposed")).toBeInTheDocument();
+    if (shown) {
+      expect(screen.getByText("Reach not measured")).toBeInTheDocument();
+      expect(screen.getByText(summary)).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText("Reach not measured")).not.toBeInTheDocument();
+    }
+    unmount();
+  }
+});
+
 test("an image page hides the raw registry verdict, which may have expired, but keeps the push time", async () => {
   const image = {
     ...asset,

@@ -23,7 +23,7 @@ export function exposureView(tier: Asset["exposure_tier"] | string): { label: st
     case "possible":
       return { label: "Possibly internet-exposed", tone: "amber", title: EXPOSURE_POSSIBLE_TITLE };
     case "none":
-      return { label: "Not internet-exposed", tone: "muted", title: "A completed exposure sweep found no path from the internet" };
+      return { label: "Not internet-exposed", tone: "muted", title: "A completed exposure sweep found no internet entry point of its own; reach through a load balancer in front of it is the graph's internet reach" };
     default:
       return { label: "Exposure unknown", tone: "unknown", title: "Whether it is reachable from the internet is not measured" };
   }
@@ -32,4 +32,14 @@ export function exposureView(tier: Asset["exposure_tier"] | string): { label: st
 // isExposureClaim is a tier that claims exposure, confirmed or possible.
 export function isExposureClaim(tier: string | null | undefined): tier is "confirmed" | "possible" {
   return tier === "confirmed" || tier === "possible";
+}
+
+export type InternetReach = NonNullable<Asset["internet_reach"]>;
+
+// reachNotMeasured is the backend's sentence when the graph could not measure
+// the asset's internet reach, or null. exposure_tier grades only the asset's
+// own entry point, so "Not internet-exposed" beside a reach the graph could not
+// measure must say so; the sentence is the one get_asset_context returns.
+export function reachNotMeasured(reach: Asset["internet_reach"] | null | undefined): string | null {
+  return reach?.state === "not_measured" ? reach.summary : null;
 }

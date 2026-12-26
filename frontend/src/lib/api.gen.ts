@@ -3027,10 +3027,21 @@ export interface components {
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
             /**
-             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible. It grades the asset's own entry point only: `none` never means unreachable through a load balancer in front of it, which internet_reach states.
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
+            /** @description Single-asset read only: the graph's internet reach, beside exposure_tier. Absent when no graph engine is connected. not_measured is unknown, never none: the graph could not decide whether a path reaches the asset (for example a reachable load balancer forwards through a target group whose targets were not read or did not resolve), or the engine could not be read. */
+            internet_reach?: {
+                /** @enum {string} */
+                state: "reachable" | "not_reachable" | "not_measured";
+                /** @description Attacker-movement hops from the internet (0 is directly exposed). Present only when state is reachable. */
+                hops?: number;
+                /** @description Why reach was not measured. Present only when state is not_measured. */
+                reason?: string;
+                /** @description The sentence the asset page and MCP get_asset_context both show, e.g. "internet reach not measured: <reason>". */
+                summary: string;
+            };
             /** @description Present on every AWS IAM role and user, absent on every other asset. true when CIEM decided is_admin from the principal's fully read identity policies, permissions boundary and service control policies. false means unknown (a policy, the boundary or the SCPs could not be read or evaluated well enough to tell), never "not admin". */
             admin_known?: boolean;
             /** @description Present only when admin_known is true. true when the principal holds administrator authority: an Allow of every action on every resource that no permissions boundary or SCP narrows, and no Deny covers a privilege-relevant action (*, iam:*, iam:Create*, iam:Put*Policy, iam:Attach*Policy, iam:PassRole, iam:UpdateAssumeRolePolicy, sts:AssumeRole, organizations:*). A narrower Deny leaves it true and is named in admin_denies. */
@@ -4558,8 +4569,15 @@ export interface components {
                 privesc_peer_finding?: boolean;
                 /** @description A current github-public-repo finding: the repository's source is disclosed. Never counted as internet_facing, since a public repository is not a reachable runtime. */
                 public_repository?: boolean;
-                /** @description The resource's exposed_to_internet edges were read. When false, internet_facing false is unmeasured, not 'not exposed'. */
+                /** @description The resource's exposed_to_internet edges were read and graded. When false, internet_facing false is unmeasured, not 'not exposed'; edge_unknown_reason says why. */
                 edge_known?: boolean;
+                /** @description Why edge_known is false: the read failed, no exposure rule covers this kind of resource (a security group), no recent sweep evaluated it, and so on. Absent when edge_known is true, or when no exposure read applies (no resource, or none was recorded). */
+                edge_unknown_reason?: string;
+                /**
+                 * @description For a group no exposure rule grades (a security group), the strongest exposure among its members. The where.exposure line rests on it when the group has no exposure edge of its own. Absent when no member claims exposure.
+                 * @enum {string}
+                 */
+                member_tier?: "confirmed" | "possible";
                 /**
                  * @description Strongest exposed_to_internet tier the edge read found. Present only when edge_known is true. reachable (a package only) means no workload running it showed an exposure edge but its must-fix verdict rests on a modeled internet path to one.
                  * @enum {string}
@@ -4687,7 +4705,7 @@ export interface components {
                 dependents_known: boolean;
                 /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges (it reads at most 1001). */
                 dependents_lower_bound: boolean;
-                /** @description Beside dependents_known false, why, when it is the blast walk's own reason (for example "the resource is not in the graph yet"). */
+                /** @description Beside dependents_known false, why, when it is the blast walk's own reason (for example "the resource is not in the graph yet"), or, for a load balancer or public address, what points at it with no edge in the graph (DNS outside the connected zones, CDN origins, Global Accelerator endpoints, Kubernetes ingress hostnames). */
                 dependents_unknown_reason?: string;
                 /** @description Heuristic: the resource looks unused (stale / orphaned / inactive). */
                 unused: boolean;

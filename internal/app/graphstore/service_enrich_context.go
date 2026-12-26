@@ -43,6 +43,10 @@ type EnrichContextRequest struct {
 	BlastDepth int               `json:"blast_depth"`
 	RepoSets   [][]string        `json:"repo_sets,omitempty"`
 	Pin        *EnrichContextPin `json:"pin,omitempty"`
+	// SignalsOnly skips the blast walk: each node's Blast is BlastStatusNotRead.
+	// The asset page reads only reach, and a walk per page view would take
+	// the enrich lane's time from enrichment.
+	SignalsOnly bool `json:"signals_only,omitempty"`
 }
 
 // EnrichContextResponse is the page's graph context, every answer read from
@@ -65,15 +69,17 @@ type EnrichNode struct {
 
 // WireSignals is NodeSignals on the wire.
 type WireSignals struct {
-	Exposed      bool    `json:"exposed"`
-	HasKEV       bool    `json:"has_kev"`
-	Exploitable  bool    `json:"exploitable"`
-	ToxicCombo   bool    `json:"toxic_combo"`
-	MaxScore     int     `json:"max_score"`
-	PrivescCount int     `json:"privesc_count"`
-	InternetHops int     `json:"internet_hops"`
-	CveID        string  `json:"cve_id,omitempty"`
-	EPSSScore    float64 `json:"epss_score,omitempty"`
+	Exposed      bool `json:"exposed"`
+	HasKEV       bool `json:"has_kev"`
+	Exploitable  bool `json:"exploitable"`
+	ToxicCombo   bool `json:"toxic_combo"`
+	MaxScore     int  `json:"max_score"`
+	PrivescCount int  `json:"privesc_count"`
+	InternetHops int  `json:"internet_hops"`
+	// ReachUnknownReason is NodeSignals.ReachUnknownReason.
+	ReachUnknownReason string  `json:"reach_unknown_reason,omitempty"`
+	CveID              string  `json:"cve_id,omitempty"`
+	EPSSScore          float64 `json:"epss_score,omitempty"`
 }
 
 func wireSignals(s NodeSignals) *WireSignals {
@@ -90,6 +96,8 @@ const (
 	BlastStatusSeedMissing = "seed_missing"
 	BlastStatusUnwalkable  = "unwalkable"
 	BlastStatusError       = "error"
+	// BlastStatusNotRead: the request asked for signals only (SignalsOnly).
+	BlastStatusNotRead = "not_read"
 )
 
 // EnrichBlast is BlastRadiusMeasure's answer on the wire. A missing seed is
@@ -173,7 +181,11 @@ func (s *Service) enrichContextAt(ctx context.Context, req EnrichContextRequest)
 		} else {
 			node.Signals = wireSignals(sig)
 		}
-		node.Blast = enrichBlast(s.BlastRadiusMeasure(ctx, id, req.BlastDepth))
+		if req.SignalsOnly {
+			node.Blast = EnrichBlast{Status: BlastStatusNotRead}
+		} else {
+			node.Blast = enrichBlast(s.BlastRadiusMeasure(ctx, id, req.BlastDepth))
+		}
 		resp.Nodes[id] = node
 	}
 	for i, repos := range req.RepoSets {

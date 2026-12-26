@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/transport"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
@@ -390,4 +391,24 @@ func TestDefaultClientDispatch(t *testing.T) {
 	require.ErrorContains(t, err, "mode eks requires region and cluster_name")
 	_, _, err = defaultClient(t.Context(), map[string]string{"cluster_name": "c"})
 	require.ErrorContains(t, err, "in-cluster config")
+}
+
+// A remote sweep the session saw refused or fail may have lost a
+// ServiceAccount list the collector did not see fail, so the cluster stops
+// claiming its ServiceAccounts read. A clean session keeps the claim.
+func TestEKSSettle_RefusedReadDropsServiceAccountsComplete(t *testing.T) {
+	sweep := func() collect.Result {
+		return collect.Result{Assets: []asset.Asset{{ID: "prod", Type: "k8s_cluster",
+			Metadata: map[string]string{asset.MetaServiceAccountsComplete: "true"}}}}
+	}
+	clean, err := newEKSSession(testTarget, eksCluster{}, testPrincipal).settle(sweep(), nil)
+	require.NoError(t, err)
+	require.Equal(t, "true", clean.Assets[0].Metadata[asset.MetaServiceAccountsComplete])
+
+	s := newEKSSession(testTarget, eksCluster{}, testPrincipal)
+	s.denied["serviceaccounts"] = true
+	refused, err := s.settle(sweep(), nil)
+	require.NoError(t, err)
+	require.True(t, refused.Partial)
+	require.NotContains(t, refused.Assets[0].Metadata, asset.MetaServiceAccountsComplete)
 }

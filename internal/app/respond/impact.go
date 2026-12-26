@@ -54,8 +54,9 @@ type ImpactAssessment struct {
 	// graphschema.MaxDependentEdges. It reads "at least N".
 	DependentsLowerBound bool
 	// DependentsUnknownReason, beside DependentsKnown false, says why when it
-	// is the blast walk's own reason: the resource is not in the inventory or
-	// graph, so there is nothing to read who relies on it from.
+	// is the blast walk's own reason (the resource is not in the inventory or
+	// graph, so there is nothing to read who relies on it from) or a public
+	// address's uninventoried dependents (graphschema.DependentGap).
 	DependentsUnknownReason string
 	Unused                  bool
 	// Signals are human-readable evidence lines — the "what to look for before you
@@ -102,6 +103,12 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 	if seed.ID == "" && pack.Finding.ResourceID != "" && pack.Blast.UnmeasuredReason == blastNotInGraph {
 		imp.DependentsKnown, imp.DependentsLowerBound, imp.DependentsUnknownReason = false, false, blastNotInGraph
 	}
+	// A public address's dependents are mostly outside the inventory: name
+	// what was not read rather than a bare "unknown".
+	gap := graphschema.DependentGap(seed.Type)
+	if !imp.DependentsKnown && imp.DependentsUnknownReason == "" && dependentsKnown && gap != "" {
+		imp.DependentsUnknownReason = gap
+	}
 
 	// Liveness: stale (stopped appearing in syncs) or an inactive IAM principal
 	// are the two "this isn't even used" signals we can read from existing data.
@@ -141,6 +148,8 @@ func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, d
 		if isWorkload(seed.Type) && pack.Provenance.SourceRepo == "" && pack.Provenance.SourceCandidates == 0 {
 			imp.Signals = append(imp.Signals, "no repo deploys to this workload — no IaC owner correlated (verify it is really unused)")
 		}
+	case imp.DependentsLowerBound && gap != "":
+		imp.Signals = append(imp.Signals, fmt.Sprintf("at least %d asset(s) depend on this%s, and more may: %s — confirm before changing it", imp.Dependents, dependentReasons(dependents), gap))
 	default:
 		imp.Signals = append(imp.Signals, fmt.Sprintf("%s%d asset(s) depend on this%s — confirm before changing it", atLeast(imp.DependentsLowerBound), imp.Dependents, dependentReasons(dependents)))
 	}

@@ -166,6 +166,10 @@ type reachOverlay struct {
 	// through a target group whose registrations were not read
 	// (reach_targets.go): not reaching one is no measurement either.
 	behindUnread map[string]bool
+	// eksTrustUnread are the IAM roles an EKS cluster's pods may enter whose
+	// ServiceAccounts no Kubernetes connector read (reach_federated.go): not
+	// reaching one is no measurement either.
+	eksTrustUnread map[string]bool
 }
 
 // newReachOverlay derives the overlay from the edge slice. This is the ONLY place
@@ -188,31 +192,65 @@ func newReachOverlay(assets []asset.Asset, edges []asset.Edge, view time.Time) r
 	}
 	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops),
 		identityDropped: dropped, claimed: claimed, uncorrelated: uncorrelated,
-		behindUnread: behindUnreadTargets(assets, hops)}
+		behindUnread: behindUnreadTargets(assets, hops), eksTrustUnread: eksTrustUnread(assets, edges, view)}
 }
 
 // signalsFor overlays the topology-derived fields onto a resource's finding-derived
 // signals. notReached is ReachNone when the edge fetch was complete and ReachUnknown
 // when it was not (fail open — see streamNodeRows). A node whose own metadata
 // claims an exposure no edge draws is unknown either way, and so is one first
-// seen after the sweep's view, and one a reached load balancer may forward to
-// through an unread target group. rollup is the whole finding
+// seen after the sweep's view, one a reached load balancer may forward to
+// through an unread target group, and a role pods of an unread EKS cluster
+// may enter. rollup is the whole finding
 // rollup s came from: toxic_combo reads the privesc count of the identities the
 // node executes as, not its own.
 func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]NodeSignals, notReached int) NodeSignals {
 	s.Exposed = o.exposed[id]
 	s.ToxicCombo = o.toxicCombo(id, rollup)
+	s.ReachUnknownReason = ""
 	if h, ok := o.hops[id]; ok {
 		s.InternetHops = h
 		if h == beyondReach {
-			s.InternetHops = ReachUnknown
+			s.InternetHops, s.ReachUnknownReason = ReachUnknown, reachWhyBeyondDepth
 		}
-	} else if o.claimed[id] || o.uncorrelated[id] || o.behindUnread[id] {
-		s.InternetHops = ReachUnknown
+	} else if why := o.unmeasuredWhy(id); why != "" {
+		s.InternetHops, s.ReachUnknownReason = ReachUnknown, why
 	} else {
 		s.InternetHops = notReached
+		if notReached == ReachUnknown {
+			s.ReachUnknownReason = reachWhyEdgesIncomplete
+		}
 	}
 	return s
+}
+
+// Why a node's internet reach is not measured (NodeSignals.ReachUnknownReason).
+// Each reads after "internet reach not measured: ".
+const (
+	reachWhyClaimed         = "its own metadata claims an internet exposure no exposure edge draws"
+	reachWhyUncorrelated    = "it was first seen after the last correlation sweep, which has not drawn its edges yet"
+	reachWhyBehindUnread    = "a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance"
+	reachWhyEKSTrustUnread  = "pods of an EKS cluster no Kubernetes connector reads can assume it"
+	reachWhyBeyondDepth     = "it is reached only past the depth the graph measures"
+	reachWhyEdgesIncomplete = "the graph's edge read was incomplete this rebuild"
+	reachWhySweepStale      = "the correlation sweep behind the graph is stale"
+	reachWhyNotLoaded       = "it is not loaded into the graph"
+)
+
+// unmeasuredWhy says why not reaching id is no measurement, or "" when it is
+// one.
+func (o reachOverlay) unmeasuredWhy(id string) string {
+	switch {
+	case o.claimed[id]:
+		return reachWhyClaimed
+	case o.uncorrelated[id]:
+		return reachWhyUncorrelated
+	case o.behindUnread[id]:
+		return reachWhyBehindUnread
+	case o.eksTrustUnread[id]:
+		return reachWhyEKSTrustUnread
+	}
+	return ""
 }
 
 // internetHops computes, for every node reachable from an internet-exposed seed,
@@ -420,7 +458,7 @@ func (s *Service) reachClaimed(now time.Time) bool {
 // and the reachability factor contributes nothing.
 func (s *Service) servedReach(sig NodeSignals) NodeSignals {
 	if sig.InternetHops == ReachNone && !s.reachClaimed(time.Now()) {
-		sig.InternetHops = ReachUnknown
+		sig.InternetHops, sig.ReachUnknownReason = ReachUnknown, reachWhySweepStale
 	}
 	return sig
 }
@@ -430,7 +468,7 @@ func (s *Service) servedReach(sig NodeSignals) NodeSignals {
 func (o reachOverlay) cachedSignals(id string, sig NodeSignals, rollup map[string]NodeSignals, notReached int, loaded bool) NodeSignals {
 	sig = o.signalsFor(id, sig, rollup, notReached)
 	if !loaded || strings.HasPrefix(id, "pkg:") {
-		sig.InternetHops = ReachUnknown
+		sig.InternetHops, sig.ReachUnknownReason = ReachUnknown, reachWhyNotLoaded
 	}
 	return sig
 }

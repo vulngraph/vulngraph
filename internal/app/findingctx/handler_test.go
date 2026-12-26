@@ -79,6 +79,8 @@ func TestToResponse_NotInternetFacingAndNotReachable(t *testing.T) {
 func TestExposureJSONKeepsIncompleteEvidenceAndModeledReach(t *testing.T) {
 	f := finding.Finding{MustFixClass: "elevated", MustFixReason: "modeled internet path (weighted distance 1)"}
 	pack := respond.ContextPack{Finding: f}
+	// No exposure read applies to a finding with no resource, so no reason
+	// is claimed for edge_known false.
 	data, err := json.Marshal(ToResponse(FindingContext{ContextPack: pack}).Exposure)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"peers_known":false,"internet_facing":false,"privesc_peer_finding":false,"public_repository":false,"internet_reachable":true,"edge_known":false}`, string(data))

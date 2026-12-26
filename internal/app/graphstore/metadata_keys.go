@@ -34,22 +34,27 @@ var SyncMetadataKeys = []string{
 	"encryption",          // S3 SSE algorithm (assetEncrypted)
 	"expires_at",          // certificate expiry
 	"expiring_soon",       // certificate expiry
+	"federated_provider",  // IamRole trust's IdP: an EKS OIDC issuer (reach_federated.go)
+	"federated_trust",     // IamRole trust's IdP kind (reach_federated.go)
 	"grants_admin",        // trust/permission node
 	"ingress",             // security-group ingress rules (securityGroupPublicTier)
 	"ingress_rules",       // security-group ingress rule count: "0" is read and empty
 	"ipv4_prefixes",       // instance's delegated prefixes an IP target resolves into (reach_targets.go)
 	"is_admin",            // IamRole admin signal, read only beside admin_known
 	"load_balancer_arns",  // target group's balancers (reach_targets.go)
+	"oidc_issuer",         // k8s_cluster's issuer: an EKS cluster a connector read (reach_federated.go)
 	"private_ips",         // instance's interface addresses an IP target resolves to (reach_targets.go)
 	"public",              // config-level public exposure (assetPublic)
 	"public_access",       // public tier: confirmed vs possible (assetPublicTier)
 	"publicly_accessible", // RDS/CloudSQL network reachability
-	"storage_encrypted",   // RDS encryption (assetEncrypted)
-	"target_type",         // target group's target kind (reach_targets.go)
-	"targets",             // target group registrations; absent = unread (reach_targets.go)
-	"trust_entry",         // identity trust node
-	"version",             // package node
-	"vpc_id",              // VPC a target group's candidates share (reach_targets.go)
+	// k8s_cluster listed every ServiceAccount (reach_federated.go)
+	"service_accounts_complete",
+	"storage_encrypted", // RDS encryption (assetEncrypted)
+	"target_type",       // target group's target kind (reach_targets.go)
+	"targets",           // target group registrations; absent = unread (reach_targets.go)
+	"trust_entry",       // identity trust node
+	"version",           // package node
+	"vpc_id",            // VPC a target group's candidates share (reach_targets.go)
 }
 
 // SyncProjection is what the bulk sync asks asset readers to materialise: the

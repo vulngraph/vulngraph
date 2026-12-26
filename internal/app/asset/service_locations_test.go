@@ -121,6 +121,44 @@ func TestLocations_RunningKnownFollowsWorkloadInventory(t *testing.T) {
 	}
 }
 
+// An ECS service that resolved only some running containers' digests keeps its
+// stored runs_image edges, earlier deployments' included. Reading those as
+// running said a two-task service ran eleven images. Only the images its sweep
+// resolved are running; the rest are unknown.
+func TestLocations_IncompleteImageSetLeavesStaleEdgesUnknown(t *testing.T) {
+	tests := []struct {
+		name          string
+		meta          map[string]string
+		wantStaleRuns int
+		wantKnown     bool
+		wantGap       string
+		wantCurrent   int
+	}{
+		{"set complete", map[string]string{}, 1, true, "", 3},
+		{"stale edge on an incomplete set", map[string]string{MetaRunningImageIDs: "image/sha256:aaa"}, 0, false, unconfirmedRunnerGap, 3},
+		{"no digest resolved", map[string]string{MetaRunningImageIDs: ""}, 0, false, unconfirmedRunnerGap, 2},
+		{"both images resolved", map[string]string{MetaRunningImageIDs: "image/sha256:aaa,image/sha256:bbb"}, 1, true, "", 3},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := locationsFixture()
+			f.assets["svc/serve"] = Asset{ID: "svc/serve", Name: "serve", Type: "ecs_service", AccountID: "111122223333", Metadata: tc.meta}
+			f.addEdge(Edge{SrcID: "svc/serve", SrcType: "ecs_service", DstID: "image/sha256:aaa", DstType: "container_image", EdgeType: "runs_image"})
+			f.addEdge(Edge{SrcID: "svc/serve", SrcType: "ecs_service", DstID: "image/sha256:bbb", DstType: "container_image", EdgeType: "runs_image"})
+			l, err := NewService(f).Locations(context.Background(), testPkgID, LocationsFilter{})
+			require.NoError(t, err)
+
+			stale := imageByID(t, l, "image/sha256:bbb")
+			require.Equal(t, tc.wantStaleRuns, stale.RunningCount)
+			require.Equal(t, tc.wantKnown, stale.RunningKnown)
+			require.Equal(t, tc.wantGap, l.RunningGap)
+			current := imageByID(t, l, "image/sha256:aaa")
+			require.Equal(t, tc.wantCurrent, current.RunningCount, "only the runners that resolved it count")
+			require.True(t, current.RunningKnown, "the pods running it are a measurement")
+		})
+	}
+}
+
 // An account-limited caller is shown only its accounts' workloads, so only its
 // accounts' sources and unread runtimes decide whether "runs on nothing" is
 // known, and only those are named to it: a source elsewhere observes nothing

@@ -279,3 +279,28 @@ func TestGetAssetContext_AdminSignal(t *testing.T) {
 		})
 	}
 }
+
+type fakeInternetReach struct{ reach asset.GraphReach }
+
+func (f fakeInternetReach) InternetReach(context.Context, string) (asset.GraphReach, error) {
+	return f.reach, nil
+}
+
+// An agent reading exposure_tier none alone took an EKS node the graph could
+// not measure as clean. The asset block carries internet_reach beside it, with
+// the same summary sentence the asset page shows (asset.ReadInternetReach).
+func TestGetAssetContext_InternetReachBesideExposure(t *testing.T) {
+	const why = "a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance"
+	reach := fakeInternetReach{reach: asset.GraphReach{Hops: asset.GraphReachUnknown, Reason: why}}
+	h := newHandler().WithAssetDetail(fakeAssetDetail{}, fakeAssetRisk{}).WithAssetInternetReach(reach)
+	a := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "i-1"}))["asset"].(map[string]any)
+	got, ok := a["internet_reach"].(map[string]any)
+	require.True(t, ok, "internet_reach is served beside exposure_tier")
+	want := asset.ReadInternetReach(context.Background(), reach, "i-1")
+	require.Equal(t, asset.ReachStateNotMeasured, got["state"])
+	require.Equal(t, why, got["reason"])
+	require.Equal(t, want.Summary, got["summary"], "the same wording as GET /api/assets/{id}")
+
+	plain := fencedBody(t, callTool(t, viewerCtx(), newHandler(), "get_asset_context", map[string]any{"asset_id": "i-1"}))["asset"].(map[string]any)
+	require.NotContains(t, plain, "internet_reach")
+}

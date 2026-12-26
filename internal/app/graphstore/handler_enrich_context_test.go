@@ -116,3 +116,33 @@ func TestEnrichContext_PinMismatchIsConflict(t *testing.T) {
 	rec = postLane(t, h, "/internal/graph/enrich-context", string(body))
 	require.Equal(t, http.StatusOK, rec.Code, "the same graph answers a pinned read")
 }
+
+// The asset page asks for reach only. A blast walk per page view took the
+// enrich lane's time from enrichment, so a signals-only request walks
+// nothing and says the blast was not read, never a count.
+func TestEnrichContext_SignalsOnlySkipsTheBlastWalk(t *testing.T) {
+	svc := openSeededGraph(t)
+	h := NewHandler(svc)
+	for name, tc := range map[string]struct {
+		signalsOnly bool
+		want        string
+	}{
+		"signals only": {true, BlastStatusNotRead},
+		"full context": {false, ""},
+	} {
+		body, _ := json.Marshal(EnrichContextRequest{IDs: []string{"a"}, SignalsOnly: tc.signalsOnly})
+		rec := postLane(t, h, "/internal/graph/enrich-context", string(body))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var resp EnrichContextResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		n := resp.Nodes["a"]
+		require.NotNil(t, n.Signals, name)
+		if tc.want != "" {
+			require.Equal(t, tc.want, n.Blast.Status, name)
+			_, _, err := n.Blast.Measure()
+			require.Error(t, err, "an unread blast is never a count of 0")
+		} else {
+			require.NotEqual(t, BlastStatusNotRead, n.Blast.Status, name)
+		}
+	}
+}

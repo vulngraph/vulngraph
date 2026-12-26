@@ -608,6 +608,21 @@ components:
             written found no edge. Anything less is `unknown`: an
             unreadable edge or sweep record, a type no rule evaluates, a resource the collector
             could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
+            It grades the asset's own entry point only: `none` never means unreachable through a
+            load balancer in front of it, which internet_reach states.
+        internet_reach:
+          type: object
+          description: >-
+            Single-asset read only: the graph's internet reach, beside exposure_tier. Absent when no
+            graph engine is connected. not_measured is unknown, never none: the graph could not decide
+            whether a path reaches the asset (for example a reachable load balancer forwards through a
+            target group whose targets were not read or did not resolve), or the engine could not be read.
+          required: [state, summary]
+          properties:
+            state: { type: string, enum: [reachable, not_reachable, not_measured] }
+            hops: { type: integer, minimum: 0, description: "Attacker-movement hops from the internet (0 is directly exposed). Present only when state is reachable." }
+            reason: { type: string, description: "Why reach was not measured. Present only when state is not_measured." }
+            summary: { type: string, description: "The sentence the asset page and MCP get_asset_context both show, e.g. \"internet reach not measured: <reason>\"." }
         admin_known:
           type: boolean
           description: >-

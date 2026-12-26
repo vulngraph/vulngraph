@@ -174,6 +174,42 @@ func TestAssessImpact_ImageDependentsAreAFloor(t *testing.T) {
 	require.NotEqual(t, SafetySafe, safetyBand(ClassModify, none, ExposureFlags{PeersKnown: true, EdgeKnown: true}, Provenance{}))
 }
 
+// A load balancer or public address is pointed at from DNS outside the
+// connected zones, CDN origins and ingress hostnames, none of which carry an
+// edge. An estate with one private zone read "0 dependents, known" on every
+// internet-facing LB, and the reasoner wrote "nothing depends on it". Zero is
+// unknown with the gap named; a positive count is a floor.
+func TestAssessImpact_PublicAddressDependentsNeverAMeasuredZero(t *testing.T) {
+	dns := []asset.Edge{{SrcID: "dns-a", EdgeType: "dns_points_to"}}
+	for _, tc := range []struct {
+		typ       string
+		deps      []asset.Edge
+		wantKnown bool
+		wantLine  string
+	}{
+		{"load_balancer", nil, false, "dependents unknown — DNS records outside the connected zones, CDN origins (CloudFront)"},
+		{"elastic_ip", nil, false, "Kubernetes ingress hostnames"},
+		{"gcp_forwarding_rule", nil, false, "dependents unknown"},
+		{"azure_public_ip", nil, false, "dependents unknown"},
+		{"load_balancer", dns, true, "at least 1 asset(s) depend on this (a DNS record resolves to it), and more may: DNS records outside"},
+		{"elastic_ip", dns, true, "at least 1 asset(s) depend on this"},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.typ, len(tc.deps)), func(t *testing.T) {
+			imp := assessImpact(ContextPack{}, asset.Asset{ID: "lb-0example", Type: tc.typ}, tc.deps, true)
+			require.Equal(t, tc.wantKnown, imp.DependentsKnown)
+			require.Equal(t, tc.wantKnown, imp.DependentsLowerBound, "a known count is only ever a floor")
+			signals := joinSignals(imp.Signals)
+			require.Contains(t, signals, tc.wantLine)
+			require.NotContains(t, signals, "(0 dependents)")
+			require.NotContains(t, imp.PromptLines()[0], "dependents=0")
+			require.NotEqual(t, SafetySafe, safetyBand(ClassModify, imp, ExposureFlags{PeersKnown: true, EdgeKnown: true}, Provenance{}))
+		})
+	}
+	// A failed read keeps the generic unknown line, not the gap.
+	failed := assessImpact(ContextPack{}, asset.Asset{ID: "lb-0example", Type: "load_balancer"}, nil, false)
+	require.Empty(t, failed.DependentsUnknownReason)
+}
+
 // The dependents read stops at MaxDependentEdges+1 edges: a read that came
 // back full was cut, so its count is a floor.
 func TestAssessImpact_CappedDependentsAreAFloor(t *testing.T) {

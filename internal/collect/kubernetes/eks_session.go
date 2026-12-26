@@ -14,6 +14,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
@@ -196,6 +197,13 @@ func (s *eksSession) settle(res collect.Result, err error) (collect.Result, erro
 	if len(reasons) > 0 {
 		res.Partial = true
 		res.PartialReasons = append(res.PartialReasons, reasons...)
+		// A refused or failed read may have been a ServiceAccount list the
+		// sweep did not see fail, so the cluster no longer claims them read.
+		for i := range res.Assets {
+			if res.Assets[i].Type == "k8s_cluster" {
+				delete(res.Assets[i].Metadata, asset.MetaServiceAccountsComplete)
+			}
+		}
 	}
 	return res, nil
 }

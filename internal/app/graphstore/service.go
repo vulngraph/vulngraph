@@ -55,6 +55,10 @@ type NodeSignals struct {
 	// Topology-derived at rebuild (graphstore reach.go); the must-fix reachability
 	// source reads it.
 	InternetHops int
+	// ReachUnknownReason says, beside InternetHops ReachUnknown, why the
+	// build could not measure the node's reach (reach.go reachWhy*). Empty
+	// for a measured answer, and for a graph read that does not know why.
+	ReachUnknownReason string
 	// CveID is the check_id of the highest-scoring supply-chain CVE finding on
 	// this resource (e.g. "CVE-2023-44487"). Empty for non-package nodes.
 	CveID string

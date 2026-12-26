@@ -594,6 +594,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		}
 		return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
 	}()
+	// The graph's internet reach beside exposure_tier on the single-asset read.
+	// Its failed calls are not enrich fallbacks, so they are not counted there.
+	assetReach := serveReachReader(getenv)
 	mcpHandler := mcp.NewHandler(assetSvc, findingSvc, findingCtxSvc, complianceSvc, exploreSvc, cypherRunner, graphStats, suppressSvc, liveAWS, connectorSvc, executorSvc).
 		WithOwnerTagKeys(ownerTagKeys(getenv)).WithLiveRole(liveRole).WithAudit(liveAudit).WithAlertContext(alertCtxSvc).
 		WithResourceResolver(alertCtxSvc, assetCtxSvc).WithFindingAnnotator(assetCtxSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).WithProposals(noteSvc).WithGaps(knowledgeGaps).WithRuntimeExpected(runtimeExpectSvc).
@@ -605,7 +608,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
 		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList).
-		WithClusterCoverage(assetSvc)
+		WithClusterCoverage(assetSvc).WithAssetInternetReach(assetReach)
 	mcpHandler.WithCostSecurityAnomalies(costdataSvc)
 	// A credential's tool limit may name only the tools MCP serves, and a skill may need only those.
 	skillSvc.WithKnownTools(mcpHandler.IsTool)
@@ -618,7 +621,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Security: security,
 		Auth:     authHandler,
 		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).WithPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAdvisoryChecks(advisoryChecks).
-			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithLister(assetList),
+			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithLister(assetList).WithInternetReach(assetReach),
 		Connector:       connector.NewHandler(connectorSvc, enqueuer),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc).WithQueueClusters(governSvc),
 		PackageFindings: finding.NewPackageRollupHandler(packageRollupSvc),

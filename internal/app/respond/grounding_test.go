@@ -71,6 +71,9 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 	unmeasured := ContextPack{Blast: BlastSummary{Known: false, UnmeasuredReason: "the graph does not walk package"}}
 	measured := ContextPack{Blast: BlastSummary{Known: true}}
 	floor := ContextPack{Blast: BlastSummary{Known: true, LowerBound: "sts:AssumeRole grants are not modelled"}}
+	depsUnknown := ContextPack{Blast: BlastSummary{Known: true}, Impact: ImpactAssessment{DependentsUnknownReason: "DNS outside the connected zones"}}
+	depsFloor := ContextPack{Blast: BlastSummary{Known: true}, Impact: ImpactAssessment{Dependents: 1, DependentsKnown: true, DependentsLowerBound: true}}
+	depsZero := ContextPack{Blast: BlastSummary{Known: true}, Impact: ImpactAssessment{DependentsKnown: true}}
 	role := func(tier string) ContextPack {
 		return ContextPack{Blast: BlastSummary{Known: true}, PrivilegeTier: tier}
 	}
@@ -97,6 +100,14 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 		{"limited damage beside a measured walk", measured, "The damage potential is limited.", false},
 		{"limited blast radius beside a floor", floor, "A limited blast radius, so observe.", true},
 		{"minimal impact of the change beside a floor", floor, "Tagging the role has minimal impact on running workloads.", false},
+		{"nothing depends beside unknown dependents", depsUnknown, "Nothing depends on it (0 dependents), so tightening it carries low disruption risk.", true},
+		{"no dependents beside unknown dependents", depsUnknown, "It has no dependents.", true},
+		{"no other assets depend beside a floor", depsFloor, "No other assets depend on it.", true},
+		{"zero dependencies beside a floor", depsFloor, "Zero dependencies in the graph.", true},
+		{"nothing relies beside a floor", depsFloor, "Nothing relies on it.", true},
+		{"nothing depends beside a measured zero", depsZero, "Nothing depends on it (0 dependents).", false},
+		{"unknown said as unknown", depsUnknown, "Its dependents are unknown: DNS outside the connected zones may point at it.", false},
+		{"floor said as a floor", depsFloor, "At least 1 asset depends on it; more may.", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

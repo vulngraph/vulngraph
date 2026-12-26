@@ -144,7 +144,7 @@ export function AssetDetail() {
                     ) : (
                       // Not exposed and exposure unknown are different answers;
                       // the Assets list sends a row with no claim here to tell them apart.
-                      !isPackage && asset.data.exposure_tier && <ExposureStatus tier={asset.data.exposure_tier} />
+                      !isPackage && asset.data.exposure_tier && <ExposureStatus tier={asset.data.exposure_tier} reach={asset.data.internet_reach} />
                     )}
                   </div>
                 </div>

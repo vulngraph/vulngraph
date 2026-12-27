@@ -66,6 +66,15 @@ func TestConfirmedEdgesMarkSupersededImages(t *testing.T) {
 	_, _, expandLower, ok := svc.TryBlastExpand([]string{"img-old"})
 	require.True(t, ok)
 	require.True(t, expandLower)
+
+	// A walk that also holds an AWS identity names both floors: the identity
+	// note used to hide the images the walk did not count.
+	assets = append(assets, asset.Asset{ID: "task-role", Type: "iam_role", Provider: "aws"})
+	edges = append(edges, asset.Edge{SrcID: "svc-partial", SrcType: "ecs_service", DstID: "task-role", DstType: "iam_role", EdgeType: "executes_as"})
+	markConfirmed(assets, edges)
+	_, lowerBound, err = buildBlastAdjacency(assets, edges).measure(context.Background(), "svc-partial", 2)
+	require.NoError(t, err)
+	require.Equal(t, graphschema.BlastLowerBoundJoin(graphschema.BlastLowerBoundNote, graphschema.BlastUnconfirmedNote), lowerBound)
 }
 
 // Walking from the image: an image only an exposed service's earlier

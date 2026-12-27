@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -215,4 +217,83 @@ func fetchSCPAssets(ctx context.Context, store assetReader, assets []asset.Asset
 		return nil, remote, fmt.Errorf("fetchSCPAssets: %w", err)
 	}
 	return scps, remote, nil
+}
+
+// escalationEdgeStore writes the CIEM escalation edges and retires the stale
+// ones. *asset.Service satisfies it.
+type escalationEdgeStore interface {
+	edgeSetStore
+	IngestEdges(ctx context.Context, edges []asset.Edge) error
+}
+
+// writeEscalationEdges writes the can_escalate_to edges of the analysis's
+// paths, then retires the stored ones it no longer builds out of the
+// principals it evaluated in full (ciem.AnalysisResult.EdgeSources).
+//
+// Sync never deletes an edge, only re-stamps the live ones, so an edge whose
+// path was refuted (its target's trust now admits only another principal)
+// stayed traversable for the whole edge freshness window: Cypher, blast and
+// attack paths still walked an escalation the analysis had dropped. Only a
+// complete sweep retires (complete false: an SCP set or a scope unread, or a
+// region excluded as unreachable), only after the write succeeded, only
+// versions older than before, this sweep's start, and never an edge of a rule
+// whose targets come off the sweep's EC2 instances
+// (ciem.InstanceTargetedRule): an instance profile that did not resolve
+// drops a true target without refuting it.
+func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connectorID string, input []asset.Asset, result ciem.AnalysisResult, complete bool, before time.Time) {
+	logger := log.FromContext(ctx)
+	edges, dangling := ciem.EscalationEdges(input, result.Paths)
+	if dangling > 0 {
+		logger.Debug().Int("dangling", dangling).Msg("ciem: escalation targets outside this sweep's asset set, not written")
+	}
+	if len(edges) > 0 {
+		if err := store.IngestEdges(ciemLoadSet(ctx, connectorID), edges); err != nil {
+			logger.Warn().Err(err).Int("edges", len(edges)).Msg("ciem: escalation edge ingest failed")
+			return
+		}
+		logger.Debug().Int("edges", len(edges)).Msg("ciem: escalation edges written")
+	}
+	if !complete || len(result.EdgeSources) == 0 {
+		return
+	}
+	res := collect.Result{Edges: edges}
+	for _, id := range result.EdgeSources {
+		res.CompleteEdgeSets = append(res.CompleteEdgeSets, collect.EdgeSet{SrcID: id, EdgeType: ciem.EscalationEdgeType})
+	}
+	n, err := retireSupersededEdges(ctx, keepInstanceTargeted{store}, res, before)
+	if err != nil {
+		logger.Warn().Err(err).Str("connector_id", connectorID).Msg("ciem: stale escalation edges not retired; the next sweep retries")
+		return
+	}
+	if n > 0 {
+		logger.Info().Str("connector_id", connectorID).Int("edges", n).Msg("ciem: retired escalation edges the analysis no longer derives")
+	}
+}
+
+// escalationSetComplete reports a sweep whose CIEM analysis saw every
+// principal and instance of its scope: not partial, and no region excluded as
+// unreachable. A gap-only sweep reconciles assets like a complete one
+// (observeCoverageGap), but an instance in an excluded region is not in its
+// input, so an escalation into its role would read as refuted.
+func escalationSetComplete(partial bool, gap coverageGap) bool {
+	return !partial && len(gap.regions) == 0
+}
+
+// keepInstanceTargeted is an edge-set store whose reads leave out the
+// escalation edges of instance-targeted rules (ciem.InstanceTargetedRule), so
+// retirement never removes one.
+//
+// It judges an edge by the rule it was stored with, and EscalationEdges keeps
+// one edge per (source, target) pair: the first path's rule. A pair that both
+// a non-SSM path and an SSM path reached is stored under the non-SSM rule, so
+// if only the non-SSM path is refuted and the SSM path's target drops out of
+// a sweep (its instance unresolved), that edge can still be retired.
+type keepInstanceTargeted struct{ edgeSetStore }
+
+func (k keepInstanceTargeted) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error) {
+	edges, err := k.edgeSetStore.EdgesOutBatch(ctx, srcIDs, edgeType)
+	if err != nil {
+		return nil, fmt.Errorf("keepInstanceTargeted: %w", err)
+	}
+	return slices.DeleteFunc(edges, func(e asset.Edge) bool { return ciem.InstanceTargetedRule(e.Properties["rule"]) }), nil
 }

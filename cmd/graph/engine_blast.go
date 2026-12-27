@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -99,17 +100,31 @@ func (g *engineGraphCtx) engineExposed(ctx context.Context, resourceID string) (
 // is deliberately no ClickHouse fallback: a per-finding reverse BFS in CH is
 // exactly the cost the graph engine signal exists to avoid.
 func (g *engineGraphCtx) InternetHops(ctx context.Context, resourceID string) (int, bool, error) {
+	hops, found, _, err := g.InternetHopsMeasured(ctx, resourceID)
+	return hops, found, err
+}
+
+// InternetHopsMeasured is InternetHops that also says whether a miss is a
+// measurement: a graph that is built and answered, and does not hold the
+// node (the resource left the inventory). A graph not built yet, and an
+// engine that did not answer (graphstore.ErrEngineUnavailable: a remote
+// engine down, restarting or behind a failed page read), are no measurement,
+// so an outage never reads as every node gone. The enrichment fingerprint
+// reads it; scoring reads InternetHops, where all three are unknown.
+func (g *engineGraphCtx) InternetHopsMeasured(ctx context.Context, resourceID string) (hops int, found, measured bool, err error) {
 	if !g.graph.Ready() {
-		return 0, false, nil
+		return 0, false, false, nil
 	}
 	sig, err := g.graph.TryNodeSignals(ctx, resourceID)
-	if err != nil {
-		return 0, false, err
+	switch {
+	case errors.Is(err, graphstore.ErrEngineUnavailable):
+		return 0, false, false, nil
+	case err != nil:
+		return 0, false, false, err
+	case sig.InternetHops == graphstore.ReachUnknown:
+		return 0, false, true, nil // node not an Asset/IamRole or absent
 	}
-	if sig.InternetHops == graphstore.ReachUnknown {
-		return 0, false, nil // node not an Asset/IamRole or absent
-	}
-	return sig.InternetHops, true, nil
+	return sig.InternetHops, true, true, nil
 }
 
 func (g *engineGraphCtx) PrivescBucket(ctx context.Context, resourceID string) (string, error) {

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -117,6 +118,9 @@ type (
 		// explore.CypherRunner and mcp.GraphCypher are structurally identical;
 		// any value satisfying GraphCypher also satisfies explore.CypherRunner.
 		TranslateAndRunCypher(ctx context.Context, runner explore.CypherRunner, nl string, maxNodes, maxEdges int) (explore.Result, explore.CypherTranslation, error)
+		// UnconfirmedAdmins is the identity census's count of the principals an
+		// admin answer leaves out; Known false when it could not be read.
+		UnconfirmedAdmins(ctx context.Context) explore.AdminUnconfirmed
 	}
 	// GraphCypher executes raw read-only Cypher against the in-memory graph.
 	// explore.CypherRunner (and explore.EngineRPCRepo) implement this.
@@ -355,7 +359,7 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 	// enabling questions like "which IAM roles can escalate privileges?" that
 	// graph_query (NL translation) can't always answer precisely.
 	if cypher != nil {
-		h.registerRunCypher(cypher)
+		h.registerRunCypher(graph, cypher)
 	}
 
 	h.registerSchemaTools()
@@ -665,18 +669,22 @@ func intProp(desc string) map[string]any {
 }
 
 // optionalInt reads an optional integer argument: 0 when absent, an
-// invalid-params error when present but not a number, so a mistyped limit is
-// refused rather than silently replaced by the default.
+// invalid-params error when present but not an integer, so a mistyped limit
+// is refused rather than silently replaced by the default, and 2.5 is refused
+// rather than truncated to a page of 2.
 func optionalInt(args map[string]any, key string) (int, error) {
 	switch v := args[key].(type) {
 	case nil:
 		return 0, nil
 	case float64:
+		if v != math.Trunc(v) || math.Abs(v) > math.MaxInt32 {
+			return 0, fmt.Errorf("%w: %s must be an integer", errInvalidParams, key)
+		}
 		return int(v), nil
 	case int:
 		return v, nil
 	}
-	return 0, fmt.Errorf("%w: %s must be a number", errInvalidParams, key)
+	return 0, fmt.Errorf("%w: %s must be an integer", errInvalidParams, key)
 }
 
 // intArg extracts an integer argument from args, falling back to def.

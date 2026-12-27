@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
-	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
 var (
@@ -174,11 +173,10 @@ func TestCatalogue_RolesEscalatingToAdmin(t *testing.T) {
 	require.Equal(t, []string{"dev admin", "hop admin", "x2 admin"}, got)
 }
 
-// The explore service's unconfirmed-admin count runs on the engine and counts
-// only principals stamped admin_unless_scp beside an unknown verdict, by type:
-// a known admin, an unknown one and a stale flag under a known stamp are not
-// counted, and none of them is an admin row.
-func TestAdminUnconfirmedCount_OnTheEngine(t *testing.T) {
+// A principal stamped admin_unless_scp beside an unknown verdict, or a stale
+// flag under a known stamp, is never an admin row: its admin is unconfirmed,
+// which the identity census counts and an admin answer names.
+func TestAdminUnlessSCP_IsNeverAnAdminRow(t *testing.T) {
 	user := adminRole("u", adminUnlessSCP)
 	user.Type = "iam_user"
 	assets := []asset.Asset{
@@ -186,30 +184,5 @@ func TestAdminUnconfirmedCount_OnTheEngine(t *testing.T) {
 		adminRole("known", adminKnown), adminRole("unknown", adminUnknown), adminRole("stale", staleUnlessSCP),
 	}
 	svc := syncCatalogueFixture(t, assets, stubEdges{}, nil)
-	counts := map[string]int64{}
-	require.NoError(t, svc.withCypher(t.Context(), func(q GraphQuerier) error {
-		rows, err := querierRows(q, explore.AdminUnconfirmedCountQuery)
-		for _, row := range rows {
-			n, ok := row[1].(int64)
-			require.True(t, ok, "count is an integer: %T", row[1])
-			counts[strVal(row[0])] = n
-		}
-		return err
-	}))
-	require.Equal(t, map[string]int64{"iam_role": 2, "iam_user": 1}, counts)
 	require.Equal(t, []string{"known"}, adminIDs(t, svc), "admin unless SCP is never an admin row")
-}
-
-// Through the explore service on the real engine: both types are counted. A
-// one-row cap cuts the second type and is marked truncated, which the
-// service must read as unknown rather than as a smaller count.
-func TestUnconfirmedAdmins_OnTheEngine(t *testing.T) {
-	user := adminRole("u", adminUnlessSCP)
-	user.Type = "iam_user"
-	svc := syncCatalogueFixture(t, []asset.Asset{adminRole("a", adminUnlessSCP), adminRole("b", adminUnlessSCP), user}, stubEdges{}, nil)
-	require.Equal(t, explore.AdminUnconfirmed{Known: true, Roles: 2, Users: 1}, explore.UnconfirmedAdmins(t.Context(), svc))
-
-	cut, err := svc.RunCypher(t.Context(), explore.AdminUnconfirmedCountQuery, 1, 1)
-	require.NoError(t, err)
-	require.True(t, cut.Truncated, "a one-row cap cuts the two-type count")
 }

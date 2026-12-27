@@ -454,21 +454,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// full CIEM attack chain, not only the CanAssume edges from trust policies.
 	// Runs on skipped sweeps too: the can_escalate_to edges must keep being
 	// re-stamped (freshness eviction, see above).
-	if runErr == nil {
-		ciemEdges, dangling := ciem.EscalationEdges(ciemInput, ciemResult.Paths)
-		if dangling > 0 {
-			log.FromContext(ctx).Debug().Int("dangling", dangling).
-				Msg("ciem: escalation targets outside this sweep's asset set, not written")
-		}
-		if len(ciemEdges) > 0 {
-			if err := w.assets.IngestEdges(ciemLoadSet(ctx, c.ID), ciemEdges); err != nil {
-				log.FromContext(ctx).Warn().Err(err).
-					Int("edges", len(ciemEdges)).Msg("ciem: escalation edge ingest failed")
-			} else {
-				log.FromContext(ctx).Debug().
-					Int("edges", len(ciemEdges)).Msg("ciem: escalation edges written")
-			}
-		}
+	if runErr == nil && w.assets != nil {
+		writeEscalationEdges(ctx, w.assets, c.ID, ciemInput, ciemResult, escalationSetComplete(partial, gap), start)
 	}
 
 	// A streamed collection recorded its findings before any of the above was

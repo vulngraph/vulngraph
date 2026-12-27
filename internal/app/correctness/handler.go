@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -172,21 +173,32 @@ func splitList(v string) []string {
 	return strings.Split(v, ",")
 }
 
-// limitParam reads ?limit=; anything unparsable is 0 (the default page), and
-// the service clamps the rest.
-func limitParam(r *http.Request) int {
-	n, err := strconv.ParseInt(r.URL.Query().Get("limit"), 10, 32)
-	if err != nil {
-		return 0
+// limitParam reads ?limit=: absent is 0 (the service's default page), and
+// anything but an integer in 1..MaxListLimit is refused, as the API contract
+// declares it. A limit clamped or defaulted silently would hand back a page
+// of a size the caller did not ask for.
+func limitParam(r *http.Request) (int, error) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return 0, nil
 	}
-	return int(n)
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > MaxListLimit {
+		return 0, errs.InvalidInput(fmt.Sprintf("limit must be an integer from 1 to %d", MaxListLimit))
+	}
+	return n, nil
 }
 
 // List returns reports, newest first, by ?status= (comma-separated) and
 // ?subject_id=.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	rs, more, err := h.svc.List(r.Context(), ReportFilter{Statuses: splitList(q.Get("status")), SubjectID: q.Get("subject_id"), Limit: limitParam(r)})
+	limit, err := limitParam(r)
+	if err != nil {
+		errs.WriteHTTPError(w, err)
+		return
+	}
+	rs, more, err := h.svc.List(r.Context(), ReportFilter{Statuses: splitList(q.Get("status")), SubjectID: q.Get("subject_id"), Limit: limit})
 	if h.writeError(w, r, err, "list correctness reports") {
 		return
 	}
@@ -287,7 +299,12 @@ func (h *Handler) Unpin(w http.ResponseWriter, r *http.Request) {
 
 // Cases returns truth cases, oldest first, by ?state= (comma-separated).
 func (h *Handler) Cases(w http.ResponseWriter, r *http.Request) {
-	cs, more, err := h.svc.Cases(r.Context(), CaseFilter{States: splitList(r.URL.Query().Get("state")), Limit: limitParam(r)})
+	limit, err := limitParam(r)
+	if err != nil {
+		errs.WriteHTTPError(w, err)
+		return
+	}
+	cs, more, err := h.svc.Cases(r.Context(), CaseFilter{States: splitList(r.URL.Query().Get("state")), Limit: limit})
 	if h.writeError(w, r, err, "list truth cases") {
 		return
 	}

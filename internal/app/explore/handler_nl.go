@@ -32,15 +32,31 @@ type nlResponse struct {
 	// query filters on exposed, which keeps only the confirmed tier.
 	ConfirmedOnlyExposure bool `json:"confirmed_only_exposure"`
 	// AdminUnconfirmed: on an admin question about AWS roles and users, the
-	// principals with admin policies whose SCPs were not read. Absent otherwise.
+	// principals the identity census counts as unconfirmed admins or with
+	// admin not established. Absent otherwise.
 	AdminUnconfirmed *adminUnconfirmedResp `json:"admin_unconfirmed,omitempty"`
 }
 
 type adminUnconfirmedResp struct {
-	Known bool   `json:"known"`
-	Roles int    `json:"roles"`
-	Users int    `json:"users"`
-	Note  string `json:"note,omitempty"`
+	Known               bool           `json:"known"`
+	Unconfirmed         int            `json:"unconfirmed"`
+	UnconfirmedByReason map[string]int `json:"unconfirmed_by_reason"`
+	Unknown             int            `json:"unknown"`
+	UnknownByReason     map[string]int `json:"unknown_by_reason"`
+	Note                string         `json:"note,omitempty"`
+}
+
+func adminUnconfirmedResponse(a AdminUnconfirmed) *adminUnconfirmedResp {
+	unconfirmed, unknown := a.Total()
+	out := &adminUnconfirmedResp{Known: a.Known, Unconfirmed: unconfirmed, UnconfirmedByReason: a.Unconfirmed,
+		Unknown: unknown, UnknownByReason: a.Unknown, Note: a.Note()}
+	if out.UnconfirmedByReason == nil {
+		out.UnconfirmedByReason = map[string]int{}
+	}
+	if out.UnknownByReason == nil {
+		out.UnknownByReason = map[string]int{}
+	}
+	return out
 }
 
 type unappliedFilterResp struct {
@@ -88,7 +104,7 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 	}
 	var unconfirmed *adminUnconfirmedResp
 	if a := tr.AdminUnconfirmed; a != nil {
-		unconfirmed = &adminUnconfirmedResp{Known: a.Known, Roles: a.Roles, Users: a.Users, Note: a.Note()}
+		unconfirmed = adminUnconfirmedResponse(*a)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, nlResponse{
 		graphResultResponse:   h.withAddresses(r.Context(), res),

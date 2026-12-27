@@ -170,9 +170,14 @@ disposable projection — never store anything in the graph that ClickHouse can'
 - **Every `graph_edges` reader applies `graphschema.EdgeFreshnessCond`** — sync never
   deletes edges, only re-stamps live ones (stale rows linger until the TTL drops them;
   the two sanctioned hard deletes are the admin connector purge, `asset/purge.go`, and
-  asset retirement, `asset/repo_retirement.go`, which deletes retired assets' edges and the
+  asset retirement, `asset/repo_retirement.go`, which deletes retired assets' edges, the
   superseded `runs_image` edges of a source whose edge set a collector proved complete
-  via `MarkEdgeSetComplete`); an unfiltered
+  via `MarkEdgeSetComplete`, and the `can_escalate_to` edges the CIEM analysis no longer
+  derives (`jobs.writeEscalationEdges`: only out of `ciem.AnalysisResult.EdgeSources`,
+  principals whose own permissions were read in full; only on a sweep that is neither
+  partial nor missing an unreachable region (`escalationSetComplete`); only after the
+  edge write succeeded; never an edge of an instance-targeted SSM rule,
+  `ciem.InstanceTargetedRule`; only versions older than the sweep's start); an unfiltered
   reader resurrects topology that no longer exists. `TestGraphEdgesReadersApplyFreshness`
   enforces it per file (exemptions are listed with reasons in `freshness_test.go`).
 - **Every UI-facing `assets` reader applies `asset.inventoryReadCond`** — the same

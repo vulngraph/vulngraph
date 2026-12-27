@@ -1065,6 +1065,7 @@ components:
             source_candidates: { type: integer, minimum: 0, description: "Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent)." }
             classified_environment: { type: string, description: "The environment classifier's verdict, which the safety band decides on; environment above carries the same value." }
             classified_environment_source: { type: string, description: The evidence the classifier used. }
+            environment_note: { type: string, description: "Present when environment differs from the finding's top-level environment: says that environment here is the classifier's verdict on the resource itself, and the top-level one is routed from where the resource is used." }
         impact:
           type: object
           description: "Safe-to-fix context: what depends on the resource, whether it looks unused, evidence to check, and where a fix lands."

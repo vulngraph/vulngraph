@@ -258,7 +258,7 @@ func TestCloudTrail_BoundsHoursAndLimit(t *testing.T) {
 	}{
 		{nil, nil, 24, 50},
 		{-5, -1, 24, 50},
-		{0.5, 10000, 24, 200},
+		{0, 10000, 24, 200},
 		{1000, 3, 72, 3},
 		{1, 1, 1, 1},
 	}
@@ -275,6 +275,18 @@ func TestCloudTrail_BoundsHoursAndLimit(t *testing.T) {
 		require.Nil(t, rpcCtx(t, adminCtx(), h, toolCall(t, "get_cloudtrail_events", args)).Error)
 		require.Equal(t, c.wantHours, live.hours, "%v", c)
 		require.Equal(t, c.wantLimit, live.limit, "%v", c)
+	}
+	// A fractional window or limit is refused, never truncated.
+	for _, bad := range []map[string]any{{"hours": 0.5}, {"limit": 2.5}} {
+		live := &fakeLive{}
+		h := liveHandler(live, &fakeConnectorLister{}, &fakeAuditSink{})
+		args := map[string]any{"connector_id": "c1", "resource_id": "i-1"}
+		for k, v := range bad {
+			args[k] = v
+		}
+		resp := rpcCtx(t, adminCtx(), h, toolCall(t, "get_cloudtrail_events", args))
+		require.NotNil(t, resp.Error, "%v", bad)
+		require.Equal(t, codeInvalidParams, resp.Error.Code)
 	}
 }
 

@@ -244,6 +244,49 @@ func TestEnrichWorker_GraphReadErrorIsNotAStateChange(t *testing.T) {
 	assert.Equal(t, 2, e.calls, "a measured change still re-enriches")
 }
 
+// builtGraph is flakyGraph that says whether a miss is a measurement: a
+// built graph that answered (ready) and does not hold the node.
+type builtGraph struct {
+	*flakyGraph
+	ready bool
+}
+
+func (g builtGraph) InternetHopsMeasured(ctx context.Context, id string) (int, bool, bool, error) {
+	hops, found, err := g.InternetHops(ctx, id)
+	return hops, found, err == nil && (found || g.ready), err
+}
+
+// A finding scored -25 "no internet path" kept that score after its resource
+// left the inventory: the built graph no longer holds the node, the reach
+// bucket carried "none" forward, so the finding was never re-scored while its
+// Where line said the exposure is unknown. A built graph's miss is unknown
+// reach, so the fingerprint moves once and then holds; a graph that is not
+// built yet still carries the last answer.
+func TestEnrichWorker_NodeLeftTheGraphReScoresOnce(t *testing.T) {
+	f := finding.Finding{ID: "f1", CheckID: "c1", ResourceID: "i-gone", Score: 30}
+	cache := newFakeEnrichCache()
+	e := &fakeEnricher{score: enrich.Score{Value: 30, Band: enrich.BandMonitor}}
+	g := &flakyGraph{exposed: false, hops: -1, found: true}
+	w := gatedWorker(e, cache, f)
+	w.graph = builtGraph{flakyGraph: g, ready: false}
+
+	work(t, w, f.ID)
+	require.Equal(t, 1, e.calls)
+	require.Equal(t, "none", cache.entries[f.ID].Graph.ReachBucket)
+
+	g.found = false
+	work(t, w, f.ID)
+	assert.Equal(t, 1, e.calls, "a graph not built yet: the miss is not a reachability change")
+
+	w.graph = builtGraph{flakyGraph: g, ready: true}
+	work(t, w, f.ID)
+	assert.Equal(t, 2, e.calls, "the built graph no longer holds the node: re-scored without the stale none")
+	assert.Empty(t, cache.entries[f.ID].Graph.ReachBucket)
+
+	work(t, w, f.ID)
+	assert.Equal(t, 2, e.calls, "an unknown reach that stays unknown is not a change")
+}
+
 // A page no channel delivered (Slack down, the channel list unreadable, no
 // channel accepting it) is not recorded: the next enrich alerts again, and the
 // fingerprint is cleared so that next enrich is not skipped by the change-gate.

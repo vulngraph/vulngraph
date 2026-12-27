@@ -70,7 +70,7 @@ var SyncMetadataKeys = []string{
 // through different queries, so this narrows only the graph's own read.
 func SyncProjection() asset.SyncProjection {
 	return asset.SyncProjection{
-		MetadataKeys:     append(append([]string(nil), SyncMetadataKeys...), graphschema.ConfirmedByKeys()...),
+		MetadataKeys:     append(append(append([]string(nil), SyncMetadataKeys...), graphschema.ConfirmedByKeys()...), graphschema.BlastLowerBoundMetadataKeys()...),
 		SkipTags:         true,
 		EdgePropertyKeys: SyncEdgePropertyKeys(),
 	}

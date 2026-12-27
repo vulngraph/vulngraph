@@ -13,6 +13,10 @@ type blastWalk struct {
 	nodes     []endpoint
 	edges     []Edge
 	truncated bool
+	// unconfirmed: the walk left an edge its source's latest sweep did not
+	// re-read uncounted (withoutUnconfirmed), so its count is a floor. The
+	// account counts, which read no metadata, say so from it.
+	unconfirmed bool
 }
 
 // BlastRadiusDir performs a bounded BFS, then hydrates the selected nodes once.
@@ -167,10 +171,15 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if err != nil {
 		return BlastAccountCounts{}, err
 	}
-	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated, LowerBound: BlastLowerBound(seed.Type)}
+	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated}
+	held := []AccountType{seed}
+	heldIDs := []string{seedID}
 	if len(walk.nodes) == 0 {
 		// Nothing to hydrate, and the seed was found above: a second lookup of
 		// the seed alone would only repeat that answer.
+		if out.LowerBound, err = s.accountsFloor(ctx, held, heldIDs, walk.unconfirmed); err != nil {
+			return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", err)
+		}
 		return out, nil
 	}
 	// Validate the seed and read reachable accounts in the same current-version
@@ -193,9 +202,7 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 		if graphschema.IsSentinelNodeType(typ) {
 			continue
 		}
-		if out.LowerBound == "" {
-			out.LowerBound = BlastLowerBound(typ)
-		}
+		held, heldIDs = append(held, AccountType{Type: typ}), append(heldIDs, ep.id)
 		out.Total++
 		key := accounts[ep.id].AccountID
 		if key == "" {
@@ -209,7 +216,46 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 		// Every node reached was a sentinel, as the full walk reports.
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", BlastOnlySentinels(seed.Type))
 	}
+	if out.LowerBound, err = s.accountsFloor(ctx, held, heldIDs, walk.unconfirmed); err != nil {
+		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", err)
+	}
 	return out, nil
+}
+
+// accountsFloor is the account counts' floor reason, the one the full walk
+// gives (BlastLowerBoundOf): the walk read types only, so the GitHub
+// workflows it holds are read whole for the runners that decide theirs (the
+// row the caller holds, else one read for them all). unconfirmed is a walk
+// that left an unconfirmed edge uncounted.
+func (s *Service) accountsFloor(ctx context.Context, held []AccountType, ids []string, unconfirmed bool) (string, error) {
+	assets := make([]Asset, len(held))
+	var unread []string
+	at := map[string]int{}
+	for i, h := range held {
+		assets[i] = Asset{ID: ids[i], Type: h.Type}
+		if h.Type != "github_workflow" {
+			continue
+		}
+		if row, ok := CurrentRow(ctx, ids[i]); ok {
+			assets[i].Metadata = row.Metadata
+			continue
+		}
+		unread, at[ids[i]] = append(unread, ids[i]), i
+	}
+	if len(unread) > 0 {
+		rows, err := s.repo.ByIDs(ctx, unread)
+		if err != nil {
+			return "", fmt.Errorf("accountsFloor: %d workflows: %w", len(unread), err)
+		}
+		for _, r := range rows {
+			assets[at[r.ID]].Metadata = r.Metadata
+		}
+	}
+	why := BlastLowerBoundOf(assets)
+	if unconfirmed {
+		why = blastReasons([]string{why}, true)
+	}
+	return why, nil
 }
 
 // BlastCorrelated returns nil when a current full correlation sweep stands
@@ -478,6 +524,11 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 		if err != nil {
 			return result, fmt.Errorf("BlastRadius: deletion proofs: %w", err)
 		}
+		var skipped bool
+		if hopEdges, skipped, err = s.withoutUnconfirmed(ctx, hopEdges); err != nil {
+			return result, fmt.Errorf("BlastRadius: depth %d: %w", depth, err)
+		}
+		result.unconfirmed = result.unconfirmed || skipped
 		for _, e := range hopEdges {
 			key := e.SrcID + "\x00" + e.DstID + "\x00" + e.EdgeType
 			if !seenEdge[key] {

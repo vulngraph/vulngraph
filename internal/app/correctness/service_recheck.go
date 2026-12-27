@@ -41,7 +41,10 @@ func (s *Service) RecheckNow(ctx context.Context, ids []string, limit int) ([]Ou
 			return nil, fmt.Errorf("RecheckNow: %w: %q is not a truth case id", ErrInvalid, id)
 		}
 	}
-	if limit <= 0 || limit > MaxRecheckNow {
+	if limit < 0 || limit > MaxRecheckNow {
+		return nil, fmt.Errorf("RecheckNow: %w: limit must be from 1 to %d (0 or absent is %d)", ErrInvalid, MaxRecheckNow, MaxRecheckNow)
+	}
+	if limit == 0 {
 		limit = MaxRecheckNow
 	}
 	cases, err := s.repo.ListCases(ctx, CaseFilter{IDs: ids, Limit: limit})

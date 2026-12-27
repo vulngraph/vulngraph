@@ -10,6 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
+	"github.com/vulngraph/vulngraph/internal/app/identity"
 	"github.com/vulngraph/vulngraph/internal/app/policy"
 )
 
@@ -59,4 +60,17 @@ func (a *governPolicyAdapter) Get(ctx context.Context) (govern.PolicySnapshot, e
 		rules[k] = string(v)
 	}
 	return govern.PolicySnapshot{SuggestThreshold: p.SuggestThreshold, ActionRules: rules}, nil
+}
+
+// identityAdminCensus adapts identity.Service to explore.AdminCensus: an
+// admin answer names the principals it leaves out with the census's own
+// numbers, the ones get_identity_summary reports.
+type identityAdminCensus struct{ svc *identity.Service }
+
+func (a identityAdminCensus) AdminCounts(ctx context.Context) (explore.AdminCounts, error) {
+	c, err := a.svc.Census(ctx)
+	if err != nil {
+		return explore.AdminCounts{}, fmt.Errorf("identityAdminCensus: %w", err)
+	}
+	return explore.AdminCounts{Unconfirmed: c.Admins.UnconfirmedByReason, Unknown: c.Admins.UnknownByReason}, nil
 }

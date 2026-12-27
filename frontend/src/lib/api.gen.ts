@@ -4863,6 +4863,8 @@ export interface components {
                 classified_environment?: string;
                 /** @description The evidence the classifier used. */
                 classified_environment_source?: string;
+                /** @description Present when environment differs from the finding's top-level environment: says that environment here is the classifier's verdict on the resource itself, and the top-level one is routed from where the resource is used. */
+                environment_note?: string;
             };
             /** @description Safe-to-fix context: what depends on the resource, whether it looks unused, evidence to check, and where a fix lands. */
             impact: {
@@ -6434,12 +6436,18 @@ export interface components {
             }[];
             /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
             confirmed_only_exposure: boolean;
-            /** @description Present on an admin question whose query applies the AWS role and user admin signal: the roles and users whose own and boundary policies grant admin while their organization's SCPs were not read (admin_unless_scp = 1). They are never counted as admin. The count is estate-wide, not narrowed to the question's own filters (an account, a name). known false means the count could not be read in full, so the answer may leave such principals out; it is never zero. */
+            /** @description Present on an admin question whose query applies the AWS role and user admin signal: the identity census's count (the numbers GET /api/identity/summary reports as admins.unconfirmed and admins.unknown) of the roles and users the answer cannot include. unconfirmed is principals whose own policies grant admin while their verdict is unknown (scps_unread, grant_unresolved); unknown is principals with no admin grant seen whose admin status is not established (not_evaluated, policies_unread, unevaluable). Neither is ever counted as admin. The counts are estate-wide, not narrowed to the question's own filters (an account, a name). known false means the census could not be read, so the answer may leave such principals out; it is never zero. */
             admin_unconfirmed?: {
                 known: boolean;
-                roles: number;
-                users: number;
-                /** @description The sentence to show beside the answer, for example "3 roles have admin policies; admin unconfirmed because SCPs were not read". Absent when there is nothing to say. */
+                unconfirmed: number;
+                unconfirmed_by_reason: {
+                    [key: string]: number;
+                };
+                unknown: number;
+                unknown_by_reason: {
+                    [key: string]: number;
+                };
+                /** @description The sentence to show beside the answer, naming the census's totals and reasons, for example "the identity census counts 63 AWS roles and users whose policies grant admin while their admin is unconfirmed (grant_unresolved 32, scps_unread 31)". Absent when there is nothing to say. */
                 note?: string;
             };
             /** @description Rows the Cypher query returned, counted before nodes and edges were deduplicated, so a caller can tell the query's LIMIT was reached. Absent when not counted (a traversal, or an older worker): unknown, not 0. */
@@ -6447,7 +6455,7 @@ export interface components {
         };
         WorkerCapacity: {
             /**
-             * @description Process admission status, not a guarantee of freshness or a hard allocator limit. busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it. throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back.
+             * @description Process admission status, not a guarantee of freshness or a hard allocator limit. busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it. throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back. unknown: the reading could not be made: the worker is unreachable, or the answering graph engine runs no sync or enrich work (a split topology), so its own slots say nothing about those lanes. Every number is then zero and means nothing; never read it as spare capacity.
              * @enum {string}
              */
             state: "ready" | "busy" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";

@@ -260,8 +260,16 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 				if region != "" && !validLiveRegion(region) {
 					return nil, fmt.Errorf("get_cloudtrail_events: %w: region must be an AWS region name like eu-west-1", errInvalidParams)
 				}
-				hours := clamp(intArg(args, "hours", 0), defaultTrailHours, 1, maxTrailHours)
-				limit := clamp(intArg(args, "limit", 0), defaultTrailLimit, 1, maxTrailLimit)
+				hours, err := optionalInt(args, "hours")
+				if err != nil {
+					return nil, fmt.Errorf("get_cloudtrail_events: %w", err)
+				}
+				hours = clamp(hours, defaultTrailHours, 1, maxTrailHours)
+				limit, err := optionalInt(args, "limit")
+				if err != nil {
+					return nil, fmt.Errorf("get_cloudtrail_events: %w", err)
+				}
+				limit = clamp(limit, defaultTrailLimit, 1, maxTrailLimit)
 				if err := h.liveGate(ctx, "get_cloudtrail_events", connectorID, args); err != nil {
 					return nil, err
 				}

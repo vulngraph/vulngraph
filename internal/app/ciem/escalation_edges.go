@@ -6,6 +6,9 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
+// EscalationEdgeType is the edge type EscalationEdges builds.
+const EscalationEdgeType = "can_escalate_to"
+
 // EscalationEdges builds one can_escalate_to edge per (source, target) pair
 // of the detected CIEM paths; the sync worker writes them. These are
 // IamRole→IamRole edges that power the deep CIEM Cypher queries:
@@ -57,7 +60,7 @@ func EscalationEdges(input []asset.Asset, paths []PrivescResult) (edges []asset.
 				SrcType:  srcType,
 				DstID:    target,
 				DstType:  dstType,
-				EdgeType: "can_escalate_to",
+				EdgeType: EscalationEdgeType,
 				Properties: map[string]string{
 					"rule":  p.Rule.ID,
 					"steps": joinSteps(p.Steps),

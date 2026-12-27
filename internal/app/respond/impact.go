@@ -244,14 +244,19 @@ func softwareFixLocation(routed RoutedOwner) FixLocation {
 	if !ok || repo == "" || routed.Source != string(asset.OwnerSourceIaC) {
 		return FixLocation{Kind: FixUnknown, Hint: "Rebuild it with a fixed version and redeploy what runs it; no source repository is linked to it"}
 	}
-	hint := "Rebuild it from " + repo + ", the repository that declares it, and redeploy what runs it"
-	if routed.Confidence != asset.OwnerConfidenceHigh {
-		conf := routed.Confidence
-		if conf == "" {
-			conf = "unstated"
-		}
-		hint += " (the link to the repository is " + conf + " confidence — verify it is the right repo)"
+	if routed.Confidence == asset.OwnerConfidenceHigh {
+		return FixLocation{Kind: FixSourceRepo, Repo: repo, Confidence: routed.Confidence,
+			Hint: "Rebuild it from " + repo + ", the repository that declares it, and redeploy what runs it"}
 	}
+	// Below high confidence the link does not establish the repository as the
+	// one that declares the image, so the hint says what the finding's owner
+	// line says (findingctx linkedRepoWords), never that it declares it.
+	conf := routed.Confidence
+	if conf == "" {
+		conf = "unstated"
+	}
+	hint := "Rebuild it from " + repo + ", linked to it at " + conf +
+		" confidence, not established as the repository that declares it (verify it is the right repo), and redeploy what runs it"
 	return FixLocation{Kind: FixSourceRepo, Repo: repo, Confidence: routed.Confidence, Hint: hint}
 }
 

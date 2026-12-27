@@ -30,6 +30,8 @@ func TestBlastAdjacency_CappedWalkIsALowerBound(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, graphschema.BlastNodeBudget, n)
 	require.Equal(t, graphschema.BlastBudgetNote, lowerBound)
-	require.Equal(t, graphschema.BlastBudgetNote+"; "+graphschema.BlastIdentityAlsoNote, cappedLowerBound("grants not modelled"),
+	require.Equal(t, graphschema.BlastBudgetNote+"; "+graphschema.BlastIdentityAlsoNote, cappedLowerBound(graphschema.BlastLowerBoundNote),
 		"a cut walk that holds an AWS identity names both gaps")
+	require.Equal(t, graphschema.BlastBudgetNote+"; "+graphschema.BlastUnconfirmedNote, cappedLowerBound(graphschema.BlastUnconfirmedNote),
+		"any other gap is named as it is, never as an identity's grants")
 }

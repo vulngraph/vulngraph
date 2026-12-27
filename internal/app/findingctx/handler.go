@@ -433,6 +433,22 @@ type provenanceResp struct {
 	// the same value. ClassifiedEnvironmentSource names the evidence.
 	ClassifiedEnvironment       string `json:"classified_environment,omitempty"`
 	ClassifiedEnvironmentSource string `json:"classified_environment_source,omitempty"`
+	// EnvironmentNote says, when environment differs from the finding's
+	// top-level one, which each describes (provenanceEnvironmentNote).
+	EnvironmentNote string `json:"environment_note,omitempty"`
+}
+
+// provenanceEnvironmentNote labels a resource's own environment that differs
+// from the finding's: the classifier read the resource alone ("unknown" for
+// an image), while enrichment routes the finding from where the resource is
+// used (the workloads that run it). Side by side and unlabelled, "unknown"
+// and "prod" read as one payload contradicting itself.
+func provenanceEnvironmentNote(resource, finding string) string {
+	if resource == "" || finding == "" || resource == finding {
+		return ""
+	}
+	return "the environment classifier's verdict on the resource itself; the finding's environment (" + finding +
+		") is routed from where the resource is used"
 }
 
 type factorResp struct {
@@ -564,6 +580,7 @@ func ToResponse(fc FindingContext) Response {
 			SourceReason: fc.Provenance.SourceReason, SourceCandidates: fc.Provenance.SourceCandidates,
 			ClassifiedEnvironment:       string(fc.Provenance.Env.Env),
 			ClassifiedEnvironmentSource: fc.Provenance.Env.Source,
+			EnvironmentNote:             provenanceEnvironmentNote(fc.Provenance.Environment, f.Environment),
 		},
 		Impact: impactResp{
 			Dependents:      fc.Impact.Dependents,

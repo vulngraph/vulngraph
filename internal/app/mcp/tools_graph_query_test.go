@@ -239,8 +239,8 @@ func (g adminGraph) TranslateAndRunCypher(context.Context, explore.CypherRunner,
 	}, nil
 }
 
-// An admin answer warns how many roles hold admin policies with their SCPs
-// unread, and never counts them as admin.
+// An admin answer warns how many principals the identity census counts as
+// unconfirmed admins, by its reasons, and never counts them as admin.
 func TestGraphQuery_AdminAnswerNamesUnconfirmedAdmins(t *testing.T) {
 	call := func(g GraphExplorer) map[string]any {
 		t.Helper()
@@ -249,9 +249,10 @@ func TestGraphQuery_AdminAnswerNamesUnconfirmedAdmins(t *testing.T) {
 		return fencedBody(t, callTool(t, viewerCtx(), h, "graph_query", map[string]any{"question": "which roles are admin"}))
 	}
 	noSpec := pathGraph{specErr: explore.ErrNoSeed}
-	out := call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{Known: true, Roles: 3}})
-	require.Equal(t, []any{explore.AdminUnconfirmed{Known: true, Roles: 3}.Note()}, out["warnings"])
-	require.Contains(t, out["warnings"].([]any)[0], "3 roles have admin policies; admin unconfirmed because SCPs were not read")
+	censusThree := explore.AdminUnconfirmed{Known: true, AdminCounts: explore.AdminCounts{Unconfirmed: map[string]int{"scps_unread": 2, "grant_unresolved": 1}}}
+	out := call(adminGraph{pathGraph: noSpec, unconfirmed: &censusThree})
+	require.Equal(t, []any{censusThree.Note()}, out["warnings"])
+	require.Contains(t, out["warnings"].([]any)[0], "the identity census counts 3 AWS roles and users whose policies grant admin while their admin is unconfirmed (scps_unread 2, grant_unresolved 1)")
 
 	out = call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{Known: true}})
 	require.NotContains(t, out, "warnings", "none unconfirmed: nothing to add")

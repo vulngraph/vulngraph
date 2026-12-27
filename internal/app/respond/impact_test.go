@@ -318,16 +318,18 @@ func TestFixLocationOf(t *testing.T) {
 		wantHintOut  string
 	}{
 		{
-			name: "an image whose owner is its declaring repo is rebuilt there, with a caveat",
+			// Worded as the finding's owner line words the same link: a
+			// low-confidence repository is never called the one that declares it.
+			name: "a low-confidence linked repo is rebuilt there, not called the declaring repo",
 			prov: iacOwner("repo:example/agent", "low"), resourceType: "container_image",
 			wantKind: FixSourceRepo, wantRepo: "example/agent",
-			wantHintIn:  "Rebuild it from example/agent, the repository that declares it, and redeploy what runs it (the link to the repository is low confidence",
-			wantHintOut: "console",
+			wantHintIn:  "Rebuild it from example/agent, linked to it at low confidence, not established as the repository that declares it (verify it is the right repo), and redeploy what runs it",
+			wantHintOut: "example/agent, the repository that declares it",
 		},
 		{
 			name: "a high-confidence declaring repo has no caveat",
 			prov: iacOwner("repo:example/agent", "high"), resourceType: "container_image",
-			wantKind: FixSourceRepo, wantRepo: "example/agent", wantHintOut: "verify",
+			wantKind: FixSourceRepo, wantRepo: "example/agent", wantHintIn: "example/agent, the repository that declares it", wantHintOut: "verify",
 		},
 		{
 			name: "an image with a deploying repo is rebuilt from it",

@@ -2,6 +2,7 @@ package asset
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
@@ -10,25 +11,43 @@ import (
 // counts only a floor of what its seed reaches, or "" when the walk models
 // every grant it holds. A walk that holds an AWS role or user (the seed, or one
 // the seed executes as or assumes) misses what that identity's policies grant
-// without an edge (graphschema.BlastLowerBoundReason). The reason travels with
+// without an edge (graphschema.BlastLowerBoundReason). It reads types alone;
+// BlastLowerBoundOf reads the assets' metadata too. The reason travels with
 // the count, so no reader shows a small floor as "touches little".
 func BlastLowerBound(types ...string) string {
-	for _, t := range types {
-		if why := graphschema.BlastLowerBoundReason(t); why != "" {
-			return why
-		}
+	why := make([]string, len(types))
+	for i, t := range types {
+		why[i] = graphschema.BlastLowerBoundReason(t)
 	}
-	return ""
+	return blastReasons(why, false)
 }
 
-// BlastLowerBoundOf is BlastLowerBound over a walk's assets, the seed among them.
+// BlastLowerBoundOf is the floor reason of a walk's assets, the seed among
+// them, from their types and metadata (graphschema.BlastLowerBoundReasonOf: a
+// GitHub workflow with a self-hosted or unread runner), and
+// graphschema.BlastUnconfirmedNote beside it when the walk holds a workload
+// whose image set was not all re-read: the walk does not count the images
+// only an earlier deployment linked, so its count is a floor for that reason
+// too, and the identity note must not hide it.
 func BlastLowerBoundOf(assets []Asset) string {
+	why := make([]string, 0, len(assets))
+	unconfirmed := false
 	for _, a := range assets {
-		if why := graphschema.BlastLowerBoundReason(a.Type); why != "" {
-			return why
-		}
+		why = append(why, graphschema.BlastLowerBoundReasonOf(a.Type, a.Metadata))
+		unconfirmed = unconfirmed || graphschema.UnconfirmedSource(a.Metadata)
 	}
-	return ""
+	return blastReasons(why, unconfirmed)
+}
+
+// blastReasons joins the distinct reasons sorted, as the graph engine's walk
+// orders them, so every reader states one floor in one order; the
+// unconfirmed-images note, when it holds, comes last on both.
+func blastReasons(why []string, unconfirmed bool) string {
+	slices.Sort(why)
+	if unconfirmed {
+		why = append(why, graphschema.BlastUnconfirmedNote)
+	}
+	return graphschema.BlastLowerBoundJoin(why...)
 }
 
 // BlastAtLeast renders a lower-bound count for a person: "at least N (why)".

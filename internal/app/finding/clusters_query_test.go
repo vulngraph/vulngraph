@@ -95,7 +95,7 @@ func titlesOf(titles ...string) sharedTitles {
 // A vm_vuln cluster of three resources took its top instance's title, naming
 // one AMI and "1 instance". The title is what every instance shares: the
 // prefix and the suffix, joined by "…", with no per-member count or dangling
-// connector; too little shared falls back to the top title and the count.
+// connector; too little shared falls back to the check id and the count.
 func TestClusterTitle(t *testing.T) {
 	const check = "CVE-2026-42508"
 	for _, tc := range []struct {
@@ -127,14 +127,24 @@ func TestClusterTitle(t *testing.T) {
 		}, "Host … runs openssl 1.1.1"},
 		{"a suffix only", []string{"web-1 runs openssl 1.1.1", "db-2 runs openssl 1.1.1"}, "… runs openssl 1.1.1"},
 		{"one title runs on from another", []string{"S3 bucket is public", "S3 bucket is public on 2 buckets"}, "S3 bucket is public"},
-		{"nothing shared", []string{"Alpha", "Beta"}, "Alpha (3 resources)"},
-		{"one word shared", []string{"Public bucket a", "Public role b"}, "Alpha (3 resources)"},
+		{"nothing shared", []string{"Alpha", "Beta"}, check + " (3 resources)"},
+		{"one word shared", []string{"Public bucket a", "Public role b"}, check + " (3 resources)"},
+		// The live shape: one CVE across kernel packages on fleets of
+		// different AMIs shares only the CVE id, and the top member's title
+		// named its AMI and "1 instance" on a row of three resources.
+		{"packages and AMIs differ", []string{
+			"CVE-2026-42508 in linux-aws 7.0.0-1021.22~24.04.1 on 1 instance (ami 1/ami-05)",
+			"CVE-2026-42508 in linux-image-6.17 6.17.0-1003 on 1 instance (ami 1/ami-0d)",
+			"CVE-2026-42508 in linux-modules-6.17 6.17.0-1003 on 2 instances (ami 1/ami-0a)",
+		}, check + " (3 resources)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, clusterTitle("Alpha", check, 3, titlesOf(tc.titles...)))
+			got := clusterTitle(tc.titles[0], check, 3, titlesOf(tc.titles...))
+			require.Equal(t, tc.want, got)
+			require.NotContains(t, got, "1 instance", "a member's own count never titles the row")
 		})
 	}
-	require.Equal(t, check+" (2 resources)", clusterTitle("", check, 2, titlesOf("a x", "b y")), "no top title falls back to the check id")
+	require.Equal(t, "a x (2 resources)", clusterTitle("a x", "", 2, titlesOf("a x", "b y")), "no check id falls back to the top title")
 }
 
 // ?band= keeps only the instances of that score band, on the latest

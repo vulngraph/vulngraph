@@ -120,21 +120,16 @@ func (s *Service) unresolvedTargetFloor(ctx context.Context, assets []Asset) (st
 }
 
 // blastLowerBound is blastLowerBoundFor with the target-group floor of an
-// outward walk: an identity's unmodelled grants first, then a forward to an
-// address the walk did not reach, then (both ways) the inward floor.
+// outward walk: an identity's unmodelled grants and a workload's unconfirmed
+// images first, both named when both hold (BlastLowerBoundOf: the walk holds
+// every source whose unconfirmed edge it left uncounted, with its metadata),
+// then a forward to an address the walk did not reach, then (both ways) the
+// inward floor.
 func (s *Service) blastLowerBound(ctx context.Context, dir Direction, seed Asset, assets []Asset) (string, error) {
 	switch dir {
 	case DirAttack, DirOut, DirBoth:
 		if why := BlastLowerBoundOf(assets); why != "" {
 			return why, nil
-		}
-		// A workload whose image set was not all re-read: the graph engine
-		// skips its unconfirmed runs_image edges and says so, and this walk,
-		// which follows them, says the same rather than read as exact.
-		for _, a := range assets {
-			if graphschema.UnconfirmedSource(a.Metadata) {
-				return graphschema.BlastUnconfirmedNote, nil
-			}
 		}
 		why, err := s.unresolvedTargetFloor(ctx, assets)
 		if err != nil || why != "" {

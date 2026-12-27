@@ -59,6 +59,9 @@ type Service struct {
 	translator       Translator
 	cypherTranslator CypherTranslator
 	addresses        AddressReader
+	// admins reads the identity census admin answers are completed with
+	// (UnconfirmedAdmins); nil leaves them Known false.
+	admins AdminCensus
 }
 
 // NewService builds the engine. Pass WithTranslator to enable NL translation.
@@ -76,6 +79,12 @@ type Option func(*Service)
 // WithTranslator enables Translate by wiring an NL→spec translator.
 func WithTranslator(t Translator) Option {
 	return func(s *Service) { s.translator = t }
+}
+
+// WithAdminCensus wires the identity census an admin answer names the
+// principals it leaves out from (UnconfirmedAdmins).
+func WithAdminCensus(c AdminCensus) Option {
+	return func(s *Service) { s.admins = c }
 }
 
 // WithCypherTranslator enables NL→Cypher translation via the configured LLM provider.
@@ -113,7 +122,7 @@ func (s *Service) TranslateAndRunCypher(ctx context.Context, runner CypherRunner
 		return Result{}, tr, fmt.Errorf("TranslateAndRunCypher: execute: %w", err)
 	}
 	if AsksIAMAdmin(nl, filterText) {
-		a := UnconfirmedAdmins(ctx, runner)
+		a := s.UnconfirmedAdmins(ctx)
 		tr.AdminUnconfirmed = &a
 	}
 	return res, tr, nil

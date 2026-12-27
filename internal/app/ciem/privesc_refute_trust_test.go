@@ -43,6 +43,13 @@ func TestAnalyze_RefusingTrustWritesNoEscalationEdge(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{arn("open")}, dsts)
+
+	// serve's own policies were read in full, so its edge set is complete and
+	// a stored edge into graph-read-only is stale; the roles whose policies
+	// were not read are no edge source, so nothing of theirs is retired.
+	require.Contains(t, res.EdgeSources, serve.ID)
+	require.NotContains(t, res.EdgeSources, locked.ID)
+	require.NotContains(t, res.EdgeSources, open.ID)
 }
 
 // An sts:AssumeRole path into another connector's role is refuted by that

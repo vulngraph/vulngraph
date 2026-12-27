@@ -42,10 +42,12 @@ func (h *Handler) WithDriftAnalysis(reader DriftAnalysisReader) *Handler {
 				}
 				p.Since = time.Now().Add(-d)
 			}
-			p.Limit = intArg(args, "limit", 0)
-			if p.Limit < 0 || p.Limit > 200 {
-				return nil, fmt.Errorf("%w: limit must be between 1 and 200", errInvalidParams)
+			// Absent is the service's default page (0).
+			limit, err := limitArg(args, 0, 200)
+			if err != nil {
+				return nil, fmt.Errorf("list_drift_analyses: %w", err)
 			}
+			p.Limit = limit
 			l, err := reader.List(ctx, p)
 			if err != nil {
 				return nil, fmt.Errorf("list_drift_analyses: %w", err)

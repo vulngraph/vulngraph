@@ -183,4 +183,32 @@ func TestBlastFloorReason(t *testing.T) {
 	assert.Equal(t, BlastLowerBoundNote, BlastFloorReason(false, BlastLowerBoundNote))
 	assert.Equal(t, BlastBudgetNote, BlastFloorReason(true, ""))
 	assert.Equal(t, BlastBudgetNote+"; "+BlastIdentityAlsoNote, BlastFloorReason(true, BlastLowerBoundNote))
+	// A reason other than the identity gap is named as it is, never called
+	// the identity's data-plane grants.
+	assert.Equal(t, BlastBudgetNote+"; "+BlastUnconfirmedNote, BlastFloorReason(true, BlastUnconfirmedNote))
+	assert.Equal(t, BlastBudgetNote+"; "+BlastIdentityAlsoNote+"; "+BlastUnconfirmedNote,
+		BlastFloorReason(true, BlastLowerBoundJoin(BlastLowerBoundNote, BlastUnconfirmedNote)))
+}
+
+// Every distinct reason is named once, in order.
+func TestBlastLowerBoundJoin(t *testing.T) {
+	assert.Equal(t, "", BlastLowerBoundJoin())
+	assert.Equal(t, "", BlastLowerBoundJoin("", ""))
+	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundJoin("", BlastLowerBoundNote, BlastLowerBoundNote))
+	both := BlastLowerBoundJoin(BlastLowerBoundNote, BlastUnconfirmedNote)
+	assert.Equal(t, BlastLowerBoundNote+"; "+BlastUnconfirmedNote, both)
+	assert.Equal(t, both, BlastLowerBoundJoin(both, BlastUnconfirmedNote), "a joined reason is not repeated")
+}
+
+// A GitHub workflow is a floor by its runners: a job on a self-hosted runner,
+// or runners not read, is one; GitHub-hosted runners only are not. A type the
+// metadata says nothing about keeps its type's answer.
+func TestBlastLowerBoundReasonOf(t *testing.T) {
+	assert.Equal(t, BlastWorkflowRunnerNote, BlastLowerBoundReasonOf("github_workflow", map[string]string{WorkflowSelfHostedJobsKey: `["build"]`}))
+	assert.Equal(t, BlastWorkflowRunnerNote, BlastLowerBoundReasonOf("github_workflow", nil), "not read is unknown, a floor")
+	assert.Empty(t, BlastLowerBoundReasonOf("github_workflow", map[string]string{WorkflowSelfHostedJobsKey: "[]"}))
+	assert.Empty(t, BlastLowerBoundReason("github_workflow"), "the type alone decides nothing")
+	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundReasonOf("iam_role", nil))
+	assert.Empty(t, BlastLowerBoundReasonOf("ec2_instance", nil))
+	assert.Contains(t, BlastLowerBoundMetadataKeys(), WorkflowSelfHostedJobsKey)
 }

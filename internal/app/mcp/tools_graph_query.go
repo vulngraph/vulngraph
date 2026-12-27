@@ -139,7 +139,7 @@ const graphQueryDescription = "Answer a natural-language question about the asse
 	"or nl_cypher (model-written Cypher, in cypher; spec_skipped says why the spec path did not answer, e.g. a relationship question seeded by type). " +
 	"warnings name a filter the question states (internet exposure, world-open ingress, KEV, encryption, admin) that the query does not apply, or an exposure filter kept to the confirmed tier: " +
 	"the result then answers a different question. Internet exposure means every tier; exposed = 1 is confirmed only. " +
-	"On an admin question about AWS roles and users, a warning counts the principals whose policies grant admin while their SCPs were not read (admin_unless_scp): admin unconfirmed, never admin, and not in the answer. " +
+	"On an admin question about AWS roles and users, a warning counts, with get_identity_summary's numbers and reasons, the principals whose admin is unconfirmed (scps_unread, grant_unresolved) or not established (not_evaluated, policies_unread): never admin, and not in the answer. " +
 	"The graph holds only the assets its load rule keeps: when the answer is about an asset type of which the graph holds fewer than the inventory, a warning says how many, so a count or list is not read as the estate's. " +
 	"Check spec or cypher before relying on the answer; run_cypher runs a query you wrote."
 

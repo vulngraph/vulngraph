@@ -143,6 +143,11 @@ func (fakeGraph) TranslateAndRunCypher(_ context.Context, _ explore.CypherRunner
 	return explore.Result{}, explore.CypherTranslation{}, nil
 }
 
+// UnconfirmedAdmins: a census read that leaves nothing out.
+func (fakeGraph) UnconfirmedAdmins(context.Context) explore.AdminUnconfirmed {
+	return explore.AdminUnconfirmed{Known: true}
+}
+
 type fakeSuppress struct {
 	gotID, gotReason, gotBy string
 	gotExpiry               time.Time

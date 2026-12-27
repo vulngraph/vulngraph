@@ -117,6 +117,24 @@ var ssmInstanceTargetingActions = map[string]bool{
 	"ssm:StartSession": true,
 }
 
+// instanceTargetedRules are the rules whose targets are the roles of the
+// sweep's EC2 instances (resolveSSMInstanceTargets), by rule id.
+var instanceTargetedRules = func() map[string]bool {
+	out := map[string]bool{}
+	for _, r := range AWSPrivescRules() {
+		if usesSSMInstanceTargeting(r) {
+			out[r.ID] = true
+		}
+	}
+	return out
+}()
+
+// InstanceTargetedRule reports a rule whose escalation targets are read off
+// the sweep's EC2 instances, not the grant: an instance in a region the sweep
+// did not reach, or one whose instance profile did not resolve, drops its
+// role out of the targets without the escalation being refuted.
+func InstanceTargetedRule(ruleID string) bool { return instanceTargetedRules[ruleID] }
+
 // usesSSMInstanceTargeting reports whether rule requires an SSM action from
 // ssmInstanceTargetingActions.
 func usesSSMInstanceTargeting(rule PrivescRule) bool {

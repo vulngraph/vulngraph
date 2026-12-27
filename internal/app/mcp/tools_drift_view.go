@@ -80,7 +80,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w: %s", toolSummarizeDrift, errInvalidParams, err.Error())
 			}
-			q.InScope = func(account string) bool { return inScope(ctx, account) }
+			q.InScope = scopeFilter(ctx)
 			out, err := v.View(ctx, q)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolSummarizeDrift, err)
@@ -156,7 +156,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 				by = user.ID
 			}
 			if dryRun {
-				p, err := v.PreviewMute(ctx, 24*time.Hour, req.Mute(), nil)
+				p, err := v.PreviewMute(ctx, 24*time.Hour, req.Mute(), scopeFilter(ctx))
 				if errors.Is(err, asset.ErrDriftMuteInvalid) {
 					return nil, fmt.Errorf("%s: %w: %s", toolMuteDrift, errInvalidParams, err.Error())
 				}

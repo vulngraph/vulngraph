@@ -93,6 +93,17 @@ func inScope(ctx context.Context, account string) bool {
 	return !ok || scope.Has(account)
 }
 
+// scopeFilter returns inScope bound to ctx for an account-limited caller,
+// or nil for an unlimited one. A nil filter matters: a set filter also
+// withholds every change with no account (a GitHub repository's), which an
+// unlimited caller must see.
+func scopeFilter(ctx context.Context) func(string) bool {
+	if _, ok := estatescope.From(ctx); !ok {
+		return nil
+	}
+	return func(account string) bool { return inScope(ctx, account) }
+}
+
 // scopeAccounts returns the accounts an account-limited caller is limited
 // to, or nil for an unlimited caller.
 func scopeAccounts(ctx context.Context) []string {

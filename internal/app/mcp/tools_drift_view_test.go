@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,56 @@ func TestSummarizeDrift_CountsOnlyTheCredentialsAccounts(t *testing.T) {
 	require.EqualValues(t, 4, got["scanned"])
 	accounts := got["facets"].(map[string]any)["accounts"].([]any)
 	require.Len(t, accounts, 1, "no other account is named, even in a facet")
+}
+
+// withAccountless adds GitHub changes, which carry no account, to the window.
+func withAccountless(w asset.DriftWindow) asset.DriftWindow {
+	at := time.Date(2026, 12, 27, 9, 30, 0, 0, time.UTC)
+	for i := range 3 {
+		w.Events = append(w.Events, asset.DriftEvent{
+			Kind: asset.DriftKindNewAsset, AssetID: fmt.Sprintf("pkg-%d", i), AssetName: fmt.Sprintf("pkg:npm/example-%d@1.0.0", i),
+			AssetType: "package", Provider: "github", DetectedAt: at, FindingsKnown: true, ScoreKnown: true,
+		})
+	}
+	return w
+}
+
+// An unlimited caller sees accountless (GitHub) changes exactly as the Drift
+// page does; only an account-limited credential has them withheld.
+func TestSummarizeDrift_UnlimitedCallerSeesAccountlessChanges(t *testing.T) {
+	svc := asset.NewDriftViewService(staticDriftWindow{withAccountless(driftViewWindow())}, &memMuteStore{})
+	h := newHandler().WithDriftView(svc)
+	for _, query := range []string{"", "provider=github", "type=package"} {
+		args := map[string]any{}
+		if query != "" {
+			k, v, _ := strings.Cut(query, "=")
+			args[k] = v
+		}
+		got := fencedBody(t, callTool(t, viewerCtx(), h, toolSummarizeDrift, args))
+		rec := httptest.NewRecorder()
+		asset.NewDriftHandler(nil, svc).View(rec, httptest.NewRequest(http.MethodGet, "/api/drift/view?"+query, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var rest map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &rest))
+		require.Equal(t, rest, got, query)
+		require.EqualValues(t, 0, got["unknown_account"], query)
+	}
+
+	all := fencedBody(t, callTool(t, viewerCtx(), h, toolSummarizeDrift, nil))
+	require.EqualValues(t, 15, all["total"])
+	providers := map[string]any{}
+	for _, p := range all["facets"].(map[string]any)["providers"].([]any) {
+		f := p.(map[string]any)
+		providers[f["value"].(string)] = f["count"]
+	}
+	require.EqualValues(t, 3, providers["github"])
+	gh := fencedBody(t, callTool(t, viewerCtx(), h, toolSummarizeDrift, map[string]any{"provider": "github"}))
+	require.EqualValues(t, 3, gh["total"])
+
+	// A limited credential still has them withheld, and is told how many.
+	scoped := fencedBody(t, callTool(t, limitedCtx(auth.CredentialLimits{Accounts: []string{"222222222222"}}), h, toolSummarizeDrift, nil))
+	require.EqualValues(t, 4, scoped["total"])
+	require.EqualValues(t, 3, scoped["unknown_account"])
 }
 
 func TestSummarizeDrift_InvalidParams(t *testing.T) {

@@ -59,6 +59,7 @@ func TestEngineOnlyProcessReportsWorkerCapacityUnknown(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, WorkerCapacityUnknown, hl.WorkerCapacity.State)
 	require.Contains(t, hl.WorkerCapacity.Reason, "no sync or enrich work")
+	require.True(t, hl.WorkerCapacity.MeasuredElsewhere, "unknown by design, so no alarm")
 	require.False(t, hl.WorkerCapacity.ObservedAt.IsZero())
 	require.ErrorIs(t, (&Service{}).WithWorkCapacity(&testWorkCapacity{rejectAdmission: true}).WithCapacityElsewhere().
 		RefreshSignals(t.Context(), nil), worklimit.ErrDeferred, "and still admits its rebuilds through it")

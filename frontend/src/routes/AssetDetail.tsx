@@ -90,6 +90,7 @@ export function AssetDetail() {
   const context = presentMetadata(
     asset.data?.metadata,
     isPackage ? PACKAGE_HIDDEN_METADATA : asset.data?.type === "container_image" ? IMAGE_HIDDEN_METADATA : undefined,
+    asset.data?.type,
   );
 
   function openChat() {

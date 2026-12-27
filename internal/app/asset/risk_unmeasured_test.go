@@ -38,6 +38,32 @@ func TestAssetResponse_UnmeasuredCarriesNoPartialRollup(t *testing.T) {
 	assert.Zero(t, row.FindingCount)
 	assert.Zero(t, row.MaxScore)
 	assert.Empty(t, row.RiskBand)
+	// The image's own findings, which the list ranks it by, are served apart
+	// from the risk they are not, so the row shows what it was ranked on.
+	require.NotNil(t, row.OwnFindingCount)
+	assert.Equal(t, 3, *row.OwnFindingCount)
+
+	host := rowResponse(ListedAsset{Asset: Asset{ID: "i-1", Type: "ec2_instance"}, RiskKnown: true, Risk: AssetRisk{Count: 3, MaxScore: 20}}, nil)
+	assert.Nil(t, host.OwnFindingCount, "only an image's risk is held by its packages")
+	unread := rowResponse(ListedAsset{Asset: Asset{ID: "img", Type: "container_image"}}, nil)
+	assert.Nil(t, unread.OwnFindingCount, "an unread rollup has no own count either")
+}
+
+// A package rollup with packages it could not judge is a floor: the image's
+// risk says at least, never reads as exact.
+func TestAssetResponse_PackageRollupFloorIsMarked(t *testing.T) {
+	img := Asset{ID: "img", Type: "container_image"}
+	pkgs := stubPackageRisk{risk: AssetRisk{Count: 10, MaxScore: 52, Band: "pipeline", IncludesPackages: true, LowerBound: []string{"coverage_gap"}}}
+	got := toAssetResponse(img, FoldPackageRisk(t.Context(), pkgs, img, AssetRisk{Count: 3, MaxScore: 20}, true), true)
+	require.True(t, got.RiskKnown)
+	assert.True(t, got.RiskIncludesPackages)
+	assert.True(t, got.RiskLowerBound)
+	assert.Equal(t, []string{"coverage_gap"}, got.RiskLowerBoundReasons)
+	assert.Equal(t, 13, got.FindingCount)
+
+	exact := toAssetResponse(img, FoldPackageRisk(t.Context(), stubPackageRisk{risk: AssetRisk{Count: 1, IncludesPackages: true}}, img, AssetRisk{}, true), true)
+	assert.False(t, exact.RiskLowerBound)
+	assert.Empty(t, exact.RiskLowerBoundReasons)
 }
 
 // The fold carries both sides' unscored counts, so an image whose own and

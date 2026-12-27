@@ -127,6 +127,9 @@ func TestInvestigate_BlastRadiusIsTrimmedToTheCap(t *testing.T) {
 	out := NewService(br, &fakeFindings{}).Investigate(context.Background(), a, match, 2)
 	require.Len(t, out["blast_radius_assets"], 2)
 	require.Equal(t, 5, out["blast_radius_count"], "the count is the full reach, not the trimmed list")
+	require.Len(t, out["blast_radius_edges"], 2, "max_blast_radius bounds the edges served too")
+	require.Equal(t, 5, out["blast_radius_edges_total"])
+	require.Equal(t, true, out["blast_radius_edges_cut"])
 }
 
 type fakeBlastMany struct{ n int }
@@ -135,6 +138,7 @@ func (f fakeBlastMany) BlastRadius(context.Context, string, int) (asset.BlastRad
 	br := asset.BlastRadius{Assets: []asset.Asset{{ID: "a"}}}
 	for i := 0; i < f.n; i++ {
 		br.Assets = append(br.Assets, asset.Asset{ID: string(rune('b' + i))})
+		br.Edges = append(br.Edges, asset.Edge{SrcID: "a", DstID: string(rune('b' + i))})
 	}
 	return br, nil
 }

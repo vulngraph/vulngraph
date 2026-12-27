@@ -819,6 +819,44 @@ test("a band=monitor link lists the monitor band and the tile's count", async ()
   expect(screen.getByRole("button", { name: "Monitor" }).className).toContain("bg-surface-3");
 });
 
+// Switching to Monitor in place behaves like opening the band=monitor link:
+// whether the monitor band shows was set once, on mount, so the switch folded
+// every cluster away and read "at least 0 issues".
+test("switching to the monitor band in place lists it", async () => {
+  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20, instances: 7 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", ({ request }) => {
+      const band = new URL(request.url).searchParams.get("band");
+      return HttpResponse.json(band === "monitor"
+        ? { items: [monitor], total_checks: 28171, truncated: true }
+        : { items: [sampleCluster], total_checks: 28608, truncated: true });
+    }),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json({ total: 108900, by_severity: {}, by_band: { high: 101, monitor: 108192 } })),
+  );
+  renderApp("/investigate/findings?view=all&band=high");
+  expect(await screen.findByText("EC2 instance has a public IP")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Monitor" }));
+  expect(await screen.findByText("Low-signal check")).toBeInTheDocument();
+  const line = (await screen.findByText(/lower-risk/)).closest("span")!.parentElement!;
+  expect(line.textContent).toBe("108,192 lower-risk findings (monitor) across 28,171 issues · showing the top 1 by score");
+  expect(screen.queryByText(/at least 0/)).not.toBeInTheDocument();
+});
+
+// The fold's empty line counts clusters, so it names issues.
+test("the folded monitor line counts issues", async () => {
+  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [monitor, { ...monitor, check_id: "aws-low-2" }], total_checks: 2, truncated: false })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+  );
+  renderApp("/investigate/findings?view=all&q=low");
+  expect(await screen.findByText(/matching issues scored under/)).toBeInTheDocument();
+});
+
 // The monitor band's read is capped at the top checks, but the server counts
 // them all: the line names that total, not "at least" the capped page, and
 // reads as a sentence.

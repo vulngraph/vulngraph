@@ -436,20 +436,25 @@ func (s *Service) addBlast(ctx context.Context, out map[string]any, a asset.Asse
 		return "blast radius unavailable"
 	}
 	out["blast_radius_depth"] = br.MaxDepth
-	return s.setBlast(ctx, out, ReachableFrom(br, a.ID), br.Truncated, br.LowerBound, br.Edges, maxBR)
+	return s.setBlast(ctx, out, ReachableFrom(br, a.ID), br.Truncated, br.LowerBound, br.Edges, []string{a.ID}, maxBR)
 }
 
 // setBlast writes the reach fields for a list of reachable assets, the
 // listed ones worst finding first (RankReachable). lowerBound is the walk's
-// asset.BlastRadius.LowerBound.
-func (s *Service) setBlast(ctx context.Context, out map[string]any, reachable []asset.Asset, truncated bool, lowerBound string, edges []asset.Edge, maxBR int) string {
+// asset.BlastRadius.LowerBound. The edges served are those on the paths from
+// the seeds to the listed assets (pathEdges), so max_blast_radius bounds them
+// too; blast_radius_edges_total counts the walk's.
+func (s *Service) setBlast(ctx context.Context, out map[string]any, reachable []asset.Asset, truncated bool, lowerBound string, edges []asset.Edge, seeds []string, maxBR int) string {
 	rows, riskKnown, _ := RankReachable(ctx, s.risk, reachable, maxBR)
 	out["blast_radius_known"] = true
 	out["blast_radius_count"] = len(reachable)
 	out["blast_radius_truncated"] = truncated
 	out["blast_radius_assets"] = rows
 	out["blast_radius_risk_known"] = riskKnown
-	out["blast_radius_edges"] = edges
+	served := pathEdges(edges, seeds, rows)
+	out["blast_radius_edges"] = served
+	out["blast_radius_edges_total"] = len(edges)
+	out["blast_radius_edges_cut"] = len(served) < len(edges)
 	SetBlastLowerBound(out, asset.BlastRadius{LowerBound: lowerBound})
 	atLeast := ""
 	if truncated || lowerBound != "" {

@@ -30,6 +30,10 @@ type AssetRisk struct {
 	// Unscored counts the findings enrichment has not scored yet. When every
 	// finding is unscored the rollup measures nothing (Unmeasured).
 	Unscored int
+	// LowerBound names why the package findings rolled in are a floor (a
+	// package not matched or inventoried, a truncated package list): Count
+	// and MaxScore are then at least, never the image's whole risk.
+	LowerBound []string
 }
 
 // Unmeasured reports a rollup whose findings are all unscored: its MaxScore
@@ -132,13 +136,21 @@ type AssetResponse struct {
 	RiskUnknownReason string `json:"risk_unknown_reason,omitempty"`
 	// RiskIncludesPackages: finding_count and max_score count the findings
 	// on the packages the image ships (the single-asset read).
-	RiskIncludesPackages bool              `json:"risk_includes_packages,omitempty"`
-	FindingCount         int               `json:"finding_count"`
-	MaxScore             uint8             `json:"max_score"`
-	RiskBand             string            `json:"risk_band,omitempty"`
-	Tags                 map[string]string `json:"tags,omitempty"`
-	Metadata             map[string]string `json:"metadata,omitempty"`
-	LastSeen             time.Time         `json:"last_seen"`
+	RiskIncludesPackages bool `json:"risk_includes_packages,omitempty"`
+	// RiskLowerBound: the package findings rolled in are a floor, for the
+	// RiskLowerBoundReasons; finding_count and max_score are at least.
+	RiskLowerBound        bool     `json:"risk_lower_bound,omitempty"`
+	RiskLowerBoundReasons []string `json:"risk_lower_bound_reasons,omitempty"`
+	// OwnFindingCount is a container image's own open findings on a list
+	// row, where its package findings are not rolled in (risk_known false):
+	// the count it is ranked by, which does not include its packages.
+	OwnFindingCount *int              `json:"own_finding_count,omitempty"`
+	FindingCount    int               `json:"finding_count"`
+	MaxScore        uint8             `json:"max_score"`
+	RiskBand        string            `json:"risk_band,omitempty"`
+	Tags            map[string]string `json:"tags,omitempty"`
+	Metadata        map[string]string `json:"metadata,omitempty"`
+	LastSeen        time.Time         `json:"last_seen"`
 	// AdvisoryCheck says whether a package, or a repository's SBOM packages,
 	// were checked against advisories yet (single-asset read only).
 	AdvisoryCheck *AdvisoryCheckResponse `json:"advisory_check,omitempty"`
@@ -482,10 +494,18 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 	// unscored finding's 0 is no score: either known 0 would rank as clean.
 	if why := RiskUnmeasuredReason(a, risk); riskKnown && why != "" {
 		resp.RiskKnown, resp.RiskUnknownReason = false, why
+		if why == PackageRiskReason {
+			// The image's own findings are read; they are what it is ranked
+			// by, served apart from the risk they are not.
+			own := risk.Count
+			resp.OwnFindingCount = &own
+		}
 	}
 	if !resp.RiskKnown {
 		// Unmeasured, never a partial rollup that reads as a measurement.
 		resp.FindingCount, resp.MaxScore, resp.RiskBand, resp.RiskIncludesPackages = 0, 0, "", false
+	} else if resp.RiskIncludesPackages && len(risk.LowerBound) > 0 {
+		resp.RiskLowerBound, resp.RiskLowerBoundReasons = true, risk.LowerBound
 	}
 	if AdminSignalApplies(a) {
 		isAdmin, known := AdminVerdict(a)

@@ -4751,7 +4751,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastUnwalkedReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"elastic_ip\":                \"an Elastic IP has no blast radius of its own, and the instance or network interface it is attached to is not recorded\",\n",
+		Old:  "\t\"elastic_ip\":                \"an Elastic IP has no blast radius of its own; its reach is that of the instance or network interface it is attached to (its metadata records their ids), which the walk does not follow from the address\",\n",
 		New:  "",
 		Why:  "an Elastic IP loads as Asset, so without the declaration its walk (only the DNS records pointing at it) reads as its reach",
 	},
@@ -13178,8 +13178,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListFindingClusters_PagesByCursor", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_views.go",
-		Old:  "finding.ClusterPage{Offset: offset, Band: band}",
-		New:  "finding.ClusterPage{Band: band}",
+		Old:  "finding.ClusterPage{Offset: offset, Band: page.Band}",
+		New:  "finding.ClusterPage{Band: page.Band}",
 		Why:  "list_finding_clusters' cursor reads the first page again, so the checks past the first page are unreachable",
 	},
 	{

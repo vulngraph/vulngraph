@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 type sgInventory struct{}
@@ -67,10 +68,128 @@ func TestCypherHandler_CarriesGraphCoverage(t *testing.T) {
 }
 
 func TestCoverageTypes(t *testing.T) {
-	require.Equal(t, []string{"security_group"}, CoverageTypes("MATCH (sg:Asset {type:'security_group'}) RETURN sg"))
-	require.Empty(t, CoverageTypes("MATCH (sg:Asset {type:'security_group'}) WHERE sg.public_tier = 1 RETURN sg"))
-	require.Empty(t, CoverageTypes("MATCH (sg:Asset {type:'security_group', public_tier: 1}) RETURN sg"))
+	require.Equal(t, []string{"security_group"}, CoverageTypes("MATCH (sg:Asset {type:'security_group'}) RETURN sg").Types)
+	require.Empty(t, CoverageTypes("MATCH (sg:Asset {type:'security_group'}) WHERE sg.public_tier = 1 RETURN sg").Types)
+	require.Empty(t, CoverageTypes("MATCH (sg:Asset {type:'security_group', public_tier: 1}) RETURN sg").Types)
 	require.Equal(t, []string{"ec2_instance"}, CoverageTypes(
-		"MATCH (sg:Asset {type:'security_group'})<-[:ConnectedViaSG]-(i:Asset {type:'ec2_instance'}) WHERE sg.public_tier >= 1 RETURN i"),
+		"MATCH (sg:Asset {type:'security_group'})<-[:ConnectedViaSG]-(i:Asset {type:'ec2_instance'}) WHERE sg.public_tier >= 1 RETURN i").Types,
 		"only the security groups are kept whole")
+}
+
+// docdbInventory holds docdb clusters, elastic IPs, KMS keys and instances.
+type docdbInventory struct{}
+
+func (docdbInventory) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"docdb_cluster": 5, "elastic_ip": 130, "kms_key": 9, "ec2_instance": 3}}, nil
+}
+
+// noneLoaded counts 0 nodes of every type, and records the types it counted.
+type noneLoaded struct{ counted []string }
+
+func (c *noneLoaded) RunCypher(_ context.Context, q string, _, _ int) (Result, error) {
+	if _, rest, ok := strings.Cut(q, "n.type = '"); ok {
+		typ, _, _ := strings.Cut(rest, "'")
+		c.counted = append(c.counted, typ)
+	}
+	return Result{Rows: []map[string]any{{"c": int64(0)}}, Columns: []string{"c"}}, nil
+}
+
+// A type filter the literal reader does not parse is resolved against the
+// inventory's types, or gets the load rule's caveat: a 0 for a pruned type
+// never reads as "none in the estate".
+func TestPrunedCoverage_PatternTypeFilters(t *testing.T) {
+	cases := []struct {
+		name, query string
+		counted     []string // the types resolved and compared
+		opaque      bool     // the generic caveat is given
+	}{
+		{"contains", "MATCH (a:Asset) WHERE a.type CONTAINS 'elastic_ip' RETURN count(a)", []string{"elastic_ip"}, false},
+		{"starts with", "MATCH (a:Asset) WHERE a.type STARTS WITH 'docdb' RETURN count(a)", []string{"docdb_cluster"}, false},
+		{"ends with", "MATCH (a:Asset) WHERE a.type ENDS WITH '_key' RETURN count(a)", []string{"kms_key"}, false},
+		{"regex", "MATCH (a:Asset) WHERE a.type =~ 'kms.*' RETURN count(a)", []string{"kms_key"}, false},
+		{"toLower contains", "MATCH (a:Asset) WHERE toLower(a.type) CONTAINS 'DocDB' RETURN a", []string{"docdb_cluster"}, false},
+		{"toLower equality", "MATCH (a:Asset) WHERE toLower(a.type) = 'Elastic_IP' RETURN a", []string{"elastic_ip"}, false},
+		{"several types", "MATCH (a:Asset) WHERE a.type CONTAINS 'e' RETURN a", []string{"docdb_cluster", "ec2_instance", "elastic_ip", "kms_key"}, false},
+		{"negated", "MATCH (a:Asset) WHERE NOT a.type CONTAINS 'elastic' RETURN count(a)", nil, true},
+		{"not equal", "MATCH (a:Asset) WHERE a.type <> 'elastic_ip' RETURN count(a)", nil, true},
+		{"parameter", "MATCH (a:Asset) WHERE a.type IN $types RETURN count(a)", nil, true},
+		{"uncompilable regex", "MATCH (a:Asset) WHERE a.type =~ '(?<=x)kms' RETURN count(a)", nil, true},
+		{"upper-cased", "MATCH (a:Asset) WHERE toUpper(a.type) = 'KMS_KEY' RETURN count(a)", nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cy := &noneLoaded{}
+			w := PrunedCoverage(context.Background(), docdbInventory{}, cy, CoverageTypes(tc.query), assetsPageCount)
+			require.ElementsMatch(t, tc.counted, cy.counted)
+			require.NotEmpty(t, w, "a 0 under a type filter always carries a caveat")
+			all := strings.Join(w, "\n")
+			require.Equal(t, tc.opaque, strings.Contains(all, "cannot read"), w)
+			for _, typ := range tc.counted {
+				require.Contains(t, all, "the graph holds 0 of the inventory's")
+				require.Contains(t, all, typ+" assets")
+			}
+		})
+	}
+}
+
+// A pattern that matches no inventory type has nothing to leave out, and a
+// plain property read of the type is no filter.
+func TestPrunedCoverage_PatternWithNothingInTheInventory(t *testing.T) {
+	cy := &noneLoaded{}
+	require.Empty(t, PrunedCoverage(context.Background(), docdbInventory{}, cy,
+		CoverageTypes("MATCH (a:Asset) WHERE a.type CONTAINS 'lambda' RETURN a"), assetsPageCount))
+	require.Empty(t, cy.counted)
+	require.True(t, CoverageTypes("MATCH (a:Asset) RETURN a.type, count(a) ORDER BY a.type").Empty())
+}
+
+type wideInventory struct{}
+
+func (wideInventory) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"t1": 1, "t2": 1, "t3": 1, "t4": 1, "t5": 1, "t6": 1}}, nil
+}
+
+// A pattern resolving to more types than one answer checks names the ones it
+// left unchecked, never drops them silently.
+func TestPrunedCoverage_TooManyTypesSaysWhichWereNotChecked(t *testing.T) {
+	cy := &noneLoaded{}
+	w := PrunedCoverage(context.Background(), wideInventory{}, cy,
+		CoverageTypes("MATCH (a:Asset) WHERE a.type STARTS WITH 't' RETURN a"), assetsPageCount)
+	require.Len(t, cy.counted, maxCoverageTypes)
+	require.Contains(t, w[0], "only 5 were checked")
+	require.Contains(t, w[0], "t6")
+}
+
+func TestQuestionTypes(t *testing.T) {
+	got := QuestionTypes("How many RDS clusters, IAM policies and S3 buckets?")
+	for _, want := range []string{"rds_cluster", "iam_policy", "s3_bucket"} {
+		require.Contains(t, got, want)
+	}
+	require.Equal(t, "address", singular("addresses"))
+	require.Equal(t, "access", singular("access"))
+}
+
+// A label-only query cannot have swapped a type: the asked type is matched by
+// the label, or nothing was filtered on at all.
+func TestPrunedCoverage_AskedTypeNeedsATypeFilterToBeSwapped(t *testing.T) {
+	cy := &noneLoaded{}
+	f := CoverageTypes("MATCH (a:Asset) RETURN count(a)")
+	f.Asked = QuestionTypes("how many docdb clusters")
+	require.Empty(t, PrunedCoverage(context.Background(), docdbInventory{}, cy, f, assetsPageCount))
+
+	f = CoverageTypes("MATCH (a:Asset {type:'ec2_instance'}) RETURN count(a)")
+	f.Asked = QuestionTypes("how many docdb clusters")
+	w := PrunedCoverage(context.Background(), docdbInventory{}, cy, f, assetsPageCount)
+	require.Contains(t, strings.Join(w, "\n"), "the question names docdb_cluster, but the query filters on ec2_instance instead")
+}
+
+// A scoped caller is told a pattern's caveat without another account's count.
+func TestPrunedCoverage_PatternForScopedCaller(t *testing.T) {
+	sc, ok := estatescope.New([]string{"111111111111"})
+	require.True(t, ok)
+	cy := &noneLoaded{}
+	w := PrunedCoverage(estatescope.With(context.Background(), sc), docdbInventory{}, cy,
+		CoverageTypes("MATCH (a:Asset) WHERE a.type CONTAINS 'docdb' RETURN a"), assetsPageCount)
+	require.Len(t, w, 1)
+	require.Contains(t, w[0], "type CONTAINS 'docdb'")
+	require.Empty(t, cy.counted)
 }

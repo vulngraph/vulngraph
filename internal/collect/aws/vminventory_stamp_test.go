@@ -111,3 +111,43 @@ func TestStartRegionInventory_BlockedListingsAreCutOffAtBudget(t *testing.T) {
 		})
 	}
 }
+
+// The inventory cache is per process: a sync process that had not read an
+// instance stamped inventory_pending, the one that had read it
+// no_inventory_data, and syncs landing on both flipped the verdict sweep to
+// sweep. A pending instance keeps a stored no_inventory_data; nothing else is
+// held, and an unread store leaves it pending.
+func TestApply_PendingInstanceKeepsAStoredNoInventoryData(t *testing.T) {
+	stamp := func(prior PriorInventoryGaps) map[string]string {
+		t.Helper()
+		done := make(chan struct{})
+		close(done)
+		r := &regionInventory{done: done, prior: prior, inv: map[string]vmInventory{
+			"i-nodata": {gap: gapPending}, "i-pkgs": {gap: gapPending}, "i-new": {gap: gapPending}, "i-denied": {gap: gapAccessDenied},
+		}}
+		var instances []asset.Asset
+		for _, id := range []string{"i-nodata", "i-pkgs", "i-new", "i-denied"} {
+			instances = append(instances, asset.Asset{ID: id, Type: "ec2_instance", Metadata: map[string]string{}})
+		}
+		r.apply(context.Background(), instances, map[string]bool{}, time.Now())
+		got := map[string]string{}
+		for _, inst := range instances {
+			require.Equal(t, asset.PackageInventoryNone, inst.Metadata[asset.MetaPackageInventory], "every verdict here is none")
+			got[inst.ID] = inst.Metadata[asset.MetaPackageInventoryGap]
+		}
+		return got
+	}
+	var asked []string
+	stored := func(_ context.Context, ids []string) (map[string]string, error) {
+		asked = append(asked, ids...)
+		return map[string]string{"i-nodata": gapNoInventoryData, "i-pkgs": "", "i-denied": gapNoInventoryData}, nil
+	}
+	require.Equal(t, map[string]string{
+		"i-nodata": gapNoInventoryData, "i-pkgs": gapPending, "i-new": gapPending, "i-denied": gapAccessDenied,
+	}, stamp(stored))
+	require.ElementsMatch(t, []string{"i-nodata", "i-pkgs", "i-new"}, asked, "only pending instances are looked up")
+
+	failing := func(context.Context, []string) (map[string]string, error) { return nil, errors.New("clickhouse down") }
+	require.Equal(t, gapPending, stamp(failing)["i-nodata"], "an unread store leaves it pending")
+	require.Equal(t, gapPending, stamp(nil)["i-nodata"], "no lookup wired: pending")
+}

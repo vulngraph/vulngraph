@@ -124,7 +124,7 @@ export function Assets() {
               ? `Limited to ${rankScopeLabel(view)}: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters.`
               : `Ranked from ${rankScopeLabel(view)}; the other filters narrow within those, and assets with no open findings are not ranked.`}
           {first?.rank_unranked_types?.includes("container_image") &&
-            " Container images are ranked only by their own findings: what they ship is on their packages, so open an image to see its package findings."}
+            " Container images are ranked only by their own findings, the count their row shows: what they ship is on their packages, so open an image to see its package findings."}
         </p>
       )}
 
@@ -265,6 +265,16 @@ function RiskCell({ a }: { a: AssetRow }) {
 // separator belongs to the second, so a narrow column wraps between the two
 // and never leaves a "·" on a line of its own.
 function FindingsCell({ a }: { a: AssetRow }) {
+  // An image's own findings are what the list ranks it by; its packages'
+  // findings are not in that count, so the cell says so.
+  if (!a.risk_known && a.own_finding_count != null) {
+    return (
+      <span className="whitespace-nowrap text-[11px] tabular-nums text-text-2"
+        title="The image's own open findings. The findings on the packages it ships are not counted here: open the image to see them.">
+        {a.own_finding_count.toLocaleString()} own, not packages
+      </span>
+    );
+  }
   if (!a.risk_known) {
     return <span className="text-[11px] text-text-3" title={a.risk_unknown_reason || "The finding rollup could not be read"}>unknown</span>;
   }

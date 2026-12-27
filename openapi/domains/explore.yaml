@@ -696,7 +696,7 @@ components:
     NLResult:
       type: object
       description: A graph result plus the Cypher that was generated and run.
-      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher, interpretation, not_applied, unapplied_filters, confirmed_only_exposure]
+      required: [nodes, edges, truncated, addresses_known, columns, rows, generated_cypher, interpretation, not_applied, unapplied_filters, confirmed_only_exposure, warnings]
       properties:
         nodes:
           type: array
@@ -737,6 +737,10 @@ components:
               name: { type: string }
               hint: { type: string, description: "How to apply the filter when the query language hides it (world-open ingress is an ExposedToInternet edge's via; admin is admin_known = 1 AND is_admin = 1). Absent when there is nothing to add." }
         confirmed_only_exposure: { type: boolean, description: "True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out." }
+        warnings:
+          type: array
+          description: "The graph-coverage caveat MCP graph_query gives the same answer: the graph holds fewer of a type the query reads than the inventory (the load rule leaves some out), a type filter the check cannot read (a 0 is then not 'none in the estate'), or a query that answers with another type than the question names. Empty when there is nothing to say; a comparison that could not be read is said, never left out."
+          items: { type: string }
         admin_unconfirmed:
           type: object
           description: >-

@@ -192,10 +192,9 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 				warnings = append(warnings, a.Note())
 			}
 			// The question's own type names are compared too, so a query that
-			// answers with another type (rds_instance for "rds clusters") says so.
-			coverage := explore.CoverageTypes(tr.Cypher)
-			coverage.Asked = explore.QuestionTypes(q)
-			warnings = append(warnings, h.prunedCoverage(ctx, cypher, coverage)...)
+			// answers with another type (rds_instance for "rds clusters") says
+			// so, as the Explore page's Ask AI does.
+			warnings = append(warnings, h.prunedCoverage(ctx, cypher, explore.NLCoverage(q, tr.Cypher))...)
 			return graphQueryResponse{
 				Result: result, TranslationPath: pathCypher, Cypher: tr.Cypher, SpecSkipped: skipped,
 				Warnings: warnings,

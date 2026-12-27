@@ -22,6 +22,7 @@ const answered = {
   not_applied: [{ term: "admin", reason: "no IamRole property records administrator permissions" }],
   unapplied_filters: [{ name: "admin", hint: "admin is expressible only for permission sets" }],
   confirmed_only_exposure: false,
+  warnings: [] as string[],
   result_rows: 1,
 };
 
@@ -108,6 +109,14 @@ test("an admin answer names the roles whose admin is unconfirmed", async () => {
     })));
   ask();
   expect(await screen.findByText(`Admin unconfirmed: ${note}`)).toBeInTheDocument();
+});
+
+// Ask AI shows the coverage caveat MCP graph_query gives the same answer.
+test("an answer carries its graph-coverage warnings", async () => {
+  const w = "the question names rds_cluster, but the query filters on rds_instance instead: its answer is not a count or list of rds_cluster";
+  server.use(http.post("/api/graph/nl", () => HttpResponse.json({ ...answered, not_applied: [], unapplied_filters: [], warnings: [w] })));
+  ask();
+  expect(await screen.findByText(w)).toBeInTheDocument();
 });
 
 test("an exposure answer kept to confirmed exposure says so", async () => {

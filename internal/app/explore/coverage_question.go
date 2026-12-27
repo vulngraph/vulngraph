@@ -10,6 +10,16 @@ import (
 
 var questionWord = regexp.MustCompile(`[a-z0-9]+`)
 
+// NLCoverage is the type filter an NL answer's coverage caveat reads: the
+// generated query's (CoverageTypes) with the question's own type names, so a
+// query that answers with another type says so. The Explore page's Ask AI
+// (POST /api/graph/nl) and MCP graph_query both use it.
+func NLCoverage(question, cypher string) TypeFilter {
+	f := CoverageTypes(cypher)
+	f.Asked = QuestionTypes(question)
+	return f
+}
+
 // QuestionTypes are the asset type names a question could name: each run of
 // two or three words joined by underscores, its last word made singular
 // ("rds clusters" is rds_cluster). Only a name the inventory holds counts,

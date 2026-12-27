@@ -6673,6 +6673,8 @@ export interface components {
             }[];
             /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
             confirmed_only_exposure: boolean;
+            /** @description The graph-coverage caveat MCP graph_query gives the same answer: the graph holds fewer of a type the query reads than the inventory (the load rule leaves some out), a type filter the check cannot read (a 0 is then not 'none in the estate'), or a query that answers with another type than the question names. Empty when there is nothing to say; a comparison that could not be read is said, never left out. */
+            warnings: string[];
             /** @description Present on an admin question whose query applies the AWS role and user admin signal: the identity census's count (the numbers GET /api/identity/summary reports as admins.unconfirmed and admins.unknown) of the roles and users the answer cannot include. unconfirmed is principals whose own policies grant admin while their verdict is unknown (scps_unread, grant_unresolved); unknown is principals with no admin grant seen whose admin status is not established (not_evaluated, policies_unread, unevaluable). Neither is ever counted as admin. The counts are estate-wide, not narrowed to the question's own filters (an account, a name). known false means the census could not be read, so the answer may leave such principals out; it is never zero. */
             admin_unconfirmed?: {
                 known: boolean;

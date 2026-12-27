@@ -20,6 +20,9 @@ interface Props {
   onQuery: (cypher: string, label: string, result?: NLResult) => void;
   placeholder?: string;
   className?: string;
+  // warningsShownByCaller: the caller renders the result's warnings beside
+  // the result it adopts (the Explore page), so they are not shown twice.
+  warningsShownByCaller?: boolean;
 }
 
 type Status = "idle" | "loading" | "done" | "error";
@@ -54,7 +57,7 @@ function shapeLine(shape: QueryShape): string {
   return parts.join(" · ");
 }
 
-export function NLQBar({ onQuery, placeholder, className = "" }: Props) {
+export function NLQBar({ onQuery, placeholder, className = "", warningsShownByCaller = false }: Props) {
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [answered, setAnswered] = useState<Answered | null>(null);
@@ -216,6 +219,15 @@ export function NLQBar({ onQuery, placeholder, className = "" }: Props) {
               <span>Admin unconfirmed: {answered.result.admin_unconfirmed.note}</span>
             </p>
           )}
+
+          {/* The graph-coverage caveat MCP graph_query gives the same answer:
+              a pruned type, an unread type filter, a substituted type. */}
+          {!warningsShownByCaller && (answered.result.warnings ?? []).map((w) => (
+            <p key={w} role="note" className="flex items-start gap-1 rounded border border-amber/30 bg-amber/10 px-2 py-1.5 text-[11px] text-amber">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
+              <span>{w}</span>
+            </p>
+          ))}
 
           <details>
             <summary className="cursor-pointer text-[11px] text-text-3 hover:text-text-2">Generated Cypher</summary>

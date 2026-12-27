@@ -5,7 +5,7 @@ import { describeCypher, readablePattern, summarizeResult, unappliedParts } from
 function nl(over: Partial<NLResult>): NLResult {
   return {
     nodes: [], edges: [], truncated: false, addresses_known: true, columns: [], rows: [],
-    generated_cypher: "", interpretation: "", not_applied: [], unapplied_filters: [], confirmed_only_exposure: false,
+    generated_cypher: "", interpretation: "", not_applied: [], unapplied_filters: [], confirmed_only_exposure: false, warnings: [],
     ...over,
   };
 }

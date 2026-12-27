@@ -11823,7 +11823,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_DeadlineDuringSourceScanKeepsTheReadPart", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/scoped.go",
-		Old:  "if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial && coversListing(res.ReadScopes, inst.Repos) {",
+		Old:  "if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {",
 		New:  "if inst != nil && !inst.ReposPartial {",
 		Why:  "a sweep the deadline cut still claims its listings complete, so an unread repository or what it declares can be retired for its absence",
 	},
@@ -18664,9 +18664,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestJoin_UnreportedBatchClaimsNothingInstallationWide", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/scoped.go",
-		Old:  "!cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial && coversListing(res.ReadScopes, inst.Repos)",
-		New:  "!cut && len(res.UnreadScopes) == 0 && !inst.ReposPartial",
-		Why:  "the installation's repository listing is claimed complete with a batch unread, so its repositories are retired for their absence",
+		Old:  "!cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {",
+		New:  "!cut && !inst.ReposPartial {",
+		Why:  "the installation's listings are claimed complete while a batch is unread or a listed repository was read by no part (every unread and coverage gate gone), so those repositories are retired for their absence",
 	},
 	{
 		Guard: "TestJoin_CutPartClaimsNothingInstallationWide", Pkg: "./internal/collect/github",
@@ -18720,8 +18720,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestJoin_ClaimsOnlyWhenThePartsReadEveryListedRepo", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/scoped.go",
-		Old:  " && coversListing(res.ReadScopes, inst.Repos)",
-		New:  "",
+		Old:  "\t\tif !have[name] {\n\t\t\tmissing = append(missing, name)",
+		New:  "\t\tif false {\n\t\t\tmissing = append(missing, name)",
 		Why:  "the installation's workflow and token listings are claimed with a listed repository no part read, retiring its rows and closing its findings as gone",
 	},
 	{

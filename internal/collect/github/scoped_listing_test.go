@@ -40,7 +40,9 @@ func TestJoin_ClaimsOnlyWhenThePartsReadEveryListedRepo(t *testing.T) {
 	units[2] = slices.DeleteFunc(slices.Clone(units[2]), func(s string) bool { return s == "org/repo5" })
 	res, err := c.Join(context.Background(), nil, collectUnits(t, background, c, units), nil)
 	require.NoError(t, err)
-	require.Empty(t, res.UnreadScopes, "no part names it unread: only the listing check can catch it")
+	assert.Equal(t, []string{"org/repo5"}, res.UnreadScopes, "no part named it unread; the join does, from the listing")
+	assert.True(t, res.Partial, "a sweep that left a listed repository unread is partial")
+	assert.False(t, res.BudgetOnly, "a repository read by no batch is a gap, not a budget")
 	for _, se := range res.CompletedEnumerations {
 		assert.False(t, strings.HasPrefix(se.Scope, testInstallation+"/"), "an installation-wide claim with a listed repository unread: %s", se.Scope)
 	}

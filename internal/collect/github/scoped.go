@@ -203,28 +203,42 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 			inst = &pc
 		}
 	}
-	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial && coversListing(res.ReadScopes, inst.Repos) {
+	if inst != nil {
+		// A listed repository no part read, and none named unread, is unread
+		// all the same: the sweep is partial for it, and the claims below,
+		// which would retire its rows, wait for it.
+		if missing := missingFromListing(inst.Repos, res.ReadScopes, res.UnreadScopes, unread); len(missing) > 0 {
+			res.Partial, res.BudgetOnly = true, false
+			res.UnreadScopes = append(res.UnreadScopes, missing...)
+			res.PartialReasons = append(res.PartialReasons, fmt.Sprintf(
+				"%d repositories the installation lists were read by no batch (missing from the plan, or from a batch's listing); they are unread", len(missing)))
+		}
+	}
+	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {
 		installationClaims(&res, *inst, workflowsComplete, workflowAssets)
 	}
 	return res, nil
 }
 
-// coversListing reports whether the parts read every repository the
-// installation unit listed. The installation's claims retire whatever stored
-// row of a repository no part returned, so they rest on what the parts read,
-// not on what was planned: a repository the plan missed, or that a batch's
-// listing dropped, is read by no part.
-func coversListing(read, listed []string) bool {
-	have := make(map[string]bool, len(read))
-	for _, s := range read {
-		have[s] = true
-	}
-	for _, name := range listed {
-		if !have[name] {
-			return false
+// missingFromListing is the repositories the installation unit listed that
+// no part read and none of the scope lists names. The installation's claims
+// retire whatever stored row of a repository no part returned, so they rest
+// on what the parts read, not on what was planned: a repository the plan
+// missed, or that a batch's listing dropped, is read by no part.
+func missingFromListing(listed []string, accounted ...[]string) []string {
+	have := map[string]bool{}
+	for _, scopes := range accounted {
+		for _, s := range scopes {
+			have[s] = true
 		}
 	}
-	return true
+	var missing []string
+	for _, name := range listed {
+		if !have[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing
 }
 
 // installationClaims claims the installation's listings complete: its

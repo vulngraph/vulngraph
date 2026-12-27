@@ -162,12 +162,18 @@ func TestChartPoolChecksRefuse(t *testing.T) {
 		{"bad name", []string{"--set", "pools.Sync.enabled=true", "--set", "pools.Sync.lanes={sync}"}, "a pool name is"},
 		{"no pods", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.replicas=0"}, "pools.sync.replicas is 0"},
 		{"one preset in two pools", []string{"--set", "pools.sync.enabled=true", "--set", "pools.bulk.enabled=true",
-			"--set", "pools.bulk.lanes={sync,reenrich_bulk}"}, "pools.bulk and pools.sync both take sync"},
+			"--set", "pools.bulk.lanes={sync,reenrich_bulk}", "--set", "pools.bulk.spot=allow"}, "pools.bulk and pools.sync both take sync with spot: allow"},
+		{"a lane twice in a pool", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.lanes={sync,sync}"},
+			"pools.sync.lanes names a lane twice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Contains(t, helmRenderFails(t, tc.args...), tc.want)
 		})
 	}
+	// An on-demand and a spot pool of one preset render: Helm's stand-in for an on-demand base.
+	objs := renderedObjects(t, helmRender(t, "--set", "image.tag=edge", "--set", "pools.sync.enabled=true,pools.sync.spot=avoid",
+		"--set", "pools.syncspot.enabled=true,pools.syncspot.spot=prefer", "--set", "pools.syncspot.lanes={sync}"))
+	require.Equal(t, "sync", workerDeployments(t, objs)["graph-worker-syncspot"])
 	// A release at or after the lanes, and a non-release tag, render.
 	helmRender(t, append(slices.Clone(allPools), "--set", "image.tag=0.1.8")...)
 	helmRender(t, allPools...)

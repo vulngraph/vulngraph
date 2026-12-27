@@ -688,8 +688,10 @@ pools:
 - **The worker keeps the rest.** Its `GRAPH_LANES` is derived: `control` unless a
   pool takes it, the graph lane unless `engine.enabled`, and every preset no pool
   names. With the values above the worker runs `GRAPH_LANES=control`.
-- **The render refuses** two Deployments holding `control`, two pools taking
-  the same preset, a pool with `replicas: 0`, a lane nobody consumes (for
+- **The render refuses** two Deployments holding `control`, two pools with the
+  same `spot` setting taking the same preset (an on-demand and a spot pool of
+  one preset is allowed: Helm has no on-demand base, so that is how to keep part
+  of `sync` off spot), a pool with `replicas: 0`, a lane nobody consumes (for
   example with `worker.enabled=false`), the graph lane in a pool,
   `GRAPH_LANES` in any `extraEnv` or pool `env`, and an image older than 0.1.8
   (`image.tag`, or the chart's `appVersion` when it is unset).

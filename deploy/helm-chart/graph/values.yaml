@@ -191,7 +191,7 @@ engine:
 # leader); the graph lane belongs to the engine Deployment or the worker. The
 # worker's GRAPH_LANES is derived from what no pool covers, so each preset runs
 # in one Deployment; the render fails if two Deployments claim control, two
-# pools take one preset, a pool has replicas 0, a lane has no consumer, or
+# pools with the same spot setting take one preset, a pool has replicas 0, a lane has no consumer, or
 # GRAPH_LANES is also set in an extraEnv list. Only a pool with the sync or
 # control lanes mounts the ServiceAccount's Kubernetes API token. Pool pods hold no graph: they read it over
 # the RPC from the worker or the engine Deployment.
@@ -210,7 +210,10 @@ engine:
 #          cheaply; add the tolerations your spot nodes need
 #   allow  no spot rule
 # An affinity value replaces the spot rule. Add a pool under any other name
-# with the same keys.
+# with the same keys. Helm has no on-demand base, so to keep part of a preset on
+# on-demand nodes, run it in two pools that differ in spot (for example sync
+# with spot: avoid and sync-spot with spot: prefer, both lanes: [sync]); two
+# pools of one preset with the same spot setting are refused.
 pools:
   sync:
     enabled: false

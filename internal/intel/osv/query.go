@@ -280,6 +280,11 @@ func (c *Client) fetchAll(ctx context.Context, ids []string, readBy time.Time) <
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if rec := recover(); rec != nil {
+					logger.Error().Any("panic", rec).Msg("osv fetch worker panicked")
+				}
+			}()
 			// A send also gives up once ctx ends, so a consumer that stopped
 			// reading (a panic in fn unwinds QueryEach, which cancels ctx)
 			// leaves no goroutine behind.
@@ -293,8 +298,13 @@ func (c *Client) fetchAll(ctx context.Context, ids []string, readBy time.Time) <
 		}()
 	}
 	go func() {
+		defer close(out)
+		defer func() {
+			if rec := recover(); rec != nil {
+				logger.Error().Any("panic", rec).Msg("osv fetch pool closer panicked")
+			}
+		}()
 		wg.Wait()
-		close(out)
 	}()
 	return out
 }

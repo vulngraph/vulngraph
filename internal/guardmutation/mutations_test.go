@@ -1093,11 +1093,11 @@ var mutations = []Mutation{
 	// ── goroutine safety ────────────────────────────────────────────────
 	{
 		Guard: "TestNoUnrecoveredGoroutines_RepoWide", Pkg: "./internal/obs",
-		File: "internal/intel/osv/osv.go",
+		File: "internal/intel/osv/query.go",
 		Old: "\t\tgo func() {\n" +
 			"\t\t\tdefer wg.Done()\n",
 		New: "\t\tgo func() {\n" +
-			"\t\t\t_ = id\n" +
+			"\t\t\t_ = ctx\n" +
 			"\t\t\tdefer wg.Done()\n",
 		Why: "a statement before the leading run of defers leaves the recover unregistered " +
 			"for the code that runs first — the exact shape of the eight github fan-outs this guard closed",
@@ -15732,9 +15732,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestOSVWorker_EmptyAnswerForAnInferredSource", Pkg: "./internal/jobs",
-		File: "internal/jobs/osv.go",
-		Old:  "\t\tif len(affected[p]) == 0 && !incomplete[p] && inferredSourceOnly(p, purlFor[p], unsourced) {",
-		New:  "\t\tif false && len(affected[p]) == 0 && !incomplete[p] && inferredSourceOnly(p, purlFor[p], unsourced) {",
+		File: "internal/jobs/osv_query.go",
+		Old:  "\t\t} else if len(a.Vulns) == 0 && inferredSourceOnly(p, purlFor[p], unsourced) {",
+		New:  "\t\t} else if false && len(a.Vulns) == 0 && inferredSourceOnly(p, purlFor[p], unsourced) {",
 		Why:  "an inferred kernel source OSV does not know reads as clean and closes the kernel's findings",
 	},
 	{
@@ -17801,7 +17801,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestOSVWorker_EmptyAnswerForAnInferredSource", Pkg: "./internal/jobs",
-		File: "internal/jobs/osv.go",
+		File: "internal/jobs/osv_query.go",
 		Old:  "\t\tif !known[p] {\n\t\t\tunknown[p] = true\n",
 		New:  "\t\tif !known[p] || true {\n\t\t\tunknown[p] = true\n",
 		Why:  "a backported kernel whose own OSV source leaves its version unaffected stays incomplete forever, so the findings the old binary-name question raised are never withdrawn",
@@ -18087,14 +18087,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcileSupplyChain_StampedKernelWithdrawsTheReplacedQuestion", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && !currentIDs[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
+		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && !recorded[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
 		New:  "\t\t\tcase false:\n",
 		Why:  "a backported kernel stamped under its source question keeps every CVE the old binary-name question raised until the stamp ages out, and again whenever that one reconcile fails",
 	},
 	{
 		Guard: "TestReconcileSupplyChain_StampedKernelKeepsWhatThisRunFound", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && !currentIDs[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
+		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && !recorded[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
 		New:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
 		Why:  "a finding this run recorded is withdrawn in the same pass by the stamped-kernel rule",
 	},
@@ -18129,9 +18129,16 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOSVWorker_FailedReconcileFailsTheRun", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "\tif err := w.reconcile(ctx, inv, scope, found); err != nil {\n",
-		New:  "\tif err := w.reconcile(ctx, inv, scope, found); err != nil && false {\n",
+		Old:  "\tif err := w.reconcile(ctx, inv, scope, pass.recorded); err != nil {\n",
+		New:  "\tif err := w.reconcile(ctx, inv, scope, pass.recorded); err != nil && false {\n",
 		Why:  "a failed reconcile is swallowed and the packages are stamped scanned, so their withdrawn findings stay open for a week",
+	},
+	{
+		Guard: "TestQueryEach_MatchesTheWholeRecordPath", Pkg: "./internal/intel/osv",
+		File: "internal/intel/osv/reduce.go",
+		Old:  "\tv.fixed, v.rating, v.shipped = v.FixedVersion(*p), v.distroRating(*p), v.shippedUnder(*p)\n",
+		New:  "\tv.fixed, v.rating = v.FixedVersion(*p), v.distroRating(*p)\n",
+		Why:  "a reduced record drops the other-source evidence, so an unsourced binary keeps advisories for a version another source shipped",
 	},
 	{
 		Guard: "TestRaisedByQuery", Pkg: "./internal/jobs",

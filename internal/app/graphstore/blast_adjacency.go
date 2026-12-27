@@ -318,6 +318,11 @@ func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
 	if unconfirmed {
 		why = append(why, graphschema.BlastUnconfirmedNote)
 	}
+	// A workload running as an identity the graph does not hold is the floor
+	// the ClickHouse walk names last (asset.Service.blastLowerBound). Every
+	// inventoried principal type is always loaded (graphschema.LoadRule), so
+	// one the adjacency lacks is one the inventory lacks.
+	why = append(why, graphschema.BlastExecRoleMissingReason(a.missingExecRoles(seen)))
 	out := graphschema.BlastLowerBoundJoin(why...)
 	// The target floor stands only when nothing else does, and a grant on
 	// every secret is named first: the ClickHouse walk's order
@@ -327,6 +332,23 @@ func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
 	}
 	if seen[secretWildcardID] {
 		out = graphschema.WithSecretWildcard(out)
+	}
+	return out
+}
+
+// missingExecRoles are the identities the nodes in seen declare they run as
+// (graphschema.ExecRoleKey) that the walk did not reach and the adjacency
+// does not hold.
+func (a *blastAdjacency) missingExecRoles(seen map[string]bool) []string {
+	var out []string
+	for id := range seen {
+		role := a.meta[id].floorMeta[graphschema.ExecRoleKey]
+		if role == "" || role == id || seen[role] {
+			continue
+		}
+		if _, held := a.meta[role]; !held {
+			out = append(out, role)
+		}
 	}
 	return out
 }

@@ -218,9 +218,10 @@ var blastLowerBoundTypes = map[string]string{
 // every job runs on a GitHub-hosted one. Absent, the workflow was not linted.
 const WorkflowSelfHostedJobsKey = "lint_self_hosted_jobs"
 
-// BlastLowerBoundMetadataKeys are the metadata keys BlastLowerBoundReasonOf
-// reads: a reader that builds a walk's floor must project them.
-func BlastLowerBoundMetadataKeys() []string { return []string{WorkflowSelfHostedJobsKey} }
+// BlastLowerBoundMetadataKeys are the metadata keys a walk's floor reads
+// (BlastLowerBoundReasonOf, and ExecRoleKey for BlastExecRoleMissingReason):
+// a reader that builds a walk's floor must project them.
+func BlastLowerBoundMetadataKeys() []string { return []string{WorkflowSelfHostedJobsKey, ExecRoleKey} }
 
 // BlastLowerBoundReasonOf is BlastLowerBoundReason for an asset whose
 // metadata is in hand. A GitHub workflow with a job on a self-hosted runner,

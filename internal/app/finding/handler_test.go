@@ -92,6 +92,28 @@ func TestListHandler_ReturnsFindings(t *testing.T) {
 	require.Equal(t, "medium", got[0]["severity"])
 }
 
+// A row whose dependents were not measured says so: an absent or 0
+// dependents never reads as "nothing depends on it".
+func TestListHandler_ServesDependentsKnown(t *testing.T) {
+	h, _ := newTestHandler([]Finding{
+		{ID: "unread", Source: "cspm", Severity: SeverityMedium, Title: "x", DetectedAt: time.Now(), ResourceType: "iam_role"},
+		{ID: "read", Source: "cspm", Severity: SeverityMedium, Title: "x", DetectedAt: time.Now(), ResourceType: "iam_role", SafetyClass: "risky"},
+	})
+	rec := httptest.NewRecorder()
+	h.List(rec, httptest.NewRequest(http.MethodGet, "/api/findings", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	got, _ := decodePage(t, rec.Body.Bytes())
+	require.Len(t, got, 2)
+	byID := map[string]map[string]any{}
+	for _, r := range got {
+		byID[r["id"].(string)] = r
+	}
+	require.Equal(t, false, byID["unread"]["dependents_known"])
+	require.NotContains(t, byID["unread"], "dependents", "an unmeasured count is never served as a number")
+	require.Equal(t, true, byID["read"]["dependents_known"])
+	require.EqualValues(t, 0, byID["read"]["dependents"], "a measured 0 is served, not dropped")
+}
+
 // The stored observation stamp is refreshed at most daily while nothing
 // changes, so it is served as last_recorded_at: last_observed_at read as a
 // per-sync re-observation time it never was.

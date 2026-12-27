@@ -244,6 +244,9 @@ func assessMustFix(ctx context.Context, f finding.Finding, seed asset.Asset, rea
 	if f.ResourceID == "" {
 		return "", unknownNoResource
 	}
+	if isThreatCoverage(f) {
+		return "", threatCoverageReason(f)
+	}
 	if isSupplyChainPackage(f) {
 		return assessSupplyChainMustFix(ctx, f, scReach, reach)
 	}

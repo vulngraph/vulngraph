@@ -3162,10 +3162,15 @@ export interface components {
             environment_source: string;
             owner?: components["schemas"]["AssetOwner"];
             /**
-             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible. It grades the asset's own entry point only: `none` never means unreachable through a load balancer in front of it, which internet_reach states.
+             * @description Internet exposure from the asset's fresh exposed_to_internet edges. On a list row (GET /api/assets) only a claim is served, `confirmed` or `possible`, by the same rule as the single-asset read; an absent field there is no claim, not `none`, and an address or domain is never a claim. The `exposure` and `exposed` list filters select the same claims. On the single-asset read `none` is a positive answer: the type is one the exposure rules evaluate, the asset's own metadata claims no exposure, and a completed full sweep, inside the freshness window, whose inventory view was taken after the asset's row was written found no edge. Anything less is `unknown`: an unreadable edge or sweep record, a type no rule evaluates, a resource the collector could not grade, or a stale or missing sweep. An edge with no tier counts as possible. It grades the asset's own entry point only: `none` never means unreachable through a load balancer in front of it, which internet_reach states. exposure_unknown_reason says why a single-asset `unknown` is unknown.
              * @enum {string}
              */
             exposure_tier?: "confirmed" | "possible" | "none" | "unknown";
+            /**
+             * @description Beside exposure_tier `unknown` on the single-asset read, why it is unknown. Only `read_failed` is a failed read. `not_in_inventory`: no asset row names it. `not_evaluated`: no exposure rule grades its type. `claimed`: its own metadata claims an exposure, or that it could not be graded, which no edge draws. `no_sweep`: no full correlation sweep completed within the freshness window. `ephemeral_gone`: a pod, container or job dead by the sweep's view. `new_asset`: first seen after the sweep's view. `rewritten`: seen before the sweep's view but written again after it, so the sweep did not evaluate what it now says; it clears at the next sweep and recurs after each collection. Absent whenever exposure_tier is not `unknown`.
+             * @enum {string}
+             */
+            exposure_unknown_reason?: "read_failed" | "not_in_inventory" | "not_evaluated" | "claimed" | "no_sweep" | "ephemeral_gone" | "new_asset" | "rewritten";
             /** @description Single-asset read only (absent on list rows): the graph's internet reach, beside exposure_tier. not_measured is unknown, never none: the graph could not decide whether a path reaches the asset (for example a reachable load balancer forwards through a target group whose targets were not read or did not resolve), the engine could not be read, or no graph engine is connected. */
             internet_reach?: {
                 /** @enum {string} */
@@ -4082,8 +4087,10 @@ export interface components {
             findings: {
                 known: boolean;
                 unavailable_reason?: string;
-                /** @description Open findings; a lower bound when truncated. */
+                /** @description Open findings: every one on the asset, counted past the 200 fetched (the count investigate_resource states), and a lower bound only when truncated. */
                 total: number;
+                /** @description Known-exploited findings among total; a lower bound when truncated. */
+                known_exploited: number;
                 /** @description Open runtime sensor alerts on the asset (ADR 103), counted apart: they are not in total, by_severity, must_fix or top. */
                 runtime_alerts: number;
                 by_severity: {
@@ -4319,8 +4326,12 @@ export interface components {
              * @enum {string}
              */
             safety_class: "" | "safe" | "caution" | "risky";
-            /** @description Distinct assets that depend on this resource and could break if a fix changed it. */
+            /** @description Distinct assets that depend on this resource and could break if a fix changed it. Present only when dependents_known is true: an absent count is unmeasured, never "nothing depends on it". */
             dependents?: number;
+            /** @description False when dependents is unmeasured: enrichment could not read the dependents in full (the safety class is then blank), or the graph does not model what depends on a resource of this type. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. The finding context's impact.dependents_known applies the same rule over a live read. */
+            dependents_known?: boolean;
+            /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled. Absent otherwise. */
+            dependents_lower_bound?: boolean;
             /** @description Resource looks decommissioned (stale/inactive/orphaned). */
             unused?: boolean;
             /** @description Compact "where to fix" hint, e.g. "repo:org/name" or "console:acct:region". */
@@ -4758,7 +4769,12 @@ export interface components {
                 by_type?: {
                     [key: string]: number;
                 };
+                /** @description Distinct privilege edges of the walk (can_assume, can_escalate_to) as "src -> dst", at most 10; can_assume_truncated says more were left out. Edges, not roles: count roles with can_assume_roles. */
                 can_assume?: string[];
+                /** @description Distinct roles the walk's privilege edges reach, over every edge (not only the listed ones). Absent when none. */
+                can_assume_roles?: number;
+                /** @description True when can_assume stopped at its cap of 10 edges. */
+                can_assume_truncated?: boolean;
                 truncated?: boolean;
                 /** @description Assets in the whole walk, seed included; graph_assets holds at most the seed and the highest-risk of them. */
                 graph_assets_total?: number;
@@ -6356,7 +6372,7 @@ export interface components {
         };
         /** @description A Cypher query's result plus the notes it cannot carry on its own. */
         CypherResult: components["schemas"]["GraphResult"] & {
-            /** @description What the answer leaves out. A query filtering on the AWS role and user admin signal (admin_known, is_admin, admin_unless_scp) says how many principals hold admin policies while only their unread SCPs keep the verdict unconfirmed, or that the count could not be read. A query naming RunsImage or RunsImageAsset says how many of those edges are unconfirmed (confirmed = 'false': the workload's latest sweep did not re-read them), or that the count could not be read. Absent when there is nothing to say. */
+            /** @description What the answer leaves out. A query filtering on the AWS role and user admin signal (admin_known, is_admin, admin_unless_scp) says how many principals hold admin policies while only their unread SCPs keep the verdict unconfirmed, or that the count could not be read. A query naming RunsImage or RunsImageAsset says how many of those edges are unconfirmed (confirmed = 'false': the workload's latest sweep did not re-read them), or that the count could not be read. A query filtering on an asset type the load rule prunes says how many of the inventory's assets of that type the graph holds, or that the comparison could not be checked (MCP run_cypher says the same); a filter the load rule keeps whole (world-open security groups, public_tier = 1) says nothing. Absent when there is nothing to say. */
             warnings?: string[];
         };
         CypherIssue: {
@@ -6570,8 +6586,13 @@ export interface components {
             name: string;
             /** @description The query was probed and the probe ran without error. Does NOT mean the query returns anything — see `empty`. False when `probed` is false. */
             healthy: boolean;
-            /** @description False for parameterised queries, which cannot be probed without values; nothing was measured, so `healthy` is false. */
+            /** @description False for a query that cannot be probed as raw Cypher (not_probed_reason says why); nothing was measured, so `healthy` is false. */
             probed: boolean;
+            /**
+             * @description Beside probed false, why no probe ran: takes_params (it needs values for its params), inventory_backed (answered from the inventory; its Cypher only documents the pattern) or go_walk (answered by a Go walk; its Cypher only documents the shape).
+             * @enum {string}
+             */
+            not_probed_reason?: "takes_params" | "inventory_backed" | "go_walk";
             /** @description The query parses and runs but returned no nodes and no rows — a dead query (missing edges, unpopulated rel table), not a pass. */
             empty?: boolean;
             /** @description Fixed category when a probe failed ("probe failed (see server logs)" or "probe timed out"); the raw engine error is logged, not returned. */
@@ -8927,6 +8948,8 @@ export interface operations {
                 q?: string;
                 /** @description Only these exact check ids, comma-separated (at most 200). */
                 checks?: string;
+                /** @description Only the findings of this score band (the latest enrichment's score_band). The clusters' instances then add up to GET /api/findings/summary's by_band count of the band, before the 500-cluster cap: Home's monitor tile opens band=monitor. An unenriched finding is in no band. */
+                band?: "page" | "high" | "pipeline" | "monitor";
                 /** @description Return only the worst N clusters (default and maximum 500). Does not affect `total_checks`. */
                 limit?: number;
             };

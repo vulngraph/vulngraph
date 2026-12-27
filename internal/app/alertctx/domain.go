@@ -213,14 +213,18 @@ type Findings struct {
 	Availability
 	Total      int
 	BySeverity map[string]int
+	// KnownExploited counts the known-exploited findings among Total.
+	KnownExploited int
 	// RuntimeAlerts counts the alert-only runtime sensor findings (ADR 103),
 	// which Total, BySeverity, MustFix and Top leave out: an alert is not an
 	// open critical finding to fix.
 	RuntimeAlerts int
-	MustFix       []FindingRef
-	Top           []FindingRef
-	// Truncated: more findings exist than were fetched, so Total and
-	// BySeverity are lower bounds.
+	// MustFix and Top are read from the fetched page, the worst first.
+	MustFix []FindingRef
+	Top     []FindingRef
+	// Truncated: more findings exist than were counted, so Total, BySeverity
+	// and KnownExploited are lower bounds. A full page counted in full
+	// (WithFindingCounts) is not truncated.
 	Truncated bool
 }
 

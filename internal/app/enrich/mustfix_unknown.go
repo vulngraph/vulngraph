@@ -24,6 +24,17 @@ const (
 // nothing else decides how urgent it is.
 const unknownThreatBelowFloor = "unknown: a behavioral threat detection whose family and severity earn no alerting floor; routine is not a valid verdict for a threat, and nothing else decides how urgent it is"
 
+// threatCoverageReason is the reason for a threat source's coverage finding:
+// it records a read that failed or a resource missing from inventory, not a
+// detection, so nothing about its resource decides how urgent it is, and what
+// the gap hides is unmeasured.
+func threatCoverageReason(f finding.Finding) string {
+	if regions := f.Metadata["guardduty_unread_regions"]; regions != "" {
+		return "unknown: GuardDuty could not be listed in full in " + regions + ", so threats there are unmeasured; this records a read that failed, not a threat detection"
+	}
+	return "unknown: this records a gap in what " + f.Source + " could read or inventory, not a threat detection, so what the gap hides is unmeasured"
+}
+
 // statedReason is reason, or unknownNoEvidence for a blank class without one.
 func statedReason(class, reason string) string {
 	if class == "" && reason == "" {

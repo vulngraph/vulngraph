@@ -153,11 +153,14 @@ type AssetResponse struct {
 	Owner *ownerResponse `json:"owner,omitempty"`
 	// ExposureTier is the asset's internet exposure from its fresh
 	// exposed_to_internet edges: confirmed|possible|none|unknown on the
-	// single-asset read ("unknown" when the edges could not be read). List rows
-	// carry only a claim, confirmed or possible, by the same rule; there an
-	// absent field is no claim, not "none". An absent field never means
-	// "none".
+	// single-asset read. List rows carry only a claim, confirmed or possible,
+	// by the same rule; there an absent field is no claim, not "none". An
+	// absent field never means "none".
 	ExposureTier string `json:"exposure_tier,omitempty"`
+	// ExposureUnknownReason, beside exposure_tier unknown on the single-asset
+	// read, says why (ExposureUnknown): a failed read is only one of them, and
+	// a row rewritten since the last sweep (rewritten) clears at the next.
+	ExposureUnknownReason string `json:"exposure_unknown_reason,omitempty"`
 	// InternetReach is the graph's internet reach, served beside ExposureTier
 	// on the single-asset read only: exposure_tier none grades the asset's own
 	// entry point, and an instance behind a load balancer the graph could not
@@ -268,13 +271,13 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	} else {
 		owner = &o
 	}
-	tier, err := h.svc.ExposureTier(r.Context(), a)
+	tier, why, err := h.svc.ExposureAssess(r.Context(), a)
 	if err != nil {
 		log.FromContext(r.Context()).Warn().Err(err).Str("asset_id", id).Msg("exposure tier lookup failed; reported unknown")
 	}
 	risk, riskKnown := h.riskFor(r.Context(), []string{id})
 	own := FoldPackageRisk(r.Context(), h.packageRisk, a, risk[id], riskKnown)
-	resp := ApplyAdvisoryCheck(r.Context(), h.advisories, a, NewDetailResponse(a, own, riskKnown, owner, tier))
+	resp := ApplyAdvisoryCheck(r.Context(), h.advisories, a, NewDetailResponse(a, own, riskKnown, owner, tier, why))
 	resp.InternetReach = ReadInternetReach(r.Context(), h.reach, a.ID)
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
@@ -282,13 +285,20 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 // NewDetailResponse is the single-asset read, GET /api/assets/{id}, shared
 // with the MCP get_asset_context tool: a with its finding risk (riskKnown false
 // when it could not be read), its resolved owner (nil when resolution failed,
-// which leaves owner out) and its exposure tier.
-func NewDetailResponse(a Asset, risk AssetRisk, riskKnown bool, owner *Ownership, exposureTier string) AssetResponse {
+// which leaves owner out) and its exposure tier, with why an unknown tier is
+// unknown (exposureWhy, Service.ExposureAssess).
+func NewDetailResponse(a Asset, risk AssetRisk, riskKnown bool, owner *Ownership, exposureTier string, exposureWhy ExposureUnknown) AssetResponse {
 	resp := toAssetResponse(a, risk, riskKnown)
 	if owner != nil {
 		resp.Owner = &ownerResponse{Team: owner.Team, Source: owner.Source, Confidence: owner.Confidence, Evidence: owner.Evidence}
 	}
 	resp.ExposureTier = exposureTier
+	if exposureTier == ExposureTierUnknown {
+		if exposureWhy == "" {
+			exposureWhy = ExposureUnknownReadFailed
+		}
+		resp.ExposureUnknownReason = string(exposureWhy)
+	}
 	return resp
 }
 

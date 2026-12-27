@@ -213,6 +213,9 @@ func runningLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	f := fc.Finding
 	switch kind {
 	case WhereKindPackage, WhereKindImage:
+		if kind == WhereKindImage && fc.SupplyChain == nil {
+			return imageRunningLine(fc)
+		}
 		return installsRunningLine(fc, scoped)
 	case WhereKindIaC:
 		if !fc.CodeLinksKnown {
@@ -442,6 +445,11 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 		return line(WherePossible, "possibly: a finding reports a public endpoint or grant, but its exposure is graded possible, not confirmed"+publicNote, resourceLinks(f)...)
 	case e.PossiblyExposed():
 		return line(WherePossible, "possibly: its settings allow internet access, but no path is confirmed"+publicNote, resourceLinks(f)...)
+	}
+	if kind == WhereKindImage && fc.SupplyChain == nil {
+		// No lineage is read for an image finding: its exposure is that of
+		// the workloads its installs read found running it.
+		return imageExposureLine(fc)
 	}
 	if shipped {
 		sc := fc.SupplyChain

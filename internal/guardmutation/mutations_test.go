@@ -43,6 +43,97 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestThreatCoverageIsNotAThreat", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/sources_threat_floor.go",
+		Old:  "\tif isThreatCoverage(f) {\n\t\treturn false\n\t}\n",
+		New:  "",
+		Why:  "a GuardDuty listing that failed is floored and classed as a behavioral threat detection",
+	},
+	{
+		Guard: "TestThreatCoverageIsNotAThreat", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/mustfix.go",
+		Old:  "\tif isThreatCoverage(f) {\n\t\treturn \"\", threatCoverageReason(f)\n\t}\n",
+		New:  "",
+		Why:  "a coverage gap's must-fix reason describes it as something other than a read that failed",
+	},
+	{
+		Guard: "TestWhere_ImageExposureIsItsWorkloads", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/where.go",
+		Old:  "\tif kind == WhereKindImage && fc.SupplyChain == nil {\n\t\t// No lineage is read",
+		New:  "\tif false {\n\t\t// No lineage is read",
+		Why:  "an image finding's exposure line claims a lineage read failed that was never attempted, denying the workloads the running line lists",
+	},
+	{
+		Guard: "TestWhere_BaseImageRunningAgreesWithTitle", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/where.go",
+		Old:  "\t\tif kind == WhereKindImage && fc.SupplyChain == nil {\n\t\t\treturn imageRunningLine(fc)",
+		New:  "\t\tif false {\n\t\t\treturn imageRunningLine(fc)",
+		Why:  "a base-image finding's running line counts the representative image, disagreeing with the title's count of the group",
+	},
+	{
+		Guard: "TestWhere_ImageTruncatedRunnersAreNotNone", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/where_image.go",
+		Old:  "\tcase !runnersComplete(*fc.Installs):\n",
+		New:  "\tcase false:\n",
+		Why:  "a workload list cut at its cap grades the image not exposed",
+	},
+	{
+		Guard: "TestListHandler_ServesDependentsKnown", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/domain_dependents.go",
+		Old:  "\tif f.SafetyClass == \"\" {\n\t\treturn false\n\t}\n",
+		New:  "",
+		Why:  "a list row whose dependents read failed serves 0 dependents as a measurement",
+	},
+	{
+		Guard: "TestNewDetailResponse_UnknownExposureSaysWhy", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t\tresp.ExposureUnknownReason = string(exposureWhy)\n",
+		New:  "\t\t_ = exposureWhy\n",
+		Why:  "exposure_tier unknown carries no reason, so a row rewritten since the last sweep reads as a failed read",
+	},
+	{
+		Guard: "TestGetGraphStats_QueryHealth", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_panels.go",
+		Old:  "\t\tif _, ok := h.exampleByID(q.Name); ok {\n",
+		New:  "\t\tif true {\n",
+		Why:  "query_health lists named queries run_cypher example_id cannot run",
+	},
+	{
+		Guard: "TestContext_FullPageIsCountedInFull", Pkg: "./internal/app/alertctx",
+		File: "internal/app/alertctx/sections.go",
+		Old:  "\t\tif idFull {\n",
+		New:  "\t\tif false {\n",
+		Why:  "get_alert_context's severity counts are the first 200 findings', read as the asset's",
+	},
+	{
+		Guard: "TestRunCypher_WorldOpenSecurityGroupsAreLoadedWhole", Pkg: "./internal/app/mcp",
+		File: "internal/app/explore/coverage.go",
+		Old:  "\tif worldOpenFilter.MatchString(text) {\n",
+		New:  "\tif false {\n",
+		Why:  "a query over world-open security groups, which the load rule always keeps, warns that the graph is short of them",
+	},
+	{
+		Guard: "TestCypherHandler_CarriesGraphCoverage", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/handler.go",
+		Old:  "\t\t\tPrunedCoverage(r.Context(), h.inventory, h.cypher, CoverageTypes(req.Query), assetsPageCount)...),\n",
+		New:  "\t\t\t[]string(nil)...),\n",
+		Why:  "the Explore page's Cypher count of a pruned type carries no coverage caveat, while MCP's does",
+	},
+	{
+		Guard: "TestPrivilegeHops_CountsDistinctRoles", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/blast_graph.go",
+		Old:  "\t\tif seenHop[hop] {\n\t\t\tcontinue\n\t\t}\n",
+		New:  "",
+		Why:  "a privilege edge read twice is listed twice, so can_assume counts it twice",
+	},
+	{
+		Guard: "TestClustersQuery_ScoreBand", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/clusters.go",
+		Old:  "\tif page.Band != \"\" {\n\t\tband = clusterBandCond\n\t}\n",
+		New:  "",
+		Why:  "band=monitor is not sent to the cluster read, so the 500 worst clusters hold none of the band and Home's tile opens a page of 0",
+	},
+	{
 		Guard: "TestWithStoredProvenance_FreshDeclarationKeysWin", Pkg: "./internal/app/correlate",
 		File: "internal/app/correlate/partial_provenance.go",
 		Old:  "edges[i] = freshDeclaration(mergeDuplicate(st, edges[i]), edges[i])",
@@ -6334,8 +6425,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCypherHandler_CarriesUnconfirmedAdminWarning", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/handler.go",
-		Old:  "Warnings:            cypherAnswerWarnings(r.Context(), h.cypher, req.Query),",
-		New:  "Warnings:            nil,",
+		Old:  "Warnings: append(cypherAnswerWarnings(r.Context(), h.cypher, req.Query),",
+		New:  "Warnings: append([]string(nil),",
 		Why:  "the REST cypher answer to an admin filter omits the principals whose admin is unconfirmed",
 	},
 	{
@@ -12758,8 +12849,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListFindingClusters_PagesByCursor", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_views.go",
-		Old:  "finding.ClusterPage{Offset: offset}",
-		New:  "finding.ClusterPage{}",
+		Old:  "finding.ClusterPage{Offset: offset, Band: band}",
+		New:  "finding.ClusterPage{Band: band}",
 		Why:  "list_finding_clusters' cursor reads the first page again, so the checks past the first page are unreachable",
 	},
 	{
@@ -12855,7 +12946,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestGetGraphStats_ComparesLoadedWithInventoryPerType", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/tools_graphstats.go",
+		File: "internal/app/explore/coverage.go",
 		Old:  "\treturn 0, fmt.Errorf(\"count cell %v (%T) is not a number\", v, v)\n",
 		New:  "\treturn 0, nil\n",
 		Why:  "a count cell of an unexpected type reads as 0 loaded, so a loaded type looks pruned",
@@ -12919,8 +13010,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestGetAssetContext_AssetBlockIsTheRESTDetail", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_asset_context.go",
-		Old:  "NewDetailResponse(a, risk, riskKnown, owner, tier)",
-		New:  "NewDetailResponse(a, risk, riskKnown || true, owner, tier)",
+		Old:  "NewDetailResponse(a, risk, riskKnown, owner, tier, why)",
+		New:  "NewDetailResponse(a, risk, riskKnown || true, owner, tier, why)",
 		Why:  "a failed finding-risk read serves finding_count 0 as a measurement, which reads as an asset with no findings",
 	},
 	{

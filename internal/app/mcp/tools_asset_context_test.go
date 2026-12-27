@@ -167,17 +167,35 @@ func TestGetAssetContext_KeysAreSnakeCase(t *testing.T) {
 
 type fakeAssetDetail struct {
 	ownerErr, tierErr error
+	why               asset.ExposureUnknown
 }
 
 func (f fakeAssetDetail) ResolveOwner(context.Context, asset.Asset, []string) (asset.Ownership, error) {
 	return asset.Ownership{Team: "payments", Source: asset.OwnerSourceCodeowners, Confidence: "high"}, f.ownerErr
 }
 
-func (f fakeAssetDetail) ExposureTier(context.Context, asset.Asset) (string, error) {
+func (f fakeAssetDetail) ExposureAssess(context.Context, asset.Asset) (string, asset.ExposureUnknown, error) {
 	if f.tierErr != nil {
-		return "unknown", f.tierErr
+		return "unknown", asset.ExposureUnknownReadFailed, f.tierErr
 	}
-	return asset.PublicAccessPossible, nil
+	if f.why != "" {
+		return asset.ExposureTierUnknown, f.why, nil
+	}
+	return asset.PublicAccessPossible, "", nil
+}
+
+// An unknown exposure tier says why: a row rewritten since the last sweep is
+// not a failed read.
+func TestGetAssetContext_UnknownExposureSaysWhy(t *testing.T) {
+	for _, why := range []asset.ExposureUnknown{asset.ExposureUnknownRewritten, asset.ExposureUnknownNoSweep, asset.ExposureUnknownNotEvaluated} {
+		h := newHandler().WithAssetDetail(fakeAssetDetail{why: why}, fakeAssetRisk{})
+		a := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "i-1"}))["asset"].(map[string]any)
+		require.Equal(t, "unknown", a["exposure_tier"])
+		require.Equal(t, string(why), a["exposure_unknown_reason"])
+	}
+	h := newHandler().WithAssetDetail(fakeAssetDetail{}, fakeAssetRisk{})
+	a := fencedBody(t, callTool(t, viewerCtx(), h, "get_asset_context", map[string]any{"asset_id": "i-1"}))["asset"].(map[string]any)
+	require.NotContains(t, a, "exposure_unknown_reason", "a graded tier carries no reason")
 }
 
 type fakeAssetRisk struct{ err error }

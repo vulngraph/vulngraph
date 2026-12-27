@@ -150,6 +150,23 @@ test("the at-risk headline is the server-side total, not the page size", async (
   expect(screen.getByText("5,500")).toBeInTheDocument();
 });
 
+// 21 rows returned for one provider draw 12 chips: the section says it shows
+// the 12 it draws, as the provider card below it does, never the 21.
+test("the at-risk section says how many it shows, the chips it draws", async () => {
+  const items = Array.from({ length: 21 }, (_, i) => ({
+    id: `i-${i}`, name: `host-${i}`, type: "ec2_instance", provider: "aws", region: "eu-west-1", max_score: 95 - i, finding_count: 1,
+  }));
+  useCost(meHandler("viewer"), costStatusHandler(false), connectorsHandler,
+    http.get("/api/findings/cost-at-risk", () => HttpResponse.json({
+      min_score: SCORE_THRESHOLDS.high, total: 21, returned: 21, by_type: { ec2_instance: 21 }, by_provider: { aws: 21 },
+      cost_bearing_types: ["ec2_instance"], items,
+    })));
+  renderApp("/investigate/cost");
+  expect(await screen.findByText(/Showing the 12 worst, at most 12 per provider\./)).toBeInTheDocument();
+  expect(screen.queryByText(/Showing the 21 worst/)).not.toBeInTheDocument();
+  expect(screen.getByText(/· showing 12/)).toBeInTheDocument();
+});
+
 test("a permission denial is reported as a denial, never as 'no anomalies'", async () => {
   useCost(meHandler("viewer"), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
 

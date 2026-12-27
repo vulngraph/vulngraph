@@ -37,10 +37,21 @@ func (c *perTypeCypher) RunCypher(_ context.Context, q string, _, _ int) (explor
 }
 
 func TestQueryTypes(t *testing.T) {
-	require.Equal(t, []string{"security_group", "ec2_instance", "elastic_ip"}, queryTypes(
+	require.Equal(t, []string{"security_group", "ec2_instance", "elastic_ip"}, explore.QueryTypes(
 		"MATCH (a:Asset {type:'security_group'}) WHERE a.type = \"ec2_instance\" OR a.type IN ['elastic_ip', 'internet'] RETURN count(a)"),
 		"literals, IN lists, first occurrence order, sentinels left out")
-	require.Empty(t, queryTypes("MATCH (r:IamRole) RETURN count(r)"))
+	require.Empty(t, explore.QueryTypes("MATCH (r:IamRole) RETURN count(r)"))
+}
+
+// The load rule always keeps a world-open security group, so a query filtered
+// to them reads every one and carries no coverage warning.
+func TestRunCypher_WorldOpenSecurityGroupsAreLoadedWhole(t *testing.T) {
+	cy := &perTypeCypher{loaded: map[string]int64{"security_group": 298}, rows: []map[string]any{{"n": int64(12)}}}
+	h := cypherHandler(cy).WithAssetSummary(typeSummary{})
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (sg:Asset {type: 'security_group'}) WHERE sg.public_tier = 1 RETURN count(sg) AS n"})
+	require.NotContains(t, out, "warnings", "every world-open security group is loaded")
+	out = toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (sg:Asset {type: 'security_group'}) WHERE sg.public_tier = 0 RETURN count(sg) AS n"})
+	require.Contains(t, out, "warnings", "a filter the load rule does not keep whole still warns")
 }
 
 // A count of a type the load rule prunes says how much of the inventory the

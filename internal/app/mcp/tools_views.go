@@ -48,9 +48,11 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			"per group its title, severity, source, remediation (only when every instance shares one fix; remediation_differs is true when they differ), top_finding_id (the highest-scored instance), worst score and band, how many findings (instances) on how many resources, " +
 			"whether it is known exploited, and when it was last detected. total_checks (and total) is the true number of cluster rows (a privilege-escalation check is split per granting policy statement, granted_by, so it counts once per grant); " +
 			"truncated true means more checks exist than items: page on with cursor (next_cursor of the previous page, present while more remain). The counts come first. " +
-			"Optional source narrows it. Not available to a credential limited to some accounts: the groups cover the whole estate.",
+			"Optional source narrows it. Optional band (page, high, pipeline or monitor) keeps only the findings of that score band, as the Findings page's band=monitor link from Home does: its groups' instances add up to get_findings_summary's by_band count of the band. " +
+			"Not available to a credential limited to some accounts: the groups cover the whole estate.",
 		InputSchema: objSchema(map[string]any{
 			"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical); an unknown source is refused with the known ones"),
+			"band":   strProp("only the findings of this score band: page, high, pipeline or monitor"),
 			"limit":  intProp(fmt.Sprintf("max checks returned (1-%d, default %d)", maxRowLimit, defaultRowLimit)),
 			"cursor": strProp("next_cursor of the previous page"),
 		}),
@@ -60,6 +62,13 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
 			if err := enumArg(args, "source", finding.KnownSources()); err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			band, err := optionalString(args, "band")
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			if err := enumArg(args, "band", finding.ClusterBands()); err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
 			limit, err := rowLimit(args)
@@ -74,14 +83,14 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
-			clusters, total, err := r.Clusters(ctx, finding.Filter{Source: source, Limit: limit}, finding.ClusterPage{Offset: offset})
+			clusters, total, err := r.Clusters(ctx, finding.Filter{Source: source, Limit: limit}, finding.ClusterPage{Offset: offset, Band: band})
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
 			if len(clusters) == 0 && offset > 0 {
 				// The total rides on the rows, so a page past the end has
 				// none: read it from the first row instead of reporting 0.
-				_, total, err = r.Clusters(ctx, finding.Filter{Source: source, Limit: 1}, finding.ClusterPage{})
+				_, total, err = r.Clusters(ctx, finding.Filter{Source: source, Limit: 1}, finding.ClusterPage{Band: band})
 				if err != nil {
 					return nil, fmt.Errorf("list_finding_clusters: %w", err)
 				}

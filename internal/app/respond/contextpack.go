@@ -185,11 +185,15 @@ type BlastSummary struct {
 	LowerBound string
 	// RiskKnown says the walk's assets had their finding rollup read: false
 	// leaves TopReachable empty and every AssetRef.Score at an unread 0.
-	RiskKnown    bool
-	ByType       map[string]int
-	CanAssume    []string   // "src -> dst" can_assume / can_escalate_to edges, capped
-	TopReachable []AssetRef // top-5 reachable assets by their worst finding score
-	Truncated    bool
+	RiskKnown bool
+	ByType    map[string]int
+	CanAssume []string // distinct "src -> dst" can_assume / can_escalate_to edges, capped
+	// CanAssumeRoles counts the distinct roles those edges reach, over every
+	// edge; CanAssumeTruncated says CanAssume stopped at its cap.
+	CanAssumeRoles     int
+	CanAssumeTruncated bool
+	TopReachable       []AssetRef // top-5 reachable assets by their worst finding score
+	Truncated          bool
 
 	// GraphAssets and GraphEdges are the raw BFS result — populated only when
 	// assembled for the finding-detail UI (findingctx). Nil in the reasoning path

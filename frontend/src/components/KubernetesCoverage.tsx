@@ -60,6 +60,21 @@ export function ClusterCoverageBanner({ assetId, assetType }: { assetId: string;
 // UncoveredClusters lists the managed clusters no Kubernetes connector reads
 // inside, for the Connectors and Posture pages. Nothing renders while every
 // cluster is covered.
+// groupByGuidance groups clusters by their reason and guidance, in the order
+// each group first appears, so each paragraph is said once.
+export function groupByGuidance(rows: KubernetesCoverageRow[]): { reason: string; guidance: string; rows: KubernetesCoverageRow[] }[] {
+  const groups = new Map<string, { reason: string; guidance: string; rows: KubernetesCoverageRow[] }>();
+  for (const r of rows) {
+    const reason = r.reason ?? "";
+    const guidance = r.guidance ?? "";
+    const key = `${reason}\u0000${guidance}`;
+    const g = groups.get(key) ?? { reason, guidance, rows: [] };
+    g.rows.push(r);
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
 export function UncoveredClusters() {
   const q = useKubernetesCoverage({ uncovered: true });
   if (q.isPending) return null;
@@ -80,21 +95,30 @@ export function UncoveredClusters() {
         workload inventory: no Kubernetes connector reads inside {q.data.uncovered === 1 ? "it" : "them"}, so their
         workloads, pods, RBAC and images are unknown, not absent.
       </p>
-      <ul className="mt-2 space-y-1.5">
-        {rows.map((r) => (
-          <li key={r.cluster_id}>
-            <Link to="/investigate/assets/$id" params={{ id: r.cluster_id }} className="font-medium underline">
-              {r.name || r.cluster_id}
-            </Link>{" "}
-            <span className="text-text-3">
-              {CLUSTER_KIND[r.type] ?? r.type}
-              {r.account_id ? ` · ${r.account_id}` : ""}
-              {r.region ? ` · ${r.region}` : ""}
-            </span>
-            : {r.reason}. <span className="text-text-2">{r.guidance}</span>
-          </li>
-        ))}
-      </ul>
+      {/* Clusters sharing a reason and guidance are one group: the guidance is
+          a paragraph, and the same one under each of sixteen EKS clusters
+          buried the controls below it. */}
+      {groupByGuidance(rows).map((g) => (
+        <div key={`${g.reason}\u0000${g.guidance}`} className="mt-2">
+          <p>
+            {g.reason}. <span className="text-text-2">{g.guidance}</span>
+          </p>
+          <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+            {g.rows.map((r) => (
+              <li key={r.cluster_id}>
+                <Link to="/investigate/assets/$id" params={{ id: r.cluster_id }} className="font-medium underline">
+                  {r.name || r.cluster_id}
+                </Link>{" "}
+                <span className="text-text-3">
+                  {CLUSTER_KIND[r.type] ?? r.type}
+                  {r.account_id ? ` · ${r.account_id}` : ""}
+                  {r.region ? ` · ${r.region}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
       {q.data.truncated && <p className="mt-1">More clusters exist than were read; the list is incomplete.</p>}
     </section>
   );

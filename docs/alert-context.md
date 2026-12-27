@@ -69,8 +69,10 @@ latter. Treat `blast_radius.count: 0` as meaningful only when
 
 At most 10 identifiers, 5 expanded assets, 5 matches per identifier, 5 entries
 per top list, 10 asset types in `by_type`. `truncated: true` means something was
-cut: a list, the blast-radius walk, or the findings fetch (counts are then lower
-bounds). `blast_radius.lower_bound: true` means the count is a floor even when
+cut: a list, the blast-radius walk, or the findings count (counts are then lower
+bounds). The findings `total`, `by_severity` and `known_exploited` count every open
+finding on the asset, past the 200 fetched for `top` and `must_fix`, so they match
+`investigate_resource`; they are lower bounds only when that count could not be read. `blast_radius.lower_bound: true` means the count is a floor even when
 nothing was cut: the walk holds an AWS IAM role or user, whose data-plane access and
 assume grants on roles outside the inventory are not modelled
 (`lower_bound_reason` names this), and the `summary` says "blast radius at least N
@@ -113,7 +115,7 @@ Abridged response:
     {"asset": {"id": "i-0123456789abcdef0", "type": "ec2_instance", "environment": "prod", "risk_score": 71},
      "exposure": {"known": true, "exposed_to_internet": true, "exposure_tier": "confirmed"},
      "blast_radius": {"known": true, "count": 14, "by_type": {"rds_instance": 2}, "top_reachable": [], "risk_known": true, "truncated": false, "lower_bound": false},
-     "findings": {"known": true, "total": 5, "by_severity": {"critical": 1, "high": 2}, "must_fix": [], "top": [], "truncated": false},
+     "findings": {"known": true, "total": 5, "by_severity": {"critical": 1, "high": 2}, "known_exploited": 0, "must_fix": [], "top": [], "truncated": false},
      "summary": "ec2_instance web-1 (aws, 123456789012, eu-west-1, env prod); risk score 71/100; directly exposed to the internet; blast radius 14 assets; 5 open findings (1 critical, 2 high)."}
   ],
   "omitted_assets": []

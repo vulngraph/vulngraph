@@ -35,6 +35,20 @@ type FindingLister interface {
 	List(ctx context.Context, f finding.Filter) ([]finding.Finding, error)
 }
 
+// FindingCounter counts a resource's open findings past the fetched page.
+// finding.Service implements it.
+type FindingCounter interface {
+	OpenCountsByResource(ctx context.Context, resourceID string) (finding.ResourceCounts, error)
+}
+
+// WithFindingCounts counts an asset's findings in full when the fetched page
+// is full, so total and by_severity are the asset's own, as investigate_resource
+// states them; without it they are the page's, a lower bound.
+func (s *Service) WithFindingCounts(c FindingCounter) *Service {
+	s.counts = c
+	return s
+}
+
 // PropagatedScores reads the post-BFS risk scores the graph engine serves; the
 // ClickHouse asset row only holds the pre-propagation score. An id missing from
 // the result is not held by the engine.
@@ -47,6 +61,7 @@ type Service struct {
 	assets   Assets
 	blast    BlastWalker
 	findings FindingLister
+	counts   FindingCounter   // nil: a full page's counts are a lower bound
 	scores   PropagatedScores // nil: every asset reports its stored score
 	risk     RiskReader       // nil: top_reachable is unranked and risk_known false
 	owners   OwnerResolver    // nil: every owner is unknown

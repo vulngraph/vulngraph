@@ -9,9 +9,13 @@ import (
 )
 
 // ResourceCounts counts one resource's open findings: the set List returns
-// for its ResourceID, counted rather than paged.
+// for its ResourceID, counted rather than paged. Total, Critical and KEV
+// count every open finding; Alerts counts the alert-only ones among them
+// (Finding.AlertOnly), and BySeverity counts the others by severity.
 type ResourceCounts struct {
 	Total, Critical, KEV int
+	Alerts               int
+	BySeverity           map[Severity]int
 }
 
 // openCountsByResource counts a resource's open findings by severity and
@@ -23,9 +27,14 @@ type ResourceCounts struct {
 // stale rows linger. The enrichment side is scoped to the same candidates, so
 // neither aggregates the table. Args: the resource id three times, in text
 // order (candidates, latest resource, enrichment scope).
-const openCountsByResource = `SELECT count() AS total, countIf(f.sev = 'critical') AS critical, countIf(fe.kev != 0) AS kev
+const openCountsByResource = `SELECT count() AS total, countIf(f.sev = 'critical') AS critical, countIf(fe.kev != 0) AS kev,
+		countIf(f.alert) AS alerts,
+		countIf(NOT f.alert AND f.sev = 'critical') AS sev_critical, countIf(NOT f.alert AND f.sev = 'high') AS sev_high,
+		countIf(NOT f.alert AND f.sev = 'medium') AS sev_medium, countIf(NOT f.alert AND f.sev = 'low') AS sev_low,
+		countIf(NOT f.alert AND f.sev = 'info') AS sev_info
 	FROM (
-		SELECT id, argMax(severity, synced_at) AS sev
+		SELECT id, argMax(severity, synced_at) AS sev,
+			argMax(source, synced_at) = '` + AlertOnlySource + `' OR startsWith(id, '` + AlertOnlyIDPrefix + `') AS alert
 		FROM findings WHERE id IN (SELECT id FROM findings WHERE resource_id = ?)
 		GROUP BY id
 		HAVING argMax(resource_id, synced_at) = ?
@@ -42,12 +51,12 @@ const openCountsByResource = `SELECT count() AS total, countIf(f.sev = 'critical
 func (r *CHRepo) OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var total, critical, kev uint64
+	var total, critical, kev, alerts, sevCritical, sevHigh, sevMedium, sevLow, sevInfo uint64
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		if !rows.Next() {
 			return fmt.Errorf("no count row")
 		}
-		if err := rows.Scan(&total, &critical, &kev); err != nil {
+		if err := rows.Scan(&total, &critical, &kev, &alerts, &sevCritical, &sevHigh, &sevMedium, &sevLow, &sevInfo); err != nil {
 			return fmt.Errorf("scan: %w", err)
 		}
 		return rows.Err()
@@ -55,5 +64,11 @@ func (r *CHRepo) OpenCountsByResource(ctx context.Context, resourceID string) (R
 	if err != nil {
 		return ResourceCounts{}, fmt.Errorf("OpenCountsByResource: %w", err)
 	}
-	return ResourceCounts{Total: int(total), Critical: int(critical), KEV: int(kev)}, nil
+	by := map[Severity]int{}
+	for sev, n := range map[Severity]uint64{SeverityCritical: sevCritical, SeverityHigh: sevHigh, SeverityMedium: sevMedium, SeverityLow: sevLow, SeverityInfo: sevInfo} {
+		if n > 0 {
+			by[sev] = int(n)
+		}
+	}
+	return ResourceCounts{Total: int(total), Critical: int(critical), KEV: int(kev), Alerts: int(alerts), BySeverity: by}, nil
 }

@@ -25,6 +25,18 @@ const RISK_TITLE =
 const FINDINGS_TITLE =
   "Open findings on the asset, and the distinct issues among them after deduplicating by CVE. A + means at least that many.";
 
+// rankTailCaption describes a ranked order with a tail as the server orders
+// it (asset service_list_tail.go): Riskiest ranks by the worst finding's
+// score and its tail by the stored risk, highest first and unscored last;
+// Most findings ranks by finding count and its tail is newest first.
+export function rankTailCaption(order: "risk" | "findings", scope: string, truncated: boolean): string {
+  const head = order === "risk" ? "riskiest first (by the worst open finding's score)" : "most open findings first";
+  const tail = order === "risk" ? "by stored risk, highest first, with unscored assets last" : "newest first";
+  return truncated
+    ? `Ranked from ${scope}, ${head}; the ranking stopped there, so every other asset, scored or not, follows ${tail}.`
+    : `Ranked from ${scope}, ${head}; the other filters narrow within those. Assets with no open findings follow, ${tail}.`;
+}
+
 export function Assets() {
   const { location } = useRouterState();
   const navigate = useNavigate();
@@ -107,9 +119,7 @@ export function Assets() {
       {ranked && (
         <p className="mb-2 text-[11px] text-text-3" role="note">
           {withTail
-            ? first?.rank_truncated
-              ? `Ranked from ${rankScopeLabel(view)}, worst first; the ranking stopped there, so every other asset, scored or not, follows newest first.`
-              : `Ranked from ${rankScopeLabel(view)}, worst first; the other filters narrow within those. Assets with no open findings follow, newest first.`
+            ? rankTailCaption(view.sort === "findings" ? "findings" : "risk", rankScopeLabel(view), !!first?.rank_truncated)
             : first?.rank_truncated
               ? `Limited to ${rankScopeLabel(view)}: the ranking stopped there, so an asset ranked below them is not shown even when it matches the other filters.`
               : `Ranked from ${rankScopeLabel(view)}; the other filters narrow within those, and assets with no open findings are not ranked.`}

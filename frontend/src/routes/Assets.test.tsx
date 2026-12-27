@@ -418,7 +418,21 @@ test("the plain page opens worst risk first, and says the unscored assets follow
   renderApp("/investigate/assets");
   expect(await screen.findByText("web")).toBeInTheDocument();
   expect(sorts[0]).toBe("risk");
-  expect(screen.getByText(/Assets with no open findings follow, newest first/)).toBeInTheDocument();
+  expect(screen.getByText(/Assets with no open findings follow, by stored risk, highest first, with unscored assets last/)).toBeInTheDocument();
+});
+
+// The caption says the order the server gives each ranked sort: only the
+// findings order's tail is newest first, and it ranks by count, not "worst".
+test("the ranking caption names each ranked sort's own order", async () => {
+  const { rankTailCaption } = await import("./Assets");
+  const risk = rankTailCaption("risk", "the top 2,000", true);
+  expect(risk).toContain("riskiest first");
+  expect(risk).toContain("follows by stored risk, highest first, with unscored assets last");
+  expect(risk).not.toContain("newest first");
+  const findings = rankTailCaption("findings", "the top 2,000", true);
+  expect(findings).toContain("most open findings first");
+  expect(findings).toContain("follows newest first");
+  expect(findings).not.toContain("worst");
 });
 
 test("the URL sort param still picks another order", async () => {

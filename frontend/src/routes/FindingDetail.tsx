@@ -3,7 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import {
   useAssetLocations, useBelief, useEscalationPaths, useFinding,
 } from "../lib/queries";
-import { detectionRows, emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
+import { canAssumeText, detectionRows, emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
 import { BackLink, Card, DetailSkeleton, ErrorNote, KevBadge, ScoreBadge, SeverityBadge } from "../components/ui";
 import { MustFixBadge } from "../components/MustFixBadge";
 import { BeliefPanel } from "../components/BeliefPanel";
@@ -270,8 +270,8 @@ export function FindingDetail() {
                     <span className="tabular-nums text-text-2">{count}</span>
                   </div>
                 ))}
-                {f.blast.can_assume && f.blast.can_assume.length > 0 && (
-                  <div className="mt-1 text-[11px] text-amber">Can assume {f.blast.can_assume.length} role{f.blast.can_assume.length !== 1 ? "s" : ""}</div>
+                {canAssumeText(f.blast) && (
+                  <div className="mt-1 text-[11px] text-amber">{canAssumeText(f.blast)}</div>
                 )}
               </div>
             )}

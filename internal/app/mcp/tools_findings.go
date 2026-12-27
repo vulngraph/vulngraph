@@ -49,6 +49,7 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"scores are rewritten while findings are re-scored, so a sort=score walk can skip or repeat rows, and a page that says score_order_moved true means this walk's pages do not add up to the set. " +
 			"count is the rows on this page, never the size of the set. " +
 			"A page over the response cap is shortened: response_truncated says how many rows were kept, count is then those rows, and next_cursor is left out (next_cursor_dropped) because it would skip the dropped rows, so follow its how_to_page rather than stopping. " +
+			"dependents is present only when dependents_known is true: false means NOT MEASURED (the read failed, or the graph does not model what depends on that type), never 'nothing depends on it'; dependents_lower_bound true means at least that many. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),

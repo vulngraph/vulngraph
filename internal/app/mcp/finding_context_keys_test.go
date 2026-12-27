@@ -106,6 +106,8 @@ func jsonLeafValues(t *testing.T, v any) map[string]any {
 var oldFindingContextKeys = map[string]string{
 	"$.Blast.ByType.x":                         "$.blast.by_type.x",
 	"$.Blast.CanAssume[]":                      "$.blast.can_assume[]",
+	"$.Blast.CanAssumeRoles":                   "$.blast.can_assume_roles",
+	"$.Blast.CanAssumeTruncated":               "$.blast.can_assume_truncated",
 	"$.Blast.Count":                            "$.blast.count",
 	"$.Blast.GraphAssetsTotal":                 "$.blast.graph_assets_total",
 	"$.Blast.GraphAssetsTruncated":             "$.blast.graph_assets_truncated",

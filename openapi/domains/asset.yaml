@@ -611,7 +611,21 @@ components:
             unreadable edge or sweep record, a type no rule evaluates, a resource the collector
             could not grade, or a stale or missing sweep. An edge with no tier counts as possible.
             It grades the asset's own entry point only: `none` never means unreachable through a
-            load balancer in front of it, which internet_reach states.
+            load balancer in front of it, which internet_reach states. exposure_unknown_reason says
+            why a single-asset `unknown` is unknown.
+        exposure_unknown_reason:
+          type: string
+          enum: [read_failed, not_in_inventory, not_evaluated, claimed, no_sweep, ephemeral_gone, new_asset, rewritten]
+          description: >-
+            Beside exposure_tier `unknown` on the single-asset read, why it is unknown. Only
+            `read_failed` is a failed read. `not_in_inventory`: no asset row names it.
+            `not_evaluated`: no exposure rule grades its type. `claimed`: its own metadata claims an
+            exposure, or that it could not be graded, which no edge draws. `no_sweep`: no full
+            correlation sweep completed within the freshness window. `ephemeral_gone`: a pod,
+            container or job dead by the sweep's view. `new_asset`: first seen after the sweep's
+            view. `rewritten`: seen before the sweep's view but written again after it, so the sweep
+            did not evaluate what it now says; it clears at the next sweep and recurs after each
+            collection. Absent whenever exposure_tier is not `unknown`.
         internet_reach:
           type: object
           description: >-

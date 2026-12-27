@@ -109,8 +109,12 @@ func TestParseCheckFilters(t *testing.T) {
 		t.Run(tc.query, func(t *testing.T) {
 			q, err := url.ParseQuery(tc.query)
 			require.NoError(t, err)
+			clusters := func(q url.Values) (Filter, error) {
+				f, _, err := ParseClusterFilter(q)
+				return f, err
+			}
 			for name, parse := range map[string]func(url.Values) (Filter, error){
-				"list": ParseListFilter, "clusters": ParseClusterFilter,
+				"list": ParseListFilter, "clusters": clusters,
 			} {
 				f, err := parse(q)
 				if tc.wantErr {

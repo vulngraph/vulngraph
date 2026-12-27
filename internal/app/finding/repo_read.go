@@ -410,6 +410,8 @@ const summaryLatestRows = `SELECT sev,band,owner,env,mfc,safe,counted,count() FR
  ) fe ON legacy.id=fe.id
 ) GROUP BY sev,band,owner,env,mfc,safe,counted`
 
+// clustersLatestRows is the unfiltered cluster read; its one %s is the score
+// band filter on the joined enrichment (clusterBandCond), "" for none.
 const clustersLatestRows = `SELECT check_id,
  argMin(title,` + topInstanceKey + `),min(title),max(title),min(reverse(title)),max(reverse(title)),argMin(severity,` + topInstanceKey + `),source,argMin(remediation,` + topInstanceKey + `),uniqExact(remediation),` + topFindingIDExpr + `,max(score),
  argMin(score_band,` + topInstanceKey + `),count(),uniqExact(resource_id),max(known_exploited),max(detected_at),
@@ -425,5 +427,5 @@ const clustersLatestRows = `SELECT check_id,
   WHERE resolved_at<toDateTime('2000-01-01 00:00:00') AND ` + NotAlertOnlyCond + `
  ) legacy LEFT JOIN (
   SELECT id,score,score_band,known_exploited FROM finding_enrichment FINAL
- ) fe ON legacy.id=fe.id
+ ) fe ON legacy.id=fe.id%s
  ) GROUP BY source,check_id,granted_by ORDER BY max(score) DESC,count() DESC,source,check_id,granted_by LIMIT ? OFFSET ?`

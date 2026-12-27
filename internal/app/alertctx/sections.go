@@ -70,12 +70,16 @@ func (s *Service) fill(ctx context.Context, wg *sync.WaitGroup, sem chan struct{
 		}
 	}
 	spawn(ctx, wg, sem, "findings", onFindingsFail, func() string {
-		list, truncated, err := s.assetFindings(ctx, a)
+		list, idFull, nameFull, err := s.assetFindings(ctx, a)
 		if err != nil {
 			log.FromContext(ctx).Error().Err(err).Str("asset_id", a.ID).Msg("alertctx: findings lookup failed")
 			return failFindings
 		}
+		truncated := idFull || nameFull
 		ac.Findings = summarizeFindings(list, truncated)
+		if idFull {
+			s.countInFull(ctx, a, list, nameFull, &ac.Findings)
+		}
 		if isIdentity(a.Type) {
 			p := summarizePrivileges(a, list, truncated)
 			ac.Privileges = &p
@@ -116,18 +120,18 @@ func spawn(ctx context.Context, wg *sync.WaitGroup, sem chan struct{}, name stri
 const nameKeyedSource = "aws_guardduty"
 
 // assetFindings lists open findings for the asset by id, plus name-keyed
-// GuardDuty findings for IAM principals. truncated is true when the fetch limit
-// was reached.
-func (s *Service) assetFindings(ctx context.Context, a asset.Asset) ([]finding.Finding, bool, error) {
-	list, err := s.findings.List(ctx, finding.Filter{ResourceID: a.ID, SortByScore: true, Limit: findingsFetchLimit})
+// GuardDuty findings for IAM principals. idFull and nameFull are true when
+// either read reached the fetch limit.
+func (s *Service) assetFindings(ctx context.Context, a asset.Asset) (list []finding.Finding, idFull, nameFull bool, err error) {
+	list, err = s.findings.List(ctx, finding.Filter{ResourceID: a.ID, SortByScore: true, Limit: findingsFetchLimit})
 	if err != nil {
-		return nil, false, fmt.Errorf("findings by id: %w", err)
+		return nil, false, false, fmt.Errorf("findings by id: %w", err)
 	}
-	truncated := len(list) >= findingsFetchLimit
+	idFull = len(list) >= findingsFetchLimit
 	if (a.Type == "iam_user" || a.Type == "iam_role") && a.Name != "" && a.Name != a.ID {
 		named, err := s.findings.List(ctx, finding.Filter{ResourceID: a.Name, Source: nameKeyedSource, SortByScore: true, Limit: findingsFetchLimit})
 		if err != nil {
-			return nil, false, fmt.Errorf("findings by name: %w", err)
+			return nil, false, false, fmt.Errorf("findings by name: %w", err)
 		}
 		have := make(map[string]bool, len(list))
 		for _, f := range list {
@@ -138,9 +142,49 @@ func (s *Service) assetFindings(ctx context.Context, a asset.Asset) ([]finding.F
 				list = append(list, f)
 			}
 		}
-		truncated = truncated || len(named) >= findingsFetchLimit
+		nameFull = len(named) >= findingsFetchLimit
 	}
-	return list, truncated, nil
+	return list, idFull, nameFull, nil
+}
+
+// countInFull replaces a full page's lower-bound counts with the asset's own
+// (finding.ResourceCounts, the counts investigate_resource states), plus the
+// name-keyed findings listed beside them. MustFix and Top stay the page's.
+// Without a counter, or when the count fails, the page's counts stand as the
+// lower bound they say they are.
+func (s *Service) countInFull(ctx context.Context, a asset.Asset, list []finding.Finding, nameFull bool, f *Findings) {
+	if s.counts == nil {
+		return
+	}
+	c, err := s.counts.OpenCountsByResource(ctx, a.ID)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("alertctx: findings count failed; page counts are a lower bound")
+		return
+	}
+	by := map[string]int{}
+	for sev, n := range c.BySeverity {
+		by[string(sev)] = n
+	}
+	total, alerts, kev := c.Total-c.Alerts, c.Alerts, c.KEV
+	for _, x := range list {
+		if x.ResourceID == a.ID {
+			continue
+		}
+		if x.AlertOnly() {
+			alerts++
+			continue
+		}
+		total++
+		by[string(x.Severity)]++
+		if x.KnownExploited {
+			kev++
+		}
+	}
+	// The count is read after the page; a finding resolved between them can
+	// leave it below what the page holds, which is never a total.
+	f.Total = max(total, f.Total)
+	f.BySeverity, f.KnownExploited, f.RuntimeAlerts = by, kev, alerts
+	f.Truncated = nameFull
 }
 
 // reachRisk reads the walk's assets' finding rollup; nil when there is no
@@ -229,6 +273,9 @@ func summarizeFindings(list []finding.Finding, truncated bool) Findings {
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Score > sorted[j].Score })
 	for _, x := range sorted {
 		f.BySeverity[string(x.Severity)]++
+		if x.KnownExploited {
+			f.KnownExploited++
+		}
 		if x.MustFixClass == "must_fix" && len(f.MustFix) < MaxTop {
 			f.MustFix = append(f.MustFix, findingRef(x))
 		}

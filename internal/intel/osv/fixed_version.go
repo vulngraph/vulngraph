@@ -33,25 +33,20 @@ func (v Vuln) FixedVersion(p Package) string {
 		entryContains := false
 		for _, r := range a.Ranges {
 			order := versionOrder(a.Package.Ecosystem, r.Type)
+			// An ecosystem with no ordering at all attributes a one-interval
+			// range wherever it starts (singleInterval).
+			unordered := order == nil
 			// The PyPI ordering covers plain releases only; a range naming any
-			// other version keeps the unordered rule below.
+			// other version keeps the unordered rule below, from 0 only.
 			if order != nil && a.Package.Ecosystem == "PyPI" && !allOrderable(r.Events, p.Version, order) {
 				order = nil
 			}
 			if order == nil {
-				// OSV already matched this package version. Without a local ordering
-				// only a single all-versions-before-fixed interval is attributable.
-				if r.Type != "ECOSYSTEM" || len(r.Events) != 2 {
+				fix, ok := singleInterval(r.Type, r.Events, a.Versions, unordered)
+				if !ok || (opaqueFix != "" && opaqueFix != fix) {
 					return ""
 				}
-				intro, fix := r.Events[0], r.Events[1]
-				if fix.Introduced == "0" {
-					intro, fix = fix, intro
-				}
-				if intro != (rangeEvent{Introduced: "0"}) || fix.Fixed == "" || fix != (rangeEvent{Fixed: fix.Fixed}) || (opaqueFix != "" && opaqueFix != fix.Fixed) {
-					return ""
-				}
-				opaqueFix = fix.Fixed
+				opaqueFix = fix
 				continue
 			}
 			ranges, ok := orderedFixIntervals(r.Events, order)
@@ -103,6 +98,33 @@ func (v Vuln) FixedVersion(p Package) string {
 		}
 	}
 	return candidate
+}
+
+// singleInterval returns the fix of a range that is exactly one interval,
+// [introduced, fixed), read without a version ordering. OSV already matched
+// the installed version, and a range of one interval can have matched it only
+// there, so its fixed event is the fix. [0, fixed) always qualifies. An
+// interval starting above 0 qualifies only for an ecosystem with no ordering
+// at all (anyStart: Alpine, Maven, ...) and an entry listing no versions,
+// since a listed version below the interval may be what matched: Alpine's
+// openssl [3.5.0, 3.5.7-r0) names 3.5.7-r0 for 3.5.5-r0. Anything else (more
+// events, a last_affected or limit end, a commit range) names no fix.
+func singleInterval(typ string, events []rangeEvent, listed []string, anyStart bool) (string, bool) {
+	if typ != "ECOSYSTEM" || len(events) != 2 {
+		return "", false
+	}
+	intro, fix := events[0], events[1]
+	if fix.Introduced != "" {
+		intro, fix = fix, intro
+	}
+	if intro.Introduced == "" || intro != (rangeEvent{Introduced: intro.Introduced}) ||
+		fix.Fixed == "" || fix != (rangeEvent{Fixed: fix.Fixed}) || fix.Fixed == intro.Introduced {
+		return "", false
+	}
+	if intro.Introduced != "0" && (!anyStart || len(listed) > 0) {
+		return "", false
+	}
+	return fix.Fixed, true
 }
 
 type compareVersions func(a, b string) (int, bool)

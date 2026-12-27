@@ -515,6 +515,10 @@ func groupedPackageFindings(groups map[string]*fleetGroup) []finding.Finding {
 }
 
 func fleetRemediation(fleet vmFleet, pkgRemediation string) string {
+	// No fix was derived, so there is no fix to bake into an image.
+	if strings.TrimSpace(pkgRemediation) == finding.NoFixedVersionRemediation {
+		return pkgRemediation
+	}
 	switch fleet.kind {
 	case "asg", "instance_group":
 		return pkgRemediation + " Bake the fix into the group's launch template / instance template image and roll the group; patching running members alone is undone by the next scale-out."

@@ -518,7 +518,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	})
 	river.AddWorker(workers, &KEVWorker{fetcher: deps.KEVFetcher, findings: deps.Findings, additions: deps.KEVAdditions})
 	depReaders := newDepartureReaders(deps)
-	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, departures: depReaders})
+	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, scanned: scannedStoreFor(pool), departures: depReaders})
 	river.AddWorker(workers, &VMVulnWorker{assets: deps.Assets, findings: deps.Findings, deletions: depReaders.deletions})
 	river.AddWorker(workers, &BaseImageWorker{
 		assets: deps.Assets, findings: deps.Findings,

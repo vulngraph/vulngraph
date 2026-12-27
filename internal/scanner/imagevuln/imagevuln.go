@@ -583,7 +583,7 @@ func packageAsset(p pkginventory.InstalledPackage, purl string, now time.Time) a
 func imageVulnFinding(p pkginventory.InstalledPackage, purl, advisoryPackage string, v Vuln, now time.Time) finding.Finding {
 	malicious := strings.HasPrefix(v.CheckID, "MAL-")
 	checkID := v.CheckID
-	remediation := "No fixed version identified for this package release; review the advisory."
+	remediation := finding.NoFixedVersionRemediation
 	if malicious {
 		remediation = fmt.Sprintf(
 			"Rebuild without %s immediately. Investigate whether installs or running workloads executed the malicious code, audit outbound activity, and rotate credentials that may have been exposed.",

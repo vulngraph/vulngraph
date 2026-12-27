@@ -43,7 +43,7 @@ func TestResponseCompletenessOSVCompletenessControlsClosure(t *testing.T) {
 			store := &fakeFindingStore{list: []finding.Finding{{ID: "missing", Source: "supply_chain", ResourceType: "package", ResourceID: purl}}}
 			worker := &OSVWorker{findings: store}
 			_, _, err := worker.reconcileSupplyChain(t.Context(), packageInventory{ids: map[string]bool{purl: true}, listedAt: time.Now()},
-				map[osv.Package][]string{pkg: {purl}}, map[osv.Package]bool{pkg: !complete}, nil, nil)
+				reconcileScope{purlFor: map[osv.Package][]string{pkg: {purl}}, incomplete: map[osv.Package]bool{pkg: !complete}}, nil)
 			require.NoError(t, err)
 			if complete {
 				require.Equal(t, finding.ReasonFixed, store.reasons["missing"])

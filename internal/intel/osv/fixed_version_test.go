@@ -34,6 +34,50 @@ func TestFixedVersionForInstalledInterval(t *testing.T) {
 	}
 }
 
+// An ecosystem with no local ordering (Alpine, Maven) names the fix of a range
+// that is one interval wherever it starts: OSV matched the installed version,
+// and one interval can have matched it only there. ALPINE-CVE-2026-34182 gives
+// Alpine:v3.23 openssl [3.5.0, 3.5.7-r0) for libcrypto3 3.5.5-r0.
+func TestFixedVersion_UnorderedEcosystems(t *testing.T) {
+	for _, tc := range []struct {
+		name, ecosystem, version, events string
+		listed                           []string
+		want                             string
+	}{
+		{"alpine, interval from 0", "Alpine:v3.23", "3.5.5-r0", `[{"introduced":"0"},{"fixed":"3.5.7-r0"}]`, nil, "3.5.7-r0"},
+		{"alpine, interval from above 0", "Alpine:v3.23", "3.5.5-r0", `[{"introduced":"3.5.0"},{"fixed":"3.5.7-r0"}]`, nil, "3.5.7-r0"},
+		{"alpine, fixed event first", "Alpine:v3.24", "3.5.7-r0", `[{"fixed":"3.5.8-r0"},{"introduced":"3.5.0"}]`, nil, "3.5.8-r0"},
+		{"maven, interval from above 0", "Maven", "2.14.0", `[{"introduced":"2.13.0"},{"fixed":"2.15.0"}]`, nil, "2.15.0"},
+		{"alpine, two intervals", "Alpine:v3.23", "3.5.5-r0", `[{"introduced":"3.0.0"},{"fixed":"3.0.9-r0"},{"introduced":"3.5.0"},{"fixed":"3.5.7-r0"}]`, nil, ""},
+		{"alpine, open interval", "Alpine:v3.23", "3.5.5-r0", `[{"introduced":"3.5.0"}]`, nil, ""},
+		{"alpine, last affected is no fix", "Alpine:v3.23", "3.5.5-r0", `[{"introduced":"3.5.0"},{"last_affected":"3.5.6-r0"}]`, nil, ""},
+		{"alpine, interval above 0 with listed versions", "Alpine:v3.23", "3.4.0-r0", `[{"introduced":"3.5.0"},{"fixed":"3.5.7-r0"}]`, []string{"3.4.0-r0"}, ""},
+		{"alpine, fixed is the installed version", "Alpine:v3.23", "3.5.7-r0", `[{"introduced":"3.5.0"},{"fixed":"3.5.7-r0"}]`, nil, ""},
+		{"alpine, empty bounds", "Alpine:v3.23", "3.5.5-r0", `[{"introduced":"3.5.0"},{"fixed":"3.5.0"}]`, nil, ""},
+		{"pypi pre-release fix above 0 keeps the from-0 rule", "PyPI", "1.0", `[{"introduced":"0.5"},{"fixed":"2.0rc1"}]`, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var a affectedPkg
+			require.NoError(t, json.Unmarshal([]byte(`{"package":{"name":"openssl","ecosystem":"`+tc.ecosystem+`"},"ranges":[{"type":"ECOSYSTEM","events":`+tc.events+`}]}`), &a))
+			a.Versions = tc.listed
+			require.Equal(t, tc.want, (Vuln{affected: []affectedPkg{a}}).FixedVersion(Package{tc.ecosystem, "openssl", tc.version}))
+		})
+	}
+}
+
+// Two Alpine releases' entries in one record: only the installed release's
+// entry names the fix.
+func TestFixedVersion_AlpinePicksTheInstalledRelease(t *testing.T) {
+	entry := func(release, fixed string) affectedPkg {
+		var a affectedPkg
+		require.NoError(t, json.Unmarshal([]byte(`{"package":{"name":"openssl","ecosystem":"Alpine:`+release+`"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"3.5.0"},{"fixed":"`+fixed+`"}]}]}`), &a))
+		return a
+	}
+	v := Vuln{affected: []affectedPkg{entry("v3.23", "3.5.7-r0"), entry("v3.24", "3.5.8-r0")}}
+	require.Equal(t, "3.5.7-r0", v.FixedVersion(Package{"Alpine:v3.23", "openssl", "3.5.5-r0"}))
+	require.Equal(t, "3.5.8-r0", v.FixedVersion(Package{"Alpine:v3.24", "openssl", "3.5.7-r0"}))
+}
+
 func TestFixedVersionAcrossStreams(t *testing.T) {
 	entry := func(stream, events string, listed []string) affectedPkg {
 		t.Helper()

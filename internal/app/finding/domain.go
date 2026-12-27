@@ -185,6 +185,12 @@ const (
 // unknown, never "not live".
 const SecretValidityKey = "secret_validity"
 
+// NoFixedVersionRemediation is the remediation a package finding carries when
+// its producer could not derive a fixed version from the advisory. It says the
+// fix is unknown, not that the advisory has none, so it is never shown as a
+// fix.
+const NoFixedVersionRemediation = "No fixed version identified for this package release; review the advisory."
+
 // CodeScanPathKey is the Metadata key on a ghas_code_scanning finding naming
 // the repository file its latest alert instance is in.
 const CodeScanPathKey = "path"

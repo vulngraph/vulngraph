@@ -966,6 +966,7 @@ type ReasoningCache struct {
 	BlastRadiusLowerBound bool
 	LogicVersion          string
 	EvidenceFingerprint   string
+	ReuseFingerprint      string
 }
 
 type RuntimeAlertDelivery struct {

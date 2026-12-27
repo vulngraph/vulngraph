@@ -33,10 +33,14 @@ type Entry struct {
 	// EvidenceFingerprint). Empty for an entry written before it existed,
 	// which matches no evidence.
 	EvidenceFingerprint string
-	ActionClass         string
-	Summary             string
-	Rationale           string
-	Outcome             string
+	// ReuseFingerprint is what a plan may be reused on when only member ids
+	// churned (see ReuseFingerprint). Empty for an entry written before it
+	// existed, which matches nothing.
+	ReuseFingerprint string
+	ActionClass      string
+	Summary          string
+	Rationale        string
+	Outcome          string
 	// Confidence trace (step 4 — decaying memory).
 	ConfidenceBand  string
 	ConfidenceScore float64 // decayed weighted success rate, 0..1

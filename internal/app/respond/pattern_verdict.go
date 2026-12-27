@@ -203,6 +203,7 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 			FindingID:           f.ID,
 			Fingerprint:         fps.full,
 			EvidenceFingerprint: fps.evidence,
+			ReuseFingerprint:    fps.reuse,
 			ActionClass:         string(plan.ActionClass),
 			Summary:             plan.Summary,
 			Rationale:           plan.Rationale,

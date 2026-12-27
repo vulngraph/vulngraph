@@ -305,7 +305,8 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// gate still runs on every Decide.
 	fpIn := fingerprintInput(f, br, pack, s.readMemberFacts(ctx, br, pack))
 	fp, evidence := reasoncache.Fingerprint(fpIn), reasoncache.EvidenceFingerprint(fpIn)
-	plan, reuse, cachedEntry, err := s.planFor(ctx, &pack, fingerprints{full: fp, evidence: evidence}, outageContext(br, fpIn))
+	fps := fingerprints{full: fp, evidence: evidence, reuse: reasoncache.ReuseFingerprint(fpIn)}
+	plan, reuse, cachedEntry, err := s.planFor(ctx, &pack, fps, outageContext(br, fpIn))
 	if err != nil {
 		return Decision{}, err
 	}
@@ -350,7 +351,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		switch s.patternRulingFor(ctx, f, plan.ActionClass) {
 		case rulingDeniedAll:
 			if UrgentEvidence(f) == "" {
-				return s.decideSuppressedByVerdict(ctx, f, plan, planNotes, blastCount, pack, fingerprints{full: fp, evidence: evidence}, reused, cachedEntry)
+				return s.decideSuppressedByVerdict(ctx, f, plan, planNotes, blastCount, pack, fps, reused, cachedEntry)
 			}
 			// A denial must not silence a finding the evidence calls urgent
 			// for 90 days. It goes to a person, with the denial on record.
@@ -535,6 +536,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 			Fingerprint:           fp,
 			ContextFingerprint:    reasoncache.ContextFingerprint(fpIn),
 			EvidenceFingerprint:   evidence,
+			ReuseFingerprint:      fps.reuse,
 			ActionClass:           string(plan.ActionClass),
 			Summary:               plan.Summary,
 			Rationale:             plan.Rationale,
@@ -642,10 +644,11 @@ func (s *Service) findingBlast(ctx context.Context, f finding.Finding) (asset.Bl
 // deleted and reasoned again, never replayed for up to maxCacheAge. During a
 // correlation outage, ctxFP (outageContext) also matches a plan whose context
 // fingerprint is unchanged: see freshnessOnly. A plan decided under the
-// current LogicVersion on the same evidence fingerprint is reused too
-// (reuseEvidence) when its text cites nothing the pack no longer holds
-// (citesAbsentMember): the evidence did not change, so asking the model again
-// buys only a verdict that can flip with sampling.
+// current LogicVersion on the same reuse fingerprint is reused too
+// (reuseEvidence) when its text names nothing the pack no longer holds and
+// states no count it no longer has (planStands): the evidence did not
+// change, so asking the model again buys only a verdict that can flip with
+// sampling.
 func (s *Service) planFor(ctx context.Context, pack *ContextPack, fps fingerprints, ctxFP string) (Plan, planReuse, reasoncache.Entry, error) {
 	var prior reasoncache.Entry
 	if s.cache != nil {
@@ -662,7 +665,7 @@ func (s *Service) planFor(ctx context.Context, pack *ContextPack, fps fingerprin
 						Msg("respond: invalidating the unusable cached plan failed; a fresh plan overwrites it")
 				}
 			} else if reuse := reuseOf(cached, fps, ctxFP); fresh && reuse != reuseNone &&
-				(reuse != reuseEvidence || !citesAbsentMember(plan, *pack)) {
+				(reuse != reuseEvidence || planStands(plan, *pack)) {
 				s.observeReasonCacheLookup(true)
 				return plan, reuse, cached, nil
 			}
@@ -686,7 +689,8 @@ const (
 	// reuseOutage: only the parts a correlation outage changes moved
 	// (outageContext, freshnessOnly).
 	reuseOutage
-	// reuseEvidence: the evidence fingerprint is unchanged and the plan was
+	// reuseEvidence: the reuse fingerprint (the evidence and the must-fix
+	// class, reasoncache.ReuseFingerprint) is unchanged and the plan was
 	// decided under the current LogicVersion; only member ids churned.
 	reuseEvidence
 )
@@ -701,7 +705,7 @@ func reuseOf(cached reasoncache.Entry, fps fingerprints, ctxFP string) planReuse
 		return reuseFingerprint
 	case ctxFP != "" && cached.ContextFingerprint == ctxFP:
 		return reuseOutage
-	case cached.EvidenceFingerprint != "" && cached.EvidenceFingerprint == fps.evidence && !cached.Stale():
+	case cached.ReuseFingerprint != "" && cached.ReuseFingerprint == fps.reuse && !cached.Stale():
 		return reuseEvidence
 	}
 	return reuseNone
@@ -758,7 +762,7 @@ func sameEvidence(fp, evidence string, prior reasoncache.Entry) bool {
 }
 
 // fingerprints are a decision's full and evidence fingerprints.
-type fingerprints struct{ full, evidence string }
+type fingerprints struct{ full, evidence, reuse string }
 
 // outcomeFor maps the gate's verdict to an outcome. AllowAuto is granted only
 // to read-only observe plans, so it maps to OutcomeObserved: there is nothing

@@ -14872,8 +14872,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestFingerprint_SweepExtraHashesWithExtra", Pkg: "./internal/app/reasoncache",
 		File: "internal/app/reasoncache/fingerprint.go",
-		Old:  "\textra := slices.Concat(in.Extra, in.SweepExtra, in.Members)\n",
-		New:  "\textra := slices.Concat(in.Extra, in.Members)\n",
+		Old:  "\textra := slices.Concat(in.Extra, in.SweepExtra, in.Members, in.PlanInputs)\n",
+		New:  "\textra := slices.Concat(in.Extra, in.Members, in.PlanInputs)\n",
 		Why:  "the blast walk's parts drop out of the full fingerprint, so a changed walk reuses a plan and every stored fingerprint moves",
 	},
 	{
@@ -16875,7 +16875,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDecide_ChangedEvidence_SameConclusion_Records", Pkg: "./internal/app/respond",
 		File: "internal/app/reasoncache/fingerprint.go",
-		Old:  "\treturn fingerprint(evidenceVersion, in)",
+		Old:  "\treturn fingerprint(evidenceVersion, byKind(in))",
 		New:  "\treturn evidenceVersion",
 		Why:  "new evidence that reaches the same conclusion is never logged, so the trail misses what the decision now rests on",
 	},
@@ -16952,8 +16952,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEvidenceFingerprint_IgnoresTheReasoningVersion", Pkg: "./internal/app/reasoncache",
 		File: "internal/app/reasoncache/fingerprint.go",
-		Old:  "\treturn fingerprint(evidenceVersion, in)",
-		New:  "\treturn fingerprint(evidenceVersion+LogicVersion, in)",
+		Old:  "\treturn fingerprint(evidenceVersion, byKind(in))",
+		New:  "\treturn fingerprint(evidenceVersion+LogicVersion, byKind(in))",
 		Why:  "a reasoning-logic bump that reaches the same conclusion counts as new evidence, so it is logged and notified as a new decision and shows as a new footing",
 	},
 	{

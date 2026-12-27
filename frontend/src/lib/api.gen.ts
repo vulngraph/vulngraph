@@ -6196,7 +6196,7 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
-        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. A decision on a finding that is resolved, or no longer in the store, is not queued: it counts toward no cluster, worst score or verdict. */
+        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. A decision on a finding that is resolved, or no longer in the store, is not queued: it counts toward no cluster, worst score or verdict. A threat detection is the exception: it stays queued until a person gives a verdict, even once its detector resolved (archived) it. */
         Queue: {
             items: components["schemas"]["QueueItem"][];
             /** @description Clusters in the whole queue, every page included. A floor when total_lower_bound is true. */

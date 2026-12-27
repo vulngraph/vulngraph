@@ -179,9 +179,9 @@ func TestDecide_NewAssetStaleWalkIsNoOutage(t *testing.T) {
 	assert.Equal(t, 2, r.rsn.n)
 
 	// Nor does an entry with no context fingerprint match one (nor, written
-	// before it existed, an evidence fingerprint).
+	// before it existed, a reuse fingerprint).
 	old := r.cache.entries[aFinding.ID]
-	old.ContextFingerprint, old.Fingerprint, old.EvidenceFingerprint = "", "other", ""
+	old.ContextFingerprint, old.Fingerprint, old.ReuseFingerprint = "", "other", ""
 	r.cache.entries[aFinding.ID] = old
 	r.decide(t, aFinding)
 	assert.Equal(t, 3, r.rsn.n)

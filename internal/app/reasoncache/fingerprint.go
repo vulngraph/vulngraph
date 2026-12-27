@@ -49,6 +49,13 @@ type FingerprintInput struct {
 	// the plan is still reasoned again; EvidenceFingerprint keeps only their
 	// kinds (MemberKinds).
 	Members []string
+	// PlanInputs are what the prompt states that a decision is drawn from but
+	// is not evidence of its own: the must-fix class enrichment derived from
+	// the evidence the other parts already carry. Fingerprint and
+	// ContextFingerprint hash them, so a class change reasons the plan again;
+	// EvidenceFingerprint leaves them out, so adding one is no new footing
+	// for every standing decision.
+	PlanInputs []string
 
 	// BlastKinds and MemberKinds describe the blast-radius members (the seed
 	// excluded) and the Members without their ids, one entry per member: its
@@ -162,7 +169,18 @@ type FingerprintInput struct {
 // (finding.RepoBlastNotItsOwn), where it was the repository's CI graph. Plans
 // cached under v8 could cite "build workflows reach N assets" as the
 // finding's own reach; a read shows them stale and queues them again.
-const LogicVersion = "v9"
+//
+// v10: the decide prompt states the finding's must-fix class and reason, and
+// a leaked secret's validity, so an inactive key is planned as "confirm
+// revoked, then purge from history" rather than called a live credential.
+// Plans cached under v9 could contradict the class shown beside them; a read
+// shows them stale and queues them again. The bump is global because the
+// prompt changed for every finding with a must-fix class, which is every
+// enriched finding: ADR 116's per-field versions name enrichment outputs
+// (must_fix, score, routing, ...), none of which this changes, and a reasoned
+// plan is versioned only here. The evidence fingerprint does not move, so a
+// plan that reaches the same conclusion is no new decision.
+const LogicVersion = "v10"
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
 // in, prefixed with LogicVersion so a version bump invalidates every existing
@@ -197,7 +215,7 @@ func fingerprint(prefix string, in FingerprintInput) string {
 		}
 	}
 
-	extra := slices.Concat(in.Extra, in.SweepExtra, in.Members)
+	extra := slices.Concat(in.Extra, in.SweepExtra, in.Members, in.PlanInputs)
 	sort.Strings(extra)
 	for _, e := range extra {
 		b.WriteString("x:")
@@ -231,25 +249,40 @@ const evidenceVersion = "evidence-v3"
 
 // EvidenceFingerprint identifies the evidence a decision rests on: what
 // respond.Decide compares to tell a new decision from a repeat
-// (sameEvidence), and what an approval is bound to (Binding). respond also
-// reuses a plan decided under the current LogicVersion on it, when the plan
-// names no member the walk no longer reaches (respond.planFor). It is
+// (sameEvidence), and what an approval is bound to (Binding). It is
 // Fingerprint without the ids that churn while the finding does not (a
 // rollout replaces the pods and tasks the walk reaches and the workloads
-// running a package): the blast
-// members and the Members are kept as how many of each kind there are, to
-// within a doubling, so a replaced or rescaled pod is the same evidence while
-// a new kind of member (a production database, a public load balancer) or a
-// widened reach is not. Everything else, including the sweep parts (a walk
-// turning unknown, a new execution principal), still changes it.
+// running a package) and without the PlanInputs: the blast members and the
+// Members are kept as how many of each kind there are, to within a doubling,
+// so a replaced or rescaled pod is the same evidence while a new kind of
+// member (a production database, a public load balancer) or a widened reach
+// is not. Everything else, including the sweep parts (a walk turning
+// unknown, a new execution principal), still changes it.
 func EvidenceFingerprint(in FingerprintInput) string {
+	in.PlanInputs = nil
+	return fingerprint(evidenceVersion, byKind(in))
+}
+
+// reuseVersion prefixes ReuseFingerprint.
+const reuseVersion = "reuse-v1"
+
+// ReuseFingerprint is what respond.planFor may reuse a plan decided under the
+// current LogicVersion on when only member ids churned: EvidenceFingerprint
+// with the PlanInputs kept, so a must-fix class change, which the prompt
+// states, reasons the plan again.
+func ReuseFingerprint(in FingerprintInput) string {
+	return fingerprint(reuseVersion, byKind(in))
+}
+
+// byKind is in with its members kept only as kind counts (EvidenceFingerprint).
+func byKind(in FingerprintInput) FingerprintInput {
 	extra := slices.Clone(in.Extra)
 	if !in.BlastTruncated {
 		extra = append(extra, kindCounts("blast", in.BlastKinds)...)
 	}
 	in.Extra = append(extra, kindCounts("member", in.MemberKinds)...)
 	in.BlastAssetIDs, in.Members, in.BlastKinds, in.MemberKinds = nil, nil, nil, nil
-	return fingerprint(evidenceVersion, in)
+	return in
 }
 
 // kindCounts is one part per distinct kind with its count to within a

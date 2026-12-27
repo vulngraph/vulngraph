@@ -97,34 +97,34 @@ func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack,
 	}
 	in.Extra, in.SweepExtra = pack.fingerprintParts()
 	in.Members, in.MemberKinds = pack.fingerprintMembers(), workloadKinds(pack, facts)
+	if f.MustFixClass != "" {
+		in.PlanInputs = []string{"mustfix:class=" + f.MustFixClass}
+	}
 	return in
 }
 
 // findingEvidenceParts are the finding's own observations the reasoner is
-// shown and that change without its band, check or KEV moving, each only for
-// the findings that carry it, so no other finding's fingerprint moves:
-//   - a leaked secret's validity (finding.SecretValidityKey), absent read as
-//     unknown: GitHub finding a key revoked is a new plan ("confirm revoked,
-//     purge from history"), not a live credential's;
-//   - a threat detection's description and, for GuardDuty, its last update
-//     (finding.GuardDutyUpdatedAtKey): GuardDuty rewrites a finding in place
-//     when the activity recurs, with a new source IP in its description, and
-//     a plan naming the old IP is stale.
+// shown and that change without its band, check, KEV or must-fix class
+// moving. Each is added only where it carries information, so no other
+// finding's fingerprint moves:
+//   - a leaked secret's validity (finding.SecretValidityKey), only when GitHub
+//     reported one: GitHub finding a key revoked is a new plan ("confirm
+//     revoked, purge from history"), not a live credential's;
+//   - a GuardDuty detection's description: GuardDuty rewrites a finding in
+//     place when the activity recurs, with a new source IP in it, and a plan
+//     naming the old IP is stale. Its update time is not evidence: a
+//     recurrence that changes nothing else would re-record, re-notify and
+//     void a person's verdict (Binding). The enrich change gate hashes it, so
+//     a recurrence is evaluated again (jobs.threatEvidence). Defender and SCC
+//     descriptions are fixed text and stay out.
 func findingEvidenceParts(f finding.Finding) []string {
 	var parts []string
-	if f.Source == "ghas_secrets" {
-		validity := f.Metadata[finding.SecretValidityKey]
-		if validity == "" {
-			validity = finding.SecretValidityUnknown
-		}
-		parts = append(parts, "secret:validity="+validity)
+	if v := f.Metadata[finding.SecretValidityKey]; f.Source == "ghas_secrets" && v != "" {
+		parts = append(parts, "secret:validity="+v)
 	}
-	if f.Type == "threat" {
+	if f.Source == "aws_guardduty" && f.Type == "threat" {
 		sum := sha256.Sum256([]byte(f.Description))
 		parts = append(parts, "threat:description="+hex.EncodeToString(sum[:8]))
-		if u := f.Metadata[finding.GuardDutyUpdatedAtKey]; u != "" {
-			parts = append(parts, "threat:updated_at="+u)
-		}
 	}
 	return parts
 }

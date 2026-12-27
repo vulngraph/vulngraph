@@ -252,6 +252,30 @@ func TestQueue_DropsDecisionsOnFindingsNoLongerOpen(t *testing.T) {
 	require.Empty(t, items)
 }
 
+// A threat detection the detector archived (GuardDuty resolves a finding it
+// archives or expires) still waits for a person: the detector going quiet
+// says nothing about whether the activity was dealt with. A verdict closes it.
+func TestQueue_KeepsAResolvedThreatUntilAVerdict(t *testing.T) {
+	archived := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	pending := fakePending{entries: []reasoncache.Entry{
+		{FindingID: "gd", ActionClass: "isolate", Summary: "isolate the host", Outcome: "escalated", Fingerprint: "fp-gd"},
+		{FindingID: "cve", ActionClass: "remediate", Summary: "upgrade", Outcome: "escalated"},
+	}}
+	finds := fakeFindings{byID: map[string]finding.Finding{
+		"gd":  {ID: "gd", Source: "aws_guardduty", Type: "threat", CheckID: "Backdoor:EC2/C&CActivity.B", Score: 85, ScoreBand: "page", ResourceID: "i-1", ResolvedAt: archived},
+		"cve": {ID: "cve", Type: "vulnerable_dependency", CheckID: "CVE-2026-0001", Score: 60, ResourceID: "pkg", ResolvedAt: archived},
+	}}
+	items, err := queueItemsOf(svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), ""))
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, []string{"gd"}, items[0].FindingIDs, "the archived threat stays; the fixed CVE leaves")
+
+	verdicts := &fakeVerdicts{resolved: map[string]string{"gd": "fp-gd"}}
+	items, err = queueItemsOf(svc(verdicts, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), ""))
+	require.NoError(t, err)
+	require.Empty(t, items, "a verdict closes it")
+}
+
 // TestQueue_SampleTargetsDedupedAcrossFindingsOnSameResource is the dedupe
 // fix: clusterQueue's SampleTargets used to append
 // one entry per FINDING, not per distinct resource — the same shape of bug

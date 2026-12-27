@@ -83,8 +83,10 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 	// time-window/domain), so one infected host can yield many findings of
 	// the same type. Collapse to ONE finding per (resource, type) carrying an
 	// occurrence count — the actionable unit is "this host has this threat",
-	// not each event. Keeps the most-severe representative.
+	// not each event. Keeps one representative, chosen by gdRepresentative so
+	// the same detections give the same one whatever order GuardDuty lists them.
 	grouped := map[string]*finding.Finding{}
+	reps := map[string]gdRepresentative{}
 	counts := map[string]int{}
 	var order []string
 	for _, det := range detectors.DetectorIds {
@@ -120,14 +122,17 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 				f := mapGuardDutyFinding(got.Findings[i], det, region, now)
 				key := f.ID
 				counts[key]++
+				rep := gdRepresentative{severity: gdSeverityRank(f.Severity),
+					updated: f.Metadata[finding.GuardDutyUpdatedAtKey], id: awssdk.ToString(got.Findings[i].Id)}
 				if g, ok := grouped[key]; !ok {
 					fc := f
 					grouped[key] = &fc
+					reps[key] = rep
 					order = append(order, key)
 				} else {
 					created, updated := spanOf(*g, f)
-					if gdSeverityRank(f.Severity) > gdSeverityRank(g.Severity) {
-						*g = f // keep the most-severe representative for this (resource, type)
+					if rep.before(reps[key]) {
+						*g, reps[key] = f, rep
 					}
 					setSpan(g, created, updated)
 				}
@@ -148,6 +153,26 @@ func collectGuardDutyFindings(ctx context.Context, client guardDutyAPI, region s
 		out = append(out, *g)
 	}
 	return out, complete, nil
+}
+
+// gdRepresentative ranks the detections collapsed into one finding. The
+// representative's description is what the finding shows and what respond's
+// evidence fingerprint hashes, so it is chosen on what the detections say,
+// never on listing order: the most severe, then the latest updated (RFC 3339
+// in UTC orders as text), then the smallest GuardDuty id.
+type gdRepresentative struct {
+	severity    int
+	updated, id string
+}
+
+func (r gdRepresentative) before(o gdRepresentative) bool {
+	if r.severity != o.severity {
+		return r.severity > o.severity
+	}
+	if r.updated != o.updated {
+		return r.updated > o.updated
+	}
+	return r.id < o.id
 }
 
 // spanOf is the earliest GuardDuty creation and the latest update of two

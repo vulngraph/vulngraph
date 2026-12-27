@@ -134,6 +134,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			"verdicts counts the decisions a person makes over all pages (of action_class alone when given), grouped as the Decisions page groups them: Home's verdict card count. " +
 			"Both total and verdicts cover only the decisions the scan read: when truncated is true they are floors (total_lower_bound and verdicts_lower_bound true, at least that many), never the whole queue. " +
 			"A decision on a finding that has since been resolved, or is no longer stored, is left out: it counts toward no cluster, worst score or verdict. " +
+			"A threat detection is the exception: it stays until a person gives a verdict, even once its detector resolved (archived) it. " +
 			"READ ONLY: this tool cannot approve, deny or resolve anything; only a signed-in person does that.",
 		InputSchema: objSchema(map[string]any{
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),

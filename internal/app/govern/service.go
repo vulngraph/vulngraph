@@ -234,7 +234,10 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	// Drop decisions on findings that are no longer open, too: a finding
 	// resolved since (fixed, its resource deleted) or gone from the store
 	// leaves nothing to approve, and its decision must not count toward a
-	// cluster's size, its worst score or the verdicts Home asks for.
+	// cluster's size, its worst score or the verdicts Home asks for. A threat
+	// detection stays until a person gives a verdict (stillAsks): the
+	// detector archiving or expiring it says nothing about whether the
+	// activity was dealt with.
 	byID := make(map[string]finding.Finding, len(findings))
 	for _, f := range findings {
 		byID[f.ID] = f
@@ -244,7 +247,7 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
 			continue
 		}
-		if f, ok := byID[e.FindingID]; !ok || f.Resolved() {
+		if f, ok := byID[e.FindingID]; !ok || !stillAsks(f) {
 			continue
 		}
 		pending = append(pending, e)
@@ -259,6 +262,11 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	q.teaching = s.confidence != nil
 	return q, nil
 }
+
+// stillAsks reports whether a pending decision on f still asks a person for
+// a verdict: f is open, or it is a threat detection, which only a verdict
+// closes.
+func stillAsks(f finding.Finding) bool { return !f.Resolved() || f.Type == "threat" }
 
 // readPolicy is the remediation policy, or nil when none is wired or it
 // cannot be read (applyPolicyRules then leaves every item as it is).

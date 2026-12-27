@@ -111,6 +111,7 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 		ContextFingerprint:    e.ContextFingerprint,
 		LogicVersion:          cmp.Or(e.LogicVersion, LogicVersion),
 		EvidenceFingerprint:   e.EvidenceFingerprint,
+		ReuseFingerprint:      e.ReuseFingerprint,
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
@@ -163,6 +164,7 @@ func entryFromRow(row sqlcgen.ReasoningCache) Entry {
 		Fingerprint:           row.Fingerprint,
 		ContextFingerprint:    row.ContextFingerprint,
 		EvidenceFingerprint:   row.EvidenceFingerprint,
+		ReuseFingerprint:      row.ReuseFingerprint,
 		ActionClass:           row.PlanActionClass,
 		Summary:               row.PlanSummary,
 		Rationale:             row.PlanRationale,

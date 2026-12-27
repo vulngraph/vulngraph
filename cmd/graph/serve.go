@@ -339,7 +339,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// Risk score is the graph-engine-served post-BFS one where a graph engine tier holds the asset.
 	// Owner is the asset API's resolver with the same tag keys, so both agree.
 	alertCtxSvc := alertctx.NewService(alertctx.NewCHRepo(ch), assetSvc, findingCtxBlast, findingSvc).WithRisk(assetRisk).
-		WithOwners(assetSvc, ownerTagKeys(getenv))
+		WithOwners(assetSvc, ownerTagKeys(getenv)).WithFindingCounts(findingSvc)
 	// Asset context for the assistants (MCP and chat): findings with their
 	// suppression standing, plus the blast radius.
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
@@ -588,9 +588,9 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		h := explore.NewHandler(exploreSvc, cypherRunner)
 		qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))
 		for i, q := range graphstore.NamedQueries {
-			qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory}
+			qs[i] = explore.NamedQueryEntry{Name: q.Name, Query: q.Query, Params: q.Params, Inventory: q.Inventory, GoWalk: q.GoWalk}
 		}
-		return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples())
+		return h.WithNamedQueries(qs).WithNodeStats(graphStats).WithExamples(graphstore.AgentExamples()).WithInventoryCounts(assetSvc)
 	}()
 	// The graph's internet reach beside exposure_tier on the single-asset read.
 	// Its failed calls are not enrich fallbacks, so they are not counted there.

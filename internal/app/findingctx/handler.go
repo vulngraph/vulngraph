@@ -372,8 +372,14 @@ type blastResp struct {
 	// max_score there is an unread 0 and top_reachable is empty.
 	RiskKnown bool           `json:"risk_known"`
 	ByType    map[string]int `json:"by_type,omitempty"`
-	CanAssume []string       `json:"can_assume,omitempty"`
-	Truncated bool           `json:"truncated"`
+	// CanAssume lists distinct privilege edges ("src -> dst"), at most 10;
+	// CanAssumeTruncated says more were left out. CanAssumeRoles counts the
+	// distinct roles they reach, over every edge: the "can assume N roles"
+	// number, never the list's length.
+	CanAssume          []string `json:"can_assume,omitempty"`
+	CanAssumeRoles     int      `json:"can_assume_roles,omitempty"`
+	CanAssumeTruncated bool     `json:"can_assume_truncated,omitempty"`
+	Truncated          bool     `json:"truncated"`
 	// GraphAssets and GraphEdges carry the raw BFS result so the finding-detail
 	// page can render the blast-radius graph without a second API call.
 	GraphAssets []blastAssetResp `json:"graph_assets,omitempty"`
@@ -520,15 +526,17 @@ func ToResponse(fc FindingContext) Response {
 			PrivilegeTier:      fc.PrivilegeTier,
 		},
 		Blast: blastResp{
-			Count:            fc.Blast.Count,
-			Known:            fc.Blast.Known,
-			UnmeasuredReason: fc.Blast.UnmeasuredReason,
-			LowerBound:       fc.Blast.LowerBound != "",
-			LowerBoundReason: fc.Blast.LowerBound,
-			RiskKnown:        fc.Blast.RiskKnown,
-			ByType:           fc.Blast.ByType,
-			CanAssume:        fc.Blast.CanAssume,
-			Truncated:        fc.Blast.Truncated,
+			Count:              fc.Blast.Count,
+			Known:              fc.Blast.Known,
+			UnmeasuredReason:   fc.Blast.UnmeasuredReason,
+			LowerBound:         fc.Blast.LowerBound != "",
+			LowerBoundReason:   fc.Blast.LowerBound,
+			RiskKnown:          fc.Blast.RiskKnown,
+			ByType:             fc.Blast.ByType,
+			CanAssume:          fc.Blast.CanAssume,
+			CanAssumeRoles:     fc.Blast.CanAssumeRoles,
+			CanAssumeTruncated: fc.Blast.CanAssumeTruncated,
+			Truncated:          fc.Blast.Truncated,
 
 			GraphAssetsTotal:     fc.Blast.GraphAssetsTotal,
 			GraphEdgesTotal:      fc.Blast.GraphEdgesTotal,

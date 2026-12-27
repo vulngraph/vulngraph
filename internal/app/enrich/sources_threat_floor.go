@@ -110,8 +110,24 @@ func familyFloor(id string) int {
 }
 
 // isThreatFinding reports whether a finding is a behavioral threat detection.
+// A threat source's coverage finding (a listing that failed or was capped, a
+// cluster missing from inventory) records a gap in what was read, not a
+// detection, so it is not one.
 func isThreatFinding(f finding.Finding) bool {
-	return f.Type == "threat" || f.Source == "aws_guardduty" || f.Source == "gcp_scc" || f.Source == "azure_defender"
+	if isThreatCoverage(f) {
+		return false
+	}
+	return f.Type == "threat" || isThreatSource(f.Source)
+}
+
+// isThreatSource reports a source whose findings are threat detections.
+func isThreatSource(source string) bool {
+	return source == "aws_guardduty" || source == "gcp_scc" || source == "azure_defender"
+}
+
+// isThreatCoverage reports a threat source's coverage finding.
+func isThreatCoverage(f finding.Finding) bool {
+	return f.Type == "coverage" && isThreatSource(f.Source)
 }
 
 // threatFloor returns the band floor for a threat finding, or 0 for none. The

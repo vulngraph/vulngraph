@@ -192,17 +192,36 @@ func summarizeBlast(br asset.BlastRadius, known bool, risk reachRisk) BlastSumma
 			s.ByType[a.Type]++
 		}
 	}
-	for _, e := range br.Edges {
-		if isPrivilegeEdge(e.EdgeType) {
-			if len(s.CanAssume) < maxPathHops {
-				s.CanAssume = append(s.CanAssume, e.SrcID+" -> "+e.DstID)
-			}
-		}
-	}
+	s.CanAssume, s.CanAssumeRoles, s.CanAssumeTruncated = privilegeHops(br.Edges)
 	s.TopReachable = topReachable(br.Assets, 5, risk)
 
 	s.setGraph(br, risk)
 	return s
+}
+
+// privilegeHops lists the walk's distinct privilege edges ("src -> dst", at
+// most maxPathHops; truncated says more were left out) and counts the
+// distinct roles they reach, over every edge, so "can assume N roles" counts
+// roles, never edges or a capped list.
+func privilegeHops(edges []asset.Edge) (hops []string, roles int, truncated bool) {
+	seenHop, seenRole := map[string]bool{}, map[string]bool{}
+	for _, e := range edges {
+		if !isPrivilegeEdge(e.EdgeType) {
+			continue
+		}
+		seenRole[e.DstID] = true
+		hop := e.SrcID + " -> " + e.DstID
+		if seenHop[hop] {
+			continue
+		}
+		seenHop[hop] = true
+		if len(hops) < maxPathHops {
+			hops = append(hops, hop)
+		} else {
+			truncated = true
+		}
+	}
+	return hops, len(seenRole), truncated
 }
 
 // topReachable returns the top-n assets (excluding the seed at index 0) by

@@ -136,23 +136,39 @@ func ParseListFilter(q url.Values) (Filter, error) {
 // hotspot's finding); a queue cluster links by its key (?cluster=) instead.
 const MaxFindingIDs = 500
 
+// clusterBands are the score bands ?band= takes on the cluster view: the
+// enrich.Band values, which a finding stores as score_band.
+var clusterBands = []string{"page", "high", "pipeline", "monitor"}
+
+// ClusterBands are the values ?band= takes on the cluster view.
+func ClusterBands() []string { return slices.Clone(clusterBands) }
+
 // ParseClusterFilter validates the query of GET /api/findings/clusters: the
-// source plus the check filters the list takes, under the same rules, and an
-// optional ?limit= of 1 to clusterLimit worst clusters (a reader that shows the
-// top few need not download hundreds).
-func ParseClusterFilter(q url.Values) (Filter, error) {
+// source plus the check filters the list takes, under the same rules, an
+// optional ?band= (only the findings of that score band, so the clusters
+// count what the summary's by_band counts; on the page, as no list read
+// takes it), and an optional ?limit= of 1 to clusterLimit worst clusters (a
+// reader that shows the top few need not download hundreds).
+func ParseClusterFilter(q url.Values) (Filter, ClusterPage, error) {
 	f := Filter{Source: q.Get("source")}
 	if err := parseCheckFilters(q, &f); err != nil {
-		return Filter{}, err
+		return Filter{}, ClusterPage{}, err
+	}
+	var page ClusterPage
+	if b := q.Get("band"); b != "" {
+		if !slices.Contains(clusterBands, b) {
+			return Filter{}, ClusterPage{}, errors.New("band must be one of " + strings.Join(clusterBands, ", "))
+		}
+		page.Band = b
 	}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > clusterLimit {
-			return Filter{}, fmt.Errorf("limit must be between 1 and %d", clusterLimit)
+			return Filter{}, ClusterPage{}, fmt.Errorf("limit must be between 1 and %d", clusterLimit)
 		}
 		f.Limit = n
 	}
-	return f, nil
+	return f, page, nil
 }
 
 // minSearchLen, maxSearchLen and maxCheckIDs bound a request's search text and

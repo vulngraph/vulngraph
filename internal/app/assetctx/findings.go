@@ -46,11 +46,12 @@ func (s *Service) assetFindings(ctx context.Context, a asset.Asset) (list []find
 	if err != nil {
 		return nil, findingTally{}, fmt.Errorf("count: %w", err)
 	}
-	named := findingTally{}
+	named, page := findingTally{}, findingTally{}
 	named.add(byName)
+	page.add(byID)
 	// The count is read after the page; a finding resolved between them can
 	// leave it below the page, which is never a total.
-	tally.total = max(c.Total, len(byID)) + named.total
+	tally.total = max(c.Total, page.total) + named.total
 	tally.critical = c.Critical + named.critical
 	tally.kev = c.KEV + named.kev
 	return all, tally, nil
@@ -66,8 +67,14 @@ type findingTally struct {
 	complete                     bool
 }
 
+// add counts fs, leaving out the alert-only findings: a runtime alert is
+// never an asset's risk (ADR 103), and the resource count leaves them out
+// too, so get_alert_context and this summary state one total.
 func (t *findingTally) add(fs []finding.Finding) {
 	for _, f := range fs {
+		if f.AlertOnly() {
+			continue
+		}
 		t.total++
 		if f.Severity == finding.SeverityCritical {
 			t.critical++

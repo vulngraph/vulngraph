@@ -78,10 +78,14 @@ type findingResponse struct {
 	// Structural "safe to fix" signal (advisory; internal/app/enrich/safety.go).
 	// safety_class is safe|caution|risky ("" = no verdict); dependents/unused are
 	// the "will it break?" evidence; fix_target is a compact "where to fix" hint.
-	SafetyClass string `json:"safety_class"`
-	Dependents  uint16 `json:"dependents,omitempty"`
-	Unused      bool   `json:"unused,omitempty"`
-	FixTarget   string `json:"fix_target,omitempty"`
+	// dependents is served only beside dependents_known true: otherwise it is
+	// unmeasured, never "nothing depends on it" (Finding.DependentsKnown).
+	SafetyClass          string  `json:"safety_class"`
+	Dependents           *uint16 `json:"dependents,omitempty"`
+	DependentsKnown      bool    `json:"dependents_known"`
+	DependentsLowerBound bool    `json:"dependents_lower_bound,omitempty"`
+	Unused               bool    `json:"unused,omitempty"`
+	FixTarget            string  `json:"fix_target,omitempty"`
 
 	// Evidence-backed urgency:
 	// must_fix|elevated|unproven|contained|controlled|routine. "routine" means "weighed, no
@@ -195,7 +199,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 			Title: f.Title, ResourceType: f.ResourceType, ResourceID: f.ResourceID,
 			Region: f.Region, CheckID: f.CheckID, DetectedAt: f.DetectedAt,
 			EnrichmentState: f.EnrichmentStateAt(now), EnrichedAt: lifecycleTime(f.EnrichedAt),
-			SafetyClass: f.SafetyClass, Dependents: f.Dependents, Unused: f.Unused, FixTarget: f.FixTarget,
+			SafetyClass: f.SafetyClass, Dependents: f.KnownDependents(), Unused: f.Unused, FixTarget: f.FixTarget,
+			DependentsKnown: f.DependentsKnown(), DependentsLowerBound: f.DependentsLowerBound(),
 			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(),
 			PublicAccess:   f.PublicAccessShown(),
 			LastRecordedAt: lifecycleTime(f.LastRecordedAt), ResolvedAt: lifecycleTime(f.ResolvedAt),

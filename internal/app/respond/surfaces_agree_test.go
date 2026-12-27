@@ -73,7 +73,7 @@ func TestEnvironmentAndTagOwnerAgreeAcrossSurfaces(t *testing.T) {
 			a.ID, a.Name, a.Type = "i-0123456789abcdef0", "web-1", "ec2_instance"
 
 			owner := asset.ResolveOwnership(a, asset.OwnershipEvidence{}, keys)
-			api := asset.NewDetailResponse(a, asset.AssetRisk{}, false, &owner, "")
+			api := asset.NewDetailResponse(a, asset.AssetRisk{}, false, &owner, "", "")
 			require.NotEmpty(t, api.Environment, "the asset API never serves an empty environment")
 
 			svc := alertctx.NewService(oneAsset{a}, oneAsset{a}, oneAsset{a}, oneAsset{a}).WithOwners(tagOwners{}, keys)

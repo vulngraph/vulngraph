@@ -199,10 +199,11 @@ func (h *Handler) WithWorkloadReach(w asset.WorkloadReacher) *Handler {
 }
 
 // AssetDetailSource reads what the single-asset read adds to an asset: its
-// resolved owner and its internet exposure tier. *asset.Service implements it.
+// resolved owner and its internet exposure tier, with why an unknown tier is
+// unknown. *asset.Service implements it.
 type AssetDetailSource interface {
 	ResolveOwner(ctx context.Context, a asset.Asset, tagKeys []string) (asset.Ownership, error)
-	ExposureTier(ctx context.Context, a asset.Asset) (string, error)
+	ExposureAssess(ctx context.Context, a asset.Asset) (string, asset.ExposureUnknown, error)
 }
 
 // AssetRiskReader reads the finding risk of resources. The asset API's risk
@@ -269,6 +270,7 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	}
 	var owner *asset.Ownership
 	tier := ""
+	var why asset.ExposureUnknown
 	if h.assetDetails != nil {
 		if _, scoped := estatescope.From(ctx); !scoped {
 			o, err := h.assetDetails.ResolveOwner(ctx, a, h.ownerTags)
@@ -279,7 +281,7 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 			}
 		}
 		var err error
-		if tier, err = h.assetDetails.ExposureTier(ctx, a); err != nil {
+		if tier, why, err = h.assetDetails.ExposureAssess(ctx, a); err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("mcp: get_asset_context exposure tier unavailable")
 		}
 	}
@@ -288,7 +290,7 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 		first = &a.FirstDiscoveredAt
 	}
 	risk = asset.FoldPackageRisk(ctx, h.assetPackageRisk, a, risk, riskKnown)
-	resp := asset.ApplyAdvisoryCheck(ctx, h.assetAdvisories, a, asset.NewDetailResponse(a, risk, riskKnown, owner, tier))
+	resp := asset.ApplyAdvisoryCheck(ctx, h.assetAdvisories, a, asset.NewDetailResponse(a, risk, riskKnown, owner, tier, why))
 	resp.InternetReach = asset.ReadInternetReach(ctx, h.assetReach, a.ID)
 	out := assetDetail{AssetResponse: resp, FirstDiscoveredAt: first}
 	out.Metadata, out.MetadataOmitted = trimMetadata(out.Metadata, detailMetadataBudget)

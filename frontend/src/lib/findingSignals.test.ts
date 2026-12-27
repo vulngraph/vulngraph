@@ -1,5 +1,16 @@
 import { expect, test } from "vitest";
-import { detectionRows, emptyBlastText, escalationAnswers, factorsAsOfLabel, identityRiskNote, regionRows } from "./findingSignals";
+import { canAssumeText, detectionRows, emptyBlastText, escalationAnswers, factorsAsOfLabel, identityRiskNote, regionRows } from "./findingSignals";
+
+// The role line counts distinct roles over every privilege edge, never the
+// capped edge list's length, and says when that list was cut.
+test("can assume counts distinct roles, and says when the list is capped", () => {
+  const edges = ["wl -> a", "wl -> b", "b -> a", "wl -> c"];
+  expect(canAssumeText({ can_assume: edges, can_assume_roles: 3 })).toBe("Can assume 3 roles");
+  expect(canAssumeText({ can_assume: edges.slice(0, 2), can_assume_roles: 12, can_assume_truncated: true })).toBe("Can assume 12 roles (2 of their grants listed)");
+  expect(canAssumeText({ can_assume: ["wl -> a", "b -> a"] }), "an older response without the count").toBe("Can assume 1 role");
+  expect(canAssumeText({ can_assume: [] })).toBeNull();
+  expect(canAssumeText({ can_assume: ["wl -> a"], can_assume_roles: 1 }, "IAM role")).toBe("Can assume 1 IAM role");
+});
 
 test("no assumable high-risk roles is an answer only for an Asset-labelled resource", () => {
   const cases: [string | undefined, string, boolean][] = [
@@ -11,6 +22,10 @@ test("no assumable high-risk roles is an answer only for an Asset-labelled resou
     ["iam_role", "arn:aws:iam::1:role/r", false],
     ["k8s_pod", "pod/1", false],
     [undefined, "i-0abc", false],
+    // No ExecutesAs or HasRole edge leaves these: their workloads hold the role.
+    ["container_image", "sha256:abc", false],
+    ["security_group", "sg-1", false],
+    ["s3_bucket", "arn:aws:s3:::b", false],
   ];
   for (const [type, id, want] of cases) expect(escalationAnswers(type, id), `${type} ${id}`).toBe(want);
 });

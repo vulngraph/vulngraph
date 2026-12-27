@@ -63,7 +63,8 @@ const topFindingIDExpr = `argMin(id, ` + topInstanceKey + `)`
 // HAVING drops resolved findings: a fully-remediated check must not
 // linger as a cluster carrying its old max_score/KEV flags. The first %s is
 // the pre-aggregation WHERE on identity columns (source, check id), the second
-// the latest-version conditions appended to that HAVING (the search).
+// the latest-version conditions appended to that HAVING (the search), the
+// third the score band filter on the joined enrichment (clusterBandCond).
 //
 // score/score_band/known_exploited come from finding_enrichment via a LEFT
 // JOIN — `findings` carries no enrichment columns. The inner subquery (aliased
@@ -127,17 +128,21 @@ const clustersByCheck = `SELECT
 				argMax(known_exploited, enriched_at) AS known_exploited
 			FROM finding_enrichment
 			GROUP BY id
-		) fe ON legacy.id = fe.id
+		) fe ON legacy.id = fe.id%s
 	)
 	GROUP BY source, check_id, granted_by
 	ORDER BY max_score DESC, instances DESC, source, check_id, granted_by
 	LIMIT ? OFFSET ?`
 
-// ClusterPage is where a page of the cluster list starts: after the first
-// Offset clusters (Filter.Limit sizes it). The list pages by offset because
-// its order is over aggregates.
+// ClusterPage is which clusters a read returns: those of the findings of one
+// score band (Band, empty for every band), from after the first Offset
+// clusters (Filter.Limit sizes it). The list pages by offset because its
+// order is over aggregates. Band is here, not on Filter, because only the
+// cluster read takes it: the summary's by_band counts that band, and the
+// band's clusters add up to it.
 type ClusterPage struct {
 	Offset int
+	Band   string
 }
 
 // clusterLimit caps the cluster list. The original "tens of distinct checks"
@@ -231,12 +236,30 @@ func clustersQuery(f Filter, page ClusterPage) (string, []any) {
 		limit = f.Limit
 	}
 	offset := max(page.Offset, 0)
-	if len(conds) == 0 {
-		return clustersLatestRows, []any{limit, offset}
+	band := ""
+	if page.Band != "" {
+		band = clusterBandCond
 	}
-	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having)
+	if len(conds) == 0 {
+		// The full-table read: the band, when set, is its one argument
+		// before the page.
+		if band != "" {
+			return fmt.Sprintf(clustersLatestRows, band), []any{page.Band, limit, offset}
+		}
+		return fmt.Sprintf(clustersLatestRows, ""), []any{limit, offset}
+	}
+	query := fmt.Sprintf(clustersByCheck, "WHERE "+strings.Join(conds, " AND "), having, band)
+	if band != "" {
+		args = append(args, page.Band)
+	}
 	return query, append(args, limit, offset)
 }
+
+// clusterBandCond keeps the instances of one score band (ClusterPage.Band):
+// the latest enrichment's score_band, the column the summary's by_band
+// counts, so the band's clusters add up to its by_band count. An unenriched
+// instance has no band and is in none.
+const clusterBandCond = "\n\t\tWHERE fe.score_band = ?"
 
 // clusterTitle is the title every instance of a cluster shares. A per-resource
 // title ("CVE-X in snapd 2.78 on 1 instance (ami A)") taken from the top

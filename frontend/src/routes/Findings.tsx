@@ -27,7 +27,7 @@ import { FINDING_SOURCES, assetTypeLabel, factorLabel, sourceLabel } from "../li
 import { SCORE_THRESHOLDS, bandAtLeast, bandLabel, bandTone, shortenId } from "../lib/format";
 import { EnvironmentBadge, ExportFindingsButton, OwnerBadge, OwnerEnvFilters } from "../components/Ownership";
 import { clusterFixText } from "../lib/findingLinks";
-import { detectionRows } from "../lib/findingSignals";
+import { canAssumeText, detectionRows } from "../lib/findingSignals";
 import { foldSourceSiblings, siblingNote } from "../lib/findingSiblings";
 
 function capitalize(s: string): string {
@@ -46,6 +46,13 @@ const BANDS: { value: string; label: string; color?: string; title?: string }[] 
     color: bandTone(b),
     title: `Risk score ${SCORE_THRESHOLDS[b]} or above — the score band, not the detection severity`,
   })),
+  // Monitor is the band itself, not "at or above": Home's lower-risk tile
+  // opens it, and its chip shows the filter is on.
+  {
+    value: "monitor",
+    label: capitalize(bandLabel("monitor")),
+    title: `Risk score under ${SCORE_THRESHOLDS.pipeline} — the monitor band only, not the detection severity`,
+  },
 ];
 
 // A band filter keeps findings at or above the chosen band, in both views.
@@ -499,13 +506,21 @@ export function Findings() {
           <button onClick={() => switchView("all")} className="text-teal hover:underline">Open All</button>
         </div>
       )}
+      {/* The monitor band narrows the grouped view only: the instance list has
+          no score ceiling, so it says so rather than reading as narrowed. */}
+      {band === "monitor" && (view !== "all" || !grouped || routed) && (
+        <div role="note" className="mb-3 text-[11px] text-amber">
+          The monitor band filter applies to the grouped All view only; this list is not narrowed by it.
+        </div>
+      )}
 
       {/* Main content — gated per view */}
       {view === "urgent" && <MustFixView filter={shared} />}
       {view === "quickWins" && <StartHereView filter={shared} />}
       {view === "all" && (
         grouped && !routed
-          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks} />
+          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks}
+              monitorTotal={summary.data?.by_band ? summary.data.by_band.monitor ?? 0 : undefined} />
           : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} mustFixClass={mustFixClass} search={q} checks={checks} ids={ids} cluster={cluster} live={live} sort={sort} />
       )}
     </div>
@@ -514,7 +529,9 @@ export function Findings() {
 
 // ── Grouped (clustered) view ──────────────────────────────────────────────────
 
-function ClusterView({ band, source, provider, category, search, checks = [] }: { band: string; source: string; provider: string; category: string; search: string; checks?: string[] }) {
+// monitorTotal is the summary's monitor-band count, the number Home's tile
+// shows; undefined while it is unknown.
+function ClusterView({ band, source, provider, category, search, checks = [], monitorTotal }: { band: string; source: string; provider: string; category: string; search: string; checks?: string[]; monitorTotal?: number }) {
   const isAdmin = useIsAdmin();
   // A link that names its checks shows every one of them, monitor band
   // included: hiding one would leave the count it came from unmatched.
@@ -522,18 +539,24 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
   // itself: it lists only those checks, shown rather than folded away.
   const monitorOnly = band === "monitor";
   const [showExpected, setShowExpected] = useState(checks.length > 0 || monitorOnly);
-  // Source, provider, type, search and the check set narrow on the server,
-  // before the 500-cluster cap, so a match ranked below the top 500 is found.
-  const { data, isLoading, isError, isPlaceholderData } = useFindingClusters({ source, provider, category, q: search, checks }, { keepPrevious: true });
+  // Source, provider, type, search, the check set and the monitor band narrow
+  // on the server, before the 500-cluster cap, so a match ranked below the top
+  // 500 is found: the monitor band ranks last, so a filter after the cap would
+  // keep none of it.
+  const { data, isLoading, isError, isPlaceholderData } = useFindingClusters(
+    { source, provider, category, q: search, checks, band: monitorOnly ? "monitor" : undefined }, { keepPrevious: true });
   // The previous filter's clusters stay up while the new filter loads: dimmed,
   // with no count, since those numbers answer the old filter.
   const stale = isPlaceholderData;
   const all = data?.items ?? [];
   const sq = search.trim();
-  const serverFiltered = !!(source || provider || category || sq || checks.length > 0);
+  const serverFiltered = !!(source || provider || category || sq || checks.length > 0 || monitorOnly);
+  // The summary counts the whole monitor band, the number Home's tile shows;
+  // with another filter on, only the clusters read can say how many match.
+  const monitorCount = monitorOnly && !(source || provider || category || sq || checks.length > 0) ? monitorTotal : undefined;
 
   const filtered = all.filter((c) =>
-    monitorOnly ? c.worst_band === "monitor" : !isFilterBand(band) || bandAtLeast(c.worst_band, band));
+    monitorOnly || !isFilterBand(band) || bandAtLeast(c.worst_band, band));
   // A band filter ranks an unscored cluster (no band yet, still enriching)
   // below every band, so it vanishes with no sign it exists.
   const unscoredHidden = isFilterBand(band) ? all.filter((c) => !c.worst_band).length : 0;
@@ -550,6 +573,12 @@ function ClusterView({ band, source, provider, category, search, checks = [] }: 
       {!isLoading && !isError && !stale && (
         <div className="mb-3 flex items-center justify-between text-[11px]">
           <span className="text-text-2">
+            {monitorCount !== undefined && (
+              <span>
+                <span className="font-medium text-text">{monitorCount.toLocaleString()}</span> lower-risk{" "}
+                {monitorCount === 1 ? "finding" : "findings"} (monitor) in{" "}
+              </span>
+            )}
             {/* A truncated read holds only the top checks, so its count is a floor. */}
             {data?.truncated && "at least "}
             <span className="font-medium text-text">{clusters.length}</span>{" "}
@@ -1352,8 +1381,8 @@ function FindingRow({ finding: f, siblingNote = "", isAdmin, compact, preview, s
                             ))}
                           </div>
                         )}
-                        {ctx.blast?.can_assume && ctx.blast.can_assume.length > 0 && (
-                          <div className="mt-0.5 text-[11px] text-amber">Can assume {ctx.blast.can_assume.length} IAM role{ctx.blast.can_assume.length !== 1 ? "s" : ""}</div>
+                        {ctx.blast && canAssumeText(ctx.blast, "IAM role") && (
+                          <div className="mt-0.5 text-[11px] text-amber">{canAssumeText(ctx.blast, "IAM role")}</div>
                         )}
                       </div>
                     </div>

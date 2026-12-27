@@ -106,6 +106,8 @@ func jsonLeafValues(t *testing.T, v any) map[string]any {
 var oldFindingContextKeys = map[string]string{
 	"$.Blast.ByType.x":                         "$.blast.by_type.x",
 	"$.Blast.CanAssume[]":                      "$.blast.can_assume[]",
+	"$.Blast.CanAssumeRoles":                   "$.blast.can_assume_roles",
+	"$.Blast.CanAssumeTruncated":               "$.blast.can_assume_truncated",
 	"$.Blast.Count":                            "$.blast.count",
 	"$.Blast.GraphAssetsTotal":                 "$.blast.graph_assets_total",
 	"$.Blast.GraphAssetsTruncated":             "$.blast.graph_assets_truncated",
@@ -164,6 +166,7 @@ var oldFindingContextKeys = map[string]string{
 	"$.Factors[].suppress":                     "$.factors[].suppress",
 	"$.Finding.CheckID":                        "$.check_id",
 	"$.Finding.Dependents":                     "$.impact.dependents", // the live dependents read supersedes enrich's stamp
+	"$.Finding.DependentsRead":                 "$.impact.dependents_known",
 	"$.Finding.Description":                    "$.description",
 	"$.Finding.DetectedAt":                     "$.detected_at",
 	"$.Finding.EnrichedAt":                     "$.enriched_at",
@@ -348,6 +351,7 @@ var oldFindingContextKeys = map[string]string{
 // design: only the presence of the new leaf is checked.
 var derivedFromOtherSources = map[string]string{
 	"$.Finding.Dependents":                "the live dependents read supersedes enrich's stamp",
+	"$.Finding.DependentsRead":            "the live dependents read's verdict supersedes enrich's stamp",
 	"$.Finding.Unused":                    "the live liveness read supersedes enrich's stamp",
 	"$.Provenance.Routed.Confidence":      "the finding's own routed owner, copied into the decide context",
 	"$.Provenance.Routed.Source":          "the finding's own routed owner, copied into the decide context",

@@ -789,15 +789,34 @@ test("why-urgent chips name the evidence the reason states", async () => {
   expect(urgentChips(undefined)).toEqual([]);
 });
 
-// Home's below-threshold tile links band=monitor. That band used to be ignored
-// as a filter, so the link opened All with the monitor band folded away: the
-// findings it counted were hidden. It now lists only monitor-band checks.
-test("a band=monitor link lists the monitor band, shown", async () => {
-  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20 };
-  server.use(meHandler("viewer"), ...grouped([sampleCluster, monitor]));
+// Home's below-threshold tile links band=monitor. The band was applied in the
+// browser over the 500 worst clusters, which the monitor band, ranked last,
+// never reaches: a tile of 108,799 findings opened a page saying "0 matching".
+// The band now narrows on the server, before the cap, and the page leads with
+// the tile's own count (the summary's by_band monitor).
+test("a band=monitor link lists the monitor band and the tile's count", async () => {
+  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20, instances: 7 };
+  const bands: (string | null)[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", ({ request }) => {
+      const band = new URL(request.url).searchParams.get("band");
+      bands.push(band);
+      // The unfiltered read's 500 worst clusters hold no monitor-band check.
+      return HttpResponse.json(band === "monitor"
+        ? { items: [monitor], total_checks: 1, truncated: false }
+        : { items: [sampleCluster], total_checks: 28608, truncated: true });
+    }),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json({ total: 108900, by_severity: {}, by_band: { high: 101, monitor: 108799 } })),
+  );
   renderApp("/investigate/findings?view=all&band=monitor");
   expect(await screen.findByText("Low-signal check")).toBeInTheDocument();
+  expect(bands).toContain("monitor");
   expect(screen.queryByText("EC2 instance has a public IP")).not.toBeInTheDocument();
+  expect(await screen.findByText("108,799")).toBeInTheDocument();
+  expect(screen.queryByText(/0 matching/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Monitor" }).className).toContain("bg-surface-3");
 });
 
 // The server refuses a one-character search (it would match nearly every

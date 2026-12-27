@@ -15,7 +15,7 @@ import (
 const insertEnrichment = `INSERT INTO finding_enrichment
 	(id, score, score_band, known_exploited, dependents, unused,
 	 safety_class, fix_target, must_fix_class, must_fix_reason, enriched_at,
-	 owner_team, owner_source, owner_confidence, environment)`
+	 owner_team, owner_source, owner_confidence, environment, dependents_read)`
 
 // UpsertEnrichment writes enrichment outputs to finding_enrichment.
 // No producer/lifecycle writer touches this table, so unlike
@@ -44,7 +44,7 @@ func (r *CHRepo) UpsertEnrichment(ctx context.Context, enrichments []Enrichment)
 					e.ID, e.Score, e.ScoreBand, boolToUint8(e.KnownExploited),
 					e.Dependents, boolToUint8(e.Unused), e.SafetyClass, e.FixTarget,
 					e.MustFixClass, e.MustFixReason, e.EnrichedAt,
-					e.OwnerTeam, e.OwnerSource, e.OwnerConfidence, e.Environment,
+					e.OwnerTeam, e.OwnerSource, e.OwnerConfidence, e.Environment, e.DependentsRead,
 				); err != nil {
 					return fmt.Errorf("append enrichment %s: %w", e.ID, err)
 				}

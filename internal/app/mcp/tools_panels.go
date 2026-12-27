@@ -70,9 +70,14 @@ func (h *Handler) WithQueryHealth(r QueryHealthReader) *Handler {
 // queryHealthDescription is what get_graph_stats query_health adds.
 const queryHealthDescription = " query_health true adds query_health, GET /api/graph/queries/health: per named query healthy, probed and empty " +
 	"(empty true: it ran and returned nothing on this graph, so do not read its emptiness as a finding about one asset); " +
-	"a query that takes params is not probed (probed false, healthy false: unmeasured). A probe is reused for 10 minutes."
+	"a query that takes params is not probed (probed false, healthy false: unmeasured; not_probed_reason takes_params). " +
+	"It lists only the named queries run_cypher example_id runs; query_health_omitted counts the others, answered from the inventory or by a Go walk rather than as Cypher. " +
+	"A probe is reused for a minute."
 
-// addQueryHealth sets query_health on out.
+// addQueryHealth sets query_health on out: the probes of the named queries an
+// agent can run with run_cypher example_id. The inventory-backed and Go-walk
+// queries have no example to run, so their probe rows are left out and
+// counted.
 func (h *Handler) addQueryHealth(ctx context.Context, out map[string]any) error {
 	if h.queryHealth == nil {
 		return fmt.Errorf("%w: query_health is not served here", errInvalidParams)
@@ -81,7 +86,16 @@ func (h *Handler) addQueryHealth(ctx context.Context, out map[string]any) error 
 	if err != nil {
 		return fmt.Errorf("query health: %w", err)
 	}
-	out["query_health"] = report
+	runnable := make([]explore.QueryHealth, 0, len(report))
+	for _, q := range report {
+		if _, ok := h.exampleByID(q.Name); ok {
+			runnable = append(runnable, q)
+		}
+	}
+	out["query_health"] = runnable
+	if omitted := len(report) - len(runnable); omitted > 0 {
+		out["query_health_omitted"] = omitted
+	}
 	return nil
 }
 

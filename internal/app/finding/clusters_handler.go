@@ -81,12 +81,12 @@ func clusterRemediation(c Cluster) string {
 // first, optionally narrowed by ?source=, ?category=, ?provider=, ?q= and
 // ?checks=. Route: GET /api/findings/clusters.
 func (h *Handler) Clusters(w http.ResponseWriter, r *http.Request) {
-	f, err := ParseClusterFilter(r.URL.Query())
+	f, page, err := ParseClusterFilter(r.URL.Query())
 	if err != nil {
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	}
-	clusters, totalChecks, err := h.svc.Clusters(r.Context(), f, ClusterPage{})
+	clusters, totalChecks, err := h.svc.Clusters(r.Context(), f, page)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("finding clusters failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to cluster findings"))

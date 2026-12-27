@@ -86,6 +86,9 @@ func findingsSentence(f Findings) string {
 	if sev := severityList(f.BySeverity); sev != "" {
 		s += " (" + sev + ")"
 	}
+	if f.KnownExploited > 0 {
+		s += fmt.Sprintf(", %d known exploited", f.KnownExploited)
+	}
 	if len(f.MustFix) > 0 {
 		s += fmt.Sprintf(", %d must-fix", len(f.MustFix))
 	}

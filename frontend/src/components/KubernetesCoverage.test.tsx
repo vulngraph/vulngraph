@@ -89,3 +89,18 @@ test("the list renders nothing when every cluster is covered", async () => {
   await new Promise((r) => setTimeout(r, 20));
   expect(container).toBeEmptyDOMElement();
 });
+
+// Sixteen EKS clusters share one guidance paragraph: it is said once, above
+// the clusters it applies to, never once per cluster.
+test("clusters sharing a reason and guidance list it once", async () => {
+  const rows = Array.from({ length: 16 }, (_, i) => row({ cluster_id: `${CLUSTER}-${i}`, name: `example-${i}` }));
+  rows.push(row({ cluster_id: "gke-1", name: "gke-1", type: "gke_cluster", reason: "connector present but last listing failed or partial", guidance: "Fix the sync" }));
+  server.use(meHandler());
+  serve(rows);
+  renderApp("/connectors");
+  const list = await screen.findByRole("region", { name: "Clusters whose workloads are not read" });
+  expect(list.textContent?.split("config.mode eks").length).toBe(2);
+  expect(list).toHaveTextContent("Fix the sync");
+  for (const i of [0, 15]) expect(screen.getByRole("link", { name: `example-${i}` })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "gke-1" })).toBeInTheDocument();
+});

@@ -80,6 +80,17 @@ func TestListFindingClusters_PagesByCursor(t *testing.T) {
 	requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"cursor": "x"}), codeInvalidParams)
 }
 
+// band reaches the read as the Findings page's band=monitor link sends it,
+// and an unknown band is refused, never ignored.
+func TestListFindingClusters_PassesTheBand(t *testing.T) {
+	var source string
+	var page finding.ClusterPage
+	h := newHandler().WithFindingClusters(fakeClusters{clusters: sampleClusters(), total: 2, gotSource: &source, gotPage: &page, log: &reads{}})
+	fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"band": "monitor"}))
+	require.Equal(t, finding.ClusterPage{Band: "monitor"}, page)
+	requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{"band": "low"}), codeInvalidParams)
+}
+
 // pagedClusters serves a page of 4 clusters by offset, as the repo does: the
 // total rides on the rows, so a page past the end carries none.
 type pagedClusters struct{}

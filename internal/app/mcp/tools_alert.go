@@ -28,7 +28,7 @@ func (h *Handler) WithAlertContext(c AlertContexter) *Handler {
 			"ARN incl. assumed-role session ARN, EC2 instance id, public or private IP, hostname/DNS name, email, " +
 			"k8s namespace/name) and it resolves each to graph assets (with match_type and confidence), then returns per " +
 			"asset: type/account/region/environment/owner, risk score, internet exposure, attacker-direction blast " +
-			"radius (counts by type, top reachable assets), open findings (by severity, must-fix with reasons), " +
+			"radius (counts by type, top reachable assets), open findings (total, by severity and known exploited counted over every open finding on the asset but the runtime alerts, which runtime_alerts counts apart, as investigate_resource counts them; must-fix with reasons and top from the 200 worst), " +
 			"and for identities whether privilege escalation paths exist. Unresolved identifiers are listed " +
 			"explicitly. Every section has known; known=false means NOT MEASURED, never 'no risk'. Output is bounded; " +
 			"check truncated. Use this first when triaging a SIEM alert.",

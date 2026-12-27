@@ -42,9 +42,12 @@ type NodeStatsProvider interface {
 // Defined here to avoid importing graphstore (which imports explore).
 type NamedQueryEntry struct {
 	Inventory bool
-	Name      string
-	Query     string
-	Params    []string
+	// GoWalk: the query is answered by a Go walk, and its Query only
+	// documents the shape (graphstore.NamedQuery.GoWalk).
+	GoWalk bool
+	Name   string
+	Query  string
+	Params []string
 }
 
 type Handler struct {
@@ -53,6 +56,7 @@ type Handler struct {
 	nodeStats    NodeStatsProvider // optional; nil when no graph engine is configured
 	namedQueries []NamedQueryEntry
 	examples     []graphschema.Example // worked examples served with the schema
+	inventory    InventoryCounter      // nil: a Cypher answer's graph coverage is said to be unchecked
 	now          func() time.Time
 
 	// healthMu also serialises probing, so concurrent callers share one run.
@@ -79,6 +83,14 @@ func (h *Handler) WithExamples(ex []graphschema.Example) *Handler {
 // WithNodeStats wires the NodeStatsProvider behind GET /api/graph/{status,stats}.
 func (h *Handler) WithNodeStats(ns NodeStatsProvider) *Handler {
 	h.nodeStats = ns
+	return h
+}
+
+// WithInventoryCounts wires the inventory counts a Cypher answer's graph
+// coverage caveat compares the graph with (PrunedCoverage), as MCP run_cypher
+// does.
+func (h *Handler) WithInventoryCounts(inv InventoryCounter) *Handler {
+	h.inventory = inv
 	return h
 }
 
@@ -235,15 +247,36 @@ type QueryHealth struct {
 	Probed  bool   `json:"probed"`
 	Empty   bool   `json:"empty,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// NotProbedReason, beside probed false, says why no probe ran.
+	NotProbedReason string `json:"not_probed_reason,omitempty"`
+}
+
+// Why a named query was not probed (QueryHealth.NotProbedReason).
+const (
+	NotProbedInventory = "inventory_backed" // answered from ClickHouse; its Query only documents the pattern
+	NotProbedGoWalk    = "go_walk"          // answered by a Go walk; its Query only documents the shape
+	NotProbedParams    = "takes_params"     // cannot run without values for its params
+)
+
+// notProbedReason is why q cannot be probed through the raw Cypher runner,
+// "" when it can.
+func notProbedReason(q NamedQueryEntry) string {
+	switch {
+	case q.Inventory:
+		return NotProbedInventory
+	case q.GoWalk:
+		return NotProbedGoWalk
+	case len(q.Params) > 0:
+		return NotProbedParams
+	}
+	return ""
 }
 
 func (h *Handler) probeNamedQueries(ctx context.Context) []QueryHealth {
 	results := make([]QueryHealth, 0, len(h.namedQueries))
 	for _, q := range h.namedQueries {
-		if len(q.Params) > 0 || q.Inventory {
-			// Parameterized and inventory-backed queries cannot be probed
-			// through the raw Cypher runner.
-			results = append(results, QueryHealth{Name: q.Name, Healthy: false, Probed: false})
+		if why := notProbedReason(q); why != "" {
+			results = append(results, QueryHealth{Name: q.Name, Healthy: false, Probed: false, NotProbedReason: why})
 			continue
 		}
 		// Cap to 1 node via maxNodes — keeps the probe fast without
@@ -485,8 +518,15 @@ func (h *Handler) Cypher(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(r.Context(), w, http.StatusOK, cypherResponse{
 		graphResultResponse: h.withAddresses(r.Context(), res),
-		Warnings:            cypherAnswerWarnings(r.Context(), h.cypher, req.Query),
+		Warnings: append(cypherAnswerWarnings(r.Context(), h.cypher, req.Query),
+			PrunedCoverage(r.Context(), h.inventory, h.cypher, CoverageTypes(req.Query), assetsPageCount)...),
 	})
+}
+
+// assetsPageCount names where the Explore page's reader counts the inventory
+// of a type.
+func assetsPageCount(assetType string) string {
+	return "the Assets page filtered to type " + assetType
 }
 
 // cypherResponse is POST /api/graph/cypher's answer: the result plus what it

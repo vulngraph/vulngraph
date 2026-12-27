@@ -63,10 +63,12 @@ type Requeuer interface {
 	RequeueDecide(ctx context.Context, f finding.Finding) error
 }
 
-// Installs reads where a package or container image is installed.
-// asset.Service implements it.
+// Installs reads where a package or container image is installed, and the
+// internet exposure of the workloads that run an image. asset.Service
+// implements it.
 type Installs interface {
 	Locations(ctx context.Context, id string, f asset.LocationsFilter) (asset.Locations, error)
+	ExposureAssessByIDs(ctx context.Context, ids []string) (map[string]asset.ExposureAssessment, error)
 }
 
 type Service struct {
@@ -142,6 +144,9 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 
 		codeLinks      []CodeLink
 		codeLinksKnown bool
+
+		runnerExposure      map[string]asset.ExposureAssessment
+		runnerExposureKnown bool
 
 		installs      *asset.Locations
 		installsKnown bool
@@ -262,6 +267,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 			return
 		}
 		installs, installsKnown = loc, loc != nil
+		runnerExposure, runnerExposureKnown = s.readRunnerExposure(ctx, f, loc)
 	}()
 	go func() {
 		defer wg.Done()
@@ -307,6 +313,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		Notes: notes, NotesKnown: notesKnown,
 		CodeLinks: codeLinks, CodeLinksKnown: codeLinksKnown,
 		Installs: installs, InstallsKnown: installsKnown,
+		RunnerExposure: runnerExposure, RunnerExposureKnown: runnerExposureKnown,
 		OwnerLink:  ownerLink,
 		ScoreLogic: scoreLogic, ScoreLogicKnown: scoreLogicKnown,
 	}
@@ -369,6 +376,27 @@ func (s *Service) readInstalls(ctx context.Context, f finding.Finding) (*asset.L
 		return nil, fmt.Errorf("readInstalls: %w", err)
 	}
 	return &loc, nil
+}
+
+// readRunnerExposure grades the internet exposure of the workloads an image
+// finding's installs read lists as running it: an image has no exposure of
+// its own, so its exposure is theirs. known is false for any other finding,
+// for no installs read, and when the read failed.
+func (s *Service) readRunnerExposure(ctx context.Context, f finding.Finding, loc *asset.Locations) (map[string]asset.ExposureAssessment, bool) {
+	if loc == nil || whereKind(f) != WhereKindImage {
+		return nil, false
+	}
+	ids := runnerIDs(*loc)
+	if len(ids) == 0 {
+		return map[string]asset.ExposureAssessment{}, true
+	}
+	got, err := s.installs.ExposureAssessByIDs(ctx, ids)
+	if err != nil {
+		// Unknown, not "no workload is exposed": the summary says so.
+		log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).Msg("findingctx: runner exposure read failed; exposure unknown")
+		return nil, false
+	}
+	return got, true
 }
 
 // reconcileBlast withdraws a recorded blast radius of zero that the live walk

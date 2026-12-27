@@ -71,7 +71,7 @@ func TestParseClusterFilter_Limit(t *testing.T) {
 		t.Run(tc.query, func(t *testing.T) {
 			q, err := url.ParseQuery(tc.query)
 			require.NoError(t, err)
-			f, err := ParseClusterFilter(q)
+			f, _, err := ParseClusterFilter(q)
 			if tc.wantErr {
 				require.Error(t, err)
 				return
@@ -135,4 +135,30 @@ func TestClusterTitle(t *testing.T) {
 		})
 	}
 	require.Equal(t, check+" (2 resources)", clusterTitle("", check, 2, titlesOf("a x", "b y")), "no top title falls back to the check id")
+}
+
+// ?band= keeps only the instances of that score band, on the latest
+// enrichment's score_band (the column the summary's by_band counts), in both
+// query forms, so the band's clusters add up to its by_band count; the band
+// binds just before the page.
+func TestClustersQuery_ScoreBand(t *testing.T) {
+	for name, f := range map[string]Filter{
+		"unfiltered (full-table read)": {},
+		"filtered (argMax read)":       {Source: "cspm"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q, args := clustersQuery(f, ClusterPage{Offset: 3, Band: "monitor"})
+			require.Regexp(t, `fe ON legacy\.id ?= ?fe\.id\s+WHERE fe\.score_band = \?\s+\)`, q, "the band filters the joined instances, before the grouping")
+			require.Equal(t, []any{"monitor", clusterLimit, 3}, args[len(args)-3:])
+		})
+	}
+	q, args := clustersQuery(Filter{}, ClusterPage{})
+	require.NotContains(t, q, "score_band = ?")
+	require.Len(t, args, 2)
+
+	_, page, err := ParseClusterFilter(url.Values{"band": {"monitor"}})
+	require.NoError(t, err)
+	require.Equal(t, "monitor", page.Band)
+	_, _, err = ParseClusterFilter(url.Values{"band": {"low"}})
+	require.Error(t, err, "an unknown band is refused, never ignored")
 }

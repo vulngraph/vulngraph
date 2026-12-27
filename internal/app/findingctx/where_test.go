@@ -421,12 +421,21 @@ type fakeInstalls struct {
 	err    error
 	filter asset.LocationsFilter
 	calls  int
+
+	exposure    map[string]asset.ExposureAssessment
+	exposureErr error
+	exposureIDs []string
 }
 
 func (f *fakeInstalls) Locations(_ context.Context, _ string, filter asset.LocationsFilter) (asset.Locations, error) {
 	f.calls++
 	f.filter = filter
 	return f.loc, f.err
+}
+
+func (f *fakeInstalls) ExposureAssessByIDs(_ context.Context, ids []string) (map[string]asset.ExposureAssessment, error) {
+	f.exposureIDs = ids
+	return f.exposure, f.exposureErr
 }
 
 func TestContext_InstallsReadOnlyForPackagesAndScoped(t *testing.T) {

@@ -191,7 +191,7 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			if a := tr.AdminUnconfirmed; a != nil && a.Note() != "" {
 				warnings = append(warnings, a.Note())
 			}
-			warnings = append(warnings, h.prunedCoverage(ctx, cypher, queryTypes(tr.Cypher))...)
+			warnings = append(warnings, h.prunedCoverage(ctx, cypher, explore.CoverageTypes(tr.Cypher))...)
 			return graphQueryResponse{
 				Result: result, TranslationPath: pathCypher, Cypher: tr.Cypher, SpecSkipped: skipped,
 				Warnings: warnings,

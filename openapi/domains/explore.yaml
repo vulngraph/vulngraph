@@ -547,7 +547,11 @@ components:
       properties:
         name: { type: string }
         healthy: { type: boolean, description: 'The query was probed and the probe ran without error. Does NOT mean the query returns anything — see `empty`. False when `probed` is false.' }
-        probed: { type: boolean, description: 'False for parameterised queries, which cannot be probed without values; nothing was measured, so `healthy` is false.' }
+        probed: { type: boolean, description: 'False for a query that cannot be probed as raw Cypher (not_probed_reason says why); nothing was measured, so `healthy` is false.' }
+        not_probed_reason:
+          type: string
+          enum: [takes_params, inventory_backed, go_walk]
+          description: 'Beside probed false, why no probe ran: takes_params (it needs values for its params), inventory_backed (answered from the inventory; its Cypher only documents the pattern) or go_walk (answered by a Go walk; its Cypher only documents the shape).'
         empty: { type: boolean, description: 'The query parses and runs but returned no nodes and no rows — a dead query (missing edges, unpopulated rel table), not a pass.' }
         error: { type: string, description: 'Fixed category when a probe failed ("probe failed (see server logs)" or "probe timed out"); the raw engine error is logged, not returned.' }
     GraphStats:
@@ -681,7 +685,12 @@ components:
                 read. A query naming RunsImage or RunsImageAsset says how many of
                 those edges are unconfirmed (confirmed = 'false': the workload's
                 latest sweep did not re-read them), or that the count could not be
-                read. Absent when there is nothing to say.
+                read. A query filtering on an asset type the load rule prunes says
+                how many of the inventory's assets of that type the graph holds, or
+                that the comparison could not be checked (MCP run_cypher says the
+                same); a filter the load rule keeps whole (world-open security
+                groups, public_tier = 1) says nothing. Absent when there is nothing
+                to say.
               items: { type: string }
     NLResult:
       type: object

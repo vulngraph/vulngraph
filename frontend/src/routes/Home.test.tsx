@@ -1,5 +1,5 @@
 import { delay, http, HttpResponse } from "msw";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -71,6 +71,10 @@ test("the below-threshold tile opens the All view", async () => {
   const label = await screen.findByText("lower-risk findings (monitor)");
   const search = new URLSearchParams(label.closest("a")?.getAttribute("href")?.split("?")[1]);
   expect(search.get("view")).toBe("all");
+  // The Findings page sends band=monitor to the server and leads with the
+  // summary's by_band monitor, the tile's own count (Findings.test.tsx).
+  expect(search.get("band")).toBe("monitor");
+  await waitFor(() => expect(label.closest("a")?.textContent).toContain(String(summaryData.by_band.monitor)));
 });
 
 test("action cards lead with the page-band count and a quiet decide state", async () => {

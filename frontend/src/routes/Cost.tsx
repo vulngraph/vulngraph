@@ -217,6 +217,9 @@ export function Cost() {
       .map(([provider, total]) => ({ provider, total, items: shown.get(provider) ?? [] }))
       .sort((a, b) => b.total - a.total);
   }, [atRisk]);
+  // The chips drawn, at most CHIPS_PER_PROVIDER per provider: the count the
+  // section says it shows, never the rows the server returned.
+  const shownAtRisk = byProvider.reduce((n, p) => n + p.items.length, 0);
   const byType = useMemo(() => (atRisk ? Object.entries(atRisk.by_type).sort((a, b) => b[1] - a[1]) : []), [atRisk]);
 
   const notCollecting = useMemo(
@@ -368,7 +371,7 @@ export function Cost() {
       <SectionLabel>Billed resources at risk</SectionLabel>
       <p style={{ fontSize: 11, color: "var(--graph-text-3)", marginBottom: 16, marginTop: 4 }}>
         {atRisk
-          ? `${atRisk.total.toLocaleString("en-US")} resources of billed types — compute, storage, databases, load balancers and other invoiced types — carry a finding scoring ≥ ${atRisk.min_score} (the high band). Packages, identities and IaC declarations are excluded: they carry risk but no bill. This is a count: Cost Explorer reports spend per service, not per resource. Showing the ${atRisk.returned.toLocaleString("en-US")} worst.`
+          ? `${atRisk.total.toLocaleString("en-US")} resources of billed types — compute, storage, databases, load balancers and other invoiced types — carry a finding scoring ≥ ${atRisk.min_score} (the high band). Packages, identities and IaC declarations are excluded: they carry risk but no bill. This is a count: Cost Explorer reports spend per service, not per resource. Showing the ${shownAtRisk.toLocaleString("en-US")} worst${shownAtRisk < atRisk.total ? `, at most ${CHIPS_PER_PROVIDER} per provider` : ""}.`
           : "Counting billed resources that carry serious findings."}
       </p>
 

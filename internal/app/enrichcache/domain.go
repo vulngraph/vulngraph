@@ -198,7 +198,14 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // after the last sweep reads reach unknown on every finding on it; a GitHub
 // workflow's own reusable-workflow call declarations no longer count as its
 // blast radius. Stored scores and classes re-enrich once.
-const LogicVersion = "v37"
+// v38: a threat source's coverage finding (a GuardDuty, SCC or Defender
+// listing that failed, or a cluster missing from inventory) is not a threat
+// detection: it earns no threat floor, and its blank must-fix class says it
+// records a read that failed. Every finding also stores what its dependents
+// count measured (dependents_read), so a list row's dependents_known agrees
+// with the finding context; a row enriched before reads it unknown. Every
+// finding re-enriches once.
+const LogicVersion = "v38"
 
 // LogicVersionHotScope names the findings the current LogicVersion's change
 // is most likely to move: the re-enrichment pass walks them right after the

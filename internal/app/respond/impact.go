@@ -85,18 +85,10 @@ type FixLocation struct {
 func assessImpact(pack ContextPack, seed asset.Asset, dependents []asset.Edge, dependentsKnown bool) ImpactAssessment {
 	imp := ImpactAssessment{FixLocation: fixLocationOf(pack.Provenance, pack.Finding.ResourceType)}
 
-	// Dependents: distinct source assets across the inbound dependent edges.
-	seen := map[string]bool{}
-	for _, e := range dependents {
-		if e.SrcID != "" && !seen[e.SrcID] {
-			seen[e.SrcID] = true
-		}
-	}
-	imp.Dependents = len(seen)
-	floor := graphschema.DependentsFloor(seed.Type) || len(dependents) > graphschema.MaxDependentEdges
-	measured := graphschema.DependentsModelled(seed.Type) || floor && imp.Dependents > 0
-	imp.DependentsKnown = dependentsKnown && measured && !asset.DependentsUnread(seed)
-	imp.DependentsLowerBound = imp.DependentsKnown && floor
+	// Dependents: distinct source assets across the inbound dependent edges,
+	// under the rule the enrichment a list row serves applies too.
+	m := asset.MeasureDependents(seed, dependents, dependentsKnown)
+	imp.Dependents, imp.DependentsKnown, imp.DependentsLowerBound = m.Count, m.Known, m.LowerBound
 	// An empty inbound-edge read of a resource the graph does not hold is no
 	// measurement: nothing could have pointed at it. Its dependents are
 	// unknown for the reason its blast radius is.

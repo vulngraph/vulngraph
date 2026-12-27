@@ -28,13 +28,42 @@ export function factorsAsOfLabel(asOf: string | undefined): string {
 // exists, and its empty answer is no evidence.
 const OWN_LABEL_TYPES = new Set(schema.nodes.flatMap((n) => (n.name === "Asset" ? [] : (n.asset_types ?? []))));
 
+// IDENTITY_BEARING_TYPES are the Asset-labelled types an ExecutesAs or HasRole
+// edge leaves from: the workloads correlate's executes_as rule reads
+// (ExecutesAs.InterestedIn) and the instances its ec2_iam rule gives a role.
+// Any other type (a container image, a security group, a bucket) has no such
+// edge, so the escalation query's empty answer for it measures nothing.
+const IDENTITY_BEARING_TYPES = new Set([
+  "ec2_instance", "lambda_function", "gce_instance", "ecs_service", "ecs_task_definition", "cloud_function",
+  "cloudrun_service", "azure_webapp", "azure_function", "azure_vm",
+]);
+
 // escalationAnswers reports whether "no assumable high-risk roles found" is an
 // answer for this resource: the escalation query walks from an Asset-labelled
 // workload through ExecutesAs/HasRole, so for a package, a repository, an
-// identity or an unknown resource type its empty result says nothing.
+// identity, a resource that runs under no identity (a container image: its
+// workloads do) or an unknown resource type its empty result says nothing.
 export function escalationAnswers(resourceType: string | null | undefined, resourceId: string | null | undefined): boolean {
   if (!resourceType || !resourceId || isPackageId(resourceId)) return false;
-  return !OWN_LABEL_TYPES.has(resourceType);
+  return !OWN_LABEL_TYPES.has(resourceType) && IDENTITY_BEARING_TYPES.has(resourceType);
+}
+
+export interface CanAssumeInput {
+  can_assume?: string[];
+  can_assume_roles?: number;
+  can_assume_truncated?: boolean;
+}
+
+// canAssumeText is the blast card's role line: the distinct roles the walk's
+// privilege edges reach (blast.can_assume_roles, counted over every edge),
+// never the length of the capped "src -> dst" edge list, which repeats a role
+// reached twice. null when the walk reaches none.
+export function canAssumeText(b: CanAssumeInput, noun = "role"): string | null {
+  const listed = b.can_assume ?? [];
+  const roles = b.can_assume_roles ?? new Set(listed.map((e) => e.split(" -> ").pop())).size;
+  if (roles === 0) return null;
+  const capped = b.can_assume_truncated ? ` (${listed.length} of their grants listed)` : "";
+  return `Can assume ${roles} ${noun}${roles !== 1 ? "s" : ""}${capped}`;
 }
 
 export interface EmptyBlastInput {

@@ -274,8 +274,9 @@ export function useFindingClusters(filter: FindingClusterFilter = {}, { keepPrev
 }
 
 // limit asks for only the worst N clusters (1–500); total_checks still counts
-// them all.
-export type FindingClusterFilter = FindingCheckFilter & { source?: string; limit?: number };
+// them all. band keeps only the findings of that score band, on the server, so
+// the clusters' instances add up to the summary's by_band count of it.
+export type FindingClusterFilter = FindingCheckFilter & { source?: string; band?: "page" | "high" | "pipeline" | "monitor"; limit?: number };
 type FindingClusters = { items: FindingCluster[]; total_checks: number; truncated: boolean };
 
 function findingClustersQuery(filter: FindingClusterFilter) {
@@ -288,6 +289,7 @@ function findingClustersQuery(filter: FindingClusterFilter) {
     queryFn: () => {
       const params = new URLSearchParams();
       if (filter.source) params.set("source", filter.source);
+      if (filter.band) params.set("band", filter.band);
       setCheckParams(params, filter);
       if (filter.limit) params.set("limit", String(filter.limit));
       const qs = params.toString();

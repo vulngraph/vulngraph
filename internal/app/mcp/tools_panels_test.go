@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
+	"github.com/vulngraph/vulngraph/internal/app/graphstore"
 	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 )
@@ -45,20 +46,29 @@ type fakeQueryHealth struct{ err error }
 
 func (f fakeQueryHealth) QueryHealthReport(context.Context) ([]explore.QueryHealth, error) {
 	return []explore.QueryHealth{{Name: "dns_chain_exposure", Healthy: true, Probed: true, Empty: true},
-		{Name: "attack_path_check", Probed: false}}, f.err
+		{Name: "attack_path_check", Probed: false, NotProbedReason: explore.NotProbedParams},
+		{Name: "blast_radius", Probed: false, NotProbedReason: explore.NotProbedGoWalk},
+		{Name: "supply_chain_exposure", Probed: false, NotProbedReason: explore.NotProbedInventory}}, f.err
 }
 
 func TestGetGraphStats_QueryHealth(t *testing.T) {
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, fakeGraph{}, nil, fakeGraphStats{}, &fakeSuppress{}, nil, nil, nil).
-		WithLimits(unlimited{}, unlimited{})
+		WithLimits(unlimited{}, unlimited{}).WithGraphExamples(graphstore.AgentExamples())
 	requireRPCError(t, callTool(t, viewerCtx(), h, "get_graph_stats", map[string]any{"query_health": true}), codeInvalidParams)
 
 	h.WithQueryHealth(fakeQueryHealth{})
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_graph_stats", map[string]any{"query_health": true}))
 	health := got["query_health"].([]any)
-	require.Len(t, health, 2)
+	require.Len(t, health, 2, "only the queries run_cypher example_id runs")
 	require.Equal(t, true, health[0].(map[string]any)["empty"])
 	require.Equal(t, false, health[1].(map[string]any)["probed"], "a parameterised query is unmeasured")
+	require.Equal(t, explore.NotProbedParams, health[1].(map[string]any)["not_probed_reason"])
+	require.EqualValues(t, 2, got["query_health_omitted"])
+	for _, row := range health {
+		name := row.(map[string]any)["name"].(string)
+		_, ok := h.exampleByID(name)
+		require.True(t, ok, "%s is listed but run_cypher cannot run it", name)
+	}
 
 	plain := fencedBody(t, callTool(t, viewerCtx(), h, "get_graph_stats", nil))
 	require.NotContains(t, plain, "query_health")

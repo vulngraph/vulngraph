@@ -34,17 +34,21 @@ type findingWire struct {
 	Score           uint8                   `json:"score"`
 	ScoreBand       string                  `json:"score_band"`
 	KnownExploited  bool                    `json:"known_exploited"`
-	Dependents      uint16                  `json:"dependents,omitempty"`
-	Unused          bool                    `json:"unused,omitempty"`
-	SafetyClass     string                  `json:"safety_class"`
-	FixTarget       string                  `json:"fix_target,omitempty"`
-	MustFixClass    string                  `json:"must_fix_class"`
-	MustFixReason   string                  `json:"must_fix_reason,omitempty"`
-	PublicAccess    string                  `json:"public_access,omitempty"`
-	OwnerTeam       string                  `json:"owner_team,omitempty"`
-	OwnerSource     string                  `json:"owner_source"`
-	OwnerConfidence string                  `json:"owner_confidence,omitempty"`
-	Environment     string                  `json:"environment"`
+	// Dependents is served only beside DependentsKnown true
+	// (finding.Finding.DependentsKnown): unknown is never 0.
+	Dependents           *uint16 `json:"dependents,omitempty"`
+	DependentsKnown      bool    `json:"dependents_known"`
+	DependentsLowerBound bool    `json:"dependents_lower_bound,omitempty"`
+	Unused               bool    `json:"unused,omitempty"`
+	SafetyClass          string  `json:"safety_class"`
+	FixTarget            string  `json:"fix_target,omitempty"`
+	MustFixClass         string  `json:"must_fix_class"`
+	MustFixReason        string  `json:"must_fix_reason,omitempty"`
+	PublicAccess         string  `json:"public_access,omitempty"`
+	OwnerTeam            string  `json:"owner_team,omitempty"`
+	OwnerSource          string  `json:"owner_source"`
+	OwnerConfidence      string  `json:"owner_confidence,omitempty"`
+	Environment          string  `json:"environment"`
 
 	LastRecordedAt   *time.Time               `json:"last_recorded_at"`
 	ResolvedAt       *time.Time               `json:"resolved_at"`
@@ -66,7 +70,8 @@ func (v FindingView) MarshalJSON() ([]byte, error) {
 		DetectedAt: f.DetectedAt, FirstDetectedAt: setTime(f.FirstDetectedAt), Metadata: f.Metadata,
 		EnrichmentState: f.EnrichmentStateAt(time.Now()), EnrichedAt: setTime(f.EnrichedAt),
 		Score: f.Score, ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
-		Dependents: f.Dependents, Unused: f.Unused, SafetyClass: f.SafetyClass, FixTarget: f.FixTarget,
+		Dependents: f.KnownDependents(), Unused: f.Unused, SafetyClass: f.SafetyClass, FixTarget: f.FixTarget,
+		DependentsKnown: f.DependentsKnown(), DependentsLowerBound: f.DependentsLowerBound(),
 		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(), PublicAccess: f.PublicAccessShown(),
 		OwnerTeam: f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,
 		Environment:    f.Environment,

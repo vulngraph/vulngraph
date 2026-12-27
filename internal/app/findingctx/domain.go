@@ -73,6 +73,12 @@ type FindingContext struct {
 	// Where says what it holds, and the locations endpoint serves it whole.
 	Installs      *asset.Locations `json:"-"`
 	InstallsKnown bool             `json:"-"`
+	// RunnerExposure is the graded internet exposure of each workload
+	// Installs lists as running an image finding's image, by workload id.
+	// RunnerExposureKnown is false when it was not read (not an image, no
+	// installs) or the read failed: unread, never "not exposed".
+	RunnerExposure      map[string]asset.ExposureAssessment `json:"-"`
+	RunnerExposureKnown bool                                `json:"-"`
 	// Where is the plain-words summary the finding page leads with: what is
 	// affected, where it is, whether it runs, what it reaches and where it
 	// came from (where.go). Built from the fields above; no read of its own.

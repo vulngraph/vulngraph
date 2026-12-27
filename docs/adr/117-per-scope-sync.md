@@ -54,7 +54,12 @@ instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12
    recorded failed; a permanent one (`collect.ErrPermanent`) is recorded at once.
 5. **Bounded fan-out on the sync lane.** Unit jobs ride `queueSync` (its `queueWorkerCounts` entry,
    `syncWorkers`, is unchanged) under the `Sync` capacity class, at most six in flight per run, so
-   one connector cannot fill the lane. A coordinator that waits holds no worker slot. A
+   one connector cannot fill the lane. The `sync` preset also consumes the `advisories` lane (#445):
+   its jobs have their own River worker, and as a heavy `Bulk` phase they are admitted ahead of
+   light work that queued after them, which waits for headroom, so a run's unit jobs cannot starve an
+   advisory refresh. While one runs, a unit job without headroom is deferred; a unit still deferred
+   when the run's budget ends is cut like any unread scope and leads the next run.
+   A coordinator that waits holds no worker slot. A
    security-group refresh waits while its connector has a run in flight, so a run's older reads
    never publish after the refresh.
 6. **Shared rate budgets.** `collect.RateBudget` is a token bucket per key in Postgres

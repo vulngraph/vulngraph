@@ -187,6 +187,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	})
 
 	assetCHRepo := asset.NewCHRepo(ch)
+	// One drift source serves the estate overview, the Drift view and the MCP
+	// drift tools: all three count its one cached window, so they agree. The
+	// overview applies no mute, so its per-kind count is the Drift view's
+	// total plus hidden.
+	driftSource := asset.NewDriftSource(assetCHRepo, pool)
+	driftView := asset.NewDriftViewService(driftSource, asset.NewDriftMuteRepo(pool))
 	// The serve pod writes assets and edges too (package inventory submissions,
 	// the connector purge). They must reach the worker's load-set marker.
 	assetSvc := asset.NewService(assetCHRepo).WithLoadSetMarker(loadset.NewService(loadset.NewPGRepo(pool)))
@@ -520,7 +526,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Findings:     findingSvc,
 		Graph:        graphStats,
 		Connectors:   connectorSvc,
-		Drift:        asset.NewDriftSource(assetCHRepo, pool),
+		Drift:        driftSource,
 		Suppressions: suppressSvc,
 	})
 
@@ -604,7 +610,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
 		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetAdvisoryChecks(advisoryChecks).WithAssetPage(assetSvc).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc, costdataSvc, costdataSvc).WithLLMUsage(llmUsage).
-		WithDecisions(respondHandler, governSvc).WithDriftEvents(asset.NewDriftSource(assetCHRepo, pool)).WithSuppressionList(suppressSvc).
+		WithDecisions(respondHandler, governSvc).WithDriftEvents(driftSource).WithDriftView(driftView).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).
 		WithKEVAdditions(kevSvc).WithQueryHealth(exploreHandler).WithConnectorDetails(connectorSvc).WithAssetFacets(assetList).
 		WithClusterCoverage(assetSvc).WithAssetInternetReach(assetReach)
@@ -658,7 +664,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Chat:          chatHandler,
 		CostData:      costdata.NewHandler(costdataSvc),
 		CostSecurity:  costdata.NewSecurityHandler(costdataSvc),
-		DriftData:     asset.NewDriftHandlerWithPool(assetCHRepo, pool),
+		DriftData:     asset.NewDriftHandler(driftSource, driftView).WithActor(auth.SessionActor),
 		Intel:         intel.NewHandler(intelSvc),
 		Alert:         notify.NewHandler(notifySvc),
 		Identity:      identity.NewHandler(identitySvc),

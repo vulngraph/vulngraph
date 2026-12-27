@@ -573,6 +573,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/drift/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Drift view — changes in a window grouped, filtered and counted exactly
+         * @description Every change in the window, grouped by kind, asset type, provider, account, region and name mask (digit and hex runs become #; names that differ in letters never share a row), worst group first; or, with view=flat, the changes themselves; or, with group, exactly the changes that group's count counted. total, hidden, by_kind and the facets are exact over the window when complete is true. A mute rule (/api/drift/mutes) hides matching changes from this view only; hidden says how many, and is never part of total.
+         */
+        get: operations["getDriftView"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drift/mutes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Drift view's unexpired mute rules, newest first (expired rules are deleted) */
+        get: operations["listDriftMutes"];
+        put?: never;
+        /**
+         * Hide matching changes from the Drift view (admin only)
+         * @description A mute hides changes from the Drift view only: it never suppresses a finding or changes a score or an alert, and the view counts what it hides. A rule without a kind never hides a new exposure; a rule of kind new_exposure needs account_id and confirm_exposure. Every rule expires (default 30 days, at most 365). At most 200 unexpired rules. The author is the signed-in user.
+         */
+        post: operations["createDriftMute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drift/mutes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many of the window's changes a mute rule would hide */
+        get: operations["previewDriftMute"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/drift/mutes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a Drift view mute rule (admin only) */
+        delete: operations["deleteDriftMute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/drift/analyses": {
         parameters: {
             query?: never;
@@ -3926,6 +4001,134 @@ export interface components {
             events: components["schemas"]["DriftEvent"][];
             /** @description A query hit its limit: the window may hold more events than returned, so counts taken from events are lower bounds. */
             truncated: boolean;
+        };
+        DriftFacet: {
+            value: string;
+            count: number;
+        };
+        DriftGroup: {
+            /** @description Opaque; pass as group to list the members. */
+            key: string;
+            /** @enum {string} */
+            kind: "new_asset" | "new_exposure" | "removed_exposure" | "changed";
+            asset_type: string;
+            provider: string;
+            account_id: string;
+            region: string;
+            /** @description The members' shared name mask (# is one run of digits or hex, never letters), or a group of one's own name. */
+            pattern: string;
+            /** @description A mute of this group: name_mask, matched by equality with each name's own mask; empty for a group of one. */
+            mute_mask: string;
+            /** @description A mute of a group of one: name, that exact name; empty otherwise. */
+            mute_name: string;
+            count: number;
+            /** @description Open findings over the members whose findings were read. */
+            findings_count: number;
+            /** @description Members whose findings were not read; non-zero makes findings_count a lower bound. */
+            findings_unknown: number;
+            /** @description Worst score over the members whose score was read. */
+            max_score: number;
+            /** @description Members whose score was not read; non-zero makes max_score a lower bound. */
+            score_unknown: number;
+            /** @description Members a mute hides (non-zero only with show_hidden). */
+            hidden: number;
+            /** Format: date-time */
+            first_detected: string;
+            /** Format: date-time */
+            last_detected: string;
+            sample: components["schemas"]["DriftEvent"];
+        };
+        DriftViewEvent: components["schemas"]["DriftEvent"] & {
+            /** @description The mute that hides this change; absent when none does. */
+            hidden_by?: string;
+        };
+        DriftView: {
+            /** @description The preset the window was read for, e.g. 24h. */
+            since: string;
+            /** @description For an account-limited caller: changes whose account is not known (no inventory row), not listed and not counted elsewhere. 0 otherwise. */
+            unknown_account: number;
+            /** @description False when a kind held more than window_ceiling changes or a read stopped making progress: every count then covers what was read and is a lower bound, never the total. */
+            complete: boolean;
+            /** @description The most changes one window read holds. */
+            window_ceiling: number;
+            /** @description Changes in the window before any filter. */
+            scanned: number;
+            /** @description Changes that match the filters and no mute hides. */
+            total: number;
+            /** @description Changes that match the filters and a mute hides; never part of total. */
+            hidden: number;
+            /** @description Per-kind counts of the listed changes (hidden ones too with show_hidden), with every other filter applied. */
+            by_kind: components["schemas"]["DriftFacet"][];
+            /** @description Each list filter's values, counted with every other filter applied. */
+            facets: {
+                providers: components["schemas"]["DriftFacet"][];
+                accounts: components["schemas"]["DriftFacet"][];
+                regions: components["schemas"]["DriftFacet"][];
+                asset_types: components["schemas"]["DriftFacet"][];
+            };
+            /** @description The page of groups (grouped view); empty otherwise. */
+            groups: components["schemas"]["DriftGroup"][];
+            groups_total: number;
+            /** @description The page of changes (flat view or a group); empty otherwise. */
+            events: components["schemas"]["DriftViewEvent"][];
+            events_total: number;
+            /** @description How many of the hidden changes each active rule hides, under the same filters: it sums to hidden. An account-limited caller gets only the rules that can touch its accounts. */
+            mute_hits: {
+                id: string;
+                hidden: number;
+            }[];
+        };
+        DriftMute: {
+            id: string;
+            kind: string;
+            asset_type: string;
+            provider: string;
+            account_id: string;
+            region: string;
+            name: string;
+            name_mask: string;
+            name_glob: string;
+            reason: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        DriftMuteList: {
+            mutes: components["schemas"]["DriftMute"][];
+        };
+        DriftMuteRequest: {
+            asset_type: string;
+            /**
+             * @description Empty matches every kind but new_exposure.
+             * @enum {string}
+             */
+            kind?: "" | "new_asset" | "new_exposure" | "removed_exposure" | "changed";
+            provider?: string;
+            account_id?: string;
+            region?: string;
+            /** @description An exact asset name (a group's mute_name). */
+            name?: string;
+            /** @description A row mask (a group's mute_mask): hides the names whose own mask is exactly this one. Not a glob. */
+            name_mask?: string;
+            /** @description A glob a person types; * is any run. At most one of name, name_mask and name_glob. */
+            name_glob?: string;
+            reason?: string;
+            /**
+             * Format: date-time
+             * @description When the rule stops hiding, within 365 days; absent is 30 days from now.
+             */
+            expires_at?: string;
+            /** @description Required true for a rule of kind new_exposure. */
+            confirm_exposure?: boolean;
+        };
+        DriftMutePreview: {
+            since: string;
+            /** @description False when the window read was cut: matches is then a lower bound. */
+            complete: boolean;
+            /** @description Changes in the window the rule would hide. */
+            matches: number;
         };
         DriftAnalysisChange: {
             /** @description new_asset, new_exposure, removed_exposure or changed. */
@@ -8762,6 +8965,161 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getDriftView: {
+        parameters: {
+            query?: {
+                /** @description Lookback as a Go duration (e.g. 24h), rounded up to 1h, 6h, 24h, 72h, 168h or 720h (the response says which). Default 24h. */
+                since?: string;
+                /** @description Only changes of this kind. */
+                kind?: "new_asset" | "new_exposure" | "removed_exposure" | "changed";
+                /** @description Comma-separated providers; any of them. */
+                provider?: string;
+                /** @description Comma-separated account ids; any of them. */
+                account?: string;
+                /** @description Comma-separated regions; any of them. */
+                region?: string;
+                /** @description Comma-separated asset types; any of them. */
+                type?: string;
+                /** @description Only changes to assets with open findings, and those whose findings were not read (findings_known false). */
+                has_findings?: "true" | "false";
+                /** @description Only exposure changes and assets with a public IP. */
+                exposed?: "true" | "false";
+                /** @description Case-insensitive substring of the name, id, type, account, region, IPs, domain or endpoint. */
+                q?: string;
+                /** @description Include the changes a mute hides, each with hidden_by. */
+                show_hidden?: "true" | "false";
+                /** @description grouped (default) lists groups; flat lists changes. */
+                view?: "grouped" | "flat";
+                /** @description A group's key from a grouped read: list that group's members as events. */
+                group?: string;
+                /** @description Rows to skip. */
+                offset?: number;
+                /** @description Rows to return (1-500, default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Drift view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriftView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    listDriftMutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every mute rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriftMuteList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createDriftMute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DriftMuteRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored rule. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriftMute"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    previewDriftMute: {
+        parameters: {
+            query: {
+                /** @description Lookback, rounded up to a preset as for /api/drift/view. Default 24h. */
+                since?: string;
+                asset_type: string;
+                kind?: "" | "new_asset" | "new_exposure" | "removed_exposure" | "changed";
+                provider?: string;
+                account_id?: string;
+                region?: string;
+                name?: string;
+                name_mask?: string;
+                name_glob?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The count, other rules and filters aside. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriftMutePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    deleteDriftMute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rule removed; the changes it hid show again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listDriftAnalyses: {

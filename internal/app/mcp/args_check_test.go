@@ -30,7 +30,7 @@ func everyToolHandler() *Handler {
 		WithAssetList(nil).
 		WithNotes(nil).
 		WithNoteReads(nil).
-		WithDriftEvents(nil).
+		WithDriftEvents(nil).WithDriftView(nil).
 		WithSuppressionList(nil).
 		WithEstateOverview(nil).
 		WithProposals(nil).

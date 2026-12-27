@@ -54,11 +54,11 @@ func TestDriftSource_WrapsRepoErrors(t *testing.T) {
 	require.Nil(t, ev)
 }
 
-func TestDriftSource_RecentSkipsFindingsAndReportsTruncation(t *testing.T) {
+func TestDriftSource_ReadSkipsFindingsUnlessAskedAndReportsTruncation(t *testing.T) {
 	repo := &recordingDriftRepo{truncated: true}
 	src := &DriftSource{repo: repo}
 
-	read, err := src.Recent(context.Background(), time.Hour, 10)
+	read, err := src.Read(context.Background(), DriftQuery{Since: time.Hour, Limit: 10})
 	require.NoError(t, err)
 	require.True(t, read.Truncated)
 	require.Equal(t, "ch", read.Events[0].AssetID)

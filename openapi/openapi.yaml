@@ -119,6 +119,14 @@ paths:
     $ref: './domains/diskscan.yaml#/components/pathItems/listDiskScans'
   /api/drift/events:
     $ref: './domains/asset.yaml#/components/pathItems/listDriftEvents'
+  /api/drift/view:
+    $ref: './domains/asset.yaml#/components/pathItems/getDriftView'
+  /api/drift/mutes:
+    $ref: './domains/asset.yaml#/components/pathItems/driftMutes'
+  /api/drift/mutes/preview:
+    $ref: './domains/asset.yaml#/components/pathItems/previewDriftMute'
+  /api/drift/mutes/{id}:
+    $ref: './domains/asset.yaml#/components/pathItems/driftMute'
   /api/drift/analyses:
     $ref: './domains/driftanalysis.yaml#/components/pathItems/listDriftAnalyses'
   /api/drift/analyses/{batch_id}:

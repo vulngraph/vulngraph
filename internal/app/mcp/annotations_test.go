@@ -176,6 +176,8 @@ var annotationClasses = map[string]toolAnnotations{
 // adding it here, which is where its class is reviewed.
 var writeTools = map[string]string{
 	"add_note":                       "annWrite",
+	"mute_drift":                     "annWrite",
+	"unmute_drift":                   "annDestructiveWrite",
 	toolProposeKnowledge:             "annWrite",
 	"mark_runtime_event_expected":    "annWrite",
 	"propose_fix":                    "annWrite",

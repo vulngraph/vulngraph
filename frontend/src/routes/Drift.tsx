@@ -1,330 +1,254 @@
-import React, { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
-import { useDriftEvents, type DriftEvent } from "../lib/queries";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useDriftView, useIsAdmin, type DriftViewParams } from "../lib/queries";
+import type { DriftGroup } from "../lib/api";
 import { Empty, ErrorNote, Loading, PageHeader } from "../components/ui";
-import { scoreTone } from "../lib/format";
-import { findingsListSearch } from "../lib/findingLinks";
 import { AssetDetailPanel } from "../components/AssetDetailPanel";
 import { DriftAnalysisPanel } from "../components/DriftAnalysisPanel";
-import { driftKindCount, type DriftKind, type KindCount } from "../lib/driftCounts";
-
-// /api/drift/events is limit-capped server-side (default 200, max 500 —
-// internal/app/asset/drift.go). When the response is exactly the requested
-// page size, "N total changes" would misreport a clamp as a total.
-const DRIFT_EVENTS_LIMIT = 200;
+import { FilterMenu, SearchBox, Toggle } from "../components/DriftFilters";
+import { DriftTableHead, EventRow, GroupRow, KIND_CONFIG } from "../components/DriftTable";
+import { HiddenPanel, HideForm } from "../components/DriftMutes";
 
 // ── Drift ─────────────────────────────────────────────────────────────────────
 // Inventory drift is its own domain (what CHANGED in the estate), not a risk
-// view, so it is a page of its own rather than a Findings tab behind a filter
-// bar that does not apply to it.
-
-// Real kinds are new_asset|new_exposure|removed_exposure|changed
-// (internal/app/asset/drift.go:20-23).
-const KIND_CONFIG: Record<string, { label: string; color: string; bg: string; icon: string }> = {
-  new_asset:        { label: "First seen",     color: "text-teal",       bg: "bg-teal/10",       icon: "+" },
-  new_exposure:     { label: "Now exposed",    color: "text-red",        bg: "bg-red/10",        icon: "⚠" },
-  removed_exposure: { label: "No longer exposed", color: "text-emerald", bg: "bg-emerald/10", icon: "✓" },
-  changed:          { label: "Changed",        color: "text-amber",      bg: "bg-amber/10",      icon: "~" },
-};
-
-// A changed event whose old name was a placeholder (the id): the first name
-// read, not a rename to confirm.
-const FIRST_RECORDED = { label: "Name recorded", color: "text-text-2", bg: "bg-surface-3", icon: "+" };
-
-const KIND_EMPTY: Record<Exclude<DriftKindFilter, "all">, string> = {
-  new_asset: "No first sightings",
-  changed: "No changed assets",
-  new_exposure: "No newly exposed assets",
-  removed_exposure: "No exposures removed",
-};
-
-function fieldLabel(f: string): string {
-  const labels: Record<string, string> = {
-    public_ip:  "\u{1F310} Public IP",
-    private_ip: "Private IP",
-    name:       "✏ Name",
-    image_tag:  "Image tag",
-    state:      "⚡ State",
-    type:       "Type",
-    region:     "Region",
-  };
-  return labels[f] ?? f;
-}
+// view. Churn (autoscaler nodes, volumes, per-tenant roles) is collapsed into
+// one row per kind, type, place and name pattern; every count on the page is
+// the server's exact count over the window (GET /api/drift/view), never the
+// length of a capped page.
 
 const SINCE_OPTIONS = [
-  { value: "1h",   label: "1h" },
-  { value: "6h",   label: "6h" },
-  { value: "24h",  label: "24h" },
-  { value: "72h",  label: "3d" },
+  { value: "1h", label: "1h" },
+  { value: "6h", label: "6h" },
+  { value: "24h", label: "24h" },
+  { value: "72h", label: "3d" },
   { value: "168h", label: "7d" },
+  { value: "720h", label: "30d" },
 ];
 
-function providerColor(p: string): string {
-  if (p === "aws") return "bg-orange/10 text-orange";
-  if (p === "gcp") return "bg-sky/10 text-sky";
-  if (p === "azure") return "bg-sky/10 text-sky";
-  // github has no dedicated hue token (assetMeta.tsx treats it the same way —
-  // a neutral icon, not a colored one); fall through to the neutral default.
-  if (p === "kubernetes") return "bg-teal/10 text-teal";
-  return "bg-surface-3 text-text-3";
+const KIND_ORDER = ["new_exposure", "changed", "removed_exposure", "new_asset"];
+
+const PAGE = 50;
+
+// DriftFilters is every filter, read straight off the URL so a view is
+// shareable and survives a reload.
+interface DriftFilters {
+  since: string;
+  kind: string;
+  provider: string[];
+  account: string[];
+  region: string[];
+  type: string[];
+  findings: boolean;
+  exposed: boolean;
+  q: string;
+  flat: boolean;
+  hidden: boolean;
+  page: number;
 }
 
-type DriftKindFilter = "all" | "new_asset" | "changed" | "new_exposure" | "removed_exposure";
-
-// KindChip is one kind's count in the summary strip: "+" when its own read was
-// cut, "?" while that read is missing, and nothing for a known 0.
-function KindChip({ count, icon, label, color }: { count: KindCount; icon: string; label: string; color: string }) {
-  if (!count.known) {
-    return (
-      <span title={`${label}: not counted yet (its own read is loading or failed)`}>
-        <span className={`${color} font-medium`}>{icon}?</span> {label}
-      </span>
-    );
-  }
-  if (count.n === 0) return null;
-  return <span><span className={`${color} font-medium`}>{icon}{count.n}{count.atLeast ? "+" : ""}</span> {label}</span>;
+export function parseDriftFilters(sp: Record<string, unknown>): DriftFilters {
+  const str = (k: string) => (sp[k] == null ? "" : String(sp[k]));
+  const list = (k: string) => str(k).split(",").map((v) => v.trim()).filter(Boolean);
+  const page = Number(str("page"));
+  return {
+    since: SINCE_OPTIONS.some((o) => o.value === str("since")) ? str("since") : "24h",
+    kind: KIND_ORDER.includes(str("kind")) ? str("kind") : "",
+    provider: list("provider"),
+    account: list("account"),
+    region: list("region"),
+    type: list("type"),
+    findings: str("findings") === "true",
+    exposed: str("exposed") === "true",
+    q: str("q"),
+    flat: str("view") === "flat",
+    hidden: str("show_hidden") === "true",
+    page: Number.isInteger(page) && page > 0 ? page : 0,
+  };
 }
 
 export function Drift() {
-  const [since, setSince] = useState("24h");
-  const [kindFilter, setKindFilter] = useState<DriftKindFilter>("all");
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const { location } = useRouterState();
   const navigate = useNavigate();
-  const { data, isLoading, isError } = useDriftEvents(since);
-  const events: DriftEvent[] = data?.events ?? [];
-  // A kind filter is its own server read: the unfiltered feed is capped, and
-  // a capped feed of first sightings holds none of the rarer kinds.
-  const kindQuery = useDriftEvents(since, kindFilter === "all" ? undefined : kindFilter, kindFilter !== "all");
+  const f = useMemo(() => parseDriftFilters(location.search as Record<string, unknown>), [location.search]);
+  const searchRef = useRef(location.search as Record<string, unknown>);
+  searchRef.current = location.search as Record<string, unknown>;
+  const isAdmin = useIsAdmin();
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [hiding, setHiding] = useState<DriftGroup | null>(null);
+  const [showRules, setShowRules] = useState(false);
 
-  // A capped feed fills with the most numerous kind, so each kind's chip is
-  // counted from its own read then, never from the page.
-  const capped = Boolean(data?.truncated) || events.length >= DRIFT_EVENTS_LIMIT;
-  const kindReads = {
-    new_asset: useDriftEvents(since, "new_asset", capped),
-    changed: useDriftEvents(since, "changed", capped),
-    new_exposure: useDriftEvents(since, "new_exposure", capped),
-    removed_exposure: useDriftEvents(since, "removed_exposure", capped),
+  // setParams writes filters to the URL ("" / false / [] clears) and goes
+  // back to the first page.
+  const setParams = useCallback((updates: Record<string, string | boolean | string[]>) => {
+    const next: Record<string, unknown> = { ...searchRef.current };
+    for (const [k, v] of Object.entries(updates)) {
+      const val = Array.isArray(v) ? v.join(",") : v;
+      if (val === "" || val === false) delete next[k]; else next[k] = val;
+    }
+    if (!("page" in updates)) delete next.page;
+    void navigate({ to: "/investigate/drift", search: next as Record<string, string> });
+  }, [navigate]);
+  const commitSearch = useCallback((q: string) => setParams({ q }), [setParams]);
+
+  const params: DriftViewParams = {
+    since: f.since, kind: f.kind || undefined, provider: f.provider, account: f.account, region: f.region, type: f.type,
+    has_findings: f.findings, exposed: f.exposed, q: f.q || undefined, show_hidden: f.hidden,
   };
-  const countOf = (kind: DriftKind) => driftKindCount(kind, data, capped, kindReads[kind].data);
-
-  const visibleEvents = kindFilter === "all" ? events : kindQuery.data?.events ?? [];
-  const kindLoading = kindFilter !== "all" && kindQuery.isLoading;
-  const kindError = kindFilter !== "all" && kindQuery.isError;
-
-  // House convention (see Assets.tsx): open the asset detail slide-over rather
-  // than a full-page navigation, so drilling into a drift event doesn't leave
-  // the drift feed.
-  function goToAsset(ev: DriftEvent, e: React.MouseEvent) {
-    e.preventDefault();
-    setSelectedAssetId(ev.asset_id);
-  }
-
-  function goToFindings(ev: DriftEvent, e: React.MouseEvent) {
-    e.stopPropagation();
-    e.preventDefault();
-    void navigate({ to: "/investigate/findings", search: findingsListSearch({ q: ev.asset_id, grouped: false }) });
-  }
-
-  const KIND_FILTERS: { value: DriftKindFilter; label: string }[] = [
-    { value: "all",              label: "All" },
-    { value: "new_asset",        label: "+ New" },
-    { value: "changed",          label: "~ Changed" },
-    { value: "new_exposure",     label: "⚠ Exposed" },
-    { value: "removed_exposure", label: "✓ Removed" },
-  ];
+  const view = useDriftView({ ...params, view: f.flat ? "flat" : "grouped", offset: f.page * PAGE, limit: PAGE });
+  const data = view.data;
+  const hits = useMemo(() => new Map((data?.mute_hits ?? []).map((h) => [h.id, h.hidden])), [data?.mute_hits]);
+  const kindCount = (k: string) => data?.by_kind.find((b) => b.value === k)?.count ?? 0;
+  const allKinds = data ? data.by_kind.reduce((n, b) => n + b.count, 0) : 0;
+  const atLeast = data && !data.complete ? "≥ " : "";
+  const filtered = f.kind || f.provider.length || f.account.length || f.region.length || f.type.length || f.findings || f.exposed || f.q;
+  const rows = f.flat ? data?.events_total ?? 0 : data?.groups_total ?? 0;
+  const pages = Math.ceil(rows / PAGE);
 
   return (
     <div>
       <PageHeader
         title="Drift"
-        subtitle="Inventory changes since the last sync sweep — new assets, new exposures, and exposures that were removed."
+        subtitle="Inventory changes in the window — first sightings, exposure changes and changed assets — with routine churn grouped."
       />
 
-      <DriftAnalysisPanel since={since} onOpenAsset={setSelectedAssetId} />
+      <DriftAnalysisPanel since={f.since} onOpenAsset={setSelectedAssetId} />
 
-      {/* Summary strip */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="flex gap-1">
+      {/* Window, search and view */}
+      <div className="mb-2 flex flex-wrap items-center gap-3">
+        <div className="flex gap-1" role="group" aria-label="Window">
           {SINCE_OPTIONS.map((o) => (
             <button
               key={o.value}
-              onClick={() => setSince(o.value)}
-              className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
-                since === o.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"
-              }`}
+              onClick={() => setParams({ since: o.value === "24h" ? "" : o.value })}
+              aria-pressed={f.since === o.value}
+              className={`rounded px-2.5 py-1 text-[11px] transition-colors ${f.since === o.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
             >
               {o.label}
             </button>
           ))}
         </div>
-        {!isLoading && !isError && events.length > 0 && (
-          <div className="flex gap-3 text-[11px] text-text-3">
-            <KindChip count={countOf("new_asset")} icon="+" label="new" color="text-teal" />
-            <KindChip count={countOf("changed")} icon="~" label="changed" color="text-amber" />
-            <KindChip count={countOf("new_exposure")} icon="⚠" label="exposed" color="text-red" />
-            <KindChip count={countOf("removed_exposure")} icon="✓" label="removed" color="text-emerald" />
-            <span className="text-text-3">
-              {capped
-                ? `${events.length}+ changes (capped)`
-                : `${events.length} total changes`}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Kind filter strip */}
-      {!isLoading && !isError && (events.length > 0 || kindFilter !== "all") && (
-        <div className="mb-3 flex gap-1">
-          {KIND_FILTERS.map((kf) => (
+        <SearchBox value={f.q} onCommit={commitSearch} />
+        <div className="flex gap-1" role="group" aria-label="Layout">
+          {[{ v: false, label: "Grouped" }, { v: true, label: "Flat" }].map((o) => (
             <button
-              key={kf.value}
-              onClick={() => setKindFilter(kf.value)}
-              className={`rounded px-2.5 py-1 text-[11px] transition-colors ${
-                kindFilter === kf.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"
-              }`}
+              key={o.label}
+              onClick={() => setParams({ view: o.v ? "flat" : "" })}
+              aria-pressed={f.flat === o.v}
+              className={`rounded px-2.5 py-1 text-[11px] transition-colors ${f.flat === o.v ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
             >
-              {kf.label}
+              {o.label}
             </button>
           ))}
         </div>
-      )}
+      </div>
 
-      {isLoading && <Loading />}
-      {isError && <ErrorNote message="Could not load drift events." />}
-      {!isLoading && !isError && events.length === 0 && kindFilter === "all" && (
-        <Empty message="No inventory changes in this window. Connect a source and run a sync to start tracking drift." />
-      )}
-      {kindLoading && <Loading />}
-      {kindError && <ErrorNote message="Could not load these drift events." />}
-      {kindFilter !== "all" && !kindLoading && !kindError && visibleEvents.length === 0 && (
-        <Empty message={`${KIND_EMPTY[kindFilter]} in this window.`} />
-      )}
-
-      <div className="space-y-2">
-        {visibleEvents.map((ev, i) => {
-          const cfg = ev.first_recorded ? FIRST_RECORDED : KIND_CONFIG[ev.kind] ?? KIND_CONFIG.new_asset;
-          const hasFindings = ev.findings_count > 0;
+      {/* Kind chips: exact counts, each with the other filters applied */}
+      <div className="mb-2 flex flex-wrap items-center gap-1" role="group" aria-label="Kind">
+        <button
+          onClick={() => setParams({ kind: "" })}
+          aria-pressed={!f.kind}
+          className={`rounded px-2.5 py-1 text-[12px] ${!f.kind ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
+        >
+          All {data ? `${atLeast}${allKinds.toLocaleString()}` : ""}
+        </button>
+        {KIND_ORDER.map((k) => {
+          const cfg = KIND_CONFIG[k];
+          const n = kindCount(k);
           return (
-            <div
-              key={`${ev.asset_id}-${ev.kind}-${i}`}
-              className="glass rounded-xl overflow-hidden activity-shimmer-hover cursor-pointer"
-              onClick={(e) => goToAsset(ev, e)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === "Enter") goToAsset(ev, e as unknown as React.MouseEvent); }}
+            <button
+              key={k}
+              onClick={() => setParams({ kind: f.kind === k ? "" : k })}
+              aria-pressed={f.kind === k}
+              className={`rounded px-2.5 py-1 text-[12px] ${f.kind === k ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
             >
-              <div className="flex items-start gap-3 px-4 py-3">
-                {/* Kind badge */}
-                <span className={`shrink-0 mt-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${cfg.color} ${cfg.bg}`}>
-                  {cfg.icon} {cfg.label}
-                </span>
-
-                {/* Main content */}
-                <div className="min-w-0 flex-1">
-                  {/* Row 1: name + type chips */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-text text-[13px] truncate">
-                      {ev.asset_name || ev.asset_id.split("/").pop() || ev.asset_id}
-                    </span>
-                    <span className="rounded bg-surface-3 px-1.5 py-0.5 text-[11px] text-text-3">
-                      {ev.asset_type}
-                    </span>
-                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${providerColor(ev.provider)}`}>
-                      {ev.provider?.toUpperCase()}
-                    </span>
-                    {ev.region && (
-                      <span className="text-[11px] text-text-3">{ev.region}</span>
-                    )}
-                    {/* new_exposure: internet-reachable callout. Only this kind
-                        is an exposure change (the Exposed filter's set); a
-                        first-seen asset with a public IP just has one. */}
-                    {ev.kind === "new_exposure" && ev.public_ip && (
-                      <span className="rounded bg-red/10 px-1.5 py-0.5 text-[11px] font-medium text-red">
-                        ⚠ Now internet-reachable: <span className="font-mono text-teal">{ev.public_ip}</span>
-                      </span>
-                    )}
-                    {/* other kinds: plain IP */}
-                    {ev.kind !== "new_exposure" && ev.public_ip && (
-                      <span className="text-[11px] text-text-3">public IP <span className="font-mono text-teal">{ev.public_ip}</span></span>
-                    )}
-                  </div>
-
-                  {/* Row 2: Why explanation */}
-                  {ev.why && (
-                    <p className="mt-1 text-[11px] text-text-3 leading-relaxed">
-                      {ev.why}
-                    </p>
-                  )}
-
-                  {/* Row 3: Old→New value (for changes) */}
-                  {ev.field && (ev.old_value !== undefined || ev.new_value) && (
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px]">
-                      <span className="text-text-3">{fieldLabel(ev.field)}:</span>
-                      {ev.old_value && (
-                        <span className="line-through text-text-3">{ev.old_value}</span>
-                      )}
-                      {ev.old_value && <span className="text-text-3">→</span>}
-                      <span className={
-                        ev.field === "public_ip"
-                          ? "font-mono font-semibold text-teal"
-                          : ev.field === "state" && ev.new_value === "running"
-                          ? "font-semibold text-emerald"
-                          : ev.field === "state" && ev.new_value !== "running"
-                          ? "font-semibold text-amber"
-                          : ev.kind === "new_exposure"
-                          ? "font-medium text-red"
-                          : "font-medium text-teal"
-                      }>
-                        {ev.new_value ?? "—"}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Row 4: ARN + account */}
-                  <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] text-text-3">
-                    {ev.account_id && <span>acct: <span className="font-mono">{ev.account_id}</span></span>}
-                    {ev.domain && <span className="font-mono">{ev.domain}</span>}
-                    <span className="font-mono truncate max-w-xs" title={ev.asset_id}>{ev.asset_id}</span>
-                  </div>
-                </div>
-
-                {/* Right: findings chip + score + time */}
-                <div className="shrink-0 flex flex-col items-end gap-1">
-                  {/* Findings count */}
-                  {hasFindings ? (
-                    <button
-                      onClick={(e) => goToFindings(ev, e)}
-                      className="rounded bg-red/10 px-2 py-0.5 text-[11px] font-medium text-red hover:bg-red/20 transition-colors"
-                      title="View findings for this asset"
-                    >
-                      {ev.findings_count} finding{ev.findings_count !== 1 ? "s" : ""} →
-                    </button>
-                  ) : ev.findings_known ? (
-                    <span className="text-[11px] text-text-3">No findings</span>
-                  ) : (
-                    <span className="text-[11px] text-amber" title={ev.findings_unknown_reason || "The findings lookup failed for this event"}>Findings unknown</span>
-                  )}
-                  {/* Score */}
-                  {ev.max_score > 0 && (
-                    <span className={`text-[11px] font-semibold tabular-nums ${scoreTone(ev.max_score)}`}>
-                      {ev.max_score}
-                    </span>
-                  )}
-                  {/* Time */}
-                  <span className="text-[11px] text-text-3">
-                    {new Date(ev.detected_at).toLocaleString()}
-                  </span>
-                </div>
-              </div>
-            </div>
+              <span className={`${cfg.color} font-medium`}>{cfg.icon}</span> {cfg.label}{" "}
+              <span className={`tabular-nums ${n > 0 && k !== "new_asset" ? `${cfg.color} font-semibold` : ""}`}>{data ? `${atLeast}${n.toLocaleString()}` : ""}</span>
+            </button>
           );
         })}
       </div>
 
-      <AssetDetailPanel
-        assetId={selectedAssetId}
-        onClose={() => setSelectedAssetId(null)}
-      />
+      {/* Facet filters */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <FilterMenu label="Provider" facets={data?.facets.providers ?? []} selected={f.provider} onChange={(v) => setParams({ provider: v })} format={(v) => v.toUpperCase() || "(none)"} />
+        <FilterMenu label="Account" facets={data?.facets.accounts ?? []} selected={f.account} onChange={(v) => setParams({ account: v })} />
+        <FilterMenu label="Region" facets={data?.facets.regions ?? []} selected={f.region} onChange={(v) => setParams({ region: v })} />
+        <FilterMenu label="Asset type" facets={data?.facets.asset_types ?? []} selected={f.type} onChange={(v) => setParams({ type: v })} />
+        <Toggle checked={f.findings} onChange={(v) => setParams({ findings: v })}>Has findings</Toggle>
+        <Toggle checked={f.exposed} onChange={(v) => setParams({ exposed: v })}>Exposure only</Toggle>
+        {filtered && (
+          <button
+            className="text-[11px] text-text-3 hover:text-text"
+            onClick={() => setParams({ kind: "", provider: [], account: [], region: [], type: [], findings: false, exposed: false, q: "" })}
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+
+      {/* Totals and what is hidden: a hidden change is always counted */}
+      {data && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text-3">
+          {/* total never includes hidden changes; Hidden (N) counts them apart */}
+          <span>
+            <span className="font-medium text-text-2">{atLeast}{data.total.toLocaleString()}</span> change{data.total !== 1 ? "s" : ""}
+            {filtered ? " matching the filters" : ""}
+            {f.hidden && data.hidden > 0 ? `, plus ${data.hidden.toLocaleString()} hidden shown` : ""}
+            {!f.flat && <> · <span className="font-medium text-text-2">{data.groups_total.toLocaleString()}</span> row{data.groups_total !== 1 ? "s" : ""}</>}
+          </span>
+          <button className="hover:text-text" onClick={() => setShowRules((s) => !s)} aria-expanded={showRules}>
+            Hidden ({atLeast}{data.hidden.toLocaleString()}) ▾
+          </button>
+          {(data.hidden > 0 || f.hidden) && (
+            <Toggle checked={f.hidden} onChange={(v) => setParams({ show_hidden: v })}>Show hidden</Toggle>
+          )}
+          {!data.complete && (
+            <span className="text-amber">
+              The window holds more than {data.window_ceiling.toLocaleString()} changes; counts cover the newest of them. Narrow the window to count them all.
+            </span>
+          )}
+        </div>
+      )}
+
+      {showRules && <HiddenPanel hits={hits} canEdit={isAdmin} />}
+      {hiding && <HideForm key={hiding.key} group={hiding} since={f.since} onDone={() => setHiding(null)} />}
+
+      {view.isLoading && <Loading />}
+      {view.isError && <ErrorNote message="Could not load drift changes." />}
+      {data && rows === 0 && (
+        <Empty
+          message={
+            filtered || data.hidden > 0
+              ? `No changes match${data.hidden > 0 ? ` (${data.hidden.toLocaleString()} hidden by rules)` : ""}.`
+              : "No inventory changes in this window. Connect a source and run a sync to start tracking drift."
+          }
+        />
+      )}
+
+      {data && rows > 0 && (
+        <div className="glass overflow-x-auto rounded-xl">
+          <table className="w-full table-fixed">
+            <DriftTableHead />
+            <tbody>
+              {f.flat
+                ? data.events.map((ev) => <EventRow key={`${ev.kind}:${ev.asset_id}`} ev={ev} onOpenAsset={setSelectedAssetId} />)
+                : data.groups.map((g) => (
+                  <GroupRow key={g.key} group={g} base={params} onOpenAsset={setSelectedAssetId} onHide={setHiding} canHide={isAdmin} />
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {pages > 1 && (
+        <div className="mt-2 flex items-center gap-3 text-[12px] text-text-3">
+          <button disabled={f.page === 0} onClick={() => setParams({ page: f.page > 1 ? String(f.page - 1) : "" })} className="hover:text-text disabled:opacity-40">← Prev</button>
+          <span>Page {f.page + 1} of {pages}</span>
+          <button disabled={f.page + 1 >= pages} onClick={() => setParams({ page: String(f.page + 1) })} className="hover:text-text disabled:opacity-40">Next →</button>
+        </div>
+      )}
+
+      <AssetDetailPanel assetId={selectedAssetId} onClose={() => setSelectedAssetId(null)} />
     </div>
   );
 }

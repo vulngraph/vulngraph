@@ -1246,7 +1246,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAssetReadersApplyLiveness", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/drift.go",
+		File: "internal/app/asset/drift_repo.go",
 		Old:  "    argMax(toUInt8(` + inventoryReadCond + `), synced_at) AS inventory,\n",
 		New:  "    toUInt8(1) AS inventory,\n",
 		Why:  "the Postgres-backed drift feed (the one serve uses) marks every asset as inventory, so dead pods and IaC declarations are listed",
@@ -13149,7 +13149,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestDriftQueries_PageByTheSameKey", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/drift.go",
+		File: "internal/app/asset/drift_repo.go",
 		Old:  "  AND (first_seen_at, asset_id) < ($3, $4)\nORDER BY first_seen_at DESC, asset_id DESC\n",
 		New:  "ORDER BY first_seen_at DESC\n",
 		Why:  "the new-asset drift query ignores the page key, so every page repeats the first and older events stay unreachable",
@@ -17676,7 +17676,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestApplyAssetContext_NamesAMovedImageTag", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/drift.go",
+		File: "internal/app/asset/drift_repo.go",
 		Old:  "\t\tif ev.ImageTagMoved() {\n\t\t\tev.Field = DriftFieldImageTag\n\t\t}\n",
 		New:  "",
 		Why:  "one moved image tag reads field name in list_drift_events and image_tag in get_estate_overview",

@@ -3,7 +3,10 @@ package asset
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // DriftSource reads drift events from Postgres when a pool is wired (it
@@ -12,6 +15,16 @@ import (
 type DriftSource struct {
 	repo DriftRepo
 	pool pgDriftPool // nil = ClickHouse-only fallback
+
+	// windows caches Window reads by lookback for driftWindowTTL, so one
+	// page view (groups, a group's members, the flat list) reads the window
+	// once, and the REST view, the MCP tool and the estate overview, which
+	// share this source, count the same changes. reads makes concurrent
+	// readers of one lookback share one read.
+	mu      sync.Mutex
+	windows map[time.Duration]DriftWindow
+	reads   singleflight.Group
+	now     func() time.Time
 }
 
 // NewDriftSource constructs a DriftSource over repo and an optional pool.
@@ -34,19 +47,6 @@ func (s *DriftSource) Events(ctx context.Context, since time.Duration, limit int
 // the read hit its limit.
 func (s *DriftSource) KindRead(ctx context.Context, since time.Duration, limit int, kind DriftKind) (DriftRead, error) {
 	return s.Read(ctx, DriftQuery{Since: since, Limit: limit, Kind: kind, WithFindings: true})
-}
-
-// Recent is Events without the per-event findings lookup, and it reports
-// whether the read hit its limit. It serves callers that only count and name
-// the changes.
-func (s *DriftSource) Recent(ctx context.Context, since time.Duration, limit int) (DriftRead, error) {
-	return s.Read(ctx, DriftQuery{Since: since, Limit: limit})
-}
-
-// RecentKind is Recent narrowed to one kind by the queries themselves, so the
-// limit applies to that kind alone.
-func (s *DriftSource) RecentKind(ctx context.Context, since time.Duration, limit int, kind DriftKind) (DriftRead, error) {
-	return s.Read(ctx, DriftQuery{Since: since, Limit: limit, Kind: kind})
 }
 
 // Read is one page of the drift feed: q.After continues it, and the read's

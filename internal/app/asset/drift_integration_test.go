@@ -86,7 +86,7 @@ func TestCHRepo_EnrichAssetContext(t *testing.T) {
 			DiscoveredAt: time.Now(), LastSeen: time.Now()},
 	}, nil))
 
-	events := repo.enrichAssetContext(ctx, []DriftEvent{
+	events, _ := repo.enrichAssetContext(ctx, []DriftEvent{
 		{Kind: DriftKindNewAsset, AssetID: id},
 		{Kind: DriftKindNewAsset, AssetID: "no-such-asset-" + id}, // no ClickHouse row at all
 	})
@@ -153,7 +153,7 @@ func TestCHRepo_DriftQueriesRunAndApplyInventoryGate(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, one.Truncated, "a query that returns as many rows as its limit is truncated")
 
-	enriched := repo.enrichAssetContext(ctx, []DriftEvent{{Kind: DriftKindChanged, AssetID: live}, {Kind: DriftKindChanged, AssetID: declared}})
+	enriched, _ := repo.enrichAssetContext(ctx, []DriftEvent{{Kind: DriftKindChanged, AssetID: live}, {Kind: DriftKindChanged, AssetID: declared}})
 	require.Len(t, enriched, 1, "the declaration row is dropped from the Postgres-sourced feed")
 	require.Equal(t, live, enriched[0].AssetID)
 	require.Equal(t, "ec2_instance", enriched[0].AssetType)

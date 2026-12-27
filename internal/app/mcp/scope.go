@@ -33,6 +33,8 @@ var accountScopedTools = map[string]bool{
 	"get_asset_context": true,
 	// Events are filtered to the accounts' assets.
 	"list_drift_events": true,
+	// Changes outside the accounts are dropped before anything is counted.
+	toolSummarizeDrift: true,
 	// Every claim it returns passed note.Visible for the caller; one outside the
 	// accounts is neither listed nor counted nor hinted at.
 	toolSearchKnowledge: true,

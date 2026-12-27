@@ -391,10 +391,12 @@ func (c *Client) queryBatch(ctx context.Context, queries any) ([]batchResult, er
 }
 
 // hydrate fetches each advisory once via /v1/vulns/{id} with bounded fan-out.
-// It errors only when every fetch failed — partial loss is logged and skipped,
-// but the skipped IDs are returned so callers can tell which advisories are
-// missing (the reconcile path must NOT treat a transiently-missing advisory as
-// "withdrawn" and resolve a still-valid finding).
+// It errors when every fetch failed, or when ctx ended (a capacity deferral or
+// shutdown): the run is over, so it stops fetching and returns the cause rather
+// than logging one failure per remaining advisory. Other partial loss is logged
+// and skipped, but the skipped IDs are returned so callers can tell which
+// advisories are missing (the reconcile path must NOT treat a
+// transiently-missing advisory as "withdrawn" and resolve a still-valid finding).
 func (c *Client) hydrate(ctx context.Context, ids map[string]bool) (map[string]Vuln, map[string]bool, error) {
 	logger := log.FromContext(ctx)
 	var (
@@ -405,8 +407,12 @@ func (c *Client) hydrate(ctx context.Context, ids map[string]bool) (map[string]V
 		sem    = make(chan struct{}, hydrateConcurrency)
 	)
 	for id := range ids {
-		wg.Add(1)
 		sem <- struct{}{}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
+		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -425,13 +431,20 @@ func (c *Client) hydrate(ctx context.Context, ids map[string]bool) (map[string]V
 			defer mu.Unlock()
 			if err != nil {
 				failed[id] = true
-				logger.Warn().Err(err).Str("osv_id", id).Msg("osv hydrate failed; advisory skipped")
+				if ctx.Err() == nil {
+					logger.Warn().Err(err).Str("osv_id", id).Msg("osv hydrate failed; advisory skipped")
+				}
 				return
 			}
 			out[id] = v
 		}()
 	}
 	wg.Wait()
+
+	if ctx.Err() != nil {
+		return nil, nil, fmt.Errorf("hydrate: %d of %d advisories fetched before the run ended: %w",
+			len(out), len(ids), context.Cause(ctx))
+	}
 
 	if len(failed) > 0 && len(out) == 0 {
 		return nil, failed, fmt.Errorf("hydrate: all %d advisory fetches failed", len(failed))

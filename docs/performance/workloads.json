@@ -7043,6 +7043,7 @@
         "migration:migrations/postgres/00071_sync_scope_runs.sql",
         "migration:migrations/postgres/00069_enrich_logic_retriggers.sql",
         "migration:migrations/postgres/00070_enrich_cache_field_versions.sql",
+        "migration:migrations/postgres/00072_requeue_advisory_jobs.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go"

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/riverqueue/river"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 	"github.com/vulngraph/vulngraph/internal/worklimit"
+	"github.com/vulngraph/vulngraph/migrations"
 )
 
 // The advisory refreshes and their projections run on their own lane, which
@@ -32,6 +34,21 @@ func TestAdvisoryKindsStayOffTheEnrichLane(t *testing.T) {
 	assert.Contains(t, lanePresets["sync"], queueAdvisories, "the sync pool consumes the advisories lane")
 	assert.NotContains(t, lanePresets["enrich"], queueAdvisories)
 	assert.Equal(t, 1, queueWorkerCounts[queueAdvisories], "a process runs one heavy phase at a time")
+}
+
+// River fetches by queue, so rows queued before the advisory kinds moved off
+// enrich stayed there (refresh_osv kept running on the enrich pool). Migration
+// 00072 moves them; a kind routed to advisories that it does not name is
+// stranded the same way.
+func TestRequeueMigrationNamesEveryAdvisoryKind(t *testing.T) {
+	raw, err := migrations.FS.ReadFile("postgres/00072_requeue_advisory_jobs.sql")
+	require.NoError(t, err)
+	sql := string(raw)
+	for kind, queue := range queueOfKind() {
+		if queue == queueAdvisories {
+			assert.True(t, strings.Contains(sql, "'"+kind+"'"), "migration 00072 moves queued %s rows off enrich", kind)
+		}
+	}
 }
 
 // A re-score wave runs on its own lane and capacity class, and change-driven

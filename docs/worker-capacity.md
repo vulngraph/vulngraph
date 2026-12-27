@@ -184,8 +184,12 @@ rows; `GRAPH_MEMORY_MB` before any graph was built) and a container margin, not 
 upper bound on its memory: the build's transient peak is not counted.
 
 Linux memory readings cover the whole cgroup, including Go, any native allocations
-and charged file cache. No cache bytes are subtracted as guaranteed headroom.
-This can conservatively postpone work even when some cache is reclaimable.
+and active file cache. They are the working set, as kubelet measures it: usage
+minus the inactive file cache in `memory.stat` (`inactive_file`, or
+`total_inactive_file` on cgroup v1), which the kernel reclaims before it OOM-kills.
+Counting that cache can hold a worker at the pause mark after the clones and
+downloads that filled it have finished. When `memory.stat` cannot be read, the raw usage is used,
+which can only postpone work.
 CPU adaptation currently requires cgroup v2 quota/usage readings; cgroup v1
 memory limits are supported. A non-container development process is explicitly
 unmanaged.

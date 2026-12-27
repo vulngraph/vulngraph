@@ -56,8 +56,10 @@ type Status struct {
 	Waiting int `json:"waiting"`
 }
 
-// Sample includes the whole container, including native allocations and file
-// cache. CPUTime is cumulative container CPU usage, not elapsed wall time.
+// Sample includes the whole container, including native allocations and the
+// active file cache. MemoryUsed is the working set (readCgroup): the kernel
+// reclaims inactive file cache before it OOM-kills, so that cache is headroom.
+// CPUTime is cumulative container CPU usage, not elapsed wall time.
 type Sample struct {
 	At          time.Time
 	MemoryLimit int64

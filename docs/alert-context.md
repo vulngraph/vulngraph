@@ -72,7 +72,8 @@ per top list, 10 asset types in `by_type`. `truncated: true` means something was
 cut: a list, the blast-radius walk, or the findings count (counts are then lower
 bounds). The findings `total`, `by_severity` and `known_exploited` count every open
 finding on the asset, past the 200 fetched for `top` and `must_fix`, so they match
-`investigate_resource`; they are lower bounds only when that count could not be read. `blast_radius.lower_bound: true` means the count is a floor even when
+`investigate_resource`'s `findings_count`; they are lower bounds only when that count could
+not be read. Neither counts a runtime alert (ADR 103): `runtime_alerts` counts those apart. `blast_radius.lower_bound: true` means the count is a floor even when
 nothing was cut: the walk holds an AWS IAM role or user, whose data-plane access and
 assume grants on roles outside the inventory are not modelled
 (`lower_bound_reason` names this), and the `summary` says "blast radius at least N

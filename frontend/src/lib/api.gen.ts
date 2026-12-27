@@ -4087,9 +4087,9 @@ export interface components {
             findings: {
                 known: boolean;
                 unavailable_reason?: string;
-                /** @description Open findings: every one on the asset, counted past the 200 fetched (the count investigate_resource states), and a lower bound only when truncated. */
+                /** @description Open findings: every one on the asset but the runtime alerts (runtime_alerts), counted past the 200 fetched (the count investigate_resource states), and a lower bound only when truncated. */
                 total: number;
-                /** @description Known-exploited findings among total; a lower bound when truncated. */
+                /** @description Known-exploited findings among total (runtime alerts never count); a lower bound when truncated. */
                 known_exploited: number;
                 /** @description Open runtime sensor alerts on the asset (ADR 103), counted apart: they are not in total, by_severity, must_fix or top. */
                 runtime_alerts: number;
@@ -4328,9 +4328,9 @@ export interface components {
             safety_class: "" | "safe" | "caution" | "risky";
             /** @description Distinct assets that depend on this resource and could break if a fix changed it. Present only when dependents_known is true: an absent count is unmeasured, never "nothing depends on it". */
             dependents?: number;
-            /** @description False when dependents is unmeasured: enrichment could not read the dependents in full (the safety class is then blank), or the graph does not model what depends on a resource of this type. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. The finding context's impact.dependents_known applies the same rule over a live read. */
+            /** @description False when dependents is unmeasured: the dependents read failed, the resource is not in the inventory, the collector could not read who relies on it, the graph does not model what depends on a resource of its type, or the finding was enriched before this verdict was stored. A type whose dependents are only partly modelled (a security group, an instance) is known only with a positive count. Enrichment decides it with the rule the finding context's impact.dependents_known applies, over its own read. */
             dependents_known?: boolean;
-            /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled. Absent otherwise. */
+            /** @description True when dependents is a floor (at least that many): the type's dependents are only partly modelled, or the dependents read returned more than 1000 edges. Absent otherwise. */
             dependents_lower_bound?: boolean;
             /** @description Resource looks decommissioned (stale/inactive/orphaned). */
             unused?: boolean;

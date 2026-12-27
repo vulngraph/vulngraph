@@ -93,6 +93,26 @@ func TestWhere_ImageExposureIsItsWorkloads(t *testing.T) {
 	}
 }
 
+// An account-limited caller's installs are read within its accounts, so a
+// workload in another account may run the image or be exposed: neither line
+// may say no to it, while a yes it can see stands.
+func TestWhere_ImageScopedCallerNeverReadsNo(t *testing.T) {
+	none := buildWhere(imageContext(imageFinding(), runningImage("wl-a"), tiers(asset.PublicAccessNone, "wl-a")), true)
+	assert.Equal(t, WhereUnknown, none.Exposure.State, none.Exposure.Text)
+	assert.Contains(t, none.Exposure.Text, lineageWithheld)
+	assert.Equal(t, WhereYes, none.Running.State, "a runner it can see is a yes")
+
+	idle := buildWhere(imageContext(imageFinding(), runningImage(), map[string]asset.ExposureAssessment{}), true)
+	assert.Equal(t, WhereUnknown, idle.Running.State, idle.Running.Text)
+	assert.Contains(t, idle.Running.Text, lineageWithheld)
+
+	exposed := buildWhere(imageContext(imageFinding(), runningImage("wl-a"), tiers(asset.PublicAccessConfirmed, "wl-a")), true)
+	assert.Equal(t, WhereYes, exposed.Exposure.State)
+
+	unscoped := buildWhere(imageContext(imageFinding(), runningImage(), map[string]asset.ExposureAssessment{}), false)
+	assert.Equal(t, WhereNo, unscoped.Running.State, "the estate-wide read is a measured no")
+}
+
 // A truncated workload list never grades the image unexposed.
 func TestWhere_ImageTruncatedRunnersAreNotNone(t *testing.T) {
 	loc := runningImage("wl-a")

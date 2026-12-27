@@ -331,6 +331,7 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	wg.Wait()
 	mustFixReason = statedReason(mustFixClass, mustFixReason)
 	f.Dependents = clampU16(sig.Dependents)
+	f.DependentsRead = finding.DependentsReadOf(sig.DependentsKnown, sig.DependentsFloor)
 	f.Unused = sig.Unused
 	f.SafetyClass = sig.Class
 	f.FixTarget = sig.FixTarget

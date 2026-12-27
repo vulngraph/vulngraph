@@ -238,9 +238,7 @@ func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 
 	t.Run("round 0 with no cutoff stamps now", func(t *testing.T) {
 		pager := &fakePager{}
-		// No hot scope: these pin the cutoff of the one plain pass, whatever the
-		// deployed bump's scope.
-		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }, hot: &enrichcache.HotScope{}}
+		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 		require.NoError(t, w.Work(context.Background(), reenrichJob(0, 0)))
 		require.Equal(t, []time.Time{fixed}, pager.cutoffs)
 	})
@@ -248,9 +246,7 @@ func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 	t.Run("later rounds reuse the carried cutoff", func(t *testing.T) {
 		carried := fixed.Add(-2 * time.Hour)
 		pager := &fakePager{}
-		// No hot scope: these pin the cutoff of the one plain pass, whatever the
-		// deployed bump's scope.
-		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }, hot: &enrichcache.HotScope{}}
+		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 		require.NoError(t, w.Work(context.Background(), reenrichJob(5, carried.Unix())))
 		require.Len(t, pager.cutoffs, 1)
 		require.True(t, pager.cutoffs[0].Equal(carried),
@@ -483,9 +479,7 @@ func TestReenrichWorker_VersionChangeMidPassRestarts(t *testing.T) {
 	staleCutoff := fixed.Add(-5 * 24 * time.Hour)
 
 	pager := &fakePager{}
-	// No hot scope: these pin the cutoff of the one plain pass, whatever the
-	// deployed bump's scope.
-	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }, hot: &enrichcache.HotScope{}}
+	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 
 	// Round 253 of a chain that started under an old (or unstamped, pre-fix)
 	// version, still carrying a 5-day-old cutoff.
@@ -509,9 +503,7 @@ func TestReenrichWorker_UnstampedVersionRestarts(t *testing.T) {
 	staleCutoff := fixed.Add(-5 * 24 * time.Hour)
 
 	pager := &fakePager{}
-	// No hot scope: these pin the cutoff of the one plain pass, whatever the
-	// deployed bump's scope.
-	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }, hot: &enrichcache.HotScope{}}
+	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 
 	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Round: 253, Cutoff: staleCutoff.Unix()}}
 	require.NoError(t, w.Work(context.Background(), job))
@@ -528,9 +520,7 @@ func TestReenrichWorker_MatchingVersionCarriesCutoffForward(t *testing.T) {
 	carried := fixed.Add(-2 * time.Hour)
 
 	pager := &fakePager{}
-	// No hot scope: these pin the cutoff of the one plain pass, whatever the
-	// deployed bump's scope.
-	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }, hot: &enrichcache.HotScope{}}
+	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 
 	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{
 		Round: 5, Cutoff: carried.Unix(), Version: enrichcache.LogicVersion,

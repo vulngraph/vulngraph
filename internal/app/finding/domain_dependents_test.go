@@ -6,25 +6,26 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// A stored dependents count of 0 is a measurement only when enrichment read
-// it in full and the graph models the type's dependents; every other 0 is
-// unknown, never "nothing depends on it".
+// A stored dependents count is a measurement only when enrich stored a
+// verdict for it; every other count is unknown, never "nothing depends on it".
 func TestDependentsKnown(t *testing.T) {
 	cases := []struct {
 		name         string
-		f            Finding
+		read         string
 		known, floor bool
 	}{
-		{"modelled type, read", Finding{ResourceType: "iam_role", SafetyClass: "risky", Dependents: 0}, true, false},
-		{"modelled type, read failed (no class)", Finding{ResourceType: "iam_role", SafetyClass: "", Dependents: 0}, false, false},
-		{"unmodelled type", Finding{ResourceType: "s3_bucket", SafetyClass: "caution", Dependents: 0}, false, false},
-		{"partly modelled, none found", Finding{ResourceType: "security_group", SafetyClass: "caution", Dependents: 0}, false, false},
-		{"partly modelled, some found", Finding{ResourceType: "security_group", SafetyClass: "risky", Dependents: 3}, true, true},
+		{"exact", DependentsReadExact, true, false},
+		{"floor", DependentsReadFloor, true, true},
+		{"unmeasured, or enriched before the verdict was stored", "", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.known, tc.f.DependentsKnown())
-			assert.Equal(t, tc.floor, tc.f.DependentsLowerBound())
+			f := Finding{Dependents: 3, DependentsRead: tc.read}
+			assert.Equal(t, tc.known, f.DependentsKnown())
+			assert.Equal(t, tc.floor, f.DependentsLowerBound())
+			assert.Equal(t, tc.known, f.KnownDependents() != nil)
+			assert.Equal(t, tc.read, DependentsReadOf(tc.known, tc.floor), "the stored form round-trips")
 		})
 	}
+	assert.Empty(t, DependentsReadOf(false, true), "an unknown count is never a floor")
 }

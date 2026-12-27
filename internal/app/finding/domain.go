@@ -118,6 +118,9 @@ type Finding struct {
 	Unused      bool   // resource looks decommissioned (stale / inactive / orphaned)
 	SafetyClass string // advisory: "safe" | "caution" | "risky" | "" (unknown/unenriched)
 	FixTarget   string // compact fix location, e.g. "repo:org/name" | "console:aws:eu-west-1" | ""
+	// DependentsRead is what Dependents measured (DependentsReadExact,
+	// DependentsReadFloor), "" when it measured nothing (domain_dependents.go).
+	DependentsRead string
 
 	// Evidence-backed urgency tier, computed at enrich from real
 	// reachability + exploitability + blast + compensating controls — NOT the score.
@@ -393,6 +396,7 @@ type Enrichment struct {
 	OwnerSource     string
 	OwnerConfidence string
 	Environment     string
+	DependentsRead  string // what Dependents measured (Finding.DependentsRead)
 }
 
 // EnrichmentOf extracts f's Enrichment view — the ten enrichment-output
@@ -419,6 +423,7 @@ func EnrichmentOf(f Finding) Enrichment {
 		OwnerTeam:       f.OwnerTeam,
 		OwnerSource:     f.OwnerSource,
 		OwnerConfidence: f.OwnerConfidence,
+		DependentsRead:  f.DependentsRead,
 		Environment:     f.Environment,
 	}
 }

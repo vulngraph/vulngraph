@@ -9,9 +9,9 @@ import (
 )
 
 // ResourceCounts counts one resource's open findings: the set List returns
-// for its ResourceID, counted rather than paged. Total, Critical and KEV
-// count every open finding; Alerts counts the alert-only ones among them
-// (Finding.AlertOnly), and BySeverity counts the others by severity.
+// for its ResourceID, counted rather than paged. Total, Critical, KEV and
+// BySeverity leave out the alert-only findings (Finding.AlertOnly), which are
+// never an asset's risk (ADR 103); Alerts counts those apart.
 type ResourceCounts struct {
 	Total, Critical, KEV int
 	Alerts               int
@@ -27,7 +27,7 @@ type ResourceCounts struct {
 // stale rows linger. The enrichment side is scoped to the same candidates, so
 // neither aggregates the table. Args: the resource id three times, in text
 // order (candidates, latest resource, enrichment scope).
-const openCountsByResource = `SELECT count() AS total, countIf(f.sev = 'critical') AS critical, countIf(fe.kev != 0) AS kev,
+const openCountsByResource = `SELECT countIf(NOT f.alert) AS total, countIf(NOT f.alert AND fe.kev != 0) AS kev,
 		countIf(f.alert) AS alerts,
 		countIf(NOT f.alert AND f.sev = 'critical') AS sev_critical, countIf(NOT f.alert AND f.sev = 'high') AS sev_high,
 		countIf(NOT f.alert AND f.sev = 'medium') AS sev_medium, countIf(NOT f.alert AND f.sev = 'low') AS sev_low,
@@ -51,12 +51,12 @@ const openCountsByResource = `SELECT count() AS total, countIf(f.sev = 'critical
 func (r *CHRepo) OpenCountsByResource(ctx context.Context, resourceID string) (ResourceCounts, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var total, critical, kev, alerts, sevCritical, sevHigh, sevMedium, sevLow, sevInfo uint64
+	var total, kev, alerts, sevCritical, sevHigh, sevMedium, sevLow, sevInfo uint64
 	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
 		if !rows.Next() {
 			return fmt.Errorf("no count row")
 		}
-		if err := rows.Scan(&total, &critical, &kev, &alerts, &sevCritical, &sevHigh, &sevMedium, &sevLow, &sevInfo); err != nil {
+		if err := rows.Scan(&total, &kev, &alerts, &sevCritical, &sevHigh, &sevMedium, &sevLow, &sevInfo); err != nil {
 			return fmt.Errorf("scan: %w", err)
 		}
 		return rows.Err()
@@ -70,5 +70,5 @@ func (r *CHRepo) OpenCountsByResource(ctx context.Context, resourceID string) (R
 			by[sev] = int(n)
 		}
 	}
-	return ResourceCounts{Total: int(total), Critical: int(critical), KEV: int(kev), Alerts: int(alerts), BySeverity: by}, nil
+	return ResourceCounts{Total: int(total), Critical: int(sevCritical), KEV: int(kev), Alerts: int(alerts), BySeverity: by}, nil
 }

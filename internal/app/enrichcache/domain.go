@@ -201,7 +201,10 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // v38: a threat source's coverage finding (a GuardDuty, SCC or Defender
 // listing that failed, or a cluster missing from inventory) is not a threat
 // detection: it earns no threat floor, and its blank must-fix class says it
-// records a read that failed. Those findings re-enrich once.
+// records a read that failed. Every finding also stores what its dependents
+// count measured (dependents_read), so a list row's dependents_known agrees
+// with the finding context; a row enriched before reads it unknown. Every
+// finding re-enriches once.
 const LogicVersion = "v38"
 
 // LogicVersionHotScope names the findings the current LogicVersion's change
@@ -210,7 +213,7 @@ const LogicVersion = "v38"
 // re-scored, so a scope too narrow or empty costs time, never correctness.
 // Set it with each bump; leave it empty when the change reaches every source,
 // as v36's (package advisories in every package source, and beliefs) does.
-var LogicVersionHotScope = HotScope{Sources: []string{"aws_guardduty", "gcp_scc", "azure_defender"}}
+var LogicVersionHotScope = HotScope{}
 
 // HotScope is a set of finding sources and check ids; a finding is in it when
 // either matches.

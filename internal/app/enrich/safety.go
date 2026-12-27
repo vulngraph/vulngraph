@@ -128,9 +128,14 @@ type FixSafetyProvider interface {
 // shown as evidence — distinct from stale/gone, which disqualifies "safe".
 type fixSafety struct {
 	Dependents int
-	Unused     bool
-	Class      string
-	FixTarget  string
+	// DependentsKnown and DependentsFloor are asset.MeasureDependents' verdict
+	// on Dependents, the one the finding context's impact gives, stored so a
+	// list row never serves an unmeasured or cut count as exact.
+	DependentsKnown bool
+	DependentsFloor bool
+	Unused          bool
+	Class           string
+	FixTarget       string
 }
 
 // assessSafety computes the structural safety signal for a finding from the graph.
@@ -150,13 +155,13 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider,
 		// hiccup never mislabels something "safe".
 		return fixSafety{}
 	}
-	seen := map[string]bool{}
-	for _, e := range deps {
-		if e.SrcID != "" {
-			seen[e.SrcID] = true
-		}
+	measure := asset.MeasureDependents(seed, deps, true)
+	if seed.ID == "" {
+		// Not in the inventory: nothing could have pointed at it, so an empty
+		// read measures nothing (the finding context's blastNotInGraph).
+		measure.Known, measure.LowerBound = false, false
 	}
-	dependents := len(seen)
+	dependents := measure.Count
 
 	// Same fail-open discipline as the deps read above: an exposed-edge lookup
 	// error must never silently default to exposed=false. Any tier counts: a
@@ -176,10 +181,12 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider,
 	}
 
 	sig := fixSafety{
-		Dependents: dependents,
-		Unused:     isInactive(seed),
-		Class:      classifySafety(ev),
-		FixTarget:  fixTargetOf(ctx, p, f, seed),
+		Dependents:      dependents,
+		DependentsKnown: measure.Known,
+		DependentsFloor: measure.LowerBound,
+		Unused:          isInactive(seed),
+		Class:           classifySafety(ev),
+		FixTarget:       fixTargetOf(ctx, p, f, seed),
 	}
 	// Only the CLASS is withheld for an unassessable type. Dependents, Unused and
 	// FixTarget are measurements and stay — they are still the evidence an operator

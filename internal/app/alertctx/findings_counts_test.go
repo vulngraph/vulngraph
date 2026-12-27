@@ -33,7 +33,7 @@ func fullPage() fakeFindings {
 // A full page is counted in full: total, severities and KEV are the asset's,
 // the counts investigate_resource states, never the first page's sample.
 func TestContext_FullPageIsCountedInFull(t *testing.T) {
-	counts := fakeCounts{c: finding.ResourceCounts{Total: 24593, Critical: 309, KEV: 6, Alerts: 2,
+	counts := fakeCounts{c: finding.ResourceCounts{Total: 24591, Critical: 309, KEV: 6, Alerts: 2,
 		BySeverity: map[finding.Severity]int{finding.SeverityCritical: 309, finding.SeverityHigh: 24282}}}
 	res, err := newSvc(standardStore(), standardBlast(), fullPage()).WithFindingCounts(counts).
 		Context(context.Background(), []string{instance.ID})

@@ -214,7 +214,7 @@ func runningLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	switch kind {
 	case WhereKindPackage, WhereKindImage:
 		if kind == WhereKindImage && fc.SupplyChain == nil {
-			return imageRunningLine(fc)
+			return imageRunningLine(fc, scoped)
 		}
 		return installsRunningLine(fc, scoped)
 	case WhereKindIaC:
@@ -449,7 +449,7 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	if kind == WhereKindImage && fc.SupplyChain == nil {
 		// No lineage is read for an image finding: its exposure is that of
 		// the workloads its installs read found running it.
-		return imageExposureLine(fc)
+		return imageExposureLine(fc, scoped)
 	}
 	if shipped {
 		sc := fc.SupplyChain

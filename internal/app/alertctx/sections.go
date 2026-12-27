@@ -165,7 +165,7 @@ func (s *Service) countInFull(ctx context.Context, a asset.Asset, list []finding
 	for sev, n := range c.BySeverity {
 		by[string(sev)] = n
 	}
-	total, alerts, kev := c.Total-c.Alerts, c.Alerts, c.KEV
+	total, alerts, kev := c.Total, c.Alerts, c.KEV
 	for _, x := range list {
 		if x.ResourceID == a.ID {
 			continue

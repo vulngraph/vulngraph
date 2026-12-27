@@ -58,12 +58,18 @@ func (f *fakeFindings) List(_ context.Context, flt finding.Filter) ([]finding.Fi
 	return rows, nil
 }
 
-// OpenCountsByResource counts the ID-keyed rows as the one-read count does.
+// OpenCountsByResource counts the ID-keyed rows as the one-read count does:
+// alert-only findings apart.
 func (f *fakeFindings) OpenCountsByResource(_ context.Context, resourceID string) (finding.ResourceCounts, error) {
 	f.counted++
-	var c finding.ResourceCounts
+	c := finding.ResourceCounts{BySeverity: map[finding.Severity]int{}}
 	for _, r := range f.byKey[resourceID+"|"] {
+		if r.AlertOnly() {
+			c.Alerts++
+			continue
+		}
 		c.Total++
+		c.BySeverity[r.Severity]++
 		if r.Severity == finding.SeverityCritical {
 			c.Critical++
 		}

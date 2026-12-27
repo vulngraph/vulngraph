@@ -30,6 +30,7 @@ const findingEnrichmentJoinCols = `
 			argMax(owner_source, enriched_at)     AS owner_source,
 			argMax(owner_confidence, enriched_at) AS owner_confidence,
 			argMax(environment, enriched_at)      AS environment,
+			argMax(dependents_read, enriched_at)  AS dependents_read,
 			max(enriched_at)                      AS enr_at`
 
 // findingEnrichmentGroupBy is the GROUP BY suffix every selectFindingsArgMax/
@@ -39,7 +40,7 @@ const findingEnrichmentJoinCols = `
 // non-aggregate column (all of fe.*, alongside f.id) to appear here.
 const findingEnrichmentGroupBy = "f.id, fe.score, fe.score_band, fe.enr_at, fe.known_exploited, " +
 	"fe.dependents, fe.unused, fe.safety_class, fe.fix_target, fe.must_fix_class, fe.must_fix_reason, " +
-	"fe.owner_team, fe.owner_source, fe.owner_confidence, fe.environment"
+	"fe.owner_team, fe.owner_source, fe.owner_confidence, fe.environment, fe.dependents_read"
 
 const (
 	// selectFindingsArgMax is the shared non-FINAL read form: argMax(col,
@@ -72,7 +73,7 @@ const (
 		fe.must_fix_class, fe.must_fix_reason,
 		argMax(f.last_observed_at, f.synced_at) AS last_observed_at, argMax(f.resolved_at, f.synced_at) AS resolved_at,
 		argMax(f.resolution_reason, f.synced_at) AS resolution_reason,
-		fe.owner_team, fe.owner_source, fe.owner_confidence, fe.environment
+		fe.owner_team, fe.owner_source, fe.owner_confidence, fe.environment, fe.dependents_read
 		FROM findings f
 		LEFT JOIN (
 			SELECT id,` + findingEnrichmentJoinCols + `
@@ -111,7 +112,7 @@ const (
 		fe.must_fix_class, fe.must_fix_reason,
 		argMax(f.last_observed_at, f.synced_at), argMax(f.resolved_at, f.synced_at),
 		argMax(f.resolution_reason, f.synced_at),
-		fe.owner_team, fe.owner_source, fe.owner_confidence, fe.environment
+		fe.owner_team, fe.owner_source, fe.owner_confidence, fe.environment, fe.dependents_read
 		FROM findings f
 		LEFT JOIN (
 			SELECT id,` + findingEnrichmentJoinCols + `
@@ -384,7 +385,7 @@ func scanFinding(rows driver.Rows) (Finding, error) {
 		&fnd.Dependents, &unused, &fnd.SafetyClass, &fnd.FixTarget,
 		&fnd.MustFixClass, &fnd.MustFixReason,
 		&fnd.LastRecordedAt, &fnd.ResolvedAt, &resolution,
-		&fnd.OwnerTeam, &fnd.OwnerSource, &fnd.OwnerConfidence, &fnd.Environment,
+		&fnd.OwnerTeam, &fnd.OwnerSource, &fnd.OwnerConfidence, &fnd.Environment, &fnd.DependentsRead,
 	); err != nil {
 		return Finding{}, fmt.Errorf("scan: %w", err)
 	}

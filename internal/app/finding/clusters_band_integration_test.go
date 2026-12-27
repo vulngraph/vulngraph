@@ -49,15 +49,15 @@ func TestCHRepo_ClustersBandMatchesSummaryByBand(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, sum.ByBand["monitor"])
 
+	// The fixture's own clusters, in either query form: only its source's
+	// rows are summed, so other rows in the database cannot move the result.
 	for name, f := range map[string]Filter{
 		"unfiltered (full-table read)": {},
 		"filtered (argMax read)":       {Source: src},
 	} {
 		t.Run(name, func(t *testing.T) {
-			clusters, _, err := repo.Clusters(ctx, f, ClusterPage{Band: "monitor"})
-			require.NoError(t, err)
 			instances := 0
-			for _, c := range clusters {
+			for _, c := range allClusters(ctx, t, repo, f, "monitor") {
 				if c.Source != src {
 					continue
 				}
@@ -66,5 +66,33 @@ func TestCHRepo_ClustersBandMatchesSummaryByBand(t *testing.T) {
 			}
 			require.Equal(t, sum.ByBand["monitor"], instances, "the tile's link lists the tile's count")
 		})
+	}
+
+	// Home reads the unfiltered summary (summaryLatestRows). Over the whole
+	// database, every page of the unfiltered monitor clusters adds up to it.
+	// Both reads see the same rows: integration tests run one package at a
+	// time (-p 1), and this test writes nothing between them.
+	t.Run("unfiltered summary, every cluster", func(t *testing.T) {
+		home, err := repo.Summary(ctx, Filter{})
+		require.NoError(t, err)
+		instances := 0
+		for _, c := range allClusters(ctx, t, repo, Filter{}, "monitor") {
+			instances += c.Instances
+		}
+		require.Equal(t, home.ByBand["monitor"], instances, "Home's tile and the page it opens count one band")
+	})
+}
+
+// allClusters pages through every cluster of the band.
+func allClusters(ctx context.Context, t *testing.T, repo *CHRepo, f Filter, band string) []Cluster {
+	t.Helper()
+	var out []Cluster
+	for {
+		page, total, err := repo.Clusters(ctx, f, ClusterPage{Offset: len(out), Band: band})
+		require.NoError(t, err)
+		out = append(out, page...)
+		if len(page) == 0 || len(out) >= total {
+			return out
+		}
 	}
 }

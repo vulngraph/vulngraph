@@ -77,17 +77,28 @@ func TestEnrichReadsLatestRowDecides(t *testing.T) {
 	require.Equal(t, want, counts)
 
 	// The resource counts total what the hydrated reader lists: an id whose
-	// latest row moved off the resource is not counted on it.
+	// latest row moved off the resource is not counted on it, and an
+	// alert-only finding is counted apart (ADR 103).
 	for _, resource := range []string{"a", "b"} {
-		listed := 0
+		listed, alerts := 0, 0
 		for _, f := range full {
-			if f.ResourceID == prefix+resource && !f.Resolved() {
+			switch {
+			case f.ResourceID != prefix+resource || f.Resolved():
+			case f.AlertOnly():
+				alerts++
+			default:
 				listed++
 			}
 		}
 		rc, err := r.OpenCountsByResource(ctx, prefix+resource)
 		require.NoError(t, err)
 		require.Equal(t, listed, rc.Total, "resource %s", resource)
+		require.Equal(t, alerts, rc.Alerts, "resource %s", resource)
+		bySeverity := 0
+		for _, n := range rc.BySeverity {
+			bySeverity += n
+		}
+		require.LessOrEqual(t, bySeverity, rc.Total, "resource %s", resource)
 	}
 
 	empty, err := r.OpenPrivescCounts(ctx, []string{prefix + "none"})

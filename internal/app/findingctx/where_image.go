@@ -80,7 +80,18 @@ func baseGroupCounts(fc FindingContext) (images, workloads, exposed int, ok bool
 	return images, workloads, exposed, true
 }
 
-func imageRunningLine(fc FindingContext) WhereLine {
+// imageRunningLine is the image's running line. For an account-limited caller
+// (scoped) the installs were read within its accounts, so a "no" is unknown: a
+// workload in another account may run the image.
+func imageRunningLine(fc FindingContext, scoped bool) WhereLine {
+	l := imageRunningAnswer(fc)
+	if scoped && l.State == WhereNo {
+		return unknown("no workload in this credential's accounts runs it; " + lineageWithheld)
+	}
+	return l
+}
+
+func imageRunningAnswer(fc FindingContext) WhereLine {
 	var links []WhereLink
 	if fc.InstallsKnown && fc.Installs != nil {
 		links = runningLinks(fc.Installs)
@@ -118,7 +129,17 @@ func imageRunningLine(fc FindingContext) WhereLine {
 
 // imageExposureLine is an image's exposure: that of the workloads running it.
 // A base-image finding counts the group's directly exposed workloads first.
-func imageExposureLine(fc FindingContext) WhereLine {
+// For an account-limited caller (scoped) a "no" is unknown: the workloads were
+// read within its accounts, and one in another account may be exposed.
+func imageExposureLine(fc FindingContext, scoped bool) WhereLine {
+	l := imageExposureAnswer(fc)
+	if scoped && l.State == WhereNo {
+		return unknown("no workload in this credential's accounts running it is internet-exposed; " + lineageWithheld)
+	}
+	return l
+}
+
+func imageExposureAnswer(fc FindingContext) WhereLine {
 	own := runnerExposureLine(fc)
 	_, workloads, exposed, ok := baseGroupCounts(fc)
 	if !ok {

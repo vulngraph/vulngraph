@@ -1,19 +1,29 @@
 package finding
 
-import "github.com/vulngraph/vulngraph/internal/graphschema"
+// What a stored Dependents count measured (Finding.DependentsRead): enrich
+// stores asset.MeasureDependents' verdict, the rule the finding context's
+// impact applies, so a list row and the context agree on every input. ""
+// (never measured, or enriched before this was stored) is unknown.
+const (
+	DependentsReadExact = "exact"
+	DependentsReadFloor = "floor"
+)
 
-// DependentsKnown reports whether the stored Dependents is a measurement,
-// with the rule the finding context's impact applies (respond.assessImpact):
-// enrichment read the dependents in full (it assigns a safety class only
-// then: a failed read or a collector that could not read who relies on the
-// resource leaves the class blank), and the graph models what depends on a
-// resource of this type, or models part of it and found some. Otherwise 0 is
-// unmeasured, never "nothing depends on it".
-func (f Finding) DependentsKnown() bool {
-	if f.SafetyClass == "" {
-		return false
+// DependentsReadOf is the stored form of a dependents verdict.
+func DependentsReadOf(known, floor bool) string {
+	switch {
+	case !known:
+		return ""
+	case floor:
+		return DependentsReadFloor
 	}
-	return graphschema.DependentsModelled(f.ResourceType) || graphschema.DependentsFloor(f.ResourceType) && f.Dependents > 0
+	return DependentsReadExact
+}
+
+// DependentsKnown reports whether the stored Dependents is a measurement.
+// Otherwise 0 is unmeasured, never "nothing depends on it".
+func (f Finding) DependentsKnown() bool {
+	return f.DependentsRead == DependentsReadExact || f.DependentsRead == DependentsReadFloor
 }
 
 // KnownDependents is Dependents when it is a measurement, nil otherwise, so
@@ -27,7 +37,7 @@ func (f Finding) KnownDependents() *uint16 {
 }
 
 // DependentsLowerBound reports a known Dependents that is a floor ("at least
-// N"): the type's dependents are only partly modelled.
+// N"): the type's dependents are only partly modelled, or the read was cut.
 func (f Finding) DependentsLowerBound() bool {
-	return f.DependentsKnown() && graphschema.DependentsFloor(f.ResourceType)
+	return f.DependentsRead == DependentsReadFloor
 }

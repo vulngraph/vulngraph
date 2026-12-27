@@ -141,8 +141,8 @@ components:
           properties:
             known: { type: boolean }
             unavailable_reason: { type: string }
-            total: { type: integer, description: "Open findings: every one on the asset, counted past the 200 fetched (the count investigate_resource states), and a lower bound only when truncated." }
-            known_exploited: { type: integer, description: Known-exploited findings among total; a lower bound when truncated. }
+            total: { type: integer, description: "Open findings: every one on the asset but the runtime alerts (runtime_alerts), counted past the 200 fetched (the count investigate_resource states), and a lower bound only when truncated." }
+            known_exploited: { type: integer, description: "Known-exploited findings among total (runtime alerts never count); a lower bound when truncated." }
             runtime_alerts: { type: integer, description: 'Open runtime sensor alerts on the asset (ADR 103), counted apart: they are not in total, by_severity, must_fix or top.' }
             by_severity: { type: object, additionalProperties: { type: integer } }
             must_fix:

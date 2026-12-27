@@ -53,10 +53,14 @@ func TestOSVWorker_StampedKernelWithdrawsBinaryNameFindings(t *testing.T) {
 		{ID: keptID, Source: "supply_chain", ResourceType: "package", ResourceID: purl, CheckID: "CVE-2026-0002",
 			Metadata: map[string]string{advisoryQueryKey: src.Name}},
 	}}
+	// The stamping run saw this purl: a remapped kernel whose first sighting
+	// is unknown is asked again instead (TestOSVWorker_StampedPackages).
+	node := pkgAsset(purl, noble, "linux-aws", version)
+	node.FirstDiscoveredAt = time.Now().Add(-time.Hour)
 	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
 	w := &OSVWorker{
 		querier:  q,
-		assets:   &fakePackageStore{assets: []asset.Asset{pkgAsset(purl, noble, "linux-aws", version)}},
+		assets:   &fakePackageStore{assets: []asset.Asset{node}},
 		findings: store,
 		pool:     pool,
 	}

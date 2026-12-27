@@ -123,13 +123,14 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 	require.NoError(t, err)
 	authHandler.WithOAuthTokens(mcpauth.TokenAuthenticator{Svc: mcpAuthSvc}, mcpAuthSvc.ResourceMetadataURL())
 
+	driftSrc := asset.NewDriftSource(asset.NewCHRepo(ch), pool)
 	srv := New(":0", Handlers{
 		// The tests log in many times; login brute-force limits are covered in auth.
 		Auth:          authHandler,
 		AgentIdentity: agentidentity.NewHandler(agentSvc, authHandler.ClientAddr, auth.NewKeyedLimiter(1000, 1000)),
 		Asset: asset.NewHandler(assetSvc, AssetRiskProvider(findingSvc)).
 			WithLister(asset.NewLister(assetSvc, assetRepo, AssetRiskProvider(findingSvc), AssetRiskRanker(findingSvc), nil)),
-		DriftData:       asset.NewDriftHandlerWithPool(asset.NewCHRepo(ch), pool),
+		DriftData:       asset.NewDriftHandler(driftSrc, asset.NewDriftViewService(driftSrc, asset.NewDriftMuteRepo(pool))),
 		Connector:       connector.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		OwnerConfig:     ownerconfig.NewHandler(ownerconfig.NewService(ownerconfig.NewPGRepo(pool), nil)),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),

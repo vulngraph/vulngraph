@@ -117,7 +117,8 @@ func TestWhyDriftEvent_NewAssetClaimsCreationOnlyWithEvidence(t *testing.T) {
 		{"created at the sighting", DriftEvent{AssetType: "iam_role", CreatedAt: ts(-2 * time.Hour)},
 			[]string{"New IAM identity created"}, nil},
 		{"EC2 creation inferred at the sighting", DriftEvent{AssetType: "ec2_instance", CreatedAt: ts(-2 * time.Hour), CreatedAtSource: "inferred:eni_attach"},
-			[]string{"New EC2 instance launched", "inferred from when its primary network interface was attached"}, nil},
+			[]string{"New EC2 instance launched (creation time inferred from when its primary network interface was attached)"},
+			[]string{"inferred (inferred", "inferred from when its primary network interface was attached))"}},
 		{"EC2 creation inferred long before", DriftEvent{AssetType: "ec2_instance", CreatedAt: ts(-90 * 24 * time.Hour), CreatedAtSource: "inferred:root_volume_attach"},
 			[]string{"First seen", "created 2026-09-21 (inferred from when its root volume was attached)"}, []string{"launched"}},
 	}
@@ -283,7 +284,7 @@ func TestDriftQueriesApplyInventoryGate(t *testing.T) {
 // `since` only suggests values time.ParseDuration accepts: it used to suggest
 // "7d", which is itself rejected with this same error.
 func TestDriftEvents_SinceErrorNamesAParseableExample(t *testing.T) {
-	h := NewDriftHandlerWithPool(nil, nil)
+	h := NewDriftHandler(nil, nil)
 	rec := httptest.NewRecorder()
 	h.Events(rec, httptest.NewRequest(http.MethodGet, "/api/drift/events?since=7d", nil))
 

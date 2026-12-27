@@ -843,6 +843,14 @@ high/critical verdict holds or is demoted, and passes at 7 of 8. Each case is sa
 green run is one draw from a non-deterministic model, not a pass rate. No results are published
 for any model.
 
+The Drift page groups a window's changes by kind, asset type, provider, account, region and a name
+pattern (digit and hex runs become `*`, and a word that varies across three or more otherwise equal names,
+such as the tenant in a per-tenant role, becomes one too), so churn reads as one row with its count, open
+findings and worst risk. Every count is the server's exact count over the window (up to 20,000 changes; a
+larger window says its counts are lower bounds). Hide rules (`/api/drift/mutes`, admin only, or `mute_drift`
+over MCP) hide matching changes from that page and `summarize_drift` only: they never suppress a finding or
+change a score, a rule without a kind never hides a new exposure, and the page counts what they hide.
+
 The Drift page's own events need no LLM. A new asset is called created or launched only when its
 collected creation time (`created_at`, `pod_created_at`) lies within a day before it was first seen;
 otherwise it reads "first seen", which may be a new resource or one newly readable to the connector

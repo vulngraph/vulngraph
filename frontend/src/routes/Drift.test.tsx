@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -11,11 +11,13 @@ const ev = {
   asset_name: "web",
   asset_type: "ec2_instance",
   provider: "aws",
-  account_id: "123456789012",
+  account_id: "111111111111",
+  region: "us-east-2",
   detected_at: "2026-06-14T00:00:00Z",
   findings_count: 0,
   max_score: 0,
   findings_known: true,
+  score_known: true,
 };
 
 const asset = {
@@ -30,10 +32,64 @@ const asset = {
   environment_source: "",
 };
 
-test("clicking a drift row opens the asset slide-over instead of navigating away", async () => {
+type Ev = typeof ev & Record<string, unknown>;
+
+function group(sample: Ev, over: Record<string, unknown> = {}) {
+  return {
+    key: `k-${sample.asset_id}`, kind: sample.kind, asset_type: sample.asset_type, provider: sample.provider,
+    account_id: sample.account_id, region: sample.region, pattern: sample.asset_name, mute_pattern: sample.asset_name,
+    count: 1, findings_count: sample.findings_count, findings_unknown: sample.findings_known ? 0 : 1,
+    max_score: sample.max_score, score_unknown: sample.score_known ? 0 : 1, hidden: 0,
+    first_detected: sample.detected_at, last_detected: sample.detected_at, sample, ...over,
+  };
+}
+
+const volumes = group({ ...ev, asset_id: "vol-0abc", asset_name: "vol-0abc", asset_type: "ebs_volume", findings_count: 3, max_score: 24 }, {
+  key: "k-vols", pattern: "vol-*", mute_pattern: "vol-*", count: 47, findings_count: 47,
+});
+
+function view(over: Record<string, unknown> = {}) {
+  return {
+    complete: true, window_ceiling: 20000, scanned: 48, total: 48, hidden: 0,
+    by_kind: [{ value: "new_asset", count: 48 }],
+    facets: {
+      providers: [{ value: "aws", count: 48 }],
+      accounts: [{ value: "111111111111", count: 48 }],
+      regions: [{ value: "us-east-2", count: 48 }],
+      asset_types: [{ value: "ebs_volume", count: 47 }, { value: "ec2_instance", count: 1 }],
+    },
+    groups: [volumes, group(ev)], groups_total: 2, events: [], events_total: 0, mute_hits: [],
+    ...over,
+  };
+}
+
+// requests records every /api/drift/view query string.
+function serveView(body: (sp: URLSearchParams) => unknown, requests: URLSearchParams[] = []) {
+  return http.get("/api/drift/view", ({ request }) => {
+    const sp = new URL(request.url).searchParams;
+    requests.push(sp);
+    return HttpResponse.json(body(sp) as Record<string, unknown>);
+  });
+}
+
+test("churn collapses into one counted row, with exact totals and a labelled risk", async () => {
+  server.use(meHandler("viewer"), serveView(() => view()));
+  renderApp("/investigate/drift");
+
+  expect(await screen.findByText("vol-*")).toBeInTheDocument();
+  expect(screen.getByText("ebs_volume first seen")).toBeInTheDocument();
+  expect(screen.getByText("risk 24")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /First seen 48/ })).toBeInTheDocument();
+  expect(screen.queryByText(/capped/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/\?/, { selector: "button" })).not.toBeInTheDocument();
+});
+
+test("expanding a group lists its members, and a member opens the asset slide-over", async () => {
+  const requests: URLSearchParams[] = [];
+  const member = { ...ev, asset_id: "i-1", asset_name: "web" };
   server.use(
     meHandler("viewer"),
-    http.get("/api/drift/events", () => HttpResponse.json({ events: [ev] })),
+    serveView((sp) => (sp.get("group") ? view({ groups: [], events: [member], events_total: 1 }) : view({ groups: [volumes] })), requests),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
       HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
@@ -41,86 +97,132 @@ test("clicking a drift row opens the asset slide-over instead of navigating away
     http.get("/api/assets/i-1/changes", () => HttpResponse.json({ changes: [] })),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
   );
-
   renderApp("/investigate/drift");
 
+  fireEvent.click(await screen.findByText("vol-*"));
   expect(await screen.findByText("web")).toBeInTheDocument();
-  fireEvent.click(screen.getByText("web"));
+  expect(requests.some((sp) => sp.get("group") === "k-vols" && sp.get("view") === "flat")).toBe(true);
 
-  // The slide-over opens ("Asset detail" panel chrome) while the Drift page
-  // itself stays mounted underneath — proving this was not a full-page
-  // navigation to /investigate/assets/$id. The asset name now renders twice:
-  // once in the drift row, once inside the opened panel.
+  fireEvent.click(screen.getByText("web"));
   expect(await screen.findByLabelText("Asset detail")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Drift" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getAllByText("web").length).toBeGreaterThan(1));
 });
 
-test("a full page of drift events reads as capped, not a total", async () => {
-  const many = Array.from({ length: 200 }, (_, i) => ({ ...ev, asset_id: `i-${i}`, asset_name: `host-${i}` }));
+test("a facet filter is a server filter kept in the URL", async () => {
+  const requests: URLSearchParams[] = [];
+  server.use(meHandler("viewer"), serveView(() => view(), requests));
+  const { router } = renderApp("/investigate/drift");
+
+  fireEvent.click(await screen.findByRole("button", { name: /Asset type/ }));
+  const menu = screen.getByRole("listbox", { name: "Asset type" });
+  expect(within(menu).getByText("47")).toBeInTheDocument();
+  fireEvent.click(within(menu).getByLabelText(/ebs_volume/));
+
+  await waitFor(() => expect(requests.some((sp) => sp.get("type") === "ebs_volume")).toBe(true));
+  expect((router.state.location.search as Record<string, unknown>).type).toBe("ebs_volume");
+
+  fireEvent.click(screen.getByLabelText("Has findings"));
+  await waitFor(() => expect(requests.some((sp) => sp.get("has_findings") === "true" && sp.get("type") === "ebs_volume")).toBe(true));
+});
+
+test("the URL's filters reach the server on load", async () => {
+  const requests: URLSearchParams[] = [];
+  server.use(meHandler("viewer"), serveView(() => view(), requests));
+  renderApp("/investigate/drift?since=168h&kind=new_exposure&account=111111111111&exposed=true&q=bastion");
+  await screen.findByText("vol-*");
+  const sp = requests[0];
+  expect(sp.get("since")).toBe("168h");
+  expect(sp.get("kind")).toBe("new_exposure");
+  expect(sp.get("account")).toBe("111111111111");
+  expect(sp.get("exposed")).toBe("true");
+  expect(sp.get("q")).toBe("bastion");
+});
+
+test("hidden changes are counted on the page and can be shown", async () => {
+  const requests: URLSearchParams[] = [];
   server.use(
     meHandler("viewer"),
-    http.get("/api/drift/events", () => HttpResponse.json({ events: many })),
+    serveView(() => view({ hidden: 12, mute_hits: [{ id: "m1", hidden: 12 }] }), requests),
+    http.get("/api/drift/mutes", () => HttpResponse.json({ mutes: [{
+      id: "m1", kind: "new_asset", asset_type: "ebs_snapshot", provider: "", account_id: "111111111111", region: "",
+      name_pattern: "snap-*", reason: "backups", created_by: "admin@acme.test", created_at: "2026-06-14T00:00:00Z",
+      expires_at: null, expired: false,
+    }] })),
   );
-
   renderApp("/investigate/drift");
 
-  expect(await screen.findByText("200+ changes (capped)")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: /Hidden \(12\)/ }));
+  expect(await screen.findByText(/snap-\* ebs_snapshot/)).toBeInTheDocument();
+  expect(screen.getByText("backups")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByLabelText("Show hidden"));
+  await waitFor(() => expect(requests.some((sp) => sp.get("show_hidden") === "true")).toBe(true));
 });
 
-// A capped feed of first sightings holds no changes; the changed chip comes
-// from the changed kind's own read, so the changes are counted, not dropped.
-test("a capped feed counts each kind from its own read", async () => {
-  const many = Array.from({ length: 200 }, (_, i) => ({ ...ev, asset_id: `i-${i}`, asset_name: `host-${i}` }));
-  const changed = Array.from({ length: 3 }, (_, i) => ({ ...ev, kind: "changed", asset_id: `c-${i}`, field: "name" }));
+test("an admin hides a group with a rule the server stores", async () => {
+  let posted: Record<string, unknown> | undefined;
   server.use(
-    meHandler("viewer"),
-    http.get("/api/drift/events", ({ request }) => {
-      const kind = new URL(request.url).searchParams.get("kind");
-      if (kind === "changed") return HttpResponse.json({ events: changed, truncated: false });
-      if (kind === "new_asset") return HttpResponse.json({ events: many, truncated: true });
-      if (kind) return HttpResponse.json({ events: [], truncated: false });
-      return HttpResponse.json({ events: many, truncated: true });
+    meHandler("admin"),
+    serveView(() => view()),
+    http.post("/api/drift/mutes", async ({ request }) => {
+      posted = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expires_at: null, expired: false }, { status: 201 });
     }),
   );
-
   renderApp("/investigate/drift");
 
-  expect(await screen.findByText("~3")).toBeInTheDocument();
-  expect(screen.getByText("+200+")).toBeInTheDocument();
+  await screen.findByText("vol-*");
+  fireEvent.click(screen.getAllByRole("button", { name: "Hide…" })[0]);
+  const dialog = screen.getByRole("dialog", { name: "Hide changes" });
+  expect(within(dialog).getByText(/Findings, scores and alerts are untouched/)).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hide" }));
+
+  await waitFor(() => expect(posted).toBeDefined());
+  expect(posted).toMatchObject({ asset_type: "ebs_volume", kind: "new_asset", account_id: "111111111111", region: "us-east-2", name_pattern: "vol-*" });
+  expect(typeof posted?.expires_at).toBe("string");
+});
+
+test("a viewer is not offered to hide", async () => {
+  server.use(meHandler("viewer"), serveView(() => view()));
+  renderApp("/investigate/drift");
+  await screen.findByText("vol-*");
+  expect(screen.queryByRole("button", { name: "Hide…" })).not.toBeInTheDocument();
+});
+
+test("a window over the ceiling says its counts are lower bounds", async () => {
+  server.use(meHandler("viewer"), serveView(() => view({ complete: false })));
+  renderApp("/investigate/drift");
+  expect(await screen.findByText(/holds more than 20,000 changes/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /First seen ≥ 48/ })).toBeInTheDocument();
 });
 
 test("a name read for the first time is labelled as recorded, not changed", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/drift/events", () =>
-      HttpResponse.json({ events: [{ ...ev, kind: "changed", field: "name", old_value: "i-1", new_value: "web", first_recorded: true }] }),
-    ),
-  );
-
+  const rec = { ...ev, kind: "changed" as const, field: "name", old_value: "i-1", new_value: "web", first_recorded: true };
+  server.use(meHandler("viewer"), serveView(() => view({ groups: [group(rec as unknown as Ev)] })));
   renderApp("/investigate/drift");
-
   expect(await screen.findByText(/Name recorded/)).toBeInTheDocument();
 });
 
 test("a failed findings lookup reads as unknown, not as no findings", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/drift/events", () =>
-      HttpResponse.json({ events: [ev, { ...ev, asset_id: "i-2", asset_name: "db", findings_known: false }] }),
-    ),
-  );
-
+  server.use(meHandler("viewer"), serveView(() => view({ groups: [group(ev), group({ ...ev, asset_id: "i-2", asset_name: "db", findings_known: false })] })));
   renderApp("/investigate/drift");
-
   expect(await screen.findByText("Findings unknown")).toBeInTheDocument();
   expect(screen.getAllByText("No findings")).toHaveLength(1);
 });
 
-test("the drift page shows the analysis panel above the events, labelled advisory", async () => {
+// A first sighting with a public IP is not an exposure change.
+test("a first-seen asset with a public IP is not called newly exposed", async () => {
+  server.use(meHandler("viewer"), serveView(() => view({ groups: [group({ ...ev, public_ip: "203.0.113.7" })] })));
+  renderApp("/investigate/drift");
+  expect(await screen.findByText("203.0.113.7")).toBeInTheDocument();
+  expect(screen.queryByText(/internet-reachable/i)).not.toBeInTheDocument();
+});
+
+test("the drift page shows the analysis panel above the changes, labelled advisory", async () => {
   server.use(
     meHandler("viewer"),
-    http.get("/api/drift/events", () => HttpResponse.json({ events: [ev] })),
+    serveView(() => view()),
     http.get("/api/drift/analyses", () =>
       HttpResponse.json({
         enabled: true,
@@ -133,64 +235,13 @@ test("the drift page shows the analysis panel above the events, labelled advisor
       }),
     ),
   );
-
   renderApp("/investigate/drift");
-
   expect(await screen.findByText("Scan unknown")).toBeInTheDocument();
   expect(screen.getByText("AI-derived, advisory")).toBeInTheDocument();
-  expect(await screen.findByText("web")).toBeInTheDocument();
 });
 
 test("with drift analysis off the drift page says so", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/drift/events", () => HttpResponse.json({ events: [ev] })),
-  );
-
+  server.use(meHandler("viewer"), serveView(() => view()));
   renderApp("/investigate/drift");
-
   expect(await screen.findByText("DRIFT_ANALYSIS_ENABLED=true")).toBeInTheDocument();
-});
-
-// A kind filter is a server read of that kind: the unfiltered feed here is a
-// page of first sightings that holds no change, which a client-side filter
-// rendered as a blank page.
-test("a kind filter reads that kind from the server and shows an empty state", async () => {
-  const kinds: string[] = [];
-  const changed = { ...ev, kind: "changed" as const, asset_id: "i-9", asset_name: "renamed-host", field: "name", old_value: "a", new_value: "b" };
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/drift/events", ({ request }) => {
-      const kind = new URL(request.url).searchParams.get("kind") ?? "";
-      kinds.push(kind);
-      if (kind === "changed") return HttpResponse.json({ events: [changed], truncated: false });
-      if (kind !== "") return HttpResponse.json({ events: [], truncated: false });
-      return HttpResponse.json({ events: [ev], truncated: true });
-    }),
-  );
-
-  renderApp("/investigate/drift");
-  expect(await screen.findByText("web")).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "~ Changed" }));
-  expect(await screen.findByText("renamed-host")).toBeInTheDocument();
-  expect(kinds).toContain("changed");
-
-  fireEvent.click(screen.getByRole("button", { name: "✓ Removed" }));
-  expect(await screen.findByText("No exposures removed in this window.")).toBeInTheDocument();
-  expect(kinds).toContain("removed_exposure");
-});
-
-// A first sighting with a public IP said "now exposed" while the Exposed filter
-// (kind=new_exposure, the server's exposure changes) said nothing was newly
-// exposed. Only a new_exposure event reads as an exposure change.
-test("a first-seen asset with a public IP is not called newly exposed", async () => {
-  server.use(
-    meHandler("viewer"),
-    http.get("/api/drift/events", () => HttpResponse.json({ events: [{ ...ev, public_ip: "203.0.113.7" }], truncated: false })),
-  );
-  renderApp("/investigate/drift");
-  expect(await screen.findByText("203.0.113.7")).toBeInTheDocument();
-  expect(screen.getByText(/public IP/)).toBeInTheDocument();
-  expect(screen.queryByText(/now exposed/i)).not.toBeInTheDocument();
 });

@@ -1,0 +1,143 @@
+package asset
+
+import "time"
+
+// The Drift view's wire shapes, shared by GET /api/drift/view and the
+// summarize_drift MCP tool so both say the same thing in the same words.
+
+// DriftViewResponse is the Drift view on the wire. complete false means the
+// window held more than window_ceiling changes and every count covers the
+// newest of them: a lower bound, never the window's total.
+type DriftViewResponse struct {
+	Complete      bool                   `json:"complete"`
+	WindowCeiling int                    `json:"window_ceiling"`
+	Scanned       int                    `json:"scanned"`
+	Total         int                    `json:"total"`
+	Hidden        int                    `json:"hidden"`
+	ByKind        []DriftFacetResponse   `json:"by_kind"`
+	Facets        DriftFacetsResponse    `json:"facets"`
+	Groups        []DriftGroupResponse   `json:"groups"`
+	GroupsTotal   int                    `json:"groups_total"`
+	Events        []DriftViewEventWire   `json:"events"`
+	EventsTotal   int                    `json:"events_total"`
+	MuteHits      []DriftMuteHitResponse `json:"mute_hits"`
+}
+
+// DriftFacetResponse is one filter value and its count.
+type DriftFacetResponse struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+// DriftFacetsResponse holds each list filter's values.
+type DriftFacetsResponse struct {
+	Providers  []DriftFacetResponse `json:"providers"`
+	Accounts   []DriftFacetResponse `json:"accounts"`
+	Regions    []DriftFacetResponse `json:"regions"`
+	AssetTypes []DriftFacetResponse `json:"asset_types"`
+}
+
+// DriftGroupResponse is one grouped row.
+type DriftGroupResponse struct {
+	Key             string     `json:"key"`
+	Kind            DriftKind  `json:"kind"`
+	AssetType       string     `json:"asset_type"`
+	Provider        string     `json:"provider"`
+	AccountID       string     `json:"account_id"`
+	Region          string     `json:"region"`
+	Pattern         string     `json:"pattern"`
+	MutePattern     string     `json:"mute_pattern"`
+	Count           int        `json:"count"`
+	FindingsCount   int        `json:"findings_count"`
+	FindingsUnknown int        `json:"findings_unknown"`
+	MaxScore        int        `json:"max_score"`
+	ScoreUnknown    int        `json:"score_unknown"`
+	Hidden          int        `json:"hidden"`
+	FirstDetected   time.Time  `json:"first_detected"`
+	LastDetected    time.Time  `json:"last_detected"`
+	Sample          DriftEvent `json:"sample"`
+}
+
+// DriftViewEventWire is a listed event and the mute that hides it.
+type DriftViewEventWire struct {
+	DriftEvent
+	HiddenBy string `json:"hidden_by,omitempty"`
+}
+
+// DriftMuteHitResponse is how many of the window's changes a mute hides.
+type DriftMuteHitResponse struct {
+	ID     string `json:"id"`
+	Hidden int    `json:"hidden"`
+}
+
+// DriftMuteResponse is one mute rule.
+type DriftMuteResponse struct {
+	ID          string     `json:"id"`
+	Kind        DriftKind  `json:"kind"`
+	AssetType   string     `json:"asset_type"`
+	Provider    string     `json:"provider"`
+	AccountID   string     `json:"account_id"`
+	Region      string     `json:"region"`
+	NamePattern string     `json:"name_pattern"`
+	Reason      string     `json:"reason"`
+	CreatedBy   string     `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+	Expired     bool       `json:"expired"`
+}
+
+// DriftMuteListResponse is GET /api/drift/mutes.
+type DriftMuteListResponse struct {
+	Mutes []DriftMuteResponse `json:"mutes"`
+}
+
+func facetResponses(fs []DriftFacet) []DriftFacetResponse {
+	out := make([]DriftFacetResponse, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, DriftFacetResponse(f))
+	}
+	return out
+}
+
+// ToDriftViewResponse shapes a view for the wire.
+func ToDriftViewResponse(v DriftView) DriftViewResponse {
+	out := DriftViewResponse{
+		Complete: v.Complete, WindowCeiling: DriftWindowCeiling, Scanned: v.Scanned, Total: v.Total, Hidden: v.Hidden,
+		ByKind: facetResponses(v.ByKind),
+		Facets: DriftFacetsResponse{
+			Providers: facetResponses(v.Providers), Accounts: facetResponses(v.Accounts),
+			Regions: facetResponses(v.Regions), AssetTypes: facetResponses(v.AssetTypes),
+		},
+		Groups: make([]DriftGroupResponse, 0, len(v.Groups)), GroupsTotal: v.GroupsTotal,
+		Events: make([]DriftViewEventWire, 0, len(v.Events)), EventsTotal: v.EventsTotal,
+		MuteHits: make([]DriftMuteHitResponse, 0, len(v.MuteHits)),
+	}
+	for _, g := range v.Groups {
+		out.Groups = append(out.Groups, DriftGroupResponse(g))
+	}
+	for _, e := range v.Events {
+		out.Events = append(out.Events, DriftViewEventWire(e))
+	}
+	for _, h := range v.MuteHits {
+		out.MuteHits = append(out.MuteHits, DriftMuteHitResponse(h))
+	}
+	return out
+}
+
+// ToDriftMuteResponse shapes a mute for the wire.
+func ToDriftMuteResponse(m DriftMute, expired bool) DriftMuteResponse {
+	return DriftMuteResponse{
+		ID: m.ID, Kind: m.Kind, AssetType: m.AssetType, Provider: m.Provider, AccountID: m.AccountID,
+		Region: m.Region, NamePattern: m.NamePattern, Reason: m.Reason, CreatedBy: m.CreatedBy,
+		CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt, Expired: expired,
+	}
+}
+
+// ToDriftMuteList shapes the mute list for the wire.
+func ToDriftMuteList(ms []DriftMute, expired func(DriftMute) bool) DriftMuteListResponse {
+	out := DriftMuteListResponse{Mutes: make([]DriftMuteResponse, 0, len(ms))}
+	for _, m := range ms {
+		out.Mutes = append(out.Mutes, ToDriftMuteResponse(m, expired(m)))
+	}
+	return out
+}

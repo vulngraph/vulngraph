@@ -4878,7 +4878,14 @@
         "http:GET /api/drift/events",
         "openapi:/api/drift/analyses",
         "openapi:/api/drift/analyses/{batch_id}",
-        "openapi:/api/drift/events"
+        "openapi:/api/drift/events",
+        "http:DELETE /api/drift/mutes/{id}",
+        "http:GET /api/drift/mutes",
+        "http:GET /api/drift/view",
+        "http:POST /api/drift/mutes",
+        "openapi:/api/drift/mutes",
+        "openapi:/api/drift/mutes/{id}",
+        "openapi:/api/drift/view"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -5768,7 +5775,11 @@
         "mcp:search_assets",
         "mcp:search_knowledge",
         "mcp:submit_package_inventory",
-        "mcp:suppress_finding"
+        "mcp:suppress_finding",
+        "mcp:list_drift_mutes",
+        "mcp:mute_drift",
+        "mcp:summarize_drift",
+        "mcp:unmute_drift"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6514,7 +6525,15 @@
         "module:internal/app/asset/repo_image_revision.go",
         "module:internal/app/asset/service_advisory.go",
         "module:internal/app/asset/service_list_score_marker.go",
-        "module:internal/app/asset/service_walk.go"
+        "module:internal/app/asset/service_walk.go",
+        "module:internal/app/asset/drift_group.go",
+        "module:internal/app/asset/drift_mute.go",
+        "module:internal/app/asset/drift_mute_repo.go",
+        "module:internal/app/asset/drift_response.go",
+        "module:internal/app/asset/drift_view.go",
+        "module:internal/app/asset/service_drift.go",
+        "module:internal/app/mcp/tools_drift_view.go",
+        "module:internal/db/sqlcgen/drift_mutes.sql.go"
       ],
       "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },
@@ -7046,7 +7065,8 @@
         "migration:migrations/postgres/00072_requeue_advisory_jobs.sql",
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
-        "module:internal/migrate/status.go"
+        "module:internal/migrate/status.go",
+        "migration:migrations/postgres/00073_drift_mutes.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

@@ -3,10 +3,14 @@ package asset
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -24,18 +28,32 @@ type driftEventsResponse struct {
 	Truncated bool         `json:"truncated"`
 }
 
-// DriftHandler serves GET /api/drift/events.
-// When a pgDriftPool is provided it uses the richer Postgres-backed query that
-// surfaces changed assets (IP/name drift) in addition to new assets. Without a
-// pool it falls back to the ClickHouse-only query.
+// DriftHandler serves the drift feed (GET /api/drift/events), the Drift view
+// (GET /api/drift/view) and the view's mute rules (/api/drift/mutes).
 type DriftHandler struct {
 	source *DriftSource
+	view   *DriftViewService
 }
 
-// NewDriftHandlerWithPool constructs a DriftHandler that queries Postgres for
-// new/changed assets and enriches them from ClickHouse.
-func NewDriftHandlerWithPool(repo *CHRepo, pool pgDriftPool) *DriftHandler {
-	return &DriftHandler{source: NewDriftSource(repo, pool)}
+// NewDriftHandler constructs a DriftHandler over a drift source and the view
+// service built on it.
+func NewDriftHandler(source *DriftSource, view *DriftViewService) *DriftHandler {
+	return &DriftHandler{source: source, view: view}
+}
+
+// maxDriftSince bounds a drift lookback.
+const maxDriftSince = 30 * 24 * time.Hour
+
+// parseDriftSince reads the since parameter (default 24h, capped at 30 days).
+func parseDriftSince(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 24 * time.Hour, nil
+	}
+	since, err := time.ParseDuration(raw)
+	if err != nil || since <= 0 {
+		return 0, errors.New("invalid since parameter — use a Go duration e.g. 24h or 168h (there is no d unit)")
+	}
+	return min(since, maxDriftSince), nil
 }
 
 // Events handles GET /api/drift/events?since=24h&limit=100&kind=new_exposure
@@ -43,17 +61,10 @@ func NewDriftHandlerWithPool(repo *CHRepo, pool pgDriftPool) *DriftHandler {
 // the window. kind narrows the read itself, so a filter is never applied to a
 // feed already capped by the other kinds.
 func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
-	sinceStr := r.URL.Query().Get("since")
-	if sinceStr == "" {
-		sinceStr = "24h"
-	}
-	since, err := time.ParseDuration(sinceStr)
+	since, err := parseDriftSince(r.URL.Query().Get("since"))
 	if err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput("invalid since parameter — use a Go duration e.g. 24h or 168h (there is no d unit)"))
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
-	}
-	if since > 30*24*time.Hour {
-		since = 30 * 24 * time.Hour // cap at 30 days
 	}
 	limit := 200
 	if l := r.URL.Query().Get("limit"); l != "" {
@@ -78,7 +89,158 @@ func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []DriftEvent{}
 	}
+	writeDriftJSON(r.Context(), w, http.StatusOK, driftEventsResponse{Events: events, Truncated: read.Truncated})
+}
+
+// ParseDriftViewQuery reads a Drift view query from URL parameters, the
+// shape GET /api/drift/view and the summarize_drift MCP tool share. List
+// filters are comma-separated.
+func ParseDriftViewQuery(v url.Values) (DriftViewQuery, error) {
+	since, err := parseDriftSince(v.Get("since"))
+	if err != nil {
+		return DriftViewQuery{}, err
+	}
+	kind, ok := ParseDriftKind(v.Get("kind"))
+	if !ok {
+		return DriftViewQuery{}, errors.New("invalid kind: use new_asset, new_exposure, removed_exposure or changed")
+	}
+	q := DriftViewQuery{
+		Since: since, Kind: kind,
+		Providers: splitList(v.Get("provider")), Accounts: splitList(v.Get("account")),
+		Regions: splitList(v.Get("region")), AssetTypes: splitList(v.Get("type")),
+		HasFindings: v.Get("has_findings") == "true", Exposed: v.Get("exposed") == "true",
+		Search: v.Get("q"), ShowHidden: v.Get("show_hidden") == "true",
+		Group: v.Get("group"), Flat: v.Get("view") == "flat",
+	}
+	if g := q.Group; g != "" {
+		if _, _, ok := parseDriftGroupKey(g); !ok {
+			return DriftViewQuery{}, errors.New("invalid group: pass a key from a grouped view")
+		}
+	}
+	for name, dst := range map[string]*int{"offset": &q.Offset, "limit": &q.Limit} {
+		raw := v.Get(name)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || (name == "limit" && (n == 0 || n > MaxDriftViewLimit)) {
+			return DriftViewQuery{}, errors.New("invalid " + name + ": offset is 0 or more, limit 1 to 500")
+		}
+		*dst = n
+	}
+	return q, nil
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, v := range strings.Split(raw, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// View handles GET /api/drift/view: the window's changes grouped (or flat,
+// or one group's members) under the filters, with exact counts.
+func (h *DriftHandler) View(w http.ResponseWriter, r *http.Request) {
+	q, err := ParseDriftViewQuery(r.URL.Query())
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
+	v, err := h.view.View(r.Context(), q)
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("drift view failed")
+		errs.WriteHTTPError(w, errs.Internal("drift view failed"))
+		return
+	}
+	writeDriftJSON(r.Context(), w, http.StatusOK, ToDriftViewResponse(v))
+}
+
+// ListMutes handles GET /api/drift/mutes.
+func (h *DriftHandler) ListMutes(w http.ResponseWriter, r *http.Request) {
+	ms, err := h.view.Mutes(r.Context())
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("list drift mutes failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to list drift mutes"))
+		return
+	}
+	writeDriftJSON(r.Context(), w, http.StatusOK, ToDriftMuteList(ms, h.view.Expired))
+}
+
+// DriftMuteRequest is the body of POST /api/drift/mutes and the mute_drift
+// MCP tool's arguments.
+type DriftMuteRequest struct {
+	Kind        string     `json:"kind"`
+	AssetType   string     `json:"asset_type"`
+	Provider    string     `json:"provider"`
+	AccountID   string     `json:"account_id"`
+	Region      string     `json:"region"`
+	NamePattern string     `json:"name_pattern"`
+	Reason      string     `json:"reason"`
+	ExpiresAt   *time.Time `json:"expires_at"`
+}
+
+// Mute is the rule the request asks for.
+func (req DriftMuteRequest) Mute() DriftMute {
+	return DriftMute{
+		Kind: DriftKind(req.Kind), AssetType: req.AssetType, Provider: req.Provider, AccountID: req.AccountID,
+		Region: req.Region, NamePattern: req.NamePattern, Reason: req.Reason, ExpiresAt: req.ExpiresAt,
+	}
+}
+
+// CreateMute handles POST /api/drift/mutes. Admin-only (gated by the router);
+// the author is taken from the session, never the body.
+func (h *DriftHandler) CreateMute(w http.ResponseWriter, r *http.Request) {
+	var req DriftMuteRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with asset_type and optional kind, provider, account_id, region, name_pattern, reason and expires_at (RFC 3339)"))
+		return
+	}
+	m, err := h.view.CreateMute(r.Context(), req.Mute(), driftActor(r.Context()))
+	switch {
+	case errors.Is(err, ErrDriftMuteInvalid), errors.Is(err, ErrDriftMuteLimit):
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	case err != nil:
+		log.FromContext(r.Context()).Error().Err(err).Msg("create drift mute failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to create drift mute"))
+		return
+	}
+	writeDriftJSON(r.Context(), w, http.StatusCreated, ToDriftMuteResponse(m, h.view.Expired(m)))
+}
+
+// DeleteMute handles DELETE /api/drift/mutes/{id}. Admin-only (gated by the router).
+func (h *DriftHandler) DeleteMute(w http.ResponseWriter, r *http.Request) {
+	err := h.view.DeleteMute(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, ErrDriftMuteNotFound):
+		errs.WriteHTTPError(w, errs.NotFound("no drift mute with that id"))
+		return
+	case err != nil:
+		log.FromContext(r.Context()).Error().Err(err).Msg("delete drift mute failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to delete drift mute"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// driftActor is the signed-in user's email, or id when it has none.
+func driftActor(ctx context.Context) string {
+	if u, ok := auth.UserFromContext(ctx); ok {
+		if u.Email != "" {
+			return u.Email
+		}
+		return u.ID
+	}
+	return ""
+}
+
+func writeDriftJSON(ctx context.Context, w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(driftEventsResponse{Events: events, Truncated: read.Truncated})
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("drift: encode response failed")
+	}
 }

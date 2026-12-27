@@ -380,15 +380,21 @@ func (e DriftEvent) ImageTagMoved() bool {
 // inferredFrom says how an inferred creation time was inferred, or "" for the
 // API's own creation field.
 func inferredFrom(e DriftEvent) string {
-	switch e.CreatedAtSource {
-	case "":
+	if e.CreatedAtSource == "" {
 		return ""
+	}
+	return " (inferred " + inferredHow(e) + ")"
+}
+
+// inferredHow is what an inferred creation time was inferred from.
+func inferredHow(e DriftEvent) string {
+	switch e.CreatedAtSource {
 	case "inferred:eni_attach":
-		return " (inferred from when its primary network interface was attached)"
+		return "from when its primary network interface was attached"
 	case "inferred:root_volume_attach":
-		return " (inferred from when its root volume was attached)"
+		return "from when its root volume was attached"
 	default:
-		return " (inferred, not reported by the API)"
+		return "as the API reports none"
 	}
 }
 
@@ -421,7 +427,7 @@ func whyDriftEvent(e DriftEvent) string {
 		case "ec2_instance":
 			created := "launched"
 			if e.CreatedAtSource != "" {
-				created = "launched (its creation time is inferred" + inferredFrom(e) + ")"
+				created = "launched (creation time inferred " + inferredHow(e) + ")"
 			}
 			if e.PublicIP != "" {
 				return "New EC2 instance " + created + " with a public IP — verify this is expected and check security groups."

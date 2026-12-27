@@ -206,6 +206,12 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("GET /api/assets/{id}/locations", authH.RequireAuth(h.Asset.Locations))
 	mux.HandleFunc("GET /api/assets/{id}/changes", authH.RequireAuth(h.Asset.Changes))
 	mux.HandleFunc("GET /api/drift/events", authH.RequireAuth(h.DriftData.Events))
+	// The Drift view and its mute rules. A mute hides changes from that view
+	// only (never a finding or a score), so reading is any role and writing admin.
+	mux.HandleFunc("GET /api/drift/view", authH.RequireAuth(h.DriftData.View))
+	mux.HandleFunc("GET /api/drift/mutes", authH.RequireAuth(h.DriftData.ListMutes))
+	mux.HandleFunc("POST /api/drift/mutes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.DriftData.CreateMute)))
+	mux.HandleFunc("DELETE /api/drift/mutes/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.DriftData.DeleteMute)))
 	// Advisory LLM verdicts on drift batches: read-only for any role, and no
 	// route turns a verdict into a scan.
 	// Package inventory from a customer's own agent. An inventory-scoped key maps

@@ -62,6 +62,9 @@ import {
   type DriftAnalysis,
   type FindingCodeFix,
   type DriftAnalysisList,
+  type DriftMute,
+  type DriftMuteRequest,
+  type DriftView,
   type FindingContext,
   type FindingCluster,
   type Queue,
@@ -1132,6 +1135,85 @@ export function useDriftEvents(since = "24h", kind?: DriftEvent["kind"], enabled
 }
 
 export type { DriftAnalysis, DriftAnalysisList };
+
+// DriftViewParams is one read of the Drift view (GET /api/drift/view). List
+// filters match any of their values.
+export interface DriftViewParams {
+  since: string;
+  kind?: string;
+  provider?: string[];
+  account?: string[];
+  region?: string[];
+  type?: string[];
+  has_findings?: boolean;
+  exposed?: boolean;
+  q?: string;
+  show_hidden?: boolean;
+  view?: "grouped" | "flat";
+  group?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export function driftViewPath(p: DriftViewParams): string {
+  const sp = new URLSearchParams({ since: p.since });
+  for (const k of ["provider", "account", "region", "type"] as const) {
+    const v = p[k];
+    if (v && v.length > 0) sp.set(k, v.join(","));
+  }
+  for (const k of ["has_findings", "exposed", "show_hidden"] as const) {
+    if (p[k]) sp.set(k, "true");
+  }
+  if (p.kind) sp.set("kind", p.kind);
+  if (p.q) sp.set("q", p.q);
+  if (p.view === "flat") sp.set("view", "flat");
+  if (p.group) sp.set("group", p.group);
+  if (p.offset) sp.set("offset", String(p.offset));
+  if (p.limit) sp.set("limit", String(p.limit));
+  return `/api/drift/view?${sp.toString()}`;
+}
+
+// useDriftView reads the grouped/filtered Drift view with its exact counts.
+export function useDriftView(p: DriftViewParams, enabled = true) {
+  const path = driftViewPath(p);
+  return useQuery({
+    queryKey: ["drift-view", path],
+    queryFn: () => api.get<DriftView>(path),
+    staleTime: 60 * 1000,
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+export function useDriftMutes() {
+  return useQuery({
+    queryKey: ["drift-mutes"],
+    queryFn: () => api.get<{ mutes: DriftMute[] }>("/api/drift/mutes"),
+    staleTime: 60 * 1000,
+  });
+}
+
+function invalidateDriftView(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ["drift-view"] });
+  void qc.invalidateQueries({ queryKey: ["drift-mutes"] });
+}
+
+// A mute hides changes from the Drift view only; findings are untouched.
+export function useCreateDriftMute() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: DriftMuteRequest) => api.post<DriftMute>("/api/drift/mutes", req),
+    onSuccess: () => invalidateDriftView(qc),
+  });
+}
+
+export function useDeleteDriftMute() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/drift/mutes/${encodeURIComponent(id)}`),
+    onSuccess: () => invalidateDriftView(qc),
+  });
+}
 
 // Advisory LLM reading of drift batches. enabled:false means no analysis runs;
 // it is not a verdict on any change.

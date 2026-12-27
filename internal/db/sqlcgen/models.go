@@ -551,6 +551,20 @@ type DriftBatch struct {
 	AnalysedAt    pgtype.Timestamptz
 }
 
+type DriftMute struct {
+	ID          string
+	Kind        string
+	AssetType   string
+	Provider    string
+	AccountID   string
+	Region      string
+	NamePattern string
+	Reason      string
+	CreatedBy   string
+	CreatedAt   time.Time
+	ExpiresAt   pgtype.Timestamptz
+}
+
 type EnrichCache struct {
 	FindingID     string
 	InputFp       string

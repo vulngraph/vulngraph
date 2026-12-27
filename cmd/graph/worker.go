@@ -36,6 +36,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/checks"
+	collectaws "github.com/vulngraph/vulngraph/internal/collect/aws"
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/httpsrv"
@@ -210,6 +211,31 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		for _, a := range assets {
 			if a.Type == "github_repo" || a.Type == "github_visibility_snapshot" {
 				out[a.ID] = a.Metadata
+			}
+		}
+		return out, nil
+	})
+
+	// An EC2 instance this process has not read keeps a stored
+	// no_inventory_data verdict rather than flipping it to inventory_pending:
+	// the inventory cache is per process, and a sync may run on any of them.
+	awsAny, err := registry.For(connector.TypeAWS)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+	awsCollector, ok := awsAny.(*collectaws.Collector)
+	if !ok {
+		return fmt.Errorf("worker: registered AWS collector is %T, not *aws.Collector", awsAny)
+	}
+	awsCollector.SetPriorInventoryGaps(func(ctx context.Context, ids []string) (map[string]string, error) {
+		assets, err := assetSvc.ByIDs(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("prior inventory gaps: %w", err)
+		}
+		out := make(map[string]string, len(assets))
+		for _, a := range assets {
+			if gap := a.Metadata[asset.MetaPackageInventoryGap]; a.Type == "ec2_instance" && gap != "" {
+				out[a.ID] = gap
 			}
 		}
 		return out, nil

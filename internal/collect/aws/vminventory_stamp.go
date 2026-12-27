@@ -30,6 +30,49 @@ type regionInventory struct {
 	inv        map[string]vmInventory
 	err        error
 	compliance ssmCompliance
+	prior      PriorInventoryGaps
+}
+
+// PriorInventoryGaps returns the stored package_inventory_gap of EC2
+// instances by id; an instance with none stored is absent.
+type PriorInventoryGaps func(ctx context.Context, ids []string) (map[string]string, error)
+
+// SetPriorInventoryGaps wires the stored-verdict lookup (cmd/graph/worker.go
+// passes a closure over asset.Service.ByIDs). The inventory cache is process
+// memory, so a sync process that has not read an instance yet calls it
+// pending while the one that read it calls it no_inventory_data, and syncs
+// served by both flipped the stored verdict sweep to sweep. A pending
+// instance whose stored verdict is no_inventory_data keeps it: both are
+// none, and it is the one a read made.
+func (c *Collector) SetPriorInventoryGaps(fn PriorInventoryGaps) { c.priorGaps = fn }
+
+// holdNoInventoryData replaces this sweep's pending verdicts with a stored
+// no_inventory_data. Only that one is held: a stored package list is not
+// re-emitted unread, and a lookup that fails leaves the instances pending.
+func (r *regionInventory) holdNoInventoryData(ctx context.Context) {
+	if r.prior == nil || r.err != nil {
+		return
+	}
+	var pending []string
+	for id, v := range r.inv {
+		if v.gap == gapPending {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	stored, err := r.prior(ctx, pending)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Int("instances", len(pending)).
+			Msg("stored package inventory verdicts unread; unread instances stay inventory_pending")
+		return
+	}
+	for _, id := range pending {
+		if stored[id] == gapNoInventoryData {
+			r.inv[id] = vmInventory{gap: gapNoInventoryData}
+		}
+	}
 }
 
 // startRegionInventory launches the region's inventory read. A nil cache (a test
@@ -39,7 +82,7 @@ func (c *Collector) startRegionInventory(ctx context.Context, cfg map[string]str
 	if c.inventory == nil || c.newSSM == nil {
 		return nil
 	}
-	r := &regionInventory{done: make(chan struct{})}
+	r := &regionInventory{done: make(chan struct{}), prior: c.priorGaps}
 	go func() {
 		defer close(r.done)
 		defer func() {
@@ -101,6 +144,7 @@ func (r *regionInventory) apply(ctx context.Context, instances []asset.Asset, se
 		return nil, nil
 	}
 	<-r.done
+	r.holdNoInventoryData(ctx)
 	if r.err != nil {
 		log.FromContext(ctx).Warn().Err(r.err).Int("instances", len(instances)).
 			Msg("ssm inventory unavailable — region's instances stamped package_inventory=none (no software inventory, not a clean one)")

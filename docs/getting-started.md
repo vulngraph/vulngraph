@@ -5,16 +5,17 @@ cloud accounts, and finally in production. Each step says what you should see.
 
 | I want to | Go to |
 |---|---|
-| See it working in about 15 minutes, with no cloud account | [Run it locally](#1-run-it-locally) and [Explore the demo](#2-explore-the-demo) |
+| See it working with no cloud account | [Run it locally](#1-run-it-locally) and [Explore the demo](#2-explore-the-demo) |
 | Check one cloud account from the command line, with no database | [Quick scan](quick-scan.md) |
 | Point it at my own accounts | [Connect your cloud](#3-connect-your-cloud) |
 | Run it for real | [Production](#6-production) |
 
 ## 1. Run it locally
 
-You need Docker with Compose v2.24 or newer (`docker compose version`) and about 6 GB of memory and 4 CPUs
-available to Docker. Nothing else: the image builds from this checkout, so there is no Go or Node toolchain
-to install.
+You need Docker with Compose v2.24 or newer (`docker compose version`). Nothing else: the image builds from
+this checkout, so there is no Go or Node toolchain to install. No minimum machine size has been measured;
+CI builds and starts this stack on a 4-CPU, 16 GB runner, and the
+[Compose README](../deploy/docker-compose/README.md) says what the containers ask for.
 
 ```sh
 git clone https://github.com/vulngraph/vulngraph
@@ -193,8 +194,8 @@ compares them.
 5. Use cloud-native identity for the collectors instead of keys: [OIDC federation](../deploy/README.md#cloud-auth-oidc).
 6. Verify the release image before you run it: [verifying a release image](../deploy/README.md#verifying-a-release-image).
 
-The scanner runs in its own pod with no encryption key, LLM key or cloud identity, and the application
-database users cannot change the schema or rewrite the audit log
+With the Helm chart, the scanner runs in its own pod with no encryption key, LLM key or cloud identity, and the application's
+ClickHouse user cannot change the schema or rewrite the audit log
 ([security hardening](security-hardening.md)). Every outbound connection is listed in
 [configuration](configuration.md#network-egress); `OFFLINE_MODE=true` turns off the ones that can be.
 
@@ -207,7 +208,7 @@ database users cannot change the schema or rewrite the audit log
 | No vulnerability findings after the sync | They come from OSV and CISA KEV, about 12 to 16 minutes after the worker starts, and need outbound internet. `OFFLINE_MODE` or `INTEL_OSV_DISABLED` turns them off. |
 | "failed to create connector" for `demo` | The database was created before the demo type existed. Reset a throwaway stack with `docker compose down -v`, which deletes its data. |
 | Port 8080 is in use | Stop what is using it, or change the published port in `docker-compose.yml`. |
-| The build or the stack runs out of memory | Give Docker at least 6 GB and 4 CPUs, or use the switches in step 1. |
+| The build or the stack runs out of memory | Give Docker more memory, or use the switches in step 1. |
 | A connector shows an error | Open it under **Settings → Connectors** for the message. A permission error names the missing grant. The advice under it follows the error: credentials and permissions only for a refused credential or missing permission; a cancelled or timed-out read says it was interrupted, not refused, and the next sync retries it. |
 | A connector shows `in progress` (amber) | Only a budget left the sync partial: the time budget, a read budget or a rate limit, or a region the collector's network cannot reach. What it read is current, and a large account or installation is read in full over the next syncs. Nothing needs fixing unless a region stays unreachable (check the collector's egress). |
 | A connector shows `partial` (red) | The sync finished but something no budget explains was not read. Its note names what, where and why (a missing permission, a failed read). Fix the cause; another sync will not. |

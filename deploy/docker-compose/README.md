@@ -33,11 +33,13 @@ attribute over plain http, so sign-in loops back to the login page. Chrome and
 Firefox are fine. For local Safari use, set `COOKIE_INSECURE=true` in `app.env` and
 `docker compose up -d` again. Never set it behind a real hostname.
 
-**Sizing.** The compose stack sets no memory or CPU limits. For the same
-components (serve, the worker, Postgres and ClickHouse)
-the Helm chart's defaults request about 5 GiB of memory and 2.25 CPUs and cap
-them at 13 GiB and 7 CPUs, so give Docker at least 6 GB and 4 CPUs; the worker
-alone budgets 1280 MiB for the in-memory graph (`GRAPH_MEMORY_MB`). On a small machine,
+**Sizing.** The compose stack sets no memory or CPU limits, and no minimum
+machine size has been measured; CI builds and starts this stack on a 4-CPU,
+16 GB runner. For the same components (serve, the worker, Postgres and
+ClickHouse) the Helm chart's defaults request 4 GiB of memory and 1.75 CPUs
+and cap them at 10 GiB and 5 CPUs; the worker alone budgets 1280 MiB for the
+in-memory graph (`GRAPH_MEMORY_MB`), and the image build needs memory of its
+own. On a small machine,
 set `IMAGE_SCAN_DISABLED=true` (no container-image sweep),
 or a lower `GRAPH_MEMORY_MB` in `app.env`.
 

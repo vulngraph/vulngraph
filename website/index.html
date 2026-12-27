@@ -189,13 +189,13 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
       <div class="cards boundaries">
         <article><h3>Read-only by default</h3><p>Connectors start read-only. Live cloud reads and every state-changing action are admin-gated.</p></article>
         <article><h3>Isolated disk reads</h3><p>Opt-in per connector. The Helm chart runs the reader in its own pod, without the master key, LLM key or a cloud identity of its own; it works through short sessions the worker seals for it. In snapshot mode it creates and deletes tagged snapshots without a per-snapshot approval.</p></article>
-        <article><h3>Compose, Helm or ECS</h3><p>Compose for evaluation: about 6&nbsp;GB and 4 CPUs for Docker. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, amd64 and arm64 images. A reference Terraform module runs it on AWS ECS Fargate (<a href="https://docs.vulngraph.ai/deployment-options/">choosing a deployment</a>).</p></article>
+        <article><h3>Compose, Helm or ECS</h3><p>One image runs every role. Compose runs it all in one worker process, for evaluation. Helm for Kubernetes: serve and worker pods, a graph snapshot volume, optional graph engine replicas, amd64 and arm64 images. A reference Terraform module runs it on AWS ECS Fargate (<a href="https://docs.vulngraph.ai/deployment-options/">choosing a deployment</a>).</p></article>
       </div>
       <nav class="links" aria-label="Architecture documentation"><a href="https://docs.vulngraph.ai/architecture/">Architecture documentation</a><a href="https://docs.vulngraph.ai/security-hardening/">Security model</a><a href="https://docs.vulngraph.ai/agent-access/">Agent access and AI</a></nav>
     </section>
 
     <section class="wrap section start" id="start" aria-labelledby="start-title">
-      <div class="section-heading"><h2 id="start-title">Run the demo, then connect an agent</h2><p>The evaluation stack needs Docker Compose, about 6 GB of memory and 4 CPUs. Create a user, open localhost:8080 and add the bundled demo connector: no cloud credentials are needed. Then mint an API key under Settings and point your agent at the MCP endpoint. To scan one account without the stack, the <a href="https://docs.vulngraph.ai/quick-scan/">quick scan</a> needs no database and stores nothing.</p></div>
+      <div class="section-heading"><h2 id="start-title">Run the demo, then connect an agent</h2><p>The evaluation stack needs Docker Compose v2.24 or newer; CI builds and starts it on a 4-CPU, 16&nbsp;GB runner. Create a user, open localhost:8080 and add the bundled demo connector: no cloud credentials are needed. Then mint an API key under Settings and point your agent at the MCP endpoint. To scan one account without the stack, the <a href="https://docs.vulngraph.ai/quick-scan/">quick scan</a> needs no database and stores nothing.</p></div>
       <div class="commands">
         <div>
           <h3>Run the full stack</h3>

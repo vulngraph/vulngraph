@@ -107,7 +107,7 @@ and identifiers harvested from repo text by deterministic keys.
   exposed on a Basic-SKU public IP and closed on a Standard one; an NSG or SKU that could not be
   read gives the `possible` tier, not silence. Managed services whose config marks them public
   count as reachable without a network-path check.
-- **Risk propagates by directed BFS.** CIEM privilege escalation is detected inline (66
+- **Risk propagates by directed BFS.** CIEM privilege escalation is detected inline (68
   documented techniques across AWS, GCP and Azure). Detection is action-based: it ignores the
   resource scope an action is granted on (the scopes are kept on the result for triage) and
   skips an AWS Deny that has a Condition, so it over-reports by design rather than miss a

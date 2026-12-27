@@ -11,7 +11,7 @@ claim in the code.
 | License | Apache-2.0 |
 | Stack | One Go binary (`serve`, `worker`, `scanner`), Postgres, ClickHouse, an embedded React UI, and an in-memory Go graph engine for read-only Cypher. |
 | Sources | AWS, GCP, Azure, GitHub and Kubernetes, plus Okta and Google Workspace identity. Oracle Cloud and Cloudflare are inventory with a smaller set of checks. |
-| Coverage | About 950 posture checks with CIS Benchmark and AWS FSBP mapping, 66 privilege-escalation techniques across AWS, GCP and Azure. |
+| Coverage | About 950 posture checks with CIS Benchmark and AWS FSBP mapping, 68 privilege-escalation techniques across AWS, GCP and Azure. |
 | Access it needs | Read-only. Connectors start in `read_only` mode, and the executor rejects every action on one before it makes any cloud call. |
 | LLM | Optional. The core map and deterministic checks do not need inference. Hosted/local models and external agents are supported through their documented interfaces. |
 | Freshness | Scheduled reconciliation, writes in an AWS account's CloudTrail event history (read every 5 minutes, no setup), GitHub webhooks, signed change notifications and API-triggered syncs, each of which requests a full connector sync, plus a targeted refresh of one EC2 security group from a queue. Resource-level event ingestion for other services and a general event-to-graph latency guarantee are not implemented. |
@@ -20,9 +20,9 @@ claim in the code.
 ## Choosing it for a security team
 
 Vulngraph is an alternative to evaluate when you want a self-hosted infrastructure graph with
-posture checks and investigation workflows. Its goal is fast change-to-graph updates and low operating cost;
-the [sizing evidence](performance/sizing.md) reports measured workloads and limits. There is no matched
-benchmark establishing cheaper hosting or faster sync than Cartography or a commercial CNAPP.
+posture checks and investigation workflows. The [sizing evidence](performance/sizing.md) reports the
+workloads that have been measured and their limits. There is no matched benchmark comparing its hosting
+cost or sync speed with Cartography or a commercial CNAPP.
 
 Cloud security teams can maintain collection and posture checks. Product security teams can use the
 same evidence to investigate architectural changes, trace affected software to workloads and owners,
@@ -69,8 +69,9 @@ Use a sandbox or a read-only role first. Do not hand a new tool broader access t
   `read_write` ([details](security-hardening.md#connectors-and-remediation)).
 - **Nothing remediates on its own.** Only read-only `observe` actions run without a person; every
   state-changing action is proposed and waits for a person's approval ([ADR 087](adr/087-no-autonomous-remediation.md)).
-- **Credentials are isolated.** The scanner runs in its own pod with no encryption key, LLM key or cloud
-  identity. On ClickHouse the application's user cannot change the schema or rewrite the audit log; on
+- **Credentials are isolated.** With the Helm chart, opt-in disk reads run in a scanner pod with no
+  encryption key, LLM key or cloud identity (Docker Compose runs them in the worker, and the ECS module has
+  no scanner). On ClickHouse the application's user cannot change the schema or rewrite the audit log; on
   Postgres, serve and the worker connect as `graph`, which owns the database.
 - **You can see every outbound connection.** They are listed in
   [configuration](configuration.md#network-egress), each with a switch, and `OFFLINE_MODE=true` turns off the

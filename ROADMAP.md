@@ -24,7 +24,7 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 |---|---|---|
 | Sources | AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace | Vercel and Scaleway, and deeper Oracle Cloud and Cloudflare coverage ([connector sequence](#connector-sequence)) |
 | Posture checks | About 900 checks across AWS, GCP, Azure, Oracle Cloud and Kubernetes, mapped control by control to CIS Benchmarks and AWS FSBP ([coverage](docs/cspm-coverage.md)), and 64 of them labelled with the MITRE ATT&CK technique whose exposure they flag ([ATT&CK coverage](docs/attack-coverage.md)) | Broader Azure and GCP service coverage (including more Terraform resource types), and the Oracle Cloud controls still without a check |
-| Identity (CIEM) | 66 escalation techniques, Okta and Google Workspace | Fewer over-counted paths ([limitation](docs/known-limitations.md)) |
+| Identity (CIEM) | 68 escalation techniques, Okta and Google Workspace | Fewer over-counted paths ([limitation](docs/known-limitations.md)) |
 | Vulnerabilities | Packages from VM inventories, SBOMs and container images (also registry images in ECR, Artifact Registry and Azure Container Registry), matched to OSV, KEV and EPSS. Opt-in disk scanning of Linux VMs on AWS and Azure (ext4 and XFS), optionally also reading language packages and searching files for credentials, known malware and custom rules (including three opt-in [cryptominer starter rules](docs/malware-rules/README.md)), or packages sent by your own agent | Disk scanning on GCP, more filesystems and layouts, data volumes, a broader vetted malware rule set, and proof against real disks and registries, not only synthetic ones |
 | Attack paths | Internet exposure graded from security groups, Azure subnet and NIC NSGs, GCP firewall rules and effective firewall policies, and Oracle Cloud security lists and NSGs; identity and supply-chain paths | AWS network ACLs in reachability, and lateral paths beyond security-group references |
 | Data (DSPM) | Sensitive-store ranking by exposure | Deeper classification |
@@ -63,11 +63,11 @@ an established performance improvement. See [sizing evidence](docs/performance/s
 - **EKS Pod Identity.** Collect associations so attack paths continue from a pod to its role.
 - **Disk scanning, second pass.** GCP existing snapshots, an image-baseline scan shared by instances from one
   image, LVM, and data volumes. The first pass is documented in [`docs/capabilities.md`](docs/capabilities.md).
-- **Split the worker's roles.** Building on `GRAPH_LANES` (available: it chooses which lanes a worker
-  process takes) and the remote graph (available: enrich and respond workers read the graph engine over
-  RPC), the graph engine as its own replicated role, graph snapshots in object storage (S3, GCS) so a
-  restart causes no graph outage, and sync, enrich and respond pools that autoscale, with sync work split
-  per account. Unset settings keep today's single worker. The tiers are in
+- **Split the worker's roles.** Available on `main`: `GRAPH_LANES` (which lanes a worker process takes),
+  the remote graph (enrich and respond workers read the graph engine over RPC), graph engine replicas
+  (Helm `engine.enabled`, ECS `engine_service_enabled`) and graph snapshots in S3. Next: snapshots in GCS,
+  a Helm and ECS service per remaining role, and sync, enrich and respond pools that autoscale, with sync
+  work split per account. Unset settings keep today's single worker. The layouts are in
   [`docs/architecture-scaling.md`](docs/architecture-scaling.md).
 
 ## Later

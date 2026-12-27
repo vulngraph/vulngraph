@@ -20,8 +20,8 @@ which problems an attacker could actually reach, so you fix those first.
 
 ![Demo estate: a plain-English question becomes a Cypher query, summary and graph; Attack paths traces the internet to a web server to its role; the assistant explains the path to an admin role. Sped up; the model's thinking time is cut](docs/images/hero-dark.gif)
 
-Apache-2.0 and self-hosted, with an embedded web UI, on ClickHouse with in-memory graph traversal, at a predictable
-self-hosting cost ([query measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
+Apache-2.0 and self-hosted, with an embedded web UI, on ClickHouse with in-memory graph traversal
+([query measurements](https://docs.vulngraph.ai/performance/query-measurements/), [sizing](https://docs.vulngraph.ai/performance/sizing/)).
 
 People use the web UI and read-only Cypher. Product security traces software and repositories to exposed workloads;
 cloud security investigates posture, identities and access paths; detection and response runs scheduled graph
@@ -37,7 +37,7 @@ detections, investigates changes and reviews proposed actions with evidence.
 
 ## Quickstart
 
-Docker with Compose v2.24+ and about 6 GB of memory; AMD64 and ARM64 share one release image tag, and Compose builds natively on either ([CPU architectures](deploy/README.md#cpu-architectures) for image selection).
+Docker with Compose v2.24+ (CI builds and starts the stack on a 4-CPU, 16 GB runner; no smaller minimum has been measured); AMD64 and ARM64 share one release image tag, and Compose builds natively on either ([CPU architectures](deploy/README.md#cpu-architectures) for image selection).
 
 ```sh
 git clone https://github.com/vulngraph/vulngraph
@@ -95,7 +95,7 @@ ready-made configs for Claude Desktop and Cursor ([agent access](https://docs.vu
 
 Connects to AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Cloudflare, Okta and Google Workspace, and stays
 current through scheduled collection and event triggers from your providers. About 950 posture checks,
-66 privilege-escalation techniques, infrastructure as code, package CVEs, runtime context, evidence-backed
+68 privilege-escalation techniques, infrastructure as code, package CVEs, runtime context, evidence-backed
 prioritisation and scheduled detections. Evaluating an infrastructure graph such as Cartography or a commercial
 CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.ai/capabilities/), and what is next is in the [roadmap](ROADMAP.md).
 
@@ -107,7 +107,7 @@ CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.a
 | **Sources** | AWS, GCP, Azure, GitHub; Kubernetes (the cluster the worker runs in, through its own service account, or an EKS cluster read from outside with `mode: eks`; GKE, AKS and OKE only from inside); Okta and Google Workspace identity; Oracle Cloud (object storage, compute, Kubernetes Engine, volumes, networking, Vault, IAM); Cloudflare (DNS records, Access applications and policies, Tunnels). An EKS, GKE, AKS or OKE cluster no Kubernetes connector reads inside is shown as not covered, with why and what to do. [Connecting](https://docs.vulngraph.ai/connecting/) |
 | **Posture** | About 950 checks across AWS, GCP, Azure, Oracle Cloud, Cloudflare, Kubernetes and GitHub, mapped control by control to CIS Benchmarks and AWS FSBP. [Coverage](https://docs.vulngraph.ai/cspm-coverage/) |
 | **Posture page** | Leads with the failing controls, the resources each fails on and the fix. Clouds you have not connected are out of scope; an admin can mark a resource intended for one check, with a reason and an expiry; PCI-DSS and HIPAA are reported only when you opt in. [Posture](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
-| **Identity** | 66 privilege-escalation techniques across AWS, GCP and Azure. [CIEM](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
+| **Identity** | 68 privilege-escalation techniques across AWS, GCP and Azure. [CIEM](https://docs.vulngraph.ai/capabilities/#posture-checks-and-ciem) |
 | **IaC** | Terraform, Kubernetes manifests and Dockerfiles in connected repositories, judged by the same posture checks as the deployed resource (hundreds settle a Terraform declaration), plus a CI endpoint for Terraform plans. [IaC](https://docs.vulngraph.ai/capabilities/#iac) · [Plans in CI](https://docs.vulngraph.ai/iac-plan/) |
 | **Vulnerabilities** | Package CVEs from VM inventories, SBOMs and container images, including registry images no workload runs yet (ECR, Artifact Registry, Azure Container Registry), matched against OSV, CISA KEV and EPSS. [Vulnerabilities](https://docs.vulngraph.ai/capabilities/#vulnerabilities-and-supply-chain) |
 | **KEV noise** | A KEV CVE the distribution rates unimportant or negligible for the source package is held below the page band, and its reason names the package. [Prioritisation](https://docs.vulngraph.ai/capabilities/#prioritisation) |

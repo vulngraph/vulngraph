@@ -288,7 +288,7 @@ variable "cost_explorer_access" {
 # --- Graph snapshot bucket ---------------------------------------------------
 
 variable "graph_snapshot_bucket_enabled" {
-  description = "Create the private S3 bucket and KMS key for worker graph snapshots. The release does not write to it yet: S3 snapshots are in progress (see the module README)."
+  description = "Create the private S3 bucket and KMS key for graph snapshots. Only the engine service's tasks (engine_service_enabled) read and write it; the default single worker does not (see the module README)."
   type        = bool
   default     = false
 }

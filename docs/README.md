@@ -69,7 +69,7 @@ resources and their relationships.
 ## Operate a deployment
 
 Review permissions and resource requirements before connecting production environments.
-The sizing guide distinguishes measured workloads from unvalidated estimates.
+The sizing guide lists what has been measured; there is no validated size table per estate.
 
 - [Production deployment](getting-started.md#6-production)
 - [Architecture and scaling](architecture-scaling.md)

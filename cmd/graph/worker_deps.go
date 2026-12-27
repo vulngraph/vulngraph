@@ -466,7 +466,7 @@ func (f forgetPopulation) ScopeStaleness(ctx context.Context, connectorID string
 	for _, r := range rows {
 		out = append(out, forget.StoredCount{
 			Region: r.Region, Type: r.Type,
-			Stored: r.Stored, Absent: r.Absent, Confirmed: r.Confirmed,
+			Stored: r.Stored, Absent: r.Absent, Confirmed: r.Confirmed, Accounts: r.Accounts,
 		})
 	}
 	return out, nil

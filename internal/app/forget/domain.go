@@ -216,9 +216,10 @@ const (
 	// RefusalEdgeHealthUnknown — nothing could report edge-fetch health, so the
 	// above cannot be ruled out. Fail closed.
 	RefusalEdgeHealthUnknown = "edge_health_unknown"
-	// RefusalAccountsShareScope — more than one account claimed the scope (the
-	// accounts of an organization connector share a region's scope key), and
-	// the population is read per region and type, not per account, so one
+	// RefusalAccountsShareScope — the accounts of an organization connector
+	// share a region's scope key: more than one account claimed the scope, or
+	// one account claimed it while the stored rows are several accounts'. The
+	// population is read per region and type, not per account, so one
 	// account's absent rows cannot be told from another's. Fail closed.
 	RefusalAccountsShareScope = "accounts_share_scope"
 )
@@ -484,6 +485,8 @@ type Population struct {
 	// Confirmed has been absent for longer than ConfirmWindow: its last_seen is
 	// older than ConfirmWindow plus StampLag.
 	Confirmed int
+	// Accounts is how many accounts the rows are stored under, counted to two.
+	Accounts int
 }
 
 // Input is everything one (scope, type) decision is taken on. Assembled by the
@@ -494,8 +497,11 @@ type Input struct {
 	Enumerated int
 	// Accounts is how many accounts claimed the scope this sweep; more than
 	// one is refused (RefusalAccountsShareScope). Zero is a claim with none.
-	Accounts   int
-	Population Population
+	Accounts int
+	// AccountScoped says a claim was one account's listing, which proves
+	// nothing of another account's rows the population also holds.
+	AccountScoped bool
+	Population    Population
 	// PrevCompleteAt is when this scope last proved complete BEFORE this sweep,
 	// zero if never.
 	PrevCompleteAt time.Time
@@ -568,7 +574,10 @@ func Decide(in Input) Verdict {
 	// collector goroutine that declares a scope complete and then panics
 	// before its assets are appended — at the scope it actually concerns,
 	// rather than treating every scope in the connector as suspect.
-	if in.Accounts > 1 {
+	// Several accounts claimed the scope, or one account did and the stored
+	// rows are several accounts': the population is read per region and type,
+	// so an account whose listing failed this sweep would read as deleted.
+	if in.Accounts > 1 || (in.AccountScoped && in.Population.Accounts > 1) {
 		return refuse(RefusalAccountsShareScope)
 	}
 	if !in.EdgeHealthKnown {

@@ -4,6 +4,7 @@ package asset
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -178,4 +179,41 @@ func TestCHRepo_ScopeCandidateIDsNoForkOnProviderChange(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, total, "scopeStalenessByRegionType must count a provider-changed asset once, not per provider")
+}
+
+// ScopeStaleness names the accounts a (region, type) population is stored
+// under, up to two, so forget can refuse one account's claim on a scope
+// several accounts' rows share.
+func TestCHRepo_ScopeStalenessNamesItsAccounts(t *testing.T) {
+	ctx := context.Background()
+	ch, err := db.NewCH(ctx, "clickhouse://graph:graph@localhost:9000/graph", 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	repo := NewCHRepo(ch)
+	svc := NewService(repo)
+
+	suffix := time.Now().Format("150405.000000")
+	connectorID := "it-forget-accts-" + suffix
+	now := time.Now().Truncate(time.Second)
+	var ids []string
+	for i, acct := range []string{"111111111111", "222222222222", "333333333333", "111111111111"} {
+		id := fmt.Sprintf("it-forget-accts-%s-%d", suffix, i)
+		ids = append(ids, id)
+		require.NoError(t, svc.Ingest(ctx, []Asset{{
+			ID: id, Name: id, Type: "ec2_instance", Provider: ProviderAWS, Region: "eu-west-1", AccountID: acct,
+			DiscoveredAt: now, LastSeen: now, Metadata: map[string]string{"prov_connector_id": connectorID},
+		}}, nil))
+	}
+	t.Cleanup(func() {
+		for _, id := range ids {
+			_ = ch.Exec(context.Background(), "ALTER TABLE assets DELETE WHERE id = ?", id)
+		}
+	})
+
+	rows, err := repo.ScopeStaleness(ctx, connectorID, []string{"ec2_instance"}, now, now)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 4, rows[0].Stored)
+	require.Len(t, rows[0].Accounts, 2, "up to two distinct accounts")
+	require.NotEqual(t, rows[0].Accounts[0], rows[0].Accounts[1])
 }

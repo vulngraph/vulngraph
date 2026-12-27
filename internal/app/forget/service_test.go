@@ -355,3 +355,43 @@ func TestEvaluate_ScopeClaimedByTwoAccountsIsDecidedOnceAndRefused(t *testing.T)
 	require.NotEqual(t, RefusalAccountsShareScope, store.records[1].Refusal, "one account's claims are its own decision")
 	require.Equal(t, 4, store.records[1].Enumerated, "the smaller of one account's two counts")
 }
+
+// One account of an organization connector claims a scope whose stored rows
+// are several accounts' (another account's listing failed this sweep): the
+// population cannot tell that account's rows from the claimant's, so the
+// claim is refused like a scope several accounts claimed. A claim with no
+// account, and an account's claim on its own rows alone, are still decided.
+func TestEvaluate_OneAccountsClaimOnSeveralAccountsRowsIsRefused(t *testing.T) {
+	scope := "eu-west-1/ec2:instances"
+	refusal := func(accounts []string, claimAccount string) string {
+		store := &fakeStore{}
+		pop := &fakePopulationReader{staleness: []StoredCount{{Region: "eu-west-1", Type: "ec2_instance", Stored: 40, Absent: 20, Confirmed: 20, Accounts: accounts}}}
+		svc := NewService(ModeShadow, nil, pop, store, fakeEdgeHealth{}, nil)
+		_, err := svc.Evaluate(context.Background(), Sweep{ConnectorID: "conn-1", At: time.Now(), Scope: []ScopeEnumeration{
+			{Scope: scope, Types: []string{"ec2_instance"}, Count: 20, Account: claimAccount},
+		}})
+		require.NoError(t, err)
+		require.Len(t, store.records, 1)
+		return store.records[0].Refusal
+	}
+	require.Equal(t, RefusalAccountsShareScope, refusal([]string{"111111111111", "222222222222"}, "111111111111"))
+	require.NotEqual(t, RefusalAccountsShareScope, refusal([]string{"111111111111"}, "111111111111"))
+	require.NotEqual(t, RefusalAccountsShareScope, refusal([]string{"111111111111", "222222222222"}, ""))
+	require.NotEqual(t, RefusalAccountsShareScope, refusal(nil, "111111111111"))
+}
+
+// The distinct accounts of a non-region-scoped population are the union of
+// each region's: one account per region, in two regions, is two accounts.
+func TestIndexCounts_AccountsUnionAcrossRegions(t *testing.T) {
+	idx := indexCounts([]StoredCount{
+		{Region: "eu-west-1", Type: "s3_bucket", Stored: 1, Accounts: []string{"111111111111"}},
+		{Region: "us-east-1", Type: "s3_bucket", Stored: 1, Accounts: []string{"222222222222", ""}},
+		{Region: "us-west-2", Type: "s3_bucket", Stored: 1, Accounts: []string{"111111111111"}},
+	})
+	sc, ok := ParseScope("global/s3:buckets")
+	require.True(t, ok)
+	require.Equal(t, 2, idx.lookup(sc, "s3_bucket").Accounts)
+	regional, ok := ParseScope("eu-west-1/ec2:instances")
+	require.True(t, ok)
+	require.Zero(t, idx.lookup(regional, "ec2_instance").Accounts)
+}

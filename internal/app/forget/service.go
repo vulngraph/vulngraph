@@ -25,6 +25,9 @@ type StoredCount struct {
 	Stored    int
 	Absent    int
 	Confirmed int
+	// Accounts is some of the accounts the rows are stored under (asset's
+	// keeps up to two), enough to tell one account from several.
+	Accounts []string
 }
 
 // Candidate mirrors asset.ForgetCandidate for the same reason.
@@ -123,12 +126,14 @@ type ScopeEnumeration struct {
 }
 
 // typeClaim is one (scope, type) of a sweep's claims: what one decision is
-// taken on. accounts is how many accounts claimed it.
+// taken on. accounts is how many accounts claimed it, accountScoped whether
+// any claim was one account's.
 type typeClaim struct {
-	scope    Scope
-	typ      string
-	count    int
-	accounts int
+	scope         Scope
+	typ           string
+	count         int
+	accounts      int
+	accountScoped bool
 }
 
 // typeClaims folds a sweep's claims into one per (scope, type), in the order
@@ -163,6 +168,7 @@ func typeClaims(scopes []ScopeEnumeration) []typeClaim {
 			if n, seen := perAccount[k][se.Account]; !seen || se.Count < n {
 				perAccount[k][se.Account] = se.Count
 			}
+			out[at[k]].accountScoped = out[at[k]].accountScoped || se.Account != ""
 		}
 	}
 	for k, i := range at {
@@ -222,11 +228,12 @@ func (s *Service) Evaluate(ctx context.Context, sw Sweep) (int, error) {
 		prev := states[key]
 		pop := byRegionType.lookup(sc, t)
 		v := Decide(Input{
-			Scope:      sc,
-			AssetType:  t,
-			Enumerated: tc.count,
-			Accounts:   tc.accounts,
-			Population: pop,
+			Scope:         sc,
+			AssetType:     t,
+			Enumerated:    tc.count,
+			Accounts:      tc.accounts,
+			AccountScoped: tc.accountScoped,
+			Population:    pop,
 			// prev.PrevCompleteAt, NOT prev.LastCompleteAt: the confirm-window
 			// anchor is sticky (nextConfirmAnchor) and must be read back exactly
 			// as it was stored, or it slides forward every sweep and the window
@@ -364,6 +371,7 @@ type countIndex struct {
 func indexCounts(counts []StoredCount) countIndex {
 	idx := countIndex{perRegion: map[string]StoredCount{}, allRegions: map[string]StoredCount{}}
 	for _, c := range counts {
+		c.Accounts = distinctAccounts(nil, c.Accounts)
 		idx.perRegion[c.Region+"\x00"+c.Type] = c
 		// A non-region-scoped family needs the type total across every region,
 		// because its enumeration covers all of them (GCP aggregatedList). Kept in
@@ -381,6 +389,7 @@ func indexCounts(counts []StoredCount) countIndex {
 		all.Stored += c.Stored
 		all.Absent += c.Absent
 		all.Confirmed += c.Confirmed
+		all.Accounts = distinctAccounts(all.Accounts, c.Accounts)
 		idx.allRegions[c.Type] = all
 	}
 	return idx
@@ -397,5 +406,20 @@ func (idx countIndex) lookup(sc Scope, assetType string) Population {
 	} else {
 		c = idx.perRegion[sc.Region+"\x00"+assetType]
 	}
-	return Population{Stored: c.Stored, Absent: c.Absent, Confirmed: c.Confirmed}
+	return Population{Stored: c.Stored, Absent: c.Absent, Confirmed: c.Confirmed, Accounts: len(c.Accounts)}
+}
+
+// distinctAccounts adds the non-empty accounts of more to have, each once,
+// stopping at two: whether a population is one account's or several'
+// needs no more.
+func distinctAccounts(have, more []string) []string {
+	for _, a := range more {
+		if len(have) >= 2 {
+			break
+		}
+		if a != "" && !slices.Contains(have, a) {
+			have = append(have, a)
+		}
+	}
+	return have
 }

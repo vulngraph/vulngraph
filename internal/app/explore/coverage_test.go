@@ -131,6 +131,12 @@ func TestPrunedCoverage_PatternTypeFilters(t *testing.T) {
 		{"NOT IN list", "MATCH (a:Asset) WHERE NOT a.type IN ['elastic_ip', 'kms_key'] RETURN count(a)", nil, true},
 		{"map parameter", "MATCH (a:Asset {type: $t}) RETURN count(a)", nil, true},
 		{"group by type", "MATCH (a:Asset) RETURN a.type, count(a) ORDER BY a.type", nil, true},
+		// A filter nested in RETURN filters, beside a read literal too: only
+		// a bare projection item is exempt.
+		{"list comprehension in RETURN", "MATCH (i:Asset {type:'ec2_instance'})-[:ConnectedViaSG]->(g:Asset) RETURN size([x IN collect(g) WHERE x.type <> 'security_group'])", []string{"ec2_instance"}, true},
+		{"count subquery in RETURN", "MATCH (i:Asset {type:'ec2_instance'}) RETURN count { (i)-->(b) WHERE b.type <> 'kms_key' }", []string{"ec2_instance"}, true},
+		{"pattern comprehension in RETURN", "MATCH (i:Asset {type:'ec2_instance'}) RETURN [ (i)-->(b) WHERE coalesce(b.type,'') CONTAINS 'kms' | b.id ]", []string{"ec2_instance"}, true},
+		{"bare items beside a literal", "MATCH (i:Asset {type:'ec2_instance'}) RETURN DISTINCT i.type AS t, i.id ORDER BY i.type DESC LIMIT 5", []string{"ec2_instance"}, false},
 		// Escapes are read as Cypher reads them.
 		{"escaped regex", `MATCH (a:Asset) WHERE a.type =~ 'kms\\_key' RETURN count(a)`, []string{"kms_key"}, false},
 		{"folded regex class", `MATCH (a:Asset) WHERE toLower(a.type) =~ 'EC\\d_INSTANCE' RETURN count(a)`, []string{"ec2_instance"}, false},

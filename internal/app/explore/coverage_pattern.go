@@ -86,12 +86,15 @@ var (
 	// negatedGroup opens NOT ( … ); caseExpr is a CASE … END expression.
 	negatedGroup = regexp.MustCompile(`(?i)\bNOT\s*\(`)
 	caseExpr     = regexp.MustCompile(`(?is)\bCASE\b.*?\bEND\b`)
-	// projection opens a clause that only shapes the result (RETURN, ORDER
-	// BY); clauseStart ends it.
-	projection  = regexp.MustCompile(`(?i)\b(?:RETURN|ORDER\s+BY)\b`)
-	clauseStart = regexp.MustCompile(`(?i)\b(?:OPTIONAL\s+MATCH|MATCH|WITH|UNWIND|CALL|UNION)\b`)
-	spaces      = regexp.MustCompile(`\s+`)
-	nodeLabel   = regexp.MustCompile(`:\s*([A-Za-z_]\w*)`)
+	// projection opens a clause that shapes the result (RETURN, ORDER BY);
+	// projectionEnd ends it. bareTypeItem is one of its items that is a type
+	// read and nothing else.
+	projection    = regexp.MustCompile(`(?i)\b(?:RETURN|ORDER\s+BY)\b`)
+	projectionEnd = regexp.MustCompile(`(?i)\b(?:OPTIONAL\s+MATCH|MATCH|WITH|UNWIND|CALL|UNION|ORDER\s+BY|SKIP|LIMIT)\b`)
+	distinctWord  = regexp.MustCompile(`(?i)^\s*DISTINCT\b`)
+	bareTypeItem  = regexp.MustCompile(`(?i)^\s*[A-Za-z_]\w*\.type\s*(?:AS\s+\w+\s*)?(?:ASC|DESC|ASCENDING|DESCENDING)?\s*$`)
+	spaces        = regexp.MustCompile(`\s+`)
+	nodeLabel     = regexp.MustCompile(`:\s*([A-Za-z_]\w*)`)
 )
 
 // typeAnalysis is what typeTypes reads from a query's text.
@@ -105,9 +108,10 @@ type typeAnalysis struct {
 // recognised comparison (a literal, an IN list, a pattern) is read; a negated
 // one (NOT …, NOT (…), <>) reads every other type, and any other reference
 // (WITH a.type AS t, coalesce or substring of it, a CASE on it, a
-// parameter) is one the check cannot follow: both are opaque. A reference in
-// RETURN or ORDER BY only shapes the result, so beside a read filter it adds
-// nothing; with none, the answer spans every type and is opaque too.
+// parameter, a comprehension or subquery in RETURN) is one the check cannot
+// follow: both are opaque. A bare RETURN or ORDER BY item (a.type, a.type AS
+// t) only shapes the result, so beside a read filter it adds nothing; with
+// none, the answer spans every type and is opaque too.
 func typeTypes(text string) typeAnalysis {
 	text = typeAccess.ReplaceAllString(text, "$1.type")
 	var out typeAnalysis
@@ -217,9 +221,9 @@ func typeTypes(text string) typeAnalysis {
 	}
 	read := len(out.literals) > 0 || len(out.patterns) > 0
 	rest := string(buf)
-	spans := projectionSpans(rest)
+	bare := bareProjectionItems(rest)
 	for _, loc := range typeRef.FindAllStringIndex(rest, -1) {
-		if read && inSpans(spans, loc[0]) {
+		if read && inSpans(bare, loc[0]) {
 			continue
 		}
 		addOpaque(rest[loc[0]:min(len(rest), loc[1]+30)])
@@ -244,18 +248,49 @@ func closingParen(buf []byte, open int) int {
 	return len(buf)
 }
 
-// projectionSpans are the [start, end) ranges of the RETURN and ORDER BY
-// clauses in text.
-func projectionSpans(text string) [][2]int {
+// bareProjectionItems are the [start, end) ranges of the RETURN and ORDER BY
+// items in text that are a type read and nothing else (a.type, a.type AS t,
+// a.type DESC). A reference anywhere else in those clauses (inside a list or
+// pattern comprehension, a count {} subquery, a function) can filter, so it
+// is no bare item and is checked.
+func bareProjectionItems(text string) [][2]int {
 	var out [][2]int
 	for _, loc := range projection.FindAllStringIndex(text, -1) {
-		end := len(text)
-		if next := clauseStart.FindStringIndex(text[loc[1]:]); next != nil {
-			end = loc[1] + next[0]
+		start := loc[1]
+		if d := distinctWord.FindStringIndex(text[start:]); d != nil {
+			start += d[1]
 		}
-		out = append(out, [2]int{loc[0], end})
+		end := len(text)
+		if next := projectionEnd.FindStringIndex(text[start:]); next != nil {
+			end = start + next[0]
+		}
+		for _, item := range topLevelItems(text, start, end) {
+			if bareTypeItem.MatchString(text[item[0]:item[1]]) {
+				out = append(out, item)
+			}
+		}
 	}
 	return out
+}
+
+// topLevelItems splits text[start:end] at the commas outside brackets.
+func topLevelItems(text string, start, end int) [][2]int {
+	var out [][2]int
+	depth, from := 0, start
+	for i := start; i < end; i++ {
+		switch text[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, [2]int{from, i})
+				from = i + 1
+			}
+		}
+	}
+	return append(out, [2]int{from, end})
 }
 
 func inSpans(spans [][2]int, at int) bool {

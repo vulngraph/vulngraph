@@ -271,6 +271,13 @@ var mutations = []Mutation{
 		Why:  "a query over world-open security groups, which the load rule always keeps, warns that the graph is short of them",
 	},
 	{
+		Guard: "TestPrunedCoverage_PatternTypeFilters", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/coverage_pattern.go",
+		Old:  "\t\t\tif bareTypeItem.MatchString(text[item[0]:item[1]]) {\n",
+		New:  "\t\t\tif true {\n",
+		Why:  "a type filter nested in RETURN (a list comprehension, a count {} subquery) is exempt as a projection, so a pruned type's 0 carries no caveat",
+	},
+	{
 		Guard: "TestCypherHandler_CarriesGraphCoverage", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/handler.go",
 		Old:  "\t\t\tPrunedCoverage(r.Context(), h.inventory, h.cypher, CoverageTypes(req.Query), assetsPageCount)...),\n",

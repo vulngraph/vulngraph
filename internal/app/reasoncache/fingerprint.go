@@ -231,10 +231,12 @@ const evidenceVersion = "evidence-v3"
 
 // EvidenceFingerprint identifies the evidence a decision rests on: what
 // respond.Decide compares to tell a new decision from a repeat
-// (sameEvidence), and what an approval is bound to (Binding). It never
-// selects a plan to reuse; only Fingerprint does. It is Fingerprint without
-// the ids that churn while the finding does not (a rollout replaces the pods
-// and tasks the walk reaches and the workloads running a package): the blast
+// (sameEvidence), and what an approval is bound to (Binding). respond also
+// reuses a plan decided under the current LogicVersion on it, when the plan
+// names no member the walk no longer reaches (respond.planFor). It is
+// Fingerprint without the ids that churn while the finding does not (a
+// rollout replaces the pods and tasks the walk reaches and the workloads
+// running a package): the blast
 // members and the Members are kept as how many of each kind there are, to
 // within a doubling, so a replaced or rescaled pod is the same evidence while
 // a new kind of member (a production database, a public load balancer) or a

@@ -47,17 +47,18 @@ func TestQueueResponse_ConfidenceReasonUnknownWithoutLookup(t *testing.T) {
 	require.Equal(t, "unknown", resp.Items[0].ConfidenceReason)
 }
 
-// A cluster whose findings did not resolve (gone from the store) or carry no
-// resource type has no confidence key. The ledger would answer cold start for
-// ("modify", ""), as memory.Service does for any key with no outcomes, but the
-// resource type is unknown, so the confidence must be too.
+// A cluster whose findings carry no resource type has no confidence key. The
+// ledger would answer cold start for ("modify", ""), as memory.Service does
+// for any key with no outcomes, but the resource type is unknown, so the
+// confidence must be too. (A finding gone from the store leaves the queue.)
 func TestQueue_UnresolvedResourceTypeIsUnknownNotColdStart(t *testing.T) {
 	pending := fakePending{entries: []reasoncache.Entry{
-		{FindingID: "gone", ActionClass: "modify", Outcome: "escalated"},
+		{FindingID: "f-untyped-1", ActionClass: "modify", Outcome: "escalated"},
 		{FindingID: "f-untyped", ActionClass: "isolate", Outcome: "escalated"},
 	}}
 	finds := fakeFindings{byID: map[string]finding.Finding{
-		"f-untyped": {ID: "f-untyped", CheckID: "check-untyped"},
+		"f-untyped-1": {ID: "f-untyped-1", CheckID: "check-untyped-1"},
+		"f-untyped":   {ID: "f-untyped", CheckID: "check-untyped"},
 	}}
 	reader := erroringConfidenceReader{byKey: map[string]memory.Confidence{
 		"modify|":  {Band: memory.BandInsufficient},

@@ -28,6 +28,4 @@ func outageContext(br asset.BlastRadius, in reasoncache.FingerprintInput) string
 // compared against: a change the gate or memory made meanwhile is recorded
 // then. A finding whose band, KEV, check or exposure changed misses here and
 // is reasoned, recorded and notified as usual.
-func freshnessOnly(reused bool, fp string, cached reasoncache.Entry) bool {
-	return reused && cached.Fingerprint != fp
-}
+func freshnessOnly(reuse planReuse) bool { return reuse == reuseOutage }

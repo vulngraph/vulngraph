@@ -90,9 +90,10 @@ func (r *sequencedReasoner) Reason(context.Context, ContextPack) (Plan, error) {
 }
 
 // An escalated finding whose blast radius reaches as many pods as before under
-// new ids (rescheduled since the last sweep) is reasoned again, since its
-// fingerprint moved, but it reaches the same conclusion on the same evidence:
-// it is not logged, nor sent to a person, a second time.
+// new ids (rescheduled since the last sweep) rests on the same evidence: its
+// plan, which names no pod, is reused rather than reasoned again (where the
+// model could flip its class on the same evidence), and it is not logged, nor
+// sent to a person, a second time.
 func TestDecide_BlastMembershipChurn_SameConclusion_NotLoggedAgain(t *testing.T) {
 	cache := newFakeCache()
 	rsn := &countingReasoner{}
@@ -104,7 +105,7 @@ func TestDecide_BlastMembershipChurn_SameConclusion_NotLoggedAgain(t *testing.T)
 	_, err = escalatingSvc(rsn, cache, pods("pod-c", "pod-d"), audit, notifier).Decide(context.Background(), aFinding)
 	require.NoError(t, err)
 
-	require.Equal(t, 2, rsn.n, "a changed fingerprint is reasoned again: no plan is reused across it")
+	require.Equal(t, 1, rsn.n, "the same evidence is not asked of the model again")
 	require.Len(t, audit.events, 1, "same evidence, same conclusion: not a new decision")
 	require.Equal(t, 1, notifier.calls)
 	evidence := cache.entries[aFinding.ID].EvidenceFingerprint
@@ -113,9 +114,9 @@ func TestDecide_BlastMembershipChurn_SameConclusion_NotLoggedAgain(t *testing.T)
 		"the trail logs the evidence, so the hotspot panel can tell a new footing from a repeat")
 }
 
-// Plan text is never reused across a member-id change: a plan that named the
-// pod it reached last sweep is reasoned again, so no decision, cache entry or
-// approval cites a pod a rollout replaced.
+// Plan text naming a member is never reused across a member-id change: a plan
+// that named the pod it reached last sweep is reasoned again, so no decision,
+// cache entry or approval cites a pod a rollout replaced.
 func TestDecide_Churn_NeverReusesTextNamingAGonePod(t *testing.T) {
 	cache := newFakeCache()
 	rsn := &sequencedReasoner{rationales: []string{
@@ -169,8 +170,8 @@ func TestDecide_BlastCountWithinABucket_CacheCarriesTheCurrentCount(t *testing.T
 }
 
 // A reasoning-logic bump changes the full fingerprint (every plan is reasoned
-// again) but not the evidence: a plan that reaches the same conclusion under
-// it is no new decision.
+// again, never reused on its unchanged evidence) but not the evidence: a plan
+// that reaches the same conclusion under it is no new decision.
 func TestDecide_LogicVersionBump_ReasonsAgainNotLogged(t *testing.T) {
 	cache := newFakeCache()
 	rsn := &countingReasoner{}
@@ -180,7 +181,7 @@ func TestDecide_LogicVersionBump_ReasonsAgainNotLogged(t *testing.T) {
 	_, err := escalatingSvc(rsn, cache, blast, audit, nil).Decide(context.Background(), aFinding)
 	require.NoError(t, err)
 	e := cache.entries[aFinding.ID]
-	e.Fingerprint = "fingerprinted under the previous LogicVersion"
+	e.Fingerprint, e.LogicVersion = "fingerprinted under the previous LogicVersion", "v0"
 	cache.entries[aFinding.ID] = e
 	_, err = escalatingSvc(rsn, cache, blast, audit, nil).Decide(context.Background(), aFinding)
 	require.NoError(t, err)
@@ -239,16 +240,16 @@ func (r *summaryReasoner) Reason(context.Context, ContextPack) (Plan, error) {
 }
 
 // A parked decision re-reasoned into new wording on the same evidence and
-// conclusion is no new decision: it is not logged or emailed again (the plan
-// is reasoned again on every rollout). The cache takes the new text, so the
-// queue shows it under a new plan digest, and a link signed over the old text
-// is refused (govern: TestResolveByLink_BindingSurvivesChurnNotChange).
+// conclusion (its plan named a pod a rollout replaced) is no new decision: it
+// is not logged or emailed again. The cache takes the new text, so the queue
+// shows it under a new plan digest, and a link signed over the old text is
+// refused (govern: TestResolveByLink_BindingSurvivesChurnNotChange).
 func TestDecide_ParkedPlanTextChange_NoNewEmail_CacheTakesTheNewText(t *testing.T) {
 	cache, audit := newFakeCache(), &fakeAudit{}
 	notifier := &recordingNotifier{}
-	rsn := &summaryReasoner{summaries: []string{"Block public access on the bucket", "Delete the bucket policy instead"}}
+	rsn := &summaryReasoner{summaries: []string{"Block public access, then restart web-6b7c8d9f5-x2k4q", "Delete the bucket policy instead"}}
 	parks := policy.Decision{NeedsApproval: true}
-	for _, blast := range []namedBlast{pods("pod-a"), pods("pod-b")} {
+	for _, blast := range []namedBlast{pods("web-6b7c8d9f5-x2k4q"), pods("web-6b7c8d9f5-q8z2m")} {
 		_, err := gatedSvc(parks, rsn, cache, blast, audit, nil).WithDecisionWebhook(notifier).Decide(context.Background(), aFinding)
 		require.NoError(t, err)
 	}

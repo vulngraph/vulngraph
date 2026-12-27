@@ -188,12 +188,13 @@ type fakeBeliefs struct {
 	err   error
 	gotID *string
 	log   *reads
+	state string
 }
 
-func (f fakeBeliefs) Get(_ context.Context, id string) (belief.Belief, error) {
+func (f fakeBeliefs) Current(_ context.Context, id string) (belief.Current, error) {
 	f.log.add("Get")
 	*f.gotID = id
-	return f.b, f.err
+	return belief.Current{Belief: f.b, FindingState: f.state}, f.err
 }
 
 func sampleBelief() belief.Belief {
@@ -210,10 +211,20 @@ func TestGetFindingBelief_MatchesRESTShape(t *testing.T) {
 	h := newHandler().WithBeliefs(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_finding_belief", map[string]any{"finding_id": "f1"}))
-	require.Equal(t, asMap(t, belief.NewResponse(f.b)), got)
+	require.Equal(t, asMap(t, belief.NewResponse(belief.Current{Belief: f.b})), got)
 	require.Equal(t, "f1", id)
 	require.Equal(t, "adjudicator", got["provenance"])
 	require.Contains(t, got, "evidence")
+	require.Equal(t, "unknown", got["finding_state"], "an unread finding is never read as open")
+}
+
+// A belief on a finding resolved since reads superseded, not a current claim.
+func TestGetFindingBelief_ResolvedFindingIsSuperseded(t *testing.T) {
+	var id string
+	h := newHandler().WithBeliefs(fakeBeliefs{b: sampleBelief(), gotID: &id, log: &reads{}, state: belief.FindingResolved})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_finding_belief", map[string]any{"finding_id": "f1"}))
+	require.Equal(t, "resolved", got["finding_state"])
+	require.Equal(t, true, got["superseded"])
 }
 
 func TestGetFindingBelief_InvalidArguments(t *testing.T) {

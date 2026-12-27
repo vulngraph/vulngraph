@@ -586,7 +586,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithCurrentPlans(reasonCacheSvc) // a trail row offers an approval only while it is the pending plan
 	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
 		WithNotifier(notifySvc)
-	beliefSvc := belief.NewService(belief.NewCHRepo(ch))
+	beliefSvc := belief.NewService(belief.NewCHRepo(ch)).WithFindings(findingSvc)
 	// Whether a package, or a repository's SBOM packages, were checked against
 	// advisories yet: the same reader for the asset page and get_asset_context.
 	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)

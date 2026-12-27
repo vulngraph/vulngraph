@@ -26,8 +26,9 @@ type Store interface {
 // Service forms and reads grounded beliefs. This slice is deterministic; the
 // slice-2 adjudicator will hang off the same service.
 type Service struct {
-	store Store
-	now   func() time.Time
+	store    Store
+	findings Findings // optional: Current's finding lifecycle (current.go)
+	now      func() time.Time
 }
 
 // NewService wires the belief store.

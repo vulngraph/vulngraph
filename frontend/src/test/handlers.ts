@@ -38,7 +38,10 @@ export const defaultHandlers = [
     HttpResponse.json({ items: [], total: 0, truncated: false, decisions_total: 0, decisions_read: 0 }),
   ),
   http.get("/api/queue/summary", () =>
-    HttpResponse.json({ proposals: 0, verdicts: 0, truncated: false, decisions_total: 0, decisions_read: 0 }),
+    HttpResponse.json({
+      proposals: 0, proposals_lower_bound: false, verdicts: 0, verdicts_lower_bound: false,
+      truncated: false, decisions_total: 0, decisions_read: 0,
+    }),
   ),
   // MCP OAuth is off unless a test turns it on.
   http.get("/api/oauth/status", () => HttpResponse.json({ enabled: false })),

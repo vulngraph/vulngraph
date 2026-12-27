@@ -550,6 +550,7 @@ func (p ContextPack) fingerprintParts() (extra, sweep []string) {
 	if p.CVE != nil {
 		extra = append(extra, "cve:fix:v1:package="+p.CVE.FixedPackage, "cve:fix:v1:version="+p.CVE.FixedVersion)
 	}
+	extra = append(extra, findingEvidenceParts(p.Finding)...)
 	// An unmeasured blast walk, peer set, or score breakdown is a different
 	// context from a measured empty one: a plan reasoned while any was unknown
 	// must not be reused once it is measured (and vice versa). Only the unknown state adds

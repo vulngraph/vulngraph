@@ -230,19 +230,27 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	// is unchanged: if the fingerprint has moved since the verdict (worsened —
 	// new exposure/KEV/privesc, a score-band shift), the standing verdict no
 	// longer applies and the finding re-surfaces.
+	//
+	// Drop decisions on findings that are no longer open, too: a finding
+	// resolved since (fixed, its resource deleted) or gone from the store
+	// leaves nothing to approve, and its decision must not count toward a
+	// cluster's size, its worst score or the verdicts Home asks for.
+	byID := make(map[string]finding.Finding, len(findings))
+	for _, f := range findings {
+		byID[f.ID] = f
+	}
 	pending := entries[:0]
 	for _, e := range entries {
 		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
+			continue
+		}
+		if f, ok := byID[e.FindingID]; !ok || f.Resolved() {
 			continue
 		}
 		pending = append(pending, e)
 	}
 	if len(pending) == 0 {
 		return q, nil
-	}
-	byID := make(map[string]finding.Finding, len(findings))
-	for _, f := range findings {
-		byID[f.ID] = f
 	}
 
 	items, dominantResourceType := clusterQueue(pending, byID)

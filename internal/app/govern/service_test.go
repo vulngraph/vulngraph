@@ -215,6 +215,43 @@ func TestQueue_ClustersByCheckAndExcludesResolved(t *testing.T) {
 	require.Equal(t, 1, privesc.UnusedCount, "f1's resource is unused; f4's doesn't count (resolved)")
 }
 
+// A pending decision on a finding resolved since it was decided (fixed, its
+// resource deleted), or on one no longer stored, asks nothing of a person: it
+// leaves the queue, and no cluster count, worst score or verdict counts it.
+// A cluster whose every finding resolved disappears.
+func TestQueue_DropsDecisionsOnFindingsNoLongerOpen(t *testing.T) {
+	resolvedAt := time.Date(2026, 12, 24, 1, 40, 0, 0, time.UTC)
+	pending := fakePending{entries: []reasoncache.Entry{
+		{FindingID: "open", ActionClass: "modify", Summary: "trim", Outcome: "escalated"},
+		{FindingID: "fixed", ActionClass: "modify", Summary: "trim", Outcome: "escalated"},
+		{FindingID: "fixed-2", ActionClass: "observe", Summary: "watch", Outcome: "escalated"},
+		{FindingID: "gone", ActionClass: "modify", Summary: "trim", Outcome: "escalated"},
+	}}
+	finds := fakeFindings{byID: map[string]finding.Finding{
+		"open":    {ID: "open", CheckID: "aws-iam-public-trust", Title: "Public trust", Score: 40, ScoreBand: "pipeline", ResourceID: "r1"},
+		"fixed":   {ID: "fixed", CheckID: "aws-iam-public-trust", Title: "Public trust", Score: 75, ScoreBand: "high", ResourceID: "r2", ResolvedAt: resolvedAt},
+		"fixed-2": {ID: "fixed-2", CheckID: "aws-privesc-06", Title: "Privesc", Score: 60, ScoreBand: "high", ResourceID: "r3", ResolvedAt: resolvedAt},
+	}}
+	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{})
+
+	items, err := queueItemsOf(s.Queue(context.Background(), ""))
+	require.NoError(t, err)
+	require.Len(t, items, 1, "the privesc cluster had only a resolved finding, so it is gone")
+	it := items[0]
+	require.Equal(t, "aws-iam-public-trust|modify", it.ClusterKey)
+	require.Equal(t, 1, it.Count)
+	require.Equal(t, []string{"open"}, it.FindingIDs)
+	require.Equal(t, uint8(40), it.WorstScore, "the resolved finding's 75 is not the cluster's worst score")
+	require.Equal(t, "pipeline", it.WorstBand)
+	require.Equal(t, 1, SummarizeQueue(items).Verdicts)
+
+	// Every finding resolved: an empty queue, never a cluster of ghosts.
+	delete(finds.byID, "open")
+	items, err = queueItemsOf(s.Queue(context.Background(), ""))
+	require.NoError(t, err)
+	require.Empty(t, items)
+}
+
 // TestQueue_SampleTargetsDedupedAcrossFindingsOnSameResource is the dedupe
 // fix: clusterQueue's SampleTargets used to append
 // one entry per FINDING, not per distinct resource — the same shape of bug

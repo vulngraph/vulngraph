@@ -34,7 +34,7 @@ groups:
   - name: graph-worker-capacity
     rules:
       - alert: GraphWorkerCapacityBlocked
-        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="worker", state="capacity_blocked"}) == 1
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component=~"worker|worker-.+", state="capacity_blocked"}) == 1
         for: 15m
         labels:
           severity: warning
@@ -47,7 +47,7 @@ groups:
             increase the worker memory limit if this persists after active work drains.
             The requested headroom is an admission estimate, not a minimum sizing guarantee.
       - alert: GraphWorkerCapacityThrottled
-        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="worker", state="throttled"}) == 1
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component=~"worker|worker-.+", state="throttled"}) == 1
         for: 15m
         labels:
           severity: warning
@@ -60,7 +60,7 @@ groups:
             worker CPU or memory may improve throughput; check which resource is
             constrained before resizing. Throttling is not completed processing.
       - alert: GraphWorkerCapacityUnknown
-        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="worker", state="unknown"}) == 1
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component=~"worker|worker-.+", state="unknown"}) == 1
         for: 5m
         labels:
           severity: warning
@@ -76,7 +76,7 @@ groups:
       # gauge is 1 only while that hold lasts; a rollout where the migrate job
       # runs first clears it within a minute, so 10m is a missed job, not churn.
       - alert: GraphWorkerWaitingForMigrations
-        expr: max by (namespace) (graph_worker_waiting_for_migrations{namespace="__NAMESPACE__", component="worker"}) == 1
+        expr: max by (namespace) (graph_worker_waiting_for_migrations{namespace="__NAMESPACE__", component=~"worker|worker-.+"}) == 1
         for: 10m
         labels:
           severity: warning

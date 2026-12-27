@@ -4,8 +4,8 @@ control must be in exactly one Deployment (it holds the singleton lanes, such
 as correlate, which two Deployments would run twice at once), and every lane,
 the graph's included, must be consumed somewhere, or its jobs queue forever. GRAPH_LANES itself is
 derived (graph.workerLanes, pools.<name>.lanes), so an extraEnv entry of it is
-refused rather than trusted. Whenever the chart sets GRAPH_LANES, a pinned
-image.tag older than the first release with the reenrich_bulk lane is refused:
+refused rather than trusted. Whenever the chart sets GRAPH_LANES, an image.tag
+(or, unset, the chart appVersion) older than the first release with the reenrich_bulk lane is refused:
 that binary ignores GRAPH_LANES and would run every lane in every pod.
 */ -}}
 {{- $pools := include "graph.pools" . | fromJson }}
@@ -43,7 +43,7 @@ that binary ignores GRAPH_LANES and would run every lane in every pod.
 {{- fail (printf "control is claimed by %s: exactly one Deployment may hold it" (join " and " $control)) }}
 {{- end }}
 {{- $missing := list }}
-{{- range list "control" "engine" "sync" "advisories" "enrich" "respond" "reenrich_bulk" }}
+{{- range list "control" "engine" "sync" "enrich" "respond" "reenrich_bulk" }}
 {{- if not (has . $covered) }}{{ $missing = append $missing . }}{{ end }}
 {{- end }}
 {{- with $missing }}
@@ -53,9 +53,9 @@ that binary ignores GRAPH_LANES and would run every lane in every pod.
 
 {{- $named := splitList "," $workerLanes }}
 {{- range $pools }}{{ $named = concat $named .lanes }}{{ end }}
-{{- with .Values.image.tag }}
+{{- with .Values.image.tag | default .Chart.AppVersion }}
 {{- $tag := trimPrefix "v" (toString .) }}
 {{- if and (has "reenrich_bulk" $named) (not $.Values.image.digest) (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<0.1.8" $tag) }}
-{{- fail (printf "image.tag %s predates the reenrich_bulk lane, first in 0.1.8: that binary ignores GRAPH_LANES and would run every lane in every pod. Upgrade the image first, then turn on pools or engine.enabled" (toString .)) }}
+{{- fail (printf "image %s (image.tag, or the chart appVersion when it is unset) predates the reenrich_bulk lane, first in 0.1.8: that binary ignores GRAPH_LANES and would run every lane in every pod. Upgrade the image first, then turn on pools or engine.enabled" (toString .)) }}
 {{- end }}
 {{- end }}

@@ -5,8 +5,9 @@
 # - Capacity: on_demand_base tasks on Fargate, the rest split by on_demand_weight and spot_weight between Fargate
 #   and Fargate Spot. A Spot interruption stops a task, and the jobs it was running are retried elsewhere, so put on
 #   Spot only lanes whose work restarts cheaply.
-# - Deploys start each new task before an old one stops (100/200), with circuit-breaker rollback: a pool holds no
-#   singleton state, unlike the worker.
+# - Deploys start each new task before an old one stops (100/200), with circuit-breaker rollback, except in a pool
+#   that takes control: it holds the singleton lanes, so like the worker it stops the old task first (0/100).
+# - force_new_deployment lets a capacity provider strategy change roll the tasks instead of replacing the service.
 # - The tasks use the worker's task role and security group: a sync collects as the worker's identity, which the
 #   connector roles in other accounts trust.
 
@@ -86,8 +87,9 @@ resource "aws_ecs_service" "pool" {
     }
   }
 
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
+  deployment_minimum_healthy_percent = contains(each.value.lanes, "control") ? 0 : 100
+  deployment_maximum_percent         = contains(each.value.lanes, "control") ? 100 : 200
+  force_new_deployment               = true
 
   deployment_circuit_breaker {
     enable   = true

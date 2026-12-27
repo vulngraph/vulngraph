@@ -187,19 +187,18 @@ engine:
 # (graph-worker-<name>) that runs the worker with GRAPH_LANES set to its lanes,
 # so a heavy lane gets its own pods and cannot starve the others. A pool may
 # name the presets sync (which also takes the advisories lane), enrich,
-# respond and reenrich_bulk, the advisories lane alone, or control (the
-# singleton lanes and the River leader); the graph lane belongs to the engine
-# Deployment or the worker. The worker's GRAPH_LANES is derived from what no
-# pool covers, so control and every lane run in exactly one place; the render
-# fails if two Deployments claim control, a lane has no consumer, or GRAPH_LANES
-# is also set in an extraEnv list. Pool pods hold no graph: they read it over
+# respond and reenrich_bulk, or control (the singleton lanes and the River
+# leader); the graph lane belongs to the engine Deployment or the worker. The
+# worker's GRAPH_LANES is derived from what no pool covers, so each preset runs
+# in one Deployment; the render fails if two Deployments claim control, a lane
+# has no consumer, or GRAPH_LANES is also set in an extraEnv list. Pool pods hold no graph: they read it over
 # the RPC from the worker or the engine Deployment.
 #
 # A pool runs the same image as the worker. Lanes need an image that knows them
 # (reenrich_bulk first ships in 0.1.8, and an older binary ignores GRAPH_LANES
 # and runs every lane in every pod), so upgrade the image before you turn a
-# pool on; with image.tag pinned below 0.1.8 the render fails. A digest or a
-# non-release tag is not checked.
+# pool on; with image.tag (or, unset, the chart's appVersion) below 0.1.8 the
+# render fails. A digest or a non-release tag is not checked.
 #
 # Per pool: enabled, lanes, replicas, resources, env (EnvVar objects, merged
 # like worker.extraEnv; IAC_SANDBOX_MEMORY_MIB and GRAPH_RESPOND_WORKERS go

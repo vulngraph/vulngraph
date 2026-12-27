@@ -63,7 +63,7 @@ func TestChartEngineReplicasOffByDefault(t *testing.T) {
 // gated on a built graph, a surge-first rollout, spread across zones; the
 // services route to them, and the worker reads the graph over the RPC.
 func TestChartEngineReplicas(t *testing.T) {
-	objs := renderedObjects(t, helmRender(t, "--set", "engine.enabled=true", "--set", "worker.replicas=2",
+	objs := renderedObjects(t, helmRender(t, "--set", "engine.enabled=true", "--set", "worker.replicas=2", "--set", "image.tag=edge",
 		"--set", "networkPolicy.enabled=true"))
 	engine := objs["Deployment/graph-engine"]
 	require.NotNil(t, engine)

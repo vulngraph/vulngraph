@@ -11,8 +11,11 @@ import (
 	"github.com/vulngraph/vulngraph/internal/jobs"
 )
 
-// allPools turns on the four pools values.yaml ships: production's split.
-var allPools = []string{"--set", "pools.sync.enabled=true,pools.enrich.enabled=true,pools.rescore.enabled=true,pools.respond.enabled=true"}
+// allPools turns on the four pools values.yaml ships: production's split. A
+// split needs an image that reads GRAPH_LANES, which the chart's appVersion
+// may predate (TestChartPoolChecksRefuse), so these renders pin edge.
+var allPools = []string{"--set", "pools.sync.enabled=true,pools.enrich.enabled=true,pools.rescore.enabled=true,pools.respond.enabled=true",
+	"--set", "image.tag=edge"}
 
 // workerDeployments returns GRAPH_LANES ("" for unset, every lane) of each
 // rendered Deployment whose container runs `graph worker`.
@@ -50,7 +53,7 @@ func TestChartPoolsOffByDefault(t *testing.T) {
 // Production's split: the engine replicas hold the graph, each pool runs its
 // own lanes and reads the graph over the RPC, and the worker keeps control.
 func TestChartPools(t *testing.T) {
-	objs := renderedObjects(t, helmRender(t, append(allPools, "--set", "engine.enabled=true", "--set", "networkPolicy.enabled=true")...))
+	objs := renderedObjects(t, helmRender(t, append(slices.Clone(allPools), "--set", "engine.enabled=true", "--set", "networkPolicy.enabled=true")...))
 	require.Equal(t, map[string]string{
 		"graph-engine":         "engine",
 		"graph-worker":         "control",
@@ -102,10 +105,10 @@ func TestChartPoolLanesCoverEveryQueue(t *testing.T) {
 		"sync pool":          {"--set", "pools.sync.enabled=true"},
 		"pools, no engine":   allPools,
 		"pools and engine":   append(slices.Clone(allPools), "--set", "engine.enabled=true"),
-		"advisories alone":   {"--set", "pools.osv.enabled=true", "--set", "pools.osv.lanes={advisories}"},
 		"control in a pool":  {"--set", "engine.enabled=true", "--set", "worker.enabled=false", "--set", "pools.all.enabled=true", "--set", "pools.all.lanes={control,sync,enrich,respond,reenrich_bulk}"},
 		"two presets a pool": {"--set", "pools.sync.enabled=true", "--set", "pools.sync.lanes={sync,reenrich_bulk}"},
 	} {
+		args = append(slices.Clone(args), "--set", "image.tag=edge")
 		t.Run(name, func(t *testing.T) {
 			consumed := map[string]bool{}
 			leaders := 0
@@ -141,8 +144,10 @@ func TestChartPoolChecksRefuse(t *testing.T) {
 			"set worker.enabled=false"},
 		{"graph lane", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.lanes={engine}"}, "names the engine lane"},
 		{"unknown lane", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.lanes={feeds}"}, `names the lane "feeds"`},
+		{"advisories alone", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.lanes={advisories}"}, `names the lane "advisories"`},
 		{"pinned old image", []string{"--set", "pools.rescore.enabled=true", "--set", "image.tag=v0.1.7"}, "predates the reenrich_bulk lane"},
 		{"pinned old image, engine", []string{"--set", "engine.enabled=true", "--set", "image.tag=0.1.6"}, "predates the reenrich_bulk lane"},
+		{"appVersion predates the lanes", []string{"--set", "pools.sync.enabled=true"}, "predates the reenrich_bulk lane"},
 		{"lanes in extraEnv", []string{"--set", "pools.sync.enabled=true", "--set", "extraEnv[0].name=GRAPH_LANES,extraEnv[0].value=all"},
 			"extraEnv sets GRAPH_LANES"},
 		{"lanes in pool env", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.env[0].name=GRAPH_LANES,pools.sync.env[0].value=all"},
@@ -155,6 +160,6 @@ func TestChartPoolChecksRefuse(t *testing.T) {
 		})
 	}
 	// A release at or after the lanes, and a non-release tag, render.
-	helmRender(t, append(allPools, "--set", "image.tag=0.1.8")...)
-	helmRender(t, append(allPools, "--set", "image.tag=edge")...)
+	helmRender(t, append(slices.Clone(allPools), "--set", "image.tag=0.1.8")...)
+	helmRender(t, allPools...)
 }

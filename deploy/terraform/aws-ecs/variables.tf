@@ -353,8 +353,8 @@ variable "engine_graph_memory_mb" {
 variable "pools" {
   description = <<-EOT
     Optional worker pools: name => pool. Each is a service of tasks running the worker on its own GRAPH_LANES, so a
-    heavy lane gets its own tasks. lanes takes control, sync (which also takes advisories), advisories, enrich,
-    respond and reenrich_bulk; the graph lane stays with the engine service or the worker. The worker's lanes are
+    heavy lane gets its own tasks. lanes takes control, sync (which also takes advisories), enrich, respond and
+    reenrich_bulk; the graph lane stays with the engine service or the worker. The worker's lanes are
     what no pool takes. Past on_demand_base Fargate tasks, spot_weight > 0 places tasks on FARGATE_SPOT
     (on_demand_weight, 0 by default then, keeps a share on Fargate). environment is merged over var.environment
     (IAC_SANDBOX_MEMORY_MIB, GRAPH_RESPOND_WORKERS). Deploy an image that knows these lanes before you add a pool
@@ -378,9 +378,9 @@ variable "pools" {
   }
   validation {
     condition = alltrue(flatten([for p in values(var.pools) : [
-      for l in p.lanes : contains(["control", "sync", "advisories", "enrich", "respond", "reenrich_bulk"], l)
+      for l in p.lanes : contains(["control", "sync", "enrich", "respond", "reenrich_bulk"], l)
     ]]))
-    error_message = "A pool's lanes are among control, sync, advisories, enrich, respond and reenrich_bulk: the graph lane (engine) runs in the engine service or the worker, and every other queue runs with control."
+    error_message = "A pool's lanes are among control, sync, enrich, respond and reenrich_bulk: the graph lane (engine) runs in the engine service or the worker, and every other queue runs with control."
   }
   validation {
     condition     = alltrue([for p in values(var.pools) : length(p.lanes) > 0])

@@ -204,8 +204,8 @@ hold up the rest. Empty by default; nothing changes until you add one.
   }
 ```
 
-- **Lanes.** A pool takes `control`, `sync` (which also takes `advisories`), `advisories`, `enrich`,
-  `respond` or `reenrich_bulk`. The worker runs what no pool takes: `control` unless a pool has it, the
+- **Lanes.** A pool takes `control`, `sync` (which also takes `advisories`), `enrich`, `respond` or
+  `reenrich_bulk`. The worker runs what no pool takes: `control` unless a pool has it, the
   graph lane unless the engine service holds the graph, and every preset no pool names. With the example
   above the worker runs `GRAPH_LANES=control`. Two pools cannot both take `control`, the graph lane cannot
   go to a pool, and the pools cannot leave the worker without a lane; `terraform plan` refuses each.
@@ -213,9 +213,13 @@ hold up the rest. Empty by default; nothing changes until you add one.
   the rest on Fargate Spot when `spot_weight` is above 0 (`on_demand_weight` keeps a share on Fargate).
   The module adds `FARGATE` and `FARGATE_SPOT` to the cluster's capacity providers once a pool exists. A
   Spot interruption stops a task and its jobs are retried, so keep `control` and `respond` on Fargate.
+  Check that Fargate Spot is offered for your `cpu_architecture` and region before you give a pool a
+  `spot_weight`; ECS cannot place a task on capacity that does not exist.
 - **Tasks.** `cpu`, `memory` and `desired_count` per pool; `environment` is merged over `environment`.
   Pool tasks use the worker's task role and security group, read the graph over Service Connect, publish
-  nothing, and log to `/<name>/worker-<pool>`. A deploy starts each new task before an old one stops.
+  nothing, and log to `/<name>/worker-<pool>`. A deploy starts each new task before an old one stops,
+  except in a pool that takes `control`, which stops the old task first, as the worker does. A change to
+  a pool's capacity settings rolls its tasks in place rather than replacing the service.
   Every worker task publishes queue metrics when `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` is in `environment`;
   give each pool an empty value in its own `environment` to leave publishing to the worker.
 

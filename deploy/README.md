@@ -256,9 +256,10 @@ release is tagged both `vX.Y.Z` and `X.Y.Z`.
 
 With `engine.enabled`, the worker runs `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk`, less
 what [worker pools](#worker-pools) take. A release older than 0.1.8 does not read `GRAPH_LANES` and would
-run every lane in every pod, so upgrade the image with the chart (the default) and do not pin an older
-`image.tag` against this chart version: with `engine.enabled` or a pool on, the render refuses an
-`image.tag` below 0.1.8 (a digest or `edge` is not checked). A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
+run every lane in every pod, so do not run them against an older image: with `engine.enabled` or a
+pool on, the render refuses an `image.tag` below 0.1.8, and with `image.tag` unset it checks the chart's
+`appVersion` the same way (a digest or `edge` is not checked). Until a chart release with appVersion
+0.1.8 or later, set `image.tag` (for example `edge`) to use either from `main`. A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
 that takes `reenrich_bulk` once the new image runs; until one does, the re-score wave waits, fresh
 enrichment continues and `GraphJobQueueWedged` names the lane
 ([Lanes](../docs/architecture-scaling.md#lanes)).
@@ -687,8 +688,8 @@ pools:
   names. With the values above the worker runs `GRAPH_LANES=control`.
 - **The render refuses** two Deployments holding `control`, a lane nobody
   consumes (for example with `worker.enabled=false`), the graph lane in a pool,
-  `GRAPH_LANES` in any `extraEnv` or pool `env`, and an `image.tag` older than
-  0.1.8.
+  `GRAPH_LANES` in any `extraEnv` or pool `env`, and an image older than 0.1.8
+  (`image.tag`, or the chart's `appVersion` when it is unset).
 - **Pool pods** hold no graph: they read it over the RPC from the worker or the
   engine pods. They run as the worker's ServiceAccount (a sync runs the
   Kubernetes collector), get their own NetworkPolicy, and are admitted to the

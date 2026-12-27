@@ -2,13 +2,14 @@
 graph.pools: the enabled pools (values.yaml pools) as JSON, name -> pool, each
 checked. A pool names the lanes of internal/jobs/lanes.go the chart can place
 in its own Deployment: the presets sync (which also takes advisories), enrich,
-respond and reenrich_bulk, the advisories lane, and control. The graph lane
+respond and reenrich_bulk, and control. advisories is not offered alone: the
+sync preset always takes it, so a pool of it would add a consumer, not move one. The graph lane
 (engine) stays with the engine Deployment or the worker, where the graph is.
 TestChartPoolLanesCoverEveryQueue parses the rendered GRAPH_LANES with the
 binary's own parser.
 */}}
 {{- define "graph.pools" -}}
-{{- $allowed := list "control" "sync" "advisories" "enrich" "respond" "reenrich_bulk" -}}
+{{- $allowed := list "control" "sync" "enrich" "respond" "reenrich_bulk" -}}
 {{- $out := dict -}}
 {{- range $name, $pool := .Values.pools -}}
 {{- if and $pool $pool.enabled -}}

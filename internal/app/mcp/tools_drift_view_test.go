@@ -118,7 +118,7 @@ func TestSummarizeDrift_InvalidParams(t *testing.T) {
 func TestMuteDrift_HidesFromSummarizeAndIsCounted(t *testing.T) {
 	h, _, store := driftViewSetup()
 	m := fencedBody(t, callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{
-		"asset_type": "ebs_volume", "account_id": "222222222222", "name_pattern": "vol-*", "reason": "churn",
+		"asset_type": "ebs_volume", "account_id": "222222222222", "name_mask": "vol-#", "reason": "churn",
 	}))
 	require.Equal(t, "a@b.example", m["created_by"])
 

@@ -268,7 +268,7 @@ func TestDriftViewService_CreateMute(t *testing.T) {
 
 func TestDriftViewService_PreviewMute(t *testing.T) {
 	svc := NewDriftViewService(fakeDriftWindow{w: viewWindow()}, &fakeMuteStore{})
-	p, err := svc.PreviewMute(context.Background(), 24*time.Hour, DriftMute{AssetType: "ebs_volume", NamePattern: "vol-*"}, nil)
+	p, err := svc.PreviewMute(context.Background(), 24*time.Hour, DriftMute{AssetType: "ebs_volume", NameMask: "vol-#"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, 30, p.Matches)
 	p, err = svc.PreviewMute(context.Background(), 24*time.Hour, DriftMute{AssetType: "ec2_instance"}, func(a string) bool { return a == "111111111111" })
@@ -297,7 +297,7 @@ func TestDriftHandlerView(t *testing.T) {
 	require.NotNil(t, out.Events, "an empty list is [], never null")
 	require.Len(t, out.Groups, 2)
 	require.Equal(t, "bastion", out.Groups[0].Pattern, "the exposure sorts first")
-	require.Equal(t, "ip-*.us-east-*.compute.internal", out.Groups[1].Pattern)
+	require.Equal(t, "ip-#.us-east-#.compute.internal", out.Groups[1].Pattern)
 	require.Equal(t, 20, out.Groups[1].Count)
 
 	for _, bad := range []string{"since=7d", "kind=exposed", "limit=0", "limit=501", "offset=-1", "group=!!"} {
@@ -307,7 +307,7 @@ func TestDriftHandlerView(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	h.PreviewMute(rec, httptest.NewRequest(http.MethodGet, "/api/drift/mutes/preview?asset_type=ebs_volume&name_pattern=vol-*", nil))
+	h.PreviewMute(rec, httptest.NewRequest(http.MethodGet, "/api/drift/mutes/preview?asset_type=ebs_volume&name_mask=vol-%23", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"since":"24h","complete":true,"matches":30}`, rec.Body.String())
 	rec = httptest.NewRecorder()
@@ -321,7 +321,7 @@ func TestDriftHandlerMutes(t *testing.T) {
 	admin := auth.ContextWithUser(context.Background(), auth.User{ID: "u1", Email: "admin@acme.test", Role: auth.RoleAdmin})
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/drift/mutes", strings.NewReader(`{"asset_type":"iam_role","name_pattern":"acme-*-Role","account_id":"111111111111","created_by":"forged"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/drift/mutes", strings.NewReader(`{"asset_type":"iam_role","name_glob":"acme-*-Role","account_id":"111111111111","created_by":"forged"}`))
 	h.CreateMute(rec, req.WithContext(admin))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	var created DriftMuteResponse
@@ -357,4 +357,24 @@ func TestDriftHandlerMutes(t *testing.T) {
 	}
 	require.Equal(t, http.StatusNoContent, del(created.ID))
 	require.Equal(t, http.StatusNotFound, del(created.ID))
+}
+
+// The cache never holds more than driftCacheEvents changes beyond the newest
+// window: older windows go first.
+func TestDriftSourceStore_CapsHeldEvents(t *testing.T) {
+	src := &DriftSource{}
+	t0 := time.Now()
+	big := make([]DriftEvent, DriftWindowCeiling)
+	for i, since := range []time.Duration{time.Hour, 6 * time.Hour, 24 * time.Hour} {
+		src.store(DriftWindow{Since: since, Events: big, ReadAt: t0.Add(time.Duration(i) * time.Second)})
+	}
+	held := 0
+	for _, w := range src.windows {
+		held += len(w.Events)
+	}
+	require.LessOrEqual(t, held, driftCacheEvents)
+	_, ok := src.windows[24*time.Hour]
+	require.True(t, ok, "the newest window stays")
+	_, ok = src.windows[time.Hour]
+	require.False(t, ok, "the oldest goes first")
 }

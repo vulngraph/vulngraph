@@ -12,25 +12,29 @@ import (
 // view still counts what a mute hides, so a hidden change is never a silently
 // dropped one.
 //
-// Every field but AssetType is optional, "" matching any value. NamePattern
-// covers names as grouping does (PatternCovers): a group's mute hides its
-// row's names and their future siblings, a group of one's mute that name
-// alone. A mute with no Kind hides every kind but a new exposure: an asset
+// Every field but AssetType is optional, "" matching any value. At most one
+// of three name fields is set: Name hides that exact name (a group of one's
+// mute); NameMask hides the names whose NameMask is that mask (a row's mute:
+// the row's names and their generated siblings, never a name that differs in
+// letters); NameGlob is a glob a person typed ("*" is any run), the only
+// field matched as one. A mute with no Kind hides every kind but a new exposure: an asset
 // becoming internet-reachable is hidden only by a mute that names
 // new_exposure, for one account, confirmed by the person who made it. Every
 // mute expires.
 type DriftMute struct {
-	ID          string
-	Kind        DriftKind
-	AssetType   string
-	Provider    string
-	AccountID   string
-	Region      string
-	NamePattern string
-	Reason      string
-	CreatedBy   string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
+	ID        string
+	Kind      DriftKind
+	AssetType string
+	Provider  string
+	AccountID string
+	Region    string
+	Name      string
+	NameMask  string
+	NameGlob  string
+	Reason    string
+	CreatedBy string
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 // The drift mute sentinels: no rule with that id, a rule that names nothing
@@ -69,12 +73,21 @@ func (m DriftMute) Matches(e DriftEvent) bool {
 		m.Region != "" && m.Region != e.Region:
 		return false
 	}
-	return m.NamePattern == "" || PatternCovers(m.NamePattern, driftDisplayName(e))
+	name := driftDisplayName(e)
+	switch {
+	case m.Name != "":
+		return name == m.Name
+	case m.NameMask != "":
+		return NameMask(name) == m.NameMask
+	case m.NameGlob != "":
+		return GlobMatches(m.NameGlob, name)
+	}
+	return true
 }
 
 // ValidateScope trims a mute's fields and checks what it would hide.
 func (m *DriftMute) ValidateScope() error {
-	for _, f := range []*string{&m.AssetType, &m.Provider, &m.AccountID, &m.Region, &m.NamePattern, &m.Reason} {
+	for _, f := range []*string{&m.AssetType, &m.Provider, &m.AccountID, &m.Region, &m.Name, &m.NameMask, &m.NameGlob, &m.Reason} {
 		*f = strings.TrimSpace(*f)
 	}
 	if _, ok := ParseDriftKind(string(m.Kind)); !ok {
@@ -83,12 +96,14 @@ func (m *DriftMute) ValidateScope() error {
 	switch {
 	case m.AssetType == "":
 		return fmt.Errorf("%w: asset_type is required", ErrDriftMuteInvalid)
-	case m.NamePattern != "" && strings.Trim(m.NamePattern, namePatternWild+nameSeparators) == "":
-		return fmt.Errorf("%w: name_pattern names no word; leave it empty to hide every name", ErrDriftMuteInvalid)
+	case countSet(m.Name, m.NameMask, m.NameGlob) > 1:
+		return fmt.Errorf("%w: set at most one of name, name_mask and name_glob", ErrDriftMuteInvalid)
+	case m.NameGlob != "" && strings.Trim(m.NameGlob, "*"+nameSeparators) == "":
+		return fmt.Errorf("%w: name_glob names nothing; leave it empty to hide every name", ErrDriftMuteInvalid)
 	case m.Kind == DriftKindNewExposure && m.AccountID == "":
 		return fmt.Errorf("%w: a mute of new exposures must name its account", ErrDriftMuteInvalid)
-	case len(m.NamePattern) > maxDriftMutePatternLen:
-		return fmt.Errorf("%w: name_pattern is longer than %d characters", ErrDriftMuteInvalid, maxDriftMutePatternLen)
+	case len(m.Name) > maxDriftMutePatternLen || len(m.NameMask) > maxDriftMutePatternLen || len(m.NameGlob) > maxDriftMutePatternLen:
+		return fmt.Errorf("%w: a name field is longer than %d characters", ErrDriftMuteInvalid, maxDriftMutePatternLen)
 	case len([]rune(m.Reason)) > maxDriftMuteReasonRunes:
 		return fmt.Errorf("%w: reason is longer than %d characters", ErrDriftMuteInvalid, maxDriftMuteReasonRunes)
 	case len(m.AssetType) > maxDriftMuteFieldLen || len(m.Provider) > maxDriftMuteFieldLen ||
@@ -114,4 +129,14 @@ func (m *DriftMute) Validate(now time.Time, confirmExposure bool) error {
 		return ErrDriftMuteUnconfirmed
 	}
 	return nil
+}
+
+func countSet(vs ...string) int {
+	n := 0
+	for _, v := range vs {
+		if v != "" {
+			n++
+		}
+	}
+	return n
 }

@@ -22,21 +22,23 @@ func (q *Queries) CountActiveDriftMutes(ctx context.Context) (int64, error) {
 }
 
 const createDriftMute = `-- name: CreateDriftMute :one
-INSERT INTO drift_mutes (kind, asset_type, provider, account_id, region, name_pattern, reason, created_by, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, kind, asset_type, provider, account_id, region, name_pattern, reason, created_by, created_at, expires_at
+INSERT INTO drift_mutes (kind, asset_type, provider, account_id, region, name, name_mask, name_glob, reason, created_by, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, kind, asset_type, provider, account_id, region, name, name_mask, name_glob, reason, created_by, created_at, expires_at
 `
 
 type CreateDriftMuteParams struct {
-	Kind        string
-	AssetType   string
-	Provider    string
-	AccountID   string
-	Region      string
-	NamePattern string
-	Reason      string
-	CreatedBy   string
-	ExpiresAt   time.Time
+	Kind      string
+	AssetType string
+	Provider  string
+	AccountID string
+	Region    string
+	Name      string
+	NameMask  string
+	NameGlob  string
+	Reason    string
+	CreatedBy string
+	ExpiresAt time.Time
 }
 
 func (q *Queries) CreateDriftMute(ctx context.Context, arg CreateDriftMuteParams) (DriftMute, error) {
@@ -46,7 +48,9 @@ func (q *Queries) CreateDriftMute(ctx context.Context, arg CreateDriftMuteParams
 		arg.Provider,
 		arg.AccountID,
 		arg.Region,
-		arg.NamePattern,
+		arg.Name,
+		arg.NameMask,
+		arg.NameGlob,
 		arg.Reason,
 		arg.CreatedBy,
 		arg.ExpiresAt,
@@ -59,7 +63,9 @@ func (q *Queries) CreateDriftMute(ctx context.Context, arg CreateDriftMuteParams
 		&i.Provider,
 		&i.AccountID,
 		&i.Region,
-		&i.NamePattern,
+		&i.Name,
+		&i.NameMask,
+		&i.NameGlob,
 		&i.Reason,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -81,7 +87,7 @@ func (q *Queries) DeleteDriftMute(ctx context.Context, id string) (int64, error)
 }
 
 const listDriftMutes = `-- name: ListDriftMutes :many
-SELECT id, kind, asset_type, provider, account_id, region, name_pattern, reason, created_by, created_at, expires_at FROM drift_mutes ORDER BY created_at DESC, id
+SELECT id, kind, asset_type, provider, account_id, region, name, name_mask, name_glob, reason, created_by, created_at, expires_at FROM drift_mutes WHERE expires_at > now() ORDER BY created_at DESC, id
 `
 
 func (q *Queries) ListDriftMutes(ctx context.Context) ([]DriftMute, error) {
@@ -100,7 +106,9 @@ func (q *Queries) ListDriftMutes(ctx context.Context) ([]DriftMute, error) {
 			&i.Provider,
 			&i.AccountID,
 			&i.Region,
-			&i.NamePattern,
+			&i.Name,
+			&i.NameMask,
+			&i.NameGlob,
 			&i.Reason,
 			&i.CreatedBy,
 			&i.CreatedAt,
@@ -122,5 +130,14 @@ SELECT pg_advisory_xact_lock(hashtext('drift_mutes'))
 
 func (q *Queries) LockDriftMutes(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, lockDriftMutes)
+	return err
+}
+
+const pruneExpiredDriftMutes = `-- name: PruneExpiredDriftMutes :exec
+DELETE FROM drift_mutes WHERE expires_at <= now()
+`
+
+func (q *Queries) PruneExpiredDriftMutes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, pruneExpiredDriftMutes)
 	return err
 }

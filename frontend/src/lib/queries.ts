@@ -1203,7 +1203,7 @@ function invalidateDriftView(qc: QueryClient) {
 // Hide dialog says it before the rule is made.
 export function useDriftMutePreview(since: string, req: DriftMuteRequest, enabled = true) {
   const sp = new URLSearchParams({ since });
-  for (const k of ["asset_type", "kind", "provider", "account_id", "region", "name_pattern"] as const) {
+  for (const k of ["asset_type", "kind", "provider", "account_id", "region", "name", "name_mask", "name_glob"] as const) {
     const v = req[k];
     if (v) sp.set(k, v);
   }

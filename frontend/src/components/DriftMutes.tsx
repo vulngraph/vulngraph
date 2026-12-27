@@ -4,9 +4,12 @@ import type { DriftGroup, DriftMute, DriftMuteRequest } from "../lib/api";
 import { formatDateTime } from "../lib/format";
 import { Button, ErrorNote } from "./ui";
 
+type MuteFields = Pick<DriftMute, "kind" | "asset_type" | "provider" | "account_id" | "region" | "name" | "name_mask" | "name_glob">;
+
 // What a mute hides, in words.
-export function muteScope(m: Pick<DriftMute, "kind" | "asset_type" | "provider" | "account_id" | "region" | "name_pattern">): string {
-  const parts = [m.name_pattern ? `${m.name_pattern} ${m.asset_type}` : `every ${m.asset_type}`];
+export function muteScope(m: MuteFields): string {
+  const named = m.name ? `${m.name} only` : m.name_mask ? `names like ${m.name_mask}` : m.name_glob ? `names matching glob ${m.name_glob}` : "";
+  const parts = [named ? `${m.asset_type} ${named}` : `every ${m.asset_type}`];
   if (m.kind) parts.push(m.kind.replace("_", " "));
   if (m.provider) parts.push(m.provider);
   if (m.account_id) parts.push(`acct ${m.account_id}`);
@@ -14,7 +17,7 @@ export function muteScope(m: Pick<DriftMute, "kind" | "asset_type" | "provider" 
   return parts.join(" · ");
 }
 
-type Scope = "group" | "type_account" | "type";
+type Scope = "group" | "glob" | "type_account" | "type";
 
 // Every rule expires: at most a year, 30 days unless chosen otherwise.
 const EXPIRY_DAYS = ["7", "30", "90", "365"];
@@ -24,7 +27,7 @@ const EXPIRY_DAYS = ["7", "30", "90", "365"];
 // It says how many current changes the rule would hide before it is made.
 export function HideForm({ group, since, onDone }: { group: DriftGroup; since: string; onDone: () => void }) {
   const [scope, setScope] = useState<Scope>("group");
-  const [pattern, setPattern] = useState(group.mute_pattern);
+  const [glob, setGlob] = useState("");
   const [days, setDays] = useState("30");
   const [reason, setReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -32,17 +35,22 @@ export function HideForm({ group, since, onDone }: { group: DriftGroup; since: s
   const exposure = group.kind === "new_exposure";
   const kindWord = group.kind.replace("_", " ");
 
+  const here = { asset_type: group.asset_type, kind: group.kind, provider: group.provider, account_id: group.account_id, region: group.region };
+  // A row is hidden by its mask (equality, never a glob), a group of one by
+  // its exact name; a glob only when a person types one.
   const req: DriftMuteRequest =
     scope === "group"
-      ? { asset_type: group.asset_type, kind: group.kind, provider: group.provider, account_id: group.account_id, region: group.region, name_pattern: pattern }
+      ? group.mute_name ? { ...here, name: group.mute_name } : { ...here, name_mask: group.mute_mask }
+      : scope === "glob"
+        ? { ...here, name_glob: glob }
       : scope === "type_account"
         ? { asset_type: group.asset_type, kind: group.kind, provider: group.provider, account_id: group.account_id }
         : { asset_type: group.asset_type, kind: group.kind };
-  const preview = useDriftMutePreview(since, req);
-  const blocked = exposure && !confirmed;
+  const preview = useDriftMutePreview(since, req, scope !== "glob" || glob.trim() !== "");
+  const blocked = (exposure && !confirmed) || (scope === "glob" && glob.trim() === "");
+  const until = new Date(Date.now() + Number(days) * 24 * 3600 * 1000);
   const submit = () => {
-    const expires = new Date(Date.now() + Number(days) * 24 * 3600 * 1000).toISOString();
-    create.mutate({ ...req, reason, expires_at: expires, ...(exposure ? { confirm_exposure: confirmed } : {}) }, { onSuccess: onDone });
+    create.mutate({ ...req, reason, expires_at: until.toISOString(), ...(exposure ? { confirm_exposure: confirmed } : {}) }, { onSuccess: onDone });
   };
   return (
     <div role="dialog" aria-label="Hide changes" className="glass mb-3 rounded-xl p-4">
@@ -54,9 +62,18 @@ export function HideForm({ group, since, onDone }: { group: DriftGroup; since: s
       <div className="mb-3 space-y-1.5 text-[12px] text-text-2">
         <label className="flex items-center gap-2">
           <input type="radio" name="scope" checked={scope === "group"} onChange={() => setScope("group")} />
-          {group.count === 1 ? "Only" : "Names like"}
-          <input aria-label="Name pattern" value={pattern} onChange={(e) => setPattern(e.target.value)} className="graph-input w-72 py-0.5 font-mono text-[12px]" disabled={scope !== "group"} />
+          {group.mute_name ? (
+            <>Only <span className="font-mono">{group.mute_name}</span></>
+          ) : (
+            <>This row: <span className="font-mono">{group.mute_mask}</span> <span className="text-text-3">(names differing only in digits or ids)</span></>
+          )}
           <span className="text-text-3">in {group.account_id || "any account"}{group.region ? ` · ${group.region}` : ""}</span>
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="scope" checked={scope === "glob"} onChange={() => setScope("glob")} />
+          Names matching a glob
+          <input aria-label="Name glob" placeholder="e.g. acme-*-Role" value={glob} onChange={(e) => setGlob(e.target.value)} className="graph-input w-64 py-0.5 font-mono text-[12px]" disabled={scope !== "glob"} />
+          <span className="text-text-3">(* is any run of characters)</span>
         </label>
         <label className="flex items-center gap-2">
           <input type="radio" name="scope" checked={scope === "type_account"} onChange={() => setScope("type_account")} />
@@ -79,11 +96,12 @@ export function HideForm({ group, since, onDone }: { group: DriftGroup; since: s
         <input aria-label="Reason" placeholder="Why these are routine (optional)" value={reason} onChange={(e) => setReason(e.target.value)} className="graph-input w-80 py-0.5 text-[12px]" />
       </div>
       <div className="text-[11px] text-text-3">
-        Will hide <span className="font-mono text-text-2">{muteScope({ ...req, kind: req.kind ?? "", provider: req.provider ?? "", account_id: req.account_id ?? "", region: req.region ?? "", name_pattern: req.name_pattern ?? "" })}</span>
-        {": "}
+        Will hide <span className="font-mono text-text-2">{muteScope({ ...req, kind: req.kind ?? "", provider: req.provider ?? "", account_id: req.account_id ?? "", region: req.region ?? "", name: req.name ?? "", name_mask: req.name_mask ?? "", name_glob: req.name_glob ?? "" })}</span>
+        {". Matches "}
         <span className="font-medium text-text-2" aria-label="Changes the rule matches">
-          {preview.isError ? "count unavailable" : preview.data ? `${preview.data.complete ? "" : "≥ "}${preview.data.matches.toLocaleString()} change${preview.data.matches !== 1 ? "s" : ""} in the last ${preview.data.since}` : "counting…"}
+          {preview.isError ? "an unknown number of" : preview.data ? `${preview.data.complete ? "" : "≥ "}${preview.data.matches.toLocaleString()}` : "…"}
         </span>
+        {` change${preview.data?.matches === 1 ? "" : "s"} in the current ${preview.data?.since ?? since} window; it keeps hiding matching changes until it expires on ${until.toLocaleDateString()}.`}
       </div>
       {exposure && (
         <label className="mt-2 flex items-center gap-2 text-[12px] text-red">

@@ -582,7 +582,7 @@ export interface paths {
         };
         /**
          * The Drift view — changes in a window grouped, filtered and counted exactly
-         * @description Every change in the window, grouped by kind, asset type, provider, account, region and name pattern (digit and hex runs become *), worst group first; or, with view=flat, the changes themselves; or, with group, exactly the changes that group's count counted. total, hidden, by_kind and the facets are exact over the window when complete is true. A mute rule (/api/drift/mutes) hides matching changes from this view only; hidden says how many, and is never part of total.
+         * @description Every change in the window, grouped by kind, asset type, provider, account, region and name mask (digit and hex runs become #; names that differ in letters never share a row), worst group first; or, with view=flat, the changes themselves; or, with group, exactly the changes that group's count counted. total, hidden, by_kind and the facets are exact over the window when complete is true. A mute rule (/api/drift/mutes) hides matching changes from this view only; hidden says how many, and is never part of total.
          */
         get: operations["getDriftView"];
         put?: never;
@@ -4015,10 +4015,12 @@ export interface components {
             provider: string;
             account_id: string;
             region: string;
-            /** @description The members' shared name pattern (* is any run), or a group of one's own name. */
+            /** @description The members' shared name mask (# is one run of digits or hex, never letters), or a group of one's own name. */
             pattern: string;
-            /** @description What a mute of this group stores: it covers this row's names (and their future siblings) word by word, and a group of one's is that one name. */
-            mute_pattern: string;
+            /** @description A mute of this group: name_mask, matched by equality with each name's own mask; empty for a group of one. */
+            mute_mask: string;
+            /** @description A mute of a group of one: name, that exact name; empty otherwise. */
+            mute_name: string;
             count: number;
             /** @description Open findings over the members whose findings were read. */
             findings_count: number;
@@ -4043,6 +4045,8 @@ export interface components {
         DriftView: {
             /** @description The preset the window was read for, e.g. 24h. */
             since: string;
+            /** @description For an account-limited caller: changes whose account is not known (no inventory row), not listed and not counted elsewhere. 0 otherwise. */
+            unknown_account: number;
             /** @description False when a kind held more than window_ceiling changes or a read stopped making progress: every count then covers what was read and is a lower bound, never the total. */
             complete: boolean;
             /** @description The most changes one window read holds. */
@@ -4081,7 +4085,9 @@ export interface components {
             provider: string;
             account_id: string;
             region: string;
-            name_pattern: string;
+            name: string;
+            name_mask: string;
+            name_glob: string;
             reason: string;
             created_by: string;
             /** Format: date-time */
@@ -4104,8 +4110,12 @@ export interface components {
             provider?: string;
             account_id?: string;
             region?: string;
-            /** @description A group's mute_pattern: it covers names word by word, a * word standing for one word. Empty matches every name. */
-            name_pattern?: string;
+            /** @description An exact asset name (a group's mute_name). */
+            name?: string;
+            /** @description A row mask (a group's mute_mask): hides the names whose own mask is exactly this one. Not a glob. */
+            name_mask?: string;
+            /** @description A glob a person types; * is any run. At most one of name, name_mask and name_glob. */
+            name_glob?: string;
             reason?: string;
             /**
              * Format: date-time
@@ -9068,7 +9078,9 @@ export interface operations {
                 provider?: string;
                 account_id?: string;
                 region?: string;
-                name_pattern?: string;
+                name?: string;
+                name_mask?: string;
+                name_glob?: string;
             };
             header?: never;
             path?: never;

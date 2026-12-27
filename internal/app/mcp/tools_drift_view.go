@@ -45,7 +45,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 		Name:        toolSummarizeDrift,
 		Annotations: annRead,
 		Description: "The Drift page over MCP: inventory changes in a lookback window grouped by kind, asset type, provider, account, region and name pattern " +
-			"(digit and hex runs become *, e.g. vol-*, ip-*.us-east-*.compute.internal), worst group first, as GET /api/drift/view. since is rounded up to 1h, 6h, 24h, 72h, 168h or 720h (the response's since). " +
+			"(only generated characters are masked: digit and hex runs become #, e.g. vol-#, ip-#.us-east-#.compute.internal; names that differ in letters never share a row), worst group first, as GET /api/drift/view. since is rounded up to 1h, 6h, 24h, 72h, 168h or 720h (the response's since). " +
 			"total is the exact number of changes matching the filters that no mute hides; hidden is how many matching changes a mute hides, never part of total; mute_hits splits hidden by rule. show_hidden lists the hidden ones too (each with hidden_by), and by_kind, facets, groups_total and events_total then count them. " +
 			"by_kind and facets count every value with the other filters applied. complete false means a kind held more than window_ceiling changes or a read stopped early: every count is then a lower bound, never the total. " +
 			"has_findings keeps changes whose findings were not read (findings_known false). A group's members (group) are exactly the changes its count counts. " +
@@ -106,8 +106,9 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 	h.register(tool{
 		Name:        toolMuteDrift,
 		Annotations: annWrite,
-		Description: "Add a Drift view mute rule: hide changes of asset_type (required), optionally narrowed by kind, provider, account_id, region and name_pattern " +
-			"(take it from a summarize_drift group's mute_pattern: it covers that row's names and their siblings word by word, and a group of one's pattern is that one name). " +
+		Description: "Add a Drift view mute rule: hide changes of asset_type (required), optionally narrowed by kind, provider, account_id, region and at most one of: " +
+			"name (an exact asset name: a summarize_drift group's mute_name), name_mask (a group's mute_mask: the names whose own mask is exactly that one, never a glob, so web# never covers webadmin) " +
+			"or name_glob (a glob you type, * is any run). " +
 			"A rule without a kind never hides a new exposure; a rule of kind new_exposure needs account_id and confirm_exposure true. " +
 			"It hides from the Drift view only, never a finding, score or alert, and the view keeps counting what it hides. Every rule expires: expires_at (RFC 3339, within 365 days) defaults to 30 days. " +
 			"dry_run true stores nothing and returns matches, how many of the 24h window's changes the rule would hide. Admin only.",
@@ -117,7 +118,9 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			"provider":         strProp("optional provider"),
 			"account_id":       strProp("optional account id"),
 			"region":           strProp("optional region"),
-			"name_pattern":     strProp("optional glob matched against the asset name"),
+			"name":             strProp("optional exact asset name (a group's mute_name)"),
+			"name_mask":        strProp("optional name mask (a group's mute_mask), matched by equality"),
+			"name_glob":        strProp("optional glob, * is any run"),
 			"reason":           strProp("why these changes are routine"),
 			"expires_at":       strProp("optional RFC 3339 time the rule stops hiding (default 30 days, at most 365)"),
 			"confirm_exposure": boolProp("required true for a rule of kind new_exposure"),
@@ -131,7 +134,8 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			req := asset.DriftMuteRequest{
 				Kind: strArg(args, "kind"), AssetType: strArg(args, "asset_type"), Provider: strArg(args, "provider"),
 				AccountID: strArg(args, "account_id"), Region: strArg(args, "region"),
-				NamePattern: strArg(args, "name_pattern"), Reason: strArg(args, "reason"),
+				Name: strArg(args, "name"), NameMask: strArg(args, "name_mask"), NameGlob: strArg(args, "name_glob"),
+				Reason: strArg(args, "reason"),
 			}
 			confirm, err := optionalBool(args, "confirm_exposure")
 			if err != nil {

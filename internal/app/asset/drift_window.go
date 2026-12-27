@@ -34,6 +34,9 @@ const (
 	driftWindowTTL     = 30 * time.Second
 	driftWindowTimeout = 60 * time.Second
 	driftWindowCached  = 8
+	// driftCacheEvents caps the changes held across cached windows: past it
+	// the older windows go, whatever their age.
+	driftCacheEvents = 2 * DriftWindowCeiling
 )
 
 // ErrDriftContextUnread: the ClickHouse context of some changes could not be
@@ -146,8 +149,10 @@ func (s *DriftSource) readKind(ctx context.Context, since time.Duration, kind Dr
 	}
 }
 
-// store caches a window. Lookbacks are presets, and stale entries go on every
-// store, so the cache never holds more than driftWindowCached of them.
+// store caches a window. Lookbacks are presets, stale entries go on every
+// store, and older windows go while the cache holds more than
+// driftCacheEvents changes, so it never holds more than driftWindowCached
+// windows or (the new one aside) driftCacheEvents changes.
 func (s *DriftSource) store(w DriftWindow) {
 	now := s.clock()
 	s.mu.Lock()
@@ -159,6 +164,21 @@ func (s *DriftSource) store(w DriftWindow) {
 		if now().Sub(old.ReadAt) >= driftWindowTTL || len(s.windows) >= driftWindowCached {
 			delete(s.windows, k)
 		}
+	}
+	held := 0
+	for _, old := range s.windows {
+		held += len(old.Events)
+	}
+	for held+len(w.Events) > driftCacheEvents && len(s.windows) > 0 {
+		var oldest time.Duration
+		first := true
+		for k, old := range s.windows {
+			if first || old.ReadAt.Before(s.windows[oldest].ReadAt) {
+				oldest, first = k, false
+			}
+		}
+		held -= len(s.windows[oldest].Events)
+		delete(s.windows, oldest)
 	}
 	s.windows[w.Since] = w
 }

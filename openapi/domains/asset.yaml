@@ -308,7 +308,7 @@ components:
         summary: The Drift view — changes in a window grouped, filtered and counted exactly
         description: >-
           Every change in the window, grouped by kind, asset type, provider, account, region and name
-          pattern (digit and hex runs become *), worst group first; or, with view=flat, the changes
+          mask (digit and hex runs become #; names that differ in letters never share a row), worst group first; or, with view=flat, the changes
           themselves; or, with group, exactly the changes that group's count counted. total, hidden,
           by_kind and the facets are exact over the window when complete is true. A mute rule
           (/api/drift/mutes) hides matching changes from this view only; hidden says how many, and is
@@ -385,7 +385,9 @@ components:
           - { name: provider, in: query, schema: { type: string } }
           - { name: account_id, in: query, schema: { type: string } }
           - { name: region, in: query, schema: { type: string } }
-          - { name: name_pattern, in: query, schema: { type: string } }
+          - { name: name, in: query, schema: { type: string } }
+          - { name: name_mask, in: query, schema: { type: string } }
+          - { name: name_glob, in: query, schema: { type: string } }
         responses:
           '200':
             description: The count, other rules and filters aside.
@@ -963,9 +965,10 @@ components:
         count: { type: integer }
     DriftView:
       type: object
-      required: [since, complete, window_ceiling, scanned, total, hidden, by_kind, facets, groups, groups_total, events, events_total, mute_hits]
+      required: [since, unknown_account, complete, window_ceiling, scanned, total, hidden, by_kind, facets, groups, groups_total, events, events_total, mute_hits]
       properties:
         since: { type: string, description: 'The preset the window was read for, e.g. 24h.' }
+        unknown_account: { type: integer, description: 'For an account-limited caller: changes whose account is not known (no inventory row), not listed and not counted elsewhere. 0 otherwise.' }
         complete: { type: boolean, description: 'False when a kind held more than window_ceiling changes or a read stopped making progress: every count then covers what was read and is a lower bound, never the total.' }
         window_ceiling: { type: integer, description: The most changes one window read holds. }
         scanned: { type: integer, description: Changes in the window before any filter. }
@@ -1005,7 +1008,7 @@ components:
             hidden_by: { type: string, description: 'The mute that hides this change; absent when none does.' }
     DriftGroup:
       type: object
-      required: [key, kind, asset_type, provider, account_id, region, pattern, mute_pattern, count, findings_count, findings_unknown, max_score, score_unknown, hidden, first_detected, last_detected, sample]
+      required: [key, kind, asset_type, provider, account_id, region, pattern, mute_mask, mute_name, count, findings_count, findings_unknown, max_score, score_unknown, hidden, first_detected, last_detected, sample]
       properties:
         key: { type: string, description: Opaque; pass as group to list the members. }
         kind: { type: string, enum: [new_asset, new_exposure, removed_exposure, changed] }
@@ -1013,8 +1016,9 @@ components:
         provider: { type: string }
         account_id: { type: string }
         region: { type: string }
-        pattern: { type: string, description: "The members' shared name pattern (* is any run), or a group of one's own name." }
-        mute_pattern: { type: string, description: "What a mute of this group stores: it covers this row's names (and their future siblings) word by word, and a group of one's is that one name." }
+        pattern: { type: string, description: "The members' shared name mask (# is one run of digits or hex, never letters), or a group of one's own name." }
+        mute_mask: { type: string, description: "A mute of this group: name_mask, matched by equality with each name's own mask; empty for a group of one." }
+        mute_name: { type: string, description: "A mute of a group of one: name, that exact name; empty otherwise." }
         count: { type: integer }
         findings_count: { type: integer, description: Open findings over the members whose findings were read. }
         findings_unknown: { type: integer, description: 'Members whose findings were not read; non-zero makes findings_count a lower bound.' }
@@ -1033,13 +1037,15 @@ components:
         provider: { type: string }
         account_id: { type: string }
         region: { type: string }
-        name_pattern: { type: string, description: "A group's mute_pattern: it covers names word by word, a * word standing for one word. Empty matches every name." }
+        name: { type: string, description: "An exact asset name (a group's mute_name)." }
+        name_mask: { type: string, description: "A row mask (a group's mute_mask): hides the names whose own mask is exactly this one. Not a glob." }
+        name_glob: { type: string, description: "A glob a person types; * is any run. At most one of name, name_mask and name_glob." }
         reason: { type: string }
         expires_at: { type: string, format: date-time, description: 'When the rule stops hiding, within 365 days; absent is 30 days from now.' }
         confirm_exposure: { type: boolean, description: 'Required true for a rule of kind new_exposure.' }
     DriftMute:
       type: object
-      required: [id, kind, asset_type, provider, account_id, region, name_pattern, reason, created_by, created_at, expires_at, expired]
+      required: [id, kind, asset_type, provider, account_id, region, name, name_mask, name_glob, reason, created_by, created_at, expires_at, expired]
       properties:
         id: { type: string }
         kind: { type: string }
@@ -1047,7 +1053,9 @@ components:
         provider: { type: string }
         account_id: { type: string }
         region: { type: string }
-        name_pattern: { type: string }
+        name: { type: string }
+        name_mask: { type: string }
+        name_glob: { type: string }
         reason: { type: string }
         created_by: { type: string }
         created_at: { type: string, format: date-time }

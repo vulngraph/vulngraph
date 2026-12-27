@@ -61,23 +61,26 @@ type DriftMuteHit struct {
 // Hidden do not change. ByKind and the facets count with every filter applied
 // but their own, so each value's count is what choosing it would list.
 // MuteHits splits Hidden by rule: it uses the same filters, so it sums to
-// Hidden.
+// Hidden. UnknownAccount counts, for an account-limited caller, the changes
+// whose account is not known (no ClickHouse row), which it is not shown but
+// is told of.
 type DriftView struct {
-	Since       time.Duration
-	Complete    bool
-	Scanned     int
-	Total       int
-	Hidden      int
-	ByKind      []DriftFacet
-	Providers   []DriftFacet
-	Accounts    []DriftFacet
-	Regions     []DriftFacet
-	AssetTypes  []DriftFacet
-	Groups      []DriftGroup
-	GroupsTotal int
-	Events      []DriftViewEvent
-	EventsTotal int
-	MuteHits    []DriftMuteHit
+	Since          time.Duration
+	UnknownAccount int
+	Complete       bool
+	Scanned        int
+	Total          int
+	Hidden         int
+	ByKind         []DriftFacet
+	Providers      []DriftFacet
+	Accounts       []DriftFacet
+	Regions        []DriftFacet
+	AssetTypes     []DriftFacet
+	Groups         []DriftGroup
+	GroupsTotal    int
+	Events         []DriftViewEvent
+	EventsTotal    int
+	MuteHits       []DriftMuteHit
 }
 
 // Drift view paging bounds.
@@ -201,6 +204,10 @@ func buildDriftView(w DriftWindow, mutes []DriftMute, q DriftViewQuery, now time
 	var hiddenBy []string
 	view := DriftView{Since: w.Since, Complete: w.Complete}
 	for _, e := range w.Events {
+		if q.InScope != nil && e.AccountID == "" {
+			view.UnknownAccount++
+			continue
+		}
 		if q.InScope != nil && !q.InScope(e.AccountID) {
 			continue
 		}
@@ -244,6 +251,11 @@ func buildDriftView(w DriftWindow, mutes []DriftMute, q DriftViewQuery, now time
 	view.Regions = driftFacetList(facetCounts[dimRegion])
 	view.AssetTypes = driftFacetList(facetCounts[dimType])
 	for _, m := range active {
+		// An account-limited caller is told only of the rules that hide
+		// something of its own.
+		if q.InScope != nil && hits[m.ID] == 0 {
+			continue
+		}
 		view.MuteHits = append(view.MuteHits, DriftMuteHit{ID: m.ID, Hidden: hits[m.ID]})
 	}
 

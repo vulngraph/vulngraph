@@ -107,7 +107,7 @@ func TestBuildDriftView_MutesHideAndAreCounted(t *testing.T) {
 	future := viewNow.Add(time.Hour)
 	past := viewNow.Add(-time.Hour)
 	mutes := []DriftMute{
-		{ID: "m-vol", AssetType: "ebs_volume", NamePattern: "vol-*", ExpiresAt: future},
+		{ID: "m-vol", AssetType: "ebs_volume", NameMask: "vol-#", ExpiresAt: future},
 		{ID: "m-old", AssetType: "ec2_instance", ExpiresAt: past},
 	}
 	v := buildDriftView(viewWindow(), mutes, DriftViewQuery{}, viewNow)
@@ -120,6 +120,13 @@ func TestBuildDriftView_MutesHideAndAreCounted(t *testing.T) {
 	v = buildDriftView(viewWindow(), mutes, DriftViewQuery{Regions: []string{"eu-west-1"}}, viewNow)
 	require.Equal(t, 0, v.Hidden, "hidden counts only the changes the filters match")
 	require.Equal(t, []DriftMuteHit{{ID: "m-vol", Hidden: 0}}, v.MuteHits, "mute_hits uses the header's filters, so it sums to hidden")
+
+	// A scoped caller is told how many changes have no known account.
+	w := viewWindow()
+	w.Events = append(w.Events, DriftEvent{Kind: DriftKindNewAsset, AssetID: "orphan", AssetType: ""})
+	v = buildDriftView(w, nil, DriftViewQuery{InScope: func(string) bool { return true }}, viewNow)
+	require.Equal(t, 1, v.UnknownAccount)
+	require.Equal(t, 53, v.Total)
 
 	// Showing the hidden ones lists them; total and hidden never overlap.
 	v = buildDriftView(viewWindow(), mutes, DriftViewQuery{ShowHidden: true, Flat: true, Limit: 500}, viewNow)
@@ -153,8 +160,11 @@ func TestDriftMuteMatches(t *testing.T) {
 	}{
 		"whole type":                    {DriftMute{AssetType: "ebs_volume"}, vol, true},
 		"other type":                    {DriftMute{AssetType: "iam_role"}, vol, false},
-		"pattern":                       {DriftMute{AssetType: "ebs_volume", NamePattern: "vol-*"}, vol, true},
-		"pattern miss":                  {DriftMute{AssetType: "ebs_volume", NamePattern: "snap-*"}, vol, false},
+		"mask":                          {DriftMute{AssetType: "ebs_volume", NameMask: "vol-#"}, vol, true},
+		"exact name":                    {DriftMute{AssetType: "ebs_volume", Name: "vol-0abc123def"}, vol, true},
+		"exact name miss":               {DriftMute{AssetType: "ebs_volume", Name: "vol-0abc123dee"}, vol, false},
+		"glob":                          {DriftMute{AssetType: "ebs_volume", NameGlob: "vol-*"}, vol, true},
+		"mask miss":                     {DriftMute{AssetType: "ebs_volume", NameMask: "snap-#"}, vol, false},
 		"account":                       {DriftMute{AssetType: "ebs_volume", AccountID: "111111111111"}, vol, true},
 		"other account":                 {DriftMute{AssetType: "ebs_volume", AccountID: "999999999999"}, vol, false},
 		"region":                        {DriftMute{AssetType: "ebs_volume", Region: "eu-west-1"}, vol, false},
@@ -162,7 +172,7 @@ func TestDriftMuteMatches(t *testing.T) {
 		"kind":                          {DriftMute{AssetType: "ebs_volume", Kind: DriftKindChanged}, vol, false},
 		"no kind never hides exposure":  {DriftMute{AssetType: "ebs_volume"}, exposed, false},
 		"exposure only when named":      {DriftMute{AssetType: "ebs_volume", Kind: DriftKindNewExposure}, exposed, true},
-		"nameless asset matches its id": {DriftMute{AssetType: "ebs_volume", NamePattern: "id-*"}, DriftEvent{Kind: DriftKindNewAsset, AssetType: "ebs_volume", AssetID: "id-1"}, true},
+		"nameless asset matches its id": {DriftMute{AssetType: "ebs_volume", NameMask: "id-#"}, DriftEvent{Kind: DriftKindNewAsset, AssetType: "ebs_volume", AssetID: "id-1"}, true},
 	} {
 		require.Equal(t, tc.want, tc.m.Matches(tc.e), name)
 	}
@@ -219,14 +229,15 @@ func TestDriftMuteValidate(t *testing.T) {
 		want    error
 	}{
 		"type only":          {DriftMute{AssetType: "ebs_volume", ExpiresAt: soon}, false, nil},
-		"full":               {DriftMute{AssetType: "iam_role", Kind: DriftKindNewAsset, AccountID: "111111111111", NamePattern: "acme-*-Role", ExpiresAt: soon}, false, nil},
-		"no type":            {DriftMute{NamePattern: "vol-*", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"full":               {DriftMute{AssetType: "iam_role", Kind: DriftKindNewAsset, AccountID: "111111111111", NameGlob: "acme-*-Role", ExpiresAt: soon}, false, nil},
+		"no type":            {DriftMute{NameMask: "vol-#", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
 		"bad kind":           {DriftMute{AssetType: "ebs_volume", Kind: "exposed", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
 		"no expiry":          {DriftMute{AssetType: "ebs_volume"}, false, ErrDriftMuteInvalid},
 		"expired":            {DriftMute{AssetType: "ebs_volume", ExpiresAt: gone}, false, ErrDriftMuteInvalid},
 		"over a year":        {DriftMute{AssetType: "ebs_volume", ExpiresAt: late}, false, ErrDriftMuteInvalid},
-		"pattern too big":    {DriftMute{AssetType: "ebs_volume", NamePattern: long, ExpiresAt: soon}, false, ErrDriftMuteInvalid},
-		"only wildcards":     {DriftMute{AssetType: "ebs_volume", NamePattern: "*-*", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"pattern too big":    {DriftMute{AssetType: "ebs_volume", NameGlob: long, ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"only wildcards":     {DriftMute{AssetType: "ebs_volume", NameGlob: "*-*", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"two name fields":    {DriftMute{AssetType: "ebs_volume", Name: "a", NameMask: "a-#", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
 		"exposure anywhere":  {DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, ExpiresAt: soon}, true, ErrDriftMuteInvalid},
 		"exposure unconfirm": {DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, AccountID: "111111111111", ExpiresAt: soon}, false, ErrDriftMuteUnconfirmed},
 		"exposure confirmed": {DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, AccountID: "111111111111", ExpiresAt: soon}, true, nil},
@@ -252,5 +263,5 @@ func TestBuildDriftView_ScopedMuteHits(t *testing.T) {
 		{ID: "any", AssetType: "load_balancer", ExpiresAt: soon},
 	}
 	v := buildDriftView(viewWindow(), mutes, DriftViewQuery{InScope: func(a string) bool { return a == "222222222222" }}, viewNow)
-	require.Equal(t, []DriftMuteHit{{ID: "mine", Hidden: 20}, {ID: "any", Hidden: 0}}, v.MuteHits)
+	require.Equal(t, []DriftMuteHit{{ID: "mine", Hidden: 20}}, v.MuteHits, "a rule hiding nothing of the caller's is not named")
 }

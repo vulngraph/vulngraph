@@ -14,19 +14,20 @@ import (
 // progress, and every count covers what was read: a lower bound, never the
 // window's total.
 type DriftViewResponse struct {
-	Since         string                 `json:"since"`
-	Complete      bool                   `json:"complete"`
-	WindowCeiling int                    `json:"window_ceiling"`
-	Scanned       int                    `json:"scanned"`
-	Total         int                    `json:"total"`
-	Hidden        int                    `json:"hidden"`
-	ByKind        []DriftFacetResponse   `json:"by_kind"`
-	Facets        DriftFacetsResponse    `json:"facets"`
-	Groups        []DriftGroupResponse   `json:"groups"`
-	GroupsTotal   int                    `json:"groups_total"`
-	Events        []DriftViewEventWire   `json:"events"`
-	EventsTotal   int                    `json:"events_total"`
-	MuteHits      []DriftMuteHitResponse `json:"mute_hits"`
+	Since          string                 `json:"since"`
+	UnknownAccount int                    `json:"unknown_account"`
+	Complete       bool                   `json:"complete"`
+	WindowCeiling  int                    `json:"window_ceiling"`
+	Scanned        int                    `json:"scanned"`
+	Total          int                    `json:"total"`
+	Hidden         int                    `json:"hidden"`
+	ByKind         []DriftFacetResponse   `json:"by_kind"`
+	Facets         DriftFacetsResponse    `json:"facets"`
+	Groups         []DriftGroupResponse   `json:"groups"`
+	GroupsTotal    int                    `json:"groups_total"`
+	Events         []DriftViewEventWire   `json:"events"`
+	EventsTotal    int                    `json:"events_total"`
+	MuteHits       []DriftMuteHitResponse `json:"mute_hits"`
 }
 
 // DriftFacetResponse is one filter value and its count.
@@ -52,7 +53,8 @@ type DriftGroupResponse struct {
 	AccountID       string     `json:"account_id"`
 	Region          string     `json:"region"`
 	Pattern         string     `json:"pattern"`
-	MutePattern     string     `json:"mute_pattern"`
+	MuteMask        string     `json:"mute_mask"`
+	MuteName        string     `json:"mute_name"`
 	Count           int        `json:"count"`
 	FindingsCount   int        `json:"findings_count"`
 	FindingsUnknown int        `json:"findings_unknown"`
@@ -78,18 +80,20 @@ type DriftMuteHitResponse struct {
 
 // DriftMuteResponse is one mute rule.
 type DriftMuteResponse struct {
-	ID          string    `json:"id"`
-	Kind        DriftKind `json:"kind"`
-	AssetType   string    `json:"asset_type"`
-	Provider    string    `json:"provider"`
-	AccountID   string    `json:"account_id"`
-	Region      string    `json:"region"`
-	NamePattern string    `json:"name_pattern"`
-	Reason      string    `json:"reason"`
-	CreatedBy   string    `json:"created_by"`
-	CreatedAt   time.Time `json:"created_at"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	Expired     bool      `json:"expired"`
+	ID        string    `json:"id"`
+	Kind      DriftKind `json:"kind"`
+	AssetType string    `json:"asset_type"`
+	Provider  string    `json:"provider"`
+	AccountID string    `json:"account_id"`
+	Region    string    `json:"region"`
+	Name      string    `json:"name"`
+	NameMask  string    `json:"name_mask"`
+	NameGlob  string    `json:"name_glob"`
+	Reason    string    `json:"reason"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Expired   bool      `json:"expired"`
 }
 
 // DriftMutePreviewResponse is how many of the window's changes a mute would
@@ -124,7 +128,7 @@ func facetResponses(fs []DriftFacet) []DriftFacetResponse {
 // ToDriftViewResponse shapes a view for the wire.
 func ToDriftViewResponse(v DriftView) DriftViewResponse {
 	out := DriftViewResponse{
-		Since: sinceLabel(v.Since), Complete: v.Complete, WindowCeiling: DriftWindowCeiling, Scanned: v.Scanned, Total: v.Total, Hidden: v.Hidden,
+		Since: sinceLabel(v.Since), UnknownAccount: v.UnknownAccount, Complete: v.Complete, WindowCeiling: DriftWindowCeiling, Scanned: v.Scanned, Total: v.Total, Hidden: v.Hidden,
 		ByKind: facetResponses(v.ByKind),
 		Facets: DriftFacetsResponse{
 			Providers: facetResponses(v.Providers), Accounts: facetResponses(v.Accounts),
@@ -150,7 +154,7 @@ func ToDriftViewResponse(v DriftView) DriftViewResponse {
 func ToDriftMuteResponse(m DriftMute, expired bool) DriftMuteResponse {
 	return DriftMuteResponse{
 		ID: m.ID, Kind: m.Kind, AssetType: m.AssetType, Provider: m.Provider, AccountID: m.AccountID,
-		Region: m.Region, NamePattern: m.NamePattern, Reason: m.Reason, CreatedBy: m.CreatedBy,
+		Region: m.Region, Name: m.Name, NameMask: m.NameMask, NameGlob: m.NameGlob, Reason: m.Reason, CreatedBy: m.CreatedBy,
 		CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt, Expired: expired,
 	}
 }

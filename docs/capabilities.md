@@ -844,9 +844,8 @@ green run is one draw from a non-deterministic model, not a pass rate. No result
 for any model.
 
 The Drift page groups a window's changes by kind, asset type, provider, account, region and a name
-pattern (digit and hex runs become `*`; a word that varies merges too, but only when its values carry
-digits, or when eight or more otherwise equal templated names differ in it, such as the tenant in a per-tenant
-role, so `prod`, `stress` and `load` stay apart), so churn reads as one row with its count, open findings and
+mask: only generated characters are masked (digit and hex runs become `#`), so names that differ in letters,
+such as `prod` and `stress` or one tenant and another, never share a row, and churn reads as one row with its count, open findings and
 worst risk. Every count is the server's exact count over the window, read kind by kind (up to 20,000 changes
 of a kind; more says the counts are lower bounds), so first sightings never push out a new exposure. The
 estate overview counts the same window. Hide rules (`/api/drift/mutes`, admin only, or `mute_drift` over MCP)

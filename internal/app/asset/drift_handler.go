@@ -178,7 +178,9 @@ type DriftMuteRequest struct {
 	Provider        string     `json:"provider"`
 	AccountID       string     `json:"account_id"`
 	Region          string     `json:"region"`
-	NamePattern     string     `json:"name_pattern"`
+	Name            string     `json:"name"`
+	NameMask        string     `json:"name_mask"`
+	NameGlob        string     `json:"name_glob"`
 	Reason          string     `json:"reason"`
 	ExpiresAt       *time.Time `json:"expires_at"`
 	ConfirmExposure bool       `json:"confirm_exposure"`
@@ -188,7 +190,7 @@ type DriftMuteRequest struct {
 func (req DriftMuteRequest) Mute() DriftMute {
 	m := DriftMute{
 		Kind: DriftKind(req.Kind), AssetType: req.AssetType, Provider: req.Provider, AccountID: req.AccountID,
-		Region: req.Region, NamePattern: req.NamePattern, Reason: req.Reason,
+		Region: req.Region, Name: req.Name, NameMask: req.NameMask, NameGlob: req.NameGlob, Reason: req.Reason,
 	}
 	if req.ExpiresAt != nil {
 		m.ExpiresAt = *req.ExpiresAt
@@ -208,7 +210,8 @@ func (h *DriftHandler) PreviewMute(w http.ResponseWriter, r *http.Request) {
 	}
 	m := DriftMute{
 		Kind: DriftKind(v.Get("kind")), AssetType: v.Get("asset_type"), Provider: v.Get("provider"),
-		AccountID: v.Get("account_id"), Region: v.Get("region"), NamePattern: v.Get("name_pattern"),
+		AccountID: v.Get("account_id"), Region: v.Get("region"),
+		Name: v.Get("name"), NameMask: v.Get("name_mask"), NameGlob: v.Get("name_glob"),
 	}
 	p, err := h.view.PreviewMute(r.Context(), since, m, nil)
 	switch {
@@ -228,7 +231,7 @@ func (h *DriftHandler) PreviewMute(w http.ResponseWriter, r *http.Request) {
 func (h *DriftHandler) CreateMute(w http.ResponseWriter, r *http.Request) {
 	var req DriftMuteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with asset_type and optional kind, provider, account_id, region, name_pattern, reason, expires_at (RFC 3339) and confirm_exposure"))
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with asset_type and optional kind, provider, account_id, region, one of name, name_mask and name_glob, reason, expires_at (RFC 3339) and confirm_exposure"))
 		return
 	}
 	m, err := h.view.CreateMute(r.Context(), req.Mute(), driftActor(r.Context()), req.ConfirmExposure)

@@ -37,7 +37,7 @@ type Ev = typeof ev & Record<string, unknown>;
 function group(sample: Ev, over: Record<string, unknown> = {}) {
   return {
     key: `k-${sample.asset_id}`, kind: sample.kind, asset_type: sample.asset_type, provider: sample.provider,
-    account_id: sample.account_id, region: sample.region, pattern: sample.asset_name, mute_pattern: sample.asset_name,
+    account_id: sample.account_id, region: sample.region, pattern: sample.asset_name, mute_mask: "", mute_name: sample.asset_name,
     count: 1, findings_count: sample.findings_count, findings_unknown: sample.findings_known ? 0 : 1,
     max_score: sample.max_score, score_unknown: sample.score_known ? 0 : 1, hidden: 0,
     first_detected: sample.detected_at, last_detected: sample.detected_at, sample, ...over,
@@ -45,7 +45,7 @@ function group(sample: Ev, over: Record<string, unknown> = {}) {
 }
 
 const volumes = group({ ...ev, asset_id: "vol-0abc", asset_name: "vol-0abc", asset_type: "ebs_volume", findings_count: 3, max_score: 24 }, {
-  key: "k-vols", pattern: "vol-*", mute_pattern: "vol-*", count: 47, findings_count: 47,
+  key: "k-vols", pattern: "vol-#", mute_mask: "vol-#", mute_name: "", count: 47, findings_count: 47,
 });
 
 function view(over: Record<string, unknown> = {}) {
@@ -76,7 +76,7 @@ test("churn collapses into one counted row, with exact totals and a labelled ris
   server.use(meHandler("viewer"), serveView(() => view()));
   renderApp("/investigate/drift");
 
-  expect(await screen.findByText("vol-*")).toBeInTheDocument();
+  expect(await screen.findByText("vol-#")).toBeInTheDocument();
   expect(screen.getByText("ebs_volume first seen")).toBeInTheDocument();
   expect(screen.getByText("risk 24")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /First seen 48/ })).toBeInTheDocument();
@@ -99,7 +99,7 @@ test("expanding a group lists its members, and a member opens the asset slide-ov
   );
   renderApp("/investigate/drift");
 
-  fireEvent.click(await screen.findByText("vol-*"));
+  fireEvent.click(await screen.findByText("vol-#"));
   expect(await screen.findByText("web")).toBeInTheDocument();
   expect(requests.some((sp) => sp.get("group") === "k-vols" && sp.get("view") === "flat")).toBe(true);
 
@@ -129,7 +129,7 @@ test("the URL's filters reach the server on load", async () => {
   const requests: URLSearchParams[] = [];
   server.use(meHandler("viewer"), serveView(() => view(), requests));
   renderApp("/investigate/drift?since=168h&kind=new_exposure&account=111111111111&exposed=true&q=bastion");
-  await screen.findByText("vol-*");
+  await screen.findByText("vol-#");
   const sp = requests[0];
   expect(sp.get("since")).toBe("168h");
   expect(sp.get("kind")).toBe("new_exposure");
@@ -145,14 +145,14 @@ test("hidden changes are counted on the page and can be shown", async () => {
     serveView(() => view({ hidden: 12, mute_hits: [{ id: "m1", hidden: 12 }] }), requests),
     http.get("/api/drift/mutes", () => HttpResponse.json({ mutes: [{
       id: "m1", kind: "new_asset", asset_type: "ebs_snapshot", provider: "", account_id: "111111111111", region: "",
-      name_pattern: "snap-*", reason: "backups", created_by: "admin@acme.test", created_at: "2026-06-14T00:00:00Z",
+      name: "", name_mask: "snap-#", name_glob: "", reason: "backups", created_by: "admin@acme.test", created_at: "2026-06-14T00:00:00Z",
       expires_at: null, expired: false,
     }] })),
   );
   renderApp("/investigate/drift");
 
   fireEvent.click(await screen.findByRole("button", { name: /Hidden \(12\)/ }));
-  expect(await screen.findByText(/snap-\* ebs_snapshot/)).toBeInTheDocument();
+  expect(await screen.findByText(/ebs_snapshot names like snap-#/)).toBeInTheDocument();
   expect(screen.getByText("backups")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
 
@@ -177,24 +177,27 @@ test("an admin hides a group with a rule the server stores, seeing what it cover
   );
   renderApp("/investigate/drift");
 
-  await screen.findByText("vol-*");
+  await screen.findByText("vol-#");
   fireEvent.click(screen.getAllByRole("button", { name: "Hide…" })[0]);
   const dialog = screen.getByRole("dialog", { name: "Hide changes" });
   expect(within(dialog).getByText(/Findings, scores and alerts are untouched/)).toBeInTheDocument();
-  expect(await within(dialog).findByText("47 changes in the last 24h")).toBeInTheDocument();
-  expect(previews[0].get("name_pattern")).toBe("vol-*");
+  expect(await within(dialog).findByText("47")).toBeInTheDocument();
+  expect(within(dialog).getByText(/in the current 24h window; it keeps hiding matching changes until it expires/)).toBeInTheDocument();
+  expect(previews[0].get("name_mask")).toBe("vol-#");
+  expect(previews[0].get("name_glob")).toBeNull();
   expect(within(dialog).queryByRole("option", { name: "Never" })).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Hide" }));
 
   await waitFor(() => expect(posted).toBeDefined());
-  expect(posted).toMatchObject({ asset_type: "ebs_volume", kind: "new_asset", account_id: "111111111111", region: "us-east-2", name_pattern: "vol-*" });
+  expect(posted).toMatchObject({ asset_type: "ebs_volume", kind: "new_asset", account_id: "111111111111", region: "us-east-2", name_mask: "vol-#" });
+  expect(posted?.name_glob).toBeUndefined();
   expect(typeof posted?.expires_at).toBe("string");
 });
 
 test("a viewer is not offered to hide", async () => {
   server.use(meHandler("viewer"), serveView(() => view()));
   renderApp("/investigate/drift");
-  await screen.findByText("vol-*");
+  await screen.findByText("vol-#");
   expect(screen.queryByRole("button", { name: "Hide…" })).not.toBeInTheDocument();
 });
 
@@ -285,4 +288,24 @@ test("the total never counts the hidden changes it shows", async () => {
   renderApp("/investigate/drift?show_hidden=true");
   expect(await screen.findByText(/plus 18 hidden shown/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Hidden \(18\)/ })).toBeInTheDocument();
+});
+
+test("hiding a single change hides that exact name, never its siblings", async () => {
+  let posted: Record<string, unknown> | undefined;
+  server.use(
+    meHandler("admin"),
+    serveView(() => view({ groups: [group({ ...ev, asset_name: "prod-db-01" })] })),
+    http.get("/api/drift/mutes/preview", () => HttpResponse.json({ since: "24h", complete: true, matches: 1 })),
+    http.post("/api/drift/mutes", async ({ request }) => {
+      posted = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expired: false }, { status: 201 });
+    }),
+  );
+  renderApp("/investigate/drift");
+  await screen.findByText("prod-db-01");
+  fireEvent.click(screen.getByRole("button", { name: "Hide…" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Hide changes" })).getByRole("button", { name: "Hide" }));
+  await waitFor(() => expect(posted).toBeDefined());
+  expect(posted).toMatchObject({ name: "prod-db-01" });
+  expect(posted?.name_mask).toBeUndefined();
 });

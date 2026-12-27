@@ -552,17 +552,19 @@ type DriftBatch struct {
 }
 
 type DriftMute struct {
-	ID          string
-	Kind        string
-	AssetType   string
-	Provider    string
-	AccountID   string
-	Region      string
-	NamePattern string
-	Reason      string
-	CreatedBy   string
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
+	ID        string
+	Kind      string
+	AssetType string
+	Provider  string
+	AccountID string
+	Region    string
+	Name      string
+	NameMask  string
+	NameGlob  string
+	Reason    string
+	CreatedBy string
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 type EnrichCache struct {

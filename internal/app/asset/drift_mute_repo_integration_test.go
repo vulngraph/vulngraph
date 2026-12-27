@@ -27,7 +27,7 @@ func TestDriftMuteRepo_Lifecycle(t *testing.T) {
 	expires := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Microsecond)
 	m, err := repo.CreateDriftMute(ctx, DriftMute{
 		Kind: DriftKindNewAsset, AssetType: "ebs_volume", AccountID: "111111111111",
-		NamePattern: "vol-*", Reason: "autoscaler churn", CreatedBy: "admin@acme.test", ExpiresAt: expires,
+		NameMask: "vol-#", Reason: "autoscaler churn", CreatedBy: "admin@acme.test", ExpiresAt: expires,
 	}, MaxDriftMutes)
 	require.NoError(t, err)
 	require.NotEmpty(t, m.ID)
@@ -37,7 +37,7 @@ func TestDriftMuteRepo_Lifecycle(t *testing.T) {
 	ms, err := repo.ListDriftMutes(ctx)
 	require.NoError(t, err)
 	require.Len(t, ms, 1)
-	require.Equal(t, "vol-*", ms[0].NamePattern)
+	require.Equal(t, "vol-#", ms[0].NameMask)
 	require.Equal(t, DriftKindNewAsset, ms[0].Kind)
 
 	require.NoError(t, repo.DeleteDriftMute(ctx, m.ID))
@@ -59,6 +59,9 @@ func TestDriftMuteRepo_CapIsAtomicAndIgnoresExpired(t *testing.T) {
 
 	_, err = pool.Exec(ctx, "INSERT INTO drift_mutes (asset_type, created_by, expires_at) VALUES ('old', 'a', now() - interval '1 hour')")
 	require.NoError(t, err)
+	listed, err := repo.ListDriftMutes(ctx)
+	require.NoError(t, err)
+	require.Empty(t, listed, "an expired rule is not listed")
 
 	const maxActive = 3
 	var wg sync.WaitGroup
@@ -80,4 +83,7 @@ func TestDriftMuteRepo_CapIsAtomicAndIgnoresExpired(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, maxActive, made, "the expired rule did not count, and no create raced past the cap")
+	var expired int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM drift_mutes WHERE expires_at <= now()").Scan(&expired))
+	require.Zero(t, expired, "creating a rule pruned the expired one")
 }

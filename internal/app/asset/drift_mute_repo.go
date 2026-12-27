@@ -43,7 +43,7 @@ func (r *DriftMuteRepo) ListDriftMutes(ctx context.Context) ([]DriftMute, error)
 // CreateDriftMute stores a rule unless maxActive unexpired rules exist
 // (ErrDriftMuteLimit). The count and the insert run in one transaction under
 // an advisory lock, so two concurrent creates cannot both pass the cap.
-// Expired rules do not count.
+// Expired rules are deleted first, so they never count.
 func (r *DriftMuteRepo) CreateDriftMute(ctx context.Context, m DriftMute, maxActive int) (_ DriftMute, err error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
@@ -58,6 +58,9 @@ func (r *DriftMuteRepo) CreateDriftMute(ctx context.Context, m DriftMute, maxAct
 	if err := q.LockDriftMutes(ctx); err != nil {
 		return DriftMute{}, fmt.Errorf("CreateDriftMute lock: %w", err)
 	}
+	if err := q.PruneExpiredDriftMutes(ctx); err != nil {
+		return DriftMute{}, fmt.Errorf("CreateDriftMute prune: %w", err)
+	}
 	n, err := q.CountActiveDriftMutes(ctx)
 	if err != nil {
 		return DriftMute{}, fmt.Errorf("CreateDriftMute count: %w", err)
@@ -67,7 +70,7 @@ func (r *DriftMuteRepo) CreateDriftMute(ctx context.Context, m DriftMute, maxAct
 	}
 	row, err := q.CreateDriftMute(ctx, sqlcgen.CreateDriftMuteParams{
 		Kind: string(m.Kind), AssetType: m.AssetType, Provider: m.Provider, AccountID: m.AccountID,
-		Region: m.Region, NamePattern: m.NamePattern, Reason: m.Reason, CreatedBy: m.CreatedBy, ExpiresAt: m.ExpiresAt,
+		Region: m.Region, Name: m.Name, NameMask: m.NameMask, NameGlob: m.NameGlob, Reason: m.Reason, CreatedBy: m.CreatedBy, ExpiresAt: m.ExpiresAt,
 	})
 	if err != nil {
 		return DriftMute{}, fmt.Errorf("CreateDriftMute: %w", err)
@@ -96,7 +99,7 @@ func (r *DriftMuteRepo) DeleteDriftMute(ctx context.Context, id string) error {
 func toDriftMute(row sqlcgen.DriftMute) DriftMute {
 	return DriftMute{
 		ID: row.ID, Kind: DriftKind(row.Kind), AssetType: row.AssetType, Provider: row.Provider,
-		AccountID: row.AccountID, Region: row.Region, NamePattern: row.NamePattern, Reason: row.Reason,
+		AccountID: row.AccountID, Region: row.Region, Name: row.Name, NameMask: row.NameMask, NameGlob: row.NameGlob, Reason: row.Reason,
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
 	}
 }

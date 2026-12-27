@@ -120,13 +120,18 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 }
 
 // ListStale returns the findings whose plan was decided under another logic
-// version than LogicVersion, oldest decision first, at most limit.
-func (r *PGRepo) ListStale(ctx context.Context, limit int) ([]string, error) {
-	ids, err := r.q.ListStaleReasoning(ctx, sqlcgen.ListStaleReasoningParams{LogicVersion: LogicVersion, Limit: int32(limit)})
+// version than LogicVersion, those awaiting a governor first, then oldest
+// decision first, at most limit.
+func (r *PGRepo) ListStale(ctx context.Context, limit int) ([]StalePlan, error) {
+	rows, err := r.q.ListStaleReasoning(ctx, sqlcgen.ListStaleReasoningParams{LogicVersion: LogicVersion, Limit: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("ListStale: %w", err)
 	}
-	return ids, nil
+	out := make([]StalePlan, len(rows))
+	for i, row := range rows {
+		out[i] = StalePlan{FindingID: row.FindingID, Pending: row.Pending}
+	}
+	return out, nil
 }
 
 // DeleteForFindings removes cache entries for the given finding IDs, forcing

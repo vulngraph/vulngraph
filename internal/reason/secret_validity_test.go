@@ -2,6 +2,7 @@ package reason
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -46,4 +47,15 @@ func TestBuildPrompt_StatesSecretValidityAndMustFix(t *testing.T) {
 	other := buildPrompt(respond.ContextPack{Finding: finding.Finding{Source: "cspm", Title: "public bucket"}})
 	require.NotContains(t, other, "Secret validity")
 	require.NotContains(t, other, "Must-fix class", "an unclassified finding gets no must-fix line")
+}
+
+// A threat its detector resolved while its card waits is decided with that
+// said, never as contained.
+func TestBuildPrompt_ResolvedThreat(t *testing.T) {
+	threat := finding.Finding{Source: "aws_guardduty", Type: "threat", Title: "C&C activity"}
+	require.NotContains(t, buildPrompt(respond.ContextPack{Finding: threat}), "Detector state")
+	threat.ResolvedAt = time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	p := buildPrompt(respond.ContextPack{Finding: threat})
+	require.Contains(t, p, "Detector state: the detector has resolved this detection")
+	require.Contains(t, p, "NOT evidence the activity was contained")
 }

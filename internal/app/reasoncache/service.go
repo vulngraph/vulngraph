@@ -17,9 +17,9 @@ type Repo interface {
 	PendingFor(ctx context.Context, findingIDs []string) ([]Entry, error)
 	Upsert(ctx context.Context, e Entry) error
 	// ListStale returns the findings whose plan was decided under another
-	// logic version than the current one, oldest decision first, at most
-	// limit of them.
-	ListStale(ctx context.Context, limit int) ([]string, error)
+	// logic version than the current one, those awaiting a governor first,
+	// then oldest decision first, at most limit of them.
+	ListStale(ctx context.Context, limit int) ([]StalePlan, error)
 	// DeleteForFindings removes cache entries for the given finding IDs,
 	// forcing a cache miss (and a fresh Decide) the next time each is
 	// enqueued. Targeted counterpart to PurgeAll; mirrors
@@ -44,8 +44,9 @@ func (s *Service) Get(ctx context.Context, findingID string) (Entry, error) {
 }
 
 // ListStale returns the findings whose cached plan is stale (Entry.Stale),
-// oldest decision first, at most limit of them.
-func (s *Service) ListStale(ctx context.Context, limit int) ([]string, error) {
+// those awaiting a governor first, then oldest decision first, at most limit
+// of them.
+func (s *Service) ListStale(ctx context.Context, limit int) ([]StalePlan, error) {
 	return s.repo.ListStale(ctx, limit)
 }
 

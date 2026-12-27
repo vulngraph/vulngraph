@@ -109,7 +109,7 @@ func TestPeers_ThreatSurvivesAmongManyCVEs(t *testing.T) {
 	for i := range 20 {
 		peers = append(peers, finding.Finding{ID: fmt.Sprintf("cve-%02d", i), Source: "vm_vuln", Type: "vulnerable_dependency",
 			CheckID: fmt.Sprintf("CVE-2026-%04d", i), ResourceID: host.ResourceID, ScoreBand: "high", Score: 70,
-			Severity: finding.SeverityCritical, KnownExploited: i == 3})
+			Severity: finding.SeverityCritical, KnownExploited: i == 19})
 	}
 	threat := finding.Finding{ID: "gd", Source: "aws_guardduty", Type: "threat", CheckID: "Backdoor:EC2/C&CActivity.B",
 		ResourceID: host.ResourceID, ScoreBand: "high", Score: 65, Severity: finding.SeverityMedium}
@@ -122,7 +122,7 @@ func TestPeers_ThreatSurvivesAmongManyCVEs(t *testing.T) {
 			checks = append(checks, p.CheckID)
 		}
 		require.Contains(t, checks, threat.CheckID)
-		require.Contains(t, checks, "CVE-2026-0003", "a known-exploited CVE ranks ahead of its peers")
+		require.Contains(t, checks, "CVE-2026-0019", "a known-exploited CVE ranks ahead of its peers: by check id alone it would be cut")
 	}
 }
 

@@ -66,7 +66,7 @@ func TestPGRepo_UpsertGet(t *testing.T) {
 	require.True(t, got.Stale())
 	stale, err := svc.ListStale(ctx, 10000)
 	require.NoError(t, err)
-	require.Contains(t, stale, id, "the stale-reason sweep finds it")
+	require.Contains(t, stale, StalePlan{FindingID: id}, "the stale-reason sweep finds it, not pending (observe, no outcome)")
 
 	// Upsert overwrites by finding_id.
 	require.NoError(t, svc.Put(ctx, Entry{FindingID: id, Fingerprint: "fp-2", ActionClass: "observe", DecidedAt: now}))

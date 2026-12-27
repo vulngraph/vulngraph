@@ -202,9 +202,10 @@ func (q *Queries) ListPendingReasoningFor(ctx context.Context, findingIds []stri
 }
 
 const listStaleReasoning = `-- name: ListStaleReasoning :many
-SELECT finding_id FROM reasoning_cache
+SELECT finding_id, (outcome IN ('parked_for_approval', 'escalated'))::boolean AS pending
+FROM reasoning_cache
 WHERE logic_version <> $1
-ORDER BY decided_at
+ORDER BY pending DESC, decided_at
 LIMIT $2
 `
 
@@ -213,22 +214,29 @@ type ListStaleReasoningParams struct {
 	Limit        int32
 }
 
+type ListStaleReasoningRow struct {
+	FindingID string
+	Pending   bool
+}
+
 // Findings whose cached plan was decided under another reasoning logic
-// version than the current one, oldest decision first: what the stale-reason
-// sweep re-decides, a bounded window per run.
-func (q *Queries) ListStaleReasoning(ctx context.Context, arg ListStaleReasoningParams) ([]string, error) {
+// version than the current one: what the stale-reason sweep re-decides, a
+// bounded window per run. Decisions awaiting a governor come first (a stale
+// card cannot be approved until it is decided again), then oldest decision
+// first.
+func (q *Queries) ListStaleReasoning(ctx context.Context, arg ListStaleReasoningParams) ([]ListStaleReasoningRow, error) {
 	rows, err := q.db.Query(ctx, listStaleReasoning, arg.LogicVersion, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListStaleReasoningRow
 	for rows.Next() {
-		var finding_id string
-		if err := rows.Scan(&finding_id); err != nil {
+		var i ListStaleReasoningRow
+		if err := rows.Scan(&i.FindingID, &i.Pending); err != nil {
 			return nil, err
 		}
-		items = append(items, finding_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

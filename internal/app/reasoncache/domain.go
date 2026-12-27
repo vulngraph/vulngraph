@@ -78,4 +78,12 @@ type Entry struct {
 // the current rationale, and it is re-decided.
 func (e Entry) Stale() bool { return e.LogicVersion != LogicVersion }
 
+// StalePlan is a finding whose cached plan is stale (Entry.Stale). Pending:
+// its decision awaits a governor, whose card cannot be approved until it is
+// decided again.
+type StalePlan struct {
+	FindingID string
+	Pending   bool
+}
+
 var ErrNotFound = errors.New("reasoncache: not found")

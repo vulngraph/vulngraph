@@ -193,6 +193,9 @@ func buildPrompt(pack respond.ContextPack) string {
 	}
 	b.WriteString(mustFixLine(f))
 	b.WriteString(secretValidityLine(f))
+	if f.Type == "threat" && f.Resolved() {
+		b.WriteString(resolvedThreatNote)
+	}
 
 	// Score breakdown: explains WHY the score is what it is (base + graph signals).
 	// Skip zero-contribution factors (no points, no floor, not a suppression) to
@@ -332,6 +335,12 @@ func buildPrompt(pack respond.ContextPack) string {
 	}
 	return b.String()
 }
+
+// resolvedThreatNote frames a threat detection its detector resolved
+// (archived or expired) while its decision waits for a person.
+const resolvedThreatNote = "Detector state: the detector has resolved this detection (archived or expired). " +
+	"That is NOT evidence the activity was contained: plan how to confirm it was dealt with, or that it was benign, " +
+	"so a person can approve the follow-up or acknowledge it.\n"
 
 // mustFixLine states the urgency class enrichment gave the finding from its
 // evidence, and the reason, which the finding page shows beside the plan: a

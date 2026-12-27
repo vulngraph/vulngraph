@@ -56,6 +56,14 @@ type FingerprintInput struct {
 	// EvidenceFingerprint leaves them out, so adding one is no new footing
 	// for every standing decision.
 	PlanInputs []string
+	// ShownNames are the names of the members the prompt lists by name
+	// (respond's top reachable assets, pods and tasks left out). Only
+	// ReuseFingerprint hashes them: a plan that may name "payments-db" is not
+	// reused once "orders-db" took its place, though both are the same kind
+	// of evidence. Fingerprint already hashes every member's id, and which
+	// members are listed follows their risk scores, so hashing them there
+	// would only re-reason on a score that moved.
+	ShownNames []string
 
 	// BlastKinds and MemberKinds describe the blast-radius members (the seed
 	// excluded) and the Members without their ids, one entry per member: its
@@ -268,10 +276,13 @@ const reuseVersion = "reuse-v1"
 
 // ReuseFingerprint is what respond.planFor may reuse a plan decided under the
 // current LogicVersion on when only member ids churned: EvidenceFingerprint
-// with the PlanInputs kept, so a must-fix class change, which the prompt
-// states, reasons the plan again.
+// with the PlanInputs and the ShownNames kept, so a must-fix class change,
+// which the prompt states, or a named member swapped for another of its kind
+// reasons the plan again.
 func ReuseFingerprint(in FingerprintInput) string {
-	return fingerprint(reuseVersion, byKind(in))
+	in = byKind(in)
+	in.PlanInputs = slices.Concat(in.PlanInputs, in.ShownNames)
+	return fingerprint(reuseVersion, in)
 }
 
 // byKind is in with its members kept only as kind counts (EvidenceFingerprint).

@@ -98,9 +98,30 @@ func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack,
 	in.Extra, in.SweepExtra = pack.fingerprintParts()
 	in.Members, in.MemberKinds = pack.fingerprintMembers(), workloadKinds(pack, facts)
 	if f.MustFixClass != "" {
-		in.PlanInputs = []string{"mustfix:class=" + f.MustFixClass}
+		in.PlanInputs = append(in.PlanInputs, "mustfix:class="+f.MustFixClass)
 	}
+	in.ShownNames = shownMemberNames(pack)
 	return in
+}
+
+// shownMemberNames are the names of the reachable assets the prompt lists by
+// name (BlastSummary.TopReachable), but for pods and tasks, which a rollout
+// replaces. A plan may name them ("payments-db"), and a swapped one of the
+// same kind is the same evidence, so the plan is not reused across it
+// (reasoncache.ReuseFingerprint); a rescheduled pod still is.
+func shownMemberNames(pack ContextPack) []string {
+	var names []string
+	for _, a := range pack.Blast.TopReachable {
+		if a.Type == "k8s_pod" || a.Type == "ecs_task" {
+			continue
+		}
+		name := a.Name
+		if name == "" {
+			name = a.ID
+		}
+		names = append(names, "shown:"+a.Type+"="+name)
+	}
+	return names
 }
 
 // findingEvidenceParts are the finding's own observations the reasoner is
@@ -125,6 +146,11 @@ func findingEvidenceParts(f finding.Finding) []string {
 	if f.Source == "aws_guardduty" && f.Type == "threat" {
 		sum := sha256.Sum256([]byte(f.Description))
 		parts = append(parts, "threat:description="+hex.EncodeToString(sum[:8]))
+	}
+	if f.Type == "threat" && f.Resolved() {
+		// The detector archived or expired it while its card waits for a
+		// verdict (govern.stillAsks): the prompt says so, and so does this.
+		parts = append(parts, "threat:resolved_by_detector")
 	}
 	return parts
 }

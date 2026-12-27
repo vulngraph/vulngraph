@@ -26,9 +26,15 @@ import (
 // change with every score or timestamp refresh, so the same finding could be
 // decided twice concurrently. MarshalJSON fills it from Finding.ID, so callers
 // need not set it.
+//
+// PendingThreat decides a threat detection its detector has resolved
+// (archived or expired) whose decision still awaits a governor: the review
+// queue keeps such a card until a verdict (govern.stillAsks), and a stale one
+// cannot be approved until it is decided again.
 type DecideArgs struct {
-	FindingID string          `json:"finding_id" river:"unique"`
-	Finding   finding.Finding `json:"finding"`
+	FindingID     string          `json:"finding_id" river:"unique"`
+	Finding       finding.Finding `json:"finding"`
+	PendingThreat bool            `json:"pending_threat,omitempty"`
 }
 
 func (DecideArgs) Kind() string { return "decide" }
@@ -101,7 +107,7 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 	if job.Args.Finding.AlertOnly() {
 		return river.JobCancel(fmt.Errorf("Work: %s: %w", job.Args.Finding.ID, respond.ErrAlertOnly))
 	}
-	f, skip, err := w.current(ctx, job.Args.Finding.ID)
+	f, skip, err := w.current(ctx, job.Args.Finding.ID, job.Args.PendingThreat)
 	if err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}
@@ -141,8 +147,9 @@ func (w *RespondWorker) Work(ctx context.Context, job *river.Job[DecideArgs]) er
 // decided on in its place. A finding that no longer exists is a known answer
 // and cancels. The read is consistent: decide is enqueued right after the
 // enrichment insert, and a replica that has not seen it returns the old score,
-// which would cancel the decision for good.
-func (w *RespondWorker) current(ctx context.Context, id string) (finding.Finding, string, error) {
+// which would cancel the decision for good. A resolved finding qualifies only
+// when pendingThreat is set and it is a threat detection (DecideArgs).
+func (w *RespondWorker) current(ctx context.Context, id string, pendingThreat bool) (finding.Finding, string, error) {
 	if w.findings == nil || w.suppress == nil {
 		return finding.Finding{}, "", fmt.Errorf("current %s: no finding or suppression reader wired", id)
 	}
@@ -153,10 +160,11 @@ func (w *RespondWorker) current(ctx context.Context, id string) (finding.Finding
 	if err != nil {
 		return finding.Finding{}, "", fmt.Errorf("current %s: %w", id, err)
 	}
+	threatCard := pendingThreat && f.Type == "threat"
 	switch {
 	case f.AlertOnly():
 		return f, "alert-only finding", nil
-	case f.Resolved():
+	case f.Resolved() && !threatCard:
 		return f, "resolved", nil
 	case f.Score < enrich.ThresholdPipeline:
 		return f, fmt.Sprintf("score %d below the pipeline threshold %d", f.Score, enrich.ThresholdPipeline), nil

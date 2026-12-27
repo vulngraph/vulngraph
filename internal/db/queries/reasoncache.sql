@@ -66,9 +66,12 @@ ON CONFLICT (finding_id) DO UPDATE SET
 
 -- name: ListStaleReasoning :many
 -- Findings whose cached plan was decided under another reasoning logic
--- version than the current one, oldest decision first: what the stale-reason
--- sweep re-decides, a bounded window per run.
-SELECT finding_id FROM reasoning_cache
+-- version than the current one: what the stale-reason sweep re-decides, a
+-- bounded window per run. Decisions awaiting a governor come first (a stale
+-- card cannot be approved until it is decided again), then oldest decision
+-- first.
+SELECT finding_id, (outcome IN ('parked_for_approval', 'escalated'))::boolean AS pending
+FROM reasoning_cache
 WHERE logic_version <> $1
-ORDER BY decided_at
+ORDER BY pending DESC, decided_at
 LIMIT $2;

@@ -137,23 +137,31 @@ warning, and returns a value indistinguishable from a good one.*
 
 ## Native graph engine
 
-ClickHouse is the source of truth; the graph is an in-memory Go projection in the worker pod
-(ADR 101). Every correlate sweep re-reads its load set from ClickHouse: the graph is rebuilt
-in full when the load set's content digest changes (below), and otherwise its scores and
-signals are refreshed in place. A PVC snapshot only speeds up a restart. Treat it as a
+ClickHouse is the source of truth; the graph is an in-memory Go projection held by the worker
+that consumes the `engine` lane (`GRAPH_LANES`; the default `all` includes it), optionally as
+several replicas that each build their own copy (ADR 101). Every correlate sweep re-reads its
+load set from ClickHouse: the graph is rebuilt in full when the load set's content digest
+changes (below), and otherwise its scores and signals are refreshed in place. The snapshot (a
+local file, a PVC in Helm, optionally mirrored to S3) only speeds up a restart. Treat it as a
 disposable projection — never store anything in the graph that ClickHouse can't reproduce.
 
 - **The engine is first-party Go:** `internal/graphmem` (the projection, published as an
   immutable generation), `internal/cypher` (the read-only dialect's parser) and
   `internal/graphnative` (planner and executor). Only the graphstore adapter
-  (`native_engine.go`, `native_load.go`) imports them (`TestOnlyTheAdapterImportsTheEngine`).
+  (`native_engine.go`, `native_load.go`) imports `graphmem` and `graphnative`
+  (`TestOnlyTheAdapterImportsTheEngine`); the parser may also be imported to validate a query.
   There is no cgo and no native library: `CGO_ENABLED=0 go build ./...` must keep working.
+  There is no engine pin to upgrade: an engine change is an ordinary Go change, and the
+  dialect is a contract (ADR 101, "Vulngraph Cypher"), so a saved or named query that runs
+  today keeps running. A deliberate deviation is listed in ADR 101 and pinned by a
+  `TestDeviation_*` test (`docs/graph-engine-parity.md`).
 - **`SchemaVersion` (`graphstore/domain.go`) is the registry fingerprint:** a hash of the
   schema DDL, the graphschema node labels, rels and edge types, and `schemaLoadRevision`.
   A registry or DDL change moves it on its own; bump `schemaLoadRevision` only when the load
-  semantics change without one. It gates the PVC snapshot (a gzip of the load set; a stale
-  one is rejected and rebuilt from ClickHouse) — there is no in-place migration, and there
-  must not be one.
+  semantics change without one. It gates the snapshot (a gob+gzip of the topology load set;
+  one built under another fingerprint, or older than `snapshotMaxAge`, is rejected and
+  rebuilt from ClickHouse, and an S3-restored copy goes through the same check) — there is no
+  in-place migration, and there must not be one.
 - **A behaviour change updates the goldens in the same commit.** The regression suite
   (`graphstore/regression_*_test.go`) checks the query corpus, generated queries, pinned
   quirks/gaps/functions and a service battery against `graphstore/testdata/golden/*.json`
@@ -195,7 +203,9 @@ disposable projection — never store anything in the graph that ClickHouse can'
   silently disables the gate rather than failing. Three halves, and every column a node
   row loads MUST be classified into exactly one: **Topo** (anything with no in-place
   writer — a sweep-unstable value here silently disables the gate, so it
-  never fires), **Scores** (asset RiskScore — rewritten every sweep by
+  never fires; this includes the blast adjacency's inputs that are no node column: the
+  unconfirmed sources, the floor metadata (`graphschema.BlastLowerBoundMetadataKeys`) and the
+  target gates, each under its own hash prefix), **Scores** (asset RiskScore — rewritten every sweep by
   construction, refreshed in place by `refreshScores` + in-memory BFS), or **Signals**
   (the rollup, refreshed by `applySignals`). Per-row hashes get a `mix64` avalanche
   before the additive combine — raw FNV sums are byte-linear and two trailing-byte
@@ -222,10 +232,13 @@ disposable projection — never store anything in the graph that ClickHouse can'
   `TestNoGraphNodesWriter` keeps a `graph.nodes` write-back from appearing.
 - Cypher exposed via the API is **read-only**: pre-baked entries in `named_queries.go`, validated
   by `graphquery.IsReadOnly`, and the parser has no write clauses at all. Never add one.
-  Caller-supplied Cypher runs on its own lanes, where the engine caps variable-length paths
-  at `cypherMaxPathDepth`.
-- Layering: `graphstore` is the only writer (worker pod); `explore` is the only reader (serve pod,
-  over RPC, with a ClickHouse-BFS fallback). Other domains never touch the engine directly.
+  Caller-supplied Cypher runs on its own read lane, apart from internal reads, where the
+  engine caps variable-length paths at `cypherMaxPathDepth`.
+- Layering: `graphstore` is the only writer (the engine-lane worker; each replica writes only
+  its own copy); `explore` is serve's only reader (over the `/internal/graph/*` RPC, with a
+  ClickHouse-BFS fallback). Worker-side domains read through `graphstore.Service`'s seams, in
+  process or over the same RPC when the engine is remote. Other domains never touch the
+  engine directly.
 
 ## HTTP clients
 

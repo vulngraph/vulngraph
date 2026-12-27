@@ -18,7 +18,7 @@ func TestPathEdges(t *testing.T) {
 		{SrcID: "i-1", DstID: "role", EdgeType: "executes_as"},
 		{SrcID: "role", DstID: "bucket", EdgeType: "can_access"},
 		{SrcID: "i-2", DstID: "sg", EdgeType: "connected_via_sg"}, // walked against its direction
-		{SrcID: "i-1", DstID: "i-2", EdgeType: "peer"},          // a second route to i-2
+		{SrcID: "i-1", DstID: "i-2", EdgeType: "peer"},            // a second route to i-2
 	}
 	for i := range 100 {
 		edges = append(edges, asset.Edge{SrcID: "role", DstID: fmt.Sprintf("k-%d", i), EdgeType: "can_access"})

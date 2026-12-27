@@ -73,10 +73,13 @@ var (
 	// stale account's roles distinguishable from live ones; federated_trust is
 	// the IdP kind its trust policy relies on, so a SAML landing role (people
 	// signing in through an IdP) is visible to the people count.
+	// role_listing_complete marks a row a complete role listing wrote, the
+	// evidence markUnlisted measures absence against.
 	identityRoles = `SELECT id, name, account_id, JSONExtractString(metadata, 'federated_trust'),
 		JSONExtractString(metadata, 'federated_provider'),
 		JSONExtractString(metadata, 'federated_saml_providers'),
 		` + adminSignalColumns + `
+		JSONExtractString(metadata, 'role_listing_complete') = 'true',
 		last_seen
 		FROM assets FINAL
 		WHERE type = 'iam_role' AND ` + asset.InventoryReadCond
@@ -257,7 +260,7 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 			)
 			if err := rows.Scan(&role.ID, &role.Name, &role.AccountID, &role.FederatedTrust, &role.FederatedProvider, &providers,
 				&role.Admin.Stamped, &role.Admin.Known, &role.Admin.IsAdmin, &role.Admin.TierSource,
-				&role.Admin.UnlessSCP, &role.Admin.AdminGrant, &role.LastSeen); err != nil {
+				&role.Admin.UnlessSCP, &role.Admin.AdminGrant, &role.ListedComplete, &role.LastSeen); err != nil {
 				return fmt.Errorf("scan role: %w", err)
 			}
 			if providers != "" {

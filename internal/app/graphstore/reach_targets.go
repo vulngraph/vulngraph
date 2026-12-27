@@ -20,11 +20,23 @@ func unreadTargetGroup(a asset.Asset) bool {
 	return !read
 }
 
+// unreadClassicLB reports a Classic Load Balancer whose registered instances
+// were not read (collect/aws elb_classic.go writes "instances", empty when
+// none is registered; a row written before it read them has no key).
+func unreadClassicLB(a asset.Asset) bool {
+	if a.Type != "load_balancer" || a.Metadata["type"] != "classic" {
+		return false
+	}
+	_, read := a.Metadata["instances"]
+	return !read
+}
+
 // overlayTargetGroup reports a target group behindUnreadTargets reads: one
-// whose targets were not read, or an IP group, whose addresses it resolves.
-// filterEngineAssets keeps such a group so the snapshot path sees it too.
+// whose targets were not read, or an IP group, whose addresses it resolves;
+// or a Classic Load Balancer whose registrations were not read.
+// filterEngineAssets keeps such a row so the snapshot path sees it too.
 func overlayTargetGroup(a asset.Asset) bool {
-	return unreadTargetGroup(a) || (a.Type == lbTargetGroupType && a.Metadata["target_type"] == "ip")
+	return unreadTargetGroup(a) || (a.Type == lbTargetGroupType && a.Metadata["target_type"] == "ip") || unreadClassicLB(a)
 }
 
 // behindUnreadTargets returns the assets an internet-reachable load balancer
@@ -36,7 +48,9 @@ func overlayTargetGroup(a asset.Asset) bool {
 // The candidates are what the group's target type can hold: EC2 instances
 // (instance and ip targets) and ALBs in the group's VPC, or Lambda functions in
 // its account and region. A group whose balancers are all unreached adds
-// nothing: whatever it holds, it holds no internet path.
+// nothing: whatever it holds, it holds no internet path. A reached Classic
+// Load Balancer whose registrations were not read may forward to any EC2
+// instance in its VPC.
 func behindUnreadTargets(assets []asset.Asset, hops map[string]int) map[string]bool {
 	type scope struct{ vpc, account, region, kind string }
 	var (
@@ -44,6 +58,14 @@ func behindUnreadTargets(assets []asset.Asset, hops map[string]int) map[string]b
 		ipGroups []asset.Asset
 	)
 	for _, a := range assets {
+		if unreadClassicLB(a) {
+			if _, reached := hops[a.ID]; reached {
+				// Bounded by its account and region too: a balancer with no
+				// recorded VPC must not make every instance everywhere unknown.
+				scopes = append(scopes, scope{vpc: a.Metadata["vpc_id"], account: a.AccountID, region: a.Region, kind: "ec2_instance"})
+			}
+			continue
+		}
 		if !overlayTargetGroup(a) || !anyReached(a.Metadata["load_balancer_arns"], hops) {
 			continue
 		}
@@ -92,8 +114,10 @@ func behindUnreadTargets(assets []asset.Asset, hops map[string]int) map[string]b
 				if a.AccountID == s.account && a.Region == s.region {
 					out[a.ID] = true
 				}
-			} else if s.vpc == "" || a.Metadata["vpc_id"] == s.vpc {
-				// An unrecorded VPC bounds nothing.
+			} else if (s.vpc == "" || a.Metadata["vpc_id"] == s.vpc) &&
+				(s.account == "" || a.AccountID == s.account) && (s.region == "" || a.Region == s.region) {
+				// An unrecorded VPC bounds nothing beyond the scope's account
+				// and region, when it names them.
 				out[a.ID] = true
 			}
 		}

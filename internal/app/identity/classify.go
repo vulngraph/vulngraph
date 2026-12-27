@@ -156,6 +156,11 @@ type Role struct {
 	// collected before it was recorded, where FederatedProvider stands in.
 	SAMLProviders []string
 	LastSeen      time.Time
+	// ListedComplete is whether a complete role listing of its account wrote
+	// the row (role_listing_complete), and Unlisted whether a later complete
+	// listing of that account no longer returned it (markUnlisted).
+	ListedComplete bool
+	Unlisted       bool
 	// Admin is the role's admin evidence (Admins).
 	Admin AdminSignal
 }

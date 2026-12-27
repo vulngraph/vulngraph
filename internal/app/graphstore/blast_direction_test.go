@@ -74,7 +74,7 @@ func sortedKeys(m map[string]bool) []string {
 func TestBlastWalks_GoAndEngineAgreeOnDirection(t *testing.T) {
 	assets, edges := blastFixture()
 	svc := &Service{}
-	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges, asset.TargetGates(assets)))
 
 	_, wc := openTestDB(t)
 	require.NoError(t, bulkSync(context.Background(), wc, assets, edges, nil))

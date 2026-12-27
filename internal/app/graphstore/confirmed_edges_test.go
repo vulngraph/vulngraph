@@ -49,7 +49,7 @@ func TestConfirmedEdgesMarkSupersededImages(t *testing.T) {
 	require.Equal(t, "false", confirmedOf(edges, "svc-partial", "img-old"))
 	require.Equal(t, "true", confirmedOf(edges, "svc-full", "img-new"), "a complete set's edges are all confirmed")
 
-	adj := buildBlastAdjacency(assets, edges)
+	adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 	n, lowerBound, err := adj.measure(context.Background(), "svc-partial", 2)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "the superseded image adds no reach")
@@ -72,7 +72,7 @@ func TestConfirmedEdgesMarkSupersededImages(t *testing.T) {
 	assets = append(assets, asset.Asset{ID: "task-role", Type: "iam_role", Provider: "aws"})
 	edges = append(edges, asset.Edge{SrcID: "svc-partial", SrcType: "ecs_service", DstID: "task-role", DstType: "iam_role", EdgeType: "executes_as"})
 	markConfirmed(assets, edges)
-	_, lowerBound, err = buildBlastAdjacency(assets, edges).measure(context.Background(), "svc-partial", 2)
+	_, lowerBound, err = buildBlastAdjacency(assets, edges, asset.TargetGates(assets)).measure(context.Background(), "svc-partial", 2)
 	require.NoError(t, err)
 	require.Equal(t, graphschema.BlastLowerBoundJoin(graphschema.BlastLowerBoundNote, graphschema.BlastUnconfirmedNote), lowerBound)
 }

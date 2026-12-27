@@ -16,7 +16,7 @@ import (
 // secret_access rule writes.
 const (
 	secretWildcardID   = graphschema.SecretWildcardNodeID
-	secretWildcardType = "secret_wildcard"
+	secretWildcardType = graphschema.SecretWildcardNodeType
 )
 
 // dataClassSentinelIDs are the synthetic DSPM classification target node IDs.

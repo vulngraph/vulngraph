@@ -50,6 +50,11 @@ const (
 	AdminUnknownUnevaluable = "unevaluable"
 	// AdminUnknownNotEvaluated: CIEM has not stamped a verdict on the row yet.
 	AdminUnknownNotEvaluated = "not_evaluated"
+	// AdminUnknownUnlisted: a role whose account's newest complete role
+	// listing no longer returned it (Role.Unlisted), so its stored policies
+	// describe a role that is very likely gone; whatever else is unknown about
+	// it, that is the reason to read first.
+	AdminUnknownUnlisted = "absent_from_listing"
 )
 
 // The privilege_tier_source values the identity domain reads; they mirror
@@ -168,7 +173,7 @@ func unknownReason(a AdminSignal) string {
 func buildAdmins(principals []Principal, roles []Role) Admins {
 	out := Admins{UnconfirmedByReason: map[string]int{}, UnknownByReason: map[string]int{}, Principals: []AdminPrincipal{}}
 	var unconfirmed []AdminPrincipal
-	add := func(id, name, typ, acct string, s AdminSignal) {
+	add := func(id, name, typ, acct string, s AdminSignal, unlisted bool) {
 		if s.Known && s.IsAdmin {
 			out.Confirmed++
 			return
@@ -178,13 +183,18 @@ func buildAdmins(principals []Principal, roles []Role) Admins {
 			unconfirmed = append(unconfirmed, AdminPrincipal{ID: id, Name: name, Type: typ, AccountID: acct, Reason: r})
 			return
 		}
-		if r := unknownReason(s); r != "" {
+		r := unknownReason(s)
+		if r != "" && unlisted {
+			// Not "not evaluated yet": no complete listing returns it any more.
+			r = AdminUnknownUnlisted
+		}
+		if r != "" {
 			out.UnknownByReason[r]++
 			out.Unknown++
 		}
 	}
 	for _, r := range roles {
-		add(r.ID, r.Name, "iam_role", r.AccountID, r.Admin)
+		add(r.ID, r.Name, "iam_role", r.AccountID, r.Admin, r.Unlisted)
 	}
 	for _, p := range principals {
 		// An account root holds every permission by being root, not by an IAM
@@ -192,7 +202,7 @@ func buildAdmins(principals []Principal, roles []Role) Admins {
 		if IsRootPrincipal(p.ID, p.Name) {
 			continue
 		}
-		add(p.ID, p.Name, "iam_user", p.AccountID, p.Admin)
+		add(p.ID, p.Name, "iam_user", p.AccountID, p.Admin, false)
 	}
 	out.Unconfirmed = len(unconfirmed)
 	if out.Unconfirmed == 0 {
@@ -256,6 +266,10 @@ func unknownWords(by map[string]int) (summary, reason string) {
 	if n := by[AdminUnknownNotEvaluated]; n > 0 {
 		parts = append(parts, fmt.Sprintf("admin status unknown for %d %s: not evaluated yet", n, principalsWord(n)))
 		reasons = append(reasons, "the privilege analysis has not run over them since they were collected")
+	}
+	if n := by[AdminUnknownUnlisted]; n > 0 {
+		parts = append(parts, fmt.Sprintf("admin status unknown for %d %s: absent from the latest complete role listing", n, principalsWord(n)))
+		reasons = append(reasons, "their account's newest complete role listing no longer returned them, so they are very likely deleted and await retirement")
 	}
 	return strings.Join(parts, "; "), strings.Join(reasons, "; ")
 }

@@ -1,6 +1,7 @@
 package graphstore
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -40,6 +41,7 @@ var SyncMetadataKeys = []string{
 	"grants_admin",        // trust/permission node
 	"ingress",             // security-group ingress rules (securityGroupPublicTier)
 	"ingress_rules",       // security-group ingress rule count: "0" is read and empty
+	"instances",           // Classic Load Balancer registrations; absent = unread (reach_targets.go)
 	"ipv4_prefixes",       // instance's delegated prefixes an IP target resolves into (reach_targets.go)
 	"is_admin",            // IamRole admin signal, read only beside admin_known
 	"load_balancer_arns",  // target group's balancers (reach_targets.go)
@@ -54,13 +56,16 @@ var SyncMetadataKeys = []string{
 	"target_type",       // target group's target kind (reach_targets.go)
 	"targets",           // target group registrations; absent = unread (reach_targets.go)
 	"trust_entry",       // identity trust node
+	"type",              // load balancer kind: classic (reach_targets.go)
 	"version",           // package node
 	"vpc_id",            // VPC a target group's candidates share (reach_targets.go)
 }
 
 // SyncProjection is what the bulk sync asks asset readers to materialise: the
 // metadata keys above plus every registry ConfirmedBy key (markConfirmed
-// reads those through graphschema, never by literal), and no Tags at all.
+// reads those through graphschema, never by literal) and every key the blast
+// target floor reads (asset.TargetGateKeys, through asset.TargetGates), and
+// no Tags at all.
 //
 // Tags are skipped because nothing under internal/app/graphstore reads them —
 // the loader's column list (nodeCSVCols) has no tag column, and decoding them
@@ -70,10 +75,18 @@ var SyncMetadataKeys = []string{
 // through different queries, so this narrows only the graph's own read.
 func SyncProjection() asset.SyncProjection {
 	return asset.SyncProjection{
-		MetadataKeys:     append(append(append([]string(nil), SyncMetadataKeys...), graphschema.ConfirmedByKeys()...), graphschema.BlastLowerBoundMetadataKeys()...),
+		MetadataKeys:     syncMetadataProjection(),
 		SkipTags:         true,
 		EdgePropertyKeys: SyncEdgePropertyKeys(),
 	}
+}
+
+// syncMetadataProjection is SyncProjection's metadata keys, sorted and
+// deduplicated.
+func syncMetadataProjection() []string {
+	keys := slices.Concat(SyncMetadataKeys, graphschema.ConfirmedByKeys(), graphschema.BlastLowerBoundMetadataKeys(), asset.TargetGateKeys)
+	slices.Sort(keys)
+	return slices.Compact(keys)
 }
 
 // SyncEdgePropertyKeys is every edge property key the graph loader reads, DERIVED from

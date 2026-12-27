@@ -69,13 +69,18 @@ type lbTargetNames struct {
 	functions map[string]bool
 }
 
-func (n lbTargetNames) empty() bool { return len(n.groups) == 0 }
+func (n lbTargetNames) empty() bool { return len(n.groups) == 0 && len(n.instances) == 0 }
 
-// lbNamedTargets collects, from the target groups among rows, every id and
-// address their targets name.
+// lbNamedTargets collects, from the target groups and Classic Load Balancers
+// among rows, every id and address their targets name.
 func lbNamedTargets(rows []asset.Asset) lbTargetNames {
 	n := lbTargetNames{groups: map[string]bool{}, instances: map[string]bool{}, ips: map[vpcPlace][]string{}, functions: map[string]bool{}}
 	for _, tg := range rows {
+		if tg.Type == "load_balancer" && tg.Metadata["type"] == "classic" {
+			for _, id := range splitValues(tg.Metadata["instances"]) {
+				n.instances[id] = true
+			}
+		}
 		if tg.Type != "lb_target_group" {
 			continue
 		}

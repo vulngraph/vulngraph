@@ -4,7 +4,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -173,6 +176,13 @@ func computeLoadDigest(
 		}
 	}
 
+	// The blast target gates are Topo: a listener or registration read for the
+	// first time changes a gate with no node column or loaded edge changing,
+	// and nothing refreshes the adjacency in place.
+	for id, g := range ov.targetGates {
+		topo += targetGateDigest(id, g)
+	}
+
 	// Mix in the shapes and the schema. Distinct multipliers so a row moving between
 	// the node and edge sets cannot cancel out.
 	topo += nodeRows * 0x9E3779B97F4A7C15
@@ -181,6 +191,24 @@ func computeLoadDigest(
 	scores += scoreRows * 0xA0761D6478BD642F
 
 	return loadDigest{Topo: topo, Scores: scores, Signals: signalsDigest(sigByResource)}, nil
+}
+
+// targetGateDigest fingerprints one target gate the way the floor metadata
+// above is fingerprinted: each fact its own prefixed FNV hash through mix64,
+// added. The prefixes ("target_gate", "target_gate_addr") differ from each
+// other and from "floor", so a gate and a workflow's runners cannot cancel.
+// Each address's owners are hashed sorted, so read order cannot move it.
+func targetGateDigest(id string, g asset.TargetGate) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("target_gate\x00" + id + "\x00" + strconv.FormatBool(g.Unresolved)))
+	sum := mix64(h.Sum64())
+	for _, owners := range g.Addresses {
+		sorted := slices.Sorted(slices.Values(owners))
+		ah := fnv.New64a()
+		_, _ = ah.Write([]byte("target_gate_addr\x00" + id + "\x00" + strings.Join(sorted, "\x00")))
+		sum += mix64(ah.Sum64())
+	}
+	return sum
 }
 
 // edgeDigest fingerprints one edge including its properties. Properties are iterated

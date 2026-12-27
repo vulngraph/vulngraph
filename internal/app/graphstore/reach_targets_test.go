@@ -109,3 +109,105 @@ func TestReach_UnresolvedIPTargetsAreUnknown(t *testing.T) {
 	}
 	require.True(t, kept["tg-pods"], "an IP group is loaded, so the snapshot path resolves it too")
 }
+
+// The audit bug: an internet-facing Classic Load Balancer (an istio ingress)
+// whose registered instances were never read drew no routes_to edge, so every
+// node behind it read ReachNone, "measured unreachable". A reached classic
+// balancer with no instances key makes its VPC's instances unknown; one whose
+// registrations were read (routes_to edges draw the reach) adds nothing.
+func TestReach_BehindAClassicLBWithUnreadRegistrationsIsUnknown(t *testing.T) {
+	const (
+		clb     = "arn:aws:elasticloadbalancing:us-east-2:111111111111:loadbalancer/ingress"
+		clbRead = "arn:aws:elasticloadbalancing:us-east-2:111111111111:loadbalancer/read"
+	)
+	assets := []asset.Asset{
+		{ID: clb, Type: "load_balancer", Metadata: map[string]string{"type": "classic", "vpc_id": "vpc-0a"}},
+		{ID: clbRead, Type: "load_balancer", Metadata: map[string]string{"type": "classic", "vpc_id": "vpc-0b", "instances": ""}},
+		{ID: "i-0a", Type: "ec2_instance", Metadata: map[string]string{"vpc_id": "vpc-0a"}},
+		{ID: "i-0b", Type: "ec2_instance", Metadata: map[string]string{"vpc_id": "vpc-0b"}},
+		{ID: "i-0c", Type: "ec2_instance", Metadata: map[string]string{"vpc_id": "vpc-0c"}},
+	}
+	for i := range assets {
+		assets[i].FirstDiscoveredAt = fixtureSweepView.Add(-24 * time.Hour)
+	}
+	var edges []asset.Edge
+	for _, lb := range []string{clb, clbRead} {
+		edges = append(edges, asset.Edge{SrcID: lb, SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet",
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}})
+	}
+	ov := newReachOverlay(assets, edges, fixtureSweepView)
+
+	sig := func(id string) NodeSignals { return ov.signalsFor(id, NewNodeSignals(), nil, ReachNone) }
+	require.Equal(t, ReachUnknown, sig("i-0a").InternetHops, "behind a reached classic balancer whose registrations were not read")
+	require.Equal(t, reachWhyBehindUnread, sig("i-0a").ReachUnknownReason)
+	require.Equal(t, ReachNone, sig("i-0b").InternetHops, "the registrations were read and are empty: a measurement")
+	require.Equal(t, ReachNone, sig("i-0c").InternetHops, "outside the balancer's VPC")
+
+	// A classic balancer with no recorded VPC is bounded by its account and
+	// region, never every instance everywhere.
+	const clbNoVPC = "arn:aws:elasticloadbalancing:us-east-2:111111111111:loadbalancer/novpc"
+	scoped := []asset.Asset{
+		{ID: clbNoVPC, Type: "load_balancer", AccountID: "111111111111", Region: "us-east-2", Metadata: map[string]string{"type": "classic"}},
+		{ID: "i-here", Type: "ec2_instance", AccountID: "111111111111", Region: "us-east-2", Metadata: map[string]string{"vpc_id": "vpc-0x"}},
+		{ID: "i-other-account", Type: "ec2_instance", AccountID: "222222222222", Region: "us-east-2", Metadata: map[string]string{"vpc_id": "vpc-0x"}},
+		{ID: "i-other-region", Type: "ec2_instance", AccountID: "111111111111", Region: "eu-west-1", Metadata: map[string]string{"vpc_id": "vpc-0x"}},
+	}
+	for i := range scoped {
+		scoped[i].FirstDiscoveredAt = fixtureSweepView.Add(-24 * time.Hour)
+	}
+	ov = newReachOverlay(scoped, []asset.Edge{{SrcID: clbNoVPC, SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet",
+		EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}}}, fixtureSweepView)
+	require.Equal(t, ReachUnknown, sig("i-here").InternetHops)
+	require.Equal(t, ReachNone, sig("i-other-account").InternetHops)
+	require.Equal(t, ReachNone, sig("i-other-region").InternetHops)
+
+	kept := map[string]bool{}
+	for _, a := range filterEngineAssets(append([]asset.Asset(nil), assets...), edges) {
+		kept[a.ID] = true
+	}
+	require.True(t, kept[clb], "a classic balancer with unread registrations is loaded, so the snapshot path sees it too")
+}
+
+// The review's probe: an instance behind a reached classic balancer whose
+// registrations were not read is unknown, but the closure copies only
+// measured hop counts, so the credential it holds and the image it runs read
+// ReachNone with no reason: unknown read as clean. Containment carries the
+// holder's reason down every Inherit edge; contents some other path measured
+// keep their hop count, and contents of a measured-unreachable holder stay
+// ReachNone.
+func TestReach_ContentsOfAnUnmeasuredHolderAreUnknown(t *testing.T) {
+	const clb = "arn:aws:elasticloadbalancing:us-east-2:111111111111:loadbalancer/ingress"
+	assets := []asset.Asset{
+		{ID: clb, Type: "load_balancer", Metadata: map[string]string{"type": "classic", "vpc_id": "vpc-0a"}},
+		{ID: "i-0a", Type: "ec2_instance", Metadata: map[string]string{"vpc_id": "vpc-0a"}},
+		{ID: "i-0z", Type: "ec2_instance", Metadata: map[string]string{"vpc_id": "vpc-0z"}},
+		{ID: "web", Type: "ec2_instance", Metadata: map[string]string{"vpc_id": "vpc-0z"}},
+	}
+	for i := range assets {
+		assets[i].FirstDiscoveredAt = fixtureSweepView.Add(-24 * time.Hour)
+	}
+	edges := []asset.Edge{
+		{SrcID: clb, SrcType: "load_balancer", DstID: InternetNodeID, DstType: "internet",
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
+		{SrcID: "web", SrcType: "ec2_instance", DstID: InternetNodeID, DstType: "internet",
+			EdgeType: "exposed_to_internet", Properties: map[string]string{asset.EdgePropPublicAccess: asset.PublicAccessConfirmed}},
+		{SrcID: "i-0a", SrcType: "ec2_instance", DstID: "exposed_secret:a", DstType: "exposed_secret", EdgeType: "holds_secret"},
+		{SrcID: "i-0a", SrcType: "ec2_instance", DstID: "image:a", DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: "repo:a", SrcType: "github_repo", DstID: "i-0a", DstType: "ec2_instance", EdgeType: "deploys_to"},
+		{SrcID: "i-0a", SrcType: "ec2_instance", DstID: "image:shared", DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: "web", SrcType: "ec2_instance", DstID: "image:shared", DstType: "container_image", EdgeType: "runs_image"},
+		{SrcID: "i-0z", SrcType: "ec2_instance", DstID: "exposed_secret:z", DstType: "exposed_secret", EdgeType: "holds_secret"},
+	}
+	ov := newReachOverlay(assets, edges, fixtureSweepView)
+	sig := func(id string) NodeSignals { return ov.signalsFor(id, NewNodeSignals(), nil, ReachNone) }
+
+	require.Equal(t, ReachUnknown, sig("i-0a").InternetHops)
+	// holds_secret and runs_image (Inherit), deploys_to (InheritReverse).
+	for _, id := range []string{"exposed_secret:a", "image:a", "repo:a"} {
+		require.Equal(t, ReachUnknown, sig(id).InternetHops, id)
+		require.Equal(t, reachWhyHolderPrefix+reachWhyBehindUnread, sig(id).ReachUnknownReason, "%s carries its holder's reason, named as the holder's", id)
+	}
+	require.Equal(t, 0, sig("image:shared").InternetHops, "a path that measured it wins")
+	require.Equal(t, ReachNone, sig("exposed_secret:z").InternetHops, "a measured-unreachable holder's contents stay measured")
+	require.Empty(t, sig("exposed_secret:z").ReachUnknownReason)
+}

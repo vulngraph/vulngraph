@@ -247,3 +247,50 @@ func TestLoadBalancerRouting_UnreadTargets(t *testing.T) {
 	})
 	require.Equal(t, map[string]string{testLB + "->svc": "443"}, routes(g))
 }
+
+// The audit bug: a Classic Load Balancer's registered instances were never
+// read, so an internet-facing classic ingress had no Accesses edge and the
+// nodes behind it read measured unreachable. Its registrations now route like
+// a target group's, gated on a listener its groups admit; unread listeners
+// keep the edge as unknown, and an unread instances key draws nothing.
+func TestLoadBalancerRouting_ClassicInstances(t *testing.T) {
+	const clb = "arn:aws:elasticloadbalancing:eu-west-1:111111111111:loadbalancer/ingress"
+	classic := func(listeners, instances *string) asset.Asset {
+		a := lbAsset(clb, "classic", "sg-0lb", "")
+		if listeners != nil {
+			a.Metadata["listeners"] = *listeners
+		}
+		if instances != nil {
+			a.Metadata["instances"] = *instances
+		}
+		return a
+	}
+	str := func(s string) *string { return &s }
+	nodes := []asset.Asset{
+		sgWithIngress("sg-0lb", `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`),
+		{ID: "i-0a", Type: "ec2_instance"}, {ID: "i-0b", Type: "ec2_instance"},
+	}
+	for _, tc := range []struct {
+		name string
+		lb   asset.Asset
+		want map[string]string
+	}{
+		{"admitted listener", classic(str("TCP:80,TCP:443"), str("i-0a,i-0b,i-0gone")),
+			map[string]string{clb + "->i-0a": "443", clb + "->i-0b": "443"}},
+		{"no admitted listener", classic(str("TCP:15021"), str("i-0a")), map[string]string{}},
+		{"listeners unread", classic(nil, str("i-0a")), map[string]string{clb + "->i-0a": "unknown"}},
+		{"malformed listeners", classic(str("TCP"), str("i-0a")), map[string]string{clb + "->i-0a": "unknown"}},
+		{"no registered instance", classic(str("TCP:443"), str("")), map[string]string{}},
+		{"registrations unread", classic(str("TCP:443"), nil), map[string]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, routes(NewGraph(append([]asset.Asset{tc.lb}, nodes...))))
+		})
+	}
+
+	// The staged path loads the instances a classic balancer names.
+	named := lbNamedTargets([]asset.Asset{classic(str("TCP:443"), str("i-0a"))})
+	require.False(t, named.empty())
+	require.True(t, named.names(asset.Asset{ID: "i-0a", Type: "ec2_instance"}))
+	require.False(t, named.names(asset.Asset{ID: "i-0b", Type: "ec2_instance"}))
+}

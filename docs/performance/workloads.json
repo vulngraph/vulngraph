@@ -4389,6 +4389,7 @@
         "module:internal/app/graphstore/node_table_stats.go",
         "module:internal/app/graphstore/reach.go",
         "module:internal/app/graphstore/reach_federated.go",
+        "module:internal/app/graphstore/reach_inherit.go",
         "module:internal/app/graphstore/reach_targets.go",
         "module:internal/app/graphstore/repo.go",
         "module:internal/app/graphstore/repo_cypher.go",
@@ -6328,7 +6329,8 @@
         "module:internal/app/identity/handler.go",
         "module:internal/app/identity/repo.go",
         "module:internal/app/identity/saml_directories.go",
-        "module:internal/app/identity/service.go"
+        "module:internal/app/identity/service.go",
+        "module:internal/app/identity/unlisted.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6369,6 +6371,7 @@
         "module:internal/app/asset/account_iac.go",
         "module:internal/app/asset/admin.go",
         "module:internal/app/asset/blast_lower_bound.go",
+        "module:internal/app/asset/blast_target_gate.go",
         "module:internal/app/asset/blast_targets.go",
         "module:internal/app/asset/package_risk.go",
         "module:internal/app/asset/change.go",

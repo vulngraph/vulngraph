@@ -15,8 +15,9 @@ const EdgeRoutesTo = "routes_to"
 
 // LoadBalancerRouting emits load_balancer -[routes_to]-> target for what an
 // AWS load balancer actually forwards to: the ECS services registered in its
-// target groups (ecs_service target_groups), and the instances, IPs, Lambda
-// functions and ALBs registered as targets (lb_target_group targets).
+// target groups (ecs_service target_groups), the instances, IPs, Lambda
+// functions and ALBs registered as targets (lb_target_group targets), and the
+// instances registered with a Classic Load Balancer (its instances key).
 //
 // A group only receives traffic through a listener that forwards to it, and
 // that listener only receives traffic its security groups admit. So an edge
@@ -76,12 +77,80 @@ func (LoadBalancerRouting) Edges(g Graph) iter.Seq[asset.Edge] {
 				}
 			}
 		}
+		for _, lb := range g.lbRouting.classic {
+			for _, e := range classicRoutes(g, lb) {
+				if !yield(e) {
+					return
+				}
+			}
+		}
 	}
+}
+
+// classicRoutes are a Classic Load Balancer's routes_to edges: one to each
+// inventoried instance registered with it, gated like a target group's on a
+// listener its security groups admit. A balancer whose registrations were not
+// read (no instances key) gets none; the blast walk and the reach overlay
+// read it as forwarding to unknown backends.
+func classicRoutes(g Graph, lb asset.Asset) []asset.Edge {
+	ids := splitValues(lb.Metadata["instances"])
+	if len(ids) == 0 {
+		return nil
+	}
+	listeners, known := classicListeners(lb)
+	if known && len(listeners) == 0 {
+		return nil
+	}
+	admitted, sgKnown := lbAdmittedListeners(g, lb, listeners)
+	if known && sgKnown && len(admitted) == 0 {
+		return nil
+	}
+	ports := "unknown"
+	if known && sgKnown {
+		ports = listenerPortList(admitted)
+	}
+	var out []asset.Edge
+	for _, id := range ids {
+		t, ok := g.AssetByID(id)
+		if !ok || t.Type != "ec2_instance" {
+			continue
+		}
+		out = append(out, asset.Edge{
+			SrcID: lb.ID, SrcType: lb.Type,
+			DstID: t.ID, DstType: t.Type,
+			EdgeType: EdgeRoutesTo,
+			Properties: map[string]string{
+				"origin":         edgeOrigin,
+				"rule":           "lb_routing",
+				"listener_ports": ports,
+			},
+		})
+	}
+	return out
+}
+
+// classicListeners decodes a Classic Load Balancer's listeners key
+// ("PROTO:port,..."). known is false when the key is absent or malformed.
+func classicListeners(lb asset.Asset) (listeners []lbListener, known bool) {
+	raw, ok := lb.Metadata["listeners"]
+	if !ok {
+		return nil, false
+	}
+	for _, ref := range splitValues(raw) {
+		proto, port, ok := strings.Cut(ref, ":")
+		n, err := strconv.ParseInt(port, 10, 32)
+		if !ok || err != nil {
+			return nil, false
+		}
+		listeners = append(listeners, lbListener{Port: int32(n), Protocol: proto})
+	}
+	return listeners, true
 }
 
 // lbRoutingIndex holds the inputs LoadBalancerRouting joins.
 type lbRoutingIndex struct {
 	targetGroups []asset.Asset            // lb_target_group, in view order
+	classic      []asset.Asset            // Classic Load Balancers, in view order
 	servicesByTG map[string][]asset.Asset // target group ARN → ecs_service registered in it
 	instanceIPs  asset.PrivateAddrIndex   // (account, VPC, private IPv4) → instance ids
 }
@@ -92,6 +161,10 @@ func indexLBRouting(g *Graph, a asset.Asset) {
 	switch a.Type {
 	case "lb_target_group":
 		idx.targetGroups = append(idx.targetGroups, a)
+	case "load_balancer":
+		if a.Metadata["type"] == "classic" { // the correlation view carries no provider
+			idx.classic = append(idx.classic, a)
+		}
 	case "ecs_service":
 		for _, tg := range splitValues(a.Metadata["target_groups"]) {
 			if idx.servicesByTG == nil {

@@ -60,6 +60,6 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 		br.Via = append(br.Via, p.ID)
 	}
 	br.Edges = append(br.Edges, edges...)
-	br.LowerBound = asset.BlastLowerBoundOf(br.Assets)
+	br.LowerBound = asset.BlastLowerBoundOfWalk(br.Assets, br.Edges)
 	return br, len(list), true, nil
 }

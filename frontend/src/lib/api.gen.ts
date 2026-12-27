@@ -4200,6 +4200,10 @@ export interface components {
             stale_by_class: {
                 [key: string]: number;
             };
+            /** @description The subset of each class its account's newest complete role listing no longer returned: very likely deleted and awaiting retirement, still counted in `total` and `by_class`. */
+            unlisted_by_class: {
+                [key: string]: number;
+            };
         };
         IdentityAdminPrincipal: {
             id: string;
@@ -4232,7 +4236,7 @@ export interface components {
             principals_truncated: boolean;
             /** @description Principals with no admin grant seen whose admin status is still unknown, so zero confirmed and zero unconfirmed with a nonzero `unknown` means admin is not established, never "no admins". Account roots are not counted here. */
             unknown: number;
-            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped yet). */
+            /** @description `unknown` partitioned by why: `policies_unread` (the permission set was not fully read), `unevaluable` (a policy could not be parsed or evaluated, or the verdict is unknown for an unnamed reason), `not_evaluated` (no verdict stamped yet), `absent_from_listing` (a role its account's newest complete role listing no longer returned, so very likely deleted and awaiting retirement). */
             unknown_by_reason: {
                 [key: string]: number;
             };
@@ -4251,6 +4255,10 @@ export interface components {
             /** @description Age past which a row stops counting as evidence of a current identity. */
             threshold_days: number;
             stale_by_type: {
+                [key: string]: number;
+            };
+            /** @description Rows per identity type that their account's newest complete listing no longer returned (more than 8 hours after they were last seen), however recent that sighting. Very likely deleted and awaiting retirement; still counted in the totals. */
+            unlisted_by_type: {
                 [key: string]: number;
             };
             total_by_type: {

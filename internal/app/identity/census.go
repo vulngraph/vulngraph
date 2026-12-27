@@ -150,6 +150,10 @@ type Roles struct {
 	ByClass map[string]int `json:"by_class"`
 	// StaleByClass is the >30-day-stale subset of each class.
 	StaleByClass map[string]int `json:"stale_by_class"`
+	// UnlistedByClass is the subset of each class its account's newest
+	// complete role listing no longer returned (Role.Unlisted): very likely
+	// deleted and awaiting retirement, so still counted, never as current.
+	UnlistedByClass map[string]int `json:"unlisted_by_class"`
 }
 
 // Staleness makes "current" falsifiable. Without it a single account that
@@ -160,6 +164,10 @@ type Staleness struct {
 	ThresholdDays int `json:"threshold_days"`
 	// StaleByType is stale rows per identity asset type.
 	StaleByType map[string]int `json:"stale_by_type"`
+	// UnlistedByType is rows per identity asset type that their account's
+	// newest complete listing no longer returned (Role.Unlisted), however
+	// recently they were last seen.
+	UnlistedByType map[string]int `json:"unlisted_by_type"`
 	// TotalByType is all rows per identity asset type, so a ratio is derivable
 	// without a second call.
 	TotalByType map[string]int `json:"total_by_type"`
@@ -242,14 +250,19 @@ func buildCensus(in censusInput, now time.Time) Census {
 	// ── Roles ─────────────────────────────────────────────────────────────────
 	byClass := map[string]int{}
 	staleByClass := map[string]int{}
+	unlistedByClass := map[string]int{}
+	markUnlisted(in.Roles)
 	for _, r := range in.Roles {
 		cls := string(ClassifyRole(r, in.WorkloadRoleIDs[r.ID]))
 		byClass[cls]++
 		if IsStale(r.LastSeen, now) {
 			staleByClass[cls]++
 		}
+		if r.Unlisted {
+			unlistedByClass[cls]++
+		}
 	}
-	c.Roles = Roles{Total: len(in.Roles), ByClass: byClass, StaleByClass: staleByClass}
+	c.Roles = Roles{Total: len(in.Roles), ByClass: byClass, StaleByClass: staleByClass, UnlistedByClass: unlistedByClass}
 	c.Admins = buildAdmins(in.Principals, in.Roles)
 
 	// ── Federation ────────────────────────────────────────────────────────────
@@ -306,10 +319,14 @@ func buildCensus(in censusInput, now time.Time) Census {
 	}
 	// The role and principal rows are already in hand, so their staleness is
 	// computed here against the same clock rather than trusting a second query.
+	unlistedByType := map[string]int{}
 	for _, r := range in.Roles {
 		totalByType["iam_role"]++
 		if IsStale(r.LastSeen, now) {
 			staleByType["iam_role"]++
+		}
+		if r.Unlisted {
+			unlistedByType["iam_role"]++
 		}
 	}
 	for _, p := range in.Principals {
@@ -329,10 +346,11 @@ func buildCensus(in censusInput, now time.Time) Census {
 		accounts = accounts[:maxStaleAccounts]
 	}
 	c.Staleness = Staleness{
-		ThresholdDays: int(StaleAfter / (24 * time.Hour)),
-		StaleByType:   staleByType,
-		TotalByType:   totalByType,
-		StaleAccounts: accounts,
+		ThresholdDays:  int(StaleAfter / (24 * time.Hour)),
+		StaleByType:    staleByType,
+		UnlistedByType: unlistedByType,
+		TotalByType:    totalByType,
+		StaleAccounts:  accounts,
 	}
 	return c
 }

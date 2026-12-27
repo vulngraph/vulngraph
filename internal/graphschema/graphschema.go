@@ -519,14 +519,14 @@ var EdgeTypes = []EdgeType{
 
 	// ── Critical tier, containment (Inherit) ─────────────────────────────────
 	//
-	// The three Inherit types are uncapped for the SAME reason the Reach types
+	// The Inherit types are uncapped for the SAME reason the Reach types
 	// are, and TestReachAndInheritTypesAreCritical enforces it: reachability
 	// propagates across containment without costing a hop, so a truncated
 	// runs_image hides a real path exactly like a truncated can_assume would —
 	// the bulk tier's shared row cap starves alphabetically-late types to zero,
 	// which silently disables the "contained" demotion path platform-wide.
 	//
-	// All three carry Inherit (reach flows src→dst: the contents take the
+	// The synced ones carry Inherit (reach flows src→dst: the contents take the
 	// container's hop count) and Dir: DirReverse (risk flows dst→src: the
 	// container takes the contents' score). That is not a contradiction, it is the
 	// two quantities being different — reachability flows INTO containment,
@@ -541,8 +541,8 @@ var EdgeTypes = []EdgeType{
 	// DirReverse — contents: a workload that holds a plaintext credential is a
 	// higher-value target than one that does not. The exposed_secret node carries
 	// only a rule id, a fingerprint and a location, never the value.
-	{Type: "holds_secret", Rel: "HoldsSecret", Tier: TierCritical, Weight: defaultWeight, Dir: DirReverse,
-		Doc: "workload carries a plaintext credential in its configuration (environment, user data, metadata); dst is an exposed_secret node holding the rule and fingerprint, never the value"},
+	{Type: "holds_secret", Rel: "HoldsSecret", Tier: TierCritical, Inherit: true, Weight: defaultWeight, Dir: DirReverse,
+		Doc: "workload carries a plaintext credential in its configuration (environment, user data, metadata); dst is an exposed_secret node holding the rule and fingerprint, never the value. Inherit, like runs_image: the credential sits in the workload's own configuration, so it takes its holder's internet hop count."},
 	// DirForward: the identity is src, the repo that holds its key is dst, and the
 	// repo takes the identity's score — a repo holding a working admin key is as
 	// serious as that admin. Matched on the key's public id found beside a secret

@@ -175,6 +175,16 @@ type reachOverlay struct {
 	// not follow: an image only an earlier deployment of a reached ECS service
 	// linked is neither reached nor not reached.
 	unconfirmedReach map[string]bool
+	// inheritedUnknown are the contents (over Inherit and InheritReverse
+	// edges) of a node whose reach is not measured, with that node's reason:
+	// the closure copies only measured hop counts, so without it an image or a
+	// credential inside an unknown workload read measured unreachable.
+	inheritedUnknown map[string]string
+	// targetGates are the build's blast target gates (asset.TargetGates over
+	// the load before filterEngineAssets). Not reach, but a fact of the same
+	// build the load digest must see: a gate can change with no node row or
+	// loaded edge changing (a listener read for the first time).
+	targetGates map[string]asset.TargetGate
 }
 
 // newReachOverlay derives the overlay from the edge slice. This is the ONLY place
@@ -195,10 +205,12 @@ func newReachOverlay(assets []asset.Asset, edges []asset.Edge, view time.Time) r
 			uncorrelated[assets[i].ID] = true
 		}
 	}
-	return reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops),
+	o := reachOverlay{exposed: exposedSeedSet(edges), hops: hops, runsAs: runsAsIdentities(edges, hops),
 		identityDropped: dropped, claimed: claimed, uncorrelated: uncorrelated,
 		behindUnread: behindUnreadTargets(assets, hops), eksTrustUnread: eksTrustUnread(assets, edges, view),
 		unconfirmedReach: unconfirmedReach(edges, hops)}
+	o.inheritedUnknown = inheritedUnmeasured(edges, hops, o.ownUnmeasuredWhy)
+	return o
 }
 
 // unconfirmedReach is each far end of an unconfirmed edge whose near end is
@@ -256,7 +268,7 @@ func (o reachOverlay) signalsFor(id string, s NodeSignals, rollup map[string]Nod
 const (
 	reachWhyClaimed         = "its own metadata claims an internet exposure no exposure edge draws"
 	reachWhyUncorrelated    = "it was first seen after the last correlation sweep, which has not drawn its edges yet"
-	reachWhyBehindUnread    = "a reachable load balancer may forward to it through a target group whose targets were not read or did not resolve to an inventoried instance"
+	reachWhyBehindUnread    = "a reachable load balancer may forward to it through a target group, or Classic Load Balancer registrations, whose targets were not read or did not resolve to an inventoried instance"
 	reachWhyEKSTrustUnread  = "pods of an EKS cluster no Kubernetes connector reads can assume it"
 	reachWhyUnconfirmed     = "a reachable workload is linked to it only by an edge its latest sweep did not re-read (an earlier deployment's image, or its unresolved container's)"
 	reachWhyBeyondDepth     = "it is reached only past the depth the graph measures"
@@ -266,8 +278,17 @@ const (
 )
 
 // unmeasuredWhy says why not reaching id is no measurement, or "" when it is
-// one.
+// one: its own reason, or the reason of a node it is contained in
+// (inheritedUnmeasured).
 func (o reachOverlay) unmeasuredWhy(id string) string {
+	if why := o.ownUnmeasuredWhy(id); why != "" {
+		return why
+	}
+	return o.inheritedUnknown[id]
+}
+
+// ownUnmeasuredWhy is unmeasuredWhy from id's own evidence alone.
+func (o reachOverlay) ownUnmeasuredWhy(id string) string {
 	switch {
 	case o.claimed[id]:
 		return reachWhyClaimed

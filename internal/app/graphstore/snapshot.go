@@ -47,6 +47,10 @@ type GraphSnapshot struct {
 	// attacker-movement edge type and all assets untruncated; a replay must degrade
 	// internet_hops to ReachUnknown exactly like the original build did.
 	ReachComplete bool
+	// TargetGates are the writing build's blast target gates, computed over
+	// its load before filterEngineAssets dropped the target groups the
+	// assets above no longer hold (asset.TargetGates).
+	TargetGates map[string]asset.TargetGate
 	// ExposureView is the writing build's asset.EdgeSyncResult.ExposureView, so
 	// a replay reads the same assets as not yet correlated. Zero (an older
 	// snapshot) holds no asset: every node the walk does not reach is unknown

@@ -28,7 +28,7 @@ func TestBlastCountNativeSentinelsDoNotSpendTheBudget(t *testing.T) {
 	got, err := blastRadiusCount(conn.querier(), "role-seed", 2)
 	require.NoError(t, err)
 	require.Equal(t, blastRadiusCountCap-1, got)
-	adj, err := buildBlastAdjacency(assets, edges).count(t.Context(), "role-seed", 2)
+	adj, err := buildBlastAdjacency(assets, edges, asset.TargetGates(assets)).count(t.Context(), "role-seed", 2)
 	require.NoError(t, err)
 	require.Equal(t, got, adj)
 }

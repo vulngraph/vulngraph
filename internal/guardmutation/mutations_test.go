@@ -10377,7 +10377,7 @@ var mutations = []Mutation{
 		Guard: "TestReconcileDeletions_PartialSweepRetiresOnlyScopesReadInFull", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_reconcile.go",
 		Old:  "\t\tif res.Partial && !sc.Family.PartialSweepSafe && !sc.Family.PerRepository {\n\t\t\tcontinue\n\t\t}\n",
-		New:  "",
+		New:  "\t\tif false && res.Partial && !sc.Family.PartialSweepSafe && !sc.Family.PerRepository {\n\t\t\tcontinue\n\t\t}\n",
 		Why:  "a partial sweep retires a family whose completeness claim leans on the whole sweep having been read, resolving findings as resource_gone for things it did not read",
 	},
 	{

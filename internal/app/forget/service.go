@@ -117,6 +117,61 @@ type ScopeEnumeration struct {
 	Scope string
 	Types []string
 	Count int
+	// Account is the cloud account the listing read, empty for a claim with
+	// no account.
+	Account string
+}
+
+// typeClaim is one (scope, type) of a sweep's claims: what one decision is
+// taken on. accounts is how many accounts claimed it.
+type typeClaim struct {
+	scope    Scope
+	typ      string
+	count    int
+	accounts int
+}
+
+// typeClaims folds a sweep's claims into one per (scope, type), in the order
+// first claimed, so each is decided once. Only the types a claim names
+// count: a family claimed type by type is one claim per type, each with that
+// type's own count. Claims of one (scope, type) by several accounts (the
+// accounts of an organization connector share a region's scope key) are one
+// decision over their summed count, which Decide refuses: the population is
+// read per region and type, not per account, so it cannot tell one
+// account's absent rows from another's. Two claims by the same account keep
+// the smaller count.
+func typeClaims(scopes []ScopeEnumeration) []typeClaim {
+	var out []typeClaim
+	type key struct{ scope, typ string }
+	at := map[key]int{}
+	perAccount := map[key]map[string]int{}
+	for _, se := range scopes {
+		sc, ok := ParseScope(se.Scope)
+		if !ok {
+			continue
+		}
+		for _, t := range sc.Family.Types {
+			if !slices.Contains(se.Types, t) {
+				continue
+			}
+			k := key{se.Scope, t}
+			if _, seen := at[k]; !seen {
+				at[k] = len(out)
+				out = append(out, typeClaim{scope: sc, typ: t})
+				perAccount[k] = map[string]int{}
+			}
+			if n, seen := perAccount[k][se.Account]; !seen || se.Count < n {
+				perAccount[k][se.Account] = se.Count
+			}
+		}
+	}
+	for k, i := range at {
+		out[i].count, out[i].accounts = 0, len(perAccount[k])
+		for _, n := range perAccount[k] {
+			out[i].count += n
+		}
+	}
+	return out
 }
 
 // Evaluate computes and records, for every enforceable scope in one sweep, what
@@ -161,76 +216,66 @@ func (s *Service) Evaluate(ctx context.Context, sw Sweep) (int, error) {
 	recs := make([]Record, 0, len(scopes))
 	var tombstones []Tombstone
 	total := 0
-	for _, se := range scopes {
-		sc, ok := ParseScope(se.Scope)
-		if !ok {
+	for _, tc := range typeClaims(scopes) {
+		sc, t := tc.scope, tc.typ
+		key := ScopeKey{Scope: sc.Key, AssetType: t}
+		prev := states[key]
+		pop := byRegionType.lookup(sc, t)
+		v := Decide(Input{
+			Scope:      sc,
+			AssetType:  t,
+			Enumerated: tc.count,
+			Accounts:   tc.accounts,
+			Population: pop,
+			// prev.PrevCompleteAt, NOT prev.LastCompleteAt: the confirm-window
+			// anchor is sticky (nextConfirmAnchor) and must be read back exactly
+			// as it was stored, or it slides forward every sweep and the window
+			// never elapses. See nextConfirmAnchor's doc comment.
+			PrevCompleteAt:     prev.PrevCompleteAt,
+			HighWater:          prev.HighWater,
+			HighWaterAt:        prev.HighWaterAt,
+			TruncatedEdgeTypes: truncated,
+			EdgeHealthKnown:    edgeHealthKnown,
+			Now:                sw.At,
+		})
+		recs = append(recs, Record{
+			Scope:     sc.Key,
+			AssetType: t,
+			// last_complete_at is simply "the most recent successful sweep" —
+			// informational, and not what confirm-window compares against.
+			// prev_complete_at is v.NextConfirmAnchor: the sticky anchor Decide
+			// just computed, which stays fixed across sweeps until it matures.
+			LastCompleteAt: sw.At,
+			PrevCompleteAt: v.NextConfirmAnchor,
+			Enumerated:     tc.count,
+			HighWater:      v.HighWater,
+			HighWaterAt:    v.HighWaterAt,
+			Stored:         pop.Stored,
+			Absent:         pop.Absent,
+			Confirmed:      pop.Confirmed,
+			Forgettable:    v.Forgettable,
+			Refusal:        v.Refusal,
+			EvaluatedAt:    sw.At,
+		})
+		scoped := s.enforceScoped(t)
+		if s.m != nil {
+			s.m.ObserveForgetVerdict(sw.ConnectorID, sc.Key, t, v.Refusal, pop.Confirmed, v.Forgettable, scoped)
+		}
+		total += v.Forgettable
+		// v.Forgettable is recorded (Record.Forgettable, above) and counted into
+		// total regardless of scoping — "what every OTHER refusal permits" must
+		// stay true independent of which types this deployment currently
+		// enforces, or the record and the shadow metrics would start lying about
+		// what Decide() actually decided. Only the WRITE below is gated by scoped:
+		// that is the one and only place FORGET_ENFORCE_TYPES has any effect.
+		if s.mode != ModeEnforce || v.Forgettable == 0 || !scoped {
 			continue
 		}
-		for _, t := range sc.Family.Types {
-			// Only the types this claim names: a family claimed type by type
-			// is one claim per type, each with that type's own count, and a
-			// type is decided on its own claim's count alone.
-			if !slices.Contains(se.Types, t) {
-				continue
-			}
-			key := ScopeKey{Scope: se.Scope, AssetType: t}
-			prev := states[key]
-			pop := byRegionType.lookup(sc, t)
-			v := Decide(Input{
-				Scope:      sc,
-				AssetType:  t,
-				Enumerated: se.Count,
-				Population: pop,
-				// prev.PrevCompleteAt, NOT prev.LastCompleteAt: the confirm-window
-				// anchor is sticky (nextConfirmAnchor) and must be read back exactly
-				// as it was stored, or it slides forward every sweep and the window
-				// never elapses. See nextConfirmAnchor's doc comment.
-				PrevCompleteAt:     prev.PrevCompleteAt,
-				HighWater:          prev.HighWater,
-				HighWaterAt:        prev.HighWaterAt,
-				TruncatedEdgeTypes: truncated,
-				EdgeHealthKnown:    edgeHealthKnown,
-				Now:                sw.At,
-			})
-			recs = append(recs, Record{
-				Scope:     se.Scope,
-				AssetType: t,
-				// last_complete_at is simply "the most recent successful sweep" —
-				// informational, and not what confirm-window compares against.
-				// prev_complete_at is v.NextConfirmAnchor: the sticky anchor Decide
-				// just computed, which stays fixed across sweeps until it matures.
-				LastCompleteAt: sw.At,
-				PrevCompleteAt: v.NextConfirmAnchor,
-				Enumerated:     se.Count,
-				HighWater:      v.HighWater,
-				HighWaterAt:    v.HighWaterAt,
-				Stored:         pop.Stored,
-				Absent:         pop.Absent,
-				Confirmed:      pop.Confirmed,
-				Forgettable:    v.Forgettable,
-				Refusal:        v.Refusal,
-				EvaluatedAt:    sw.At,
-			})
-			scoped := s.enforceScoped(t)
-			if s.m != nil {
-				s.m.ObserveForgetVerdict(sw.ConnectorID, se.Scope, t, v.Refusal, pop.Confirmed, v.Forgettable, scoped)
-			}
-			total += v.Forgettable
-			// v.Forgettable is recorded (Record.Forgettable, above) and counted into
-			// total regardless of scoping — "what every OTHER refusal permits" must
-			// stay true independent of which types this deployment currently
-			// enforces, or the record and the shadow metrics would start lying about
-			// what Decide() actually decided. Only the WRITE below is gated by scoped:
-			// that is the one and only place FORGET_ENFORCE_TYPES has any effect.
-			if s.mode != ModeEnforce || v.Forgettable == 0 || !scoped {
-				continue
-			}
-			ts, err := s.tombstonesFor(ctx, sw, sc, t, confirmedBefore, v.Forgettable)
-			if err != nil {
-				return 0, err
-			}
-			tombstones = append(tombstones, ts...)
+		ts, err := s.tombstonesFor(ctx, sw, sc, t, confirmedBefore, v.Forgettable)
+		if err != nil {
+			return 0, err
 		}
+		tombstones = append(tombstones, ts...)
 	}
 
 	if err := s.store.SaveRecords(ctx, sw.ConnectorID, recs); err != nil {

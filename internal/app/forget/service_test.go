@@ -331,3 +331,27 @@ func TestEvaluate_TypeByTypeClaimsDecideEachTypeOnItsOwnCount(t *testing.T) {
 	}
 	require.Equal(t, map[string]int{"github_workflow": 7, "github_workflow_reference": 2, "declared_ci_access": 1}, got)
 }
+
+// The accounts of an organization connector share a region's scope key, but
+// the population is read per region and type: a decision over it cannot tell
+// one account's absent rows from another's. Each (scope, type) is decided
+// once, and refused when several accounts claimed it; two claims by one
+// account keep the smaller count.
+func TestEvaluate_ScopeClaimedByTwoAccountsIsDecidedOnceAndRefused(t *testing.T) {
+	scope := "eu-west-1/ec2:instances"
+	store := &fakeStore{}
+	svc := NewService(ModeShadow, nil, &fakePopulationReader{}, store, fakeEdgeHealth{}, nil)
+	_, err := svc.Evaluate(context.Background(), Sweep{ConnectorID: "conn-1", At: time.Now(), Scope: []ScopeEnumeration{
+		{Scope: scope, Types: []string{"ec2_instance"}, Count: 5, Account: "111111111111"},
+		{Scope: scope, Types: []string{"ec2_instance"}, Count: 7, Account: "222222222222"},
+		{Scope: "us-east-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 9, Account: "111111111111"},
+		{Scope: "us-east-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 4, Account: "111111111111"},
+	}})
+	require.NoError(t, err)
+	require.Len(t, store.records, 2, "one decision per (scope, type)")
+	require.Equal(t, scope, store.records[0].Scope)
+	require.Equal(t, RefusalAccountsShareScope, store.records[0].Refusal)
+	require.Equal(t, 12, store.records[0].Enumerated)
+	require.NotEqual(t, RefusalAccountsShareScope, store.records[1].Refusal, "one account's claims are its own decision")
+	require.Equal(t, 4, store.records[1].Enumerated, "the smaller of one account's two counts")
+}

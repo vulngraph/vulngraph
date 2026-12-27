@@ -115,3 +115,37 @@ func TestRepoWorkflowClaim_UndeliveredTypeRetiresNothingOfIt(t *testing.T) {
 		assert.NotEqual(t, []string{"github_workflow"}, se.Types)
 	}
 }
+
+// The accounts of an organization connector share a region's scope key, and
+// each claims its own listing (MarkCompleteFor). Account A's claim is met
+// only by A's rows: B's rows in the same region, delivered in full, must not
+// make up for A's lost payload, or A's stored rows would retire as deleted.
+func TestAccountClaim_AnotherAccountsRowsDoNotDeliverIt(t *testing.T) {
+	const a, b = "111111111111", "222222222222"
+	scope := "eu-west-1/ec2:instances"
+	stored := map[string]connector.StoredAssetHash{
+		"i-a-live": {AssetType: "ec2_instance", Region: "eu-west-1", AccountID: a},
+		"i-a-old":  {AssetType: "ec2_instance", Region: "eu-west-1", AccountID: a},
+		"i-b-old":  {AssetType: "ec2_instance", Region: "eu-west-1", AccountID: b},
+	}
+	// A listed two instances, but its rows never reached the result.
+	res := collect.Result{Assets: []asset.Asset{
+		{ID: "i-b-1", Type: "ec2_instance", Region: "eu-west-1", AccountID: b},
+		{ID: "i-b-2", Type: "ec2_instance", Region: "eu-west-1", AccountID: b},
+	}}
+	res.MarkCompleteFor(a, scope, []string{"ec2_instance"}, 2)
+	res.MarkCompleteFor(b, scope, []string{"ec2_instance"}, 2)
+
+	delivered := deliveredCounts(res.Assets)
+	assert.False(t, checkDelivered(res.CompletedEnumerations[0], delivered), "A's claim is not delivered by B's rows")
+	assert.True(t, checkDelivered(res.CompletedEnumerations[1], delivered))
+
+	store, findings := &delStore{}, &resolveRecorder{}
+	reconcileDeletions(t.Context(), store, findings, "conn", connector.TypeAWS, res, stored, time.Now(), false)
+	assert.Equal(t, []string{"i-b-old"}, store.deleted, "A retires nothing; B retires its own absent row")
+
+	f := &fakeScopeForgetter{}
+	evaluateForget(context.Background(), f, obs.New(), "conn", res, time.Now(), true)
+	require.Len(t, f.sw.Scope, 1)
+	assert.Equal(t, b, f.sw.Scope[0].Account, "only B's claim reaches the forget evaluation, with its account")
+}

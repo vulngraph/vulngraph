@@ -432,7 +432,7 @@ func evaluateForget(ctx context.Context, f scopeForgetter, m *obs.Metrics, conne
 			m.ObserveForgetDeliveryMismatch()
 			continue
 		}
-		scopes = append(scopes, forget.ScopeEnumeration{Scope: se.Scope, Types: se.Types, Count: se.Count})
+		scopes = append(scopes, forget.ScopeEnumeration{Scope: se.Scope, Types: se.Types, Count: se.Count, Account: se.Account})
 	}
 	n, err := f.Evaluate(ctx, forget.Sweep{
 		ConnectorID: connectorID,
@@ -455,22 +455,32 @@ func evaluateForget(ctx context.Context, f scopeForgetter, m *obs.Metrics, conne
 // Every asset is indexed twice: once under its own region, for RegionScoped
 // families, and once under an empty region, for the global total a
 // non-RegionScoped family's claim (forget.Scope.Region == "") is checked
-// against.
+// against. An asset with an account is indexed again under it, for a claim
+// of one account (collect.ScopeEnumeration.Account): the accounts of an
+// organization connector share a region, and another account's rows there
+// must not make up for this account's lost ones.
 type deliveredKey struct {
-	region string
-	typ    string
+	account string
+	region  string
+	typ     string
 }
 
 func deliveredCounts(assets []asset.Asset) map[deliveredKey]int {
 	counts := make(map[deliveredKey]int, len(assets))
 	for _, a := range assets {
-		counts[deliveredKey{typ: a.Type}]++ // global total (empty region)
-		// Only add a SEPARATE per-region increment when the asset actually has a
-		// region: an asset with none (a global-family type like gce_instance)
-		// already landed in the global key above under the SAME zero-value key,
-		// and incrementing it again here would double-count it.
-		if a.Region != "" {
-			counts[deliveredKey{region: a.Region, typ: a.Type}]++
+		accounts := []string{""}
+		if a.AccountID != "" {
+			accounts = append(accounts, a.AccountID)
+		}
+		for _, account := range accounts {
+			counts[deliveredKey{account: account, typ: a.Type}]++ // global total (empty region)
+			// Only add a SEPARATE per-region increment when the asset actually has a
+			// region: an asset with none (a global-family type like gce_instance)
+			// already landed in the global key above under the SAME zero-value key,
+			// and incrementing it again here would double-count it.
+			if a.Region != "" {
+				counts[deliveredKey{account: account, region: a.Region, typ: a.Type}]++
+			}
 		}
 	}
 	return counts
@@ -502,7 +512,9 @@ func checkDelivered(se collect.ScopeEnumeration, delivered map[deliveredKey]int)
 		return true
 	}
 	for _, t := range se.Types {
-		key := deliveredKey{typ: t}
+		// A claim of one account is met only by that account's rows; one with
+		// no account by every row of the type.
+		key := deliveredKey{account: se.Account, typ: t}
 		if sc.Family.RegionScoped {
 			key.region = sc.Region
 		}

@@ -72,6 +72,7 @@ nav:
   - Get started:
       - Install and run: getting-started.md
       - Choosing a deployment: deployment-options.md
+      - Self-hosting: self-hosting.md
       - Demo environment: demo.md
       - Connect your environment: connecting.md
       - Refresh on change: connector-change-events.md

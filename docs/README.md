@@ -35,6 +35,7 @@ read-only access to your environment.
 
 - [Installation and demo](getting-started.md)
 - [Choosing a deployment](deployment-options.md): Compose, Helm, ECS Fargate or the CLI
+- [Self-hosting](self-hosting.md): what runs on each platform, its settings, and how to split and upgrade
 - [Connector setup and permissions](connecting.md)
 - [AWS organization onboarding](onboarding-aws-org.md)
 - [Configuration reference](configuration.md)

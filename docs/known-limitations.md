@@ -408,3 +408,17 @@ limits are in [capabilities](capabilities.md).
   matches every other filter. Network interfaces are not collected as
   assets, so an interface's secondary addresses are not searchable; an Elastic IP is found by its
   public address and by the private address it maps to.
+
+## Deployment layouts
+
+- **Docker Compose runs one process layout.** One worker takes every lane and holds the graph; there are
+  no pools or engine replicas. To split the worker, move to Helm, the ECS module or the VM layout in
+  [Self-hosting](self-hosting.md).
+- **Engine replicas on a VM need a readiness-aware front end.** `GRAPH_RPC_URL` names one address, so
+  several engine replicas need something in front of them that sends traffic only to a replica that has
+  built its graph. Helm does this with readiness probes; on VMs without such a front end, keep one graph
+  holder.
+- **The ECS module cannot check that the image knows the lanes.** It pins an image digest, so it cannot
+  tell whether that image reads `GRAPH_LANES`. A release older than 0.1.8 ignores it and runs every lane
+  in every task. Move the image first, then add the engine service or pools
+  ([Worker pools](../deploy/terraform/aws-ecs/README.md#worker-pools-optional)).

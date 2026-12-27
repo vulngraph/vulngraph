@@ -12,11 +12,22 @@
 # fires and never says so, which is this codebase's signature failure mode.
 #
 # Selector convention:
-#   component="worker"  — the pod that builds the graph and runs the sweeps. The
-#                         serve pod registers only QueueDepth/Connectors/Graph and,
-#                         holding no graph, reports graph_engine_node_count 0,
-#                         so anything graph- or finding-shaped MUST pin the worker
-#                         or it will be averaged against a structural zero.
+#   component="__GRAPH_HOLDER__" — graph_engine_* series, from the pods that
+#                         hold the graph: the worker, or the engine pods with
+#                         engine.enabled. Every other process reports
+#                         graph_engine_node_count 0, so these MUST pin the holder
+#                         or they are averaged against a structural zero.
+#   component="__CONTROL__" — the database-derived gauges every graph worker
+#                         process reports identically: pinned to the one process
+#                         holding control, so a sum is not multiplied by the
+#                         number of pools.
+#   component="__WORKERS__" — series a job sets in the process that ran it, and
+#                         worker capacity: every graph worker process (worker,
+#                         engine, pools), since a pool runs its lane's jobs.
+#                         templates/vmrule.yaml substitutes all three for the
+#                         rendered layout; with no pool and no engine each is
+#                         component="worker". cmd/graph chart_alerts_test.go
+#                         checks the rendered selectors per layout.
 #   max by (...)        — deduplicates the sources both pods do emit, and keeps
 #                         every expression immune to a replica count change.
 #
@@ -34,7 +45,7 @@ groups:
   - name: graph-worker-capacity
     rules:
       - alert: GraphWorkerCapacityBlocked
-        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component=~"worker|worker-.+", state="capacity_blocked"}) == 1
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="__WORKERS__", state="capacity_blocked"}) == 1
         for: 15m
         labels:
           severity: warning
@@ -47,7 +58,7 @@ groups:
             increase the worker memory limit if this persists after active work drains.
             The requested headroom is an admission estimate, not a minimum sizing guarantee.
       - alert: GraphWorkerCapacityThrottled
-        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component=~"worker|worker-.+", state="throttled"}) == 1
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="__WORKERS__", state="throttled"}) == 1
         for: 15m
         labels:
           severity: warning
@@ -60,7 +71,7 @@ groups:
             worker CPU or memory may improve throughput; check which resource is
             constrained before resizing. Throttling is not completed processing.
       - alert: GraphWorkerCapacityUnknown
-        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component=~"worker|worker-.+", state="unknown"}) == 1
+        expr: max by (namespace) (graph_worker_capacity_state{namespace="__NAMESPACE__", component="__WORKERS__", state="unknown"}) == 1
         for: 5m
         labels:
           severity: warning
@@ -76,7 +87,7 @@ groups:
       # gauge is 1 only while that hold lasts; a rollout where the migrate job
       # runs first clears it within a minute, so 10m is a missed job, not churn.
       - alert: GraphWorkerWaitingForMigrations
-        expr: max by (namespace) (graph_worker_waiting_for_migrations{namespace="__NAMESPACE__", component=~"worker|worker-.+"}) == 1
+        expr: max by (namespace) (graph_worker_waiting_for_migrations{namespace="__NAMESPACE__", component="__WORKERS__"}) == 1
         for: 10m
         labels:
           severity: warning
@@ -221,7 +232,7 @@ groups:
       # be found by hand running ClickHouse queries. This is the alert that says
       # so instead of every other alert quietly evaluating to nothing.
       - alert: GraphMetricsPipelineDown
-        expr: absent(graph_engine_node_count{namespace="__NAMESPACE__", component="worker"})
+        expr: absent(graph_engine_node_count{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"})
         for: 30m
         labels:
           severity: warning
@@ -274,7 +285,7 @@ groups:
       # wrapper exists to fix from "pending clock resets" to "window closes
       # empty" — same failure, one hop later.
       - alert: GraphEngineEdgeLabelMismatch
-        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="label_mismatch"}[30m])) > 0
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__", outcome="label_mismatch"}[30m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -309,7 +320,7 @@ groups:
       # post-restart graph build completes (minutes normally, longer on a cold
       # start). See GraphEngineEdgeLabelMismatch's comment for the mechanism.
       - alert: GraphEngineEdgeDanglingOverBudget
-        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_dangling_over_budget{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_dangling_over_budget{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) > 0
         for: 1h
         labels:
           severity: warning
@@ -343,7 +354,7 @@ groups:
       # 30m: graph_engine_edge_expired_share_step_change is gated the same way as
       # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
       - alert: GraphEngineEdgeExpiredShareStepChange
-        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_expired_share_step_change{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_expired_share_step_change{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) > 0
         for: 1h
         labels:
           severity: warning
@@ -372,9 +383,9 @@ groups:
       # until the first post-restart graph build completes.
       - alert: GraphEngineEdgeTypeStoppedLoading
         expr: |-
-          max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[7d] offset 6h)) > 0
+          max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__", outcome="loaded"}[7d] offset 6h)) > 0
           unless
-          max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="worker", outcome="loaded"}[30m])) > 0
+          max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__", outcome="loaded"}[30m])) > 0
         for: 2h
         labels:
           severity: warning
@@ -401,7 +412,7 @@ groups:
       # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment) —
       # absent, not 1, until the first post-restart graph build completes.
       - alert: GraphEngineReachEdgesTruncated
-        expr: min by (namespace) (min_over_time(graph_engine_reach_edges_untruncated{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
+        expr: min by (namespace) (min_over_time(graph_engine_reach_edges_untruncated{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) == 0
         for: 2h
         labels:
           severity: warning
@@ -428,7 +439,7 @@ groups:
       # not repair it". GraphEngineEdgeTypeStoppedLoading, the closest existing rule,
       # sits at 2h — far too slow for a whole-graph regression.
       - alert: GraphEnginePublishRefused
-        expr: max by (namespace) (increase(graph_engine_publish_refused_total{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+        expr: max by (namespace) (increase(graph_engine_publish_refused_total{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) > 0
         for: 15m
         labels:
           severity: warning
@@ -452,7 +463,7 @@ groups:
       # 30m: graph_engine_edge_fetch_complete is gated the same way as
       # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
       - alert: GraphEngineEdgeFetchIncomplete
-        expr: min by (namespace) (min_over_time(graph_engine_edge_fetch_complete{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
+        expr: min by (namespace) (min_over_time(graph_engine_edge_fetch_complete{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) == 0
         for: 30m
         labels:
           severity: warning
@@ -469,7 +480,7 @@ groups:
       # the rebuild is refused like a partial edge fetch. Gated (and windowed) like
       # graph_engine_edge_fetch_complete above.
       - alert: GraphEngineAssetFetchIncomplete
-        expr: min by (namespace) (min_over_time(graph_engine_asset_fetch_complete{namespace="__NAMESPACE__", component="worker"}[30m])) == 0
+        expr: min by (namespace) (min_over_time(graph_engine_asset_fetch_complete{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) == 0
         for: 30m
         labels:
           severity: warning
@@ -491,7 +502,7 @@ groups:
       # description below treats the three as operationally distinct — aggregating
       # it away would make $labels.reason unavailable to the annotations.
       - alert: GraphEngineDegradedGraphAccepted
-        expr: max by (namespace, reason) (increase(graph_engine_publish_degraded_accepted_total{namespace="__NAMESPACE__", component="worker"}[1h])) > 0
+        expr: max by (namespace, reason) (increase(graph_engine_publish_degraded_accepted_total{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[1h])) > 0
         for: 5m
         labels:
           severity: warning
@@ -514,8 +525,8 @@ groups:
       # hour (`offset 1h`), matching the description below.
       - alert: GraphEngineEdgeVolumeCollapse
         expr: |-
-          max by (namespace) (graph_engine_edges_loaded{namespace="__NAMESPACE__", component="worker"})
-          / max by (namespace) (graph_engine_edges_loaded{namespace="__NAMESPACE__", component="worker"} offset 1h)
+          max by (namespace) (graph_engine_edges_loaded{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"})
+          / max by (namespace) (graph_engine_edges_loaded{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"} offset 1h)
           < 0.85
         for: 10m
         labels:
@@ -584,8 +595,8 @@ groups:
       # GraphWorkerMemoryPeakNearLimit above is.
       - alert: GraphEngineNodeBudgetExceeded
         expr: |
-          max by (namespace) (max_over_time(graph_engine_node_count{namespace="__NAMESPACE__", component="worker"}[10m]))
-            > max by (namespace) (max_over_time(graph_engine_node_budget{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace) (max_over_time(graph_engine_node_count{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[10m]))
+            > max by (namespace) (max_over_time(graph_engine_node_budget{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[10m]))
         for: 1h
         labels:
           severity: warning
@@ -604,7 +615,7 @@ groups:
       # 30m: graph_engine_edge_cap_hit is gated the same way as
       # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
       - alert: GraphEngineEdgeCapHit
-        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_cap_hit{namespace="__NAMESPACE__", component="worker"}[30m])) == 1
+        expr: max by (namespace, edge_type) (max_over_time(graph_engine_edge_cap_hit{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) == 1
         for: 6h
         labels:
           severity: warning
@@ -624,7 +635,7 @@ groups:
       # 30m: graph_engine_identity_zero_hop is gated the same way as
       # graph_engine_edge_type_rows above (see GraphEngineEdgeLabelMismatch's comment).
       - alert: GraphEngineIdentityZeroHop
-        expr: max by (namespace) (max_over_time(graph_engine_identity_zero_hop{namespace="__NAMESPACE__", component="worker"}[30m])) > 0
+        expr: max by (namespace) (max_over_time(graph_engine_identity_zero_hop{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -650,8 +661,8 @@ groups:
       # first post-restart graph build completes.
       - alert: GraphEngineReachabilityRateStep
         expr: |-
-          max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m]))
-          - max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="worker"}[30m] offset 1d))
+          max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m]))
+          - max by (namespace) (max_over_time(graph_engine_reachability_rate{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[30m] offset 1d))
           > 0.2
         for: 1h
         labels:
@@ -669,7 +680,7 @@ groups:
       # eight missed sweeps. A worker that stops rebuilding keeps serving the last
       # graph and answering queries normally — nothing else notices.
       - alert: GraphEngineRebuildStalled
-        expr: time() - max by (namespace) (max_over_time(graph_engine_last_built_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 14400
+        expr: time() - max by (namespace) (max_over_time(graph_engine_last_built_timestamp_seconds{namespace="__NAMESPACE__", component="__GRAPH_HOLDER__"}[10m])) > 14400
         for: 30m
         labels:
           severity: warning
@@ -703,13 +714,13 @@ groups:
       - alert: GraphMustFixClassAllBlank
         expr: |-
           (
-            sum by (namespace, source) (max_over_time(graph_findings_must_fix_class{namespace="__NAMESPACE__", component="worker", source!="nuclei", state="blank"}[10m]))
+            sum by (namespace, source) (max_over_time(graph_findings_must_fix_class{namespace="__NAMESPACE__", component="__CONTROL__", source!="nuclei", state="blank"}[10m]))
             /
-            sum by (namespace, source) (max_over_time(graph_findings_must_fix_class{namespace="__NAMESPACE__", component="worker", source!="nuclei"}[10m]))
+            sum by (namespace, source) (max_over_time(graph_findings_must_fix_class{namespace="__NAMESPACE__", component="__CONTROL__", source!="nuclei"}[10m]))
             > 0.95
           )
           and
-          sum by (namespace, source) (min_over_time(graph_findings_must_fix_class{namespace="__NAMESPACE__", component="worker", source!="nuclei"}[10m])) >= 100
+          sum by (namespace, source) (min_over_time(graph_findings_must_fix_class{namespace="__NAMESPACE__", component="__CONTROL__", source!="nuclei"}[10m])) >= 100
         for: 6h
         labels:
           severity: warning
@@ -790,9 +801,9 @@ groups:
       # rather than churn.
       - alert: GraphCheckJunkRateHigh
         expr: |-
-          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace="__NAMESPACE__", component="worker", source!="aws_guardduty", source!="gcp_scc", source!="azure_defender", source!="image_content", source!="iac", source!="nuclei", source!="ci_access"}[10m])) > 0.9
+          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace="__NAMESPACE__", component="__CONTROL__", source!="aws_guardduty", source!="gcp_scc", source!="azure_defender", source!="image_content", source!="iac", source!="nuclei", source!="ci_access"}[10m])) > 0.9
           and on (namespace, check_id, source)
-          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace="__NAMESPACE__", component="worker", source!="aws_guardduty", source!="gcp_scc", source!="azure_defender", source!="image_content", source!="iac", source!="nuclei", source!="ci_access"}[10m])) == 1
+          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace="__NAMESPACE__", component="__CONTROL__", source!="aws_guardduty", source!="gcp_scc", source!="azure_defender", source!="image_content", source!="iac", source!="nuclei", source!="ci_access"}[10m])) == 1
         for: 24h
         labels:
           severity: warning
@@ -813,7 +824,7 @@ groups:
       # that has never produced anything reports 0 here and is caught by the same
       # comparison as an infinitely stale timestamp.
       - alert: GraphFindingSourceDark
-        expr: time() - max by (namespace, source) (max_over_time(graph_source_last_activity_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 604800
+        expr: time() - max by (namespace, source) (max_over_time(graph_source_last_activity_timestamp_seconds{namespace="__NAMESPACE__", component="__CONTROL__"}[10m])) > 604800
         for: 1h
         labels:
           severity: warning
@@ -831,7 +842,7 @@ groups:
       # unwired source makes GraphFindingSourceDark evaluate against nothing forever,
       # i.e. an alert that silently can never fire.
       - alert: GraphSourceActivityMetricAbsent
-        expr: absent(graph_source_last_activity_timestamp_seconds{namespace="__NAMESPACE__", component="worker"})
+        expr: absent(graph_source_last_activity_timestamp_seconds{namespace="__NAMESPACE__", component="__CONTROL__"})
         for: 6h
         labels:
           severity: warning
@@ -850,8 +861,8 @@ groups:
       # that exist.
       - alert: GraphConnectorCoverageGap
         expr: |-
-          max by (namespace, provider, dimension) (max_over_time(graph_connector_coverage_seen{namespace="__NAMESPACE__", component="worker"}[10m]))
-          > max by (namespace, provider, dimension) (max_over_time(graph_connector_coverage_configured{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace, provider, dimension) (max_over_time(graph_connector_coverage_seen{namespace="__NAMESPACE__", component="__CONTROL__"}[10m]))
+          > max by (namespace, provider, dimension) (max_over_time(graph_connector_coverage_configured{namespace="__NAMESPACE__", component="__CONTROL__"}[10m]))
         for: 24h
         labels:
           severity: warning
@@ -877,13 +888,13 @@ groups:
       - alert: GraphUnenrichedBacklogNotDraining
         expr: |-
           (
-            max by (namespace, severity) (max_over_time(graph_findings_unenriched{namespace="__NAMESPACE__", component="worker", severity=~"critical|high"}[10m])) > 50
+            max by (namespace, severity) (max_over_time(graph_findings_unenriched{namespace="__NAMESPACE__", component="__CONTROL__", severity=~"critical|high"}[10m])) > 50
           )
           and
           (
-            max by (namespace, severity) (max_over_time(graph_findings_unenriched{namespace="__NAMESPACE__", component="worker", severity=~"critical|high"}[10m]))
+            max by (namespace, severity) (max_over_time(graph_findings_unenriched{namespace="__NAMESPACE__", component="__CONTROL__", severity=~"critical|high"}[10m]))
             >=
-            max by (namespace, severity) (max_over_time(graph_findings_unenriched{namespace="__NAMESPACE__", component="worker", severity=~"critical|high"}[10m] offset 24h))
+            max by (namespace, severity) (max_over_time(graph_findings_unenriched{namespace="__NAMESPACE__", component="__CONTROL__", severity=~"critical|high"}[10m] offset 24h))
           )
         for: 6h
         labels:
@@ -911,7 +922,7 @@ groups:
       # hides rather than misusing "unknown" as a demotion (age.go's own doc) —
       # so this alert is the only signal it is happening at all.
       - alert: GraphFindingAgeMissing
-        expr: max by (namespace) (max_over_time(graph_finding_age_missing{namespace="__NAMESPACE__", component="worker"}[10m])) > 0
+        expr: max by (namespace) (max_over_time(graph_finding_age_missing{namespace="__NAMESPACE__", component="__CONTROL__"}[10m])) > 0
         for: 30m
         labels:
           severity: warning
@@ -977,8 +988,8 @@ groups:
       # a dead collector shows as a rising stale fraction instead of mass deletion.
       - alert: GraphAssetCollectionStalled
         expr: |-
-          max by (namespace, provider) (max_over_time(graph_asset_stale{namespace="__NAMESPACE__", component="worker"}[10m]))
-          / max by (namespace, provider) (max_over_time(graph_asset_total{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace, provider) (max_over_time(graph_asset_stale{namespace="__NAMESPACE__", component="__CONTROL__"}[10m]))
+          / max by (namespace, provider) (max_over_time(graph_asset_total{namespace="__NAMESPACE__", component="__CONTROL__"}[10m]))
           > 0.5
         for: 12h
         labels:
@@ -1131,7 +1142,7 @@ groups:
       # daily feeds (EPSS, KEV, OSV, SCC) can go dark for weeks that way. This is
       # the direct "is it still updating?" signal for the feeds.
       - alert: GraphIntelFeedStale
-        expr: time() - max by (namespace, feed) (max_over_time(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 172800
+        expr: time() - max by (namespace, feed) (max_over_time(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__"}[10m])) > 172800
         for: 1h
         labels:
           severity: warning
@@ -1158,9 +1169,9 @@ groups:
       # by default, so it has its own rule in the graph-intel-scc group.
       - alert: GraphIntelFeedNeverRefreshed
         expr: |-
-          absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker", feed="kev"})
-          or absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker", feed="osv"})
-          or absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker", feed="epss"})
+          absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__", feed="kev"})
+          or absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__", feed="osv"})
+          or absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__", feed="epss"})
         for: 26h
         labels:
           severity: warning
@@ -1190,7 +1201,7 @@ groups:
       # into GraphJobErrorRateHigh's exclusion or drop it silently — with that rule
       # already excluding it, this is the only remaining watchdog for the feed.
       - alert: GraphDomainMonitorNeverRefreshed
-        expr: absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker", feed="domain_monitor"})
+        expr: absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__", feed="domain_monitor"})
         for: 96h
         labels:
           severity: warning
@@ -1210,7 +1221,7 @@ groups:
       # much tighter window than GraphIntelFeedStale's 48h or it defeats its own
       # purpose. Kept as its own alert rather than folded into the two above.
       - alert: GraphOSVMalFeedStale
-        expr: time() - max by (namespace) (max_over_time(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker", feed="osv_malfeed"}[10m])) > 10800
+        expr: time() - max by (namespace) (max_over_time(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__", feed="osv_malfeed"}[10m])) > 10800
         for: 30m
         labels:
           severity: warning
@@ -1231,7 +1242,7 @@ groups:
       # through which a MAL-* advisory on an already-scanned package can sit
       # undetected with no visible symptom anywhere else.
       - alert: GraphOSVScanCoverageStale
-        expr: time() - max by (namespace) (max_over_time(graph_osv_scan_oldest_scanned_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 691200
+        expr: time() - max by (namespace) (max_over_time(graph_osv_scan_oldest_scanned_timestamp_seconds{namespace="__NAMESPACE__", component="__CONTROL__"}[10m])) > 691200
         for: 1h
         labels:
           severity: warning
@@ -1275,7 +1286,7 @@ groups:
       # held. A longer for: gives zero protection against a reset that happens at
       # t=0 on every deploy.
       - alert: GraphImageScanDark
-        expr: max by (namespace) (min_over_time(graph_image_scan_covered_recent{namespace="__NAMESPACE__", component="worker"}[10m])) == 0
+        expr: max by (namespace) (min_over_time(graph_image_scan_covered_recent{namespace="__NAMESPACE__", component="__CONTROL__"}[10m])) == 0
         for: 1h
         labels:
           severity: warning
@@ -1293,7 +1304,7 @@ groups:
             status/health check alone will not reveal this.
 
       - alert: GraphImageScanCoverageStale
-        expr: time() - max by (namespace) (max_over_time(graph_image_scan_oldest_scanned_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m])) > 259200
+        expr: time() - max by (namespace) (max_over_time(graph_image_scan_oldest_scanned_timestamp_seconds{namespace="__NAMESPACE__", component="__CONTROL__"}[10m])) > 259200
         for: 2h
         labels:
           severity: warning
@@ -1316,9 +1327,9 @@ groups:
         # against it matches nothing and the alert could never fire for the very
         # worst case. `unless` treats an absent series and a zero one alike.
         expr: |-
-          sum by (namespace, phase) (increase(graph_sweep_outcomes_total{namespace="__NAMESPACE__", component="worker", outcome="scanned"}[24h])) > 1000
+          sum by (namespace, phase) (increase(graph_sweep_outcomes_total{namespace="__NAMESPACE__", component="__WORKERS__", outcome="scanned"}[24h])) > 1000
           unless
-          sum by (namespace, phase) (increase(graph_sweep_outcomes_total{namespace="__NAMESPACE__", component="worker", outcome="resolved"}[24h])) > 0
+          sum by (namespace, phase) (increase(graph_sweep_outcomes_total{namespace="__NAMESPACE__", component="__WORKERS__", outcome="resolved"}[24h])) > 0
         for: 1h
         labels:
           severity: warning
@@ -1348,7 +1359,7 @@ groups:
       # metric for anyone who wants to dashboard them; just not paged on a
       # threshold known wrong for them.
       - alert: GraphEnrichConsistencyViolations
-        expr: sum by (namespace, invariant) (increase(graph_enrich_consistency_violations_total{namespace="__NAMESPACE__", component="worker", invariant="inv1_identity_zero_hop"}[6h])) > 0
+        expr: sum by (namespace, invariant) (increase(graph_enrich_consistency_violations_total{namespace="__NAMESPACE__", component="__WORKERS__", invariant="inv1_identity_zero_hop"}[6h])) > 0
         for: 30m
         labels:
           severity: warning
@@ -1371,7 +1382,7 @@ groups:
       # unchallenged. graph_adjudicator_outcomes_total{outcome="deferred"} stays
       # available to dashboard/raise the cap against; it just isn't page-worthy.
       - alert: GraphAdjudicatorDegraded
-        expr: sum by (namespace, outcome) (increase(graph_adjudicator_outcomes_total{namespace="__NAMESPACE__", component="worker", outcome=~"sample_error"}[6h])) > 0
+        expr: sum by (namespace, outcome) (increase(graph_adjudicator_outcomes_total{namespace="__NAMESPACE__", component="__WORKERS__", outcome=~"sample_error"}[6h])) > 0
         for: 1h
         labels:
           severity: warning
@@ -1399,8 +1410,8 @@ groups:
       # deadline this alert exists to protect against.
       - alert: GraphCorrelateFullSweepStale
         expr: |-
-          (time() - max by (namespace) (max_over_time(graph_correlate_last_full_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker"}[10m]))) > 5400
-          or absent(graph_correlate_last_full_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker"})
+          (time() - max by (namespace) (max_over_time(graph_correlate_last_full_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__"}[10m]))) > 5400
+          or absent(graph_correlate_last_full_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__"})
         for: 40m
         labels:
           severity: warning
@@ -1419,12 +1430,12 @@ groups:
       # export the logical byte budgets below instead.
       - alert: GraphCorrelateViewNearLimit
         expr: |-
-          max by (namespace) (max_over_time(graph_correlate_view_rows{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace) (max_over_time(graph_correlate_view_rows{namespace="__NAMESPACE__", component="__WORKERS__"}[10m]))
             /
-          max by (namespace) (max_over_time(graph_correlate_view_limit{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace) (max_over_time(graph_correlate_view_limit{namespace="__NAMESPACE__", component="__WORKERS__"}[10m]))
             > 0.8
           and on (namespace)
-          max by (namespace) (graph_correlate_view_limit{namespace="__NAMESPACE__", component="worker"}) > 0
+          max by (namespace) (graph_correlate_view_limit{namespace="__NAMESPACE__", component="__WORKERS__"}) > 0
         for: 1h
         labels:
           severity: warning
@@ -1439,9 +1450,9 @@ groups:
 
       - alert: GraphCorrelateBufferNearLimit
         expr: |-
-          max by (namespace, buffer) (max_over_time(graph_correlate_buffer_bytes{namespace="__NAMESPACE__", component="worker"}[10m]))
+          max by (namespace, buffer) (max_over_time(graph_correlate_buffer_bytes{namespace="__NAMESPACE__", component="__WORKERS__"}[10m]))
             /
-          max by (namespace, buffer) (graph_correlate_buffer_limit_bytes{namespace="__NAMESPACE__", component="worker"})
+          max by (namespace, buffer) (graph_correlate_buffer_limit_bytes{namespace="__NAMESPACE__", component="__WORKERS__"})
             > 0.8
         for: 1h
         labels:
@@ -1462,9 +1473,9 @@ groups:
       # sweep and a failing partial mean different things.
       - alert: GraphCorrelateSweepsFailing
         expr: |-
-          sum by (namespace, mode) (rate(graph_correlate_sweeps_total{namespace="__NAMESPACE__", component="worker", status="error"}[1h]))
+          sum by (namespace, mode) (rate(graph_correlate_sweeps_total{namespace="__NAMESPACE__", component="__WORKERS__", status="error"}[1h]))
             /
-          sum by (namespace, mode) (rate(graph_correlate_sweeps_total{namespace="__NAMESPACE__", component="worker"}[1h]))
+          sum by (namespace, mode) (rate(graph_correlate_sweeps_total{namespace="__NAMESPACE__", component="__WORKERS__"}[1h]))
             > 0.25
         for: 1h
         labels:
@@ -1611,7 +1622,7 @@ groups:
       # Same shape and 26h threshold as GraphIntelFeedNeverRefreshed, whose
       # comment explains both.
       - alert: GraphSCCFeedNeverRefreshed
-        expr: absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="worker", feed="scc"})
+        expr: absent(graph_feed_last_success_timestamp_seconds{namespace="__NAMESPACE__", component="__WORKERS__", feed="scc"})
         for: 26h
         labels:
           severity: warning

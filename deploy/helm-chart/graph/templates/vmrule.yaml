@@ -13,7 +13,12 @@
 {{- /* Label values are strings; --set turns "true" or "1" into a bool or number. */}}
 {{- $alertLabels := dict }}
 {{- range $k, $v := .Values.alerts.labels }}{{ $_ := set $alertLabels $k (toString $v) }}{{ end }}
-{{- $rules := .Files.Get "alerts/rules.yaml" | replace "__NAMESPACE__" .Release.Namespace | fromYaml }}
+{{- /* The component tokens name the processes that emit each metric (alerts/rules.yaml header). */}}
+{{- $sel := include "graph.alertSelectors" . | fromJson }}
+{{- $rules := .Files.Get "alerts/rules.yaml" | replace "__NAMESPACE__" .Release.Namespace
+  | replace "component=\"__GRAPH_HOLDER__\"" $sel.holder | replace "component=\"__CONTROL__\"" $sel.control
+  | replace "component=\"__WORKERS__\"" $sel.workers
+  | replace "deployment=~\"graph-worker|graph-scanner\"" $sel.workerDeployments | fromYaml }}
 {{- /* The SCC feed runs only with config.sccOrgId set; its absent() rule would otherwise fire forever. */}}
 {{- $groups := list }}
 {{- range $rules.groups }}

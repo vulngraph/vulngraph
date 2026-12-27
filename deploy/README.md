@@ -674,6 +674,8 @@ access.
 name with the same keys.
 
 ```yaml
+image:
+  tag: edge   # until a release has the lanes (0.1.8); then leave it empty
 engine:
   enabled: true
 pools:
@@ -686,13 +688,15 @@ pools:
 - **The worker keeps the rest.** Its `GRAPH_LANES` is derived: `control` unless a
   pool takes it, the graph lane unless `engine.enabled`, and every preset no pool
   names. With the values above the worker runs `GRAPH_LANES=control`.
-- **The render refuses** two Deployments holding `control`, a lane nobody
-  consumes (for example with `worker.enabled=false`), the graph lane in a pool,
+- **The render refuses** two Deployments holding `control`, two pools taking
+  the same preset, a pool with `replicas: 0`, a lane nobody consumes (for
+  example with `worker.enabled=false`), the graph lane in a pool,
   `GRAPH_LANES` in any `extraEnv` or pool `env`, and an image older than 0.1.8
   (`image.tag`, or the chart's `appVersion` when it is unset).
 - **Pool pods** hold no graph: they read it over the RPC from the worker or the
-  engine pods. They run as the worker's ServiceAccount (a sync runs the
-  Kubernetes collector), get their own NetworkPolicy, and are admitted to the
+  engine pods. They run as the worker's ServiceAccount; only a pool with the
+  `sync` or `control` lanes mounts its API token (a sync runs the Kubernetes
+  collector). Each pool gets its own NetworkPolicy and is admitted to the
   graph RPC and the bundled datastores.
 - **Scheduling.** `spot: avoid` pins a pool off spot nodes (`avoidSpotNodeLabelKey`
   and its values), `prefer` prefers them, `allow` (the default for `sync` and
@@ -742,7 +746,7 @@ local).
 
 Only one process should publish: every `graph worker` process with the variable
 set does, engine replicas and pools included, so set it on the worker alone
-(`worker.extraEnv` in Helm). About 64 custom metrics are sent (three per queue plus four), which
+(`worker.extraEnv` in Helm; the ECS module keeps it off the engine and pool tasks). About 64 custom metrics are sent (three per queue plus four), which
 CloudWatch bills per metric per month. The upgrade adds `first_admitted_at` to
 `enrichment_pending` (Postgres migration 00061); rows already pending get the
 migration's time, so their age reads low until they drain.

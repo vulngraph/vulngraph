@@ -133,8 +133,9 @@ Rolling the image back does not roll the schema back: restore the backups to go 
 **Lanes and image order.** With `engine_service_enabled`, the module sets the worker's
 `GRAPH_LANES` (`control,sync,enrich,respond,reenrich_bulk`) and its `image_digest` in the same task
 definition, so one apply moves both. Do not apply this module version while pinning an `image_digest`
-older than the release that added `reenrich_bulk`: that binary refuses the lane name and the worker stops
-at startup. If you split the worker into services of your own, deploy the new image first and then add
+older than 0.1.8: a release before it does not read `GRAPH_LANES`, so every task (the worker, the engine
+tasks and any pool) runs every lane, and the split silently does nothing. A `main` build from before
+`reenrich_bulk` refuses that name and stops at startup instead. If you split the worker into services of your own, deploy the new image first and then add
 `reenrich_bulk` to one service's `GRAPH_LANES`; until a service takes it the re-score wave waits (fresh
 enrichment is unaffected) and `GraphJobQueueWedged` names the lane
 ([Lanes](../../../docs/architecture-scaling.md#lanes)).
@@ -213,15 +214,14 @@ hold up the rest. Empty by default; nothing changes until you add one.
   the rest on Fargate Spot when `spot_weight` is above 0 (`on_demand_weight` keeps a share on Fargate).
   The module adds `FARGATE` and `FARGATE_SPOT` to the cluster's capacity providers once a pool exists. A
   Spot interruption stops a task and its jobs are retried, so keep `control` and `respond` on Fargate.
-  Check that Fargate Spot is offered for your `cpu_architecture` and region before you give a pool a
-  `spot_weight`; ECS cannot place a task on capacity that does not exist.
-- **Tasks.** `cpu`, `memory` and `desired_count` per pool; `environment` is merged over `environment`.
+- **Tasks.** `cpu`, `memory` and `desired_count` (at least 1) per pool; `environment` is merged over
+  `environment`. Two pools cannot take the same lane.
   Pool tasks use the worker's task role and security group, read the graph over Service Connect, publish
   nothing, and log to `/<name>/worker-<pool>`. A deploy starts each new task before an old one stops,
   except in a pool that takes `control`, which stops the old task first, as the worker does. A change to
   a pool's capacity settings rolls its tasks in place rather than replacing the service.
-  Every worker task publishes queue metrics when `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` is in `environment`;
-  give each pool an empty value in its own `environment` to leave publishing to the worker.
+  `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` from `environment` reaches the worker only: the engine and pool
+  tasks drop it, so the queue metrics are published once.
 
 **Rollout order.** Lanes are read by the binary, so the image must know them before a pool exists: an
 image older than the `reenrich_bulk` lane ignores `GRAPH_LANES` and runs every lane in every task. The

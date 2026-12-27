@@ -32,8 +32,11 @@ locals {
   rpc_port = 8090
   rpc_url  = "http://graph-engine-internal:${local.rpc_port}"
 
-  extra_env     = [for k, v in var.environment : { name = k, value = v }]
-  extra_secrets = [for k, v in var.extra_secrets : { name = k, valueFrom = v }]
+  extra_env = [for k, v in var.environment : { name = k, value = v }]
+  # The queue metrics are the same from every worker process, so only the worker publishes them: the engine and
+  # pool tasks get environment without QUEUE_METRICS_CLOUDWATCH_NAMESPACE.
+  extra_env_not_publishing = [for e in local.extra_env : e if e.name != "QUEUE_METRICS_CLOUDWATCH_NAMESPACE"]
+  extra_secrets            = [for k, v in var.extra_secrets : { name = k, valueFrom = v }]
 
   log_groups = toset(concat(["serve", "worker", "migrate"], var.engine_service_enabled ? ["engine"] : [],
   [for k in keys(var.pools) : "worker-${k}"]))

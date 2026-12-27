@@ -16,7 +16,7 @@ locals {
     for k, p in var.pools : k => concat(local.base_env, [
       { name = "GRAPH_LANES", value = join(",", p.lanes) },
       { name = "GRAPH_RPC_URL", value = local.rpc_url },
-    ], [for name, value in merge(var.environment, p.environment) : { name = name, value = value }])
+    ], [for name, value in merge(var.environment, p.environment) : { name = name, value = value } if name != "QUEUE_METRICS_CLOUDWATCH_NAMESPACE"])
   }
 }
 

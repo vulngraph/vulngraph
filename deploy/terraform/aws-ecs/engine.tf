@@ -60,7 +60,7 @@ resource "aws_ecs_task_definition" "engine" {
         { name = "GRAPH_RPC_PORT", value = tostring(local.rpc_port) },
         { name = "GRAPH_MEMORY_MB", value = tostring(var.engine_graph_memory_mb) },
         { name = "GRAPH_SNAPSHOT_PATH", value = "/tmp/graph/snapshot.gz" },
-      ], local.engine_snapshot_env, local.extra_env)
+      ], local.engine_snapshot_env, local.extra_env_not_publishing)
       # Liveness: the process serves its graph RPC, built or not (see the header).
       healthCheck = {
         command     = ["CMD", "/graph", "healthcheck", "worker-live"]

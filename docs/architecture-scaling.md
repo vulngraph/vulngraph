@@ -70,8 +70,9 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   their own capacity class (`rescore`), never an enrich slot. The reenrich coordinator's adaptive budget
   reads the same pending table, so it paces the wave unchanged. Run the lane on a pool of its own, or
   beside sync (`GRAPH_LANES=sync,reenrich_bulk`); never on the enrich pool.
-- **Rolling out a new lane.** A binary refuses a lane name it does not know and stops at startup, so the
-  image that adds a lane goes out before, or in the same rollout as, any `GRAPH_LANES` naming it. The Helm
+- **Rolling out a new lane.** A binary that reads `GRAPH_LANES` refuses a lane name it does not know and
+  stops at startup; a release older than 0.1.8 does not read `GRAPH_LANES` at all and runs every lane in
+  every process. Either way the image that adds a lane goes out before, or in the same rollout as, any `GRAPH_LANES` naming it. The Helm
   chart and the ECS module set the image and the lanes together; a split of your own deploys the image
   first and adds the lane after. The reverse, a new image on a configuration that names no consumer for
   a new lane, starts fine but leaves that lane's jobs waiting. For `reenrich_bulk` that is safe: the wave's

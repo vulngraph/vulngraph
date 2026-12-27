@@ -190,8 +190,10 @@ engine:
 # respond and reenrich_bulk, or control (the singleton lanes and the River
 # leader); the graph lane belongs to the engine Deployment or the worker. The
 # worker's GRAPH_LANES is derived from what no pool covers, so each preset runs
-# in one Deployment; the render fails if two Deployments claim control, a lane
-# has no consumer, or GRAPH_LANES is also set in an extraEnv list. Pool pods hold no graph: they read it over
+# in one Deployment; the render fails if two Deployments claim control, two
+# pools take one preset, a pool has replicas 0, a lane has no consumer, or
+# GRAPH_LANES is also set in an extraEnv list. Only a pool with the sync or
+# control lanes mounts the ServiceAccount's Kubernetes API token. Pool pods hold no graph: they read it over
 # the RPC from the worker or the engine Deployment.
 #
 # A pool runs the same image as the worker. Lanes need an image that knows them

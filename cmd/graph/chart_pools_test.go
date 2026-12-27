@@ -70,6 +70,12 @@ func TestChartPools(t *testing.T) {
 		require.Equal(t, "http://graph-engine-internal:8090", env["GRAPH_RPC_URL"], name)
 		require.NotContains(t, c, "readinessProbe", name)
 		require.Contains(t, objs, "NetworkPolicy/graph-worker-"+name)
+		pod := deploy["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+		if name == "sync" {
+			require.NotContains(t, pod, "automountServiceAccountToken", "a sync runs the Kubernetes collector")
+		} else {
+			require.Equal(t, false, pod["automountServiceAccountToken"], "%s calls no Kubernetes API", name)
+		}
 	}
 
 	affinity := func(name string) map[string]any {
@@ -154,6 +160,9 @@ func TestChartPoolChecksRefuse(t *testing.T) {
 			"pools.sync.env sets GRAPH_LANES"},
 		{"bad spot", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.spot=maybe"}, "pools.sync.spot must be"},
 		{"bad name", []string{"--set", "pools.Sync.enabled=true", "--set", "pools.Sync.lanes={sync}"}, "a pool name is"},
+		{"no pods", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.replicas=0"}, "pools.sync.replicas is 0"},
+		{"one preset in two pools", []string{"--set", "pools.sync.enabled=true", "--set", "pools.bulk.enabled=true",
+			"--set", "pools.bulk.lanes={sync,reenrich_bulk}"}, "pools.bulk and pools.sync both take sync"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Contains(t, helmRenderFails(t, tc.args...), tc.want)

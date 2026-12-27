@@ -11,8 +11,19 @@ binary's own parser.
 {{- define "graph.pools" -}}
 {{- $allowed := list "control" "sync" "enrich" "respond" "reenrich_bulk" -}}
 {{- $out := dict -}}
+{{- $taken := dict -}}
 {{- range $name, $pool := .Values.pools -}}
 {{- if and $pool $pool.enabled -}}
+{{- if and (not (kindIs "invalid" $pool.replicas)) (lt (int $pool.replicas) 1) -}}
+{{- fail (printf "pools.%s.replicas is %v: a pool with no pods consumes nothing, so its lanes would queue forever; set pools.%s.enabled=false to give them back to the worker" $name $pool.replicas $name) -}}
+{{- end -}}
+{{- range $pool.lanes -}}
+{{- $lane := toString . -}}
+{{- if and (ne $lane "control") (hasKey $taken $lane) -}}
+{{- fail (printf "pools.%s and pools.%s both take %s: each preset runs in one pool" (get $taken $lane) $name $lane) -}}
+{{- end -}}
+{{- $_ := set $taken $lane $name -}}
+{{- end -}}
 {{- if not (regexMatch "^[a-z][a-z0-9-]{0,30}$" $name) -}}
 {{- fail (printf "pools.%s: a pool name is 1 to 31 lowercase letters, digits or hyphens, starting with a letter (the Deployment is graph-worker-<name>)" $name) -}}
 {{- end -}}
@@ -109,4 +120,33 @@ nodeSelector:
 tolerations:
   {{- toYaml . | nindent 2 }}
 {{- end }}
+{{- end -}}
+
+{{/*
+graph.alertSelectors: the component selectors the tokens in alerts/rules.yaml
+stand for in the rendered layout, as JSON. holder: the pods holding the graph.
+control: the one Deployment holding control. workers: every graph worker
+Deployment. With no pool and no engine Deployment each is component="worker".
+*/}}
+{{- define "graph.alertSelectors" -}}
+{{- $pools := include "graph.pools" . | fromJson -}}
+{{- $engine := and .Values.graphEngine.enabled .Values.engine.enabled -}}
+{{- $control := "worker" -}}
+{{- $workers := list -}}
+{{- if .Values.worker.enabled }}{{ $workers = append $workers "worker" }}{{ end -}}
+{{- if $engine }}{{ $workers = append $workers "engine" }}{{ end -}}
+{{- range $name, $pool := $pools -}}
+{{- $workers = append $workers (printf "worker-%s" $name) -}}
+{{- if has "control" $pool.lanes }}{{ $control = printf "worker-%s" $name }}{{ end -}}
+{{- end -}}
+{{- $match := printf "component=%q" (first ($workers | default (list "worker"))) -}}
+{{- if gt (len $workers) 1 }}{{ $match = printf "component=~%q" (join "|" $workers) }}{{ end -}}
+{{- $deployments := list "graph-worker" -}}
+{{- range $workers }}{{ if ne . "worker" }}{{ $deployments = append $deployments (printf "graph-%s" .) }}{{ end }}{{ end -}}
+{{- $deployments = append $deployments "graph-scanner" -}}
+{{- toJson (dict
+  "holder" (printf "component=%q" (ternary "engine" "worker" $engine))
+  "control" (printf "component=%q" $control)
+  "workers" $match
+  "workerDeployments" (printf "deployment=~%q" (join "|" $deployments))) -}}
 {{- end -}}

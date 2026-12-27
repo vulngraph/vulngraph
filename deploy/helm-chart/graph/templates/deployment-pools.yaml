@@ -52,8 +52,12 @@ spec:
         {{- end }}
         {{- include "graph.azureWorkloadIdentityLabel" $ | nindent 8 }}
     spec:
-      # The worker's account and token: a sync job runs the Kubernetes collector.
+      # The worker's account. Only the sync and control lanes call the Kubernetes
+      # API (the collector runs in sync jobs), so any other pool mounts no token.
       serviceAccountName: {{ $.Values.serviceAccount.name }}
+      {{- if not (or (has "sync" $pool.lanes) (has "control" $pool.lanes)) }}
+      automountServiceAccountToken: false
+      {{- end }}
       {{- include "graph.podSecurityContext" (dict "Values" $.Values) | nindent 6 }}
       {{- include "graph.poolAffinity" (dict "root" $ "pool" $pool) | nindent 6 }}
       {{- with $.Values.imagePullSecrets }}

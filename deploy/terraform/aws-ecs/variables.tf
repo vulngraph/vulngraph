@@ -391,14 +391,18 @@ variable "pools" {
     error_message = "At most one pool may take control: it holds the singleton lanes, which two services would run twice at once."
   }
   validation {
+    condition     = length(flatten([for p in values(var.pools) : distinct(p.lanes)])) == length(distinct(flatten([for p in values(var.pools) : p.lanes])))
+    error_message = "Two pools take the same lane: each preset runs in one pool."
+  }
+  validation {
     condition     = alltrue([for p in values(var.pools) : !contains(keys(p.environment), "GRAPH_LANES")])
     error_message = "Set a pool's lanes, not GRAPH_LANES in its environment."
   }
   validation {
     condition = alltrue([for p in values(var.pools) :
-      p.desired_count >= 0 && p.on_demand_base >= 0 && p.spot_weight >= 0 && (p.spot_weight > 0 || coalesce(p.on_demand_weight, 1) > 0)
+      p.desired_count >= 1 && p.on_demand_base >= 0 && p.spot_weight >= 0 && (p.spot_weight > 0 || coalesce(p.on_demand_weight, 1) > 0)
     ])
-    error_message = "desired_count, on_demand_base and spot_weight cannot be negative, and a pool needs a positive weight on Fargate or Fargate Spot."
+    error_message = "A pool needs desired_count of at least 1 (a pool with no tasks consumes nothing, so its lanes would queue forever: remove the pool to give them back to the worker), on_demand_base and spot_weight cannot be negative, and a pool needs a positive weight on Fargate or Fargate Spot."
   }
   validation {
     condition     = alltrue([for p in values(var.pools) : p.memory >= 4096])

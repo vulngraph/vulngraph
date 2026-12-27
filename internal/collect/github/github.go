@@ -233,6 +233,9 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 	all := sweepOrder(cfg, repos)
 	repos = sel.of(all)
 	carry.Installation, carry.InstallationID, carry.ReposPartial, carry.RepoCount = sel.installation, installationID, reposPartial, len(all)
+	if sel.installation {
+		carry.Repos = repoNames(all)
+	}
 
 	// Image tags that are commits: checked before the source scan, which is
 	// what runs out of time, and independent of it — commit search reaches

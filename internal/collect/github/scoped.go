@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -64,6 +66,9 @@ type partCarry struct {
 	PATsComplete      bool   `json:"pats_complete,omitempty"`
 	// Cut: the part's context ended before it read everything it set out to.
 	Cut bool `json:"cut,omitempty"`
+	// Repos are the repositories the installation unit listed, which the
+	// parts together must have read before its listings are claimed.
+	Repos []string `json:"repos,omitempty"`
 }
 
 // collectPart is sweep over sel with its carry.
@@ -73,11 +78,35 @@ func (c *Collector) collectPart(ctx context.Context, cfg map[string]string, sel 
 	if err != nil {
 		return collect.Part{}, err
 	}
+	unlisted(&res, sel)
 	b, err := json.Marshal(carry)
 	if err != nil {
 		return collect.Part{}, fmt.Errorf("collectPart: carry: %w", err)
 	}
 	return collect.Part{Result: res, Carry: b}, nil
+}
+
+// unlisted marks unread the repositories a batch was planned to read that
+// its own listing did not return: deleted since the plan, or a listing that
+// drifted between pages. Either way nothing was read of them, so they are
+// unread and the part partial, never dropped as if there were nothing to read.
+func unlisted(res *collect.Result, sel unitSelection) {
+	if !sel.split() {
+		return
+	}
+	var missing []string
+	for _, name := range slices.Sorted(maps.Keys(sel.repos)) {
+		if !slices.Contains(res.ReadScopes, name) && !slices.Contains(res.UnreadScopes, name) {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	res.Partial, res.BudgetOnly = true, false
+	res.UnreadScopes = append(res.UnreadScopes, missing...)
+	res.PartialReasons = append(res.PartialReasons, fmt.Sprintf(
+		"%d repositories planned for this batch were not in its repository listing (deleted since the plan, or a listing that drifted); they are unread", len(missing)))
 }
 
 // PlanScopes implements collect.ScopedCollector: one unit for the
@@ -174,10 +203,28 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 			inst = &pc
 		}
 	}
-	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {
+	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial && coversListing(res.ReadScopes, inst.Repos) {
 		installationClaims(&res, *inst, workflowsComplete, workflowAssets)
 	}
 	return res, nil
+}
+
+// coversListing reports whether the parts read every repository the
+// installation unit listed. The installation's claims retire whatever stored
+// row of a repository no part returned, so they rest on what the parts read,
+// not on what was planned: a repository the plan missed, or that a batch's
+// listing dropped, is read by no part.
+func coversListing(read, listed []string) bool {
+	have := make(map[string]bool, len(read))
+	for _, s := range read {
+		have[s] = true
+	}
+	for _, name := range listed {
+		if !have[name] {
+			return false
+		}
+	}
+	return true
 }
 
 // installationClaims claims the installation's listings complete: its

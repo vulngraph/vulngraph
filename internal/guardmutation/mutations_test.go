@@ -11823,7 +11823,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_DeadlineDuringSourceScanKeepsTheReadPart", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/scoped.go",
-		Old:  "if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {",
+		Old:  "if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial && coversListing(res.ReadScopes, inst.Repos) {",
 		New:  "if inst != nil && !inst.ReposPartial {",
 		Why:  "a sweep the deadline cut still claims its listings complete, so an unread repository or what it declares can be retired for its absence",
 	},
@@ -18664,8 +18664,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestJoin_UnreportedBatchClaimsNothingInstallationWide", Pkg: "./internal/collect/github",
 		File: "internal/collect/github/scoped.go",
-		Old:  "!cut && len(unread) == 0 && len(res.UnreadScopes) == 0",
-		New:  "!cut && len(res.UnreadScopes) == 0",
+		Old:  "!cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial && coversListing(res.ReadScopes, inst.Repos)",
+		New:  "!cut && len(res.UnreadScopes) == 0 && !inst.ReposPartial",
 		Why:  "the installation's repository listing is claimed complete with a batch unread, so its repositories are retired for their absence",
 	},
 	{
@@ -18709,6 +18709,34 @@ var mutations = []Mutation{
 		Old:  "res.MarkComplete(id+\"/github:pats\"",
 		New:  "res.MarkComplete(id+\"/github:pat\"",
 		Why:  "forget allow-lists github:pats for deletion on the strength of this claim; a drifted key leaves that authority over nothing",
+	},
+	{
+		Guard: "TestCollectScopes_PlannedRepoMissingFromItsListingIsUnread", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/scoped.go",
+		Old:  "\tunlisted(&res, sel)\n",
+		New:  "",
+		Why:  "a planned repository a batch's listing dropped is neither read nor unread, so the sweep reads as whole",
+	},
+	{
+		Guard: "TestJoin_ClaimsOnlyWhenThePartsReadEveryListedRepo", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/scoped.go",
+		Old:  " && coversListing(res.ReadScopes, inst.Repos)",
+		New:  "",
+		Why:  "the installation's workflow and token listings are claimed with a listed repository no part read, retiring its rows and closing its findings as gone",
+	},
+	{
+		Guard: "TestSBOMRequestDrawsOnTheSharedBudget", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/sbom_report.go",
+		Old:  "budgetKey = sharedBudgetKey(ctx, req)",
+		New:  "budgetKey = \"\"",
+		Why:  "SBOM reads bypass the installation's shared budget, so parallel batches spend the token past its secondary limit",
+	},
+	{
+		Guard: "TestSharedBudgetKey_SeparatesHosts", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/rate_budget.go",
+		Old:  "fmt.Sprintf(\"github/%08x.%s/%s\", h.Sum32(), installation, resourceOf(req))",
+		New:  "fmt.Sprintf(\"github/%08x.%s/%s\", 0, installation, resourceOf(req))",
+		Why:  "two GitHub hosts whose installations share an id share one budget and each other's pauses",
 	},
 }
 

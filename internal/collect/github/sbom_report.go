@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
 const (
@@ -208,7 +209,15 @@ func (c *Collector) sbomRequest(ctx context.Context, client *http.Client, target
 			req.Header.Set("X-GitHub-Api-Version", sbomAPIVersion)
 		}
 		release := func() {}
+		// An API read draws on the installation's shared budget like every
+		// other request of a batch; a download URL carries no token, and no
+		// API budget.
+		budgetKey := ""
 		if token != "" {
+			budgetKey = sharedBudgetKey(ctx, req)
+			if err := waitSharedBudget(ctx, budgetKey); err != nil {
+				return nil, err
+			}
 			if release, err = getRateState(token).acquire(ctx); err != nil {
 				return nil, fmt.Errorf("SBOM request canceled: %w", err)
 			}
@@ -220,6 +229,7 @@ func (c *Collector) sbomRequest(ctx context.Context, client *http.Client, target
 		}
 		if token != "" {
 			updateRateState(token, getRateState(token), resp)
+			shareRateState(ctx, budgetKey, getRateState(token))
 			countRequest(ctx, req, resp)
 		}
 		retry := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 || (resp.StatusCode == http.StatusForbidden && (resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"))
@@ -232,6 +242,7 @@ func (c *Collector) sbomRequest(ctx context.Context, client *http.Client, target
 		// each of them discovers the limit with a request of its own.
 		if token != "" && (resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "") {
 			getRateState(token).pause(time.Now().Add(delay))
+			collect.PauseRateBudget(ctx, budgetKey, time.Now().Add(delay))
 		}
 		if err := c.waitForSBOM(ctx, delay); err != nil {
 			return nil, err

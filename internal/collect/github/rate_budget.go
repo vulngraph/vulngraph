@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"strings"
 	"time"
@@ -12,15 +13,19 @@ import (
 )
 
 // sharedBudgetKey is the shared rate budget (collect.RateBudget) req's call
-// draws on: one per installation token and resource, since the repository
-// batches of a split sync all use the installation's token. "" outside a
-// sweep.
+// draws on: one per GitHub host, installation token and resource, since the
+// repository batches of a split sync all use the installation's token. The
+// host is a short hash, so two GitHub Enterprise Server hosts (or one and
+// github.com) whose installations share an id never share a pause, and no
+// host name is stored. "" outside a sweep.
 func sharedBudgetKey(ctx context.Context, req *http.Request) string {
-	_, installation, ok := strings.Cut(etagScopeOf(ctx), "\x00")
+	baseURL, installation, ok := strings.Cut(etagScopeOf(ctx), "\x00")
 	if !ok || installation == "" {
 		return ""
 	}
-	return "github/" + installation + "/" + resourceOf(req)
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(baseURL))
+	return fmt.Sprintf("github/%08x.%s/%s", h.Sum32(), installation, resourceOf(req))
 }
 
 // waitSharedBudget waits for key's shared budget. A budget with no room

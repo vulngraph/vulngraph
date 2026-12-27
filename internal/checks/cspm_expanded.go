@@ -26,15 +26,12 @@ var awsS3MFADeleteDisabled = Check{
 	Provider:    asset.ProviderAWS,
 	AssetType:   "s3_bucket",
 	Violates: func(a asset.Asset) bool {
-		v := a.Metadata["versioning"]
-		if v == "Disabled" || v == "disabled" || v == "" {
-			return false // versioning off — MFA Delete is irrelevant
-		}
-		// Explicit "Disabled" only. bucketVersioningAndMFA omits both keys when
-		// GetBucketVersioning errors, and != "Enabled" would read that absence
-		// as a violation — the same trap the versioning arm above is protected
-		// from by testing positive enum values.
-		return a.Metadata["mfa_delete"] == "Disabled"
+		// Versioning Enabled only, as the title says: Suspended is
+		// aws-s3-no-versioning's finding, and an absent value is unknown.
+		// mfa_delete is explicit "Disabled" only: bucketVersioningAndMFA omits
+		// both keys when GetBucketVersioning errors, and != "Enabled" would
+		// read that absence as a violation.
+		return strings.EqualFold(a.Metadata["versioning"], "enabled") && a.Metadata["mfa_delete"] == "Disabled"
 	},
 }
 

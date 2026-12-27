@@ -702,7 +702,9 @@ func ownerProvenanceWords(provenance, repo string) string {
 
 func fixLine(fc FindingContext) WhereLine {
 	f := fc.Finding
-	if fix := firstSentence(f.Remediation); fix != "" {
+	// The no-fixed-version placeholder is a derivation that failed, not a fix.
+	underived := strings.TrimSpace(f.Remediation) == finding.NoFixedVersionRemediation
+	if fix := firstSentence(f.Remediation); fix != "" && !underived {
 		return line(WhereKnown, fix)
 	}
 	if c := fc.CVE; c != nil && c.FixedVersion != "" {
@@ -711,6 +713,9 @@ func fixLine(fc FindingContext) WhereLine {
 			pkg = f.ResourceName
 		}
 		return line(WhereKnown, "Upgrade "+pkg+" to "+c.FixedVersion+".")
+	}
+	if underived {
+		return unknown("the fixed version could not be derived from the advisory")
 	}
 	return unknown("the source of this finding gave no fix")
 }

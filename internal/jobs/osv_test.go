@@ -776,7 +776,8 @@ func TestRaisedByQuery(t *testing.T) {
 	}{
 		{"stamped with this question", map[string]string{advisoryQueryKey: "libssl3"}, same, true},
 		{"stamped with another question", map[string]string{advisoryQueryKey: "openssl"}, same, false},
-		{"stamped with the binary, asked as the kernel source now", map[string]string{advisoryQueryKey: "linux-aws"}, kernel, false},
+		{"stamped with the binary, asked as the kernel source now", map[string]string{advisoryQueryKey: "linux-aws"}, kernel, true},
+		{"stamped with another source, asked as the kernel source now", map[string]string{advisoryQueryKey: "linux-aws-6.17"}, kernel, false},
 		{"stamped with the kernel source", map[string]string{advisoryQueryKey: "linux-aws-7.0"}, kernel, true},
 		{"legacy, fixed_package is the binary", map[string]string{"fixed_package": "libssl3"}, same, true},
 		{"legacy, fixed_package is the source", map[string]string{"fixed_package": "openssl"}, same, false},

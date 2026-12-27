@@ -143,6 +143,12 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// whole package back in the scan now rather than up to osvRescanAfter later.
 	// It keeps only what a rescan queues (id, binary name, unsourced), never
 	// the coordinate's metadata map: it spans most of the inventory.
+	//
+	// stampedRemaps holds the held purls of remapped kernels (asked by
+	// distro.UbuntuKernelSource) that are not rescanned: their stamp says the
+	// new question was answered in full and its findings recorded, so a
+	// finding the replaced binary-name question raised is withdrawn on any
+	// run, not only the one that first asked the new question.
 	live := make(map[osv.Package]bool)
 	var inv packageInventory
 	purlFor := make(map[osv.Package][]string)
@@ -211,6 +217,17 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			queue(p, h)
 		}
 	}
+	stampedRemaps := map[string]unsourcedQuestion{}
+	for p, hs := range held {
+		if rescan[p] {
+			continue
+		}
+		for _, h := range hs {
+			if h.unsourced && h.binary != p.Name {
+				stampedRemaps[h.id] = unsourcedQuestion{asked: p.Name, binary: h.binary}
+			}
+		}
+	}
 	held = nil
 
 	logger := log.FromContext(ctx)
@@ -266,9 +283,12 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		// Still reconcile packages that left the inventory, and still regroup:
 		// VM inventories change between refreshes even when no package needed
 		// a fresh advisory lookup.
-		w.reconcile(ctx, inv, nil, nil, nil, nil)
+		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps}, nil)
 		enqueueVMVuln(ctx)
 		enqueueBaseImages(ctx)
+		if err != nil {
+			return fmt.Errorf("Work: %w", err)
+		}
 		return nil
 	}
 
@@ -333,12 +353,47 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		}
 	}
 
-	// Mark every fully-read package as scanned — even ones with no findings —
-	// only after its findings were recorded (a failed write returned above, so
-	// a package is never stamped checked with its findings missing), and never
-	// an incomplete one: the stamp skips it for osvRescanAfter, so a
-	// transient hydrate/paging failure would hide its advisories for a week
-	// rather than being retried on the next run.
+	// Reconcile: a package re-scanned this run whose advisory was
+	// withdrawn or patched no longer appears in `found`, so its previously-open
+	// supply_chain finding must resolve — otherwise a fixed CVE dangles until the
+	// 365d TTL. Scoped to purls actually scanned this run (the incremental scan
+	// skips recently-scanned packages, so a finding on a NOT-scanned purl is left
+	// untouched — absence there means "not re-checked", not "resolved").
+	if len(unsourced) > 0 {
+		logger.Info().Int("packages", len(unsourced)).
+			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
+	}
+	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps}
+	if err := w.reconcile(ctx, inv, scope, found); err != nil {
+		// Nothing is stamped: the stamp skips a package for osvRescanAfter, so
+		// a reconcile lost after it would leave its withdrawn advisories open
+		// for a week. Unstamped, the next run asks again and reconciles again.
+		enqueueVMVuln(ctx)
+		enqueueBaseImages(ctx)
+		return fmt.Errorf("Work: %w", err)
+	}
+	w.markScanned(ctx, pkgs, incomplete)
+
+	logger.Info().
+		Int("scanned", len(pkgs)).
+		Int("findings", len(found)).
+		Msg("osv inventory refreshed")
+	enqueueVMVuln(ctx)
+	enqueueBaseImages(ctx)
+	return osvRetryIncomplete(ctx, job, hydrateIncomplete)
+}
+
+// markScanned stamps every fully-read package scanned — even ones with no
+// findings — once its findings were recorded and reconciled (a failed write or
+// reconcile returned before this, so a package is never stamped checked with
+// its findings missing or its withdrawn ones still open), and never an
+// incomplete one: the stamp skips it for osvRescanAfter, so a transient
+// hydrate/paging failure would hide its advisories for a week rather than
+// being retried on the next run.
+func (w *OSVWorker) markScanned(ctx context.Context, pkgs []osv.Package, incomplete map[osv.Package]bool) {
+	if w.pool == nil {
+		return
+	}
 	ecosystems := make([]string, 0, len(pkgs))
 	names := make([]string, 0, len(pkgs))
 	versions := make([]string, 0, len(pkgs))
@@ -350,47 +405,36 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		names = append(names, p.Name)
 		versions = append(versions, p.Version)
 	}
-	if q != nil {
-		if err := q.MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
-			Ecosystems: ecosystems,
-			Names:      names,
-			Versions:   versions,
-		}); err != nil {
-			// Non-fatal: worst case we re-scan these packages next run.
-			logger.Warn().Err(err).Msg("osv: failed to mark packages scanned")
-		}
+	if err := sqlcgen.New(w.pool).MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
+		Ecosystems: ecosystems,
+		Names:      names,
+		Versions:   versions,
+	}); err != nil {
+		// Non-fatal: worst case we re-scan these packages next run.
+		log.FromContext(ctx).Warn().Err(err).Msg("osv: failed to mark packages scanned")
 	}
-
-	// Reconcile: a package re-scanned this run whose advisory was
-	// withdrawn or patched no longer appears in `found`, so its previously-open
-	// supply_chain finding must resolve — otherwise a fixed CVE dangles until the
-	// 365d TTL. Scoped to purls actually scanned this run (the incremental scan
-	// skips recently-scanned packages, so a finding on a NOT-scanned purl is left
-	// untouched — absence there means "not re-checked", not "resolved").
-	if len(unsourced) > 0 {
-		logger.Info().Int("packages", len(unsourced)).
-			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
-	}
-	w.reconcile(ctx, inv, purlFor, incomplete, unsourced, found)
-
-	logger.Info().
-		Int("scanned", len(pkgs)).
-		Int("findings", len(found)).
-		Msg("osv inventory refreshed")
-	enqueueVMVuln(ctx)
-	enqueueBaseImages(ctx)
-	return osvRetryIncomplete(ctx, job, hydrateIncomplete)
 }
 
-// reconcile runs reconcileSupplyChain and logs its outcome. Best-effort: a
-// list/resolve error is logged without failing the refresh.
-func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, purlFor map[osv.Package][]string, incomplete map[osv.Package]bool, unsourced map[string]string, found []finding.Finding) {
-	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, purlFor, incomplete, unsourced, found)
-	logger := log.FromContext(ctx)
+// reconcileScope is what one run's answers can close: the packages asked this
+// run (purlFor, minus incomplete), how each unsourced purl was asked, and the
+// stamped remapped kernels not asked this run (stampedRemaps).
+type reconcileScope struct {
+	purlFor       map[osv.Package][]string
+	incomplete    map[osv.Package]bool
+	unsourced     map[string]string
+	stampedRemaps map[string]unsourcedQuestion
+}
+
+// reconcile runs reconcileSupplyChain and logs its outcome. A list or resolve
+// error is returned: the caller then stamps nothing, so the packages are asked
+// and reconciled again on the next run.
+func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope reconcileScope, found []finding.Finding) error {
+	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, scope, found)
 	if err != nil {
-		logger.Warn().Err(err).Msg("osv: supply-chain reconcile skipped")
+		return fmt.Errorf("reconcile: %w", err)
 	}
-	logger.Info().Int("fixed", fixed).Int("resource_gone", gone).Msg("osv: supply-chain reconcile")
+	log.FromContext(ctx).Info().Int("fixed", fixed).Int("resource_gone", gone).Msg("osv: supply-chain reconcile")
+	return nil
 }
 
 // reconcileSupplyChain resolves open supply_chain findings two ways, never
@@ -402,8 +446,14 @@ func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, purlFor
 //     upgraded in place or within its lineage, else resource_gone, which is
 //     not a remediation claim.
 //
+// A third way withdraws: a finding the binary-name question raised on a
+// remapped kernel whose new question is stamped answered (stampedRemaps).
+// The run that stamped it recorded every finding the new question raises,
+// so one still carrying the old question was not raised by it.
+//
 // Returns the counts resolved.
-func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInventory, purlFor map[osv.Package][]string, incomplete map[osv.Package]bool, unsourced map[string]string, found []finding.Finding) (fixed, gone int, err error) {
+func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInventory, scope reconcileScope, found []finding.Finding) (fixed, gone int, err error) {
+	purlFor, incomplete, unsourced := scope.purlFor, scope.incomplete, scope.unsourced
 	// Only reconcile purls whose advisory set was FULLY read this run. A package
 	// with an incomplete hydrate, or a source-keyed binary asked by its own name,
 	// has a lower-bound `found`, so resolving its "missing" findings could close a
@@ -449,6 +499,8 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 			case scannedPurls[f.ResourceID] && !currentIDs[f.ID]:
 				toFix = append(toFix, f)
 			case askedUnsourced[f.ResourceID].asked != "" && !currentIDs[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
+				toWithdraw = append(toWithdraw, f)
+			case scope.stampedRemaps[f.ResourceID].asked != "" && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):
 				toWithdraw = append(toWithdraw, f)
 			}
 		}
@@ -545,15 +597,12 @@ const advisoryQueryKey = "advisory_query"
 type unsourcedQuestion struct{ asked, binary string }
 
 // raisedByQuery reports whether this job provably raised f by asking q's
-// question, or (for a remapped kernel) the binary-name question q replaces.
-// A finding stamped with advisoryQueryKey says which question raised it. One
-// written before the key existed is closed only on evidence it was raised by
-// the binary's own name, never on the absence of other evidence:
-//
-//   - its fixed_package is the binary: this job sets fixed_package to the
-//     name it asked;
-//   - the purl is a remapped kernel: before UbuntuKernelSource, an unsourced
-//     node could only ever be asked by its binary name.
+// question, or (for a remapped kernel) the binary-name question q replaces
+// (supersededQuestion). A finding stamped with advisoryQueryKey says which
+// question raised it. One written before the key existed is closed only on
+// evidence it was raised by the binary's own name, never on the absence of
+// other evidence: its fixed_package is the binary (this job sets
+// fixed_package to the name it asked).
 //
 // Anything else stays open, a finding raised from the source name (libssl3
 // asked as openssl) above all. The image scanner stamps origin on every
@@ -561,16 +610,32 @@ type unsourcedQuestion struct{ asked, binary string }
 // no origin, but they cover Amazon Linux and Oracle Linux, which OSV does not
 // serve, so their purls never reach this reconcile.
 func raisedByQuery(f finding.Finding, q unsourcedQuestion) bool {
+	if supersededQuestion(f, q) {
+		return true
+	}
 	if asked, ok := f.Metadata[advisoryQueryKey]; ok {
 		return asked == q.asked
 	}
-	switch {
-	case f.Metadata["origin"] != "":
+	if f.Metadata["origin"] != "" {
 		return false
-	case q.asked != q.binary:
-		return true
 	}
 	return f.Metadata["fixed_package"] == q.binary
+}
+
+// supersededQuestion reports whether f was raised by the binary-name question
+// that q, a remapped kernel's source question, replaces: f is stamped with the
+// binary's name, or this job wrote it before advisoryQueryKey existed (no
+// origin), when an unsourced node could only ever be asked by its binary name.
+// That question held the kernel against the release's own kernel source, so
+// its findings never describe this kernel.
+func supersededQuestion(f finding.Finding, q unsourcedQuestion) bool {
+	if q.asked == q.binary {
+		return false
+	}
+	if asked, ok := f.Metadata[advisoryQueryKey]; ok {
+		return asked == q.binary
+	}
+	return f.Metadata["origin"] == ""
 }
 
 // unknownInferredSources returns the packages asked by an inferred source
@@ -647,7 +712,7 @@ func supplyChainFinding(p osv.Package, purl, name string, h osv.Hit, now time.Ti
 	title, description := h.Describe(p.Name)
 	meta := h.Metadata()
 	meta[advisoryQueryKey] = p.Name
-	remediation := "No fixed version identified for this package release; review the advisory."
+	remediation := finding.NoFixedVersionRemediation
 	if fixed := h.FixedVersion(p); !malicious && fixed != "" {
 		meta["fixed_package"] = p.Name
 		meta["fixed_version"] = fixed

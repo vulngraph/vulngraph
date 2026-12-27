@@ -87,10 +87,20 @@ instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12
    the call as a throttle, which the sweep notes name as a partial cause. A process leases a
    quarter-second of tokens per round trip, runs at most four bucket transactions at once, and asks
    once per key at a time; a store that cannot be read leaves each worker on its own bucket at the
-   same limit. A provider's key gets a budget once two jobs share it (GitHub's installation token,
-   in the second part of this change).
+   same limit. A provider's key gets a budget once two jobs share it: GitHub's installation token,
+   `github/<installation>/<core|graphql>`, drawn on by every request of a repository batch, paused
+   for every batch by a secondary limit and by a primary window nearly spent until it resets.
 7. **Per-scope state** is the existing `connector_scope_reads`: units are planned least recently
    read first, and the scopes a CloudTrail probe named first of all.
+8. **GitHub splits into an installation unit and repository batches.** The installation unit (its
+   scope is the installation id) reads what is installation-wide: the App inventory's assets, the
+   org posture, image commits, and the repositories that departed. Each batch reads 50 repositories
+   in sweep order through every per-repository phase, with the App inventory read again only for
+   its coverage stamp. The installation's own listings (repositories, workflows, App token scopes
+   and installations, organizations, personal access tokens) retire whatever stored row they no
+   longer return, so `join` claims them only when every unit reported, no part was cut and the
+   repository listing was whole. A repository's own claims stay with its batch. A package two
+   batches' SBOMs share is kept once.
 
 ## Compliance: a scope that is persistently unreachable
 
@@ -109,8 +119,9 @@ withholds every control. Two cases differ:
 
 ## Consequences
 
-- AWS collection becomes the slowest unit rather than the sum of all of them. GitHub completes in
-  one run once its collector is split (the second part of this change).
+- AWS collection becomes the slowest unit rather than the sum of all of them. A 1,044-repository
+  GitHub installation is 21 batches of about four minutes each, six at a time: one run of about
+  15 to 20 minutes reads it in full, where one job read about 240 repositories before its budget.
 - A connector's state now spans jobs, in Postgres. A spool row lives only while its run is open.
 - The `SyncConnectorArgs` unique slot is held by a snoozed coordinator for the whole run, so a
   CloudTrail probe during a run is found again by the next tick after it.
@@ -130,8 +141,7 @@ withholds every control. Two cases differ:
 
 ## Follow-ups
 
-- GitHub (repository batches plus an installation unit), GCP (per project) and Azure (per
-  subscription) implement `ScopedCollector`.
+- GCP (per project) and Azure (per subscription) implement `ScopedCollector`.
 - The per-scope compliance staleness above.
 - A run limited to the scopes a CloudTrail probe named, once a partial sync can say it read only
   those.

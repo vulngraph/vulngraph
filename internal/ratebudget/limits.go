@@ -10,13 +10,30 @@ import "strings"
 // request quotas; this is a conservative share of it.
 var awsIAM = Limit{Rate: 15, Burst: 30}
 
-// LimitFor is the budget of key ("aws/<account>/<service>/<region>"), and
-// whether it has one. A key without one is not paced at all: pacing an API
-// no two jobs share would only make a sync slower than it is today.
+// A GitHub installation token is shared by every repository batch of a split
+// sync. GitHub's secondary limits allow 900 REST points a minute per token (a
+// GET is one) and 2,000 GraphQL points a minute, a query costing several. One
+// job alone paces itself at 840 REST requests a minute (the collector's
+// restPacePerMinute); these keep every batch of one installation together
+// there.
+var (
+	githubREST    = Limit{Rate: 14, Burst: 30}
+	githubGraphQL = Limit{Rate: 4, Burst: 8}
+)
+
+// LimitFor is the budget of key ("aws/<account>/<service>/<region>",
+// "github/<installation>/<core|graphql>"), and whether it has one. A key
+// without one is not paced at all: pacing an API no two jobs share would only
+// make a sync slower than it is today.
 func LimitFor(key string) (Limit, bool) {
 	parts := strings.Split(key, "/")
-	if len(parts) >= 3 && parts[0] == "aws" && strings.EqualFold(parts[2], "iam") {
+	switch {
+	case len(parts) >= 3 && parts[0] == "aws" && strings.EqualFold(parts[2], "iam"):
 		return awsIAM, true
+	case len(parts) == 3 && parts[0] == "github" && parts[2] == "core":
+		return githubREST, true
+	case len(parts) == 3 && parts[0] == "github" && parts[2] == "graphql":
+		return githubGraphQL, true
 	}
 	return Limit{}, false
 }

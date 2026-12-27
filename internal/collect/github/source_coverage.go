@@ -210,17 +210,14 @@ const repoWorkflowsFamily = "github:repo-workflows"
 
 var repoWorkflowTypes = []string{"github_workflow", "github_workflow_reference", "declared_ci_access"}
 
-// markWorkflowsComplete claims the installation's workflows fully enumerated
-// when every repository's were, and each repository's on its own when its
+// markWorkflowsComplete claims each repository's workflows on its own when its
 // workflow directory was read so that every stored workflow it no longer
 // holds is gone (workflowInventory.Retirable). The per-repository claim is
 // what retires an edited or deleted workflow, and closes its findings, on a
 // sweep that read the repository in full while others were left unread; a
-// repository that was not read claims nothing.
-func markWorkflowsComplete(result *collect.Result, installationID string, repos []repo, reposPartial bool, workflows workflowInventory) {
-	if !reposPartial && workflows.Complete {
-		result.MarkComplete(installationID+"/github:workflows", repoWorkflowTypes, len(workflows.Assets))
-	}
+// repository that was not read claims nothing. The installation's claim, when
+// every repository's were enumerated, is join's (installationClaims).
+func markWorkflowsComplete(result *collect.Result, repos []repo, workflows workflowInventory) {
 	counts := map[string]int{}
 	for _, a := range workflows.Assets {
 		counts[a.Region]++

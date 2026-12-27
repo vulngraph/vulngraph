@@ -51,7 +51,13 @@ func TestLimitFor(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, awsIAM, lim)
 	assert.GreaterOrEqual(t, lim.Burst, leaseSize(lim), "a lease never exceeds what a bucket can hold")
-	for _, key := range []string{"aws/123456789012/EC2/eu-west-1", "aws/123456789012/S3/eu-west-1", "github/42/core", "oci/t/compute"} {
+	for key, want := range map[string]Limit{"github/42/core": githubREST, "github/42/graphql": githubGraphQL} {
+		lim, ok := LimitFor(key)
+		assert.True(t, ok, key)
+		assert.Equal(t, want, lim)
+		assert.GreaterOrEqual(t, lim.Burst, leaseSize(lim))
+	}
+	for _, key := range []string{"aws/123456789012/EC2/eu-west-1", "aws/123456789012/S3/eu-west-1", "github/42/other", "oci/t/compute"} {
 		_, ok := LimitFor(key)
 		assert.False(t, ok, "%s is paced", key)
 	}

@@ -46,8 +46,13 @@ type installationReads struct {
 // bound what they send together. Run one after another they took half of a
 // large installation's collection budget before the first repository source
 // was read.
+//
+// repos are the repositories this part reads; all is every one the
+// installation lists, for the App inventory (each repository's coverage
+// stamp needs it) and, in the installation's part (installation), the org
+// posture.
 func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, baseURL, jwtToken string, credential installationCredential,
-	installationID string, repos []repo, reposPartial bool, cfg map[string]string, priorIDs []string) installationReads {
+	installationID string, repos, all []repo, installation, reposPartial bool, cfg map[string]string, priorIDs []string) installationReads {
 	token := credential.Token
 	out := installationReads{prior: map[string]map[string]string{}, branchProtection: map[string]string{}}
 	var mu sync.Mutex
@@ -127,11 +132,13 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 			}
 			out.prior = prior
 		}
-		out.apps = c.collectAppInventory(ctx, baseURL, jwtToken, token, installationID, repos, reposPartial, out.prior[priorIDs[0]])
+		out.apps = c.collectAppInventory(ctx, baseURL, jwtToken, token, installationID, all, reposPartial, out.prior[priorIDs[0]])
 	})
-	run("org_posture", func(ctx context.Context) {
-		out.orgs = c.collectOrgPosture(ctx, baseURL, token, credential.Permissions, repos, time.Now())
-	})
+	if installation {
+		run("org_posture", func(ctx context.Context) {
+			out.orgs = c.collectOrgPosture(ctx, baseURL, token, credential.Permissions, all, time.Now())
+		})
+	}
 	wg.Wait()
 	return out
 }

@@ -519,7 +519,9 @@ export function Findings() {
       {view === "quickWins" && <StartHereView filter={shared} />}
       {view === "all" && (
         grouped && !routed
-          ? <ClusterView band={band} source={source} provider={provider} category={category} search={q} checks={checks}
+          // Keyed on the band: whether the monitor band shows is set from the
+          // band on mount, so switching band in place starts it afresh.
+          ? <ClusterView key={band} band={band} source={source} provider={provider} category={category} search={q} checks={checks}
               monitorTotal={summary.data?.by_band ? summary.data.by_band.monitor ?? 0 : undefined} />
           : <InstanceView band={band} source={source} provider={provider} category={category} owner={owner} environment={environment} mustFixClass={mustFixClass} search={q} checks={checks} ids={ids} cluster={cluster} live={live} sort={sort} />
       )}
@@ -639,10 +641,11 @@ function ClusterView({ band, source, provider, category, search, checks = [], mo
       )}
       {!isLoading && !isError && !stale && clusters.length === 0 && all.length > 0 && (
         <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
-          {/* Use filtered count not total — "All 500" is misleading when search narrows to 89 */}
+          {/* Use filtered count not total — "All 500" is misleading when search narrows to 89.
+              The count is of clusters, so it names issues, not findings. */}
           {serverFiltered || band ? (
             <>
-              <span className="font-medium text-text">{filtered.length}</span> matching finding{filtered.length !== 1 ? "s" : ""} {filtered.length === 0 ? "found." : `scored under ${SCORE_THRESHOLDS.pipeline} (monitor band), below the pipeline threshold.`}{" "}
+              <span className="font-medium text-text">{filtered.length.toLocaleString()}</span> matching issue{filtered.length !== 1 ? "s" : ""} {filtered.length === 0 ? "found." : `scored under ${SCORE_THRESHOLDS.pipeline} (monitor band), below the pipeline threshold.`}{" "}
               {filtered.length > 0 && (
                 <button onClick={() => setShowExpected(true)} className="text-teal hover:underline">Show them.</button>
               )}
@@ -652,7 +655,7 @@ function ClusterView({ band, source, provider, category, search, checks = [], mo
             </>
           ) : (
             <>
-              All {clusters.length === 0 && filtered.length > 0 ? filtered.length : all.length} finding{all.length !== 1 ? "s" : ""} scored under {SCORE_THRESHOLDS.pipeline} (monitor band), below the pipeline threshold.{" "}
+              All {(filtered.length > 0 ? filtered.length : all.length).toLocaleString()} issue{(filtered.length > 0 ? filtered.length : all.length) !== 1 ? "s" : ""} scored under {SCORE_THRESHOLDS.pipeline} (monitor band), below the pipeline threshold.{" "}
               <button onClick={() => setShowExpected(true)} className="text-teal hover:underline">Show them.</button>
             </>
           )}

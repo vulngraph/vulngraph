@@ -89,6 +89,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 
 	snap.Assets = filterEngineAssets(snap.Assets, snap.Edges)
 	ov := newReachOverlay(snap.Assets, snap.Edges, snap.ExposureView)
+	ov.targetGates = snap.TargetGates
 
 	boosted, bfsErr := computeBoostedScores(ctx, snap.Assets, snap.Edges)
 	if bfsErr != nil {
@@ -155,7 +156,7 @@ func (s *Service) loadFromSnapshot(ctx context.Context, signals SignalSource) er
 	}
 
 	s.identityZeroHop.Store(int64(ov.identityDropped))
-	adj := buildBlastAdjacency(snap.Assets, snap.Edges)
+	adj := buildBlastAdjacency(snap.Assets, snap.Edges, snap.TargetGates)
 	s.blastAdj.Store(adj)
 	s.setLastHops(ov, snap.ReachComplete, adj.nodeIDs())
 	s.reachUntil.Store(reachClaimUntil(snap.ExposureSweptAt))

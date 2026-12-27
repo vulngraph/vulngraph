@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
 // Final scores arrive with the load. A failed load must preserve both the
@@ -30,9 +32,11 @@ func TestFailedScoredCopyKeepsPublishedGraph(t *testing.T) {
 			moved := correlatedFixture(assets)
 			moved[0].Name = "changed-topology"
 			moved[0].RiskScore = 99
-			digest, err := computeLoadDigest(moved, edges, newReachOverlay(moved, edges, fixtureSweepView), nil, true)
+			ov := newReachOverlay(moved, edges, fixtureSweepView)
+			ov.targetGates = asset.TargetGates(moved)
+			digest, err := computeLoadDigest(moved, edges, ov, nil, true)
 			require.NoError(t, err)
-			require.NoError(t, WriteSnapshot(path, GraphSnapshot{SchemaVersion: SchemaVersion, TopoDigest: digest.Topo, BuiltAt: time.Now(), Assets: moved, Edges: edges, ReachComplete: true, ExposureView: fixtureSweepView, EdgeFetchComplete: true, AssetFetchComplete: true}))
+			require.NoError(t, WriteSnapshot(path, GraphSnapshot{SchemaVersion: SchemaVersion, TopoDigest: digest.Topo, BuiltAt: time.Now(), Assets: moved, Edges: edges, ReachComplete: true, TargetGates: ov.targetGates, ExposureView: fixtureSweepView, EdgeFetchComplete: true, AssetFetchComplete: true}))
 			load := func() error {
 				if fromSnapshot {
 					return svc.LoadFromSnapshot(ctx, nil)

@@ -27,7 +27,7 @@ func TestBuildBlastAdjacency_ConnectedViaSGReachable(t *testing.T) {
 		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "sg-1", DstType: "security_group", EdgeType: "connected_via_sg"},
 	}
 
-	adj := buildBlastAdjacency(assets, edges)
+	adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 
 	neighbors := adj.out["i-1"]
 	require.Len(t, neighbors, 1, "ConnectedViaSG must be in the retained adjacency's LoadedRels() scope")
@@ -67,7 +67,7 @@ func TestBuildBlastAdjacency_PrunedEndpointExcluded(t *testing.T) {
 		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "dns-1", DstType: "dns_record", EdgeType: "connected_via_sg"},
 	}
 
-	adj := buildBlastAdjacency(assets, edges)
+	adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 
 	require.Empty(t, adj.out["i-1"], "an edge to a pruned endpoint must not be walkable")
 }
@@ -85,7 +85,7 @@ func TestBuildBlastAdjacency_UnloadedRelExcluded(t *testing.T) {
 		{SrcID: "vpc-1", SrcType: "vpc", DstID: "vpc-2", DstType: "vpc", EdgeType: "peered_with"},
 	}
 
-	adj := buildBlastAdjacency(assets, edges)
+	adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 
 	require.Empty(t, adj.out["vpc-1"], "a bfs_only edge type (PeeredWith) must not be walkable in the retained adjacency")
 }
@@ -117,7 +117,7 @@ func TestBuildBlastAdjacency_PrunedNeighbourMarksLowerBound(t *testing.T) {
 		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "gone", DstType: "dns_record", EdgeType: "connected_via_sg"},
 	}
 	svc := &Service{}
-	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges, asset.TargetGates(assets)))
 
 	_, _, lower, ok := svc.TryBlastExpand([]string{"i-1"})
 	require.True(t, ok)
@@ -140,7 +140,7 @@ func TestBuildBlastAdjacency_PrunedSourceMarksLoadedDestination(t *testing.T) {
 		{SrcID: "i-gone", SrcType: "ec2_instance", DstID: "sg-1", DstType: "security_group", EdgeType: "connected_via_sg"},
 	}
 	svc := &Service{}
-	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges, asset.TargetGates(assets)))
 
 	_, _, lower, ok := svc.TryBlastExpand([]string{"sg-1"})
 	require.True(t, ok)
@@ -165,7 +165,7 @@ func TestBuildBlastAdjacency_CanAssumeIsWalkedForwardOnly(t *testing.T) {
 		{SrcID: "sibling-b", SrcType: "iam_role", DstID: "gateway", DstType: "iam_role", EdgeType: "can_assume"},
 		{SrcID: "role-gone", SrcType: "iam_role", DstID: "gateway", DstType: "iam_role", EdgeType: "can_assume"},
 	}
-	adj := buildBlastAdjacency(assets, edges)
+	adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 	n, err := adj.count(context.Background(), "staging-web", 3)
 	require.NoError(t, err)
 	require.Equal(t, 1, n, "staging-web reaches the gateway it assumes, not the gateway's other assumers")
@@ -192,7 +192,7 @@ func TestTryBlastExpand_NeighboursAndLowerBoundFromOneLoad(t *testing.T) {
 		{SrcID: "i-1", SrcType: "ec2_instance", DstID: "gone", DstType: "dns_record", EdgeType: "connected_via_sg"},
 	}
 	svc := &Service{}
-	svc.blastAdj.Store(buildBlastAdjacency(assets, edges))
+	svc.blastAdj.Store(buildBlastAdjacency(assets, edges, asset.TargetGates(assets)))
 
 	gotEdges, gotNodes, lower, ok := svc.TryBlastExpand([]string{"i-1"})
 	require.True(t, ok)

@@ -89,6 +89,11 @@ func (s *Service) BlastRadiusDir(ctx context.Context, seedID string, maxDepth in
 	if result.LowerBound, err = s.blastLowerBound(ctx, dir, seed, result.Assets); err != nil {
 		return result, fmt.Errorf("BlastRadius: %w", err)
 	}
+	// The wildcard secret sentinel stands in for every secret its grant
+	// reads, and the count leaves sentinels out: name that grant, first.
+	if dir != DirReachedBy && dir != DirIn && ReachesSecretWildcard(result.Edges) {
+		result.LowerBound = graphschema.WithSecretWildcard(result.LowerBound)
+	}
 	return result, nil
 }
 
@@ -219,25 +224,35 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 	if out.LowerBound, err = s.accountsFloor(ctx, held, heldIDs, walk.unconfirmed); err != nil {
 		return BlastAccountCounts{}, fmt.Errorf("BlastRadiusAccounts: %w", err)
 	}
+	if ReachesSecretWildcard(walk.edges) {
+		out.LowerBound = graphschema.WithSecretWildcard(out.LowerBound)
+	}
 	return out, nil
 }
 
 // accountsFloor is the account counts' floor reason, the one the full walk
-// gives (BlastLowerBoundOf): the walk read types only, so the GitHub
-// workflows it holds are read whole for the runners that decide theirs (the
-// row the caller holds, else one read for them all). unconfirmed is a walk
-// that left an unconfirmed edge uncounted.
+// gives (BlastLowerBoundOf, then the target floor): the walk read types
+// only, so the GitHub workflows it holds are read whole for the runners that
+// decide theirs, and its load balancers and target groups for their target
+// gates (the row the caller holds, else one read for them all). The rest of
+// the walk is held by id and type, without addresses, so an IP target reads
+// unresolved here: a floor, never a false exact count, on the path
+// enrichment takes only when the graph engine cannot count. unconfirmed is
+// a walk that left an unconfirmed edge uncounted.
 func (s *Service) accountsFloor(ctx context.Context, held []AccountType, ids []string, unconfirmed bool) (string, error) {
 	assets := make([]Asset, len(held))
 	var unread []string
 	at := map[string]int{}
+	forwards := false
 	for i, h := range held {
 		assets[i] = Asset{ID: ids[i], Type: h.Type}
-		if h.Type != "github_workflow" {
+		gated := forwardsTraffic(h.Type)
+		forwards = forwards || gated
+		if h.Type != "github_workflow" && !gated {
 			continue
 		}
 		if row, ok := CurrentRow(ctx, ids[i]); ok {
-			assets[i].Metadata = row.Metadata
+			assets[i] = row
 			continue
 		}
 		unread, at[ids[i]] = append(unread, ids[i]), i
@@ -245,17 +260,26 @@ func (s *Service) accountsFloor(ctx context.Context, held []AccountType, ids []s
 	if len(unread) > 0 {
 		rows, err := s.repo.ByIDs(ctx, unread)
 		if err != nil {
-			return "", fmt.Errorf("accountsFloor: %d workflows: %w", len(unread), err)
+			return "", fmt.Errorf("accountsFloor: %d workflows, balancers and target groups: %w", len(unread), err)
 		}
 		for _, r := range rows {
-			assets[at[r.ID]].Metadata = r.Metadata
+			assets[at[r.ID]] = r
 		}
 	}
 	why := BlastLowerBoundOf(assets)
 	if unconfirmed {
 		why = blastReasons([]string{why}, true)
 	}
+	if why == "" && forwards {
+		return s.unresolvedTargetFloor(ctx, assets)
+	}
 	return why, nil
+}
+
+// forwardsTraffic reports a type the target floor (TargetGateOf) gates: a
+// load balancer or a target group.
+func forwardsTraffic(assetType string) bool {
+	return assetType == lbTargetGroupType || assetType == "load_balancer"
 }
 
 // BlastCorrelated returns nil when a current full correlation sweep stands

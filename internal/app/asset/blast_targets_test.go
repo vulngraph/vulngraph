@@ -36,22 +36,79 @@ func TestBlastRadius_ForwardToAnUnresolvedAddressIsAFloor(t *testing.T) {
 	repo.assets["nlb-gone"] = Asset{ID: "nlb-gone", Type: "load_balancer", Provider: ProviderAWS, AccountID: acct, Metadata: forwarding("tg-not-inventoried")}
 	// An ELBv2 balancer whose listeners were not all read (no
 	// listener_forwarding, or one that does not parse) forwards to unknown
-	// groups; a classic balancer forwards to none.
+	// groups.
 	repo.assets["nlb-listeners-unread"] = Asset{ID: "nlb-listeners-unread", Type: "load_balancer", Provider: ProviderAWS, AccountID: acct,
 		Metadata: map[string]string{"type": "network"}}
 	repo.assets["nlb-malformed"] = Asset{ID: "nlb-malformed", Type: "load_balancer", Provider: ProviderAWS, AccountID: acct,
 		Metadata: map[string]string{"type": "network", "listener_forwarding": "{"}}
-	repo.assets["clb"] = Asset{ID: "clb", Type: "load_balancer", Provider: ProviderAWS, AccountID: acct, Metadata: map[string]string{"type": "classic"}}
+	// A Classic Load Balancer forwards to the instances registered with it.
+	// Its registrations unread (the audit bug: the walk reached two security
+	// groups and read exact), or a registered instance outside the inventory,
+	// is a floor; registrations the walk reached, or none at all, are measured.
+	classic := func(id string, instances ...string) {
+		meta := map[string]string{"type": "classic"}
+		if len(instances) > 0 {
+			meta["instances"] = instances[0]
+		}
+		repo.assets[id] = Asset{ID: id, Type: "load_balancer", Provider: ProviderAWS, AccountID: acct, Metadata: meta}
+	}
+	classic("clb-unread")
+	classic("clb-gone", "i-not-inventoried")
+	classic("clb-ok", "i-1")
+	repo.edges["clb-ok"] = []Edge{{SrcID: "clb-ok", SrcType: "load_balancer", DstID: "i-1", DstType: "ec2_instance", EdgeType: "routes_to"}}
+	classic("clb-empty", "")
 	svc := NewService(repo)
 
-	clb, err := svc.BlastRadius(t.Context(), "clb", 0)
-	require.NoError(t, err)
-	assert.Empty(t, clb.LowerBound, "a classic balancer forwards to no target group")
-	for _, id := range []string{"nlb", "tg-unresolved", "nlb-unread", "nlb-gone", "nlb-listeners-unread", "nlb-malformed"} {
+	for _, id := range []string{"clb-ok", "clb-empty"} {
+		clb, err := svc.BlastRadius(t.Context(), id, 0)
+		require.NoError(t, err, id)
+		assert.Empty(t, clb.LowerBound, id)
+	}
+	for _, id := range []string{"nlb", "tg-unresolved", "nlb-unread", "nlb-gone", "nlb-listeners-unread", "nlb-malformed", "clb-unread", "clb-gone"} {
 		br, err := svc.BlastRadius(t.Context(), id, 0)
 		require.NoError(t, err, id)
 		assert.Equal(t, graphschema.BlastUnresolvedTargetNote, br.LowerBound, id)
 	}
+
+	// The graph engine judges a walk by the gates TargetGates computes over
+	// the whole inventory (graphstore's blast adjacency); for every walk that
+	// answer is the ClickHouse walk's.
+	all := make([]Asset, 0, len(repo.assets))
+	for _, a := range repo.assets {
+		all = append(all, a)
+	}
+	gates := TargetGates(all)
+	for id := range repo.assets {
+		br, err := svc.BlastRadius(t.Context(), id, 0)
+		if err != nil {
+			continue // an unwalkable seed has no count on either path
+		}
+		held := map[string]bool{}
+		for _, a := range br.Assets {
+			held[a.ID] = true
+		}
+		engine := false
+		for h := range held {
+			engine = engine || gates[h].Floors(func(id string) bool { return held[id] })
+		}
+		assert.Equal(t, br.LowerBound == graphschema.BlastUnresolvedTargetNote, engine, "engine and ClickHouse agree on %s", id)
+	}
+	// The account summary is what enrichment scores from when the graph engine
+	// cannot count (it is down, or the seed is outside its load): there an
+	// unread or unresolved balancer is a floor too, never an exact count. Only
+	// the walk's balancers and groups are hydrated, so an IP group's address
+	// reads as unresolved there: a floor, the safe direction.
+	for _, id := range []string{"nlb", "tg-unresolved", "nlb-unread", "nlb-gone", "nlb-listeners-unread", "nlb-malformed", "clb-unread", "clb-gone", "nlb-ok"} {
+		counts, err := svc.BlastRadiusAccounts(t.Context(), id, 0)
+		require.NoError(t, err, id)
+		assert.Equal(t, graphschema.BlastUnresolvedTargetNote, counts.LowerBound, "account summary of %s", id)
+	}
+	for _, id := range []string{"clb-ok", "clb-empty"} {
+		counts, err := svc.BlastRadiusAccounts(t.Context(), id, 0)
+		require.NoError(t, err, id)
+		assert.Empty(t, counts.LowerBound, "every registration read and inventoried: exact in the summary too (%s)", id)
+	}
+
 	br, err := svc.BlastRadius(t.Context(), "nlb-ok", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, br.ReachableCount())

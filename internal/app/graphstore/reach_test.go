@@ -561,6 +561,28 @@ func TestInternetHopsSecurityGroupInheritsFromItsMembers(t *testing.T) {
 		"connected_via_sg must never flow backwards — a private instance sharing an SG with a public one stays unreached")
 }
 
+// The audit bug: a container one hop from the internet held a plaintext
+// credential in its environment, and the credential read internet_hops -1,
+// "no internet path reaches it". The credential sits inside the workload, so
+// it takes the workload's hop count, like an image the workload runs; one
+// held by an unreached workload stays unreached.
+func TestInternetHopsHeldSecretInheritsItsHolder(t *testing.T) {
+	edges := []asset.Edge{
+		edge("ingress", "exposed_to_internet", InternetNodeID),
+		edge("ingress", "routes_to", "web"),
+		edge("web", "holds_secret", "exposed_secret:web"),
+		edge("batch", "holds_secret", "exposed_secret:batch"),
+	}
+	hops, _ := internetHops(edges)
+
+	assert.Equal(t, 1, hops["web"])
+	assert.Equal(t, 1, hops["exposed_secret:web"], "the credential is as reachable as the workload holding it")
+	_, reached := hops["exposed_secret:batch"]
+	assert.False(t, reached, "a credential held only by an unreached workload is not reached")
+	_, holderReached := hops["batch"]
+	assert.False(t, holderReached, "containment never flows from the credential back to its holder")
+}
+
 // TestPrewarmSignalCache_CoversAllLoadedNodes is the full-coverage guard: every
 // loaded node gets a nodeSignalsCache entry after a prewarm, not only the
 // finding-bearing ones sigByResource carries. Before this, NodeSignals/
@@ -672,7 +694,7 @@ func TestFindingOnlyResourceKeepsUnknownReach(t *testing.T) {
 	s := &Service{}
 	s.setLastHops(reachOverlay{}, true, []string{"isolated"})
 	s.reachUntil.Store(reachClaimUntil(time.Now()))
-	s.blastAdj.Store(buildBlastAdjacency([]asset.Asset{{ID: "isolated", Type: "ec2_instance"}}, nil))
+	s.blastAdj.Store(buildBlastAdjacency([]asset.Asset{{ID: "isolated", Type: "ec2_instance"}}, nil, nil))
 	s.prewarmSignalCache(map[string]NodeSignals{"external": {PrivescCount: 1}})
 	check := func(wantCount int) {
 		t.Helper()

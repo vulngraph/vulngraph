@@ -34,7 +34,7 @@ func TestBlastRadiusCount_SentinelsAreNotCounted(t *testing.T) {
 		asset.Asset{ID: secretWildcardID, Type: secretWildcardType}, asset.Asset{ID: "secret:other", Type: secretWildcardType})
 	withEdge := append(append([]asset.Edge{}, edges...),
 		asset.Edge{SrcID: "role-1", SrcType: "iam_role", DstID: "secret:other", DstType: secretWildcardType, EdgeType: "accesses_secret"})
-	adj, err := buildBlastAdjacency(withRow, withEdge).count(t.Context(), "role-1", 2)
+	adj, err := buildBlastAdjacency(withRow, withEdge, asset.TargetGates(withRow)).count(t.Context(), "role-1", 2)
 	require.NoError(t, err)
 	require.Equal(t, 1, adj)
 }
@@ -54,11 +54,11 @@ func TestBlastRadiusCount_OnlySentinelsIsUnmeasured(t *testing.T) {
 		asset.Asset{ID: secretWildcardID, Type: secretWildcardType}, asset.Asset{ID: "secret:other", Type: secretWildcardType})
 	withEdge := append(append([]asset.Edge{}, edges...),
 		asset.Edge{SrcID: "role-1", SrcType: "iam_role", DstID: "secret:other", DstType: secretWildcardType, EdgeType: "accesses_secret"})
-	_, err = buildBlastAdjacency(withRow, withEdge).count(t.Context(), "role-1", 2)
+	_, err = buildBlastAdjacency(withRow, withEdge, asset.TargetGates(withRow)).count(t.Context(), "role-1", 2)
 	require.ErrorIs(t, err, errOnlySentinels)
 
 	isolated := []asset.Asset{{ID: "lonely", Type: "iam_role"}}
-	n, err := buildBlastAdjacency(isolated, nil).count(t.Context(), "lonely", 2)
+	n, err := buildBlastAdjacency(isolated, nil, asset.TargetGates(isolated)).count(t.Context(), "lonely", 2)
 	require.NoError(t, err, "reaching nothing at all counts 0 (BlastRadiusCount has ClickHouse confirm it)")
 	require.Zero(t, n)
 }

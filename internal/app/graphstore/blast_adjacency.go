@@ -75,12 +75,17 @@ type blastAdjacency struct {
 	// (graphschema.EdgeUnconfirmed), which the walk does not follow: a walk
 	// holding one counts a lower bound (graphschema.BlastUnconfirmedNote).
 	unconfirmed map[string]bool
+	// gates are the load balancers' and target groups' target gates
+	// (asset.TargetGates over the load before filterEngineAssets): a walk
+	// holding one it fails counts a lower bound
+	// (graphschema.BlastUnresolvedTargetNote), as the ClickHouse walk does.
+	gates map[string]asset.TargetGate
 }
 
 // buildBlastAdjacency builds the retained adjacency from the exact
 // (post-filterEngineAssets) asset slice and the full edge slice a topology build
-// already holds in memory.
-func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacency {
+// already holds in memory, with the target gates of the whole load.
+func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge, gates map[string]asset.TargetGate) *blastAdjacency {
 	nodeLabels := make(map[string]string, len(assets))
 	meta := make(map[string]blastNodeMeta, len(assets))
 	for i := range assets {
@@ -143,7 +148,7 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			delete(unconfirmed, id)
 		}
 	}
-	return &blastAdjacency{out: out, meta: meta, pruned: pruned, unconfirmed: unconfirmed}
+	return &blastAdjacency{out: out, meta: meta, pruned: pruned, unconfirmed: unconfirmed, gates: gates}
 }
 
 // nodeIDs is the membership side of the reach cache. Reuse the adjacency's
@@ -313,7 +318,17 @@ func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
 	if unconfirmed {
 		why = append(why, graphschema.BlastUnconfirmedNote)
 	}
-	return graphschema.BlastLowerBoundJoin(why...)
+	out := graphschema.BlastLowerBoundJoin(why...)
+	// The target floor stands only when nothing else does, and a grant on
+	// every secret is named first: the ClickHouse walk's order
+	// (asset.Service.blastLowerBound, BlastRadiusDir).
+	if out == "" && a.targetFloor(seen) {
+		out = graphschema.BlastUnresolvedTargetNote
+	}
+	if seen[secretWildcardID] {
+		out = graphschema.WithSecretWildcard(out)
+	}
+	return out
 }
 
 // floorMetadata keeps the graphschema.BlastLowerBoundMetadataKeys of meta,
@@ -329,6 +344,19 @@ func floorMetadata(meta map[string]string) map[string]string {
 		}
 	}
 	return out
+}
+
+// targetFloor reports a walk holding a load balancer or target group whose
+// target gate it fails: registrations or listeners unread, a target outside
+// the inventory, or an IP target whose holder the walk does not hold.
+func (a *blastAdjacency) targetFloor(seen map[string]bool) bool {
+	held := func(id string) bool { return seen[id] }
+	for id := range seen {
+		if g, ok := a.gates[id]; ok && g.Floors(held) {
+			return true
+		}
+	}
+	return false
 }
 
 // errPrunedReach: the walk expanded a node that lost a walkable neighbour to

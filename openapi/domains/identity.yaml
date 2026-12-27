@@ -208,7 +208,7 @@ components:
         cluster is not connected); `platform` is AWS/IaC plumbing
         (service-linked, service-role/, CDK, CloudFormation, Control Tower);
         `unattributed` is the honest "we do not know who assumes this".
-      required: [total, by_class, stale_by_class]
+      required: [total, by_class, stale_by_class, unlisted_by_class]
       properties:
         total: { type: integer }
         by_class:
@@ -217,6 +217,13 @@ components:
         stale_by_class:
           type: object
           additionalProperties: { type: integer }
+        unlisted_by_class:
+          type: object
+          additionalProperties: { type: integer }
+          description: >
+            The subset of each class its account's newest complete role listing
+            no longer returned: very likely deleted and awaiting retirement,
+            still counted in `total` and `by_class`.
 
     IdentityAdmins:
       type: object
@@ -279,7 +286,9 @@ components:
             `unknown` partitioned by why: `policies_unread` (the permission set
             was not fully read), `unevaluable` (a policy could not be parsed or
             evaluated, or the verdict is unknown for an unnamed reason),
-            `not_evaluated` (no verdict stamped yet).
+            `not_evaluated` (no verdict stamped yet), `absent_from_listing` (a
+            role its account's newest complete role listing no longer returned,
+            so very likely deleted and awaiting retirement).
 
     IdentityAdminPrincipal:
       type: object
@@ -297,7 +306,7 @@ components:
         Makes "current" falsifiable. Without it a single account that stopped
         being collected keeps contributing its whole identity population to
         every headline.
-      required: [threshold_days, stale_by_type, total_by_type, stale_accounts]
+      required: [threshold_days, stale_by_type, unlisted_by_type, total_by_type, stale_accounts]
       properties:
         threshold_days:
           type: integer
@@ -305,6 +314,14 @@ components:
         stale_by_type:
           type: object
           additionalProperties: { type: integer }
+        unlisted_by_type:
+          type: object
+          additionalProperties: { type: integer }
+          description: >
+            Rows per identity type that their account's newest complete listing
+            no longer returned (more than 8 hours after they were last seen),
+            however recent that sighting. Very likely deleted and awaiting
+            retirement; still counted in the totals.
         total_by_type:
           type: object
           additionalProperties: { type: integer }

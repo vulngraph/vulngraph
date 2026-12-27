@@ -139,6 +139,9 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// Filter out zero-value assets that add no graph utility: score=0, no edges,
 	// and not a security-sensitive type. Cuts a large share of assets (k8s_configmap,
 	// orphaned subnets, placeholder records) without losing any attack-path data.
+	// The blast count's target floor reads the whole load: a target group the
+	// filter drops is still inventory a balancer forwards to.
+	gates := asset.TargetGates(allAssets)
 	allAssets = filterEngineAssets(allAssets, allEdges)
 	phases.mark(phaseFilter)
 	logger.Info().
@@ -207,6 +210,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// sweep: the digest walk below, the loader, and the post-swap signal-cache
 	// prewarm all need the same pair, so none derives its own.
 	ov := newReachOverlay(allAssets, allEdges, edgeRes.ExposureView)
+	ov.targetGates = gates
 	phases.mark(phaseReach)
 
 	// The load-digest gate. Computed here — after filterEngineAssets, which drops
@@ -346,7 +350,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 	// correlate: without pre-population every job cache-misses into several
 	// serialised the graph engine queries and the pool saturates.
 	s.identityZeroHop.Store(int64(ov.identityDropped))
-	adj := buildBlastAdjacency(allAssets, allEdges)
+	adj := buildBlastAdjacency(allAssets, allEdges, gates)
 	s.blastAdj.Store(adj)
 	s.setLastHops(ov, reachComplete, adj.nodeIDs())
 	s.reachUntil.Store(reachClaimUntil(edgeRes.ExposureSweptAt))
@@ -385,6 +389,7 @@ func (s *Service) syncFromSources(ctx context.Context, loadVersion uint64, asset
 			ExposureSweptAt:    edgeRes.ExposureSweptAt,
 			EdgeFetchComplete:  edgeRes.FetchComplete(),
 			AssetFetchComplete: !assetRes.Truncated,
+			TargetGates:        gates,
 		}
 		if snapErr := WriteSnapshot(s.snapshotPath, snap); snapErr != nil {
 			logger.Warn().Err(snapErr).Msg("graphstore: snapshot write failed")

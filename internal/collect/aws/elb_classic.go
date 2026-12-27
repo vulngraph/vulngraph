@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,17 +106,20 @@ func listClassicELBs(ctx context.Context, client classicELBAPI, region, accountI
 	return assets, nil
 }
 
-// classicAsset maps the listing's own fields. Listener protocols and
-// certificates come with the listing, so plaintext_listeners and
-// non_acm_certificate_listeners are observations as soon as it succeeds.
+// classicAsset maps the listing's own fields. Listener protocols, certificates
+// and registered instances come with the listing, so listeners,
+// plaintext_listeners, non_acm_certificate_listeners and instances are
+// observations as soon as it succeeds: an empty instances is a balancer with
+// no registered backend, not an unread one.
 func classicAsset(lb elbtypes.LoadBalancerDescription, region, accountID string, now time.Time) asset.Asset {
 	name := awssdk.ToString(lb.LoadBalancerName)
 	dns := awssdk.ToString(lb.DNSName)
 	scheme := awssdk.ToString(lb.Scheme)
-	var plaintext, nonACM []string
+	var listeners, plaintext, nonACM []string
 	for _, l := range sortedClassicListeners(lb.ListenerDescriptions) {
 		proto := strings.ToUpper(awssdk.ToString(l.Protocol))
 		ref := proto + ":" + strconv.Itoa(int(l.LoadBalancerPort))
+		listeners = append(listeners, ref)
 		if !classicEncrypted(proto) {
 			plaintext = append(plaintext, ref)
 			continue
@@ -133,6 +137,8 @@ func classicAsset(lb elbtypes.LoadBalancerDescription, region, accountID string,
 		"public":                        strconv.FormatBool(internetFacing),
 		"availability_zone_count":       strconv.Itoa(len(lb.AvailabilityZones)),
 		"listener_count":                strconv.Itoa(len(lb.ListenerDescriptions)),
+		"listeners":                     strings.Join(listeners, ","),
+		"instances":                     strings.Join(classicInstances(lb.Instances), ","),
 		"plaintext_listeners":           strings.Join(plaintext, ","),
 		"non_acm_certificate_listeners": strings.Join(nonACM, ","),
 	}
@@ -157,6 +163,19 @@ func classicAsset(lb elbtypes.LoadBalancerDescription, region, accountID string,
 }
 
 func classicEncrypted(proto string) bool { return proto == "HTTPS" || proto == "SSL" }
+
+// classicInstances are the ids of the EC2 instances registered with a Classic
+// Load Balancer, sorted and deduplicated.
+func classicInstances(insts []elbtypes.Instance) []string {
+	out := make([]string, 0, len(insts))
+	for _, in := range insts {
+		if id := awssdk.ToString(in.InstanceId); id != "" {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
 
 func sortedClassicListeners(ds []elbtypes.ListenerDescription) []elbtypes.Listener {
 	var out []elbtypes.Listener

@@ -19,7 +19,7 @@ func TestBlastCountAdjacencyMatchesNative(t *testing.T) {
 		asset.Edge{SrcID: "lb-a", DstID: "role-2", EdgeType: "connected_via_sg"})
 	_, conn := openTestDB(t)
 	require.NoError(t, bulkSync(t.Context(), conn, assets, edges, nil))
-	adj := buildBlastAdjacency(assets, edges)
+	adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 	compared := 0
 	for _, seed := range []string{"lb-a", "lb-c", "role-1", "missing"} {
 		for _, depth := range []int{-1, 1, 2, 3, 5, 6} {
@@ -53,7 +53,7 @@ func TestBlastCountAdjacencyMatchesNativeCap(t *testing.T) {
 	require.NoError(t, bulkSync(t.Context(), conn, assets, edges, nil))
 	want, err := blastRadiusCount(conn.querier(), "hub", 2)
 	require.NoError(t, err)
-	got, err := buildBlastAdjacency(assets, edges).count(t.Context(), "hub", 2)
+	got, err := buildBlastAdjacency(assets, edges, asset.TargetGates(assets)).count(t.Context(), "hub", 2)
 	require.NoError(t, err)
 	require.Equal(t, blastRadiusCountCap, want)
 	require.Equal(t, want, got)

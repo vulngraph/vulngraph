@@ -50,6 +50,29 @@ func blastReasons(why []string, unconfirmed bool) string {
 	return graphschema.BlastLowerBoundJoin(why...)
 }
 
+// BlastLowerBoundOfWalk is BlastLowerBoundOf for an outward walk that
+// followed edges: one that reached the wildcard secret sentinel names that
+// grant first (graphschema.WithSecretWildcard), since the sentinel stands in
+// for every secret the grant reads and none of them is counted.
+func BlastLowerBoundOfWalk(assets []Asset, edges []Edge) string {
+	why := BlastLowerBoundOf(assets)
+	if ReachesSecretWildcard(edges) {
+		return graphschema.WithSecretWildcard(why)
+	}
+	return why
+}
+
+// ReachesSecretWildcard reports whether a walk's edges lead to the wildcard
+// secret sentinel.
+func ReachesSecretWildcard(edges []Edge) bool {
+	for _, e := range edges {
+		if e.DstID == graphschema.SecretWildcardNodeID || e.DstType == graphschema.SecretWildcardNodeType {
+			return true
+		}
+	}
+	return false
+}
+
 // BlastAtLeast renders a lower-bound count for a person: "at least N (why)".
 func BlastAtLeast(n int, why string) string {
 	return fmt.Sprintf("at least %d (%s)", n, why)

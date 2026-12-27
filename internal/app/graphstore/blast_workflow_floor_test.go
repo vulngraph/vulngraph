@@ -56,7 +56,7 @@ func TestBlastAdjacency_WorkflowFloorFollowsItsRunners(t *testing.T) {
 				{ID: "tok", Type: "github_app_token_scope", Provider: "github"},
 			}
 			edges := []asset.Edge{{SrcID: "wf", SrcType: "github_workflow", DstID: "tok", DstType: "github_app_token_scope", EdgeType: "github_workflow_token"}}
-			adj := buildBlastAdjacency(assets, edges)
+			adj := buildBlastAdjacency(assets, edges, asset.TargetGates(assets))
 			_, lowerBound, err := adj.measure(context.Background(), "wf", 2)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, lowerBound)

@@ -10,7 +10,7 @@ import (
 // grant on every secret points at, and the DSPM data classifications. A walk
 // that reaches one has not reached another asset, so blast-radius counts leave
 // them out.
-var SentinelNodeTypes = []string{"internet", "secret_wildcard", "data_class"}
+var SentinelNodeTypes = []string{"internet", SecretWildcardNodeType, "data_class"}
 
 var sentinelNodeTypeSet = sliceToSet(SentinelNodeTypes)
 
@@ -23,7 +23,9 @@ func IsSentinelNodeType(assetType string) bool { return sentinelNodeTypeSet[asse
 const (
 	InternetNodeID       = "internet"
 	SecretWildcardNodeID = "secret:*"
-	DataClassIDPrefix    = "dataclass:"
+	// SecretWildcardNodeType is the wildcard secret sentinel's asset type.
+	SecretWildcardNodeType = "secret_wildcard"
+	DataClassIDPrefix      = "dataclass:"
 )
 
 // IsSentinelNode reports whether a node is a sentinel, by its type or, for a
@@ -259,12 +261,27 @@ func BlastLowerBoundJoin(reasons ...string) string {
 }
 
 // BlastUnresolvedTargetNote is why a walk through a load balancer's target
-// group is a lower bound when the group's registrations or the balancer's
-// listeners were not read, the group is not in the inventory, or it registers
-// an address no asset the walk reached holds: traffic reaches whatever holds
+// group, or through a Classic Load Balancer, is a lower bound when the
+// registrations or the balancer's listeners were not read, the group or a
+// registered instance is not in the inventory, or a group registers an
+// address no asset the walk reached holds: traffic reaches whatever holds
 // that address, uncounted.
-const BlastUnresolvedTargetNote = "a target group it holds or forwards to registers an address no inventoried asset the walk reached holds " +
+const BlastUnresolvedTargetNote = "a target group or Classic Load Balancer it holds or forwards to registers an address no inventoried asset the walk reached holds " +
 	"(a pod, task or host outside the inventory), or its registrations or the balancer's listeners were not read, so what that traffic reaches is not counted"
+
+// BlastSecretWildcardNote is why a walk that reaches the wildcard secret
+// sentinel (SecretWildcardNodeID) is a lower bound: a grant on every secret
+// reaches each secret of its account, and the sentinel stands in for all of
+// them, so none is counted.
+const BlastSecretWildcardNote = "a grant it reaches covers every secret (secret:*), and the secrets that grant can read are not counted"
+
+// WithSecretWildcard names the wildcard secret grant first in a walk's floor
+// reason, ahead of why (the walk's other floors, already in their order with
+// the unconfirmed-images note last, or ""), each named once
+// (BlastLowerBoundJoin).
+func WithSecretWildcard(why string) string {
+	return BlastLowerBoundJoin(BlastSecretWildcardNote, why)
+}
 
 // BlastNodeBudget is the reachable assets every blast walk may count, the
 // seed not among them: the ClickHouse walk, the engine's count and its

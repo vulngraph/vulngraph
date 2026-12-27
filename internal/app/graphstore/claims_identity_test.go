@@ -73,7 +73,7 @@ func TestRefusedIdentityClaimIsNotLoadedOrWalked(t *testing.T) {
 	require.Equal(t, graphschema.TierUnsynced, graphschema.TierOf("claims_identity"))
 
 	assets, refused := refusedClaimGraph("claims_identity")
-	adj := buildBlastAdjacency(assets, refused)
+	adj := buildBlastAdjacency(assets, refused, asset.TargetGates(assets))
 	for _, from := range []string{pod, sa} {
 		for _, n := range adj.out[from] {
 			require.NotEqual(t, role, n.id, "the blast walk reached the role from %s", from)
@@ -82,7 +82,7 @@ func TestRefusedIdentityClaimIsNotLoadedOrWalked(t *testing.T) {
 
 	assets, confirmed := refusedClaimGraph("executes_as")
 	var reached []string
-	for _, n := range buildBlastAdjacency(assets, confirmed).out[pod] {
+	for _, n := range buildBlastAdjacency(assets, confirmed, asset.TargetGates(assets)).out[pod] {
 		reached = append(reached, n.id)
 	}
 	require.ElementsMatch(t, []string{sa, role}, reached)

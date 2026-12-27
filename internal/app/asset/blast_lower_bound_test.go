@@ -3,6 +3,7 @@ package asset
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,50 @@ func TestBlastRadius_AWSIdentityIsALowerBound(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.True(t, body.LowerBound)
 	assert.Contains(t, body.LowerBoundReason, "sts:AssumeRole")
+}
+
+// The audit bug: an instance whose role reads every secret (an
+// accesses_secret edge to the secret:* sentinel) read "at least 2", and the
+// reason named only data-plane and assume grants. The sentinel stands in for
+// every secret the grant reads and the count leaves it out, so the reason now
+// names the wildcard grant first, on the full walk and the account summary
+// alike; a walk without it does not mention it, and neither does an inward
+// walk.
+func TestBlastRadius_WildcardSecretGrantIsNamed(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["role"] = Asset{ID: "role", Type: "iam_role", Provider: ProviderAWS}
+	repo.assets["vm"] = Asset{ID: "vm", Type: "ec2_instance", Provider: ProviderAWS}
+	repo.assets["sg"] = Asset{ID: "sg", Type: "security_group", Provider: ProviderAWS}
+	repo.assets["role-plain"] = Asset{ID: "role-plain", Type: "iam_role", Provider: ProviderAWS}
+	repo.assets["sec"] = Asset{ID: "sec", Type: "secretsmanager_secret", Provider: ProviderAWS}
+	repo.edges["vm"] = []Edge{
+		{SrcID: "vm", SrcType: "ec2_instance", DstID: "role", DstType: "iam_role", EdgeType: "has_role"},
+		{SrcID: "vm", SrcType: "ec2_instance", DstID: "sg", DstType: "security_group", EdgeType: "connected_via_sg"},
+	}
+	repo.edges["role"] = []Edge{{SrcID: "role", SrcType: "iam_role", DstID: graphschema.SecretWildcardNodeID,
+		DstType: "secret_wildcard", EdgeType: "accesses_secret"}}
+	repo.edges["role-plain"] = []Edge{{SrcID: "role-plain", SrcType: "iam_role", DstID: "sec", DstType: "secretsmanager_secret", EdgeType: "accesses_secret"}}
+	svc := NewService(repo)
+
+	br, err := svc.BlastRadius(t.Context(), "vm", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, br.ReachableCount(), "the sentinel is not counted")
+	assert.Equal(t, graphschema.WithSecretWildcard(graphschema.BlastLowerBoundNote), br.LowerBound)
+	assert.True(t, strings.HasPrefix(br.LowerBound, "a grant it reaches covers every secret (secret:*)"), br.LowerBound)
+	counts, err := svc.BlastRadiusAccounts(t.Context(), "vm", 0)
+	require.NoError(t, err)
+	assert.Equal(t, br.LowerBound, counts.LowerBound, "the account summary agrees with the full walk")
+
+	plain, err := svc.BlastRadius(t.Context(), "role-plain", 0)
+	require.NoError(t, err)
+	assert.Equal(t, graphschema.BlastLowerBoundNote, plain.LowerBound, "no wildcard grant, no wildcard note")
+	in, err := svc.BlastRadiusDir(t.Context(), "role", 0, DirIn)
+	require.NoError(t, err)
+	assert.NotContains(t, in.LowerBound, "secret:*", "what reaches the role says nothing of what it reads")
+
+	assert.Equal(t, graphschema.BlastLowerBoundJoin(graphschema.BlastBudgetNote, graphschema.BlastSecretWildcardNote, graphschema.BlastIdentityAlsoNote),
+		graphschema.BlastFloorReason(true, br.LowerBound),
+		"a walk cut at its budget keeps the wildcard grant in its reason, the identity gap shortened")
 }
 
 // A role whose grants have no edge at all walks nothing, and that empty walk

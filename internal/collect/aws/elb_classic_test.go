@@ -79,6 +79,7 @@ func TestListClassicELBs(t *testing.T) {
 			{{LoadBalancerName: awssdk.String("web"), DNSName: awssdk.String("web-1.eu-west-1.elb.amazonaws.com"),
 				Scheme: awssdk.String("internet-facing"), VPCId: awssdk.String("vpc-1"), SecurityGroups: []string{"sg-1"},
 				AvailabilityZones: []string{"eu-west-1a"},
+				Instances:         []elbtypes.Instance{{InstanceId: awssdk.String("i-2")}, {InstanceId: awssdk.String("i-1")}, {InstanceId: awssdk.String("i-2")}},
 				ListenerDescriptions: []elbtypes.ListenerDescription{
 					classicListener("HTTPS", 443, "arn:aws:iam::1:server-certificate/old", "neg-ref"),
 					classicListener("HTTP", 80, ""),
@@ -113,6 +114,8 @@ func TestListClassicELBs(t *testing.T) {
 	require.Equal(t, "possible", md["public_access"], "scheme alone never proves a path")
 	require.Equal(t, "1", md["availability_zone_count"])
 	require.Equal(t, "HTTP:80", md["plaintext_listeners"])
+	require.Equal(t, "HTTP:80,HTTPS:443,SSL:8443", md["listeners"])
+	require.Equal(t, "i-1,i-2", md["instances"], "the registered backends, sorted and deduplicated")
 	require.Equal(t, "HTTPS:443", md["non_acm_certificate_listeners"])
 	require.Equal(t, "HTTPS:443=ELBSecurityPolicy-2016-08,SSL:8443=custom:neg-custom", md["tls_listener_policies"])
 	require.Equal(t, "false", md["connection_draining"])
@@ -124,6 +127,8 @@ func TestListClassicELBs(t *testing.T) {
 	require.Equal(t, "false", tcp["public"])
 	require.NotContains(t, tcp, "public_access")
 	require.Equal(t, "TCP:5432", tcp["plaintext_listeners"])
+	require.Contains(t, tcp, "instances", "the listing read the registrations")
+	require.Equal(t, "", tcp["instances"], "no registered backend is an observation, not an unread key")
 	require.Equal(t, "", tcp["tls_listener_policies"], "no TLS listener is an observation")
 	require.NotContains(t, tcp, "desync_mitigation_mode")
 	require.NotContains(t, tcp, "cross_zone_load_balancing")

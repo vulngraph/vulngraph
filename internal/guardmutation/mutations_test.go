@@ -6677,8 +6677,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestConfirmedEdgesMarkSupersededImages", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/blast_adjacency.go",
-		Old:  "\tslices.Sort(why)\n\tif unconfirmed {\n\t\twhy = append(why, graphschema.BlastUnconfirmedNote)\n\t}\n\tout := graphschema.BlastLowerBoundJoin(why...)\n",
-		New:  "\tslices.Sort(why)\n\tout := graphschema.BlastLowerBoundJoin(why...)\n",
+		Old:  "\tslices.Sort(why)\n\tif unconfirmed {\n\t\twhy = append(why, graphschema.BlastUnconfirmedNote)\n\t}\n",
+		New:  "\tslices.Sort(why)\n",
 		Why:  "a blast walk through an unconfirmed image edge reads as a full measurement",
 	},
 	{
@@ -18494,8 +18494,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_ForwardToAnUnresolvedAddressIsAFloor", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\tif why == \"\" && forwards {\n",
-		New:  "\tif false {\n",
+		Old:  "\tif forwards {\n\t\treturn s.unresolvedTargetFloor(ctx, assets)\n\t}\n\treturn why, nil\n",
+		New:  "\treturn why, nil\n",
 		Why:  "with the graph engine down, enrichment's account summary reads exact through a balancer whose registrations were not read",
 	},
 	// ── Per-scope sync (ADR 117): a scope no part read is never clean ──

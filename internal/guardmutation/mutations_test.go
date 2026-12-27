@@ -17043,7 +17043,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDecide_SwappedNamedMemberIsReasonedAgain", Pkg: "./internal/app/respond",
 		File: "internal/app/reasoncache/fingerprint.go",
-		Old:  "\tin.PlanInputs = slices.Concat(in.PlanInputs, in.ShownNames)\n",
+		Old:  "\tin.PlanInputs = slices.Concat(in.PlanInputs, in.MemberNames)\n",
 		New:  "",
 		Why:  "a plan naming a database another of its kind replaced is reused, so it names a member the walk no longer reaches",
 	},
@@ -17060,6 +17060,27 @@ var mutations = []Mutation{
 		Old:  "\t\tif pending+others >= room || !p.Pending && others >= staleReasonMaxPerRun {\n",
 		New:  "\t\tif pending+others >= room || pending+others >= staleReasonMaxPerRun {\n",
 		Why:  "after a LogicVersion bump the queue's stale cards are decided at the per-run cap, so they stay un-approvable for most of a day",
+	},
+	{
+		Guard: "TestStaleReasonSweep_LeavesRoomForLiveDecides", Pkg: "./internal/jobs",
+		File: "internal/jobs/stale_reason.go",
+		Old:  "\troom := staleReasonQueueShare - depth\n",
+		New:  "\troom := respondQueueMax - depth\n",
+		Why:  "the sweep fills the respond queue, so enrichment's live decides are dropped at its ceiling",
+	},
+	{
+		Guard: "TestStaleReasonSweep_LeavesRoomForLiveDecides", Pkg: "./internal/jobs",
+		File: "internal/jobs/stale_reason.go",
+		Old:  "\t\tif p.Pending && pending >= staleReasonPendingMaxPerRun {\n",
+		New:  "\t\tif false && pending >= staleReasonPendingMaxPerRun {\n",
+		Why:  "one run queues every stale card the queue's share holds, a burst of LLM work with no per-run bound",
+	},
+	{
+		Guard: "TestReuseFingerprint_StableAcrossScoreDrift", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/evidence.go",
+		Old:  "\t\tname := a.Name\n",
+		New:  "\t\tname := a.ID\n",
+		Why:  "a replaced member that keeps its name forces a fresh plan, so churn re-asks the model and its class can flip on the same evidence",
 	},
 	{
 		Guard: "TestStaleReasonSweep_DecidesAResolvedThreatCard", Pkg: "./internal/jobs",

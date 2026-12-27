@@ -88,9 +88,9 @@ func TestStaleReasonSweep_QueuesOnlyDecidableStalePlans(t *testing.T) {
 	require.Equal(t, staleReasonScan, stale.limit)
 
 	for name, w := range map[string]*StaleReasonSweepWorker{
-		"no LLM":             staleSweep(stale, findings, nil, fakeBudget{}, false, &fakeDecideQueue{}),
-		"budget spent":       staleSweep(stale, findings, nil, fakeBudget{err: llmusage.ErrBudgetExceeded}, true, &fakeDecideQueue{}),
-		"respond queue full": staleSweep(stale, findings, nil, fakeBudget{}, true, &fakeDecideQueue{depth: respondQueueMax}),
+		"no LLM":                  staleSweep(stale, findings, nil, fakeBudget{}, false, &fakeDecideQueue{}),
+		"budget spent":            staleSweep(stale, findings, nil, fakeBudget{err: llmusage.ErrBudgetExceeded}, true, &fakeDecideQueue{}),
+		"respond queue half full": staleSweep(stale, findings, nil, fakeBudget{}, true, &fakeDecideQueue{depth: staleReasonQueueShare}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, w.Work(context.Background(), nil))
@@ -114,7 +114,7 @@ func TestStaleReasonSweep_IsBounded(t *testing.T) {
 	require.NoError(t, staleSweep(staleOf(ids...), newFakeFetcher(all...), suppressedIDs{}, nil, true, q).Work(context.Background(), nil))
 	require.Len(t, q.queued, staleReasonMaxPerRun)
 
-	q = &fakeDecideQueue{depth: respondQueueMax - 7}
+	q = &fakeDecideQueue{depth: staleReasonQueueShare - 7}
 	require.NoError(t, staleSweep(staleOf(ids...), newFakeFetcher(all...), suppressedIDs{}, nil, true, q).Work(context.Background(), nil))
 	require.Len(t, q.queued, 7, "the respond queue's ceiling bounds the run")
 }
@@ -143,7 +143,7 @@ func TestStaleReasonSweep_DecidesQueueCardsFirst(t *testing.T) {
 	require.Len(t, q.queued, pendingN+10, "every card, past the per-run cap, then the others")
 	require.Equal(t, "card-000", q.queued[0])
 
-	q = &fakeDecideQueue{depth: respondQueueMax - 20}
+	q = &fakeDecideQueue{depth: staleReasonQueueShare - 20}
 	require.NoError(t, staleSweep(stale, newFakeFetcher(all...), suppressedIDs{}, nil, true, q).Work(context.Background(), nil))
 	require.Len(t, q.queued, 20, "bounded by the respond queue's room")
 	for _, id := range q.queued {
@@ -155,6 +155,31 @@ func TestStaleReasonSweep_DecidesQueueCardsFirst(t *testing.T) {
 	q2 := &fakeDecideQueue{}
 	require.NoError(t, staleSweep(stale, newFakeFetcher(all...), suppressedIDs{}, nil, true, q2).Work(context.Background(), nil))
 	require.NotContains(t, q2.queued, q.queued[0], "a decided card is not queued twice")
+}
+
+// However many queue cards a bump left stale, the sweep never fills the
+// respond queue: it takes at most a per-run cap and half the queue, so a
+// live decide queued by enrichment (respondQueueGuard) still fits after it,
+// run after run.
+func TestStaleReasonSweep_LeavesRoomForLiveDecides(t *testing.T) {
+	stale := &fakeStale{}
+	var all []finding.Finding
+	for i := range respondQueueMax * 2 {
+		id := fmt.Sprintf("card-%04d", i)
+		stale.plans = append(stale.plans, reasoncache.StalePlan{FindingID: id, Pending: true})
+		all = append(all, finding.Finding{ID: id, Score: 80})
+	}
+	q := &fakeDecideQueue{}
+	require.NoError(t, staleSweep(stale, newFakeFetcher(all...), suppressedIDs{}, nil, true, q).Work(context.Background(), nil))
+	require.Len(t, q.queued, staleReasonPendingMaxPerRun, "one run's cap")
+	for range 3 { // runs before the respond lane drains anything
+		q.depth = len(q.queued)
+		require.NoError(t, staleSweep(stale, newFakeFetcher(all...), suppressedIDs{}, nil, true, q).Work(context.Background(), nil))
+	}
+	q.depth = len(q.queued)
+	require.Equal(t, staleReasonQueueShare, q.depth, "never past half the queue")
+	require.False(t, respondQueueGuard(context.Background(), finding.Finding{ID: "live"}, q.depth, nil),
+		"a live decide still fits")
 }
 
 // A threat detection its detector resolved stays in the review queue until a

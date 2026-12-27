@@ -240,8 +240,8 @@ func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
 	if len(candidates) == 0 {
 		return nil
 	}
-	// Ties break by id, not walk order: the names shown are in the reuse
-	// fingerprint (shownMemberNames), and the walk's order is not stable.
+	// Ties break by id, not walk order, which is not stable: the same walk
+	// lists the same assets to the reasoner.
 	sort.SliceStable(candidates, func(i, j int) bool {
 		if ri, rj := risk.rank(candidates[i]), risk.rank(candidates[j]); ri != rj {
 			return ri > rj

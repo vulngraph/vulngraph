@@ -309,7 +309,7 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 		// is decided again, so the sweep starts at boot rather than a period
 		// later. A restart storm cannot pile LLM work up: the job is a
 		// singleton, each run queues only into the respond queue's room
-		// (respondQueueMax) while the reasoning budget has headroom, and a
+		// (half of respondQueueMax) while the reasoning budget has headroom, and a
 		// queued decide is unique by its args (StaleReasonSweepWorker).
 		river.NewPeriodicJob(
 			river.PeriodicInterval(staleReasonInterval),

@@ -19,12 +19,17 @@ const (
 	// reasoning logic version.
 	staleReasonInterval = 15 * time.Minute
 	// staleReasonMaxPerRun bounds the decisions one run queues for plans no
-	// governor is waiting on (200 an hour). A plan awaiting a governor is
-	// bounded only by the respond queue's room (respondQueueMax) and the
-	// reasoning budget: its card cannot be approved until it is decided
-	// again (govern.ErrStalePlan), so after a LogicVersion bump the queue's
-	// cards are decided first, within a few runs, not over a day.
+	// governor is waiting on (200 an hour).
 	staleReasonMaxPerRun = 50
+	// staleReasonPendingMaxPerRun bounds the queue cards one run queues (800
+	// an hour). A card cannot be approved until it is decided again
+	// (govern.ErrStalePlan), so after a LogicVersion bump the queue's cards
+	// are decided first, within hours, not over a day.
+	staleReasonPendingMaxPerRun = 200
+	// staleReasonQueueShare is the share of the respond queue the sweep may
+	// fill: live decides (enqueueDecide) are dropped once the queue reaches
+	// respondQueueMax, so the sweep leaves them the other half.
+	staleReasonQueueShare = respondQueueMax / 2
 	// staleReasonScan is how many stale plans one run reads, oldest first. It
 	// is wider than staleReasonMaxPerRun so plans the worker would refuse
 	// (resolved, suppressed, below the threshold), which stay stale, do not
@@ -66,14 +71,17 @@ type decideQueue interface {
 	Insert(ctx context.Context, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error)
 }
 
-// StaleReasonSweepWorker queues DecideArgs for stale plans: those awaiting a
-// governor first, up to the respond queue's room, then at most
-// staleReasonMaxPerRun others, oldest first. Only for findings the decide
-// worker would accept (RespondWorker.current: not resolved unless a threat,
-// suppressed, alert-only or below the reasoning threshold), only with an LLM
-// configured, only while the reasoning budget has headroom, and never past
-// respondQueueMax. A run twice over queues nothing twice: a decided plan is
-// no longer stale, and DecideArgs is unique while queued.
+// StaleReasonSweepWorker queues DecideArgs for stale plans: at most
+// staleReasonPendingMaxPerRun awaiting a governor first, then at most
+// staleReasonMaxPerRun others, oldest first, and never past half the respond
+// queue (staleReasonQueueShare), so a live decide still fits. Only for
+// findings the decide worker would accept (RespondWorker.current: not
+// resolved unless a threat, suppressed, alert-only or below the reasoning
+// threshold), only with an LLM configured, and only while the reasoning
+// budget has headroom; each decide's model call reserves against the budget
+// again when it runs (llmusage.Service.Client). A run twice over queues
+// nothing twice: a decided plan is no longer stale, and DecideArgs is unique
+// while queued.
 type StaleReasonSweepWorker struct {
 	river.WorkerDefaults[StaleReasonSweepArgs]
 	stale     StaleReasoning
@@ -106,9 +114,9 @@ func (w *StaleReasonSweepWorker) Work(ctx context.Context, _ *river.Job[StaleRea
 	if err != nil {
 		return fmt.Errorf("stale_reason_sweep: %w", err)
 	}
-	room := respondQueueMax - depth
+	room := staleReasonQueueShare - depth
 	if room <= 0 {
-		logger.Info().Int("queue_depth", depth).Msg("stale_reason_sweep: respond queue full; nothing queued")
+		logger.Info().Int("queue_depth", depth).Msg("stale_reason_sweep: respond queue's share for the sweep is full; nothing queued")
 		return nil
 	}
 	plans, err := w.stale.ListStale(ctx, staleReasonScan)
@@ -119,6 +127,9 @@ func (w *StaleReasonSweepWorker) Work(ctx context.Context, _ *river.Job[StaleRea
 	for _, p := range plans {
 		if pending+others >= room || !p.Pending && others >= staleReasonMaxPerRun {
 			break // the scan lists every pending plan before any other
+		}
+		if p.Pending && pending >= staleReasonPendingMaxPerRun {
+			continue
 		}
 		f, skip, err := w.decide.current(ctx, p.FindingID, p.Pending)
 		if err != nil {

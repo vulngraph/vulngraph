@@ -2,11 +2,13 @@ package respond
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 )
 
 // namedMembers walks from the seed to databases with the given names: the
@@ -77,6 +79,35 @@ func TestDecide_SwappedNamedMemberIsReasonedAgain(t *testing.T) {
 	third := decideOver(t, rsn, cache, namedMembers{names: []string{"orders-db"}})
 	require.Equal(t, 2, rsn.n)
 	require.Equal(t, second.Plan.Rationale, third.Plan.Rationale)
+}
+
+// The member names the reuse fingerprint carries do not follow risk scores:
+// the same members (here under new ids, as a replaced instance keeps its
+// name) with scores drifting within their band, which reorders the top five
+// the prompt lists, give the same reuse fingerprint; a member swapped for
+// another of its kind does not.
+func TestReuseFingerprint_StableAcrossScoreDrift(t *testing.T) {
+	names := []string{"payments-db", "orders-db", "ledger-db", "billing-db", "audit-db", "search-db", "cache-db"}
+	reuseOf := func(round string, members []string, scores []uint8) string {
+		br := asset.BlastRadius{Assets: []asset.Asset{{ID: aFinding.ResourceID, Type: "ec2_instance"}}}
+		risk := reachRisk{byID: map[string]asset.AssetRisk{}, known: true}
+		for i, n := range members {
+			id := round + "-" + n
+			br.Assets = append(br.Assets, asset.Asset{ID: id, Name: n, Type: "rds_instance"})
+			risk.byID[id] = asset.AssetRisk{Count: 1, MaxScore: scores[i], Band: "high"}
+		}
+		pack := sweepPack(aFinding, br, nil, nil)
+		pack.Blast = summarizeBlast(br, true, risk)
+		return reasoncache.ReuseFingerprint(fingerprintInput(aFinding, br, pack,
+			memberFacts{exposureKnown: true, exposureFresh: true, workloadsKnown: true}))
+	}
+	before := reuseOf("r1", names, []uint8{70, 71, 72, 73, 74, 75, 76})
+	drifted := reuseOf("r2", names, []uint8{76, 75, 74, 73, 72, 71, 70})
+	require.Equal(t, before, drifted, "a score drifting within its band moves nothing")
+
+	swapped := slices.Clone(names)
+	swapped[0] = "refunds-db"
+	require.NotEqual(t, before, reuseOf("r3", swapped, []uint8{70, 71, 72, 73, 74, 75, 76}), "a swapped member does")
 }
 
 // A plan reused on unchanged evidence that states a count the pack no longer

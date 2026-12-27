@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"strings"
 
@@ -100,18 +101,25 @@ func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack,
 	if f.MustFixClass != "" {
 		in.PlanInputs = append(in.PlanInputs, "mustfix:class="+f.MustFixClass)
 	}
-	in.ShownNames = shownMemberNames(pack)
+	in.MemberNames = memberNames(br)
 	return in
 }
 
-// shownMemberNames are the names of the reachable assets the prompt lists by
-// name (BlastSummary.TopReachable), but for pods and tasks, which a rollout
-// replaces. A plan may name them ("payments-db"), and a swapped one of the
-// same kind is the same evidence, so the plan is not reused across it
-// (reasoncache.ReuseFingerprint); a rescheduled pod still is.
-func shownMemberNames(pack ContextPack) []string {
-	var names []string
-	for _, a := range pack.Blast.TopReachable {
+// memberNames are the names of every asset the walk reaches, but for pods
+// and tasks, which a rollout replaces. A plan may name one ("payments-db"),
+// and a swapped one of the same kind is the same evidence, so the plan is not
+// reused across it (reasoncache.ReuseFingerprint); a rescheduled pod still
+// is. Every member counts, not the ones the prompt ranks first: that ranking
+// follows risk scores that drift every sweep. An asset with no name counts by
+// id. A truncated walk's members are where it stopped, so they are left out,
+// as their kinds are (EvidenceFingerprint). The supply-chain workloads carry
+// ids alone, which citesAbsentMember holds a plan to.
+func memberNames(br asset.BlastRadius) []string {
+	if br.Truncated {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, a := range reachableAssets(br) {
 		if a.Type == "k8s_pod" || a.Type == "ecs_task" {
 			continue
 		}
@@ -119,8 +127,12 @@ func shownMemberNames(pack ContextPack) []string {
 		if name == "" {
 			name = a.ID
 		}
-		names = append(names, "shown:"+a.Type+"="+name)
+		set["name:"+a.Type+"="+name] = true
 	}
+	// A set: instances sharing a name (an autoscaling group's) are one
+	// name however many run.
+	names := slices.Collect(maps.Keys(set))
+	slices.Sort(names)
 	return names
 }
 

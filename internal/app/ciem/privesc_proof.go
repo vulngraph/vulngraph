@@ -212,12 +212,14 @@ type proofIndex struct {
 	// externalStale says, for a stored principal whose trust policy was read
 	// but cannot refute, why (ExternalReads.refutationGap).
 	externalStale map[string]string
+	// trust caches parsed trust policies by document (trustOf).
+	trust map[string]trustAdmission
 }
 
 func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier, perms map[string][]EffectivePermission) *proofIndex {
 	idx := &proofIndex{byID: map[string]asset.Asset{}, tiers: tiers, perms: perms,
 		roleAccounts: map[string]bool{}, escalates: map[string]bool{}, identityAdmin: map[string]bool{},
-		external: map[string]asset.Asset{}, externalStale: map[string]string{}}
+		external: map[string]asset.Asset{}, externalStale: map[string]string{}, trust: map[string]trustAdmission{}}
 	for _, a := range assets {
 		if isIAMAsset(a.Type) {
 			idx.byID[a.ID] = a
@@ -236,11 +238,11 @@ func newProofIndex(assets []asset.Asset, tiers map[string]privilegeTier, perms m
 // tier than the holder and, where the rule needs it, admits the holder.
 func (idx *proofIndex) higher(pp pendingProof, target asset.Asset) bool {
 	tier, evaluated := idx.tiers[target.ID]
-	return evaluated && tier > pp.sourceTier && admitsFor(pp, target)
+	return evaluated && tier > pp.sourceTier && idx.admitsFor(pp, target)
 }
 
-func admitsFor(pp pendingProof, target asset.Asset) bool {
-	return !needsTrust[pp.rule] || trustAdmits(target, pp.source) == admissionGranted
+func (idx *proofIndex) admitsFor(pp pendingProof, target asset.Asset) bool {
+	return !needsTrust[pp.rule] || idx.trustOf(target).admits(pp.source) == admissionGranted
 }
 
 // Trust admission of a holder by a role's trust policy.
@@ -265,41 +267,75 @@ var decidablePrincipal = regexp.MustCompile(`^(\*|[0-9]{12}|arn:aws[a-z-]*:iam::
 // is unknown. So is any trust this cannot fully decide (a NotPrincipal, an
 // assumed-role session principal, an unrecognised form): it is never refused.
 func trustAdmits(role asset.Asset, principalARN string) admission {
-	doc := role.Metadata["trust_policy"]
-	if doc == "" {
-		return admissionUnknown
-	}
+	return parseTrustAdmission(role.Metadata["trust_policy"]).admits(principalARN)
+}
+
+// trustAdmission is a trust policy parsed once for trustAdmits. An assume
+// chain asks it once per (holder, target) pair, and a holder granted
+// sts:AssumeRole on "*" reaches every role of its account: decoding the JSON
+// on each ask made the analysis of one large account take hours.
+type trustAdmission struct {
+	read bool
+	// undecided is set by what makes any refusal unknown whoever asks: a
+	// NotPrincipal statement, or a principal form decidablePrincipal rejects.
+	undecided   bool
+	named       []string // EvaluateTrustPolicy's AWSPrincipals
+	public      bool     // EvaluateTrustPolicy's PublicEntry
+	paths       []trustAssumePath
+	delegations []AccountDelegation
+}
+
+// trustAssumePath is one Allow assumption path for sts:AssumeRole.
+type trustAssumePath struct {
+	principals  []string
+	wildcard    bool
+	conditional bool
+}
+
+func parseTrustAdmission(doc string) trustAdmission {
 	statements := parseTrustStatements(doc)
 	if len(statements) == 0 {
-		return admissionUnknown
+		return trustAdmission{}
 	}
 	eval := EvaluateTrustPolicy(doc)
-	named := slices.Contains(eval.AWSPrincipals, principalARN)
-	undecided := false
+	t := trustAdmission{read: true, named: eval.AWSPrincipals, public: eval.PublicEntry, delegations: AccountDelegations(doc)}
 	for _, st := range statements {
 		if len(st.NotPrincipal) > 0 {
-			undecided = true
+			t.undecided = true
 			continue
 		}
 		for _, path := range st.assumptionPaths() {
 			if !strings.EqualFold(path.Effect, "Allow") || !path.matchesAction("sts:AssumeRole") {
 				continue
 			}
-			if slices.ContainsFunc(path.awsPrincipals(), func(p string) bool { return !decidablePrincipal.MatchString(p) }) {
-				undecided = true
+			principals := path.awsPrincipals()
+			if slices.ContainsFunc(principals, func(p string) bool { return !decidablePrincipal.MatchString(p) }) {
+				t.undecided = true
 			}
-			names := named && slices.Contains(path.awsPrincipals(), principalARN)
-			if !names && !path.principalHasWildcard() {
-				continue
-			}
-			if len(path.conditions()) > 0 || !eval.PublicEntry && !named {
-				undecided = true
-				continue
-			}
-			return admissionGranted
+			t.paths = append(t.paths, trustAssumePath{principals: principals, wildcard: path.principalHasWildcard(), conditional: len(path.conditions()) > 0})
 		}
 	}
-	for _, d := range AccountDelegations(doc) {
+	return t
+}
+
+func (t trustAdmission) admits(principalARN string) admission {
+	if !t.read {
+		return admissionUnknown
+	}
+	named := slices.Contains(t.named, principalARN)
+	undecided := t.undecided
+	for _, path := range t.paths {
+		names := named && slices.Contains(path.principals, principalARN)
+		if !names && !path.wildcard {
+			continue
+		}
+		if path.conditional || !t.public && !named {
+			undecided = true
+			continue
+		}
+		return admissionGranted
+	}
+	for _, d := range t.delegations {
 		switch {
 		case !d.Admits(principalARN):
 		case d.Conditional:
@@ -312,6 +348,19 @@ func trustAdmits(role asset.Asset, principalARN string) admission {
 		return admissionUnknown
 	}
 	return admissionRefused
+}
+
+// trustOf is role's parsed trust policy, parsed on first use and keyed by the
+// document, so a stored row and a swept row of one ID never share an answer.
+// The analysis runs on one goroutine, so the cache takes no lock.
+func (idx *proofIndex) trustOf(role asset.Asset) trustAdmission {
+	doc := role.Metadata["trust_policy"]
+	t, ok := idx.trust[doc]
+	if !ok {
+		t = parseTrustAdmission(doc)
+		idx.trust[doc] = t
+	}
+	return t
 }
 
 // reached returns the principals a path's grant is known to reach: every
@@ -449,7 +498,7 @@ func (r *AnalysisResult) ResolveExternalTargets(stored []asset.Asset) {
 		}
 		switch a.Metadata[MetaPrivilegeTier] {
 		case TierAdmin, TierCanEscalateToAdmin:
-			return admitsFor(pp, a)
+			return r.proof.admitsFor(pp, a)
 		}
 		return false
 	}

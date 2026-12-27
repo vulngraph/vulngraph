@@ -563,6 +563,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	if graphDB != nil {
 		graphDB.WithWorkCapacity(capacity).
 			WithRefreshInterval(jobs.CorrelateEvery(parseDuration(getenv("CORRELATE_INTERVAL"))))
+		if !lanes.AdmitsWork() {
+			graphDB.WithCapacityElsewhere()
+		}
 		capacity.SetReserve(worklimit.Graph, int64(workerGraphMemoryMB(getenv))<<20)
 		capacity.SetReserveFunc(worklimit.Graph, graphDB.ReplacementEstimate)
 	}
@@ -669,9 +672,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		bootEngine(ctx, graphDB, refresher, &graphSignalSource{findings: findingSvc, epss: epssCache})
 	}
 
-	if err := startControlWork(ctx, client, pool, enrichCacheSvc, truths, lanes); err != nil {
-		return fmt.Errorf("worker: %w", err)
-	}
+	startControlWork(ctx, client, pool, enrichCacheSvc, truths, lanes)
 
 	// The job contexts carry ctx's shutdown signal, so a sync the shutdown
 	// cuts off records as interrupted, not failed.

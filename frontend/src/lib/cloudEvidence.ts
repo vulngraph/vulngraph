@@ -14,10 +14,19 @@ function noteOf(note: string | undefined): string {
 // success, never synced), or the cloud-level reason. last_success_at is the
 // newest sync that finished without error, partial ones included, so under a
 // partial streak it is the newest partial sync: it is never called a success.
+// When the latest sync failed, that failure leads and last_success_at is
+// named as the older sync it is, never as the latest.
 export function staleCloudReason(c: ComplianceCloud): string {
   const parts = (c.stale_connectors ?? []).map((sc) => {
     const last = sc.last_success_at ? `last success ${timeAgo(sc.last_success_at)}` : "no successful sync yet";
     const name = sc.name || sc.id;
+    if (sc.latest_sync_failed) {
+      const when = sc.last_attempt_at ? ` ${timeAgo(sc.last_attempt_at)}` : "";
+      const before = sc.reason === "partial_streak"
+        ? `; before that it finished partial ${sc.partial_streak} syncs in a row, the newest ${sc.last_success_at ? timeAgo(sc.last_success_at) : "at an unknown time"}`
+        : sc.reason === "no_recent_success" ? `; it has not synced successfully in 24 hours (${last})` : `; ${last}`;
+      return `${name}'s latest sync failed${when}${noteOf(sc.note)}${before}`;
+    }
     switch (sc.reason) {
       case "partial_streak": {
         const latest = sc.last_success_at ? ` (the latest ${timeAgo(sc.last_success_at)})` : "";

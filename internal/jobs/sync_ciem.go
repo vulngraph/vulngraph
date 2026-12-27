@@ -101,7 +101,12 @@ func analyzeIAM(ctx context.Context, store assetReader, owners accountSyncReader
 	} else if len(scps) > 0 {
 		input = append(append([]asset.Asset(nil), assets...), scps...)
 	}
-	result := ciem.AnalyzeIAMAssets(ctx, input)
+	// The analysis runs in the sync's write window, so it stops when the window
+	// does: a sync that outlives its window could outlive its job's hard stop.
+	result, err := ciem.AnalyzeIAMAssetsWithin(ctx, input, ciem.ExternalReads{})
+	if err != nil {
+		return nil, ciem.AnalysisResult{}, "", fmt.Errorf("analyzeIAM: %w", err)
+	}
 	// An assume-chain path into another account's role is decided against
 	// what that account's connector already read: its trust policy refutes
 	// when read within ciem.ExternalTrustMaxAge by a connector whose latest
@@ -114,8 +119,11 @@ func analyzeIAM(ctx context.Context, store assetReader, owners accountSyncReader
 			result.ExternalTargetsUnread()
 		} else {
 			if ciem.TrustPolicyRead(stored) {
-				result = ciem.AnalyzeIAMAssetsWith(ctx, input, ciem.ExternalReads{
+				result, err = ciem.AnalyzeIAMAssetsWithin(ctx, input, ciem.ExternalReads{
 					Principals: stored, SyncHealthy: syncHealthy(ctx, owners, stored), Now: time.Now()})
+				if err != nil {
+					return nil, ciem.AnalysisResult{}, "", fmt.Errorf("analyzeIAM: with other connectors' reads: %w", err)
+				}
 			}
 			result.ResolveExternalTargets(stored)
 		}

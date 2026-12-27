@@ -324,8 +324,8 @@ func budgetNote(budget time.Duration, unread []string) string {
 // syncPhases is how long each phase of one sync took, logged once when the sync
 // ends, successful or not, so a slow account can be diagnosed.
 type syncPhases struct {
-	collect, diff, write time.Duration
-	scopes               map[string]time.Duration
+	collect, analyze, diff, write time.Duration
+	scopes                        map[string]time.Duration
 }
 
 // time adds the time until the returned func is called to *d.
@@ -340,7 +340,7 @@ func (p *syncPhases) log(logger *zerolog.Logger, connectorID string, started tim
 		scopes.Dur(name, d)
 	}
 	logger.Info().Str("connector_id", connectorID).
-		Dur("collect", p.collect).Dur("diff", p.diff).Dur("write", p.write).
+		Dur("collect", p.collect).Dur("analyze", p.analyze).Dur("diff", p.diff).Dur("write", p.write).
 		Dur("total", time.Since(started)).Dict("collect_scopes", scopes).
 		Msg("connector sync phases")
 }

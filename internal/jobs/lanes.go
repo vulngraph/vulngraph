@@ -125,6 +125,22 @@ func (l Lanes) Electable() bool {
 	return true
 }
 
+// AdmitsWork reports whether this process consumes a worker lane: any lane but
+// the graph engine's, which holds only graph rebuilds and saved graph queries.
+// An engine-only process's capacity says nothing about sync, enrich or control
+// work.
+func (l Lanes) AdmitsWork() bool {
+	if l.queues == nil {
+		return true
+	}
+	for q := range l.queues {
+		if q != queueGraph {
+			return true
+		}
+	}
+	return false
+}
+
 // laneFilter turns every registered kind whose queue is outside the lanes into
 // rescue-only, so consumedQueues derives the consumed set exactly as it does
 // for the dependency gates. With every lane it returns rescueOnly itself.

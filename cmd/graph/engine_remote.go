@@ -51,6 +51,11 @@ const (
 	// remoteMaxResponseBytes bounds a response read: a page of 128 nodes is a
 	// few tens of KiB, a 500-node walk well under a MiB.
 	remoteMaxResponseBytes = 4 << 20
+	// remoteOtherReplicaAttempts bounds the tries of a pinned read that keeps
+	// landing on a sibling replica. Service Connect balances each request on
+	// its own, so with two replicas a pinned read misses the one that pinned
+	// it half the time; four tries leave one in sixteen to fall back.
+	remoteOtherReplicaAttempts = 4
 )
 
 // Why a remote call did not answer (graph_enrich_remote_graph_fallbacks_total).
@@ -59,12 +64,14 @@ const (
 	remoteFallbackBusy            = "busy"
 	remoteFallbackNotReady        = "not_ready"
 	remoteFallbackGenerationMoved = "generation_moved"
+	remoteFallbackOtherReplica    = "other_replica"
 )
 
 var (
 	errRemoteNotReady        = errors.New("remote graph engine: not ready")
 	errRemoteBusy            = errors.New("remote graph engine: enrich-context lane full")
 	errRemoteGenerationMoved = errors.New("remote graph engine: graph generation moved since the page was read")
+	errRemoteOtherReplica    = errors.New("remote graph engine: every try reached a replica other than the one the page was read from")
 	errRemoteUnavailable     = errors.New("remote graph engine: unavailable")
 	errRemotePageUnread      = errors.New("remote graph engine: this page's graph context was not read")
 )
@@ -253,7 +260,9 @@ func (r *remoteEngine) enrichContext(ctx context.Context, req graphstore.EnrichC
 
 // call posts req and decodes the answer into out. A transport error, a
 // timeout, a 5xx other than 503 and 504, or a 503 from a replica that has not
-// built a graph (another may have) is retried once; any other 503 (a full
+// built a graph (another may have) is retried once. A pinned read that
+// reached a sibling replica is asked again, up to remoteOtherReplicaAttempts
+// tries, until it reaches the replica that pinned it. Any other 503 (a full
 // lane), 504 (the engine's own deadline passed: a retry would wait it out
 // again) and 409 (the graph moved) fall back at once.
 func (r *remoteEngine) call(ctx context.Context, client *http.Client, path string, req, out any) error {
@@ -261,12 +270,16 @@ func (r *remoteEngine) call(ctx context.Context, client *http.Client, path strin
 	if err != nil {
 		return fmt.Errorf("RPC %s: %w", path, err)
 	}
-	for attempt := 0; ; attempt++ {
+	for attempt := 1; ; attempt++ {
 		retry, err := r.post(ctx, client, path, body, out)
 		if err == nil {
 			return nil
 		}
-		if !retry || attempt > 0 || ctx.Err() != nil {
+		limit := 2
+		if errors.Is(err, errRemoteOtherReplica) {
+			limit = remoteOtherReplicaAttempts
+		}
+		if !retry || attempt >= limit || ctx.Err() != nil {
 			r.count(err)
 			return err
 		}
@@ -299,6 +312,11 @@ func (r *remoteEngine) post(ctx context.Context, client *http.Client, path strin
 		// address may have, so it is asked once more before falling back.
 		return explore.NotReadyReplica(resp), fmt.Errorf("RPC %s: %w", path, errRemoteNotReady)
 	case resp.StatusCode == http.StatusConflict:
+		var p errs.ErrorResponse
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&p)
+		if p.Detail == graphstore.EnrichOtherEngineMessage {
+			return true, fmt.Errorf("RPC %s: %w", path, errRemoteOtherReplica)
+		}
 		return false, fmt.Errorf("RPC %s: %w", path, errRemoteGenerationMoved)
 	case resp.StatusCode == http.StatusGatewayTimeout:
 		return false, fmt.Errorf("RPC %s: %w: HTTP %d", path, errRemoteUnavailable, resp.StatusCode)
@@ -331,6 +349,8 @@ func (r *remoteEngine) count(err error) {
 		r.observe(remoteFallbackBusy)
 	case errors.Is(err, errRemoteGenerationMoved):
 		r.observe(remoteFallbackGenerationMoved)
+	case errors.Is(err, errRemoteOtherReplica):
+		r.observe(remoteFallbackOtherReplica)
 	default:
 		r.observe(remoteFallbackUnavailable)
 	}

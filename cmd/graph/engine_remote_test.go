@@ -281,6 +281,54 @@ func TestRemoteEngine_GenerationPinning(t *testing.T) {
 	require.Equal(t, after, remotePageFrom(fresh).pin.Generation, "a new page reads the new graph")
 }
 
+// Two engine replicas behind one address, as Service Connect balances them:
+// each request goes to the next replica in turn (always, when stuck is set,
+// to the second). Each replica is its own engine process with its own id.
+func replicatedEngine(t *testing.T, svc *graphstore.Service, stuck bool) (*remoteEngine, *[]string) {
+	t.Helper()
+	replicas := []*http.ServeMux{http.NewServeMux(), http.NewServeMux()}
+	for _, mux := range replicas {
+		graphstore.NewHandler(svc).Register(mux)
+	}
+	var next atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := next.Add(1) - 1
+		if stuck && i > 0 {
+			i = 1
+		}
+		replicas[i%2].ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	var fallbacks []string
+	return newRemoteEngine(srv.URL, "", func(reason string) { fallbacks = append(fallbacks, reason) }), &fallbacks
+}
+
+// A pinned follow-up read that lands on the sibling replica is asked again
+// until it reaches the replica that pinned the page: the page's graph has not
+// moved, so it must not fall back as if it had. A replica that is never
+// reached falls back as other_replica, never as generation_moved.
+func TestRemoteEngine_PinnedReadsFindTheirReplica(t *testing.T) {
+	svc := remoteTopology(t)
+	remote, fallbacks := replicatedEngine(t, svc, false)
+	ctx := remote.PreloadGraphPage(context.Background(), []string{"role-1"})
+	require.NotNil(t, remotePageFrom(ctx).pin)
+
+	n, _, err := remote.BlastRadiusMeasure(ctx, "role-2", graphschema.BlastDepthBySeed)
+	require.NoError(t, err, "a node the page did not preload is read from the page's replica")
+	require.Positive(t, n)
+	deployed, _, err := remote.DeployedWorkloadExposed(ctx, []string{"repo-1"})
+	require.NoError(t, err, "a supply-chain read inside a page reaches the page's replica")
+	require.True(t, deployed)
+	require.Empty(t, *fallbacks)
+
+	gone, fallbacks := replicatedEngine(t, svc, true)
+	ctx = gone.PreloadGraphPage(context.Background(), []string{"role-1"})
+	_, _, err = gone.DeployedWorkloadExposed(ctx, []string{"repo-1"})
+	require.ErrorIs(t, err, errRemoteOtherReplica)
+	require.NotErrorIs(t, err, errRemoteGenerationMoved)
+	require.Equal(t, []string{remoteFallbackOtherReplica}, *fallbacks)
+}
+
 // With the default configuration (the graph in process) every adapter is the
 // in-process one, and GRAPH_RPC_URL does not change that: the remote client is
 // only for a worker that does not hold the graph.

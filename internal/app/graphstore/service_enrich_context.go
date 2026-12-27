@@ -25,6 +25,10 @@ var (
 	ErrGenerationMoved = errors.New("graphstore: graph generation moved")
 	// ErrEngineNotReady: the graph has not completed its initial build.
 	ErrEngineNotReady = errors.New("graphstore: graph not ready")
+	// ErrOtherEngine: the request was pinned to another engine process, a
+	// sibling replica behind the same address. Its graph has not moved, and
+	// the replica that pinned it can still answer.
+	ErrOtherEngine = errors.New("graphstore: pinned to another engine process")
 )
 
 // EnrichContextPin names the graph a page was read from: the engine
@@ -153,7 +157,10 @@ func (s *Service) EnrichContext(ctx context.Context, engine string, req EnrichCo
 		if !ready {
 			return EnrichContextResponse{}, ErrEngineNotReady
 		}
-		if p := req.Pin; p != nil && (p.Engine != engine || p.Generation != gen) {
+		if p := req.Pin; p != nil && p.Engine != engine {
+			return EnrichContextResponse{}, fmt.Errorf("EnrichContext: pinned to engine %s, this is %s: %w", p.Engine, engine, ErrOtherEngine)
+		}
+		if p := req.Pin; p != nil && p.Generation != gen {
 			return EnrichContextResponse{}, fmt.Errorf("EnrichContext: pinned to %s/%d, serving %s/%d: %w", p.Engine, p.Generation, engine, gen, ErrGenerationMoved)
 		}
 		resp := s.enrichContextAt(ctx, req)

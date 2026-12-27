@@ -47,15 +47,15 @@ func workerReenrichRates(getenv func(string) string) (floor, ceiling int, err er
 }
 
 // startControlWork runs the boot-time work that belongs to the control lanes,
-// on a process that holds them; any other process first waits for a River
-// leader, and refuses to start if none appears.
+// on a process that holds them. Any other process starts at once and watches
+// for a River leader in the background, reporting itself degraded while none
+// appears (jobs.WatchRiverLeader): an engine task that waited for one would
+// keep the graph RPC, and its liveness route, down with the control worker.
 func startControlWork(ctx context.Context, client *river.Client[pgx.Tx], pool *pgxpool.Pool, fullPass jobs.FullPassChecker,
-	truths jobs.TruthRechecker, lanes jobs.Lanes) error {
+	truths jobs.TruthRechecker, lanes jobs.Lanes) {
 	if !lanes.Electable() {
-		if err := jobs.WaitForRiverLeader(ctx, pool, lanes); err != nil {
-			return fmt.Errorf("startControlWork: %w", err)
-		}
-		return nil
+		safego(ctx, "river-leader-watch", func() { jobs.WatchRiverLeader(ctx, pool, lanes) })
+		return
 	}
 	// One boot-time full sweep (unique, so a sibling replica's or the periodic's
 	// is not duplicated). A correlate left 'running' by a crashed pod is not
@@ -72,5 +72,4 @@ func startControlWork(ctx context.Context, client *river.Client[pgx.Tx], pool *p
 	// A binary version no truth-case re-check has run under is a deploy:
 	// re-check every truth case once it has correlated (ADR 114).
 	jobs.EnqueueTruthRecheckOnNewVersion(ctx, client, truths, version)
-	return nil
 }

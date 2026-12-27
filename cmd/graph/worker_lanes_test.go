@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/jobs"
@@ -61,4 +64,27 @@ func TestWorkerLanesDefaultToAll(t *testing.T) {
 	require.Equal(t, jobs.Lanes{}, lanes)
 	require.True(t, lanes.Electable())
 	require.Equal(t, "all", lanes.Setting())
+}
+
+// A process that cannot lead River boots straight through with no leader and
+// no reachable database: an engine task that waited for a leader here kept
+// its graph RPC and liveness route closed, and exited after ten minutes.
+func TestNonLeaderBootsWithoutALeader(t *testing.T) {
+	lanes, err := jobs.ParseLanes("engine")
+	require.NoError(t, err)
+	pool, err := pgxpool.New(t.Context(), "postgres://placeholder:placeholder@127.0.0.1:1/placeholder?connect_timeout=1")
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		startControlWork(ctx, nil, pool, nil, nil, lanes)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startControlWork blocked a non-leader process")
+	}
 }

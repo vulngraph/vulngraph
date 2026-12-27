@@ -551,3 +551,28 @@ func TestLeftOutWriteNeedsTheRowsToStillBeStored(t *testing.T) {
 		})
 	}
 }
+
+// endFailingMarker is a marker whose End fails, after the write it closes
+// reached storage.
+type endFailingMarker struct {
+	LoadSetMarker
+	err error
+}
+
+func (m endFailingMarker) End(context.Context, loadset.Write, []byte) error { return m.err }
+
+// A write that landed but whose marker could not be completed is an error the
+// sync records as a failure, never a clean write: the marker still holds the
+// run open, and the graph worker would otherwise trust a load set it was
+// never told changed.
+func TestLandedWriteWithAFailedMarkerIsNotClean(t *testing.T) {
+	_, repo, marker := newMarked(t)
+	endErr := errors.New("postgres: begin: context deadline exceeded")
+	svc := NewService(repo).WithLoadSetMarker(endFailingMarker{LoadSetMarker: marker, err: endErr})
+	ctx := WithLoadSet(context.Background(), "connector:c1")
+	stamped, err := svc.IngestStamped(ctx, []Asset{observed("a", "a", time.Now())}, nil)
+	require.ErrorIs(t, err, endErr)
+	assert.True(t, stamped, "the rows did reach storage")
+	assert.Contains(t, repo.assets, "a")
+	assert.True(t, markerState(t, marker).WritesOpen, "the run stays open on the marker")
+}

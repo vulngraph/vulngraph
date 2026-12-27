@@ -341,7 +341,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		if w.connectors != nil {
 			owners = w.connectors
 		}
+		stopAnalyze := phases.time(&phases.analyze)
 		ciemInput, ciemResult, ciemUnread, runErr = analyzeIAM(ctx, w.assets, owners, res.Assets)
+		stopAnalyze()
 		partial = partial || ciemUnread != ""
 	}
 	reads := scopeReadTimes{at: collect.DecodeScopeReads(cfg[collect.ScopeReadsConfigKey]), known: readsKnown}

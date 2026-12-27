@@ -35,6 +35,11 @@ const (
 // the caller can count it apart from a graph that is not ready.
 const EnrichLaneFullMessage = "enrich-context lane full"
 
+// EnrichOtherEngineMessage is the 409 detail of a read pinned to a sibling
+// replica (ErrOtherEngine): the caller asks again, and another try may reach
+// the replica that pinned it. Any other 409 is a graph that moved.
+const EnrichOtherEngineMessage = "pinned to another graph engine replica"
+
 func newEngineID() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
@@ -150,6 +155,8 @@ func validateEnrichContext(req EnrichContextRequest) string {
 // one not built yet or gone is 503, a read past its deadline 504.
 func writeLaneError(ctx context.Context, w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrOtherEngine):
+		errs.WriteHTTPError(w, errs.Conflict(EnrichOtherEngineMessage))
 	case errors.Is(err, ErrGenerationMoved):
 		errs.WriteHTTPError(w, errs.Conflict("graph generation moved"))
 	case errors.Is(err, ErrEngineNotReady), errors.Is(err, ErrEngineUnavailable):

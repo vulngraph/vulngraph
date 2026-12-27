@@ -396,7 +396,7 @@ components:
           description: The connectors that make the cloud stale, and why. Empty when it is not stale or only stale_reason applies.
           items:
             type: object
-            required: [id, name, reason, partial_streak, last_success_at, note]
+            required: [id, name, reason, partial_streak, last_success_at, latest_sync_failed, last_attempt_at, note]
             properties:
               id: { type: string }
               name: { type: string }
@@ -405,10 +405,12 @@ components:
                 enum: [partial_streak, no_recent_success, never_synced]
                 description: '`partial_streak`: its recent syncs keep finishing partial; `no_recent_success`: no successful sync within 24 hours; `never_synced`: no successful sync yet.'
               partial_streak: { type: integer, description: Consecutive partial syncs. }
-              last_success_at: { type: [string, 'null'], format: date-time, description: 'When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one.' }
+              last_success_at: { type: [string, 'null'], format: date-time, description: 'When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one. When latest_sync_failed it is an older sync than the latest.' }
+              latest_sync_failed: { type: boolean, description: 'Its latest sync failed: note is that error and last_attempt_at when it ran. Name the failure; never describe the connector by last_success_at alone.' }
+              last_attempt_at: { type: [string, 'null'], format: date-time, description: 'When its latest sync ran, whatever its outcome; null when it never ran.' }
               note:
                 type: string
-                description: The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none.
+                description: The connector's last sync note, naming what it could not read (a region, a service, a missing permission), or the latest sync's error when latest_sync_failed; empty when it reported none.
         stale_reason:
           type: string
           enum: [no_connector, no_inventory]

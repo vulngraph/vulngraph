@@ -114,7 +114,27 @@ func TestPrunedCoverage_PatternTypeFilters(t *testing.T) {
 		{"not equal", "MATCH (a:Asset) WHERE a.type <> 'elastic_ip' RETURN count(a)", nil, true},
 		{"parameter", "MATCH (a:Asset) WHERE a.type IN $types RETURN count(a)", nil, true},
 		{"uncompilable regex", "MATCH (a:Asset) WHERE a.type =~ '(?<=x)kms' RETURN count(a)", nil, true},
-		{"upper-cased", "MATCH (a:Asset) WHERE toUpper(a.type) = 'KMS_KEY' RETURN count(a)", nil, true},
+		{"upper-cased", "MATCH (a:Asset) WHERE toUpper(a.type) = 'KMS_KEY' RETURN count(a)", []string{"kms_key"}, false},
+		{"upper-cased contains", "MATCH (a:Asset) WHERE toUpper(a.type) CONTAINS 'DOCDB' RETURN count(a)", []string{"docdb_cluster"}, false},
+		// Every type reference outside a read comparison is opaque.
+		{"WITH alias", "MATCH (a:Asset) WITH a, a.type AS t WHERE t = 'kms_key' RETURN count(a)", nil, true},
+		{"coalesce", "MATCH (a:Asset) WHERE coalesce(a.type, '') = 'kms_key' RETURN count(a)", nil, true},
+		{"substring", "MATCH (a:Asset) WHERE substring(a.type, 0, 3) = 'kms' RETURN count(a)", nil, true},
+		{"left", "MATCH (a:Asset) WHERE left(a.type, 3) = 'kms' RETURN count(a)", nil, true},
+		{"backtick", "MATCH (a:Asset) WHERE a.`type` = 'kms_key' RETURN count(a)", []string{"kms_key"}, false},
+		{"bracket", "MATCH (a:Asset) WHERE a['type'] STARTS WITH 'docdb' RETURN count(a)", []string{"docdb_cluster"}, false},
+		{"bracket in a function", `MATCH (a:Asset) WHERE size(a["type"]) > 3 RETURN count(a)`, nil, true},
+		{"CASE in WHERE", "MATCH (a:Asset) WHERE CASE WHEN a.type = 'kms_key' THEN true ELSE false END RETURN count(a)", nil, true},
+		{"CASE in RETURN", "MATCH (a:Asset) RETURN CASE a.type WHEN 'kms_key' THEN 1 ELSE 0 END AS k", nil, true},
+		{"NOT group", "MATCH (a:Asset) WHERE NOT (a.type = 'elastic_ip') RETURN count(a)", nil, true},
+		{"NOT group of several", "MATCH (a:Asset) WHERE NOT (a.type = 'elastic_ip' OR a.type STARTS WITH 'kms') RETURN count(a)", nil, true},
+		{"NOT IN list", "MATCH (a:Asset) WHERE NOT a.type IN ['elastic_ip', 'kms_key'] RETURN count(a)", nil, true},
+		{"map parameter", "MATCH (a:Asset {type: $t}) RETURN count(a)", nil, true},
+		{"group by type", "MATCH (a:Asset) RETURN a.type, count(a) ORDER BY a.type", nil, true},
+		// Escapes are read as Cypher reads them.
+		{"escaped regex", `MATCH (a:Asset) WHERE a.type =~ 'kms\\_key' RETURN count(a)`, []string{"kms_key"}, false},
+		{"folded regex class", `MATCH (a:Asset) WHERE toLower(a.type) =~ 'EC\\d_INSTANCE' RETURN count(a)`, []string{"ec2_instance"}, false},
+		{"escaped quote", `MATCH (a:Asset) WHERE a.type CONTAINS 'ip\'s' OR a.type = 'kms_key' RETURN count(a)`, []string{"kms_key"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,14 +152,17 @@ func TestPrunedCoverage_PatternTypeFilters(t *testing.T) {
 	}
 }
 
-// A pattern that matches no inventory type has nothing to leave out, and a
-// plain property read of the type is no filter.
+// A pattern that matches no inventory type has nothing to leave out, and the
+// type read back in RETURN or ORDER BY beside a read filter adds nothing.
 func TestPrunedCoverage_PatternWithNothingInTheInventory(t *testing.T) {
 	cy := &noneLoaded{}
 	require.Empty(t, PrunedCoverage(context.Background(), docdbInventory{}, cy,
 		CoverageTypes("MATCH (a:Asset) WHERE a.type CONTAINS 'lambda' RETURN a"), assetsPageCount))
 	require.Empty(t, cy.counted)
-	require.True(t, CoverageTypes("MATCH (a:Asset) RETURN a.type, count(a) ORDER BY a.type").Empty())
+	f := CoverageTypes("MATCH (a:Asset {type:'kms_key'}) RETURN a.id, a.type ORDER BY a.type")
+	require.Equal(t, []string{"kms_key"}, f.Types)
+	require.Empty(t, f.Opaque)
+	require.Empty(t, CoverageTypes("MATCH (a:Asset) WHERE NOT (a.type = 'kms_key') RETURN a").Types, "a negated literal filters no type in")
 }
 
 type wideInventory struct{}
@@ -180,6 +203,28 @@ func TestPrunedCoverage_AskedTypeNeedsATypeFilterToBeSwapped(t *testing.T) {
 	f.Asked = QuestionTypes("how many docdb clusters")
 	w := PrunedCoverage(context.Background(), docdbInventory{}, cy, f, assetsPageCount)
 	require.Contains(t, strings.Join(w, "\n"), "the question names docdb_cluster, but the query filters on ec2_instance instead")
+}
+
+type lbInventory struct{}
+
+func (lbInventory) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"load_balancer": 4, "ec2_instance": 3, "rds_cluster": 2}}, nil
+}
+
+// A question naming several types whose query filters one of them and
+// reaches the other without a literal is no substitution; one whose query
+// filters none of the named types is.
+func TestPrunedCoverage_SubstitutionNeedsNoNamedTypeReached(t *testing.T) {
+	cy := &noneLoaded{}
+	f := CoverageTypes("MATCH (lb:Asset {type:'load_balancer'})-[:RoutesTo]->(i) RETURN i")
+	f.Asked = QuestionTypes("which ec2 instances sit behind load balancers")
+	require.NotContains(t, strings.Join(PrunedCoverage(context.Background(), lbInventory{}, cy, f, assetsPageCount), "\n"), "the question names")
+
+	f = CoverageTypes("MATCH (a:Asset {type:'load_balancer'}) RETURN count(a)")
+	f.Asked = QuestionTypes("how many ec2 instances and rds clusters")
+	all := strings.Join(PrunedCoverage(context.Background(), lbInventory{}, cy, f, assetsPageCount), "\n")
+	require.Contains(t, all, "the question names ec2_instance")
+	require.Contains(t, all, "the question names rds_cluster")
 }
 
 // A scoped caller is told a pattern's caveat without another account's count.

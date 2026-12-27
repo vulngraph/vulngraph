@@ -29,12 +29,7 @@ type InventoryCounter interface {
 // each one graph count.
 const maxCoverageTypes = 5
 
-// typeLiteral matches an asset type a query or spec filters on: {type:'x'},
-// type = 'x', or a type IN ['x', 'y'] list.
 var (
-	typeLiteral = regexp.MustCompile(`(?i)\btype\s*(?::|=)\s*['"]([a-z0-9_]+)['"]`)
-	typeInList  = regexp.MustCompile(`(?i)\btype\s+IN\s*\[([^\]]*)\]`)
-	typeWord    = regexp.MustCompile(`['"]([a-z0-9_]+)['"]`)
 	// assetTypeName is the shape of an asset type, safe as a Cypher literal.
 	assetTypeName = regexp.MustCompile(`^[a-z0-9_]+$`)
 	// worldOpenFilter is a filter to world-open security groups (public_tier
@@ -42,38 +37,20 @@ var (
 	worldOpenFilter = regexp.MustCompile(`(?i)\bpublic_tier\s*(?:(?::|=)\s*1|>=\s*1|>\s*0)\b`)
 )
 
-// QueryTypes names the asset types a query's text filters on by literal,
-// first occurrence order.
+// QueryTypes names the asset types a query's text filters on by literal
+// ({type:'x'}, a.type = 'x', a.type IN [...], a folded equality), first
+// occurrence order, sentinels left out. A negated literal is no filter on it.
 func QueryTypes(text string) []string {
-	var out []string
-	add := func(t string) {
-		t = strings.ToLower(t)
-		if !slices.Contains(out, t) && !graphschema.IsSentinelNodeType(t) {
-			out = append(out, t)
-		}
-	}
-	for _, m := range typeLiteral.FindAllStringSubmatch(text, -1) {
-		add(m[1])
-	}
-	for _, m := range typeInList.FindAllStringSubmatch(text, -1) {
-		for _, w := range typeWord.FindAllStringSubmatch(m[1], -1) {
-			add(w[1])
-		}
-	}
-	literals, _, _ := typePatterns(text)
-	for _, t := range literals {
-		add(t)
-	}
-	return out
+	return slices.DeleteFunc(typeTypes(text).literals, graphschema.IsSentinelNodeType)
 }
 
-// CoverageTypes is the type filter a query's text applies, less the types the
-// query's own filter keeps whole in the graph: the load rule always keeps a
-// world-open security group, so a security group query filtered to
-// public_tier 1 reads every one.
+// CoverageTypes is the type filter a query's text applies (typeTypes), less
+// the types the query's own filter keeps whole in the graph: the load rule
+// always keeps a world-open security group, so a security group query
+// filtered to public_tier 1 reads every one.
 func CoverageTypes(text string) TypeFilter {
-	_, patterns, opaque := typePatterns(text)
-	f := TypeFilter{Types: QueryTypes(text), Patterns: patterns, Opaque: opaque}
+	a := typeTypes(text)
+	f := TypeFilter{Types: slices.DeleteFunc(a.literals, graphschema.IsSentinelNodeType), Patterns: a.patterns, Opaque: a.opaque}
 	for _, m := range nodeLabel.FindAllStringSubmatch(text, -1) {
 		f.labels = append(f.labels, m[1])
 	}

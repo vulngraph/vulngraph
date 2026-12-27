@@ -171,6 +171,8 @@ func errorClass(err error) string {
 		return "throttled by AWS (" + code + ")"
 	case errors.As(err, &quota):
 		return "throttled: the AWS SDK's retry quota was exhausted"
+	case errors.Is(err, collect.ErrRateBudget):
+		return "throttled: the account's shared rate budget had no room before the collection deadline"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timed out"
 	case errors.Is(err, context.Canceled):

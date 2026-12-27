@@ -15,7 +15,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/jobs/enrichwork"
 )
 
-// Each kind's rescue age, measured from its fetch: the two short-lane kinds
+// Each kind's rescue age, measured from its fetch: the short-lane kinds
 // are rescued in minutes; every other kind keeps today's River age.
 func TestRescueAgesPerKind(t *testing.T) {
 	mw := newCapacityMiddleware(nil)
@@ -23,6 +23,7 @@ func TestRescueAgesPerKind(t *testing.T) {
 		enrichwork.EnrichBatchArgs{}.Kind():  11 * time.Minute,
 		enrichwork.RescoreBatchArgs{}.Kind(): 11 * time.Minute,
 		SyncConnectorArgs{}.Kind():           46 * time.Minute,
+		SyncScopeArgs{}.Kind():               21 * time.Minute,
 	}
 	for kind, reg := range capacityJobKinds {
 		age, short := want[kind]

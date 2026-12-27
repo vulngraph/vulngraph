@@ -393,6 +393,16 @@ func (r *Result) MarkCompleteFor(account, scope string, types []string, n int) {
 	})
 }
 
+// DropCompleteIn removes every claim on one of scopes ("<scope>/<family>"):
+// a split sweep's scope that no part read proves nothing (ADR 117). It only
+// removes, so it cannot record an unvalidated claim; with MarkCompleteFor it
+// is the only writer of CompletedEnumerations.
+func (r *Result) DropCompleteIn(scopes []string) {
+	r.CompletedEnumerations = slices.DeleteFunc(r.CompletedEnumerations, func(se ScopeEnumeration) bool {
+		return slices.ContainsFunc(scopes, func(s string) bool { return strings.HasPrefix(se.Scope, s+"/") })
+	})
+}
+
 // MarkCapabilityProven records that this sweep proved capability by a
 // successful privileged call (mirrors MarkComplete's shape for
 // CompletedEnumerations). It is a per-sweep claim only — internal/jobs/sync.go

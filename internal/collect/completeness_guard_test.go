@@ -16,10 +16,13 @@ import (
 // completenessField is the field a false claim would be written to.
 const completenessField = "CompletedEnumerations"
 
-// writerFile/writerFunc are the ONLY place allowed to write it.
+// writerFile/writerFunc are the ONLY place allowed to add to it; removerFunc,
+// beside it, only ever removes a claim (a scope no part of a split sweep
+// read), which cannot make an unvalidated one.
 const (
-	writerFile = "internal/collect/collect.go"
-	writerFunc = "MarkCompleteFor"
+	writerFile  = "internal/collect/collect.go"
+	writerFunc  = "MarkCompleteFor"
+	removerFunc = "DropCompleteIn"
 )
 
 // TestCompletedEnumerationsHaveASingleWriter enforces that
@@ -65,7 +68,7 @@ func TestCompletedEnumerationsHaveASingleWriter(t *testing.T) {
 			return rerr
 		}
 		for _, fn := range writesTo(file, completenessField) {
-			if filepath.ToSlash(rel) == writerFile && fn == writerFunc {
+			if filepath.ToSlash(rel) == writerFile && (fn == writerFunc || fn == removerFunc) {
 				continue
 			}
 			offenders = append(offenders, filepath.ToSlash(rel)+": "+fn)

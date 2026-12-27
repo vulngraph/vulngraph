@@ -152,7 +152,7 @@ func identityConfig(ctx context.Context, cfg map[string]string) (awssdk.Config, 
 	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg["region"]),
 		config.WithHTTPClient(awsHTTPClient()),
-		config.WithAPIOptions([]func(*middleware.Stack) error{capConnectRetries}),
+		config.WithAPIOptions([]func(*middleware.Stack) error{capConnectRetries, withRateBudget(budgetAccount(cfg))}),
 	}
 	if keyID := cfg["aws_access_key_id"]; keyID != "" {
 		secret := cfg["aws_secret_access_key"]

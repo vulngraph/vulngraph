@@ -25,6 +25,7 @@ var shortRescueKinds = map[string]bool{
 	enrichwork.EnrichBatchArgs{}.Kind():  true, // a 5-minute batch: rescued after 11 minutes
 	enrichwork.RescoreBatchArgs{}.Kind(): true, // the same batch on the re-score lane
 	SyncConnectorArgs{}.Kind():           true, // 40 minutes of execution: rescued after 46
+	SyncScopeArgs{}.Kind():               true, // a 15-minute unit: rescued after 21, past its lease
 }
 
 // shortRescueAge is a short kind's rescue age: its execution budget, the

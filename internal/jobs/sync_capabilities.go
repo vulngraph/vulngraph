@@ -31,7 +31,7 @@ import (
 // Best-effort: a read failure logs and falls back to c.Config unchanged,
 // which is the pre-proof behaviour (ownership decides alone) — the safe
 // default, not a new failure mode.
-func configWithProvenCapabilities(ctx context.Context, connectors *connector.Service, c connector.Connector) map[string]string {
+func configWithProvenCapabilities(ctx context.Context, connectors provenCapabilityReader, c connector.Connector) map[string]string {
 	caps, err := connectors.ListProvenCapabilities(ctx, c.ID)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("connector_id", c.ID).
@@ -51,6 +51,28 @@ func configWithProvenCapabilities(ctx context.Context, connectors *connector.Ser
 	}
 	cfg[collect.ProvenCapabilitiesConfigKey] = strings.Join(names, ",")
 	return cfg
+}
+
+// provenCapabilityReader reads the capabilities a connector proved before
+// (connector.Service).
+type provenCapabilityReader interface {
+	ListProvenCapabilities(ctx context.Context, connectorID string) ([]connector.ProvenCapability, error)
+}
+
+// syncConfigSource is what a sync's collector config is built from
+// (connector.Service).
+type syncConfigSource interface {
+	provenCapabilityReader
+	accountNamer
+	scopeReadStore
+}
+
+// syncConfig is the config a sync hands c's collector: c's decrypted config
+// with the capabilities it proved, its id, its account's name and when each
+// of its scopes was last read (known false when those could not be loaded).
+// The coordinator and every unit job of a split sync build the same one.
+func syncConfig(ctx context.Context, src syncConfigSource, c connector.Connector) (map[string]string, bool) {
+	return withScopeReads(ctx, src, c.ID, withAccountName(ctx, src, c, withConnectorID(configWithProvenCapabilities(ctx, src, c), c.ID)))
 }
 
 // withConnectorID returns a copy of cfg with collect.ConnectorIDConfigKey set,

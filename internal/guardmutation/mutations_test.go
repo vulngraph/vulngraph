@@ -10753,8 +10753,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCollect_NoEnabledConfiguredRegionIsPartial", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/aws.go",
-		Old:  "\tif len(regions) == 0 {\n\t\tmarkNoEnabledRegion(&result)",
-		New:  "\tif false {\n\t\tmarkNoEnabledRegion(&result)",
+		Old:  "\t\tif len(regions) == 0 {\n\t\t\tmarkNoEnabledRegion(&result)",
+		New:  "\t\tif false {\n\t\t\tmarkNoEnabledRegion(&result)",
 		Why:  "a sweep whose configured regions are all disabled reads nothing and reports a clean sweep",
 	},
 	{
@@ -11053,9 +11053,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestCollect_UnreachableRegionIsSkippedFast", Pkg: "./internal/collect/aws",
-		File: "internal/collect/aws/aws.go",
-		Old:  "\tunreachable.apply(ctx, &result)\n",
-		New:  "\t_ = unreachable\n",
+		File: "internal/collect/aws/scoped.go",
+		Old:  "\treach.apply(ctx, &result)\n",
+		New:  "\t_ = reach\n",
 		Why:  "the connector's note does not say the region was unreachable, so a network fault reads as a slow account or a permission gap",
 	},
 	{
@@ -11096,8 +11096,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapConnectRetries", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/auth.go",
-		Old:  "config.WithAPIOptions([]func(*middleware.Stack) error{capConnectRetries}),",
-		New:  "config.WithAPIOptions([]func(*middleware.Stack) error{}),",
+		Old:  "config.WithAPIOptions([]func(*middleware.Stack) error{capConnectRetries, withRateBudget(budgetAccount(cfg))}),",
+		New:  "config.WithAPIOptions([]func(*middleware.Stack) error{withRateBudget(budgetAccount(cfg))}),",
 		Why:  "the connect-attempt cap is never installed on the collector's clients, so it caps nothing",
 	},
 	{
@@ -16530,7 +16530,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestCollect_CloudAccountAnchorNamedFromConfig", Pkg: "./internal/collect/aws",
-		File: "internal/collect/aws/aws.go",
+		File: "internal/collect/aws/scoped.go",
 		Old:  "accountAsset(accountID, cfg[collect.AccountNameConfigKey], now)",
 		New:  "accountAsset(accountID, cfg[\"name\"], now)",
 		Why:  "the account anchor reads a config key no sync sets, so every account is named by its numeric id",
@@ -16732,9 +16732,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestGlobalServicesStampEveryAsset", Pkg: "./internal/collect/aws",
-		File: "internal/collect/aws/aws.go",
-		Old:  "\tstampRegionScope(result.Assets) // what the global services scope did not return\n",
-		New:  "\t_ = stampRegionScope // what the global services scope did not return\n",
+		File: "internal/collect/aws/scoped.go",
+		Old:  "\tstampRegionScope(result.Assets)\n",
+		New:  "\t_ = stampRegionScope\n",
 		Why:  "region-read rows go unstamped, so a left-out region's rows are swept as unseen and the region reads clean",
 	},
 	// ── Admin-excluded regions: no credit whatever the read scope; unread is never absent ──
@@ -18482,6 +18482,77 @@ var mutations = []Mutation{
 		Old:  "\tif why == \"\" && forwards {\n",
 		New:  "\tif false {\n",
 		Why:  "with the graph engine down, enrichment's account summary reads exact through a balancer whose registrations were not read",
+	},
+	// ── Per-scope sync (ADR 117): a scope no part read is never clean ──
+	{
+		Guard: "TestScopeRun_CarelessJoinNeverRetiresAnUnreadScope", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "\tholdUnread(&res, unread)\n",
+		New:  "",
+		Why:  "a collector's Join that keeps a claim on a scope no part read retires that scope's inventory for its absence",
+	},
+	{
+		Guard: "TestScopeRun_FailedScopeStaysPartial", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "\t\tres.BudgetOnly = false\n",
+		New:  "",
+		Why:  "a scope whose read failed reads as a budget's doing, so the connector shows in progress instead of partial",
+	},
+	{
+		Guard: "TestScopeRun_FansOutAndFinalizes", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "FanOut: scopeFanOut}",
+		New:  "FanOut: len(units)}",
+		Why:  "one connector's run queues every unit at once and fills the shared sync lane",
+	},
+	{
+		Guard: "TestScopeRun_LostUnitJobIsFailedAndReplaced", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "\t\tif !jobAlive(ctx, jobs, u.JobID) {\n",
+		New:  "\t\tif false {\n",
+		Why:  "a unit whose job died on its last attempt is never failed, so the run waits for it until its budget ends and its slot is never refilled",
+	},
+	{
+		Guard: "TestSyncScopeWorker_RetriesThenRecordsTheFailure", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope.go",
+		Old:  "\t\tw.release(ctx, run.ID, job.Args.Position, token)\n\t\tlogger.Warn().Err(collectErr)",
+		New:  "\t\tlogger.Warn().Err(collectErr)",
+		Why:  "a failed unit keeps its lease, so its retry cannot take it and the unit waits out the lease instead of retrying",
+	},
+	{
+		Guard: "TestJoinedSweepLeavesAnUnreportedScopeUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/scoped.go",
+		Old:  "\t\tswept.notStarted(unread)\n",
+		New:  "",
+		Why:  "a region no part read is missing from the unread scopes, so the AWS sweep and its GuardDuty verdict read it as clean",
+	},
+	{
+		Guard: "TestRateBudget_EveryAttemptDrawsAndAThrottlePauses", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/rate_budget.go",
+		Old:  "collect.PauseRateBudget(ctx, key, time.Now().Add(throttlePause))",
+		New:  "_ = key",
+		Why:  "a throttle answer is not shared, so an account's other scope jobs keep calling into the limit",
+	},
+	{
+		Guard: "TestLimiter_WorkersShareOneBudget", Pkg: "./internal/ratebudget",
+		File: "internal/ratebudget/bucket.go",
+		Old:  "next.Tokens = math.Min(lim.Burst, next.Tokens+elapsed.Seconds()*lim.Rate)",
+		New:  "next.Tokens = lim.Burst",
+		Why:  "the bucket refills at once, so parallel scope jobs together run far past the provider's rate",
+	},
+	{
+		Guard: "TestLimiter_ConcurrentWorkersNeverExceedTheBudget", Pkg: "./internal/ratebudget",
+		File: "internal/ratebudget/bucket.go",
+		Old:  "next.Tokens = math.Min(lim.Burst, next.Tokens+elapsed.Seconds()*lim.Rate)",
+		New:  "next.Tokens = lim.Burst",
+		Why:  "concurrent workers are granted more than the burst plus the rate allows",
+	},
+	{
+		Guard: "TestPartRoundTripsEveryField", Pkg: "./internal/collect",
+		File: "internal/collect/scope.go",
+		Old:  "`json:\"carry,omitempty\"`",
+		New:  "`json:\"-\"`",
+		Why:  "a scope job's collector state is dropped between its job and the run's, so Join assembles the sweep without it",
 	},
 }
 

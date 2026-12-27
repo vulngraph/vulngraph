@@ -146,6 +146,13 @@ type ApiKey struct {
 	AllowedSkills   []string
 }
 
+type ApiRateBudget struct {
+	Key         string
+	Tokens      float64
+	RefilledAt  time.Time
+	PausedUntil pgtype.Timestamptz
+}
+
 type ApprovalLinkNonce struct {
 	Nonce     string
 	ExpiresAt time.Time
@@ -1057,6 +1064,27 @@ type Skill struct {
 	Enabled     bool
 	Required    bool
 	DeletedAt   pgtype.Timestamptz
+}
+
+type SyncScopeRun struct {
+	RunID       int64
+	ConnectorID string
+	StartedAt   time.Time
+	Deadline    time.Time
+	FanOut      int32
+}
+
+type SyncScopeUnit struct {
+	RunID      int64
+	Position   int32
+	Scopes     []string
+	State      string
+	JobID      pgtype.Int8
+	LeaseToken string
+	LeaseUntil pgtype.Timestamptz
+	Error      string
+	Part       []byte
+	FinishedAt pgtype.Timestamptz
 }
 
 type TruthCase struct {

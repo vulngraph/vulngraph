@@ -144,6 +144,7 @@ func rescueRegistrations() map[string]rescueRegistration {
 	out := map[string]rescueRegistration{}
 	for _, entry := range []func() (string, rescueRegistration){
 		rescueEntry[SyncConnectorArgs](&SyncWorker{}),
+		rescueEntry[SyncScopeArgs](&SyncScopeWorker{}),
 		rescueEntry[EnqueueSyncsArgs](&EnqueueWorker{}),
 		rescueEntry[EnrichArgs](&EnrichWorker{}),
 		rescueEntry[enrichwork.EnrichBatchArgs](&enrichwork.Worker{}),

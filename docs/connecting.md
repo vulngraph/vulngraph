@@ -62,10 +62,15 @@ worker and serve pods federate their service account, so no cloud secret is stor
 Many accounts? Use [AWS Organization onboarding](onboarding-aws-org.md) instead: one StackSet, no key copied
 into any account, new accounts picked up automatically.
 
-**A large account.** A sync has 20 minutes to collect. It reads the account's scopes (each region, plus the
-global services such as IAM) least recently read first, and remembers the order across restarts, so an
-account too large for one sync is read in full over the next few. Global services hold at most half of the
-20 minutes (all but a fifth when they lead), so the regions always advance. IAM roles are read from the
+**A large account.** A sync splits the account into one job per scope (each region, plus the global
+services such as IAM), at most six running at once, spread over every sync worker
+([ADR 117](adr/117-per-scope-sync.md)). The scopes are read least recently read first, and the order is
+remembered across restarts; the run has 45 minutes, and a scope it did not reach in that time leads the
+next one. A scope whose job fails is unread, so nothing in it is retired, and the sync is `partial`. The
+jobs of one account share one rate budget per service and region, kept in Postgres, so they do not throttle
+each other, and a throttle one of them meets holds the others back too. An account whose regions cannot be
+listed is synced in one job, which has 20 minutes to collect; there, global services hold at most half of
+the 20 minutes (all but a fifth when they lead), so the regions always advance. IAM roles are read from the
 `iam:GetAccountAuthorizationDetails` listing the read-only role already allows. A region the collector's
 network cannot reach (an egress firewall, a proxy, no route, DNS) is skipped after a probe of about 25 seconds
 and reported unread with the cause; the note then says to check the collector's egress, not the role. A

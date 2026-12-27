@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/pkg/errs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -33,12 +32,21 @@ type driftEventsResponse struct {
 type DriftHandler struct {
 	source *DriftSource
 	view   *DriftViewService
+	actor  func(context.Context) string
 }
 
 // NewDriftHandler constructs a DriftHandler over a drift source and the view
 // service built on it.
 func NewDriftHandler(source *DriftSource, view *DriftViewService) *DriftHandler {
-	return &DriftHandler{source: source, view: view}
+	return &DriftHandler{source: source, view: view, actor: func(context.Context) string { return "" }}
+}
+
+// WithActor sets how the handler names the signed-in person a mute is
+// recorded against (the session's email or id). The asset package cannot
+// import auth, which depends on it, so the caller supplies it.
+func (h *DriftHandler) WithActor(actor func(context.Context) string) *DriftHandler {
+	h.actor = actor
+	return h
 }
 
 // maxDriftSince bounds a drift lookback.
@@ -234,7 +242,7 @@ func (h *DriftHandler) CreateMute(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with asset_type and optional kind, provider, account_id, region, one of name, name_mask and name_glob, reason, expires_at (RFC 3339) and confirm_exposure"))
 		return
 	}
-	m, err := h.view.CreateMute(r.Context(), req.Mute(), driftActor(r.Context()), req.ConfirmExposure)
+	m, err := h.view.CreateMute(r.Context(), req.Mute(), h.actor(r.Context()), req.ConfirmExposure)
 	switch {
 	case errors.Is(err, ErrDriftMuteInvalid), errors.Is(err, ErrDriftMuteLimit), errors.Is(err, ErrDriftMuteUnconfirmed):
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
@@ -260,17 +268,6 @@ func (h *DriftHandler) DeleteMute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// driftActor is the signed-in user's email, or id when it has none.
-func driftActor(ctx context.Context) string {
-	if u, ok := auth.UserFromContext(ctx); ok {
-		if u.Email != "" {
-			return u.Email
-		}
-		return u.ID
-	}
-	return ""
 }
 
 func writeDriftJSON(ctx context.Context, w http.ResponseWriter, status int, body any) {

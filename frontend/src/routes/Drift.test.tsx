@@ -113,7 +113,8 @@ test("a facet filter is a server filter kept in the URL", async () => {
   server.use(meHandler("viewer"), serveView(() => view(), requests));
   const { router } = renderApp("/investigate/drift");
 
-  fireEvent.click(await screen.findByRole("button", { name: /Asset type/ }));
+  await screen.findByText("vol-#");
+  fireEvent.click(screen.getByRole("button", { name: /Asset type/ }));
   const menu = screen.getByRole("listbox", { name: "Asset type" });
   expect(within(menu).getByText("47")).toBeInTheDocument();
   fireEvent.click(within(menu).getByLabelText(/ebs_volume/));

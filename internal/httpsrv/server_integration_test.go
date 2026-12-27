@@ -130,7 +130,7 @@ func buildServer(t *testing.T) (*http.Server, func(email string) *http.Cookie) {
 		AgentIdentity: agentidentity.NewHandler(agentSvc, authHandler.ClientAddr, auth.NewKeyedLimiter(1000, 1000)),
 		Asset: asset.NewHandler(assetSvc, AssetRiskProvider(findingSvc)).
 			WithLister(asset.NewLister(assetSvc, assetRepo, AssetRiskProvider(findingSvc), AssetRiskRanker(findingSvc), nil)),
-		DriftData:       asset.NewDriftHandler(driftSrc, asset.NewDriftViewService(driftSrc, asset.NewDriftMuteRepo(pool))),
+		DriftData:       asset.NewDriftHandler(driftSrc, asset.NewDriftViewService(driftSrc, asset.NewDriftMuteRepo(pool))).WithActor(auth.SessionActor),
 		Connector:       connector.NewHandler(connSvc, jobs.NewEnqueuer(insertClient)),
 		OwnerConfig:     ownerconfig.NewHandler(ownerconfig.NewService(ownerconfig.NewPGRepo(pool), nil)),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc),

@@ -664,7 +664,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Chat:          chatHandler,
 		CostData:      costdata.NewHandler(costdataSvc),
 		CostSecurity:  costdata.NewSecurityHandler(costdataSvc),
-		DriftData:     asset.NewDriftHandler(driftSource, driftView),
+		DriftData:     asset.NewDriftHandler(driftSource, driftView).WithActor(auth.SessionActor),
 		Intel:         intel.NewHandler(intelSvc),
 		Alert:         notify.NewHandler(notifySvc),
 		Identity:      identity.NewHandler(identitySvc),

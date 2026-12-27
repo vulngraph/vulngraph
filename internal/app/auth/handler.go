@@ -38,6 +38,19 @@ func UserFromContext(ctx context.Context) (User, bool) {
 	return u, ok
 }
 
+// SessionActor names the signed-in user for an audit field: the email, or
+// the id when there is none; "" without a user.
+func SessionActor(ctx context.Context) string {
+	u, ok := UserFromContext(ctx)
+	switch {
+	case !ok:
+		return ""
+	case u.Email != "":
+		return u.Email
+	}
+	return u.ID
+}
+
 // ContextWithUser attaches an authenticated user to the context. RequireAuth uses
 // it after resolving the session; it is also the seam tests use to exercise
 // handlers that read the user (e.g. the MCP write-tool admin check).

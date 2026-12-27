@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
 // pagedDriftRepo serves a fixed feed in pages of q.Limit, narrowed to q.Kind,
@@ -279,7 +277,8 @@ func TestDriftViewService_PreviewMute(t *testing.T) {
 }
 
 func driftViewHandler(store *fakeMuteStore) *DriftHandler {
-	return NewDriftHandler(nil, NewDriftViewService(fakeDriftWindow{w: viewWindow()}, store))
+	return NewDriftHandler(nil, NewDriftViewService(fakeDriftWindow{w: viewWindow()}, store)).
+		WithActor(func(ctx context.Context) string { s, _ := ctx.Value(actorKey{}).(string); return s })
 }
 
 func TestDriftHandlerView(t *testing.T) {
@@ -318,7 +317,7 @@ func TestDriftHandlerView(t *testing.T) {
 func TestDriftHandlerMutes(t *testing.T) {
 	store := &fakeMuteStore{}
 	h := driftViewHandler(store)
-	admin := auth.ContextWithUser(context.Background(), auth.User{ID: "u1", Email: "admin@acme.test", Role: auth.RoleAdmin})
+	admin := context.WithValue(context.Background(), actorKey{}, "admin@acme.test")
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/drift/mutes", strings.NewReader(`{"asset_type":"iam_role","name_glob":"acme-*-Role","account_id":"111111111111","created_by":"forged"}`))
@@ -401,3 +400,6 @@ func TestDriftSourceStore_OversizedWindowIsNotCached(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2*reads, repo.reads.Load(), "and read again next time, never held")
 }
+
+// actorKey carries the signed-in person in handler tests.
+type actorKey struct{}

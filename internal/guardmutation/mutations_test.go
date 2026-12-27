@@ -4349,6 +4349,14 @@ var mutations = []Mutation{
 			"runtime_events key sends, which ADR 103 makes an explicit operator choice",
 	},
 	{
+		Guard: "TestChartPoolsOffByDefault", Pkg: "./cmd/graph",
+		File: "deploy/helm-chart/graph/values.yaml",
+		Old:  "  sync:\n    enabled: false\n    lanes: [sync]\n",
+		New:  "  sync:\n    enabled: true\n    lanes: [sync]\n",
+		Why: "the chart ships a sync pool on by default: every install would split its worker and take the sync lanes " +
+			"off it, a layout the operator never chose",
+	},
+	{
 		Guard: "TestSuppressIsWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/worker.go",
 		Old:  "suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))",

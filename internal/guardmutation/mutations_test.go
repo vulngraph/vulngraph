@@ -18050,6 +18050,13 @@ var mutations = []Mutation{
 		New:  "\t\treturn 0, false, false, nil // node not an Asset/IamRole or absent\n",
 		Why:  "a node the built graph answered it does not hold is no measurement, so a finding whose resource left the inventory keeps its stale -25",
 	},
+	{
+		Guard: "TestLoadDigest_WorkflowRunnersAreTopo", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/loaddigest.go",
+		Old:  "\t\t\t_, _ = h.Write([]byte(\"floor\\x00\" + assets[i].ID + \"\\x00\" + k + \"\\x00\" + v))\n\t\t\ttopo += mix64(h.Sum64())\n",
+		New:  "\t\t\t_, _ = h.Write([]byte(\"floor\\x00\" + assets[i].ID + \"\\x00\" + k + \"\\x00\" + v))\n",
+		Why:  "a workflow that gains a self-hosted job keeps the engine's 'exact' blast forever: its runners are not in the load digest, so the adjacency is never rebuilt",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

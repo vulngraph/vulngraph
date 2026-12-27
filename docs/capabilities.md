@@ -364,6 +364,13 @@ under a guardrail Deny or a region lock is an admin source (no self-escalation f
 principal whose own policies were not read, or a user whose groups were not read, is never in
 the admin tier, whatever its groups grant: its tier is unknown, like its admin signal.
 
+A `can_escalate_to` edge the CIEM analysis no longer derives (its target's trust now refuses the
+source, say) is retired on the next complete sweep, rather than lingering for the edge freshness
+window. Retirement never runs on a partial sweep, so it never runs in a member account whose SCPs
+are unread: there a refuted escalation edge still ages out with the freshness window. It also
+never runs on a sweep missing an unreachable region, and never for the SSM escalations whose
+targets come from the sweep's EC2 instances.
+
 For GCS, the bucket's `inherited` public-access prevention setting is not itself a verdict.
 The collector reads the nearest configured boolean policy in the project, folder and
 organization hierarchy. Unconditional enforcement overrides retained public IAM bindings;

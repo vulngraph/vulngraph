@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // loadDigest is a content fingerprint of everything a graph engine rebuild loads, split so
@@ -154,6 +155,22 @@ func computeLoadDigest(
 		h := fnv.New64a()
 		_, _ = h.Write([]byte("unconfirmed\x00" + id))
 		topo += mix64(h.Sum64())
+	}
+	// The blast adjacency's floor metadata (a workflow's runners, floorMeta)
+	// is Topo too: it is no node column, and the adjacency is rebuilt only
+	// when Topo moves, so a workflow that gains a self-hosted job would keep
+	// the engine's "exact" while ClickHouse says "floor". Absent and present
+	// hash apart (the key is written only beside a value).
+	for i := range assets {
+		for _, k := range graphschema.BlastLowerBoundMetadataKeys() {
+			v, ok := assets[i].Metadata[k]
+			if !ok {
+				continue
+			}
+			h := fnv.New64a()
+			_, _ = h.Write([]byte("floor\x00" + assets[i].ID + "\x00" + k + "\x00" + v))
+			topo += mix64(h.Sum64())
+		}
 	}
 
 	// Mix in the shapes and the schema. Distinct multipliers so a row moving between

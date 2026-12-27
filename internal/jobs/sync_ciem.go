@@ -282,6 +282,12 @@ func escalationSetComplete(partial bool, gap coverageGap) bool {
 // keepInstanceTargeted is an edge-set store whose reads leave out the
 // escalation edges of instance-targeted rules (ciem.InstanceTargetedRule), so
 // retirement never removes one.
+//
+// It judges an edge by the rule it was stored with, and EscalationEdges keeps
+// one edge per (source, target) pair: the first path's rule. A pair that both
+// a non-SSM path and an SSM path reached is stored under the non-SSM rule, so
+// if only the non-SSM path is refuted and the SSM path's target drops out of
+// a sweep (its instance unresolved), that edge can still be retired.
 type keepInstanceTargeted struct{ edgeSetStore }
 
 func (k keepInstanceTargeted) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error) {

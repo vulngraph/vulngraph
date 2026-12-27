@@ -10,6 +10,32 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
+// The adjacency that holds a workflow's runners is rebuilt only when the
+// load digest's Topo half moves, so each runner state must hash apart: a
+// workflow that gains a self-hosted job, or loses its lint, re-reads as a
+// floor on the engine as it does on ClickHouse. The row order never matters.
+func TestLoadDigest_WorkflowRunnersAreTopo(t *testing.T) {
+	digest := func(meta map[string]string) uint64 {
+		t.Helper()
+		assets := []asset.Asset{
+			{ID: "wf", Type: "github_workflow", Provider: "github", Metadata: meta},
+			{ID: "repo", Type: "github_repo", Provider: "github"},
+		}
+		d, err := computeLoadDigest(assets, nil, reachOverlay{}, nil, true)
+		require.NoError(t, err)
+		reversed, err := computeLoadDigest([]asset.Asset{assets[1], assets[0]}, nil, reachOverlay{}, nil, true)
+		require.NoError(t, err)
+		require.Equal(t, d.Topo, reversed.Topo, "order-independent")
+		return d.Topo
+	}
+	hosted := digest(map[string]string{graphschema.WorkflowSelfHostedJobsKey: "[]"})
+	selfHosted := digest(map[string]string{graphschema.WorkflowSelfHostedJobsKey: `["build"]`})
+	unread := digest(nil)
+	require.NotEqual(t, hosted, selfHosted)
+	require.NotEqual(t, hosted, unread)
+	require.NotEqual(t, selfHosted, unread)
+}
+
 // The engine's walk decides a GitHub workflow's floor by the runners it was
 // loaded with, as the ClickHouse walk does: a job on a self-hosted runner, or
 // runners not read, is a floor; GitHub-hosted runners only are a measurement.

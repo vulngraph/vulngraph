@@ -67,8 +67,8 @@ services such as IAM), at most six running at once, spread over every sync worke
 ([ADR 117](adr/117-per-scope-sync.md)). The scopes are read least recently read first, and the order is
 remembered across restarts; the run has 45 minutes, and a scope it did not reach in that time leads the
 next one. A scope whose job fails is unread, so nothing in it is retired, and the sync is `partial`. The
-jobs of one account share one rate budget per service and region, kept in Postgres, so they do not throttle
-each other, and a throttle one of them meets holds the others back too. An account whose regions cannot be
+jobs of one account share one IAM rate budget, kept in Postgres, so the region jobs' IAM reads do not
+throttle each other, and an IAM throttle one of them meets holds the others back too. An account whose regions cannot be
 listed is synced in one job, which has 20 minutes to collect; there, global services hold at most half of
 the 20 minutes (all but a fifth when they lead), so the regions always advance. IAM roles are read from the
 `iam:GetAccountAuthorizationDetails` listing the read-only role already allows. A region the collector's

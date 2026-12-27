@@ -498,7 +498,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		findings: deps.Findings, checks: deps.Checks, metrics: deps.Metrics,
 		forget: deps.Forget, suppressions: suppressionCarrier(deps.Suppress),
 		inventory: deps.inventoryOverlay(), pending: newCorrelatePendingRepo(pool), runs: runs,
-		alerts: alertCarrierFor(deps.EnrichCache), scopeRuns: scopeRuns, budget: budget,
+		alerts: alertCarrierFor(deps.EnrichCache), scopeRuns: scopeRuns,
 	})
 	river.AddWorker(workers, &SyncScopeWorker{connectors: deps.Connectors, registry: deps.Registry,
 		runs: scopeRuns, budget: budget, jobs: riverScopeJobs, now: time.Now})

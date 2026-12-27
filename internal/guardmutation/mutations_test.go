@@ -18582,6 +18582,41 @@ var mutations = []Mutation{
 		New:  "",
 		Why:  "a bucket in a region no part read gets neither its tags nor tags_unknown, so it reads as untagged",
 	},
+	{
+		Guard: "TestScopeRun_UnitCutByItsDeadlineIsNotStampedRead", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "\tcut = append(cut, unstampCut(&res)...)\n",
+		New:  "",
+		Why:  "a unit its own deadline cut is stamped read, so it loses its place in the next run and a change probe skips what it never read",
+	},
+	{
+		Guard: "TestScopeRun_NothingRanIsADeferral", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "if len(parts) == 0 && len(failures) == 0 {",
+		New:  "if false {",
+		Why:  "a run whose units never got a worker fails the sync hard and burns its retries on a saturated lane",
+	},
+	{
+		Guard: "TestWaitForRun_ClosesAnOrphanedRun", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "if jobs == nil || jobAlive(ctx, jobs, open.ID) {",
+		New:  "if true {",
+		Why:  "an orphaned run holds every security-group refresh of its connector off until the next full sync",
+	},
+	{
+		Guard: "TestJoinDropsGlobalClaimsWhenTheGlobalUnitIsUnread", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/scoped.go",
+		Old:  "\t\tif slices.Contains(unread, globalServicesScope) {\n\t\t\tresult.DropCompleteIn",
+		New:  "\t\tif false {\n\t\t\tresult.DropCompleteIn",
+		Why:  "a global claim survives an unread global unit, since its key does not start with the unit's scope name",
+	},
+	{
+		Guard: "TestSpend_NeverNamesAZeroWait", Pkg: "./internal/ratebudget",
+		File: "internal/ratebudget/bucket.go",
+		Old:  "return next, 0, max(wait, minWait)",
+		New:  "return next, 0, time.Duration((1 - next.Tokens) / lim.Rate * float64(time.Second))",
+		Why:  "a remainder just short of one token names a zero wait, and the caller spins on the store",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

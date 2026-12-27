@@ -22,12 +22,17 @@ INSERT INTO sync_scope_units (run_id, position, scopes) VALUES ($1, $2, $3);
 
 -- name: QueueScopeUnits :many
 -- Takes up to @n of the run's pending units, in order, for jobs inserted in
--- the same transaction.
-UPDATE sync_scope_units u SET state = 'queued'
-WHERE u.run_id = sqlc.arg('run_id') AND u.position IN (
+-- the same transaction. The pick is a CTE, which a locking query evaluates
+-- once: as an IN subquery the planner may re-run it per row and take more
+-- than @n.
+WITH picked AS (
     SELECT p.position FROM sync_scope_units p
     WHERE p.run_id = sqlc.arg('run_id') AND p.state = 'pending'
-    ORDER BY p.position LIMIT sqlc.arg('n') FOR UPDATE SKIP LOCKED)
+    ORDER BY p.position LIMIT sqlc.arg('n') FOR UPDATE SKIP LOCKED
+)
+UPDATE sync_scope_units u SET state = 'queued'
+FROM picked
+WHERE u.run_id = sqlc.arg('run_id') AND u.position = picked.position
 RETURNING u.position, u.scopes;
 
 -- name: SetScopeUnitJob :exec

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -132,6 +133,11 @@ func (c *Collector) join(ctx context.Context, cfg map[string]string, parts []col
 		// A bucket the global scope listed in a region no part read has no
 		// tag listing behind it: its tags are unknown, never "untagged".
 		tags.merge(tagsCarry{Unread: unread})
+		// Global services claim under "global/", not under their unit's
+		// scope name, so the sync's own chokepoint cannot match them.
+		if slices.Contains(unread, globalServicesScope) {
+			result.DropCompleteIn([]string{strings.TrimSuffix(globalScopePrefix, "/")})
+		}
 	}
 
 	// Emit the cloud_account anchor node once per sync, unconditionally — not

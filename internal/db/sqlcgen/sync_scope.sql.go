@@ -312,11 +312,14 @@ func (q *Queries) LockScopeRun(ctx context.Context, runID int64) (SyncScopeRun, 
 }
 
 const queueScopeUnits = `-- name: QueueScopeUnits :many
-UPDATE sync_scope_units u SET state = 'queued'
-WHERE u.run_id = $1 AND u.position IN (
+WITH picked AS (
     SELECT p.position FROM sync_scope_units p
     WHERE p.run_id = $1 AND p.state = 'pending'
-    ORDER BY p.position LIMIT $2 FOR UPDATE SKIP LOCKED)
+    ORDER BY p.position LIMIT $2 FOR UPDATE SKIP LOCKED
+)
+UPDATE sync_scope_units u SET state = 'queued'
+FROM picked
+WHERE u.run_id = $1 AND u.position = picked.position
 RETURNING u.position, u.scopes
 `
 
@@ -331,7 +334,9 @@ type QueueScopeUnitsRow struct {
 }
 
 // Takes up to @n of the run's pending units, in order, for jobs inserted in
-// the same transaction.
+// the same transaction. The pick is a CTE, which a locking query evaluates
+// once: as an IN subquery the planner may re-run it per row and take more
+// than @n.
 func (q *Queries) QueueScopeUnits(ctx context.Context, arg QueueScopeUnitsParams) ([]QueueScopeUnitsRow, error) {
 	rows, err := q.db.Query(ctx, queueScopeUnits, arg.RunID, arg.N)
 	if err != nil {

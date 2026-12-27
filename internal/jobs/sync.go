@@ -107,10 +107,9 @@ type SyncWorker struct {
 	// (sync_moved.go); nil carries none.
 	alerts alertStateCarrier
 	// scopeRuns splits a sync into per-scope jobs (sync_scope_run.go); nil
-	// syncs every connector in one job. budget is the rate budget the
-	// collection draws on; nil draws on none.
+	// syncs every connector in one job. A single-job sync draws on no rate
+	// budget: only parallel scope jobs share one (SyncScopeWorker).
 	scopeRuns scopeRunStore
-	budget    collect.RateBudget
 }
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
@@ -241,7 +240,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	if split != nil {
 		start = split.run.StartedAt // the sweep's reads began when the run did
 	}
-	ctx = collect.WithRateBudget(ctx, w.budget)
 	var phases syncPhases
 	defer phases.log(&logger, c.ID, start)
 	var res collect.Result

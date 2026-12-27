@@ -60,7 +60,13 @@ func (s *PGStore) Spend(ctx context.Context, key string, lim Limit, want float64
 	next, granted, wait := Spend(state, lim, want, pause, now)
 	paused := pgtype.Timestamptz{}
 	if !next.PausedUntil.IsZero() {
-		paused = pgtype.Timestamptz{Time: next.PausedUntil, Valid: true}
+		// Postgres keeps microseconds: round up, so a pause is never shorter
+		// than asked.
+		until := next.PausedUntil
+		if t := until.Truncate(time.Microsecond); t.Before(until) {
+			until = t.Add(time.Microsecond)
+		}
+		paused = pgtype.Timestamptz{Time: until, Valid: true}
 	}
 	if err := q.SetRateBudget(ctx, sqlcgen.SetRateBudgetParams{Key: key, Tokens: next.Tokens, RefilledAt: next.RefilledAt, PausedUntil: paused}); err != nil {
 		return 0, 0, fmt.Errorf("ratebudget.Spend: write %s: %w", key, err)

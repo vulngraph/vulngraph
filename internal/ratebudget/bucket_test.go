@@ -44,13 +44,15 @@ func TestSpend(t *testing.T) {
 	}
 }
 
+// Only an API two scope jobs share is paced: a regional API is read by one
+// unit alone, and pacing it could only make that unit slower than today.
 func TestLimitFor(t *testing.T) {
-	assert.Equal(t, awsEC2, LimitFor("aws/123456789012/EC2/eu-west-1"))
-	assert.Equal(t, awsDefault, LimitFor("aws/123456789012/IAM/us-east-1"))
-	assert.Equal(t, githubREST, LimitFor("github/42/core"))
-	assert.Equal(t, githubGraphQL, LimitFor("github/42/graphql"))
-	assert.Equal(t, fallback, LimitFor("oci/tenancy/compute"))
-	for _, lim := range []Limit{awsEC2, awsDefault, githubREST, githubGraphQL, fallback} {
-		assert.GreaterOrEqual(t, lim.Burst, leaseSize(lim), "a lease never exceeds what a bucket can hold")
+	lim, ok := LimitFor("aws/123456789012/IAM/us-east-1")
+	assert.True(t, ok)
+	assert.Equal(t, awsIAM, lim)
+	assert.GreaterOrEqual(t, lim.Burst, leaseSize(lim), "a lease never exceeds what a bucket can hold")
+	for _, key := range []string{"aws/123456789012/EC2/eu-west-1", "aws/123456789012/S3/eu-west-1", "github/42/core", "oci/t/compute"} {
+		_, ok := LimitFor(key)
+		assert.False(t, ok, "%s is paced", key)
 	}
 }

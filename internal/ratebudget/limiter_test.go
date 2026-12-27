@@ -67,12 +67,12 @@ func (s *memStore) Spend(_ context.Context, key string, lim Limit, want float64,
 	return granted, wait, nil
 }
 
-const ec2Key = "aws/123456789012/EC2/eu-west-1"
+const iamKey = "aws/123456789012/IAM/us-east-1"
 
 // Two workers drawing on one key share its budget: together they take no
 // longer than one worker alone would at the full rate, and no shorter.
 func TestLimiter_WorkersShareOneBudget(t *testing.T) {
-	lim := LimitFor(ec2Key)
+	lim, _ := LimitFor(iamKey)
 	const calls = 400
 	elapsed := func(shared bool) time.Duration {
 		clock := newFakeClock()
@@ -88,7 +88,7 @@ func TestLimiter_WorkersShareOneBudget(t *testing.T) {
 			if i%2 == 1 {
 				w = b
 			}
-			require.NoError(t, w.Wait(context.Background(), ec2Key))
+			require.NoError(t, w.Wait(context.Background(), iamKey))
 		}
 		return clock.Now().Sub(start)
 	}
@@ -101,7 +101,7 @@ func TestLimiter_WorkersShareOneBudget(t *testing.T) {
 // However the workers interleave, what the shared bucket granted never
 // exceeds its burst plus its rate over the time that passed.
 func TestLimiter_ConcurrentWorkersNeverExceedTheBudget(t *testing.T) {
-	lim := LimitFor(ec2Key)
+	lim, _ := LimitFor(iamKey)
 	clock := newFakeClock()
 	start := clock.Now()
 	store := newMemStore()
@@ -117,7 +117,7 @@ func TestLimiter_ConcurrentWorkersNeverExceedTheBudget(t *testing.T) {
 				}
 			}()
 			for range 100 {
-				if err := l.Wait(context.Background(), ec2Key); err != nil {
+				if err := l.Wait(context.Background(), iamKey); err != nil {
 					t.Errorf("Wait: %v", err)
 					return
 				}
@@ -126,7 +126,7 @@ func TestLimiter_ConcurrentWorkersNeverExceedTheBudget(t *testing.T) {
 	}
 	wg.Wait()
 	store.mu.Lock()
-	granted := store.granted[ec2Key]
+	granted := store.granted[iamKey]
 	store.mu.Unlock()
 	assert.GreaterOrEqual(t, granted, 600.0)
 	assert.LessOrEqual(t, granted, lim.Burst+clock.Now().Sub(start).Seconds()*lim.Rate+1e-6)
@@ -137,12 +137,12 @@ func TestLimiter_PauseHoldsOtherWorkersOff(t *testing.T) {
 	clock := newFakeClock()
 	store := newMemStore()
 	a, b := NewWithClock(store, clock), NewWithClock(store, clock)
-	require.NoError(t, b.Wait(context.Background(), ec2Key))
+	require.NoError(t, b.Wait(context.Background(), iamKey))
 	until := clock.Now().Add(7 * time.Second)
-	a.Pause(context.Background(), ec2Key, until)
-	require.NoError(t, b.Wait(context.Background(), ec2Key), "a token b leased before the pause is dropped only by the pausing worker")
-	for range int(leaseSize(LimitFor(ec2Key))) {
-		require.NoError(t, b.Wait(context.Background(), ec2Key))
+	a.Pause(context.Background(), iamKey, until)
+	require.NoError(t, b.Wait(context.Background(), iamKey), "a token b leased before the pause is dropped only by the pausing worker")
+	for range int(leaseSize(awsIAM)) {
+		require.NoError(t, b.Wait(context.Background(), iamKey))
 	}
 	assert.False(t, clock.Now().Before(until), "b waited out a's pause once its own lease was spent")
 }
@@ -152,17 +152,17 @@ func TestLimiter_PauseHoldsOtherWorkersOff(t *testing.T) {
 func TestLimiter_WaitPastTheDeadlineIsARateBudgetError(t *testing.T) {
 	clock := newFakeClock()
 	l := NewWithClock(newMemStore(), clock)
-	l.Pause(context.Background(), ec2Key, clock.Now().Add(time.Hour))
+	l.Pause(context.Background(), iamKey, clock.Now().Add(time.Hour))
 	ctx, cancel := context.WithDeadline(context.Background(), clock.Now().Add(time.Minute))
 	defer cancel()
-	err := l.Wait(ctx, ec2Key)
+	err := l.Wait(ctx, iamKey)
 	require.ErrorIs(t, err, collect.ErrRateBudget)
 }
 
 // A store that cannot be read leaves each worker on a bucket of its own at
 // the same limit: still paced, never unlimited.
 func TestLimiter_StoreFailureFallsBackToALocalBucket(t *testing.T) {
-	lim := LimitFor(ec2Key)
+	lim, _ := LimitFor(iamKey)
 	clock := newFakeClock()
 	start := clock.Now()
 	store := newMemStore()
@@ -170,7 +170,7 @@ func TestLimiter_StoreFailureFallsBackToALocalBucket(t *testing.T) {
 	l := NewWithClock(store, clock)
 	const calls = 200
 	for range calls {
-		require.NoError(t, l.Wait(context.Background(), ec2Key))
+		require.NoError(t, l.Wait(context.Background(), iamKey))
 	}
 	floor := time.Duration((calls - lim.Burst - leaseSize(lim)) / lim.Rate * float64(time.Second))
 	assert.GreaterOrEqual(t, clock.Now().Sub(start), floor)

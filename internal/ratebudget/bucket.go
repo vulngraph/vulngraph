@@ -51,5 +51,12 @@ func Spend(s State, lim Limit, want float64, pause, now time.Time) (next State, 
 	if lim.Rate <= 0 {
 		return next, 0, time.Hour
 	}
-	return next, 0, time.Duration((1 - next.Tokens) / lim.Rate * float64(time.Second))
+	// Rounded up, and never below a millisecond: a float remainder just
+	// under one token would otherwise round to no wait at all, and a caller
+	// would spin without time passing.
+	wait = time.Duration(math.Ceil((1 - next.Tokens) / lim.Rate * float64(time.Second)))
+	return next, 0, max(wait, minWait)
 }
+
+// minWait is the shortest wait Spend names.
+const minWait = time.Millisecond

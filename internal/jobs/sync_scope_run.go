@@ -27,6 +27,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -165,12 +166,32 @@ func (w *SyncWorker) waitForScopeRun(ctx context.Context, connectorID string) er
 	if w.scopeRuns == nil {
 		return nil
 	}
-	open, err := w.scopeRuns.OpenRun(ctx, connectorID)
+	jobs, err := riverScopeJobs(ctx)
+	if err != nil {
+		jobs = nil
+	}
+	return waitForRun(ctx, w.scopeRuns, jobs, connectorID)
+}
+
+// waitForRun snoozes while connectorID has a run whose coordinator River
+// still holds. A run whose coordinator is gone (cancelled, discarded, a close
+// that failed) is closed instead, so it cannot hold refreshes off until the
+// connector's next sync. Without a River client the run is taken as live.
+func waitForRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, connectorID string) error {
+	open, err := store.OpenRun(ctx, connectorID)
 	if err != nil {
 		return fmt.Errorf("waitForScopeRun: %w", err)
 	}
-	if open != nil {
+	if open == nil {
+		return nil
+	}
+	if jobs == nil || jobAlive(ctx, jobs, open.ID) {
 		return river.JobSnooze(scopePoll)
+	}
+	log.FromContext(ctx).Warn().Int64("abandoned_run", open.ID).Str("connector_id", connectorID).
+		Msg("sync: closing a split run whose coordinator is gone, so the refresh can run")
+	if err := store.CloseRun(ctx, open.ID); err != nil {
+		return fmt.Errorf("waitForScopeRun: %w", err)
 	}
 	return nil
 }
@@ -346,6 +367,16 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		cut = append(cut, u.Scopes...)
 	}
 	phases.collect = time.Since(run.StartedAt)
+	if len(parts) == 0 && len(failures) == 0 {
+		// No unit got to run before the budget ended (the sync lane was full,
+		// a worker was lost): nothing was read, and nothing failed. That is a
+		// deferral, recorded nowhere, not a sync error; the run is closed so
+		// the retry plans a fresh one.
+		if err := store.CloseRun(ctx, run.ID); err != nil {
+			return collect.Result{}, "", fmt.Errorf("collectScopeRun: %w", err)
+		}
+		return collect.Result{}, "", fmt.Errorf("collectScopeRun: no scope job ran within the run's budget (%d scopes): %w", len(cut), worklimit.ErrDeferred)
+	}
 	if len(parts) == 0 {
 		return collect.Result{}, "", fmt.Errorf("no scope of the split sync reported: %s", strings.Join(append(failures, fmt.Sprintf("%d scopes cut by the run's budget", len(cut))), "; "))
 	}
@@ -354,6 +385,7 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		return collect.Result{}, "", fmt.Errorf("collectScopeRun: join: %w", err)
 	}
 	holdUnread(&res, unread)
+	cut = append(cut, unstampCut(&res)...)
 	if len(failures) > 0 {
 		res.BudgetOnly = false
 		res.PartialReasons = append(res.PartialReasons, failures...)
@@ -364,6 +396,24 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		note = budgetNote(run.Deadline.Sub(run.StartedAt).Round(time.Second), cut)
 	}
 	return res, note, nil
+}
+
+// unstampCut takes out of ReadScopes the scopes a part both read and left
+// unread, and returns them. A single-job sweep stamps the scope that led it
+// read even when its deadline cut it, so it cannot lead, and starve, every
+// sweep after; a unit's scope always leads its own unit, and has a job of its
+// own, so there the stamp would only hide the cut: the scope would lose its
+// place at the front of the next run and a change probe would skip what it
+// never read. It is cut by the budget, and the note says so.
+func unstampCut(res *collect.Result) []string {
+	var cut []string
+	for _, s := range res.ReadScopes {
+		if slices.Contains(res.UnreadScopes, s) && !slices.Contains(res.UnreachableScopes, s) {
+			cut = append(cut, s)
+		}
+	}
+	res.ReadScopes = slices.DeleteFunc(res.ReadScopes, func(s string) bool { return slices.Contains(cut, s) })
+	return cut
 }
 
 // maxUnitErrorText bounds a unit's error in the connector's note.

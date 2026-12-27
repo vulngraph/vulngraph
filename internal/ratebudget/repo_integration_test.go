@@ -24,10 +24,10 @@ func TestPGStore_WorkersShareOneBucket(t *testing.T) {
 	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	key := "aws/it-" + time.Now().Format("150405.000000") + "/EC2/eu-west-1"
+	key := "aws/it-" + time.Now().Format("150405.000000") + "/IAM/us-east-1"
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM api_rate_budgets WHERE key = $1", key) })
 
-	lim := LimitFor(key)
+	lim, _ := LimitFor(key)
 	clock := newFakeClock()
 	start := clock.Now()
 	store := NewPGStore(pool)

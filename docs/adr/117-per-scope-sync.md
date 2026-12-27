@@ -44,8 +44,16 @@ instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12
    its claims exist; its scopes are unread, the sweep is partial, and a failure is never a budget.
    `holdUnread` enforces that after `Join` whatever the collector did: it adds the unread scopes,
    takes them out of `ReadScopes` and drops any claim on them (`Result.DropCompleteIn`, the one
-   remover beside `MarkCompleteFor`). Units cut by the run's budget get the budget note a cut
-   collection gets, so the existing backlog and stuck-scope accounting applies to them.
+   remover beside `MarkCompleteFor`; AWS global services, which claim under `global/`, are mapped
+   to it in AWS `join`). Units cut by the run's budget get the budget note a cut collection gets,
+   so the existing backlog and stuck-scope accounting applies to them. So does a scope its own
+   unit's deadline cut: a single-job sweep stamps its leading scope read even when cut, so it cannot
+   starve the scopes behind it, but a unit's scope always leads its unit and has a job of its own,
+   so the coordinator leaves it unstamped (`unstampCut`) and it leads the next run. A unit that
+   failed, or whose attempt failed and was waiting on its retry when the budget ended, is a failure
+   with its recorded error, never a cut. A run in which no unit got to run before its budget ended
+   read nothing and failed nothing: it is a capacity deferral, recorded nowhere, and the run is
+   closed so the retry plans afresh.
 4. **Leases and rescue.** A unit's lease is its job's 15-minute timeout. A unit job killed mid-read
    is rescued after 21 minutes (`shortRescueKinds`), when its lease has run out and the retry takes
    the unit over; the dead attempt's late result is not recorded. A unit whose job River discarded
@@ -59,17 +67,25 @@ instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12
    light work that queued after them, which waits for headroom, so a run's unit jobs cannot starve an
    advisory refresh. While one runs, a unit job without headroom is deferred; a unit still deferred
    when the run's budget ends is cut like any unread scope and leads the next run.
-   A coordinator that waits holds no worker slot. A
-   security-group refresh waits while its connector has a run in flight, so a run's older reads
-   never publish after the refresh.
-6. **Shared rate budgets.** `collect.RateBudget` is a token bucket per key in Postgres
-   (`api_rate_budgets`), shared by every worker: `aws/<account>/<service>/<region>` (AWS throttles
-   per account, Region and API) and `github/<installation>/<core|graphql>`. A process leases a
-   quarter-second of tokens per round trip. Every AWS call attempt, retries included, draws on it
-   (an SDK middleware inside the retry loop), and a throttle answer pauses the key for every caller.
-   A wait past the collection deadline fails the call as a throttle, which the sweep notes name as
-   a partial cause. A store that cannot be read leaves each worker on its own bucket at the same
-   limit.
+   A coordinator that waits holds no worker slot; each of its 30-second looks passes through the
+   capacity middleware under its connector's held-bytes claim, holding it only for the look. A
+   security-group refresh waits while its connector has a run whose coordinator River still holds,
+   so a run's older reads never publish after the refresh; a run whose coordinator is gone is
+   closed by the refresh instead of holding it off.
+6. **Shared rate budgets, only where jobs share an API.** `collect.RateBudget` is a token bucket per
+   key in Postgres (`api_rate_budgets`), shared by every worker, keyed
+   `aws/<account>/<service>/<region>` (AWS throttles per account, Region and API). Only a split
+   sync's unit jobs draw on it; a single-job sync draws on none, so no sync is slower than before.
+   Units are one per region, so they share a key only for a global API: IAM, which every region's
+   unit calls for the account's instance profiles beside the global unit's IAM reads, is the one
+   key with a budget. Every other key passes straight through, without a Postgres round trip. A
+   budgeted call attempt, retries included, draws on it (an SDK middleware inside the retry loop),
+   and a throttle answer pauses the key for every caller. A wait past the collection deadline fails
+   the call as a throttle, which the sweep notes name as a partial cause. A process leases a
+   quarter-second of tokens per round trip, runs at most four bucket transactions at once, and asks
+   once per key at a time; a store that cannot be read leaves each worker on its own bucket at the
+   same limit. A provider's key gets a budget once two jobs share it (GitHub's installation token,
+   in the second part of this change).
 7. **Per-scope state** is the existing `connector_scope_reads`: units are planned least recently
    read first, and the scopes a CloudTrail probe named first of all.
 

@@ -69,9 +69,13 @@ func NewWithClock(store Store, clock Clock) *Limiter {
 
 var _ collect.RateBudget = (*Limiter)(nil)
 
-// Wait implements collect.RateBudget.
+// Wait implements collect.RateBudget. A key with no budget (LimitFor) returns
+// at once, without a store round trip.
 func (l *Limiter) Wait(ctx context.Context, key string) error {
-	lim := LimitFor(key)
+	lim, budgeted := LimitFor(key)
+	if !budgeted {
+		return nil
+	}
 	for {
 		if l.takeHeld(key) {
 			return nil
@@ -109,10 +113,14 @@ func (l *Limiter) Wait(ctx context.Context, key string) error {
 // Pause implements collect.RateBudget. The tokens this process holds for key
 // are dropped: they were leased before the provider said to slow down.
 func (l *Limiter) Pause(ctx context.Context, key string, until time.Time) {
+	lim, budgeted := LimitFor(key)
+	if !budgeted {
+		return
+	}
 	l.mu.Lock()
 	delete(l.held, key)
 	l.mu.Unlock()
-	if _, _, err := l.spend(ctx, key, LimitFor(key), 0, until); err != nil {
+	if _, _, err := l.spend(ctx, key, lim, 0, until); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("key", key).Msg("rate budget: pause not recorded")
 	}
 }

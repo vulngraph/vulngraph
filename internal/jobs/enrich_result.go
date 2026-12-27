@@ -50,14 +50,40 @@ func (w *EnrichWorker) prepareEnrichment(ctx context.Context, f finding.Finding,
 	if w.enrichmentFresh(f.Score, cached, cacheHit, fp) {
 		log.FromContext(ctx).Debug().Str("finding_id", f.ID).
 			Msg("enrich skipped — unchanged and fresh")
+		w.recordLegacyKey(ctx, f, cached)
 		return preparedEnrichmentWork{}, true
 	}
 
 	return preparedEnrichmentWork{finding: f, cached: cached, cacheHit: cacheHit, fp: fp, ctxFP: ctxFP, graph: graphCtx, in: in}, false
 }
 
+// keyRecorder stores the scope key of a cache row written before keys were.
+// enrichcache.Service implements it.
+type keyRecorder interface {
+	RecordKey(ctx context.Context, findingID string, k enrichcache.Key, inputFP string) error
+}
+
+// recordLegacyKey stores f's key on a fresh cache row that has none (written
+// before enrich_cache held keys, ADR 116). A scoped bump counts such a row
+// stale, since an unknown key is in every scope, while this gate, which
+// hashes the real key, finds it current: without the key the pass would walk
+// it, skip it here, and never converge. Best-effort: a failed write leaves
+// the row for the next visit.
+func (w *EnrichWorker) recordLegacyKey(ctx context.Context, f finding.Finding, cached enrichcache.Entry) {
+	if !cached.Key.Unknown() {
+		return
+	}
+	r, ok := w.cache.(keyRecorder)
+	if !ok {
+		return
+	}
+	if err := r.RecordKey(ctx, f.ID, keyOf(f), cached.InputFP); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("finding_id", f.ID).Msg("enrich: recording a cached row's key failed")
+	}
+}
+
 func (w *EnrichWorker) enrichmentFresh(score uint8, cached enrichcache.Entry, hit bool, fp string) bool {
-	return score > 0 && hit && cached.InputFP == fp && w.clock().Sub(cached.EnrichedAt) < w.backstop()
+	return score > 0 && hit && cached.InputFP == fp && w.clock().Sub(cached.EnrichedAt) < w.backstopFor(cached.FindingID)
 }
 
 // logicOnlyStale reports a finding whose stored verdict misses the change-gate
@@ -70,7 +96,7 @@ func (w *EnrichWorker) enrichmentFresh(score uint8, cached enrichcache.Entry, hi
 // never logic-only.
 func (w *EnrichWorker) logicOnlyStale(score uint8, cached enrichcache.Entry, hit bool, fp, ctxFP string) bool {
 	return score > 0 && hit && cached.InputFP != "" && !enrichcache.IsPendingBatch(cached.InputFP) &&
-		cached.InputFP != fp && cached.ContextFP == ctxFP && w.clock().Sub(cached.EnrichedAt) < w.backstop()
+		cached.InputFP != fp && cached.ContextFP == ctxFP && w.clock().Sub(cached.EnrichedAt) < w.backstopFor(cached.FindingID)
 }
 
 // storedFingerprints are the fingerprints to record for an enrichment. fp and
@@ -116,7 +142,7 @@ func (w *EnrichWorker) finishEnrichment(ctx context.Context, p preparedEnrichmen
 	//     because graph context the fingerprint cannot see moved.
 	versionOnlyNoOp := cacheHit && cached.InputFP != "" && !enrichcache.IsPendingBatch(cached.InputFP) && cached.InputFP != fp && contextUnchanged &&
 		cached.ScoreBand == string(score.Band) &&
-		w.clock().Sub(cached.EnrichedAt) < w.backstop()
+		w.clock().Sub(cached.EnrichedAt) < w.backstopFor(f.ID)
 	inputsChanged := !cacheHit || cached.InputFP != fp
 
 	// Record the fingerprint so the next sweep over this unchanged finding is a
@@ -128,8 +154,9 @@ func (w *EnrichWorker) finishEnrichment(ctx context.Context, p preparedEnrichmen
 			InputFP:    storedFP,
 			ContextFP:  storedCtxFP,
 			ScoreBand:  string(score.Band),
-			EnrichedAt: w.cacheStamp(score),
+			EnrichedAt: w.cacheStamp(f.ID, score),
 			Graph:      graphCtx,
+			Key:        keyOf(f),
 		}
 		if err := w.cache.Put(ctx, entry); err != nil {
 			log.FromContext(ctx).Error().Err(err).Str("finding_id", f.ID).

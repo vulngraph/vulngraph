@@ -155,12 +155,7 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider,
 		// hiccup never mislabels something "safe".
 		return fixSafety{}
 	}
-	measure := asset.MeasureDependents(seed, deps, true)
-	if seed.ID == "" {
-		// Not in the inventory: nothing could have pointed at it, so an empty
-		// read measures nothing (the finding context's blastNotInGraph).
-		measure.Known, measure.LowerBound = false, false
-	}
+	measure := dependentsOf(seed, deps)
 	dependents := measure.Count
 
 	// Same fail-open discipline as the deps read above: an exposed-edge lookup
@@ -205,6 +200,20 @@ func assessSafety(ctx context.Context, p FixSafetyProvider, reach ReachProvider,
 	}
 	sig.Class = roleUsageGate(f.ResourceType, seed, sig.Class)
 	return sig
+}
+
+// dependentsOf is the dependents verdict a finding stores (the dependents
+// field, enrichcache.FieldDependents) from its seed and the dependent edges
+// into it. The dependents backfill decides it here too, so the two never
+// disagree on one input.
+func dependentsOf(seed asset.Asset, deps []asset.Edge) asset.DependentsMeasure {
+	measure := asset.MeasureDependents(seed, deps, true)
+	if seed.ID == "" {
+		// Not in the inventory: nothing could have pointed at it, so an empty
+		// read measures nothing (the finding context's blastNotInGraph).
+		measure.Known, measure.LowerBound = false, false
+	}
+	return measure
 }
 
 // exposureFindingType is the check category (finding.Type) of a check whose

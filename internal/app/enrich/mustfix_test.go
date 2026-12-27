@@ -915,7 +915,7 @@ func TestClassifyMustFix_IdentityNotDemotedByNetworkUnreachability(t *testing.T)
 //
 // Same idiom as graphstore's SchemaDDLChecksum: a deliberate pin, not a
 // behavioural assertion. When this fails, decide which happened:
-//   - intended semantics change → bump enrichcache.LogicVersion AND update this
+//   - intended semantics change → append a must_fix Bump to enrichcache.Fields, scoped to what moved, AND update this
 //     constant;
 //   - unintended → you just changed the classifier by accident; fix the code.
 //
@@ -978,8 +978,8 @@ func TestClassifyMustFixDecisionTableIsPinned(t *testing.T) {
 	require.Equal(t, 73728, cases, "decision-table coverage changed — did mustFixInputs gain a field?")
 	require.Equal(t, classifyMustFixPin, got,
 		"classifyMustFix's decision table changed.\n"+
-			"If that was INTENDED: bump the version prefix in enrichcache.Fingerprint (with a changelog\n"+
-			"entry) so the change-gate re-enriches the standing corpus, then set classifyMustFixPin = %q.\n"+
+			"If that was INTENDED: append a must_fix Bump to enrichcache.Fields (ADR 116, with a changelog\n"+
+			"entry) so the findings in its scope are re-scored, then set classifyMustFixPin = %q.\n"+
 			"If it was NOT intended: you have changed classification behaviour by accident.", got)
 }
 
@@ -1005,8 +1005,8 @@ func TestAssessGHASSecretsMustFixIsPinned(t *testing.T) {
 	got := hex.EncodeToString(sum[:])
 	require.Equal(t, ghasLeakDecisionPin, got,
 		"assessGHASSecretsMustFix's decision table changed.\n"+
-			"If that was INTENDED: bump enrichcache.LogicVersion (with a changelog entry on\n"+
-			"enrichcache.Fingerprint) so the standing corpus is re-enriched, then set ghasLeakDecisionPin = %q.\n"+
+			"If that was INTENDED: append a must_fix Bump to enrichcache.Fields (ADR 116, with a changelog\n"+
+			"entry) so the findings in its scope are re-scored, then set ghasLeakDecisionPin = %q.\n"+
 			"If it was NOT intended: you have changed classification behaviour by accident.", got)
 }
 

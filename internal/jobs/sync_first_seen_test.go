@@ -27,9 +27,9 @@ func TestCacheStamp_SweepOutageBacksOff(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	w := &EnrichWorker{now: func() time.Time { return now }}
 	retryAt := func(score enrich.Score) time.Duration {
-		return w.cacheStamp(score).Add(w.backstop()).Sub(now)
+		return w.cacheStamp("f-1", score).Add(w.backstopFor("f-1")).Sub(now)
 	}
-	require.Equal(t, w.backstop(), retryAt(enrich.Score{}), "a measured score rides the backstop")
+	require.Equal(t, w.backstopFor("f-1"), retryAt(enrich.Score{}), "a measured score rides its backstop")
 	require.Equal(t, unmeasuredRetryAfter, retryAt(enrich.Score{Unmeasured: []string{"epss"}}))
 	require.Equal(t, sweepOutageRetryAfter, retryAt(enrich.Score{Unmeasured: []string{"blast_radius"}, AwaitingSweep: []string{"blast_radius"}}))
 	require.Equal(t, unmeasuredRetryAfter, retryAt(enrich.Score{Unmeasured: []string{"blast_radius", "epss"}, AwaitingSweep: []string{"blast_radius"}}),

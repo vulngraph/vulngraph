@@ -545,8 +545,12 @@ outside enrichment.
 
 ## Logic re-scores are budgeted
 
-Bumping the enrichment logic version (`enrichcache.LogicVersion`) changes every finding's
-change-gate fingerprint at once, so every open finding is due a re-score under the new logic. Only one
+Each stored enrichment output has its own logic version ([ADR 116](adr/116-per-field-logic-versions.md)):
+a fix appends a bump to the field whose computation changed (`enrichcache.Fields`), scoped to the
+sources, check ids or types it can move. A bump changes the change-gate fingerprint of only the findings
+in its scope, so only they are due a re-score under the new logic, and a field only a backfill fills
+(`dependents_read`) changes no fingerprint at all. The global `enrichcache.LogicVersion` is frozen at
+`v38`, the baseline of every field. Only one
 producer does that work: the re-enrichment pass on the `reenrich` lane, one round every 5 minutes. The
 drift sweep leaves a finding whose fingerprint missed only because the version moved (its inputs, the
 context fingerprint, are unchanged, and it is inside the `ENRICH_MAX_AGE` backstop) to the pass, and
@@ -574,13 +578,14 @@ fix therefore reaches an idle estate in hours, and a busy one never pays for it 
 **Order.** A pass walks, each walk falling through to the next in the same round when it is empty:
 
 1. the known-exploited findings behind the pass's cutoff;
-2. the bump's hot scope, `enrichcache.LogicVersionHotScope`, declared next to `LogicVersion`: the sources
-   and check ids the change touched. It only orders the pass (every finding is still re-scored), so a
-   scope too narrow costs time, never correctness; it is left empty when the change reaches every
-   source, as v36's does;
+2. the hot scope, `enrichcache.LogicVersionHotScope()`: the sources and check ids of the newest scoped
+   bump of each re-scored field. It only orders the pass;
 3. the stale findings whose stored (old-logic) verdict is in the `page` band, then `high`;
-4. the rest of the corpus by id;
-5. any finding still on an older version (a pod on the old binary during a rolling deploy).
+4. every finding the cache records a re-score is due for (`enrich_cache.field_versions` against the
+   bumps, by id), never the findings no bump reached;
+5. any finding still due (a pod on the old binary during a rolling deploy);
+6. once nothing needs a re-score, each backfilled field's due rows, filled in place at the same rate
+   without a re-score; a row whose checked column moved is admitted for a re-score instead.
 
 The first three walks are small and the most likely to change, so they are admitted at the drift
 priority even while the pending backlog is at 8,000 or more; the corpus walk skips a round there and

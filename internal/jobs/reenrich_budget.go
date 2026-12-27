@@ -150,7 +150,7 @@ func (w *ReenrichWorker) hotScope() enrichcache.HotScope {
 	if w.hot != nil {
 		return *w.hot
 	}
-	return enrichcache.LogicVersionHotScope
+	return enrichcache.LogicVersionHotScope()
 }
 
 // urgentPhases are the walks after the KEV one, in order: the hot scope when

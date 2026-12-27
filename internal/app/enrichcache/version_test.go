@@ -20,22 +20,50 @@ type fakeVersionRepo struct {
 	setTo    []string
 	stale    int
 	staleErr error
-	// logic scripts LogicVersionOf: absent ids are ErrNotFound.
-	logic    map[string]string
+	// logic scripts StoredLogic: absent ids are ErrNotFound.
+	logic    map[string]Stored
+	keys     map[string]Key
 	logicErr error
 	// retriggers records CountRetrigger's versions.
 	retriggers []string
+	// backfill scripts CountBackfill per field; marked records MarkBackfilled.
+	backfill map[Field]int
+	marked   map[int][]string
 }
 
-func (f *fakeVersionRepo) LogicVersionOf(_ context.Context, id string) (string, error) {
+func (f *fakeVersionRepo) StoredLogic(_ context.Context, id string) (Stored, Key, error) {
 	if f.logicErr != nil {
-		return "", f.logicErr
+		return Stored{}, Key{}, f.logicErr
 	}
 	v, ok := f.logic[id]
 	if !ok {
-		return "", ErrNotFound
+		return Stored{}, Key{}, ErrNotFound
 	}
-	return v, nil
+	return v, f.keys[id], nil
+}
+
+func (f *fakeVersionRepo) RecordKey(_ context.Context, id string, k Key, _ string) error {
+	if f.keys == nil {
+		f.keys = map[string]Key{}
+	}
+	f.keys[id] = k
+	return nil
+}
+
+func (f *fakeVersionRepo) CountBackfill(_ context.Context, fl Field) (int, error) {
+	return f.backfill[fl], f.staleErr
+}
+
+func (f *fakeVersionRepo) BackfillIDs(context.Context, Field, string, int) ([]string, error) {
+	return nil, f.staleErr
+}
+
+func (f *fakeVersionRepo) MarkBackfilled(_ context.Context, _ Field, version int, ids []string) error {
+	if f.marked == nil {
+		f.marked = map[int][]string{}
+	}
+	f.marked[version] = append(f.marked[version], ids...)
+	return nil
 }
 
 func (f *fakeVersionRepo) GetSweepProgress(context.Context) (SweepProgress, error) {
@@ -99,7 +127,7 @@ func TestFullPassNeeded(t *testing.T) {
 	}{
 		{
 			name: "same version — corpus already processed, no pass",
-			repo: &fakeVersionRepo{stored: LogicVersion},
+			repo: &fakeVersionRepo{stored: Signature()},
 			want: false,
 		},
 		{
@@ -140,7 +168,7 @@ func TestFullPassNeeded(t *testing.T) {
 func TestMarkFullPassComplete_RecordsDeployedVersion(t *testing.T) {
 	repo := &fakeVersionRepo{stored: "v0"}
 	require.NoError(t, NewService(repo).MarkFullPassComplete(context.Background()))
-	require.Equal(t, []string{LogicVersion}, repo.setTo,
+	require.Equal(t, []string{Signature()}, repo.setTo,
 		"must record the version actually deployed, not the one previously stored")
 }
 
@@ -249,10 +277,14 @@ func TestStaleLogic(t *testing.T) {
 // version is not stale, an older or unrecorded one is, no verdict is a
 // measured never-scored, and a failed read is an error, never "current".
 func TestScoreLogic(t *testing.T) {
-	repo := &fakeVersionRepo{logic: map[string]string{"cur": LogicVersion, "old": "v1", "pre": ""}}
+	repo := &fakeVersionRepo{logic: map[string]Stored{
+		"cur": {Legacy: LogicVersion}, "old": {Legacy: "v1"}, "pre": {Legacy: ""},
+		"vec": {Legacy: LogicVersion, Versions: VersionsFor(Key{})},
+	}}
 	svc := NewService(repo)
 	for id, want := range map[string]ScoreLogic{
 		"cur":   {Version: LogicVersion, Scored: true},
+		"vec":   {Version: LogicVersion, Scored: true},
 		"old":   {Version: "v1", Scored: true, Stale: true},
 		"pre":   {Version: "", Scored: true, Stale: true},
 		"never": {},
@@ -264,10 +296,24 @@ func TestScoreLogic(t *testing.T) {
 	n, err := svc.RecordRetrigger(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	require.Equal(t, []string{LogicVersion}, repo.retriggers, "a restart is counted for the deployed version")
+	require.Equal(t, []string{Signature()}, repo.retriggers, "a restart is counted for the deployed logic")
 	repo.logicErr = errors.New("pg down")
 	_, err = svc.ScoreLogic(t.Context(), "cur")
 	require.Error(t, err)
 	require.True(t, HotScope{}.Empty())
 	require.False(t, HotScope{CheckIDs: []string{"c"}}.Empty())
+}
+
+// A scoped bump makes the score logic stale for the findings in its scope
+// only, and a backfilled field's bump makes no score stale: the score, band
+// and must-fix class it would recompute did not move.
+func TestScoreLogicFollowsTheScopedBump(t *testing.T) {
+	base := Fields
+	stored := Stored{Legacy: LogicVersion}
+	withFields(t, bumped(base, FieldMustFix, threatFix))
+	require.True(t, scoreLogicOf(stored, guardduty).Stale)
+	require.False(t, scoreLogicOf(stored, cspm).Stale)
+	require.True(t, scoreLogicOf(stored, Key{}).Stale, "a finding with no stored key is in every scope")
+	withFields(t, bumped(base, FieldDependents, Scope{All: true}))
+	require.False(t, scoreLogicOf(stored, guardduty).Stale)
 }

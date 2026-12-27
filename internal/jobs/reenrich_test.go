@@ -14,15 +14,11 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 )
 
-// fakePager serves canned pages of finding IDs and records the cutoffs, limits and
-// cursors it was asked about.
+// fakePager serves canned pages of the known-exploited and hot-scope walks and
+// records the cutoffs it was asked about.
 type fakePager struct {
-	pages    [][]string
 	cutoffs  []time.Time
-	limits   []int
-	afterIDs []string
 	err      error
-	calls    int
 	kevPages [][]string
 	kevCalls int
 	// scopedPages scripts the hot-scope walk; scopes records what it was asked.
@@ -55,32 +51,35 @@ func (f *fakePager) OpenScopedIDsBehindCutoff(_ context.Context, cutoff time.Tim
 	return page, f.err
 }
 
-func (f *fakePager) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
-	f.cutoffs = append(f.cutoffs, cutoff)
-	f.limits = append(f.limits, limit)
-	f.afterIDs = append(f.afterIDs, afterID)
-	if f.err != nil {
-		return nil, f.err
-	}
-	i := f.calls
-	f.calls++
-	if i < len(f.pages) {
-		return f.pages[i], nil
-	}
-	return nil, nil
-}
-
 type fakeMarker struct {
 	marked   int
 	err      error
 	stale    int
 	staleErr error
-	// stalePages scripts StaleLogicIDs over every band; staleAfter records its
-	// cursors. bandPages scripts it per urgent band; bands records each call's band.
-	stalePages [][]string
-	staleAfter []string
-	bandPages  map[string][][]string
-	bands      []string
+	// countErr fails StaleLogic alone.
+	countErr error
+	// stalePages scripts StaleLogicIDs over every band (the corpus and stale
+	// walks); staleAfter and staleLimits record its cursors and limits.
+	// corpus, when set, serves sorted ids by cursor and limit instead.
+	// bandPages scripts it per urgent band; bands records each call's band.
+	stalePages  [][]string
+	staleAfter  []string
+	staleLimits []int
+	corpus      []string
+	bandPages   map[string][][]string
+	bands       []string
+	// pending is PendingBackfill's count; backfillPages scripts BackfillIDs
+	// per field; backfillAfter records its cursors; filled records
+	// MarkBackfilled and invalidated InvalidateFingerprints.
+	pending       int
+	pendingErr    error
+	backfillPages map[enrichcache.Field][][]string
+	backfillAfter []string
+	filled        map[string]enrichcache.Key
+	invalidated   []string
+	invalidateErr error
+	// forward, when set, is the enrich cache InvalidateFingerprints clears.
+	forward *fakeEnrichCache
 	// complete is the recorded full pass; retriggers counts RecordRetrigger.
 	complete     bool
 	neededErr    error
@@ -88,9 +87,14 @@ type fakeMarker struct {
 	retriggerErr error
 }
 
-func (f *fakeMarker) StaleLogic(context.Context) (int, error) { return f.stale, f.staleErr }
+func (f *fakeMarker) StaleLogic(context.Context) (int, error) {
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+	return f.stale, f.staleErr
+}
 
-func (f *fakeMarker) StaleLogicIDs(_ context.Context, band, afterID string, _ int) ([]string, error) {
+func (f *fakeMarker) StaleLogicIDs(_ context.Context, band, afterID string, limit int) ([]string, error) {
 	f.bands = append(f.bands, band)
 	if band != "" {
 		pages := f.bandPages[band]
@@ -101,12 +105,50 @@ func (f *fakeMarker) StaleLogicIDs(_ context.Context, band, afterID string, _ in
 		return pages[0], f.staleErr
 	}
 	f.staleAfter = append(f.staleAfter, afterID)
+	f.staleLimits = append(f.staleLimits, limit)
+	if f.corpus != nil {
+		start := 0
+		for start < len(f.corpus) && f.corpus[start] <= afterID {
+			start++
+		}
+		return f.corpus[start:min(start+limit, len(f.corpus))], f.staleErr
+	}
 	if len(f.stalePages) == 0 {
 		return nil, f.staleErr
 	}
 	page := f.stalePages[0]
 	f.stalePages = f.stalePages[1:]
 	return page, f.staleErr
+}
+
+func (f *fakeMarker) PendingBackfill(context.Context) (int, error) { return f.pending, f.pendingErr }
+
+func (f *fakeMarker) BackfillIDs(_ context.Context, field enrichcache.Field, afterID string, _ int) ([]string, error) {
+	f.backfillAfter = append(f.backfillAfter, string(field)+":"+afterID)
+	pages := f.backfillPages[field]
+	if len(pages) == 0 {
+		return nil, nil
+	}
+	f.backfillPages[field] = pages[1:]
+	return pages[0], nil
+}
+
+func (f *fakeMarker) MarkBackfilled(_ context.Context, _ enrichcache.Field, keys map[string]enrichcache.Key) error {
+	if f.filled == nil {
+		f.filled = map[string]enrichcache.Key{}
+	}
+	for id, k := range keys {
+		f.filled[id] = k
+	}
+	return nil
+}
+
+func (f *fakeMarker) InvalidateFingerprints(ctx context.Context, ids []string) error {
+	f.invalidated = append(f.invalidated, ids...)
+	if f.forward != nil {
+		return f.forward.InvalidateFingerprints(ctx, ids)
+	}
+	return f.invalidateErr
 }
 
 func (f *fakeMarker) FullPassNeeded(context.Context) (bool, string, error) {
@@ -127,12 +169,12 @@ func (f *fakeMarker) MarkFullPassComplete(context.Context) error {
 }
 
 // reenrichJob builds a continuation of an in-progress pass — Version matches
-// the currently-deployed LogicVersion, so Work treats it as "continue", not
-// "the version moved on, restart". Tests of the restart behavior itself
-// construct ReenrichAllArgs directly with a mismatched Version.
+// the currently-deployed logic (enrichcache.Signature), so Work treats it as
+// "continue", not "the version moved on, restart". Tests of the restart
+// behavior itself construct ReenrichAllArgs directly with a mismatched Version.
 func reenrichJob(round int, cutoff int64) *river.Job[ReenrichAllArgs] {
 	return &river.Job[ReenrichAllArgs]{
-		Args: ReenrichAllArgs{Round: round, Cutoff: cutoff, Version: enrichcache.LogicVersion, Corpus: true},
+		Args: ReenrichAllArgs{Round: round, Cutoff: cutoff, Version: enrichcache.Signature(), Corpus: true},
 	}
 }
 
@@ -162,10 +204,10 @@ func TestReenrichWorker_StaleLogicAfterTheWalkIsNotConverged(t *testing.T) {
 	marker.stalePages = [][]string{{"f-stale"}}
 	stale := reenrichJob(4, time.Now().Unix())
 	stale.Args.StaleWalk, stale.Args.Restarts = true, 1
-	calls := pager.calls
+	marker.staleAfter = nil
 	require.NoError(t, w.Work(context.Background(), stale))
 	require.Equal(t, []string{""}, marker.staleAfter)
-	require.Equal(t, calls, pager.calls, "a stale walk never walks the whole corpus again")
+	require.Empty(t, pager.cutoffs, "a stale walk never walks the open findings in ClickHouse")
 
 	job := reenrichJob(3, time.Now().Unix())
 	job.Args.Restarts = reenrichMaxRestarts
@@ -215,15 +257,15 @@ func TestReenrichWorker_KEVFindingsFirst(t *testing.T) {
 	pager := &fakePager{kevPages: [][]string{{"kev-1"}}}
 	marker := &fakeMarker{}
 	w := &ReenrichWorker{findings: pager, cache: marker}
-	kev := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.LogicVersion}}
+	kev := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.Signature()}}
 
 	require.NoError(t, w.Work(context.Background(), kev))
 	require.Equal(t, 1, pager.kevCalls)
-	require.Zero(t, pager.calls, "the corpus walk waits for the KEV walk")
+	require.Empty(t, marker.staleAfter, "the corpus walk waits for the KEV walk")
 
 	require.NoError(t, w.Work(context.Background(), kev))
 	require.Equal(t, 2, pager.kevCalls)
-	require.Zero(t, pager.calls)
+	require.Empty(t, marker.staleAfter)
 	require.Zero(t, marker.marked, "an empty KEV walk moves on to the corpus, it is not convergence")
 
 	require.Equal(t, enrichSweepPriority, reenrichInsertParams([]string{"kev-1"}, false)[0].InsertOpts.Priority)
@@ -235,11 +277,16 @@ func TestReenrichWorker_KEVFindingsFirst(t *testing.T) {
 // round 2 and the pass would never terminate.
 func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 	fixed := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	kevJob := func(round int, cutoff int64) *river.Job[ReenrichAllArgs] {
+		job := reenrichJob(round, cutoff)
+		job.Args.Corpus = false
+		return job
+	}
 
 	t.Run("round 0 with no cutoff stamps now", func(t *testing.T) {
 		pager := &fakePager{}
 		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
-		require.NoError(t, w.Work(context.Background(), reenrichJob(0, 0)))
+		require.NoError(t, w.Work(context.Background(), kevJob(0, 0)))
 		require.Equal(t, []time.Time{fixed}, pager.cutoffs)
 	})
 
@@ -247,7 +294,7 @@ func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 		carried := fixed.Add(-2 * time.Hour)
 		pager := &fakePager{}
 		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
-		require.NoError(t, w.Work(context.Background(), reenrichJob(5, carried.Unix())))
+		require.NoError(t, w.Work(context.Background(), kevJob(5, carried.Unix())))
 		require.Len(t, pager.cutoffs, 1)
 		require.True(t, pager.cutoffs[0].Equal(carried),
 			"a later round must target the corpus as of the pass start, not now")
@@ -258,22 +305,27 @@ func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 // larger than the drain rate would rebuild a backlog large enough to exhaust the
 // worker's memory.
 func TestReenrichWorker_PageSizeIsTheChunk(t *testing.T) {
-	pager := &fakePager{}
-	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}}
+	marker := &fakeMarker{}
+	w := &ReenrichWorker{findings: &fakePager{}, cache: marker}
 	require.NoError(t, w.Work(context.Background(), reenrichJob(0, 0)))
-	require.Equal(t, []int{reenrichChunk}, pager.limits)
+	require.Equal(t, []int{reenrichChunk}, marker.staleLimits)
 	require.Less(t, reenrichChunk, reenrichQueueCeiling,
 		"one round must never be able to exceed the queue ceiling on its own")
 }
 
 // A read failure must fail the round so River retries it, NOT report convergence.
 func TestReenrichWorker_PageErrorFailsTheRound(t *testing.T) {
-	pager := &fakePager{err: errors.New("clickhouse down")}
-	marker := &fakeMarker{}
-	w := &ReenrichWorker{findings: pager, cache: marker}
-
+	marker := &fakeMarker{staleErr: errors.New("pg down")}
+	w := &ReenrichWorker{findings: &fakePager{}, cache: marker}
 	require.Error(t, w.Work(context.Background(), reenrichJob(0, 0)))
 	require.Zero(t, marker.marked, "a failed page must never record the corpus as converged")
+
+	kev := reenrichJob(0, 0)
+	kev.Args.Corpus = false
+	marker = &fakeMarker{}
+	w = &ReenrichWorker{findings: &fakePager{err: errors.New("clickhouse down")}, cache: marker}
+	require.Error(t, w.Work(context.Background(), kev))
+	require.Zero(t, marker.marked)
 }
 
 // The backstop exists because rounds terminate on "nothing older than the cutoff": a
@@ -282,13 +334,12 @@ func TestReenrichWorker_PageErrorFailsTheRound(t *testing.T) {
 // has not converged, and claiming otherwise is the exact silent-success failure this
 // mechanism exists to prevent.
 func TestReenrichWorker_RoundBackstopStopsWithoutMarking(t *testing.T) {
-	pager := &fakePager{pages: [][]string{{"f1"}}}
-	marker := &fakeMarker{}
-	w := &ReenrichWorker{findings: pager, cache: marker}
+	marker := &fakeMarker{stalePages: [][]string{{"f1"}}}
+	w := &ReenrichWorker{findings: &fakePager{}, cache: marker}
 
 	require.NoError(t, w.Work(context.Background(), reenrichJob(reenrichMaxRoundsFor(reenrichChunk), 0)))
 	require.Zero(t, marker.marked, "hitting the backstop is not convergence")
-	require.Zero(t, pager.calls, "the backstop must trip before doing more work")
+	require.Empty(t, marker.staleAfter, "the backstop must trip before doing more work")
 }
 
 // The corpus IS converged; only the bookkeeping failed. Replaying the whole pass for
@@ -385,13 +436,13 @@ func TestReenrichSkippedRoundSpendsASkipNotARound(t *testing.T) {
 	cutoff := time.Date(2026, 8, 2, 9, 0, 0, 0, time.UTC)
 	cur := ReenrichAllArgs{
 		Round: 7, Skips: 2, Cutoff: cutoff.Unix(),
-		Version: enrichcache.LogicVersion, AfterID: "id-500",
+		Version: enrichcache.Signature(), AfterID: "id-500",
 	}
 
 	skipped := nextRound(cur, cutoff, true, "")
 	require.Equal(t, 7, skipped.Round, "a skipped round did no work and must not advance the round budget")
 	require.Equal(t, 3, skipped.Skips)
-	require.Equal(t, enrichcache.LogicVersion, skipped.Version, "the version this chain targets must carry forward")
+	require.Equal(t, enrichcache.Signature(), skipped.Version, "the version this chain targets must carry forward")
 	require.Equal(t, "id-500", skipped.AfterID,
 		"a skipped round enqueued nothing, so advancing the walk cursor would silently skip a whole page")
 	require.NotEqual(t, cur, skipped, "the continuation must differ from its parent or ByArgs dedup drops it")
@@ -400,7 +451,7 @@ func TestReenrichSkippedRoundSpendsASkipNotARound(t *testing.T) {
 	require.Equal(t, 8, productive.Round)
 	require.Zero(t, productive.Skips, "a round that drained resets the skip budget")
 	require.Equal(t, cutoff.Unix(), productive.Cutoff)
-	require.Equal(t, enrichcache.LogicVersion, productive.Version, "the version this chain targets must carry forward")
+	require.Equal(t, enrichcache.Signature(), productive.Version, "the version this chain targets must carry forward")
 	require.Equal(t, "id-1650", productive.AfterID, "a productive round advances the walk past its last id")
 }
 
@@ -454,14 +505,14 @@ func TestReenrichPassTerminatesOverAnAllZeroCorpus(t *testing.T) {
 // Skips get their own backstop: without one, "don't burn the round budget" would
 // turn a permanently saturated enrich queue into an immortal job pair.
 func TestReenrichSkipBackstopStopsWithoutMarking(t *testing.T) {
-	pager := &fakePager{pages: [][]string{{"f1"}}}
+	pager := &fakePager{kevPages: [][]string{{"f1"}}}
 	marker := &fakeMarker{}
 	w := &ReenrichWorker{findings: pager, cache: marker}
 
-	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Round: 3, Skips: reenrichMaxSkips, Version: enrichcache.LogicVersion}}
+	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Round: 3, Skips: reenrichMaxSkips, Version: enrichcache.Signature()}}
 	require.NoError(t, w.Work(context.Background(), job))
 	require.Zero(t, marker.marked, "abandoning the pass is not convergence")
-	require.Zero(t, pager.calls, "the backstop must trip before doing more work")
+	require.Zero(t, pager.kevCalls, "the backstop must trip before doing more work")
 
 	require.Greater(t, time.Duration(reenrichMaxSkips)*reenrichRoundDelay, 6*time.Hour,
 		"the skip budget must outlast any transient enrich backlog")
@@ -523,7 +574,7 @@ func TestReenrichWorker_MatchingVersionCarriesCutoffForward(t *testing.T) {
 	w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 
 	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{
-		Round: 5, Cutoff: carried.Unix(), Version: enrichcache.LogicVersion,
+		Round: 5, Cutoff: carried.Unix(), Version: enrichcache.Signature(),
 	}}
 	require.NoError(t, w.Work(context.Background(), job))
 

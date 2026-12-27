@@ -75,20 +75,26 @@ type FingerprintInput struct {
 }
 
 // Fingerprint returns a stable hex sha256 over the canonical serialization of
-// in, prefixed with LogicVersion.
+// in, prefixed with the logic version the finding is scored under
+// (VerdictVersion of its key).
 //
-// Bump LogicVersion whenever the SCORING LOGIC changes, not just the inputs: the
-// new prefix makes the change-driven gate re-enrich every finding once so the
-// new scores take effect. Without a bump, unchanged findings keep their stale
-// cached score, because nothing else would ever recompute the standing corpus.
-// Say in the commit which scoring change the one-time global re-enrich is for.
+// When the SCORING LOGIC changes, not just the inputs, append a Bump to the
+// field whose computation changed (fields.go): the new prefix makes the
+// change-driven gate re-enrich the findings in the bump's scope once, so the
+// new scores take effect, and no others. Without a bump, unchanged findings
+// keep their stale cached score, because nothing else would ever recompute
+// the standing corpus.
 func Fingerprint(in FingerprintInput) string {
 	var b strings.Builder
-	b.WriteString(LogicVersion)
+	b.WriteString(VerdictVersion(in.key()))
 	b.WriteByte('\n')
 	writeFingerprintBody(&b, in)
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+func (in FingerprintInput) key() Key {
+	return Key{Source: in.Source, CheckID: in.CheckID, Type: in.Type}
 }
 
 // ContextFingerprint hashes the same INPUT facts as Fingerprint but WITHOUT the

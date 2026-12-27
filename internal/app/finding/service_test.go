@@ -244,33 +244,12 @@ func (f *fakeRepo) OpenKeysByConnector(_ context.Context, source, connectorID st
 	return out, nil
 }
 
-// OpenIDsBehindCutoff mirrors the real query's contract: open findings only,
-// enriched before the cutoff, ordered by id, starting strictly after afterID,
-// capped at limit. Implemented rather than stubbed so the full-pass termination
-// condition (an empty page means the walk is past the end) is exercised against
-// realistic data — and so the ordering is by id, which is what makes the walk
-// converge even when every candidate shares an enriched_at.
 func (f *fakeRepo) OpenKEVIDsBehindCutoff(context.Context, time.Time, string, int) ([]string, error) {
 	return nil, nil
 }
 
 func (f *fakeRepo) OpenScopedIDsBehindCutoff(context.Context, time.Time, []string, []string, string, int) ([]string, error) {
 	return nil, nil
-}
-
-func (f *fakeRepo) OpenIDsBehindCutoff(_ context.Context, cutoff time.Time, afterID string, limit int) ([]string, error) {
-	var ids []string
-	for _, fnd := range f.stored {
-		if fnd.Resolved() || !fnd.EnrichedAt.Before(cutoff) || fnd.ID <= afterID {
-			continue
-		}
-		ids = append(ids, fnd.ID)
-	}
-	sort.Strings(ids)
-	if limit > 0 && len(ids) > limit {
-		ids = ids[:limit]
-	}
-	return ids, nil
 }
 
 func (f *fakeRepo) CheckQuality(_ context.Context) ([]CheckQuality, int, error) {

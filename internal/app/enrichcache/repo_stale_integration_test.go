@@ -53,10 +53,10 @@ func TestPGRepo_StaleLogicIDsByBand(t *testing.T) {
 	require.Equal(t, []string{prefix + "c"}, mine("high"))
 	require.Equal(t, []string{prefix + "a", prefix + "b", prefix + "c"}, mine(""), "no band lists every stale finding")
 
-	v, err := repo.LogicVersionOf(ctx, prefix+"a")
+	v, _, err := repo.StoredLogic(ctx, prefix+"a")
 	require.NoError(t, err)
-	require.Equal(t, "v0-old", v)
-	_, err = repo.LogicVersionOf(ctx, prefix+"missing")
+	require.Equal(t, Stored{Legacy: "v0-old", Versions: Versions{}}, v)
+	_, _, err = repo.StoredLogic(ctx, prefix+"missing")
 	require.ErrorIs(t, err, ErrNotFound)
 }
 

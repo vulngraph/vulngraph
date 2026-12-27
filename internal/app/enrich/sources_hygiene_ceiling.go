@@ -43,7 +43,7 @@ var hygieneOptimizationChecks = map[string]string{
 	// (internal/checks/cspm_gcp_iam.go); the ceiling keys on its exact ID, so a
 	// rename that misses this map silently stops the ceiling applying.
 	// A ceiling is scoring logic over UNCHANGED finding inputs, so it does not
-	// re-enrich on its own — an enrichcache.LogicVersion bump is required to
+	// re-enrich on its own — a score Bump in enrichcache.Fields is required to
 	// apply it to the standing corpus.
 	"gcp-sa-user-managed-key": "standing-credential hygiene — rotate or migrate to keyless auth; a CONFIRMED leaked key is gcp-sa-key-exposed, which is deliberately not capped",
 	// The privilege-aware dormancy and key checks grade HIGHER than their plain

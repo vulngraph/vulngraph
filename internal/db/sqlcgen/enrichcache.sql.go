@@ -10,16 +10,63 @@ import (
 	"time"
 )
 
-const countStaleLogicEnrichCache = `-- name: CountStaleLogicEnrichCache :one
-SELECT count(*) FROM enrich_cache
-WHERE input_fp <> '' AND logic_version <> $1::text
+const countBackfillEnrichCache = `-- name: CountBackfillEnrichCache :one
+SELECT count(*) FROM enrich_cache c
+WHERE c.input_fp <> '' AND c.logic_version = $1::text AND EXISTS (
+    SELECT 1 FROM (
+        SELECT b.field, max(b.version) AS want, bool_or(b.baseline) AS baseline
+        FROM jsonb_to_recordset($2::jsonb) AS b(field text, version int, baseline bool, every bool, sources text[], check_ids text[], types text[])
+        WHERE b.every OR c.source = '' OR c.source = ANY(b.sources) OR c.check_id = ANY(b.check_ids) OR c.finding_type = ANY(b.types)
+        GROUP BY b.field
+    ) w
+    WHERE coalesce((c.field_versions ->> w.field)::int,
+                   CASE WHEN c.field_versions = '{}'::jsonb AND w.baseline THEN 1 ELSE 0 END) <> w.want)
 `
 
+type CountBackfillEnrichCacheParams struct {
+	LogicVersion string
+	Bumps        []byte
+}
+
+// Cached entries of open findings on the current global @logic_version whose
+// version of a backfilled field in @bumps is not the one their key is
+// computed under now: the rows a backfill of that field still has to fill.
+// A row on another global version is re-scored instead (StaleLogic).
+func (q *Queries) CountBackfillEnrichCache(ctx context.Context, arg CountBackfillEnrichCacheParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countBackfillEnrichCache, arg.LogicVersion, arg.Bumps)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countStaleLogicEnrichCache = `-- name: CountStaleLogicEnrichCache :one
+SELECT count(*) FROM enrich_cache c
+WHERE c.input_fp <> '' AND (c.logic_version <> $1::text OR EXISTS (
+    SELECT 1 FROM (
+        SELECT b.field, max(b.version) AS want, bool_or(b.baseline) AS baseline
+        FROM jsonb_to_recordset($2::jsonb) AS b(field text, version int, baseline bool, every bool, sources text[], check_ids text[], types text[])
+        WHERE b.every OR c.source = '' OR c.source = ANY(b.sources) OR c.check_id = ANY(b.check_ids) OR c.finding_type = ANY(b.types)
+        GROUP BY b.field
+    ) w
+    WHERE coalesce((c.field_versions ->> w.field)::int,
+                   CASE WHEN c.field_versions = '{}'::jsonb AND w.baseline THEN 1 ELSE 0 END) <> w.want))
+`
+
+type CountStaleLogicEnrichCacheParams struct {
+	LogicVersion string
+	Bumps        []byte
+}
+
 // Cached entries of open findings (a fingerprint: a resolved or vanished
-// finding's is cleared) whose verdict was computed under another LogicVersion
-// than @logic_version, however long ago.
-func (q *Queries) CountStaleLogicEnrichCache(ctx context.Context, logicVersion string) (int64, error) {
-	row := q.db.QueryRow(ctx, countStaleLogicEnrichCache, logicVersion)
+// finding's is cleared) whose verdict was computed under another global
+// @logic_version, or under a version of some field in @bumps other than the
+// one the finding's key is computed under now (ADR 116). @bumps is every
+// bump of the fields counted (enrichcache bumpsJSON); a field's version for
+// a row is the newest bump whose scope matches the row's key, and an empty
+// key (a row written before keys were) matches every scope. A row written
+// before per-field versions ('{}') holds version 1 of every baseline field.
+func (q *Queries) CountStaleLogicEnrichCache(ctx context.Context, arg CountStaleLogicEnrichCacheParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countStaleLogicEnrichCache, arg.LogicVersion, arg.Bumps)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -37,7 +84,7 @@ func (q *Queries) DeleteFindingAlertStates(ctx context.Context, findingIds []str
 }
 
 const getEnrichCache = `-- name: GetEnrichCache :one
-SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version FROM enrich_cache WHERE finding_id = $1
+SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version, field_versions, source, check_id, finding_type FROM enrich_cache WHERE finding_id = $1
 `
 
 func (q *Queries) GetEnrichCache(ctx context.Context, findingID string) (EnrichCache, error) {
@@ -53,21 +100,41 @@ func (q *Queries) GetEnrichCache(ctx context.Context, findingID string) (EnrichC
 		&i.GraphPrivesc,
 		&i.GraphReach,
 		&i.LogicVersion,
+		&i.FieldVersions,
+		&i.Source,
+		&i.CheckID,
+		&i.FindingType,
 	)
 	return i, err
 }
 
 const getEnrichLogicVersion = `-- name: GetEnrichLogicVersion :one
-SELECT logic_version FROM enrich_cache WHERE finding_id = $1::text
+SELECT logic_version, field_versions, source, check_id, finding_type
+FROM enrich_cache WHERE finding_id = $1::text
 `
 
-// The logic version a finding's stored verdict was computed under (” when it
-// predates versions being recorded). No row: never scored.
-func (q *Queries) GetEnrichLogicVersion(ctx context.Context, findingID string) (string, error) {
+type GetEnrichLogicVersionRow struct {
+	LogicVersion  string
+	FieldVersions []byte
+	Source        string
+	CheckID       string
+	FindingType   string
+}
+
+// The logic a finding's stored verdict was computed under: the global
+// version (” when it predates versions being recorded), the per-field
+// versions and the key they are matched on. No row: never scored.
+func (q *Queries) GetEnrichLogicVersion(ctx context.Context, findingID string) (GetEnrichLogicVersionRow, error) {
 	row := q.db.QueryRow(ctx, getEnrichLogicVersion, findingID)
-	var logic_version string
-	err := row.Scan(&logic_version)
-	return logic_version, err
+	var i GetEnrichLogicVersionRow
+	err := row.Scan(
+		&i.LogicVersion,
+		&i.FieldVersions,
+		&i.Source,
+		&i.CheckID,
+		&i.FindingType,
+	)
+	return i, err
 }
 
 const getFindingAlertState = `-- name: GetFindingAlertState :one
@@ -98,28 +165,34 @@ func (q *Queries) InvalidateEnrichFingerprints(ctx context.Context, findingIds [
 	return err
 }
 
-const listStaleLogicEnrichCache = `-- name: ListStaleLogicEnrichCache :many
-SELECT finding_id FROM enrich_cache
-WHERE input_fp <> '' AND logic_version <> $1::text AND finding_id > $2::text
-  AND ($3::text = '' OR score_band = $3::text)
-ORDER BY finding_id
+const listBackfillEnrichCache = `-- name: ListBackfillEnrichCache :many
+SELECT c.finding_id FROM enrich_cache c
+WHERE c.input_fp <> '' AND c.logic_version = $1::text AND c.finding_id > $2::text AND EXISTS (
+    SELECT 1 FROM (
+        SELECT b.field, max(b.version) AS want, bool_or(b.baseline) AS baseline
+        FROM jsonb_to_recordset($3::jsonb) AS b(field text, version int, baseline bool, every bool, sources text[], check_ids text[], types text[])
+        WHERE b.every OR c.source = '' OR c.source = ANY(b.sources) OR c.check_id = ANY(b.check_ids) OR c.finding_type = ANY(b.types)
+        GROUP BY b.field
+    ) w
+    WHERE coalesce((c.field_versions ->> w.field)::int,
+                   CASE WHEN c.field_versions = '{}'::jsonb AND w.baseline THEN 1 ELSE 0 END) <> w.want)
+ORDER BY c.finding_id
 LIMIT $4::int
 `
 
-type ListStaleLogicEnrichCacheParams struct {
+type ListBackfillEnrichCacheParams struct {
 	LogicVersion string
 	AfterID      string
-	Band         string
+	Bumps        []byte
 	Lim          int32
 }
 
-// The ids CountStaleLogicEnrichCache counts, in id order after @after_id;
-// with a @band, only those whose stored verdict is in that score band.
-func (q *Queries) ListStaleLogicEnrichCache(ctx context.Context, arg ListStaleLogicEnrichCacheParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listStaleLogicEnrichCache,
+// The ids CountBackfillEnrichCache counts, in id order after @after_id.
+func (q *Queries) ListBackfillEnrichCache(ctx context.Context, arg ListBackfillEnrichCacheParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listBackfillEnrichCache,
 		arg.LogicVersion,
 		arg.AfterID,
-		arg.Band,
+		arg.Bumps,
 		arg.Lim,
 	)
 	if err != nil {
@@ -138,6 +211,93 @@ func (q *Queries) ListStaleLogicEnrichCache(ctx context.Context, arg ListStaleLo
 		return nil, err
 	}
 	return items, nil
+}
+
+const listStaleLogicEnrichCache = `-- name: ListStaleLogicEnrichCache :many
+SELECT c.finding_id FROM enrich_cache c
+WHERE c.input_fp <> '' AND c.finding_id > $1::text
+  AND ($2::text = '' OR c.score_band = $2::text)
+  AND (c.logic_version <> $3::text OR EXISTS (
+    SELECT 1 FROM (
+        SELECT b.field, max(b.version) AS want, bool_or(b.baseline) AS baseline
+        FROM jsonb_to_recordset($4::jsonb) AS b(field text, version int, baseline bool, every bool, sources text[], check_ids text[], types text[])
+        WHERE b.every OR c.source = '' OR c.source = ANY(b.sources) OR c.check_id = ANY(b.check_ids) OR c.finding_type = ANY(b.types)
+        GROUP BY b.field
+    ) w
+    WHERE coalesce((c.field_versions ->> w.field)::int,
+                   CASE WHEN c.field_versions = '{}'::jsonb AND w.baseline THEN 1 ELSE 0 END) <> w.want))
+ORDER BY c.finding_id
+LIMIT $5::int
+`
+
+type ListStaleLogicEnrichCacheParams struct {
+	AfterID      string
+	Band         string
+	LogicVersion string
+	Bumps        []byte
+	Lim          int32
+}
+
+// The ids CountStaleLogicEnrichCache counts, in id order after @after_id;
+// with a @band, only those whose stored verdict is in that score band.
+func (q *Queries) ListStaleLogicEnrichCache(ctx context.Context, arg ListStaleLogicEnrichCacheParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStaleLogicEnrichCache,
+		arg.AfterID,
+		arg.Band,
+		arg.LogicVersion,
+		arg.Bumps,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var finding_id string
+		if err := rows.Scan(&finding_id); err != nil {
+			return nil, err
+		}
+		items = append(items, finding_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markBackfilledEnrichCache = `-- name: MarkBackfilledEnrichCache :execrows
+UPDATE enrich_cache SET field_versions = jsonb_set(
+        CASE WHEN field_versions = '{}'::jsonb THEN $1::jsonb ELSE field_versions END,
+        ARRAY[$2::text], to_jsonb($3::int))
+WHERE finding_id = ANY($4::text[]) AND logic_version = $5::text
+`
+
+type MarkBackfilledEnrichCacheParams struct {
+	Baseline     []byte
+	Field        string
+	Version      int32
+	FindingIds   []string
+	LogicVersion string
+}
+
+// Records that a backfill filled @field at @version for each finding. A row
+// written before per-field versions ('{}') first takes the @baseline vector
+// it implicitly holds, so its other fields keep reading version 1. A row a
+// re-score rewrote since holds that version already; a row on another global
+// version is left for the re-score.
+func (q *Queries) MarkBackfilledEnrichCache(ctx context.Context, arg MarkBackfilledEnrichCacheParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markBackfilledEnrichCache,
+		arg.Baseline,
+		arg.Field,
+		arg.Version,
+		arg.FindingIds,
+		arg.LogicVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const pruneFindingAlertStates = `-- name: PruneFindingAlertStates :execrows
@@ -160,31 +320,79 @@ func (q *Queries) PruneFindingAlertStates(ctx context.Context, olderThan time.Ti
 	return result.RowsAffected(), nil
 }
 
+const recordEnrichCacheKey = `-- name: RecordEnrichCacheKey :execrows
+UPDATE enrich_cache SET source = $1::text, check_id = $2::text, finding_type = $3::text,
+    field_versions = (CASE WHEN field_versions = '{}'::jsonb THEN $4::jsonb ELSE field_versions END) || $5::jsonb
+WHERE finding_id = $6::text AND source = '' AND input_fp = $7::text AND logic_version = $8::text
+`
+
+type RecordEnrichCacheKeyParams struct {
+	Source       string
+	CheckID      string
+	FindingType  string
+	Baseline     []byte
+	Verdict      []byte
+	FindingID    string
+	InputFp      string
+	LogicVersion string
+}
+
+// Stores the key of a row written before keys were (source ”), when the
+// change gate has just found its verdict current: its fingerprint still
+// matches @input_fp, so its re-scored fields are at the @verdict versions
+// its key is computed under. A row written before per-field versions ('{}')
+// first takes the @baseline vector it implicitly holds.
+func (q *Queries) RecordEnrichCacheKey(ctx context.Context, arg RecordEnrichCacheKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordEnrichCacheKey,
+		arg.Source,
+		arg.CheckID,
+		arg.FindingType,
+		arg.Baseline,
+		arg.Verdict,
+		arg.FindingID,
+		arg.InputFp,
+		arg.LogicVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertEnrichCache = `-- name: UpsertEnrichCache :exec
 INSERT INTO enrich_cache (finding_id, input_fp, context_fp, score_band, enriched_at,
-                          graph_exposed, graph_privesc, graph_reach, logic_version)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                          graph_exposed, graph_privesc, graph_reach, logic_version,
+                          field_versions, source, check_id, finding_type)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (finding_id) DO UPDATE SET
-    logic_version = EXCLUDED.logic_version,
-    input_fp      = EXCLUDED.input_fp,
-    context_fp    = EXCLUDED.context_fp,
-    score_band    = EXCLUDED.score_band,
-    enriched_at   = EXCLUDED.enriched_at,
-    graph_exposed = EXCLUDED.graph_exposed,
-    graph_privesc = EXCLUDED.graph_privesc,
-    graph_reach   = EXCLUDED.graph_reach
+    logic_version  = EXCLUDED.logic_version,
+    field_versions = EXCLUDED.field_versions,
+    source         = EXCLUDED.source,
+    check_id       = EXCLUDED.check_id,
+    finding_type   = EXCLUDED.finding_type,
+    input_fp       = EXCLUDED.input_fp,
+    context_fp     = EXCLUDED.context_fp,
+    score_band     = EXCLUDED.score_band,
+    enriched_at    = EXCLUDED.enriched_at,
+    graph_exposed  = EXCLUDED.graph_exposed,
+    graph_privesc  = EXCLUDED.graph_privesc,
+    graph_reach    = EXCLUDED.graph_reach
 `
 
 type UpsertEnrichCacheParams struct {
-	FindingID    string
-	InputFp      string
-	ContextFp    string
-	ScoreBand    string
-	EnrichedAt   time.Time
-	GraphExposed string
-	GraphPrivesc string
-	GraphReach   string
-	LogicVersion string
+	FindingID     string
+	InputFp       string
+	ContextFp     string
+	ScoreBand     string
+	EnrichedAt    time.Time
+	GraphExposed  string
+	GraphPrivesc  string
+	GraphReach    string
+	LogicVersion  string
+	FieldVersions []byte
+	Source        string
+	CheckID       string
+	FindingType   string
 }
 
 func (q *Queries) UpsertEnrichCache(ctx context.Context, arg UpsertEnrichCacheParams) error {
@@ -198,6 +406,10 @@ func (q *Queries) UpsertEnrichCache(ctx context.Context, arg UpsertEnrichCachePa
 		arg.GraphPrivesc,
 		arg.GraphReach,
 		arg.LogicVersion,
+		arg.FieldVersions,
+		arg.Source,
+		arg.CheckID,
+		arg.FindingType,
 	)
 	return err
 }

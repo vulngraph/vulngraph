@@ -20,7 +20,8 @@ func (r *PGRepo) GetBatch(ctx context.Context, ids []string) (map[string]Entry, 
 	for _, row := range rows {
 		out[row.FindingID] = Entry{FindingID: row.FindingID, InputFP: row.InputFp, ContextFP: row.ContextFp,
 			ScoreBand: row.ScoreBand, EnrichedAt: row.EnrichedAt,
-			Graph: GraphContext{Exposed: row.GraphExposed, PrivescBucket: row.GraphPrivesc, ReachBucket: row.GraphReach}}
+			Graph: GraphContext{Exposed: row.GraphExposed, PrivescBucket: row.GraphPrivesc, ReachBucket: row.GraphReach},
+			Key:   Key{Source: row.Source, CheckID: row.CheckID, Type: row.FindingType}}
 	}
 	return out, nil
 }
@@ -52,6 +53,14 @@ func cacheBatchParams(entries []Entry) (sqlcgen.UpsertEnrichCacheBatchParams, er
 		params.Exposed = append(params.Exposed, e.Graph.Exposed)
 		params.Privesc = append(params.Privesc, e.Graph.PrivescBucket)
 		params.Reach = append(params.Reach, e.Graph.ReachBucket)
+		versions, err := versionsJSON(VersionsFor(e.Key))
+		if err != nil {
+			return sqlcgen.UpsertEnrichCacheBatchParams{}, fmt.Errorf("cacheBatchParams: %w", err)
+		}
+		params.FieldVersions = append(params.FieldVersions, versions)
+		params.Sources = append(params.Sources, e.Key.Source)
+		params.CheckIds = append(params.CheckIds, e.Key.CheckID)
+		params.FindingTypes = append(params.FindingTypes, e.Key.Type)
 	}
 	return params, nil
 }
@@ -85,7 +94,8 @@ func (r *PGRepo) CompleteBatch(ctx context.Context, token string, entries []Entr
 	if len(entries) == 0 {
 		return nil
 	}
-	err = r.q.CompleteEnrichCacheBatch(ctx, sqlcgen.CompleteEnrichCacheBatchParams{Ids: p.Ids, InputFps: p.InputFps, ContextFps: p.ContextFps, Bands: p.Bands, EnrichedAts: p.EnrichedAts, Exposed: p.Exposed, Privesc: p.Privesc, Reach: p.Reach, PendingToken: token, LogicVersion: LogicVersion})
+	err = r.q.CompleteEnrichCacheBatch(ctx, sqlcgen.CompleteEnrichCacheBatchParams{Ids: p.Ids, InputFps: p.InputFps, ContextFps: p.ContextFps, Bands: p.Bands, EnrichedAts: p.EnrichedAts, Exposed: p.Exposed, Privesc: p.Privesc, Reach: p.Reach,
+		FieldVersions: p.FieldVersions, Sources: p.Sources, CheckIds: p.CheckIds, FindingTypes: p.FindingTypes, PendingToken: token, LogicVersion: LogicVersion})
 	if err != nil {
 		return fmt.Errorf("CompleteBatch: %w", err)
 	}

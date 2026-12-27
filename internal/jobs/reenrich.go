@@ -97,9 +97,9 @@ type ReenrichAllArgs struct {
 	// it still need reprocessing. Zero means "this is the first round — stamp now",
 	// which is what the boot trigger inserts.
 	Cutoff int64 `json:"cutoff"`
-	// Version is the enrichcache.LogicVersion this chain is converging toward,
+	// Version is the enrichcache.Signature this chain is converging toward,
 	// stamped on the round that (re)started it. Checked every round against the
-	// CURRENT LogicVersion (Work) rather than trusted blindly: without this, a
+	// CURRENT Signature (Work) rather than trusted blindly: without this, a
 	// chain that started under an old version keeps chasing its own stale cutoff
 	// forever, and insertReenrichIfIdle's "a pass already exists" guard means a
 	// later version bump never gets a pass of its own while the old chain is still
@@ -112,7 +112,7 @@ type ReenrichAllArgs struct {
 	// needs no table of its own.
 	//
 	// The pass needs a cursor because ordering by enriched_at ASC is not
-	// self-balancing, and cannot be: the epoch-stamped head refills (see finding.openIDsBehindCutoffQ), so ordering over a column the
+	// self-balancing, and cannot be: the epoch-stamped head refills (see finding.openKEVIDsBehindCutoffQ), so ordering over a column the
 	// write path resets can never converge. A SKIPPED round must preserve this
 	// value rather than advance it — a skipped round enqueues nothing, so advancing
 	// would silently skip a whole page.
@@ -137,6 +137,11 @@ type ReenrichAllArgs struct {
 	// "" on the KEV walk and the corpus walk. The KEV walk moves on to the
 	// urgent walks, and they to the corpus.
 	Urgent string `json:"urgent,omitempty"`
+	// Backfill is the backfilled field (enrichcache.Backfill) this round
+	// fills, once no finding needs a re-score: the walk over the findings a
+	// backfill of that field has still to fill (ADR 116). "" on every
+	// re-score walk.
+	Backfill string `json:"backfill,omitempty"`
 }
 
 func (ReenrichAllArgs) Kind() string { return "reenrich_all" }
@@ -153,24 +158,26 @@ func (ReenrichAllArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
-// reenrichPager walks the corpus by id from a caller-held cursor.
-// finding.Service implements it.
+// reenrichPager walks the known-exploited findings and the hot scope by id
+// from a caller-held cursor. finding.Service implements it.
 type reenrichPager interface {
-	OpenIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
 	OpenKEVIDsBehindCutoff(ctx context.Context, cutoff time.Time, afterID string, limit int) ([]string, error)
 	OpenScopedIDsBehindCutoff(ctx context.Context, cutoff time.Time, sources, checkIDs []string, afterID string, limit int) ([]string, error)
 }
 
-// fullPassMarker records which enrichment LogicVersion the corpus has been fully
-// processed for, and counts and lists the findings still on an older one.
-// enrichcache.Service implements it.
+// fullPassMarker records which enrichment logic (enrichcache.Signature) the
+// corpus has been fully processed for, and counts and lists the findings a
+// re-score or a backfill has still to reach. enrichcache.Service implements it.
 type fullPassMarker interface {
 	FullPassChecker
 	MarkFullPassComplete(ctx context.Context) error
-	// RecordRetrigger counts a periodic restart of the deployed version's pass.
+	// RecordRetrigger counts a periodic restart of the deployed logic's pass.
 	RecordRetrigger(ctx context.Context) (int, error)
 	StaleLogic(ctx context.Context) (int, error)
 	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
+	PendingBackfill(ctx context.Context) (int, error)
+	BackfillIDs(ctx context.Context, f enrichcache.Field, afterID string, limit int) ([]string, error)
+	backfillRecorder
 }
 
 // ReenrichObserver records the pass's progress. *obs.Metrics implements it.
@@ -193,6 +200,10 @@ type ReenrichWorker struct {
 	maxPerMinute int
 	// hot replaces enrichcache.LogicVersionHotScope in tests; nil in production.
 	hot *enrichcache.HotScope
+	// backfill fills the backfilled fields once nothing needs a re-score;
+	// nil leaves them pending (the pass is then never recorded complete
+	// while a backfill is due).
+	backfill fieldBackfiller
 	// metrics is nil when the process exports none.
 	metrics ReenrichObserver
 	// clock is injectable so tests can assert cutoff handling without sleeping.
@@ -244,11 +255,11 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 	// fresh pass against the CURRENT version instead of continuing to chase a
 	// stale target. See the Version field doc for why this is load-bearing, not
 	// defensive: without it, this is the ONLY full pass that will ever run.
-	if args.Version != enrichcache.LogicVersion {
-		logger.Warn().Str("from_version", args.Version).Str("to_version", enrichcache.LogicVersion).
+	if args.Version != enrichcache.Signature() {
+		logger.Warn().Str("from_version", args.Version).Str("to_version", enrichcache.Signature()).
 			Int("abandoned_round", args.Round).
 			Msg("reenrich: logic version changed mid-pass — restarting against the current version")
-		args = ReenrichAllArgs{Version: enrichcache.LogicVersion}
+		args = ReenrichAllArgs{Version: enrichcache.Signature()}
 	}
 	round := args.Round
 
@@ -309,6 +320,9 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 	}
 
 	perMinute, why := w.rate(ctx, queue)
+	if args.Backfill != "" {
+		return w.backfillRound(ctx, queue, args, cutoff, perMinute, why)
+	}
 	chunk := reenrichChunkFor(perMinute)
 	ids, err := w.page(ctx, args, cutoff, chunk)
 	for err == nil && len(ids) == 0 && !args.Corpus {
@@ -351,15 +365,17 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 }
 
 // page is the round's walk, in pass order: the known-exploited findings, the
-// hot scope's and then each urgent band's stale findings, the corpus behind
-// the cutoff, then (StaleWalk) only the findings the cache records under an
-// older logic version.
+// hot scope's and then each urgent band's stale findings, then (Corpus) the
+// findings the cache records a re-score is due for. The stored per-field
+// versions are the authority (ADR 116): a bump reaches only the findings in
+// its scope, so the walk never visits a finding no bump moved. A pass that
+// ends with some still due walks them again (StaleWalk).
 func (w *ReenrichWorker) page(ctx context.Context, args ReenrichAllArgs, cutoff time.Time, chunk int) ([]string, error) {
 	switch {
-	case args.StaleWalk && w.cache != nil:
+	case args.Corpus && w.cache != nil:
 		return w.cache.StaleLogicIDs(ctx, "", args.AfterID, chunk)
 	case args.Corpus:
-		return w.findings.OpenIDsBehindCutoff(ctx, cutoff, args.AfterID, chunk)
+		return nil, nil
 	case args.Urgent == reenrichPhaseHot:
 		scope := w.hotScope()
 		return w.findings.OpenScopedIDsBehindCutoff(ctx, cutoff, scope.Sources, scope.CheckIDs, args.AfterID, chunk)
@@ -445,10 +461,13 @@ func (w *ReenrichWorker) converge(ctx context.Context, queue reenrichQueue, args
 		logger.Warn().Int("stale", stale).Int("restarts", args.Restarts).
 			Msg("reenrich: walk converged but findings still carry an older logic version — walking those findings")
 		next := nextRound(args, cutoff, false, "")
-		next.StaleWalk, next.Restarts = true, args.Restarts+1
+		next.StaleWalk, next.Restarts, next.Backfill = true, args.Restarts+1, ""
 		return &next, nil
 	}
-	logger.Info().Int("rounds", args.Round).Str("logic_version", enrichcache.LogicVersion).
+	if next, done, err := w.convergeBackfill(ctx, args, cutoff); !done || err != nil {
+		return next, err
+	}
+	logger.Info().Int("rounds", args.Round).Str("logic_version", enrichcache.Signature()).
 		Msg("reenrich: full corpus pass complete — every open finding reprocessed")
 	if err := w.cache.MarkFullPassComplete(ctx); err != nil {
 		// The corpus IS converged; failing the job would replay the whole pass for
@@ -465,7 +484,7 @@ func drainWait(cur ReenrichAllArgs, cutoff time.Time) ReenrichAllArgs {
 	return ReenrichAllArgs{
 		Round: cur.Round, Skips: cur.Skips, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: cur.AfterID,
 		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, DrainWaits: cur.DrainWaits + 1,
-		Urgent: cur.Urgent,
+		Urgent: cur.Urgent, Backfill: cur.Backfill,
 	}
 }
 
@@ -488,12 +507,12 @@ func nextRound(cur ReenrichAllArgs, cutoff time.Time, skipped bool, lastID strin
 	if skipped {
 		return ReenrichAllArgs{
 			Round: cur.Round, Skips: cur.Skips + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: cur.AfterID,
-			Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent,
+			Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent, Backfill: cur.Backfill,
 		}
 	}
 	return ReenrichAllArgs{
 		Round: cur.Round + 1, Cutoff: cutoff.Unix(), Version: cur.Version, AfterID: lastID,
-		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent,
+		Corpus: cur.Corpus, StaleWalk: cur.StaleWalk, Restarts: cur.Restarts, Urgent: cur.Urgent, Backfill: cur.Backfill,
 	}
 }
 
@@ -561,7 +580,7 @@ func (w *ReenrichWorker) schedule(ctx context.Context, next ReenrichAllArgs) err
 	return nil
 }
 
-// FullPassChecker reports whether the deployed enrichment LogicVersion differs from
+// FullPassChecker reports whether the deployed enrichment logic differs from
 // the one a full corpus pass last completed for. enrichcache.Service implements it.
 type FullPassChecker interface {
 	FullPassNeeded(ctx context.Context) (bool, string, error)
@@ -594,7 +613,7 @@ const bootRoundArgs = `{"round":0,"cutoff":0}`
 // enrichment semantics have changed since the corpus was last fully processed. Call
 // at worker boot, before starting the River client.
 //
-// Bumping enrichcache.LogicVersion invalidates the change-gate so a re-enrich
+// A bump (enrichcache.Fields) invalidates the change-gate so a re-enrich
 // RECOMPUTES, but nothing re-enqueues a finding whose asset never changed — this is
 // the piece that makes sure the whole corpus actually gets requalified.
 //
@@ -613,7 +632,7 @@ func TriggerFullPassIfVersionChanged(ctx context.Context, pool *pgxpool.Pool, ch
 		logger.Error().Err(err).Msg("reenrich: version check failed; enqueueing a pass anyway")
 	}
 	if !needed {
-		logger.Debug().Str("logic_version", enrichcache.LogicVersion).
+		logger.Debug().Str("logic_version", enrichcache.Signature()).
 			Msg("reenrich: corpus already processed for this enrichment version")
 		return
 	}
@@ -627,6 +646,6 @@ func TriggerFullPassIfVersionChanged(ctx context.Context, pool *pgxpool.Pool, ch
 		return
 	}
 	logger.Warn().
-		Str("from_version", last).Str("to_version", enrichcache.LogicVersion).
+		Str("from_version", last).Str("to_version", enrichcache.Signature()).
 		Msg("reenrich: enrichment logic changed — full corpus pass started")
 }

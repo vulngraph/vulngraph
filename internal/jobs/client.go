@@ -618,7 +618,11 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		if deps.Metrics != nil {
 			reenrichMetrics = deps.Metrics
 		}
-		river.AddWorker(workers, &ReenrichWorker{findings: deps.Findings, cache: deps.FullPass,
+		var backfill fieldBackfiller // a pod without the enrich service cannot backfill
+		if deps.Enrich != nil {
+			backfill = &backfillRunner{findings: deps.Findings, enrich: deps.Enrich, cache: deps.FullPass}
+		}
+		river.AddWorker(workers, &ReenrichWorker{findings: deps.Findings, cache: deps.FullPass, backfill: backfill,
 			perMinute: deps.ReenrichPerMinute, maxPerMinute: deps.ReenrichMaxPerMinute, metrics: reenrichMetrics})
 		river.AddWorker(workers, newReenrichTriggerWorker(pool, deps.FullPass))
 	}

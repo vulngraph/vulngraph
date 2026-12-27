@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"time"
 
@@ -160,16 +161,17 @@ const sweepOutageRetryAfter = 2 * time.Hour
 // gate lets the next visit through after the retry interval rather than after
 // the full backstop: unmeasuredRetryAfter, or sweepOutageRetryAfter when every
 // unmeasured source awaits a correlation sweep.
-func (w *EnrichWorker) cacheStamp(score enrich.Score) time.Time {
+func (w *EnrichWorker) cacheStamp(findingID string, score enrich.Score) time.Time {
 	now := w.clock()
 	retry := unmeasuredRetryAfter
 	if len(score.Unmeasured) > 0 && len(score.AwaitingSweep) == len(score.Unmeasured) {
 		retry = sweepOutageRetryAfter
 	}
-	if len(score.Unmeasured) == 0 || w.backstop() <= retry {
+	backstop := w.backstopFor(findingID)
+	if len(score.Unmeasured) == 0 || backstop <= retry {
 		return now
 	}
-	return now.Add(retry - w.backstop())
+	return now.Add(retry - backstop)
 }
 
 func (w *EnrichWorker) backstop() time.Duration {
@@ -177,6 +179,24 @@ func (w *EnrichWorker) backstop() time.Duration {
 		return w.maxAge
 	}
 	return defaultEnrichMaxAge
+}
+
+// backstopJitter is how far a finding's freshness backstop sits from
+// ENRICH_MAX_AGE, either way, as a fraction of it.
+const backstopJitter = 0.25
+
+// backstopFor is the freshness backstop of one finding: ENRICH_MAX_AGE moved
+// by up to backstopJitter either way, by a hash of its id, so the same
+// finding always gets the same backstop. A logic re-score or a large sync
+// stamps a whole cohort at once; with one backstop for every finding the
+// cohort came due again together a day later, every day. With a backstop per
+// finding the cohort spreads over half a backstop on its first return, and
+// further on every one after, since each finding keeps its own period.
+func (w *EnrichWorker) backstopFor(findingID string) time.Duration {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(findingID))
+	unit := float64(h.Sum64()%10_001)/10_000*2 - 1 // [-1, 1]
+	return time.Duration(float64(w.backstop()) * (1 + backstopJitter*unit))
 }
 
 // forgetFingerprint clears the cached fingerprint of a finding that is gone

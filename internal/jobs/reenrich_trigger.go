@@ -115,11 +115,18 @@ func (w *ReenrichTriggerWorker) Work(ctx context.Context, _ *river.Job[ReenrichT
 		// Unknown is not converged: retry later, record nothing.
 		return fmt.Errorf("ReenrichTriggerWorker: %w", err)
 	}
+	// A backfill still due is not converged either: the restarted walk finds
+	// no re-score and moves on to the backfill.
+	pending, err := w.cache.PendingBackfill(ctx)
+	if err != nil {
+		return fmt.Errorf("ReenrichTriggerWorker: %w", err)
+	}
+	stale += pending
 	if stale == 0 {
 		if err := w.cache.MarkFullPassComplete(ctx); err != nil {
 			return fmt.Errorf("ReenrichTriggerWorker: %w", err)
 		}
-		logger.Info().Str("logic_version", enrichcache.LogicVersion).
+		logger.Info().Str("logic_version", enrichcache.Signature()).
 			Msg("reenrich: no finding is on an older logic version; pass recorded complete")
 		return nil
 	}
@@ -138,7 +145,7 @@ func (w *ReenrichTriggerWorker) Work(ctx context.Context, _ *river.Job[ReenrichT
 	}
 	if n > reenrichMaxRetriggers {
 		logger.Warn().Int("stale", stale).Int("retriggers", n).Int("cap", reenrichMaxRetriggers).
-			Str("logic_version", enrichcache.LogicVersion).
+			Str("logic_version", enrichcache.Signature()).
 			Msg("reenrich: findings still on an older logic version after every restart — corpus NOT fully reprocessed; the backstop (ENRICH_MAX_AGE) re-scores them")
 		return nil
 	}
@@ -146,11 +153,11 @@ func (w *ReenrichTriggerWorker) Work(ctx context.Context, _ *river.Job[ReenrichT
 	if w.clock != nil {
 		now = w.clock
 	}
-	first := ReenrichAllArgs{Version: enrichcache.LogicVersion, Cutoff: now().Unix(), Corpus: true, StaleWalk: true}
+	first := ReenrichAllArgs{Version: enrichcache.Signature(), Cutoff: now().Unix(), Corpus: true, StaleWalk: true}
 	if _, err := w.starter.start(ctx, first); err != nil {
 		return fmt.Errorf("ReenrichTriggerWorker: %w", err)
 	}
-	logger.Warn().Int("stale", stale).Int("retriggers", n).Str("logic_version", enrichcache.LogicVersion).
+	logger.Warn().Int("stale", stale).Int("retriggers", n).Str("logic_version", enrichcache.Signature()).
 		Msg("reenrich: the pass ended with findings on an older logic version; walking only those")
 	return nil
 }

@@ -38,33 +38,31 @@ func (r *PGRepo) Get(ctx context.Context, findingID string) (Entry, error) {
 			PrivescBucket: row.GraphPrivesc,
 			ReachBucket:   row.GraphReach,
 		},
+		Key: Key{Source: row.Source, CheckID: row.CheckID, Type: row.FindingType},
 	}, nil
 }
 
-// LogicVersionOf reads the logic version of one finding's stored verdict;
-// ErrNotFound when the finding has none.
-func (r *PGRepo) LogicVersionOf(ctx context.Context, findingID string) (string, error) {
-	v, err := r.q.GetEnrichLogicVersion(ctx, findingID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", fmt.Errorf("LogicVersionOf: %w", err)
-	}
-	return v, nil
-}
-
+// Upsert stores a full enrichment's entry: every field at the version its
+// key is computed under now.
 func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
-	err := r.q.UpsertEnrichCache(ctx, sqlcgen.UpsertEnrichCacheParams{
-		FindingID:    e.FindingID,
-		InputFp:      e.InputFP,
-		ContextFp:    e.ContextFP,
-		ScoreBand:    e.ScoreBand,
-		EnrichedAt:   e.EnrichedAt,
-		GraphExposed: e.Graph.Exposed,
-		GraphPrivesc: e.Graph.PrivescBucket,
-		GraphReach:   e.Graph.ReachBucket,
-		LogicVersion: LogicVersion,
+	versions, err := versionsJSON(VersionsFor(e.Key))
+	if err != nil {
+		return fmt.Errorf("Upsert: %w", err)
+	}
+	err = r.q.UpsertEnrichCache(ctx, sqlcgen.UpsertEnrichCacheParams{
+		FindingID:     e.FindingID,
+		InputFp:       e.InputFP,
+		ContextFp:     e.ContextFP,
+		ScoreBand:     e.ScoreBand,
+		EnrichedAt:    e.EnrichedAt,
+		GraphExposed:  e.Graph.Exposed,
+		GraphPrivesc:  e.Graph.PrivescBucket,
+		GraphReach:    e.Graph.ReachBucket,
+		LogicVersion:  LogicVersion,
+		FieldVersions: versions,
+		Source:        e.Key.Source,
+		CheckID:       e.Key.CheckID,
+		FindingType:   e.Key.Type,
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
@@ -173,25 +171,4 @@ func (r *PGRepo) PruneAlertStates(ctx context.Context, olderThan time.Time) (int
 		return 0, fmt.Errorf("PruneAlertStates: %w", err)
 	}
 	return n, nil
-}
-
-// CountStaleLogic counts the cached entries of open findings computed under a
-// LogicVersion other than the current one: findings still serving an older
-// version's verdict.
-func (r *PGRepo) CountStaleLogic(ctx context.Context) (int, error) {
-	n, err := r.q.CountStaleLogicEnrichCache(ctx, LogicVersion)
-	if err != nil {
-		return 0, fmt.Errorf("CountStaleLogic: %w", err)
-	}
-	return int(n), nil
-}
-
-// StaleLogicIDs lists, in id order after afterID, up to limit of the ids
-// CountStaleLogic counts; a non-empty band keeps only that stored score band.
-func (r *PGRepo) StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error) {
-	ids, err := r.q.ListStaleLogicEnrichCache(ctx, sqlcgen.ListStaleLogicEnrichCacheParams{LogicVersion: LogicVersion, AfterID: afterID, Band: band, Lim: int32(limit)})
-	if err != nil {
-		return nil, fmt.Errorf("StaleLogicIDs: %w", err)
-	}
-	return ids, nil
 }

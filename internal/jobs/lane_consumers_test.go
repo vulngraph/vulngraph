@@ -55,7 +55,7 @@ func TestReenrichWorker_UnconsumedWaveLaneWaitsWithoutSpendingASkip(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			deep := &fakePending{depth: reenrichQueueCeiling}
-			w := batchWorker(&limitPager{ids: []string{"f-1"}}, deep)
+			w := corpusWorker([][]string{{"f-1"}}, deep)
 			w.waveLane = func(context.Context) laneConsumption { return tc.lane }
 			args := corpusRound("")
 			args.Skips = 2

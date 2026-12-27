@@ -32,8 +32,13 @@ type parityResult struct {
 	iterErr string // a failure while reading rows, by class
 }
 
-// parityQueryTimeout bounds each query on either engine.
-const parityQueryTimeout = 10 * time.Second
+// parityQueryTimeout bounds each query on either engine. Under -race it is
+// 30s: generated/large 0074 takes 0.7s plainly and about 5s raced, and on a
+// loaded CI runner it passed 10s and read as bounded instead of its golden
+// rows. The scale stops at 3 because the heavy queries that end at the memory
+// bound run until the clock stops them; at the full raceSlowdown each costs
+// up to 100s and the package nears the race step's 20m timeout.
+const parityQueryTimeout = 10 * time.Second * min(raceSlowdown, 3)
 
 // builtAtRE masks _SchemaMeta's build time, which differs per engine open.
 var builtAtRE = regexp.MustCompile(`"built_at":"[^"]*"`)

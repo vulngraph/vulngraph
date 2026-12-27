@@ -358,11 +358,18 @@ func recordDeletionSignal(m *obs.Metrics, connectorID string, res collect.Result
 	}
 	if len(res.CompletedEnumerations) > 0 {
 		scopes := make([]obs.ScopeCompletion, 0, len(res.CompletedEnumerations))
+		index := map[string]int{}
 		for _, se := range res.CompletedEnumerations {
 			// One gauge series per repository would be thousands per connector.
 			if sc, ok := forget.ParseScope(se.Scope); ok && sc.Family.PerRepository {
 				continue
 			}
+			// A family claimed type by type is one scope: its gauge is the sum.
+			if i, seen := index[se.Scope]; seen {
+				scopes[i].Count += se.Count
+				continue
+			}
+			index[se.Scope] = len(scopes)
 			scopes = append(scopes, obs.ScopeCompletion{Scope: se.Scope, Count: se.Count})
 		}
 		m.ObserveScopeCompletions(connectorID, scopes, float64(at.Unix()))
@@ -477,6 +484,12 @@ func deliveredCounts(assets []asset.Asset) map[deliveredKey]int {
 // failure mode this guards (there is no producer that emits the same
 // enforceable type twice within one connector's Result), and a strict
 // equality would make an unrelated harmless duplicate a false positive.
+//
+// Count is checked against each type the claim names on its own, so a family
+// of several types is claimed type by type, each claim with its type's own
+// count (a sum over types would fail every type it exceeds, and a short type
+// could hide behind a sibling's surplus). The sync's deletion reconciliation
+// (reconcilableScopes) applies the same check.
 //
 // A scope forget.ParseScope does not recognise as enforceable always passes
 // unchanged: forget.Evaluate's own enforceable() filter drops those before

@@ -3,6 +3,7 @@ package forget
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -166,6 +167,12 @@ func (s *Service) Evaluate(ctx context.Context, sw Sweep) (int, error) {
 			continue
 		}
 		for _, t := range sc.Family.Types {
+			// Only the types this claim names: a family claimed type by type
+			// is one claim per type, each with that type's own count, and a
+			// type is decided on its own claim's count alone.
+			if !slices.Contains(se.Types, t) {
+				continue
+			}
 			key := ScopeKey{Scope: se.Scope, AssetType: t}
 			prev := states[key]
 			pop := byRegionType.lookup(sc, t)

@@ -199,7 +199,7 @@ func markDepartedComplete(result *collect.Result, departed []string) {
 		for _, kind := range declaredKinds {
 			result.MarkComplete(name+"/"+declaredFamilies[kind], []string{kind}, 0)
 		}
-		result.MarkComplete(name+"/"+repoWorkflowsFamily, repoWorkflowTypes, 0)
+		markWorkflowTypes(result, name+"/"+repoWorkflowsFamily, nil)
 	}
 }
 
@@ -218,13 +218,26 @@ var repoWorkflowTypes = []string{"github_workflow", "github_workflow_reference",
 // repository that was not read claims nothing. The installation's claim, when
 // every repository's were enumerated, is join's (installationClaims).
 func markWorkflowsComplete(result *collect.Result, repos []repo, workflows workflowInventory) {
-	counts := map[string]int{}
+	counts := map[string]map[string]int{}
 	for _, a := range workflows.Assets {
-		counts[a.Region]++
+		if counts[a.Region] == nil {
+			counts[a.Region] = map[string]int{}
+		}
+		counts[a.Region][a.Type]++
 	}
 	for _, r := range repos {
 		if workflows.Retirable[r.FullName] {
-			result.MarkComplete(r.FullName+"/"+repoWorkflowsFamily, repoWorkflowTypes, counts[r.FullName])
+			markWorkflowTypes(result, r.FullName+"/"+repoWorkflowsFamily, counts[r.FullName])
 		}
+	}
+}
+
+// markWorkflowTypes claims scope once per workflow type, each with its own
+// row count: the sync checks a claim's delivery type by type, so one count
+// summed over the three types would read as an undelivered claim whenever a
+// repository holds more than one of them.
+func markWorkflowTypes(result *collect.Result, scope string, counts map[string]int) {
+	for _, t := range repoWorkflowTypes {
+		result.MarkComplete(scope, []string{t}, counts[t])
 	}
 }

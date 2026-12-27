@@ -58,12 +58,15 @@ type partCarry struct {
 	ReposPartial      bool   `json:"repos_partial,omitempty"`
 	RepoCount         int    `json:"repo_count"`
 	WorkflowsComplete bool   `json:"workflows_complete,omitempty"`
-	WorkflowAssets    int    `json:"workflow_assets"`
-	AppCoverage       string `json:"app_coverage,omitempty"`
-	AppInstallations  int    `json:"app_installations,omitempty"`
-	Orgs              int    `json:"orgs,omitempty"`
-	PATs              int    `json:"pats,omitempty"`
-	PATsComplete      bool   `json:"pats_complete,omitempty"`
+	// WorkflowCounts is the part's workflow-inventory rows by asset type. A
+	// carry without it (one written before it existed) proves no count, so
+	// the installation's workflow claims wait for the next sweep.
+	WorkflowCounts   map[string]int `json:"workflow_counts"`
+	AppCoverage      string         `json:"app_coverage,omitempty"`
+	AppInstallations int            `json:"app_installations,omitempty"`
+	Orgs             int            `json:"orgs,omitempty"`
+	PATs             int            `json:"pats,omitempty"`
+	PATsComplete     bool           `json:"pats_complete,omitempty"`
 	// Cut: the part's context ended before it read everything it set out to.
 	Cut bool `json:"cut,omitempty"`
 	// Repos are the repositories the installation unit listed, which the
@@ -190,14 +193,16 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 	res := collect.MergeParts(parts)
 	res.Assets = dedupeAssets(res.Assets)
 	var inst *partCarry
-	workflowsComplete, workflowAssets, cut := true, 0, false
+	workflowsComplete, workflowCounts, cut := true, map[string]int{}, false
 	for _, p := range parts {
 		var pc partCarry
 		if err := json.Unmarshal(p.Carry, &pc); err != nil {
 			return collect.Result{}, fmt.Errorf("join: part %v: %w", p.Scopes, err)
 		}
-		workflowsComplete = workflowsComplete && pc.WorkflowsComplete
-		workflowAssets += pc.WorkflowAssets
+		workflowsComplete = workflowsComplete && pc.WorkflowsComplete && pc.WorkflowCounts != nil
+		for t, n := range pc.WorkflowCounts {
+			workflowCounts[t] += n
+		}
 		cut = cut || pc.Cut
 		if pc.Installation {
 			inst = &pc
@@ -215,7 +220,7 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 		}
 	}
 	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {
-		installationClaims(&res, *inst, workflowsComplete, workflowAssets)
+		installationClaims(&res, *inst, workflowsComplete, workflowCounts)
 	}
 	return res, nil
 }
@@ -245,17 +250,20 @@ func missingFromListing(listed []string, accounted ...[]string) []string {
 // repositories, workflows, App token scopes and installations, organizations
 // and, when the permission allowed every page, personal access tokens. Only
 // join calls it, once every repository's part is in.
-func installationClaims(res *collect.Result, inst partCarry, workflowsComplete bool, workflowAssets int) {
+func installationClaims(res *collect.Result, inst partCarry, workflowsComplete bool, workflowCounts map[string]int) {
 	id := inst.InstallationID
 	res.MarkComplete(id+"/github:repos", []string{"github_repo"}, inst.RepoCount)
 	if workflowsComplete {
-		res.MarkComplete(id+"/github:workflows", repoWorkflowTypes, workflowAssets)
+		markWorkflowTypes(res, id+"/github:workflows", workflowCounts)
 	}
 	if inst.AppCoverage == "complete" {
 		if workflowsComplete {
-			res.MarkComplete(id+"/github:tokens", []string{"github_app_token_scope"}, workflowAssets)
+			res.MarkComplete(id+"/github:tokens", []string{"github_app_token_scope"}, workflowCounts["github_app_token_scope"])
 		}
-		res.MarkComplete(id+"/github:installations", []string{"github_app_installation", "github_app_grant"}, inst.AppInstallations*2)
+		// Each installation is one installation row and one grant row; each
+		// type is claimed with its own count, as the sync checks it.
+		res.MarkComplete(id+"/github:installations", []string{"github_app_installation"}, inst.AppInstallations)
+		res.MarkComplete(id+"/github:installations", []string{"github_app_grant"}, inst.AppInstallations)
 	}
 	// Organizations come from the complete repository list; tokens only from a
 	// listing the permission allowed and every page of which was read.
@@ -263,6 +271,15 @@ func installationClaims(res *collect.Result, inst partCarry, workflowsComplete b
 	if inst.PATsComplete {
 		res.MarkComplete(id+"/github:pats", []string{"github_pat"}, inst.PATs)
 	}
+}
+
+// countByType is assets' row count per asset type, never nil.
+func countByType(assets []asset.Asset) map[string]int {
+	out := map[string]int{}
+	for _, a := range assets {
+		out[a.Type]++
+	}
+	return out
 }
 
 // dedupeAssets keeps the first of assets that share an id and a type: the

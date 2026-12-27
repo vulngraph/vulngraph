@@ -530,6 +530,25 @@ func TestRecordDeletionSignal_UnknownCandidatesPublishNoZero(t *testing.T) {
 		"the collector still ran, so its proven enumerations are still stamped")
 }
 
+// A family claimed type by type is one scope with one gauge series, whose
+// enumerated count is every type's rows, not the last claim's.
+func TestRecordDeletionSignal_TypeByTypeClaimsSumIntoOneScope(t *testing.T) {
+	res := collect.Result{}
+	res.MarkComplete("123/github:workflows", []string{"github_workflow"}, 5)
+	res.MarkComplete("123/github:workflows", []string{"github_workflow_reference"}, 2)
+	res.MarkComplete("123/github:workflows", []string{"declared_ci_access"}, 1)
+	m := obs.New()
+	recordDeletionSignal(m, "conn-1", res, 0, false, time.Now())
+	require.Equal(t, 1, testutil.CollectAndCount(m.Registry(), "graph_sync_scope_enumerated_assets"))
+	families, err := m.Registry().Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		if f.GetName() == "graph_sync_scope_enumerated_assets" {
+			require.InDelta(t, 8, f.GetMetric()[0].GetGauge().GetValue(), 0)
+		}
+	}
+}
+
 // A per-repository scope licenses deletion for that repository's declared rows
 // only: not a sibling repository's, not a row stored without a repository, and
 // not the repository's rows of another kind. It is also not published per

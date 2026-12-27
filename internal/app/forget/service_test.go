@@ -41,13 +41,17 @@ func (f *fakePopulationReader) ScopeCandidateIDs(_ context.Context, _, assetType
 type fakeStore struct {
 	states           map[ScopeKey]ScopeState
 	tombstonesByType map[string]int
+	records          []Record
 }
 
 func (f *fakeStore) ScopeStates(context.Context, string) (map[ScopeKey]ScopeState, error) {
 	return f.states, nil
 }
 
-func (f *fakeStore) SaveRecords(context.Context, string, []Record) error { return nil }
+func (f *fakeStore) SaveRecords(_ context.Context, _ string, recs []Record) error {
+	f.records = append(f.records, recs...)
+	return nil
+}
 
 func (f *fakeStore) SaveTombstones(_ context.Context, _ string, ts []Tombstone) (int, error) {
 	if f.tombstonesByType == nil {
@@ -304,4 +308,26 @@ func TestEvaluate_ConfirmCutoffAllowsForStampLag(t *testing.T) {
 	require.Equal(t, want, pop.candidatesBefore, "the ids fetched for tombstones use the same cutoff as the count")
 	require.Equal(t, sweepAt.Add(-observationSkew), pop.absentBefore, "absence from this sweep is unaffected")
 	require.Equal(t, 1, store.tombstonesByType["security_group"])
+}
+
+// A family claimed type by type is one claim per type. Each type is decided
+// once, on its own claim's count: never on a sibling type's count, and never
+// once per sibling claim.
+func TestEvaluate_TypeByTypeClaimsDecideEachTypeOnItsOwnCount(t *testing.T) {
+	scope := "123/github:workflows"
+	store := &fakeStore{}
+	svc := NewService(ModeShadow, nil, &fakePopulationReader{}, store, fakeEdgeHealth{}, nil)
+	_, err := svc.Evaluate(context.Background(), Sweep{ConnectorID: "conn-1", At: time.Now(), Scope: []ScopeEnumeration{
+		{Scope: scope, Types: []string{"github_workflow"}, Count: 7},
+		{Scope: scope, Types: []string{"github_workflow_reference"}, Count: 2},
+		{Scope: scope, Types: []string{"declared_ci_access"}, Count: 1},
+	}})
+	require.NoError(t, err)
+	got := map[string]int{}
+	for _, r := range store.records {
+		_, dup := got[r.AssetType]
+		require.False(t, dup, "%s decided twice", r.AssetType)
+		got[r.AssetType] = r.Enumerated
+	}
+	require.Equal(t, map[string]int{"github_workflow": 7, "github_workflow_reference": 2, "declared_ci_access": 1}, got)
 }

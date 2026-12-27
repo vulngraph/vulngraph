@@ -92,7 +92,7 @@ its end now reports the `eol_distro` CVE gap, as every other final release alrea
 
 ### 4. Root-cause grouping: one finding per base, on a real node
 
-`refresh_base_images` (`internal/jobs/baseimage.go`) runs on the enrich lane. The image sweep
+`refresh_base_images` (`internal/jobs/baseimage.go`) runs on the advisories lane (on the enrich lane until #445). The image sweep
 and the OSV refresh enqueue it at the end of each run. It works on **running** images, meaning
 a live `container_image` (seen within 48 h) with a fresh `runs_image` edge. For each base, the
 base image the images name or otherwise their base OS release, it records one

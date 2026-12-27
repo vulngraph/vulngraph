@@ -19,11 +19,11 @@ ClickHouse), a one-off **migrate** before each release, and the optional **scann
 no new settings, every platform keeps running this single-process topology.
 
 The same image can also run as a split layout, each process choosing its job lanes with `GRAPH_LANES`
-(`all`, `control`, `engine`, `sync`, `enrich`, `respond`): serve, two or more graph `engine` replicas with
+(`all`, `control`, `engine`, `sync` (with `advisories`), `enrich`, `respond`, `reenrich_bulk`): serve, two or more graph `engine` replicas with
 an S3 snapshot for warm starts, one `control` process (the periodic schedule, the singleton lanes and River
-leadership), and `sync`, `enrich` and `respond` workers. On `main` (in [Unreleased](../CHANGELOG.md), not
+leadership), and `sync`, `enrich`, `respond` and `reenrich_bulk` workers. On `main` (in [Unreleased](../CHANGELOG.md), not
 yet in a tagged release), the Helm chart (`engine.enabled`) and the ECS module (`engine_service_enabled`)
-can run the engine replicas; extra `sync`, `enrich` or `respond` processes you run yourself. Neither ships a
+can run the engine replicas; extra `sync`, `enrich`, `respond` or `reenrich_bulk` processes you run yourself. Neither ships a
 separate service per pool or autoscaling: those are **planned** ([ROADMAP](../ROADMAP.md#next)). See
 [Architecture and scaling](architecture-scaling.md) for the layouts and the settings for each
 process ([Resource settings](../deploy/README.md#resource-settings)).

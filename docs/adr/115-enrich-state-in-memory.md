@@ -1,6 +1,6 @@
 # ADR 115 — Enrich state in memory: ClickHouse names the version, the projection supplies its content
 
-**Status:** proposed (2026-12-26, revised the same day after review) · alongside ADR 095 (the graph
+**Status:** partially implemented (proposed 2026-12-26, revised the same day after review; the per-page reads and the `synced_at` index are built, the store is not) · alongside ADR 095 (the graph
 engine) and ADR 071 (engine memory)
 
 ## Context

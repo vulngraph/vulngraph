@@ -62,8 +62,8 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   what ask for the prompt OSV match. `TestAdvisoryKindsStayOffTheEnrichLane` keeps every bulk-class kind
   off `enrich`.
 - **`reenrich_bulk`** carries a re-score wave: the `reenrich_batch` jobs that work the pending rows
-  admitted at the wave's priorities (`enrichwork.RescorePriority`, 3, and below; the full-corpus pass of a
-  logic-version bump). Change-driven enrichment (fresh changes, the never-enriched backfill, the drift
+  admitted at the wave's priorities (`enrichwork.RescorePriority`, 3, and below; the re-enrichment pass after a
+  logic bump, only the findings in its scope). Change-driven enrichment (fresh changes, the never-enriched backfill, the drift
   sweep and the urgent known-exploited re-score) stays on `enrich` as `enrich_batch`. The two lanes share
   the pending table and its per-shard fresh-change reserve, and each batch job pages only its own lane's
   rows, so a fresh change never waits behind the wave for a River slot. Wave batches also count against
@@ -213,7 +213,7 @@ correlate did not refresh the graph, which waited for the next full sweep (every
 
 The `engine` preset (`GRAPH_LANES=engine`) runs only the graph, its refresh loop and the `graph` lane's
 light jobs (the saved-query tick, tracked refresh stages); run the other lanes on `control`, `sync`,
-`enrich` and `respond` workers with `GRAPH_RPC_PORT` unset and `GRAPH_RPC_URL` naming the engines. An
+`enrich`, `respond` and `reenrich_bulk` workers (`reenrich_bulk` may share the sync process) with `GRAPH_RPC_PORT` unset and `GRAPH_RPC_URL` naming the engines. An
 engine-only process's memory limit has to hold the build peak (the load set plus the old and new graph
 during a swap), not the node count (ADR 071).
 
@@ -498,7 +498,8 @@ three quarters (`enrichwork.shardLimits`).
 
 **Worst case.** The pass is not the only bound: the `ENRICH_MAX_AGE` backstop re-scores every finding
 within its age anyway, under the deployed logic. So the longest a finding serves an older logic's
-verdict is the shorter of the pass and `ENRICH_MAX_AGE` (24 hours by default). The worker warns at
+verdict is the shorter of the pass and the finding's backstop (`ENRICH_MAX_AGE` ±25% by a hash of
+its id, 18 to 30 hours by default). The worker warns at
 startup when `ENRICH_MAX_AGE` is over 48 hours. Every 6 hours the `reenrich_trigger` job finishes what
 a pass left, without waiting for the next boot. It never starts a whole-corpus pass (only the boot
 trigger does, once per version): with no pass running and the version's pass not recorded complete,
@@ -520,12 +521,10 @@ absent for a finding never scored, and `score_logic_known` false means the versi
 reads as current. A failed count
 is logged as unknown and the gauge goes absent.
 
-**Next: scoped invalidation (not built).** The hot scope orders the pass, but a bump still marks every
-finding stale because the version is one string hashed into every fingerprint. Invalidating only the
-declared scope would need a version per scope in the fingerprint and in `enrich_cache` (the stored
-version becomes a set, and `stale_logic` counts per scope), and a review rule that a declared scope
-really covers every finding the change can move. A scope too narrow would then leave findings on the
-old logic reading as current, so this waits until the adaptive pass is too slow in practice.
+**Next: re-run only the stale fields (not built).** A bump re-scores only the findings in its scope
+([ADR 116](adr/116-per-field-logic-versions.md)), but it still recomputes every re-scored field of
+those findings together. Running only the stale fields and their cascade is the follow-up; the plan
+(`PlanFor`) already names the fields.
 
 ## Layouts
 
@@ -534,9 +533,9 @@ These are process layouts, not estate sizes.
 | layout | shape | status |
 |---|---|---|
 | **One process** | One worker running all lanes (`GRAPH_LANES` unset). Compose, one VM, or the Helm and ECS defaults. | available |
-| **Replicated engine** | Two or more `engine` processes, each with its own copy of the graph (optionally warm-started from an S3 snapshot), beside a worker on `control,sync,enrich,respond`. With Helm's readiness-gated rollout a worker or engine restart causes no graph outage; on ECS that needs the S3 snapshot, since without it both replicas can be building at once during a deploy. | on `main` ([Replicated engine](#replicated-engine)) |
-| **Split pools** | One `control` process, `engine` replicas, and separate `sync`, `enrich` and `respond` processes, each the same image with its own `GRAPH_LANES`. | on `main` as processes you run yourself ([Lanes](#lanes)); no Helm or ECS service per pool |
-| **Autoscaled pools** | The split layout with `sync`, `enrich` and `respond` pools scaled on queue age, and sync work split per account. | planned |
+| **Replicated engine** | Two or more `engine` processes, each with its own copy of the graph (optionally warm-started from an S3 snapshot), beside a worker on `control,sync,enrich,respond,reenrich_bulk`. With Helm's readiness-gated rollout a worker or engine restart causes no graph outage; on ECS that needs the S3 snapshot, since without it both replicas can be building at once during a deploy. | on `main` ([Replicated engine](#replicated-engine)) |
+| **Split pools** | One `control` process, `engine` replicas, and separate `sync`, `enrich`, `respond` and `reenrich_bulk` processes (`reenrich_bulk` may share the sync process, `GRAPH_LANES=sync,reenrich_bulk`), each the same image with its own `GRAPH_LANES`. | on `main` as processes you run yourself ([Lanes](#lanes)); no Helm or ECS service per pool |
+| **Autoscaled pools** | The split layout with `sync`, `enrich`, `respond` and `reenrich_bulk` pools scaled on queue age, and sync work split per account. | planned |
 
 **What sizes a process.** Container CPU and memory limits (the worker derives `GOMEMLIMIT` from its
 limit, [ADR 071](adr/071-worker-memory-budget.md)); `GRAPH_MEMORY_MB`, the graph's budget in the process
@@ -547,8 +546,9 @@ concurrency per process is fixed in `queueWorkerCounts` (`internal/jobs/routing.
 and 10 enrich slots, which [worker admission](worker-capacity.md) lowers under memory or CPU pressure.
 
 **Scaling signals.** When you give ClickHouse more CPU and memory, raise `clickhouse.tuning` with it ([Resource settings](../deploy/README.md#resource-settings)). Scale the `sync`,
-`enrich` and `respond` processes by queue age (`QueueOldestAvailableSeconds`,
-[Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)), not by CPU. Size an
+`enrich` and `respond` processes by queue age (`QueueOldestAvailableSeconds`), and `reenrich_bulk` by
+`ReenrichBulkOldestPendingSeconds`
+([Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)), not by CPU. Size an
 engine against its build peak (the load set plus the old and new graph during a swap), not its node count.
 
 Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
@@ -605,7 +605,7 @@ scales, one worker Deployment (the chart refuses more while the worker holds the
 PVC, and the optional scanner Deployment.
 
 Available: `engine.enabled` adds a `graph-engine` Deployment of graph replicas behind the graph Services
-([Replicated engine](#replicated-engine)); the worker replicas then all run `control,sync,enrich,respond`,
+([Replicated engine](#replicated-engine)); the worker replicas then all run `control,sync,enrich,respond,reenrich_bulk`,
 and S3 snapshots need `GRAPH_SNAPSHOT_S3_BUCKET` in `engine.extraEnv`.
 
 Planned: a Deployment per remaining role; snapshots in GCS; pools scaled

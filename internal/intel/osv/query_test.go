@@ -86,8 +86,8 @@ func kernelFleet() (map[string][]string, []Package) {
 }
 
 // fleetServer serves kernelFleet's lists paged at 1000 ids, as OSV does, and
-// a one-line record for any advisory id.
-func fleetServer(t *testing.T, byPkg map[string][]string) *httptest.Server {
+// record(id) for any advisory id (a one-line record when nil).
+func fleetServer(t *testing.T, byPkg map[string][]string, record func(id string) string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/querybatch", func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +115,10 @@ func fleetServer(t *testing.T, byPkg map[string][]string) *httptest.Server {
 		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"results": results}))
 	})
 	mux.HandleFunc("GET /v1/vulns/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if record != nil {
+			fmt.Fprint(w, record(r.PathValue("id")))
+			return
+		}
 		fmt.Fprintf(w, `{"id":%q}`, r.PathValue("id"))
 	})
 	srv := httptest.NewServer(mux)
@@ -128,7 +132,7 @@ func fleetServer(t *testing.T, byPkg map[string][]string) *httptest.Server {
 // kernel-sized one.
 func TestQueryEach_KernelFleetFetchesEachAdvisoryOnce(t *testing.T) {
 	byPkg, pkgs := kernelFleet()
-	srv := fleetServer(t, byPkg)
+	srv := fleetServer(t, byPkg, nil)
 	fetches := countFetches(srv)
 
 	// Keep the pool's connections alive: 25k fetches on fresh ones exhaust
@@ -303,7 +307,7 @@ func TestQueryEach_OtherStreamsOnlyIsCleanNotIncomplete(t *testing.T) {
 func TestQueryIDs_KernelSizedPackageCompletes(t *testing.T) {
 	byPkg, pkgs := kernelFleet()
 	p := pkgs[4] // Ubuntu 24.04 linux-aws: 12,740 advisories
-	ids, partial, err := newTestClient(fleetServer(t, byPkg)).queryIDs(context.Background(), []Package{p})
+	ids, partial, err := newTestClient(fleetServer(t, byPkg, nil)).queryIDs(context.Background(), []Package{p})
 	require.NoError(t, err)
 	require.Empty(t, partial, "a kernel-sized advisory list is read in full")
 	require.Len(t, ids[p], 12740)
@@ -401,6 +405,11 @@ func TestQueryEach_MatchesTheWholeRecordPath(t *testing.T) {
 			}
 		}
 		require.Equal(t, wantIncomplete, a.Incomplete, p)
+		for _, v := range a.Vulns {
+			require.True(t, v.reduced, "%v holds %s reduced to its own answer", p, v.ID)
+			require.Nil(t, v.affected, "%v holds no affected[] of %s", p, v.ID)
+			require.Nil(t, v.scores)
+		}
 		sawIncomplete = sawIncomplete || wantIncomplete
 		require.Equal(t, viewHits(p, Hits(p, whole)), viewHits(p, Hits(p, a.Vulns)), p)
 		require.Equal(t, viewHits(p, Hits(p, ShippedUnder(p, whole))), viewHits(p, Hits(p, ShippedUnder(p, a.Vulns))), "ShippedUnder %v", p)
@@ -408,4 +417,76 @@ func TestQueryEach_MatchesTheWholeRecordPath(t *testing.T) {
 	}
 	require.True(t, sawIncomplete, "the corpus covers a re-checked record listing no package")
 	require.True(t, sawShippedDrop, "the corpus covers ShippedUnder dropping an advisory on another source's entry")
+}
+
+// thirtyKernels is a large multi-cloud fleet: 30 kernel sources (flavour ×
+// release), each naming 12,500 of 25,000 shared advisories, so 375k
+// (package, advisory) pairs wait together. Records carry a ~700-byte details
+// text, an upstream CVE and an own entry with a fix, as Ubuntu's do.
+func thirtyKernels() (map[string][]string, []Package, func(id string) string) {
+	const total, each = 25000, 12500
+	byPkg := map[string][]string{}
+	var pkgs []Package
+	for k := range 30 {
+		p := Package{Ecosystem: fmt.Sprintf("Ubuntu:%d.04:LTS", 20+2*(k%3)), Name: fmt.Sprintf("linux-flavour%02d", k/3), Version: "6.8.0-1009.9"}
+		pkgs = append(pkgs, p)
+		ids := make([]string, each)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("UBUNTU-CVE-2026-%05d", (k*833+i)%total)
+		}
+		byPkg[p.Ecosystem+"/"+p.Name+"@"+p.Version] = ids
+	}
+	details := strings.Repeat("A use-after-free in the kernel's networking stack could let a local attacker escalate privileges. ", 7)
+	record := func(id string) string {
+		return fmt.Sprintf(`{"id":%q,"upstream":[%q],"summary":"kernel: use-after-free","details":%q,"severity":[{"type":"Ubuntu","score":"medium"}]}`,
+			id, "CVE-"+strings.TrimPrefix(id, "UBUNTU-CVE-"), details)
+	}
+	return byPkg, pkgs, record
+}
+
+// The waiting answers of 30 kernel sources sharing 25k advisories stay under
+// 128 MiB of accounted state: nothing is shed under that cap. Under a lower
+// cap the packages ranked last in the caller's order yield first, answered
+// incomplete (asked again, never clean), and every package is still answered.
+func TestQueryEach_PendingStateIsBoundedAndShedsLastRankedFirst(t *testing.T) {
+	byPkg, pkgs, record := thirtyKernels()
+	for _, tc := range []struct {
+		name string
+		cap  int64
+		shed bool
+	}{
+		{"30 kernels fit the stated bound", 128 << 20, false},
+		{"a lower cap sheds the last-ranked", 48 << 20, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := fleetServer(t, byPkg, record)
+			srv.Client().Transport.(*http.Transport).MaxIdleConnsPerHost = hydrateConcurrency
+			c := newTestClient(srv)
+			c.maxPending = tc.cap
+			got, err := collect(t, c, context.Background(), pkgs, time.Time{})
+			require.NoError(t, err)
+			require.Len(t, got, len(pkgs))
+
+			rank := map[Package]int{}
+			for i, p := range pkgs {
+				rank[p] = i
+			}
+			lastComplete, firstShed := -1, len(pkgs)
+			for _, a := range got {
+				if a.Incomplete {
+					require.Empty(t, a.Vulns, "a shed package holds nothing")
+					firstShed = min(firstShed, rank[a.Package])
+				} else {
+					require.Len(t, a.Vulns, 12500)
+					lastComplete = max(lastComplete, rank[a.Package])
+				}
+			}
+			if !tc.shed {
+				require.Equal(t, len(pkgs), firstShed, "nothing is shed under the bound")
+				return
+			}
+			require.Less(t, firstShed, len(pkgs), "the cap was reached")
+			require.Less(t, lastComplete, firstShed, "the packages ranked last yield first")
+		})
+	}
 }

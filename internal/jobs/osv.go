@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -94,7 +95,7 @@ type OSVWorker struct {
 }
 
 func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
-	readBy := time.Now().Add(osvReadBudget)
+	readBy := osvReadBy(ctx)
 	// Nil querier: the feed is switched off (INTEL_OSV_DISABLED / OFFLINE_MODE)
 	// and the periodic is not scheduled; a stray job completes as a no-op.
 	if w.querier == nil {
@@ -279,6 +280,9 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	for p := range purlFor {
 		pkgs = append(pkgs, p)
 	}
+	// QueryEach sheds the packages last in this order first if its memory cap
+	// is ever reached; a fresh order each run means none is shed every run.
+	rand.Shuffle(len(pkgs), func(i, j int) { pkgs[i], pkgs[j] = pkgs[j], pkgs[i] })
 
 	logger.Info().
 		Int("total_scanned", len(alreadyScanned)).

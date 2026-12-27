@@ -14,14 +14,28 @@ import (
 )
 
 const (
-	// osvReadBudget is how long into the run OSV advisories are still
-	// dispatched (osv.Client.QueryEach's readBy). The 45-minute timeout leaves
-	// the rest for the reconcile and the stamps, so a pass too big for one run
-	// stamps what it read and the next run asks only for the remainder.
-	osvReadBudget = 30 * time.Minute
+	// osvReconcileAllowance is the time a run keeps, after its last advisory
+	// dispatch, for the reconcile and the stamps. The reconcile pages every
+	// open supply_chain finding osvReconcilePageLimit (200) at a time: ~500
+	// pages for 100k findings at an estimated 0.2-0.5 s a ClickHouse page read
+	// is 2-4 minutes, then the resolves and the stamp write. 8 minutes keeps
+	// double that, so a pass too big for one run still stamps what it read
+	// and the next run asks only for the remainder.
+	osvReconcileAllowance = 8 * time.Minute
 	// osvFlushFindings is how many findings are buffered before a write.
 	osvFlushFindings = 2000
 )
+
+// osvReadBy is when the refresh stops dispatching advisory reads: the job's
+// deadline (River's Timeout) less osvReconcileAllowance. A context without a
+// deadline reads to the end.
+func osvReadBy(ctx context.Context) time.Time {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return time.Time{}
+	}
+	return deadline.Add(-osvReconcileAllowance)
+}
 
 // osvPass is what one refresh's advisory reads hand on to the reconcile and
 // the stamps: the findings themselves are written as packages complete and

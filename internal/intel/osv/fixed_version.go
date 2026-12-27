@@ -15,6 +15,9 @@ import (
 // A query hit establishes vulnerability, but does not identify which fixed
 // event to recommend across reintroductions or multiple matching streams.
 func (v Vuln) FixedVersion(p Package) string {
+	if v.reduced {
+		return v.fixed
+	}
 	if p.Version == "" {
 		return ""
 	}

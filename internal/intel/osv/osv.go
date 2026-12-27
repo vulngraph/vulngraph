@@ -77,6 +77,14 @@ type Vuln struct {
 	// entry at all; affected itself keeps only the entries its askers read
 	// (keepAffected), so an emptied one says nothing about the record.
 	noAffected bool
+
+	// reduced marks a record reduced to one package's answer (reducedFor):
+	// affected and scores are dropped, and fixed, rating and shipped hold
+	// what FixedVersion, distroRating and shippedUnder answered for that
+	// package.
+	reduced       bool
+	shipped       bool
+	fixed, rating string
 }
 
 // CVE returns the advisory's first identity CVE for p (identityCVEs), or "" if
@@ -128,10 +136,12 @@ func (e rangeEvent) version() string {
 type Client struct {
 	client  *http.Client
 	baseURL string
+	// maxPending caps QueryEach's waiting answers: maxPendingBytes, lower in tests.
+	maxPending int64
 }
 
 func NewClient() *Client {
-	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL}
+	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, maxPending: maxPendingBytes}
 }
 
 // batchQuery / batchResult are the /v1/querybatch wire shapes. Results align

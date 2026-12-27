@@ -35,8 +35,8 @@ func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package]
 // Answer is QueryEach's answer for one package.
 type Answer struct {
 	Package Package
-	// Vulns are the advisories affecting Package, each keeping only the
-	// affected[] entries Package's answer reads (trimmedFor).
+	// Vulns are the advisories affecting Package, each reduced to the answer
+	// it gives Package (reducedFor): ask them only about Package.
 	Vulns []Vuln
 	// Incomplete reports that at least one advisory Package names was not read:
 	// Vulns is a LOWER BOUND, not authoritative, so a caller must not infer
@@ -45,12 +45,6 @@ type Answer struct {
 	// never sent — one such query fails the whole batch — and is answered
 	// incomplete with no advisories: unqueried, not clean.
 	Incomplete bool
-}
-
-// pending is one package's answer while its advisories arrive.
-type pending struct {
-	remaining int
-	answer    Answer
 }
 
 // fetched is one advisory read by the fetch pool: v, or err, or skipped when
@@ -66,10 +60,15 @@ type fetched struct {
 // package's Answer as soon as its last advisory is read. It batch-queries for
 // advisory IDs (chunked, paginated), then streams every distinct advisory
 // once through a pool of hydrateConcurrency fetches. Each record is matched
-// against every package that names it and kept per package trimmed to the
-// entries that package reads (trimmedFor), so the pass holds the in-flight
-// decodes plus the trimmed answers of packages not yet complete, never a
-// whole record past its match.
+// against every package that names it and kept per package reduced to the
+// answer it gives that package (reducedFor), so the pass holds the in-flight
+// decodes plus ~240 B per (package, advisory) pair still waiting, never a
+// record's affected[] past its match.
+//
+// The waiting answers are accounted (pendingSet) and capped at c.maxPending:
+// past it, the waiting package ranked last in pkgs is answered incomplete and
+// holds nothing more, so the last packages in pkgs are the first to yield.
+// The cap is a backstop and is logged when hit.
 //
 // Advisories are dispatched for the packages naming the fewest first, so a
 // kernel-sized package (~10-13k advisories) does not hold the rest back. Once
@@ -85,20 +84,26 @@ type fetched struct {
 // fn stay handed on.
 func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time, fn func(Answer) error) error {
 	logger := log.FromContext(ctx)
+	rank := make(map[Package]int, len(pkgs))
+	for i, p := range pkgs {
+		if _, ok := rank[p]; !ok {
+			rank[p] = i
+		}
+	}
 	sorted := slices.Clone(pkgs)
 	slices.SortFunc(sorted, func(a, b Package) int {
 		return cmp.Or(cmp.Compare(a.Ecosystem, b.Ecosystem), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
 	sorted = slices.Compact(sorted)
 
-	state := make(map[Package]*pending, len(sorted))
+	held := &pendingSet{max: c.maxPending, state: make(map[Package]*pending, len(sorted)), refs: map[string]int{}}
 	queryable := make([]Package, 0, len(sorted))
 	for _, p := range sorted {
-		state[p] = &pending{answer: Answer{Package: p}}
+		held.state[p] = &pending{answer: Answer{Package: p}, rank: rank[p]}
 		if Supported(p.Ecosystem) {
 			queryable = append(queryable, p)
 		} else {
-			state[p].answer.Incomplete = true
+			held.state[p].answer.Incomplete = true
 		}
 	}
 	if skipped := len(sorted) - len(queryable); skipped > 0 {
@@ -115,19 +120,20 @@ func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time
 		// An id listed twice (across pages) is one advisory to wait for.
 		slices.Sort(idsByPkg[p])
 		idsByPkg[p] = slices.Compact(idsByPkg[p])
-		state[p].answer.Incomplete = state[p].answer.Incomplete || partial[p]
-		state[p].remaining = len(idsByPkg[p])
+		st := held.state[p]
+		st.answer.Incomplete = st.answer.Incomplete || partial[p]
+		st.remaining, st.ids = len(idsByPkg[p]), len(idsByPkg[p])
 		for _, id := range idsByPkg[p] {
 			askers[id] = append(askers[id], p)
 		}
 	}
 	// A package naming no advisory is answered now.
 	for _, p := range sorted {
-		if state[p].remaining == 0 {
-			if err := fn(state[p].answer); err != nil {
+		if held.state[p].remaining == 0 {
+			if err := fn(held.state[p].answer); err != nil {
 				return fmt.Errorf("QueryEach: %w", err)
 			}
-			delete(state, p)
+			delete(held.state, p)
 		}
 	}
 
@@ -152,13 +158,14 @@ func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time
 		waiting := askers[r.id]
 		delete(askers, r.id) // a record is matched once, and then dropped
 		for _, p := range waiting {
-			st := state[p]
+			st := held.state[p]
 			st.remaining--
-			match(&st.answer, r)
+			match(held, st, r)
 			if st.remaining > 0 {
 				continue
 			}
-			delete(state, p)
+			held.release(st)
+			delete(held.state, p)
 			if err := fn(st.answer); err != nil {
 				fnErr = err
 				cancel(err)
@@ -176,7 +183,7 @@ func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time
 	// A package still waiting (the dispatch stopped short) was not read in
 	// full: it is answered incomplete, never left out of the answer.
 	for _, p := range sorted {
-		if st, ok := state[p]; ok {
+		if st, ok := held.state[p]; ok {
 			st.answer.Incomplete = true
 			if err := fn(st.answer); err != nil {
 				return fmt.Errorf("QueryEach: %w", err)
@@ -184,10 +191,15 @@ func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time
 		}
 	}
 	logger.Info().Int("packages", len(sorted)).Int("advisories", unique).Int("fetched", stats.fetched).
-		Int("failed", stats.failed).Int("not_read_by_deadline", stats.skipped).Msg("osv: advisories read")
+		Int("failed", stats.failed).Int("not_read_by_deadline", stats.skipped).
+		Int64("pending_peak_bytes", held.peak).Msg("osv: advisories read")
 	if stats.skipped > 0 {
 		logger.Warn().Int("advisories", stats.skipped).
 			Msg("osv: read deadline passed — packages waiting on these advisories are incomplete and asked again")
+	}
+	if held.shed > 0 {
+		logger.Warn().Int("packages", held.shed).Int64("cap_bytes", held.max).
+			Msg("osv: pending answers reached the memory cap — packages ranked last are incomplete and asked again")
 	}
 	if stats.failed > 0 && stats.fetched == 0 {
 		return fmt.Errorf("QueryEach: all %d advisory fetches failed", stats.failed)
@@ -195,17 +207,17 @@ func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time
 	return nil
 }
 
-// match applies one read advisory to a package's answer.
-func match(a *Answer, r fetched) {
-	p := a.Package
+// match applies one read advisory to a waiting package's answer.
+func match(held *pendingSet, st *pending, r fetched) {
+	p := st.answer.Package
 	switch {
 	case r.skipped || r.err != nil:
-		a.Incomplete = true // an advisory this package needs was not hydrated
+		st.answer.Incomplete = true // an advisory this package needs was not hydrated
 	case r.v.withdrawn:
 	case targetFor(p.Ecosystem).recheck && r.v.noAffected:
-		a.Incomplete = true
+		st.answer.Incomplete = true
 	case r.v.affectsPackage(p):
-		a.Vulns = append(a.Vulns, r.v.trimmedFor(p))
+		held.retain(st, r.v)
 	}
 }
 
@@ -248,7 +260,11 @@ func (c *Client) fetchAll(ctx context.Context, ids []string, readBy time.Time) <
 		for i, id := range ids {
 			if !readBy.IsZero() && time.Now().After(readBy) {
 				for _, rest := range ids[i:] {
-					out <- fetched{id: rest, skipped: true}
+					select {
+					case out <- fetched{id: rest, skipped: true}:
+					case <-ctx.Done():
+						return
+					}
 				}
 				return
 			}
@@ -263,8 +279,15 @@ func (c *Client) fetchAll(ctx context.Context, ids []string, readBy time.Time) <
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// A send also gives up once ctx ends, so a consumer that stopped
+			// reading (a panic in fn unwinds QueryEach, which cancels ctx)
+			// leaves no goroutine behind.
 			for id := range work {
-				out <- c.fetchOne(ctx, id)
+				select {
+				case out <- c.fetchOne(ctx, id):
+				case <-ctx.Done():
+					return
+				}
 			}
 		}()
 	}

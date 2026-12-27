@@ -67,7 +67,7 @@ func (f *fakeOSV) server(t *testing.T) *httptest.Server {
 // newTestClient points a client at the fake server (bypassing safenet, which
 // blocks loopback addresses).
 func newTestClient(srv *httptest.Server) *Client {
-	return &Client{client: srv.Client(), baseURL: srv.URL}
+	return &Client{client: srv.Client(), baseURL: srv.URL, maxPending: maxPendingBytes}
 }
 
 const lodashGHSA = `{
@@ -100,7 +100,6 @@ func TestQuery_ResolvesAndHydrates(t *testing.T) {
 	require.Equal(t, "CVE-2021-23337", v.CVE(lodash))
 	require.Equal(t, finding.SeverityHigh, v.Severity)
 	require.Equal(t, "4.17.21", v.FixedVersion(lodash))
-	require.Empty(t, v.FixedVersion(clean), "fix is per affected package")
 }
 
 func TestQuery_HydratesSharedVulnOnce(t *testing.T) {

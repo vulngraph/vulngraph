@@ -61,12 +61,23 @@ type partCarry struct {
 	// WorkflowCounts is the part's workflow-inventory rows by asset type. A
 	// carry without it (one written before it existed) proves no count, so
 	// the installation's workflow claims wait for the next sweep.
-	WorkflowCounts   map[string]int `json:"workflow_counts"`
-	AppCoverage      string         `json:"app_coverage,omitempty"`
-	AppInstallations int            `json:"app_installations,omitempty"`
-	Orgs             int            `json:"orgs,omitempty"`
-	PATs             int            `json:"pats,omitempty"`
-	PATsComplete     bool           `json:"pats_complete,omitempty"`
+	WorkflowCounts map[string]int `json:"workflow_counts"`
+	// WorkflowAssets is WorkflowCounts summed, written only for a worker of
+	// the previous release that joins this part during a rolling deploy: it
+	// claims the installation's workflows and token scopes on this count, and
+	// a carry without it would read as a claim of zero rows, which no lost
+	// payload can fall short of. join ignores it. Remove it in the release
+	// after the one that added workflow_counts.
+	WorkflowAssets int `json:"workflow_assets"`
+	// AppCoverage is the coverage of the App inventory this part read. Every
+	// part writes it: a token scope's id names the App grant it resolved to,
+	// so a part whose App read was not complete writes unresolved ids, and a
+	// token claim resting on it would retire the stored resolved ones.
+	AppCoverage      string `json:"app_coverage,omitempty"`
+	AppInstallations int    `json:"app_installations,omitempty"`
+	Orgs             int    `json:"orgs,omitempty"`
+	PATs             int    `json:"pats,omitempty"`
+	PATsComplete     bool   `json:"pats_complete,omitempty"`
 	// SBOM is the part's SBOM outcomes, which join adds up into one note.
 	SBOM *sbomCarry `json:"sbom,omitempty"`
 	// Cut: the part's context ended before it read everything it set out to.
@@ -196,6 +207,7 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 	res.Assets = dedupeAssets(res.Assets)
 	var inst *partCarry
 	workflowsComplete, workflowCounts, cut := true, map[string]int{}, false
+	appsComplete := true
 	sboms := make([]*sbomCarry, 0, len(parts))
 	for _, p := range parts {
 		var pc partCarry
@@ -208,6 +220,7 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 			workflowCounts[t] += n
 		}
 		cut = cut || pc.Cut
+		appsComplete = appsComplete && pc.AppCoverage == "complete"
 		if pc.Installation {
 			inst = &pc
 		}
@@ -225,7 +238,7 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 		}
 	}
 	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {
-		installationClaims(&res, *inst, workflowsComplete, workflowCounts)
+		installationClaims(&res, *inst, workflowClaim{complete: workflowsComplete, appsComplete: appsComplete, counts: workflowCounts})
 	}
 	return res, nil
 }
@@ -255,15 +268,15 @@ func missingFromListing(listed []string, accounted ...[]string) []string {
 // repositories, workflows, App token scopes and installations, organizations
 // and, when the permission allowed every page, personal access tokens. Only
 // join calls it, once every repository's part is in.
-func installationClaims(res *collect.Result, inst partCarry, workflowsComplete bool, workflowCounts map[string]int) {
+func installationClaims(res *collect.Result, inst partCarry, wf workflowClaim) {
 	id := inst.InstallationID
 	res.MarkComplete(id+"/github:repos", []string{"github_repo"}, inst.RepoCount)
-	if workflowsComplete {
-		markWorkflowTypes(res, id+"/github:workflows", workflowCounts)
+	if wf.complete {
+		markWorkflowTypes(res, id+"/github:workflows", wf.counts)
 	}
 	if inst.AppCoverage == "complete" {
-		if workflowsComplete {
-			res.MarkComplete(id+"/github:tokens", []string{"github_app_token_scope"}, workflowCounts["github_app_token_scope"])
+		if wf.complete && wf.appsComplete {
+			res.MarkComplete(id+"/github:tokens", []string{"github_app_token_scope"}, wf.counts["github_app_token_scope"])
 		}
 		// Each installation is one installation row and one grant row; each
 		// type is claimed with its own count, as the sync checks it.
@@ -276,6 +289,15 @@ func installationClaims(res *collect.Result, inst partCarry, workflowsComplete b
 	if inst.PATsComplete {
 		res.MarkComplete(id+"/github:pats", []string{"github_pat"}, inst.PATs)
 	}
+}
+
+// workflowClaim is what the parts together prove of the installation's
+// workflows: complete when every part read every repository's workflows
+// (and carried their counts), appsComplete when every part's App inventory
+// read was complete, which the token scopes' ids rest on.
+type workflowClaim struct {
+	complete, appsComplete bool
+	counts                 map[string]int
 }
 
 // countByType is assets' row count per asset type, never nil.

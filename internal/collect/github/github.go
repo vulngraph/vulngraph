@@ -401,9 +401,10 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 		}
 	}
 	markWorkflowsComplete(&result, repos, workflows)
-	carry.WorkflowsComplete, carry.WorkflowCounts = workflows.Complete, countByType(workflows.Assets)
+	carry.WorkflowsComplete, carry.WorkflowCounts, carry.WorkflowAssets = workflows.Complete, countByType(workflows.Assets), len(workflows.Assets)
+	carry.AppCoverage = appInventory.Snapshot.Coverage
 	if sel.installation {
-		carry.AppCoverage, carry.AppInstallations = appInventory.Snapshot.Coverage, len(appInventory.Snapshot.Installations)
+		carry.AppInstallations = len(appInventory.Snapshot.Installations)
 		carry.Orgs, carry.PATs, carry.PATsComplete = orgScopeCount(orgs.Assets, "github_org"), orgScopeCount(orgs.Assets, "github_pat"), orgs.PATsComplete
 	}
 	if ctx.Err() != nil || repoReads.sourcesCut {

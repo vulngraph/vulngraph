@@ -30,6 +30,7 @@ func strandedClient(t *testing.T, repo *Repo, schema string) *river.Client[pgx.T
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &legacyForwardWorker{repo: repo})
 	river.AddWorker(workers, &Worker{Repo: repo})
+	river.AddWorker(workers, &RescoreWorker{Repo: repo})
 	client, err := river.NewClient(riverpgxv5.New(repo.pool), &river.Config{Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{"enrich": {MaxWorkers: 1}}})
 	require.NoError(t, err)
 	return client

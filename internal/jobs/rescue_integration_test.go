@@ -34,7 +34,7 @@ func TestRescueOnlyHandBacksPersistAndCapOnTheirOwnCount(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	client, err := river.NewClient(driver, &river.Config{Schema: schema})
 	require.NoError(t, err)
-	inserted, err := client.InsertTx(ctx, tx, RefreshOSVArgs{}, &river.InsertOpts{Queue: queueEnrich, MaxAttempts: 3,
+	inserted, err := client.InsertTx(ctx, tx, RefreshOSVArgs{}, &river.InsertOpts{Queue: queueAdvisories, MaxAttempts: 3,
 		Metadata: []byte(`{"snoozes":500}`)})
 	require.NoError(t, err)
 	job := inserted.Job
@@ -63,7 +63,7 @@ func TestRescueOnlyHandBacksPersistThroughTheRiverClient(t *testing.T) {
 	workers := river.NewWorkers()
 	require.True(t, addRescueOnlyWorkers(workers)[RefreshOSVArgs{}.Kind()])
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{queueEnrich: {MaxWorkers: 1}},
+		Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{RefreshOSVArgs{}.InsertOpts().Queue: {MaxWorkers: 1}},
 		FetchPollInterval: 200 * time.Millisecond, Middleware: WorkerMiddleware(nil, obs.New()),
 	})
 	require.NoError(t, err)

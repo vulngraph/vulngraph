@@ -49,16 +49,21 @@ var (
 			{Queue: "respond"},
 		}, nil
 	}
-	pendingOK = func(context.Context) (enrichwork.Backlog, error) {
-		return enrichwork.Backlog{Rows: 7, OldestAge: 25 * time.Minute, Shards: []enrichwork.ShardBacklog{{Shard: 4, Rows: 7, OldestAge: 25 * time.Minute}}}, nil
+	// The enrich lane holds 7 rows; a re-score wave nothing has drained holds
+	// 3000 older ones, which the enrich lane's series must not carry.
+	pendingOK = func(context.Context) (enrichwork.LaneBacklogs, error) {
+		return enrichwork.LaneBacklogs{
+			Fresh:   enrichwork.Backlog{Rows: 7, OldestAge: 25 * time.Minute, Shards: []enrichwork.ShardBacklog{{Shard: 4, Rows: 7, OldestAge: 25 * time.Minute}}},
+			Rescore: enrichwork.Backlog{Rows: 3000, OldestAge: 6 * time.Hour, Shards: []enrichwork.ShardBacklog{{Shard: 4, Rows: 3000, OldestAge: 6 * time.Hour}}},
+		}, nil
 	}
 	lanesDown   = func(context.Context) ([]jobs.LaneStat, error) { return nil, errors.New("connection refused") }
-	pendingDown = func(context.Context) (enrichwork.Backlog, error) {
-		return enrichwork.Backlog{}, errors.New("connection refused")
+	pendingDown = func(context.Context) (enrichwork.LaneBacklogs, error) {
+		return enrichwork.LaneBacklogs{}, errors.New("connection refused")
 	}
 )
 
-func newTestPublisher(cw CloudWatchAPI, lanes func(context.Context) ([]jobs.LaneStat, error), pending func(context.Context) (enrichwork.Backlog, error)) (*Publisher, *obs.Metrics, *time.Time) {
+func newTestPublisher(cw CloudWatchAPI, lanes func(context.Context) ([]jobs.LaneStat, error), pending func(context.Context) (enrichwork.LaneBacklogs, error)) (*Publisher, *obs.Metrics, *time.Time) {
 	now := t0
 	m := obs.New()
 	p := New(Config{Lanes: lanes, Pending: pending, Metrics: m, CloudWatch: cw, Namespace: "Vulngraph/Jobs", Now: func() time.Time { return now }})
@@ -89,7 +94,7 @@ func TestQueueMetricsPublishesEveryLaneAndThePendingBacklog(t *testing.T) {
 	require.Len(t, cw.calls, 1)
 	require.Equal(t, "Vulngraph/Jobs", aws.ToString(cw.calls[0].Namespace))
 	sent := cw.sent()
-	require.Len(t, sent, 2*3+2)
+	require.Len(t, sent, 2*3+4)
 	age := sent[MetricQueueOldestAvailable+"/enrich"]
 	require.Equal(t, 90.0, aws.ToFloat64(age.Value), "the lane age is its oldest available job's")
 	require.Equal(t, types.StandardUnitSeconds, age.Unit)
@@ -100,10 +105,15 @@ func TestQueueMetricsPublishesEveryLaneAndThePendingBacklog(t *testing.T) {
 	require.Equal(t, 7.0, aws.ToFloat64(sent[MetricEnrichPendingRows].Value))
 	require.Equal(t, 1500.0, aws.ToFloat64(sent[MetricEnrichOldestPending].Value), "the pending age is the oldest admission's")
 	require.Equal(t, t0, aws.ToTime(sent[MetricEnrichOldestPending].Timestamp))
+	require.Equal(t, 3000.0, aws.ToFloat64(sent[MetricRescorePendingRows].Value), "the wave has series of its own")
+	require.Equal(t, 21600.0, aws.ToFloat64(sent[MetricRescoreOldestPending].Value))
 
 	stat, ok := p.LatestPending()
 	require.True(t, ok)
-	require.Equal(t, 1500.0, stat.OldestSeconds)
+	require.Equal(t, 1500.0, stat.OldestSeconds, "the enrich lane's age is not the wave's")
+	require.Equal(t, int64(7), stat.Rows)
+	require.Equal(t, int64(3000), stat.RescoreRows)
+	require.Equal(t, 21600.0, stat.RescoreOldestSeconds)
 	require.Equal(t, []obs.EnrichPendingShardStat{{Shard: 4, Rows: 7, OldestSeconds: 1500}}, stat.Shards)
 }
 
@@ -115,7 +125,7 @@ func TestQueueMetricsPublishNothingOnReadError(t *testing.T) {
 		p, m, _ := newTestPublisher(cw, lanesDown, pendingOK)
 		p.PublishOnce(t.Context())
 		sent := cw.sent()
-		require.Len(t, sent, 2, "only the pending backlog was read")
+		require.Len(t, sent, 4, "only the pending backlog was read")
 		require.Contains(t, sent, MetricEnrichPendingRows)
 		for key := range sent {
 			require.NotContains(t, key, "/", "no lane datum may be sent from a failed read: %s", key)
@@ -130,7 +140,7 @@ func TestQueueMetricsPublishNothingOnReadError(t *testing.T) {
 		p.PublishOnce(t.Context())
 		require.Len(t, cw.calls, 2)
 		for _, d := range cw.calls[1].MetricData {
-			require.NotContains(t, []string{MetricEnrichPendingRows, MetricEnrichOldestPending}, aws.ToString(d.MetricName))
+			require.NotContains(t, []string{MetricEnrichPendingRows, MetricEnrichOldestPending, MetricRescorePendingRows, MetricRescoreOldestPending}, aws.ToString(d.MetricName))
 		}
 		_, ok := p.LatestPending()
 		require.False(t, ok, "Prometheus must drop the pending series, not keep serving the last value")
@@ -191,5 +201,5 @@ func TestQueueMetricsSplitsAtThePutLimit(t *testing.T) {
 	p.PublishOnce(t.Context())
 	require.Len(t, cw.calls, 2)
 	require.Len(t, cw.calls[0].MetricData, maxDatumsPerPut)
-	require.Len(t, cw.calls[1].MetricData, 3*400+2-maxDatumsPerPut)
+	require.Len(t, cw.calls[1].MetricData, 3*400+4-maxDatumsPerPut)
 }

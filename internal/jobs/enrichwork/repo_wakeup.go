@@ -89,12 +89,12 @@ func FinishSlice[T BatchArgs](ctx context.Context, r *Repo, job *river.Job[T]) e
 	if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
 		return fmt.Errorf("FinishSlice: complete: %w", err)
 	}
-	priority, err := lanePriority(ctx, q, shard, lane)
+	successor, err := laneSuccessor(ctx, q, shard, lane)
 	if err != nil {
 		return fmt.Errorf("FinishSlice: %w", err)
 	}
-	if priority > 0 {
-		if err := ensureWakeups(ctx, tx, client, []river.InsertManyParams{lane.wakeup(shard, int(priority))}); err != nil {
+	if len(successor) > 0 {
+		if err := ensureWakeups(ctx, tx, client, successor); err != nil {
 			return err
 		}
 	}

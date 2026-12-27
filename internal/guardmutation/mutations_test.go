@@ -43,16 +43,90 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
+		File: "internal/jobs/enrichwork/repo_lane.go",
+		Old:  "\treturn left == 0, nil\n", New: "\treturn left >= 0, nil\n",
+		Why: "a batch job completes with its own lane's rows still pending, and nothing wakes them",
+	},
+	{
+		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
+		File: "internal/jobs/enrichwork/repo_lane.go",
+		Old:  "return []river.InsertManyParams{lane.wakeup(shard, int(priority))}, nil", New: "return []river.InsertManyParams{FreshLane.wakeup(shard, int(priority))}, nil",
+		Why: "a wave slice hands its rows to an enrich job, which never pages them, so the wave stalls on the enrich lane",
+	},
+	{
+		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
+		File: "internal/jobs/enrichwork/repo_lane.go",
+		Old:  "for _, lane := range []Lane{FreshLane, RescoreLane} {", New: "for _, lane := range []Lane{FreshLane} {",
+		Why: "after a restart only the enrich lane is woken, and the re-score wave's pending rows wait unworked",
+	},
+	{
+		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
+		File: "internal/jobs/enrichwork/repo_lane.go",
+		Old:  "\tlowest, highest := lane.priorities()\n", New: "\tlowest, highest := FreshLane.priorities()\n",
+		Why: "every lane judges the enrich lane's rows: a wave job completes over its own rows and an enrich job stays open over the wave's",
+	},
+	{
+		Guard: "TestReenrichWorker_UnconsumedWaveLaneWaitsWithoutSpendingASkip", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "\t\t\tnext.Skips = args.Skips\n", New: "\t\t\tnext.Skips = args.Skips + 1\n",
+		Why: "a split deployment that has not added reenrich_bulk yet abandons the re-score pass at error level after 144 rounds",
+	},
+	{
+		Guard: "TestReenrichWorker_UnconsumedWaveLaneWaitsWithoutSpendingASkip", Pkg: "./internal/jobs",
+		File: "internal/jobs/reenrich.go",
+		Old:  "if derr == nil && depth >= reenrichQueueCeiling && w.waveLaneConsumption(ctx) == laneUnconsumed {", New: "if false && derr == nil && depth >= reenrichQueueCeiling && w.waveLaneConsumption(ctx) == laneUnconsumed {",
+		Why: "an unconsumed reenrich_bulk lane reads as a saturated queue, spends skips and ends in a pass-abandoned error",
+	},
+	{
+		Guard: "TestReadLaneConsumption", Pkg: "./internal/jobs",
+		File: "internal/jobs/lane_consumers.go",
+		Old:  "\tcase now.Sub(q.UpdatedAt) > laneConsumerWindow:\n", New: "\tcase false:\n",
+		Why: "a lane whose only consumer stopped long ago reads as consumed, so the pass gives up on a lane nothing works",
+	},
+	{
+		Guard: "TestReadLaneConsumption", Pkg: "./internal/jobs",
+		File: "internal/jobs/lane_consumers.go",
+		Old:  "\tcase errors.Is(err, rivertype.ErrNotFound):\n\t\treturn laneUnconsumed\n", New: "\tcase errors.Is(err, rivertype.ErrNotFound):\n\t\treturn laneConsumed\n",
+		Why: "a lane no process ever reported reads as consumed",
+	},
+	{
+		Guard: "TestQueueWedgedAlertNamesAnUnconsumedLane", Pkg: "./internal/obs",
+		File: "deploy/helm-chart/graph/alerts/rules.yaml",
+		Old:  "graph_river_queue_oldest_available_seconds{namespace=\"__NAMESPACE__\"}) > 2700",
+		New:  "graph_river_queue_oldest_available_seconds{namespace=\"__NAMESPACE__\", queue!=\"reenrich_bulk\"}) > 2700",
+		Why:  "an unconsumed reenrich_bulk lane never pages, and the re-score wave waits unnoticed",
+	},
+	{
+		Guard: "TestQueueMetricsPublishesEveryLaneAndThePendingBacklog", Pkg: "./internal/queuemetrics",
+		File: "internal/queuemetrics/publisher.go",
+		Old:  "datum(MetricEnrichPendingRows, types.StandardUnitCount, float64(lanes.Fresh.Rows), at),",
+		New:  "datum(MetricEnrichPendingRows, types.StandardUnitCount, float64(lanes.Fresh.Rows+lanes.Rescore.Rows), at),",
+		Why:  "the enrich pool scales on a re-score wave it cannot drain",
+	},
+	{
 		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run.deletedMembers)))", New: "(unlisted && agedOut(f, now))",
+		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run)))", New: "(unlisted && agedOut(f, now))",
 		Why: "a fleet whose instances were deleted and retired keeps its vm_vuln findings open until the absence fallback",
 	},
 	{
 		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "\t\tif deleted[id].IsZero() {\n", New: "\t\tif false && deleted[id].IsZero() {\n",
+		Old:  "\t\tif !run.deletedMembers[id].After(seenBy) {\n", New: "\t\tif false && !run.deletedMembers[id].After(seenBy) {\n",
 		Why: "a fleet with one member proven deleted and another unproven, or a failed deletion read, resolves as gone",
+	},
+	{
+		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "\tseenBy := f.LastRecordedAt.Add(-vmLiveWindow)\n", New: "\tseenBy := time.Time{}\n",
+		Why: "a deletion record older than the member's last sighting (an old or false proof) resolves a live fleet's finding as gone",
+	},
+	{
+		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "\t\tif run.listedVMs[id] {\n", New: "\t\tif false && run.listedVMs[id] {\n",
+		Why: "an instance still listed under another fleet key, with a deletion record, resolves its old fleet's finding as gone while it runs",
 	},
 	{
 		Guard: "TestAdvisoryKindsStayOffTheEnrichLane", Pkg: "./internal/jobs",
@@ -8509,8 +8583,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_UnlistedFleetAgesOut", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run.deletedMembers)))",
-		New:  "(unlisted && (agedOut(f, now) && false || membersDeleted(f, run.deletedMembers)))",
+		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run)))",
+		New:  "(unlisted && (agedOut(f, now) && false || membersDeleted(f, run)))",
 		Why:  "a fleet finding whose key no VM maps to any more is never judged again and stays open forever",
 	},
 	{

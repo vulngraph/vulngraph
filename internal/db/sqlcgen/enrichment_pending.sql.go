@@ -196,24 +196,27 @@ func (q *Queries) LockEnrichmentShards(ctx context.Context, shards []int16) ([]E
 }
 
 const pendingEnrichmentBacklog = `-- name: PendingEnrichmentBacklog :many
-SELECT shard, count(*)::bigint AS pending_rows,
+SELECT shard, (priority >= $1::smallint)::boolean AS rescore,
+       count(*)::bigint AS pending_rows,
        min(first_admitted_at)::timestamptz AS oldest_admitted_at,
        now()::timestamptz AS read_at
-FROM enrichment_pending GROUP BY shard ORDER BY shard
+FROM enrichment_pending GROUP BY shard, rescore ORDER BY shard, rescore
 `
 
 type PendingEnrichmentBacklogRow struct {
 	Shard            int16
+	Rescore          bool
 	PendingRows      int64
 	OldestAdmittedAt time.Time
 	ReadAt           time.Time
 }
 
-// One row per shard holding pending work: its row count, its oldest admission
-// and the database's clock, so the age is measured on one clock. The table is
+// One row per shard and batch lane holding pending work (rescore: admitted at
+// the re-score wave's priorities): its row count, its oldest admission and
+// the database's clock, so the age is measured on one clock. The table is
 // bounded (64 shards x 512 rows), so the scan is small.
-func (q *Queries) PendingEnrichmentBacklog(ctx context.Context) ([]PendingEnrichmentBacklogRow, error) {
-	rows, err := q.db.Query(ctx, pendingEnrichmentBacklog)
+func (q *Queries) PendingEnrichmentBacklog(ctx context.Context, rescorePriority int16) ([]PendingEnrichmentBacklogRow, error) {
+	rows, err := q.db.Query(ctx, pendingEnrichmentBacklog, rescorePriority)
 	if err != nil {
 		return nil, err
 	}
@@ -223,6 +226,7 @@ func (q *Queries) PendingEnrichmentBacklog(ctx context.Context) ([]PendingEnrich
 		var i PendingEnrichmentBacklogRow
 		if err := rows.Scan(
 			&i.Shard,
+			&i.Rescore,
 			&i.PendingRows,
 			&i.OldestAdmittedAt,
 			&i.ReadAt,

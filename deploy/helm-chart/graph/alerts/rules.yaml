@@ -1083,7 +1083,10 @@ groups:
             The oldest job still in the `available` state on the {{ $labels.queue }}
             queue has been waiting {{ $value }}s to be picked up — far longer than any
             legitimate periodic cadence in internal/jobs/client.go explains. Workers
-            are not fetching from this queue: check graph-worker/graph-scanner
+            are not fetching from this queue. In a split deployment the usual cause is
+            that no worker's GRAPH_LANES names the {{ $labels.queue }} lane (for example
+            reenrich_bulk, the re-score wave, before a pool takes it): add it to one.
+            Otherwise check graph-worker/graph-scanner
             readiness (GraphWorkerOrScannerNotReady) first, then whether this specific
             job is stuck retrying or unique-constraint-blocked
             (`SELECT * FROM river_job WHERE queue = '{{ $labels.queue }}' AND state =

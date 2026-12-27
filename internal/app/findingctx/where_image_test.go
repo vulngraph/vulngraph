@@ -189,3 +189,12 @@ func TestContext_ImageReadsItsRunnersExposure(t *testing.T) {
 	assert.False(t, fc.RunnerExposureKnown, "a failed read is unknown, not unexposed")
 	assert.Equal(t, WhereUnknown, fc.Where.Exposure.State)
 }
+
+// The listed count names workloads only: a link of another kind on the same
+// line is not a listed workload.
+func TestWorkloadLinkCountCountsOnlyWorkloads(t *testing.T) {
+	links := []WhereLink{assetLink("api", "w-1"), {Label: "the finding", Kind: WhereLinkFinding, ID: "f-1"}, assetLink("web", "w-2")}
+	assert.Equal(t, 2, workloadLinkCount(links))
+	assert.Equal(t, " (2 listed)", listedNote(9, workloadLinkCount(links)))
+	assert.Zero(t, workloadLinkCount(nil))
+}

@@ -173,9 +173,12 @@ type vmVulnRun struct {
 	// (an ASG tag or image_id appeared), or every member aged out of the
 	// listing — has nothing left to judge it, and resolves only by aging out.
 	listedFleets map[string]bool
+	// listedVMs is every listed VM's id, live or not, under any fleet key.
+	listedVMs map[string]bool
 	// deletedMembers are the recorded deletions (the proofs inventory
-	// retirement acts on) of the members named by open findings whose fleet
-	// no listed VM maps to. A member whose read failed has no entry.
+	// retirement acts on) of the unlisted members named by open findings
+	// whose fleet no listed VM maps to. A member whose read failed has no
+	// entry.
 	deletedMembers map[string]time.Time
 	complete       bool
 }
@@ -261,7 +264,8 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 
 // loadVMs reads every live VM and splits them by inventory known-ness.
 func (w *VMVulnWorker) loadVMs(ctx context.Context) (vmVulnRun, error) {
-	run := vmVulnRun{unknownFleets: map[string]bool{}, liveFleets: map[string]bool{}, goneFleets: map[string]bool{}, listedFleets: map[string]bool{}, complete: true}
+	run := vmVulnRun{unknownFleets: map[string]bool{}, liveFleets: map[string]bool{}, goneFleets: map[string]bool{},
+		listedFleets: map[string]bool{}, listedVMs: map[string]bool{}, complete: true}
 	now := time.Now()
 	cutoff := now.Add(-vmLiveWindow)
 	var all []asset.Asset
@@ -278,6 +282,7 @@ func (w *VMVulnWorker) loadVMs(ctx context.Context) (vmVulnRun, error) {
 	var stale []string
 	for _, vm := range all {
 		run.listedFleets[fleetOf(vm).key()] = true
+		run.listedVMs[vm.ID] = true
 		if vm.LastSeen.Before(cutoff) {
 			stale = append(stale, vm.ID)
 		}

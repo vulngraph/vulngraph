@@ -132,6 +132,7 @@ func TestBatchSweepHotShardRestartsWithoutSkippingKeys(t *testing.T) {
 	repo := enrichwork.NewRepo(pool)
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &enrichwork.Worker{Repo: repo, Processor: fixture})
+	river.AddWorker(workers, &enrichwork.RescoreWorker{Repo: repo, Processor: fixture})
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{"enrich": {MaxWorkers: 2}}, FetchCooldown: time.Millisecond, FetchPollInterval: 10 * time.Millisecond})
 	require.NoError(t, err)
 	workctx := rivertest.WorkContext(ctx, client)
@@ -233,7 +234,8 @@ func TestBatchSweepHotShardRestartsWithoutSkippingKeys(t *testing.T) {
 	unchangedAfterCancel, err := repo.Progress(ctx, "backfill")
 	require.NoError(t, err)
 	require.Equal(t, timedDone, unchangedAfterCancel, "an interrupted page must not advance progress")
-	require.NoError(t, repo.Enqueue(ctx, client, []enrichwork.Input{{ID: "promotion-proof"}}, 4))
+	// A promotion within the enrich lane: priority 2 (drift) to a fresh change.
+	require.NoError(t, repo.Enqueue(ctx, client, []enrichwork.Input{{ID: "promotion-proof"}}, 2))
 	require.NoError(t, repo.Enqueue(ctx, client, []enrichwork.Input{{ID: "promotion-proof"}}, 1))
 	classified := func() map[string]int {
 		t.Helper()

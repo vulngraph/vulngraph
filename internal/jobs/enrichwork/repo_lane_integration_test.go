@@ -16,16 +16,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// laneClient consumes only the given lane's queue, with only that lane's worker.
+// laneClient consumes only the given lane's queue. Both kinds are
+// registered, as on every production process (River refuses to insert a kind
+// a client has no worker for), but only the lane's queue is fetched from.
 func laneClient(t *testing.T, repo *Repo, schema string, lane Lane, process processFunc) *river.Client[pgx.Tx] {
 	t.Helper()
 	workers := river.NewWorkers()
+	river.AddWorker(workers, &Worker{Repo: repo, Processor: process})
+	river.AddWorker(workers, &RescoreWorker{Repo: repo, Processor: process})
 	queue := QueueFresh
 	if lane == RescoreLane {
-		river.AddWorker(workers, &RescoreWorker{Repo: repo, Processor: process})
 		queue = QueueRescore
-	} else {
-		river.AddWorker(workers, &Worker{Repo: repo, Processor: process})
 	}
 	client, err := river.NewClient(riverpgxv5.New(repo.pool), &river.Config{Schema: schema, Workers: workers,
 		Queues:        map[string]river.QueueConfig{queue: {MaxWorkers: 2}},

@@ -54,7 +54,7 @@ const envelopeQueueStatesQ = `SELECT j.queue, CASE
  WHEN j.kind='enrich_sweep' AND j.args->>'backfill_only' IS DISTINCT FROM 'true'
   AND COALESCE((j.metadata->>'snoozes')::int,0)=0 AND j.state='scheduled' AND j.scheduled_at>now()
  THEN 'future_periodic'
- WHEN j.kind='enrich_batch' AND j.state='cancelled' AND COALESCE(cardinality(j.errors),0)=0 AND EXISTS (
+ WHEN j.kind IN ('enrich_batch','reenrich_batch') AND j.state='cancelled' AND COALESCE(cardinality(j.errors),0)=0 AND EXISTS (
   SELECT 1 FROM river_job next WHERE next.id=(j.metadata #>> '{output,enrichment_promoted_to}')::bigint
   AND next.id>j.id AND next.kind=j.kind AND next.queue=j.queue
   AND next.args->>'shard'=j.args->>'shard' AND next.priority<j.priority

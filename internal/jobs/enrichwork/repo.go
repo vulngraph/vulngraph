@@ -150,11 +150,10 @@ func Ack[T BatchArgs](ctx context.Context, r *Repo, job *river.Job[T], page []Pe
 	if err := q.AdjustEnrichmentShard(ctx, sqlcgen.AdjustEnrichmentShardParams{Shard: shard, RowsDelta: -int32(len(deleted)), BytesDelta: -int32(bytes)}); err != nil {
 		return false, fmt.Errorf("Ack: accounting: %w", err)
 	}
-	left, err := lanePriority(ctx, q, shard, lane)
+	done, err := laneDone(ctx, q, shard, lane)
 	if err != nil {
 		return false, fmt.Errorf("Ack: %w", err)
 	}
-	done := left == 0
 	if done {
 		if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
 			return false, fmt.Errorf("Ack: complete job: %w", err)
@@ -188,15 +187,11 @@ func (r *Repo) Wake(ctx context.Context, client *river.Client[pgx.Tx]) error {
 		if state.RowsPending == 0 {
 			continue
 		}
-		for _, lane := range []Lane{FreshLane, RescoreLane} {
-			priority, e := lanePriority(ctx, q, shard, lane)
-			if e != nil {
-				return fmt.Errorf("Wake: %w", e)
-			}
-			if priority > 0 {
-				params = append(params, lane.wakeup(shard, int(priority)))
-			}
+		wake, e := shardWakeups(ctx, q, shard)
+		if e != nil {
+			return fmt.Errorf("Wake: %w", e)
 		}
+		params = append(params, wake...)
 	}
 	if err := ensureWakeups(ctx, tx, client, params); err != nil {
 		return err
@@ -205,16 +200,4 @@ func (r *Repo) Wake(ctx context.Context, client *river.Client[pgx.Tx]) error {
 		return fmt.Errorf("Wake: commit: %w", err)
 	}
 	return nil
-}
-
-// lanePriority is the most urgent priority lane has pending in shard, or 0
-// when it has nothing there.
-func lanePriority(ctx context.Context, q *sqlcgen.Queries, shard int16, lane Lane) (int16, error) {
-	lowest, highest := lane.priorities()
-	priority, err := q.PendingEnrichmentLanePriority(ctx, sqlcgen.PendingEnrichmentLanePriorityParams{
-		Shard: shard, MinPriority: lowest, MaxPriority: highest})
-	if err != nil {
-		return 0, fmt.Errorf("lane priority: %w", err)
-	}
-	return priority, nil
 }

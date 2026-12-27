@@ -78,13 +78,15 @@ WHERE s.shard = delta.shard;
 SELECT coalesce(sum(rows_pending), 0)::bigint FROM enrichment_pending_shards;
 
 -- name: PendingEnrichmentBacklog :many
--- One row per shard holding pending work: its row count, its oldest admission
--- and the database's clock, so the age is measured on one clock. The table is
+-- One row per shard and batch lane holding pending work (rescore: admitted at
+-- the re-score wave's priorities): its row count, its oldest admission and
+-- the database's clock, so the age is measured on one clock. The table is
 -- bounded (64 shards x 512 rows), so the scan is small.
-SELECT shard, count(*)::bigint AS pending_rows,
+SELECT shard, (priority >= sqlc.arg(rescore_priority)::smallint)::boolean AS rescore,
+       count(*)::bigint AS pending_rows,
        min(first_admitted_at)::timestamptz AS oldest_admitted_at,
        now()::timestamptz AS read_at
-FROM enrichment_pending GROUP BY shard ORDER BY shard;
+FROM enrichment_pending GROUP BY shard, rescore ORDER BY shard, rescore;
 
 -- name: PendingEnrichmentFreshBacklog :one
 -- The change-driven part of the backlog: rows at the default priority (fresh

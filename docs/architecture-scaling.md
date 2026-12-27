@@ -69,9 +69,17 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   rows, so a fresh change never waits behind the wave for a River slot. Wave batches also count against
   their own capacity class (`rescore`), never an enrich slot. The reenrich coordinator's adaptive budget
   reads the same pending table, so it paces the wave unchanged. Run the lane on a pool of its own, or
-  beside sync (`GRAPH_LANES=sync,reenrich_bulk`); never on the enrich pool. A deployment that leaves it
-  unconsumed holds the wave (rows wait in the pending table and the coordinator stops admitting at its
-  depth ceiling) while fresh enrichment continues.
+  beside sync (`GRAPH_LANES=sync,reenrich_bulk`); never on the enrich pool.
+- **Rolling out a new lane.** A binary refuses a lane name it does not know and stops at startup, so the
+  image that adds a lane goes out before, or in the same rollout as, any `GRAPH_LANES` naming it. The Helm
+  chart and the ECS module set the image and the lanes together; a split of your own deploys the image
+  first and adds the lane after. The reverse, a new image on a configuration that names no consumer for
+  a new lane, starts fine but leaves that lane's jobs waiting. For `reenrich_bulk` that is safe: the wave's
+  rows wait in the pending table, fresh enrichment continues, the reenrich coordinator logs `no worker
+  consumes the reenrich_bulk lane` at warning level and waits instead of abandoning the pass (it reads
+  River's queue records, which every consuming process re-stamps every 10 minutes), and
+  `GraphJobQueueWedged` fires for the queue. `EnrichPendingRows` counts the enrich lane alone, so the
+  enrich pool never scales on a wave it cannot drain; `ReenrichBulkPendingRows` shows the wave.
 
 - **A lane is consumed only where a worker for it is wired.** A kind whose queue is outside the lanes is
   registered rescue-only, so the process never fetches it; each queue keeps its `queueWorkerCounts`

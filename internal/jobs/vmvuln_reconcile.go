@@ -39,9 +39,10 @@ func (w *VMVulnWorker) openFleetFindings(ctx context.Context) (map[string]findin
 //     means "not observed", not "patched" — withheld;
 //   - a fleet with no live member: resource_gone only when every member is
 //     gone (goneFleets), or when no listed VM maps to the fleet any more and
-//     either the sync recorded the deletion of every member the finding names
-//     (membersDeleted: inventory retirement's proof, which outlives the
-//     retired asset rows) or the finding was last observed before the absence
+//     either the sync recorded the deletion of every member the finding names,
+//     none still listed and each after its last sighting (membersDeleted:
+//     inventory retirement's proof, which outlives the retired asset rows),
+//     or the finding was last observed before the absence
 //     fallback; a fleet that merely stopped being collected is withheld;
 //   - a live, inventoried fleet that no longer runs the purl: fixed when its
 //     members run the same package at a NEWER version (versionNewer) that
@@ -81,7 +82,7 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 		case run.unknownFleets[fleet]:
 		case !run.liveFleets[fleet]:
 			unlisted := !run.listedFleets[fleet]
-			if run.goneFleets[fleet] || (unlisted && (agedOut(f, now) || membersDeleted(f, run.deletedMembers))) {
+			if run.goneFleets[fleet] || (unlisted && (agedOut(f, now) || membersDeleted(f, run))) {
 				byReason[finding.ReasonResourceGone] = append(byReason[finding.ReasonResourceGone], f)
 			}
 		default:
@@ -140,15 +141,25 @@ func findingMembers(f finding.Finding) ([]string, bool) {
 }
 
 // membersDeleted reports whether the sync recorded the deletion of every
-// member the finding names. A list cut at maxAffectedIDs, an empty one, or a
-// member whose deletion read failed or found nothing proves nothing.
-func membersDeleted(f finding.Finding, deleted map[string]time.Time) bool {
+// member the finding names, each after that member's last observation
+// (assetGone's rule). A member still listed, under any fleet key, is not
+// gone. An unlisted member's row was retired, so its last sighting is bounded
+// by the finding instead: the finding was last recorded while the member was
+// live, at most vmLiveWindow after the member was last seen, so a deletion at
+// or before that point is older than a sighting and proves nothing. A list
+// cut at maxAffectedIDs, an empty one, an unknown last record, or a member
+// whose deletion read failed or found nothing proves nothing either.
+func membersDeleted(f finding.Finding, run vmVulnRun) bool {
 	ids, complete := findingMembers(f)
-	if !complete {
+	if !complete || f.LastRecordedAt.Year() <= 2000 {
 		return false
 	}
+	seenBy := f.LastRecordedAt.Add(-vmLiveWindow)
 	for _, id := range ids {
-		if deleted[id].IsZero() {
+		if run.listedVMs[id] {
+			return false
+		}
+		if !run.deletedMembers[id].After(seenBy) {
 			return false
 		}
 	}

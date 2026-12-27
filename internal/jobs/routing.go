@@ -60,6 +60,7 @@ func allJobArgs() []river.JobArgs {
 		TruthRecheckArgs{},
 		AccountIaCRollupArgs{},
 		SyncConnectorArgs{},
+		SyncScopeArgs{},
 		VerifyCIRoleArgs{},
 		EngineRebuildArgs{},
 	}

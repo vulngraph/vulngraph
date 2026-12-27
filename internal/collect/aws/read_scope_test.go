@@ -33,7 +33,7 @@ func TestGlobalServicesStampEveryAsset(t *testing.T) {
 	for _, m := range appends {
 		require.Regexp(t, `^globalScope\(`, m[1], "an asset the global scope lists is not stamped: %s", m[0])
 	}
-	sweep, err := os.ReadFile("aws.go")
+	sweep, err := os.ReadFile("scoped.go")
 	require.NoError(t, err)
 	require.Contains(t, string(sweep), "\tstampRegionScope(result.Assets)",
 		"the sweep stamps what its region scopes read: an unstamped row in a left-out region is swept as unseen")

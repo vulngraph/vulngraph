@@ -481,6 +481,15 @@ func (r *PGRepo) RecordScopeReads(ctx context.Context, connectorID string, scope
 	return nil
 }
 
+// NoteScopeRunDeferred notes on the connector that a split sync run ended
+// with no scope job run, leaving its sync status alone.
+func (r *PGRepo) NoteScopeRunDeferred(ctx context.Context, id, note string) error {
+	if err := r.q.NoteConnectorScopeRunDeferred(ctx, sqlcgen.NoteConnectorScopeRunDeferredParams{Note: note, ID: id}); err != nil {
+		return fmt.Errorf("NoteScopeRunDeferred: %w", err)
+	}
+	return nil
+}
+
 // ScopeReads returns when each of a connector's scopes was last read in full.
 func (r *PGRepo) ScopeReads(ctx context.Context, connectorID string) (map[string]time.Time, error) {
 	rows, err := r.q.ListConnectorScopeReads(ctx, connectorID)

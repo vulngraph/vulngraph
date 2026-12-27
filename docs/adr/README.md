@@ -160,3 +160,4 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [114](114-correctness-reports-and-truth-cases.md) | Correctness reports and truth cases: "this answer is wrong", pinned and re-checked | accepted |
 | [115](115-enrich-state-in-memory.md) | Enrich state in memory: ClickHouse names the version, the projection supplies its content | partially implemented |
 | [116](116-per-field-logic-versions.md) | Per-field logic versions: a fix re-scores only what it can change | accepted |
+| [117](117-per-scope-sync.md) | Per-scope sync jobs and shared API rate budgets | proposed |

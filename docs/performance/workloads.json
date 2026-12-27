@@ -1398,6 +1398,7 @@
       "status": "unmeasured",
       "entries": [
         "collection:internal/collect/aws:Collect",
+        "collection:internal/collect/aws:collectPart",
         "collection:internal/collect/aws:collectAll",
         "collection:internal/collect/aws:collectorBuilt",
         "collection:internal/collect/aws:collectECR",
@@ -1412,6 +1413,8 @@
         "collection:internal/collect/aws:collectSQS",
         "collection:internal/collect/aws:collectSQSQueues",
         "collector:TypeAWS",
+        "module:internal/collect/aws/rate_budget.go",
+        "module:internal/collect/aws/scoped.go",
         "module:internal/collect/aws/aws.go",
         "module:internal/collect/aws/unread.go",
         "module:internal/collect/aws/partial_notes.go",
@@ -2007,6 +2010,8 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "module:internal/collect/budget.go",
+        "module:internal/collect/scope.go",
         "module:internal/collect/collect.go",
         "module:internal/collect/exposed_secret.go",
         "module:internal/collect/kubernetes_identity.go",
@@ -5414,6 +5419,7 @@
         "worker:SavedQueryWorker",
         "worker:StaleReasonSweepWorker",
         "worker:SuppressionExpiryWorker",
+        "worker:SyncScopeWorker",
         "worker:SyncWorker",
         "worker:VMVulnWorker",
         "worker:newEnrichSweepWorker"
@@ -5452,6 +5458,11 @@
       ],
       "status": "unmeasured",
       "entries": [
+        "job:sync_scope",
+        "module:internal/jobs/sync_restamp.go",
+        "module:internal/jobs/sync_scope.go",
+        "module:internal/jobs/sync_scope_repo.go",
+        "module:internal/jobs/sync_scope_run.go",
         "job:sync_connector",
         "module:internal/jobs/guardduty_pods.go",
         "module:internal/jobs/resource_refresh.go",
@@ -6928,6 +6939,7 @@
         "module:internal/db/sqlcgen/skill.sql.go",
         "module:internal/db/sqlcgen/owner_settings.sql.go",
         "module:internal/db/sqlcgen/suppress.sql.go",
+        "module:internal/db/sqlcgen/sync_scope.sql.go",
         "module:internal/db/sqlcgen/change_runs.sql.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -7028,6 +7040,7 @@
         "migration:migrations/postgres/00066_enrichment_pending_change_run.sql",
         "migration:migrations/postgres/00067_graph_refresh_requests.sql",
         "migration:migrations/postgres/00068_correctness_reports.sql",
+        "migration:migrations/postgres/00071_sync_scope_runs.sql",
         "migration:migrations/postgres/00069_enrich_logic_retriggers.sql",
         "migration:migrations/postgres/00070_enrich_cache_field_versions.sql",
         "module:internal/migrate/migrate.go",

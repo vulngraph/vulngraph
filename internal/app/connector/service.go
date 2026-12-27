@@ -69,6 +69,7 @@ type Repo interface {
 	RecordProvenCapability(ctx context.Context, connectorID string, capability ProvenCapability, at time.Time) error
 	ListProvenCapabilities(ctx context.Context, connectorID string) ([]ProvenCapability, error)
 	RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error
+	NoteScopeRunDeferred(ctx context.Context, id, note string) error
 	SetExcludedRegions(ctx context.Context, id string, excluded, unreachable []string) error
 	SetNotOffered(ctx context.Context, id string, notOffered []NotOffered) error
 	UnreachableScopes(ctx context.Context, connectorID string) (map[string]time.Time, error)
@@ -739,6 +740,17 @@ func (s *Service) ListProvenCapabilities(ctx context.Context, connectorID string
 func (s *Service) RecordScopeReads(ctx context.Context, connectorID string, scopes []string, at time.Time) error {
 	if err := s.repo.RecordScopeReads(ctx, connectorID, scopes, at); err != nil {
 		return fmt.Errorf("RecordScopeReads: %w", err)
+	}
+	return nil
+}
+
+// NoteScopeRunDeferred notes that a split sync run of id ended with no scope
+// job run (ADR 117). It is a deferral, not a sync outcome: the connector's
+// status, streaks and sync times are unchanged, the note says how many runs
+// in a row, and the next finished sync replaces it.
+func (s *Service) NoteScopeRunDeferred(ctx context.Context, id, note string) error {
+	if err := s.repo.NoteScopeRunDeferred(ctx, id, note); err != nil {
+		return fmt.Errorf("NoteScopeRunDeferred: %w", err)
 	}
 	return nil
 }

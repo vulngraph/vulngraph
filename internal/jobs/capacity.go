@@ -153,7 +153,7 @@ func capacityClass(kind string) (worklimit.Class, bool) {
 	switch kind {
 	case "graph_rebuild", "enqueue_syncs":
 		return "", false
-	case "sync_connector", "discover_aws_orgs":
+	case "sync_connector", "sync_scope", "discover_aws_orgs":
 		return worklimit.Sync, true
 	case "correlate":
 		return worklimit.Correlate, true

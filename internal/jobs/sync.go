@@ -106,6 +106,10 @@ type SyncWorker struct {
 	// alerts carries a re-keyed resource's findings' alert episodes
 	// (sync_moved.go); nil carries none.
 	alerts alertStateCarrier
+	// scopeRuns splits a sync into per-scope jobs (sync_scope_run.go); nil
+	// syncs every connector in one job. A single-job sync draws on no rate
+	// budget: only parallel scope jobs share one (SyncScopeWorker).
+	scopeRuns scopeRunStore
 }
 
 // Timeout overrides River's default 1-minute timeout. Large AWS accounts with
@@ -181,7 +185,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			return river.JobCancel(errors.New("AWS event connector disabled"))
 		}
 	}
-	logger.Info().Str("connector_id", c.ID).Int("attempt", attempt).Msg("connector sync started")
+	if !w.resumesScopeRun(ctx, job, c.ID) {
+		logger.Info().Str("connector_id", c.ID).Int("attempt", attempt).Msg("connector sync started")
+	}
 	collector, err := w.registry.For(c.Type)
 	if err != nil {
 		// No collector for this type yet — record it and stop. Retrying won't help.
@@ -195,6 +201,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	}
 
 	if job.Args.SecurityGroupChange != nil {
+		if snooze := w.waitForScopeRun(ctx, c.ID); snooze != nil {
+			return snooze
+		}
 		if err := w.refreshSecurityGroup(ctx, c, collector, *job.Args.SecurityGroupChange); err != nil {
 			return err
 		}
@@ -219,14 +228,29 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// recorded keeps the changes and IDs of this sweep's findings once their
 	// payloads are released (sync_findings.go).
 	var recorded recordedFindings
-	cfg, readsKnown := withScopeReads(ctx, w.connectors, c.ID, withAccountName(ctx, w.connectors, c, withConnectorID(configWithProvenCapabilities(ctx, w.connectors, c), c.ID)))
+	cfg, readsKnown := syncConfig(ctx, w.connectors, c)
 	if len(job.Args.ChangedScopes) > 0 {
 		cfg = maps.Clone(cfg)
 		cfg[collect.PriorityScopesConfigKey] = strings.Join(job.Args.ChangedScopes, ",")
 	}
+	split, err := w.splitStep(ctx, job, c.ID, collector, cfg)
+	if err != nil {
+		return err // a snooze while the run's scope jobs read
+	}
+	if split != nil {
+		start = split.run.StartedAt // the sweep's reads began when the run did
+	}
 	var phases syncPhases
 	defer phases.log(&logger, c.ID, start)
-	res, streamed, partialNote, runErr := collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
+	var res collect.Result
+	var streamed streamedFindings
+	var partialNote string
+	var runErr error
+	if split != nil {
+		res, partialNote, runErr = split.collect(ctx, &phases, cfg)
+	} else {
+		res, streamed, partialNote, runErr = collectWithinBudget(ctx, collectionDeadline(ctx, start), &phases, collector, cfg, &recorded, w.findings, w.suppressions, c.ID)
+	}
 	if deferral := syncDeferral(ctx, runErr); deferral != nil {
 		return deferredSync(ctx, c.ID, deferral)
 	}
@@ -688,6 +712,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		recordCoverageGaps(ctx, w.connectors, c.ID, cfg, rec.gap)
 		recordNotOffered(ctx, w.connectors, c, res)
 	}
+	split.close(ctx, runErr)
 	if runErr != nil {
 		if snooze := interruptedSnooze(ctx, runErr); snooze != nil {
 			return snooze
@@ -740,34 +765,4 @@ func stampProvenance(assets []asset.Asset, c connector.Connector) {
 			assets[i].Metadata[asset.MetaDeclaredEnvironmentSource] = source
 		}
 	}
-}
-
-// restampLastSeen returns assets with LastSeen set to this sweep's clock, so
-// "we saw it" is recorded for every collected asset rather than only the ones
-// whose content changed.
-//
-// Liveness is last_seen, not row presence. The per-asset content diff writes
-// ONLY changed assets, and asset.ContentHash deliberately excludes LastSeen —
-// so without this, a stable, unchanging resource would never have its
-// last_seen refreshed, and the column would quietly come to mean "last
-// CHANGED" instead of "last observed". Every liveness gate, staleness report,
-// and TTL that reads last_seen as "still exists" depends on it being
-// refreshed regardless of whether the asset's content moved — stable,
-// long-lived infrastructure is exactly what such a gap would misread as gone.
-// Refreshed means within asset.RestampWriteInterval of every sweep, not on
-// every sweep: an identical set written more recently than that is not
-// written again.
-//
-// The diff itself is untouched and still gates the expensive half — which
-// assets get re-checked and re-enriched (changedAssetIDs). This only
-// decouples "what we re-observe" from "what we re-evaluate"; the extra write
-// is a ReplacingMergeTree insert that dedups on merge, the same trade already
-// accepted for edges.
-func restampLastSeen(assets []asset.Asset, now time.Time) []asset.Asset {
-	out := make([]asset.Asset, len(assets))
-	copy(out, assets)
-	for i := range out {
-		out[i].LastSeen = now
-	}
-	return out
 }

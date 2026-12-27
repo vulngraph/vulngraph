@@ -5,8 +5,11 @@ package aws
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -90,7 +93,21 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	return res, err
 }
 
+// collectAll is one sweep of every scope: the split sweep (scoped.go) with a
+// single part.
 func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	part, err := c.collectPart(ctx, cfg, nil)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	return c.join(ctx, cfg, []collect.Part{part}, nil)
+}
+
+// collectPart reads the scopes in only (a region, or globalServicesScope),
+// or, when only is nil, every scope of the account in sweep order. It does
+// what each scope proves on its own; what needs every scope's output is
+// join's, and the state join needs is in the Part's carry (partCarry).
+func (c *Collector) collectPart(ctx context.Context, cfg map[string]string, only []string) (collect.Part, error) {
 	now := time.Now()
 	ctx, notes := withSweepNotes(ctx, cfg)
 	hasCreds := cfg["role_arn"] != "" || cfg["aws_access_key_id"] != ""
@@ -98,42 +115,52 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Credentials first, so nothing waits on an STS that does not answer
 	// (settleSweepCredentials).
 	if fault := settleSweepCredentials(ctx, cfg); fault != "" {
-		return collect.Result{}, fmt.Errorf("Collect: %s: credentials could not be obtained; %s", fault, egressAdvice)
+		return collect.Part{}, fmt.Errorf("Collect: %s: credentials could not be obtained; %s", fault, egressAdvice)
 	}
 	accountID, err := c.resolveAccount(ctx, cfg)
 	if err != nil {
-		return collect.Result{}, fmt.Errorf("Collect: %w", withCredentialsFault(err))
-	}
-
-	regions, enumErr, err := c.regionsFor(ctx, cfg)
-	if err != nil {
-		return collect.Result{}, fmt.Errorf("Collect: %w", err)
+		return collect.Part{}, fmt.Errorf("Collect: %w", withCredentialsFault(err))
 	}
 
 	var result collect.Result
-
-	// A fallback region list is not a real enumeration of the account's
-	// enabled regions — DescribeRegions failed or returned nothing, and we
-	// scanned only the configured base region instead. Flag the sweep
-	// partial so the sync worker does not run deletion reconciliation as if
-	// every region had been looked at (see regionsFor's doc comment).
-	if enumErr != nil {
-		log.FromContext(ctx).Warn().Err(enumErr).Msg("region enumeration failed; falling back to configured base region only — sweep flagged partial")
-		result.Partial = true
-		result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
-			"the account's regions could not be listed (ec2:DescribeRegions %s), so only the base region %s was swept", errorClass(enumErr), regions[0]))
-	}
-	regions = withoutExcluded(cfg, regions)
-	if len(regions) == 0 {
-		markNoEnabledRegion(&result)
+	var scopes []string
+	var enumErr error
+	if only == nil {
+		var regions []string
+		regions, enumErr, err = c.regionsFor(ctx, cfg)
+		if err != nil {
+			return collect.Part{}, fmt.Errorf("Collect: %w", err)
+		}
+		// A fallback region list is not a real enumeration of the account's
+		// enabled regions — DescribeRegions failed or returned nothing, and we
+		// scanned only the configured base region instead. Flag the sweep
+		// partial so the sync worker does not run deletion reconciliation as if
+		// every region had been looked at (see regionsFor's doc comment).
+		if enumErr != nil {
+			log.FromContext(ctx).Warn().Err(enumErr).Msg("region enumeration failed; falling back to configured base region only — sweep flagged partial")
+			result.Partial = true
+			result.PartialReasons = append(result.PartialReasons, fmt.Sprintf(
+				"the account's regions could not be listed (ec2:DescribeRegions %s), so only the base region %s was swept", errorClass(enumErr), regions[0]))
+		}
+		regions = withoutExcluded(cfg, regions)
+		if len(regions) == 0 {
+			markNoEnabledRegion(&result)
+		}
+		scopes = sweepScopes(cfg, regions, hasCreds)
+	} else {
+		// A split sweep's plan (PlanScopes) listed the regions, and is made
+		// only from a complete enumeration.
+		scopes = only
 	}
 
 	// Regions whose EKS ListClusters succeeded this sweep — see
 	// uninventoriedEKSClusterFindings for why a failed listing must not be read
 	// as "no such cluster".
 	eksListedRegions := map[string]bool{}
-	// Peering IDs already emitted — guarded by resultMu like eksListedRegions.
-	seenPeerings := map[string]bool{}
+	// Each VPC peering's edges, by peering ID — guarded by resultMu like
+	// eksListedRegions. A cross-region peering is listed in both regions;
+	// join emits it once.
+	peerings := map[string][]asset.Edge{}
 	// Regions whose route tables were fully read, for annotateRouting after the
 	// region loop — guarded by resultMu. A region absent here leaves its
 	// subnets' public-ness unknown rather than private.
@@ -147,14 +174,6 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// backs_ami unknown rather than false.
 	amiSnapshotsByRegion := map[string]map[string]bool{}
 	tags := newResourceTagSweep() // each region's Tagging API listing
-
-	// Emit the cloud_account anchor node once per sync, unconditionally — not
-	// gated on EC2 instances existing. Without this, an account with zero EC2
-	// instances anywhere never gets an "aws:<accountID>" node, leaving
-	// grants_access_to/grants_admin SSO edges pointing at a nonexistent asset.
-	if accountID != "" {
-		result.Assets = append(result.Assets, accountAsset(accountID, cfg[collect.AccountNameConfigKey], now))
-	}
 
 	// resultMu guards every write to result/eksListedRegions from here on: the
 	// region loop below fans its per-region collector calls out across
@@ -243,6 +262,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 
 	invBudget := &inventoryBudget{remaining: inventorySweepBudget}
 	seenPackages := map[string]bool{}
+	var packages []asset.Asset
 
 	// gdUnread is the regions whose GuardDuty listing was not proven complete;
 	// a region denied to the connector as a whole stays in it, saying so.
@@ -254,7 +274,6 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// Global services are one scope among the regions, run in turn, held to
 	// their share of the budget (runGlobalScope), and only with credentials
 	// (collectGlobalServices needs them).
-	scopes := sweepScopes(cfg, regions, hasCreds)
 	unreachable := unreachableRegions{}
 	// leads is true until a scope has run: the first one that does leads the
 	// sweep (sweepLedger.finish), however many unreachable regions came first.
@@ -278,7 +297,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		rcfg := withRegion(cfg, region)
 		client, _, err := c.newClient(ctx, rcfg)
 		if err != nil {
-			return collect.Result{}, fmt.Errorf("Collect: region %s: %w", region, err)
+			return collect.Part{}, fmt.Errorf("Collect: region %s: %w", region, err)
 		}
 		// The second probe needs credentials, and so do the tasks it speaks for.
 		var otherProbe func(context.Context) error
@@ -358,17 +377,16 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 			// take part in, so a cross-region peering shows up in both regions
 			// and is deduplicated by peering ID.
 			func() {
-				peerings, err := collectVPCPeerings(ctx, client)
+				listed, err := collectVPCPeerings(ctx, client)
 				if err != nil {
 					regionSkip(err, region, "vpc peering")
 					return
 				}
 				resultMu.Lock()
 				defer resultMu.Unlock()
-				for _, p := range peerings {
-					if !seenPeerings[p.id] {
-						seenPeerings[p.id] = true
-						result.Edges = append(result.Edges, p.edges...)
+				for _, p := range listed {
+					if _, seen := peerings[p.id]; !seen {
+						peerings[p.id] = p.edges
 					}
 				}
 			},
@@ -660,8 +678,10 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		}
 		wg.Wait()
 
+		// A package set two regions' instances share is emitted by each part
+		// that reads one of them; join keeps one.
 		pkgAssets, pkgEdges := inventory.apply(ctx, regionInstances, seenPackages, now)
-		result.Assets = append(result.Assets, pkgAssets...)
+		packages = append(packages, pkgAssets...)
 		result.Edges = append(result.Edges, pkgEdges...)
 
 		scopeDurations[region] = time.Since(regionStarted)
@@ -697,38 +717,24 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 		}
 	}
 	if regionalElapsed := time.Since(regionalStarted); regionalElapsed > slowCollectorThreshold {
-		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("regions", len(regions)).
+		log.FromContext(ctx).Warn().Str("account_id", accountID).Int("scopes", len(scopes)).
 			Dur("elapsed", regionalElapsed).
 			Msg("all-regions collection took longer than expected (global services included) — the least recently read scopes ran first")
 	}
-	swept.record(ctx, accountID, scopeDurations, &result)
-	unreachable.apply(ctx, &result)
-
-	// Every call AWS refused, none failing for any other reason: the connector
-	// cannot read this account at all, which is an error to fix, not a sweep
-	// that happened to come back partial.
-	if tally.allRefused() {
-		return collect.Result{}, fmt.Errorf("%w: AWS refused every collection call for account %s — the connector's credentials or role permissions are unusable", collect.ErrPermanent, accountID)
-	}
-	stampRegionScope(result.Assets) // what the global services scope did not return
+	// Each region's own facts, from its own listings: they need no other scope.
 	annotateRouting(result.Assets, routesByRegion)
 	annotateVolumeSnapshots(result.Assets, snapshotVolumesByRegion)
 	annotateSnapshotImages(result.Assets, amiSnapshotsByRegion)
-	result.Assets = joinCrossAssetFacts(result.Assets) // needs every collector's output, regional and global
-	result.Edges = resolveInjectedSecrets(result.Assets, result.Edges, accountID)
-	tags.stamp(result.Assets)
-	collect.AddExposedSecrets(&result)
-
-	// GuardDuty principals join their inventoried IAM path, then the EKS clusters
-	// GuardDuty names that the inventory does not hold are reported. Runs last so
-	// it sees every asset and every provider finding collected above.
-	bindGuardDutyPrincipals(result.Findings, result.Assets)
-	result.Findings = append(result.Findings, uninventoriedEKSClusterFindings(result.Findings, result.Assets, eksListedRegions, now)...)
-	if accountID != "" {
-		gdUnread.apply(&result, accountID, now)
+	result.ScopeDurations = scopeDurations
+	carry, err := json.Marshal(partCarry{
+		Now: now, AccountID: accountID, Ledger: swept.carry(), Reach: unreachable.carry(), Tally: tally.carry(),
+		Tags: tags.carry(), EKSListed: slices.Sorted(maps.Keys(eksListedRegions)), GuardDuty: gdUnread.carry(),
+		Notes: notes.carry(), Peerings: peerings, Packages: packages,
+	})
+	if err != nil {
+		return collect.Part{}, fmt.Errorf("Collect: carry: %w", err)
 	}
-	notes.apply(&result)
-	return result, nil
+	return collect.Part{Scopes: scopes, Result: result, Carry: carry}, nil
 }
 
 func defaultClient(ctx context.Context, cfg map[string]string) (ec2API, string, error) {

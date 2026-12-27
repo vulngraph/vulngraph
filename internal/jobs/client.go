@@ -492,13 +492,16 @@ func newWorkerRegistry(pool *pgxpool.Pool, deps Deps) (*river.Workers, map[strin
 // queue_registration_test.go).
 func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) {
 	runs := changeRunsFor(pool)
+	scopeRuns, budget := scopeRunsFor(pool), rateBudgetFor(pool)
 	river.AddWorker(workers, &SyncWorker{
 		pool: pool, connectors: deps.Connectors, registry: deps.Registry, assets: deps.Assets,
 		findings: deps.Findings, checks: deps.Checks, metrics: deps.Metrics,
 		forget: deps.Forget, suppressions: suppressionCarrier(deps.Suppress),
 		inventory: deps.inventoryOverlay(), pending: newCorrelatePendingRepo(pool), runs: runs,
-		alerts: alertCarrierFor(deps.EnrichCache),
+		alerts: alertCarrierFor(deps.EnrichCache), scopeRuns: scopeRuns,
 	})
+	river.AddWorker(workers, &SyncScopeWorker{connectors: deps.Connectors, registry: deps.Registry,
+		runs: scopeRuns, budget: budget, jobs: riverScopeJobs, now: time.Now})
 	// baseSyncInterval mirrors buildPeriodicJobs' own SYNC_INTERVAL-or-default
 	// fallback, so an operator override scales EnqueueWorker's backoff schedule
 	// too, not just the periodic tick's own interval.

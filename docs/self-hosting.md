@@ -144,8 +144,8 @@ capacity. The release tarballs are the CLI and carry no web UI.
 ([Datastore users](../deploy/README.md#datastore-users)), `GRAPH_SECRET_KEY`
 (`openssl rand -base64 32`; keep a copy, it decrypts stored connector credentials), `GRAPH_RPC_SECRET`
 (`openssl rand -hex 32`, the same on every host) and anything else from the configuration reference.
-`migrate.env` is the same with the `graph_migrate` ClickHouse user, and `version.env` holds `VERSION`
-and the memory limits. `10.0.1.10` below stands for the worker's private address: publish the RPC port
+`migrate.env` is the same with the `graph_migrate` ClickHouse user, and `version.env` holds `VERSION`,
+the memory limits and `WORKER_LANES`, the worker's `GRAPH_LANES`: empty means every lane. `10.0.1.10` below stands for the worker's private address: publish the RPC port
 only there, and let only the app hosts reach it.
 
 Migrate is a one-shot unit you run by hand before an upgrade; no other unit depends on it:
@@ -195,7 +195,8 @@ WantedBy=multi-user.target
 [Unit]
 Description=Vulngraph worker (control and the graph)
 Requires=docker.service
-After=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
 
 [Service]
 EnvironmentFile=/etc/vulngraph/version.env
@@ -208,6 +209,7 @@ ExecStart=/usr/bin/docker run --rm --name vulngraph-worker --env-file /etc/vulng
 ExecStop=/usr/bin/docker stop vulngraph-worker
 TimeoutStopSec=60
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
@@ -218,7 +220,8 @@ WantedBy=multi-user.target
 [Unit]
 Description=Vulngraph worker pool %i
 Requires=docker.service
-After=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
 
 [Service]
 EnvironmentFile=/etc/vulngraph/version.env
@@ -229,6 +232,7 @@ ExecStart=/usr/bin/docker run --rm --name vulngraph-pool-%i --env-file /etc/vuln
 ExecStop=/usr/bin/docker stop vulngraph-pool-%i
 TimeoutStopSec=60
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target

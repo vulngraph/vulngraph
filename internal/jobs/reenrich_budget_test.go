@@ -63,9 +63,10 @@ func TestReenrichWorker_BudgetBoundsEveryRound(t *testing.T) {
 	for i := range corpus {
 		corpus[i] = fmt.Sprintf("f-%04d", i)
 	}
-	pager := &limitPager{ids: corpus}
+	marker := &fakeMarker{corpus: corpus}
 	pending := &fakePending{freshBacklog: enrichwork.Backlog{Rows: reenrichIdleFreshRows}}
-	w := batchWorker(pager, pending)
+	w := batchWorker(&fakePager{}, pending)
+	w.cache = marker
 	w.perMinute, w.maxPerMinute = floor, ceiling
 	args := corpusRound("")
 	for range 2 {
@@ -79,7 +80,7 @@ func TestReenrichWorker_BudgetBoundsEveryRound(t *testing.T) {
 	require.NotNil(t, next)
 
 	per := int(reenrichRoundDelay / time.Minute)
-	require.Equal(t, []int{floor * per, floor * per, ceiling * per}, pager.limits,
+	require.Equal(t, []int{floor * per, floor * per, ceiling * per}, marker.staleLimits,
 		"the floor while change work waits, the ceiling once it is idle")
 	require.Len(t, pending.ids, (2*floor+ceiling)*per, "rounds admit their budgets, never the corpus")
 	require.Equal(t, corpus[:(2*floor+ceiling)*per], pending.ids, "rounds walk on from where the last one stopped")
@@ -126,7 +127,7 @@ func TestReenrichWorker_StaleSetYieldsToChangeDrivenWork(t *testing.T) {
 		require.Greater(t, priority, river.PriorityDefault, "a logic re-score never ties a fresh change")
 	}
 	deep := &fakePending{depth: reenrichQueueCeiling}
-	w := batchWorker(&limitPager{ids: []string{"f-1"}}, deep)
+	w := corpusWorker([][]string{{"f-1"}}, deep)
 	next, err := w.round(batchCtx(t), corpusRound(""))
 	require.NoError(t, err)
 	require.Empty(t, deep.ids, "a deep backlog admits no corpus re-score")
@@ -141,7 +142,7 @@ func TestReenrichWorker_UrgentWalksIgnoreTheBacklogSkip(t *testing.T) {
 	marker := &fakeMarker{bandPages: map[string][][]string{"page": {{"p-1"}}}}
 	w := &ReenrichWorker{findings: &fakePager{kevPages: [][]string{{"kev-1"}}}, cache: marker,
 		pending: func(context.Context) reenrichPending { return deep }}
-	kev := ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.LogicVersion}
+	kev := ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.Signature()}
 	next, err := w.round(batchCtx(t), kev)
 	require.NoError(t, err)
 	require.Equal(t, []string{"kev-1"}, deep.ids)
@@ -162,8 +163,8 @@ func TestReenrichWorker_PassOrder(t *testing.T) {
 	marker := &fakeMarker{bandPages: map[string][][]string{
 		"page": {{"p-1", "p-2"}},
 		"high": {{"h-1"}},
-	}}
-	pager := &fakePager{kevPages: [][]string{{"kev-1"}}, scopedPages: [][]string{{"s-1"}}, pages: [][]string{{"c-1"}}}
+	}, stalePages: [][]string{{"c-1"}}}
+	pager := &fakePager{kevPages: [][]string{{"kev-1"}}, scopedPages: [][]string{{"s-1"}}}
 	pending := &fakePending{}
 	scope := enrichcache.HotScope{Sources: []string{"vm_vuln"}, CheckIDs: []string{"CVE-2024-0001"}}
 	w := &ReenrichWorker{findings: pager, cache: marker, hot: &scope, pending: func(context.Context) reenrichPending { return pending }}
@@ -190,7 +191,7 @@ func TestReenrichWorker_PassOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"kev-1", "s-1", "p-1", "p-2", "h-1"}, pending.ids, "then the stale high band")
 	require.Equal(t, "high", next.Urgent)
-	require.Zero(t, pager.calls, "the corpus waits for every walk before it")
+	require.Empty(t, marker.staleAfter, "the corpus waits for every walk before it")
 
 	next, err = w.round(batchCtx(t), *next)
 	require.NoError(t, err)
@@ -207,7 +208,7 @@ func TestReenrichWorker_PassOrder(t *testing.T) {
 	empty := enrichcache.HotScope{}
 	plain := &fakePager{}
 	w = &ReenrichWorker{findings: plain, cache: bandsOnly, hot: &empty, pending: func(context.Context) reenrichPending { return &fakePending{} }}
-	next, err = w.round(batchCtx(t), ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.LogicVersion})
+	next, err = w.round(batchCtx(t), ReenrichAllArgs{Cutoff: time.Now().Unix(), Version: enrichcache.Signature()})
 	require.NoError(t, err)
 	require.Equal(t, "page", next.Urgent)
 	require.Empty(t, plain.scopes, "an empty scope is never walked")
@@ -217,15 +218,15 @@ func TestReenrichWorker_PassOrder(t *testing.T) {
 // metric, and a failed count reads as unknown, never as nothing left.
 func TestReenrichWorker_ReportsStaleProgress(t *testing.T) {
 	obs := &fakeReenrichObserver{}
-	w := batchWorker(&limitPager{ids: []string{"f-1", "f-2"}}, &fakePending{})
-	w.cache, w.metrics = &fakeMarker{stale: 42}, obs
+	w := batchWorker(&fakePager{}, &fakePending{})
+	w.cache, w.metrics = &fakeMarker{stale: 42, corpus: []string{"f-1", "f-2"}}, obs
 	_, err := w.round(batchCtx(t), corpusRound(""))
 	require.NoError(t, err)
 	require.Equal(t, []int{42}, obs.stale)
 	require.Equal(t, []bool{true}, obs.known)
 	require.Equal(t, 2, obs.admitted)
 
-	w.cache = &fakeMarker{stale: 0, staleErr: errors.New("pg down")}
+	w.cache = &fakeMarker{countErr: errors.New("pg down"), corpus: []string{"f-1", "f-2"}}
 	_, err = w.round(batchCtx(t), corpusRound(""))
 	require.NoError(t, err, "progress is reporting, not the round's work")
 	require.Equal(t, []bool{true, false}, obs.known, "an unread count is unknown, not zero stale")
@@ -238,30 +239,6 @@ func TestReenrichTrigger_IsPeriodicOnTheReenrichLane(t *testing.T) {
 	_, _, runOnStart := periodicByKind(t, buildPeriodicJobs(PeriodicConfig{}), ReenrichTriggerArgs{}.Kind())
 	require.False(t, runOnStart, "the worker's boot runs the same check")
 	require.NoError(t, (&ReenrichTriggerWorker{}).Work(t.Context(), &river.Job[ReenrichTriggerArgs]{}))
-}
-
-// limitPager serves a sorted corpus by cursor and honours the limit, as the
-// real id-ordered pages do, and records the limits it was asked for.
-type limitPager struct {
-	ids    []string
-	limits []int
-}
-
-func (p *limitPager) OpenIDsBehindCutoff(_ context.Context, _ time.Time, afterID string, limit int) ([]string, error) {
-	p.limits = append(p.limits, limit)
-	start := 0
-	for start < len(p.ids) && p.ids[start] <= afterID {
-		start++
-	}
-	return p.ids[start:min(start+limit, len(p.ids))], nil
-}
-
-func (p *limitPager) OpenKEVIDsBehindCutoff(context.Context, time.Time, string, int) ([]string, error) {
-	return nil, nil
-}
-
-func (p *limitPager) OpenScopedIDsBehindCutoff(context.Context, time.Time, []string, []string, string, int) ([]string, error) {
-	return nil, nil
 }
 
 type fakeReenrichObserver struct {

@@ -23,27 +23,26 @@ type SweepProgress struct {
 
 var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 
-// LogicVersion identifies the CURRENT enrichment logic — the scoring sources, the
-// must-fix classifier, and the consistency gate. It does two jobs, and it must be
-// one constant doing both or they can disagree:
+// LogicVersion is the global enrichment logic version, frozen at v38: the
+// baseline of the per-field logic versions (fields.go, ADR 116). Never bump
+// it. A logic change appends a Bump to the field whose computation changed,
+// scoped to the findings it can move, so a fix re-scores those findings
+// rather than every one; a new stored field is filled by a backfill. Version
+// 1 of every field is v38, so a row stored before per-field versions keeps
+// its fingerprint and needs no re-score.
 //
-//  1. It prefixes every input fingerprint (see Fingerprint), so bumping it makes
-//     the change-gate recompute instead of short-circuiting.
-//  2. It is compared against the last version a FULL corpus pass completed for
-//     (LastFullPassVersion). A mismatch triggers one bulk re-enrichment of every
-//     open finding, because (1) alone is not enough: invalidating the cache for a
-//     finding that is never enqueued changes nothing, and findings on unchanged
-//     assets are never enqueued (checks run only on changed assets).
+// It still does the two jobs it always did, through the per-field versions:
 //
-// Bump this whenever enrichment SEMANTICS change — a classifier branch, a source's
-// weighting, a threshold — not when refactoring.
-// TestClassifyMustFixDecisionTableIsPinned (internal/app/enrich) fails when the
-// must-fix classifier's behaviour changes without a bump.
+//  1. It prefixes every input fingerprint, followed by the re-scored fields
+//     moved past version 1 for the finding's key (VerdictVersion), so a bump
+//     makes the change-gate recompute only the findings in its scope.
+//  2. Signature, which extends it the same way over every field, is compared
+//     against the watermark a completed pass recorded (LastFullPassVersion).
+//     A mismatch starts the pass that re-scores and backfills the findings
+//     a bump reached, because (1) alone is not enough: invalidating the cache
+//     for a finding that is never enqueued changes nothing.
 //
-// Deliberately a human-maintained constant rather than a hash over source names:
-// checks.Fingerprint (internal/checks) hashes only sorted check IDs, so editing a
-// check's predicate without renaming it never triggers its backfill — the same
-// blind spot, one layer up. Logic changes are exactly what a name hash cannot see.
+// The history below is what the baseline holds.
 // v4 requires evidence of a public endpoint or grant for exposure scoring.
 // v5 refreshes stored explanations for weighted and inherited internet reach.
 // v6 re-scores roles whose trust_entry changed: OIDC trust with no subject pin is
@@ -207,13 +206,22 @@ var ErrSweepProgressConflict = errors.New("enrichcache: sweep progress changed")
 // finding re-enriches once.
 const LogicVersion = "v38"
 
-// LogicVersionHotScope names the findings the current LogicVersion's change
-// is most likely to move: the re-enrichment pass walks them right after the
-// known-exploited ones. It only orders the pass; every finding is still
-// re-scored, so a scope too narrow or empty costs time, never correctness.
-// Set it with each bump; leave it empty when the change reaches every source,
-// as v36's (package advisories in every package source, and beliefs) does.
-var LogicVersionHotScope = HotScope{}
+// LogicVersionHotScope names the findings the newest scoped bump of each
+// re-scored field reaches (fields.go): the re-enrichment pass walks them
+// right after the known-exploited ones. It only orders the pass, by sources
+// and check ids; the stale walks still re-score every finding a bump reached.
+func LogicVersionHotScope() HotScope {
+	var h HotScope
+	for _, l := range Fields {
+		b := l.Bumps[len(l.Bumps)-1]
+		if l.Backfill != nil || b.Version == 1 || b.Scope.All {
+			continue
+		}
+		h.Sources = append(h.Sources, b.Scope.Sources...)
+		h.CheckIDs = append(h.CheckIDs, b.Scope.CheckIDs...)
+	}
+	return h
+}
 
 // HotScope is a set of finding sources and check ids; a finding is in it when
 // either matches.
@@ -227,18 +235,31 @@ func (h HotScope) Empty() bool { return len(h.Sources) == 0 && len(h.CheckIDs) =
 
 // ScoreLogic is which enrichment logic a finding's stored verdict was
 // computed under. Scored false means no verdict is stored (never enriched);
-// Stale means the verdict predates the deployed LogicVersion, so a logic
-// re-score pass has not reached it yet.
+// Stale means a re-scored field's stored version is not the one the finding
+// is computed under now, so a logic re-score pass has not reached it yet. A
+// field only a backfill fills (dependents_read) does not make the score,
+// band or must-fix class stale.
 type ScoreLogic struct {
 	Version string
 	Scored  bool
 	Stale   bool
 }
 
-// scoreLogicOf is the ScoreLogic of a stored version; "" predates versions
-// being recorded and is stale like any other old version.
-func scoreLogicOf(version string) ScoreLogic {
-	return ScoreLogic{Version: version, Scored: true, Stale: version != LogicVersion}
+// scoreLogicOf is the ScoreLogic of a stored verdict; a global version of ""
+// predates versions being recorded and is stale like any other old version.
+func scoreLogicOf(s Stored, k Key) ScoreLogic {
+	v := s.Versions
+	if len(v) == 0 {
+		v = baselineVersions()
+	}
+	return ScoreLogic{Version: storedVersion(s.Legacy, v), Scored: true, Stale: len(PlanFor(s, k).Rescore) > 0}
+}
+
+// storedVersion is the stored logic in Encode's form, under the row's own
+// global version.
+func storedVersion(legacy string, v Versions) string {
+	enc := Encode(v, nil)
+	return legacy + enc[len(LogicVersion):]
 }
 
 // Entry is one finding's last enrichment fingerprint and timestamp.
@@ -255,6 +276,9 @@ func scoreLogicOf(version string) ScoreLogic {
 // Graph is the graph context InputFP was built from, kept raw so a failed
 // graph read on the next visit can carry the last measurement forward rather
 // than hash a zero value that reads as a topology change (CarryForward).
+//
+// Key is the finding's scope key: storing an entry records every field at
+// the version Key is computed under now (VersionsFor).
 type Entry struct {
 	FindingID  string
 	InputFP    string
@@ -262,6 +286,7 @@ type Entry struct {
 	ScoreBand  string
 	EnrichedAt time.Time
 	Graph      GraphContext
+	Key        Key
 }
 
 // GraphContext is the measured graph half of a FingerprintInput. Each field's

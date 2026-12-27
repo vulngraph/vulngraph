@@ -544,15 +544,19 @@ type DriftBatch struct {
 }
 
 type EnrichCache struct {
-	FindingID    string
-	InputFp      string
-	EnrichedAt   time.Time
-	ContextFp    string
-	ScoreBand    string
-	GraphExposed string
-	GraphPrivesc string
-	GraphReach   string
-	LogicVersion string
+	FindingID     string
+	InputFp       string
+	EnrichedAt    time.Time
+	ContextFp     string
+	ScoreBand     string
+	GraphExposed  string
+	GraphPrivesc  string
+	GraphReach    string
+	LogicVersion  string
+	FieldVersions []byte
+	Source        string
+	CheckID       string
+	FindingType   string
 }
 
 type EnrichLogicVersion struct {

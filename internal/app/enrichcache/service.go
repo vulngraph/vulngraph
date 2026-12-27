@@ -28,13 +28,22 @@ type Repo interface {
 	RecordAlert(ctx context.Context, s AlertState) error
 	ClearAlertStates(ctx context.Context, findingIDs []string) error
 	PruneAlertStates(ctx context.Context, olderThan time.Time) (int64, error)
-	// CountStaleLogic and StaleLogicIDs count and list the open entries
-	// computed under another LogicVersion (see StaleLogic).
+	// CountStaleLogic and StaleLogicIDs count and list the open entries a
+	// re-score must recompute (see StaleLogic).
 	CountStaleLogic(ctx context.Context) (int, error)
 	StaleLogicIDs(ctx context.Context, band, afterID string, limit int) ([]string, error)
-	// LogicVersionOf is the logic version one finding's stored verdict was
-	// computed under; ErrNotFound when none is stored.
-	LogicVersionOf(ctx context.Context, findingID string) (string, error)
+	// CountBackfill and BackfillIDs count and list the open entries a
+	// backfill of a field has still to fill; MarkBackfilled records that it
+	// filled them at a version.
+	CountBackfill(ctx context.Context, f Field) (int, error)
+	BackfillIDs(ctx context.Context, f Field, afterID string, limit int) ([]string, error)
+	MarkBackfilled(ctx context.Context, f Field, version int, findingIDs []string) error
+	// StoredLogic is the logic one finding's stored verdict was computed
+	// under and the key it is matched on; ErrNotFound when none is stored.
+	StoredLogic(ctx context.Context, findingID string) (Stored, Key, error)
+	// RecordKey stores the key of a row written before keys were, once the
+	// change gate finds its verdict current.
+	RecordKey(ctx context.Context, findingID string, k Key, inputFP string) error
 }
 
 // Service is the read/write seam the enrich worker depends on.
@@ -114,24 +123,26 @@ func (s *Service) PruneAlertStates(ctx context.Context, olderThan time.Time) (in
 	return n, nil
 }
 
-// FullPassNeeded reports whether the deployed LogicVersion differs from the one a
-// full corpus pass last completed for — i.e. whether enrichment semantics changed
-// without every finding having been reprocessed since. Fail-safe: a read error
-// reports true, because re-running a full pass is recoverable and skipping one
-// leaves the corpus silently serving stale verdicts.
+// FullPassNeeded reports whether the deployed logic (Signature) differs from
+// the one a pass last completed for — i.e. whether a field's logic changed
+// without every finding it reaches having been re-scored or backfilled since.
+// Fail-safe: a read error reports true, because re-running a pass is
+// recoverable and skipping one leaves the corpus silently serving stale
+// verdicts.
 func (s *Service) FullPassNeeded(ctx context.Context) (bool, string, error) {
 	last, err := s.repo.LastFullPassVersion(ctx)
 	if err != nil {
 		return true, last, err
 	}
-	return last != LogicVersion, last, nil
+	return last != Signature(), last, nil
 }
 
-// StaleLogic counts the open findings whose stored verdict was computed under
-// an older LogicVersion than the deployed one (or before the version was
-// recorded), however long ago: the findings a version bump has not reached
-// yet. A resolved or vanished finding's fingerprint is cleared, so it is not
-// one. A failed read is an error, never 0.
+// StaleLogic counts the open findings whose stored verdict a re-score must
+// recompute: computed under another global LogicVersion (or before it was
+// recorded), or under a version of a re-scored field other than the one the
+// finding's key is computed under now, however long ago: the findings a bump
+// has not reached yet. A resolved or vanished finding's fingerprint is
+// cleared, so it is not one. A failed read is an error, never 0.
 func (s *Service) StaleLogic(ctx context.Context) (int, error) {
 	n, err := s.repo.CountStaleLogic(ctx)
 	if err != nil {
@@ -151,32 +162,95 @@ func (s *Service) StaleLogicIDs(ctx context.Context, band, afterID string, limit
 	return ids, nil
 }
 
-// ScoreLogic reads which logic version a finding's stored verdict was
-// computed under. A finding with none stored is a measured ScoreLogic{}
-// (never scored); a failed read is an error, never "current".
+// PendingBackfill counts, over every backfilled field, the open findings a
+// backfill has still to fill. A failed read is an error, never 0.
+func (s *Service) PendingBackfill(ctx context.Context) (int, error) {
+	total := 0
+	for _, l := range Fields {
+		if l.Backfill == nil {
+			continue
+		}
+		n, err := s.repo.CountBackfill(ctx, l.Field)
+		if err != nil {
+			return 0, fmt.Errorf("PendingBackfill: %w", err)
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// BackfillIDs lists, in id order after afterID, at most limit of the open
+// findings a backfill of f has still to fill.
+func (s *Service) BackfillIDs(ctx context.Context, f Field, afterID string, limit int) ([]string, error) {
+	ids, err := s.repo.BackfillIDs(ctx, f, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("BackfillIDs: %w", err)
+	}
+	return ids, nil
+}
+
+// MarkBackfilled records that a backfill filled f for each finding in keys
+// (by id), at the version its key is computed under.
+func (s *Service) MarkBackfilled(ctx context.Context, f Field, keys map[string]Key) error {
+	l, ok := Logic(f)
+	if !ok || l.Backfill == nil {
+		return fmt.Errorf("MarkBackfilled: %s is not a backfilled field", f)
+	}
+	byVersion := map[int][]string{}
+	for id, k := range keys {
+		v := l.VersionFor(k)
+		byVersion[v] = append(byVersion[v], id)
+	}
+	for v, ids := range byVersion {
+		if err := s.repo.MarkBackfilled(ctx, f, v, ids); err != nil {
+			return fmt.Errorf("MarkBackfilled: %w", err)
+		}
+	}
+	return nil
+}
+
+// RecordKey stores the scope key of a finding whose cached row was written
+// before keys were (Entry.Key unknown), when the change gate has just found
+// its verdict current under inputFP. Until then a scoped bump counts the row
+// stale (an unknown key is in every scope) while the gate, which hashes the
+// real key, skips it as fresh, so the pass would walk it without converging.
+// A no-op for a row whose key is stored, or whose fingerprint moved.
+func (s *Service) RecordKey(ctx context.Context, findingID string, k Key, inputFP string) error {
+	if k.Unknown() {
+		return nil
+	}
+	if err := s.repo.RecordKey(ctx, findingID, k, inputFP); err != nil {
+		return fmt.Errorf("RecordKey: %w", err)
+	}
+	return nil
+}
+
+// ScoreLogic reads which logic a finding's stored verdict was computed
+// under. A finding with none stored is a measured ScoreLogic{} (never
+// scored); a failed read is an error, never "current".
 func (s *Service) ScoreLogic(ctx context.Context, findingID string) (ScoreLogic, error) {
-	v, err := s.repo.LogicVersionOf(ctx, findingID)
+	stored, key, err := s.repo.StoredLogic(ctx, findingID)
 	if errors.Is(err, ErrNotFound) {
 		return ScoreLogic{}, nil
 	}
 	if err != nil {
 		return ScoreLogic{}, fmt.Errorf("ScoreLogic: %w", err)
 	}
-	return scoreLogicOf(v), nil
+	return scoreLogicOf(stored, key), nil
 }
 
-// RecordRetrigger records one periodic restart of the deployed version's pass
+// RecordRetrigger records one periodic restart of the deployed logic's pass
 // and returns how many it has had, so the trigger can stop retrying a pass
 // that will not converge.
 func (s *Service) RecordRetrigger(ctx context.Context) (int, error) {
-	n, err := s.repo.CountRetrigger(ctx, LogicVersion)
+	n, err := s.repo.CountRetrigger(ctx, Signature())
 	if err != nil {
 		return 0, fmt.Errorf("RecordRetrigger: %w", err)
 	}
 	return n, nil
 }
 
-// MarkFullPassComplete records that a full pass finished for the deployed version.
+// MarkFullPassComplete records that a pass finished for the deployed logic.
 func (s *Service) MarkFullPassComplete(ctx context.Context) error {
-	return s.repo.SetLastFullPassVersion(ctx, LogicVersion)
+	return s.repo.SetLastFullPassVersion(ctx, Signature())
 }

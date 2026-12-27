@@ -52,8 +52,8 @@ func TestReenrichBatchModeAdmitsPastStrandedJobsAndTheSweepForwardsThem(t *testi
 	_, err = pool.Exec(ctx, "UPDATE river_job SET scheduled_at = now() - interval '1 hour' WHERE kind = 'enrich'")
 	require.NoError(t, err)
 
-	w := &ReenrichWorker{findings: &fakePager{pages: [][]string{{"round-1", "round-2"}}}, cache: &fakeMarker{}}
-	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Round: 1, Cutoff: time.Now().Unix(), Version: enrichcache.LogicVersion, Corpus: true}}
+	w := &ReenrichWorker{findings: &fakePager{}, cache: &fakeMarker{stalePages: [][]string{{"round-1", "round-2"}}}}
+	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Round: 1, Cutoff: time.Now().Unix(), Version: enrichcache.Signature(), Corpus: true}}
 	workCtx := rivertest.WorkContext(ctx, client)
 	mw := &enrichwork.Middleware{Repo: repo}
 	require.NoError(t, mw.Work(workCtx, nil, func(ctx context.Context) error { return w.Work(ctx, job) }))

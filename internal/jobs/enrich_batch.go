@@ -244,7 +244,7 @@ func (b *batchEnrichmentProcessor) score(ctx context.Context, scorer batchEnrich
 		keep[i] = true
 		storedFP, storedCtxFP := b.worker.storedFingerprints(ctx, p, score)
 		entries = append(entries, enrichcache.Entry{FindingID: p.finding.ID, InputFP: storedFP, ContextFP: storedCtxFP,
-			ScoreBand: string(score.Band), EnrichedAt: b.worker.cacheStamp(score), Graph: p.graph})
+			ScoreBand: string(score.Band), EnrichedAt: b.worker.cacheStamp(p.finding.ID, score), Graph: p.graph, Key: keyOf(p.finding)})
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("ProcessEnrichment: interrupted after scoring: %w", err)

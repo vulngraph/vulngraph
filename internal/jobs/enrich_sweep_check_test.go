@@ -91,7 +91,7 @@ func TestSweepCheckUsesExistingFreshnessInputs(t *testing.T) {
 		{"root cause", func(f *finding.Finding, _ *enrichcache.Entry) { f.Metadata["running_images"] = "5" }, true},
 		{"blank invalidation", func(_ *finding.Finding, e *enrichcache.Entry) { e.InputFP = "" }, true},
 		{"unfinished", func(_ *finding.Finding, e *enrichcache.Entry) { e.InputFP = enrichcache.PendingBatchPrefix + "attempt" }, true},
-		{"backstop", func(_ *finding.Finding, e *enrichcache.Entry) { e.EnrichedAt = gateNow.Add(-24 * time.Hour) }, true},
+		{"backstop", func(_ *finding.Finding, e *enrichcache.Entry) { e.EnrichedAt = gateNow.Add(-31 * time.Hour) }, true}, // past any finding's jittered backstop
 		{"resolved", func(f *finding.Finding, _ *enrichcache.Entry) { f.ResolvedAt = gateNow }, false},
 	}
 	for _, test := range tests {
@@ -345,7 +345,7 @@ func TestSweepCheckLeavesLogicOnlyStaleToTheBudgetedPass(t *testing.T) {
 		{"logic only", func(*finding.Finding, *enrichcache.Entry) {}, false},
 		{"logic and inputs moved", func(f *finding.Finding, _ *enrichcache.Entry) { f.Severity = finding.SeverityCritical }, true},
 		{"logic and context fingerprint differs", func(_ *finding.Finding, e *enrichcache.Entry) { e.ContextFP = "other-context" }, true},
-		{"logic past the backstop", func(_ *finding.Finding, e *enrichcache.Entry) { e.EnrichedAt = gateNow.Add(-25 * time.Hour) }, true},
+		{"logic past the backstop", func(_ *finding.Finding, e *enrichcache.Entry) { e.EnrichedAt = gateNow.Add(-31 * time.Hour) }, true},
 		{"logic and explicitly invalidated", func(_ *finding.Finding, e *enrichcache.Entry) { e.InputFP = "" }, true},
 		{"logic and an unfinished batch", func(_ *finding.Finding, e *enrichcache.Entry) {
 			e.InputFP = enrichcache.PendingBatchPrefix + "attempt"

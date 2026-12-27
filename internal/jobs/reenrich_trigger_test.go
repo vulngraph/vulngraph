@@ -59,9 +59,26 @@ func TestReenrichTrigger_RestartsOnlyTheStaleFindingsAndStops(t *testing.T) {
 		marker := &fakeMarker{stale: 336}
 		w := &ReenrichTriggerWorker{cache: marker, starter: starter, clock: func() time.Time { return fixed }}
 		require.NoError(t, runTrigger(t, w))
-		require.Equal(t, []ReenrichAllArgs{{Version: enrichcache.LogicVersion, Cutoff: fixed.Unix(), Corpus: true, StaleWalk: true}}, starter.started)
+		require.Equal(t, []ReenrichAllArgs{{Version: enrichcache.Signature(), Cutoff: fixed.Unix(), Corpus: true, StaleWalk: true}}, starter.started)
 		require.Zero(t, marker.marked)
 		require.Equal(t, 1, marker.retriggers)
+	})
+
+	t.Run("a backfill still due: a walk, never recorded complete", func(t *testing.T) {
+		starter := &fakeStarter{}
+		marker := &fakeMarker{pending: 12}
+		w := &ReenrichTriggerWorker{cache: marker, starter: starter, clock: func() time.Time { return fixed }}
+		require.NoError(t, runTrigger(t, w))
+		require.Zero(t, marker.marked, "rows awaiting a backfill read unknown: the pass is not done")
+		require.Len(t, starter.started, 1, "the restarted walk finds no re-score and moves on to the backfill")
+	})
+
+	t.Run("an unread backfill count starts nothing", func(t *testing.T) {
+		starter := &fakeStarter{}
+		marker := &fakeMarker{pendingErr: errors.New("pg down")}
+		require.Error(t, runTrigger(t, &ReenrichTriggerWorker{cache: marker, starter: starter}))
+		require.Zero(t, marker.marked)
+		require.Empty(t, starter.started)
 	})
 
 	t.Run("a running pass owns convergence", func(t *testing.T) {

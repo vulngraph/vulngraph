@@ -10,7 +10,7 @@ import (
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
-// openScopedIDsBehindCutoffQ is openIDsBehindCutoffQ narrowed to the findings
+// openScopedIDsBehindCutoffQ is openKEVIDsBehindCutoffQ's walk over every open finding, narrowed to the findings
 // of a logic bump's hot scope (enrichcache.LogicVersionHotScope): those whose
 // source or check id is listed. The scope filters before the argMax collapse,
 // which is exact because a finding's source and check id never change; source
@@ -27,7 +27,7 @@ LEFT JOIN (
 WHERE res < toDateTime('2000-01-01') AND fe.enr < ? AND legacy.id > ?
 ORDER BY legacy.id ASC LIMIT ?`
 
-// OpenScopedIDsBehindCutoff is OpenIDsBehindCutoff over the open findings
+// OpenScopedIDsBehindCutoff is OpenKEVIDsBehindCutoff's walk over the open findings
 // whose source or check id is listed. Both lists empty is no scope: nothing.
 func (r *CHRepo) OpenScopedIDsBehindCutoff(ctx context.Context, cutoff time.Time, sources, checkIDs []string, afterID string, limit int) ([]string, error) {
 	if limit <= 0 || (len(sources) == 0 && len(checkIDs) == 0) {

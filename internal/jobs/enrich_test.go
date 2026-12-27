@@ -1005,7 +1005,7 @@ func TestBlastRadiusOnlyChangeWaitsForAgeBackstop(t *testing.T) {
 	changed, _ := w.fingerprintFor(ctx, f, observed)
 	fp := enrichcache.Fingerprint(changed)
 	require.Equal(t, cached.InputFP, fp)
-	now = gateNow.Add(24*time.Hour - time.Nanosecond)
+	now = gateNow.Add(w.backstopFor(cached.FindingID) - time.Nanosecond)
 	require.True(t, w.enrichmentFresh(f.Score, cached, true, fp))
 	now = now.Add(time.Nanosecond)
 	require.False(t, w.enrichmentFresh(f.Score, cached, true, fp))

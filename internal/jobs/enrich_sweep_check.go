@@ -121,6 +121,7 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 			in.PeerInputs = peers[f.ID]
 			fp := enrichcache.Fingerprint(in)
 			if c.worker.enrichmentFresh(f.Score, cached, hit, fp) {
+				c.worker.recordLegacyKey(ctx, f, cached)
 				continue
 			}
 			// A logic bump misses every finding's gate at once. Admitting

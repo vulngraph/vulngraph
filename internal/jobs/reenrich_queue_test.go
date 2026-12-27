@@ -62,8 +62,15 @@ func batchWorker(pager reenrichPager, pending *fakePending) *ReenrichWorker {
 		waveLane: func(context.Context) laneConsumption { return laneConsumed }}
 }
 
+// corpusWorker is a batch-mode worker whose corpus walk serves pages.
+func corpusWorker(pages [][]string, pending *fakePending) *ReenrichWorker {
+	w := batchWorker(&fakePager{}, pending)
+	w.cache = &fakeMarker{stalePages: pages}
+	return w
+}
+
 func corpusRound(afterID string) ReenrichAllArgs {
-	return ReenrichAllArgs{Round: 4, Cutoff: time.Now().Unix(), Version: enrichcache.LogicVersion, AfterID: afterID, Corpus: true}
+	return ReenrichAllArgs{Round: 4, Cutoff: time.Now().Unix(), Version: enrichcache.Signature(), AfterID: afterID, Corpus: true}
 }
 
 // In production the enrichwork middleware runs, and River fetches by
@@ -73,7 +80,7 @@ func corpusRound(afterID string) ReenrichAllArgs {
 // on. A batch-mode round admits to the pending table at its own priority.
 func TestReenrichWorker_BatchModeAdmitsThroughPendingNotRiver(t *testing.T) {
 	pending := &fakePending{}
-	w := batchWorker(&fakePager{pages: [][]string{{"f-1", "f-2", "f-3"}}}, pending)
+	w := corpusWorker([][]string{{"f-1", "f-2", "f-3"}}, pending)
 
 	next, err := w.round(batchCtx(t), corpusRound("f-0"))
 	require.NoError(t, err)
@@ -97,15 +104,15 @@ func TestReenrichWorker_BatchModeAdmitsThroughPendingNotRiver(t *testing.T) {
 // enrich job count, which holds jobs nothing will run.
 func TestReenrichWorker_BatchModeBackpressureReadsPendingDepth(t *testing.T) {
 	full := &fakePending{depth: reenrichQueueCeiling}
-	w := batchWorker(&fakePager{pages: [][]string{{"f-1"}}}, full)
+	w := corpusWorker([][]string{{"f-1"}}, full)
 	next, err := w.round(batchCtx(t), corpusRound("f-0"))
 	require.NoError(t, err)
 	require.Empty(t, full.ids, "a pending backlog at the ceiling admits nothing")
-	require.Equal(t, ReenrichAllArgs{Round: 4, Skips: 1, Cutoff: next.Cutoff, Version: enrichcache.LogicVersion, AfterID: "f-0", Corpus: true}, *next,
+	require.Equal(t, ReenrichAllArgs{Round: 4, Skips: 1, Cutoff: next.Cutoff, Version: enrichcache.Signature(), AfterID: "f-0", Corpus: true}, *next,
 		"a skipped round keeps its cursor and spends a skip")
 
 	room := &fakePending{depth: reenrichQueueCeiling - 1}
-	w = batchWorker(&fakePager{pages: [][]string{{"f-1"}}}, room)
+	w = corpusWorker([][]string{{"f-1"}}, room)
 	next, err = w.round(batchCtx(t), corpusRound("f-0"))
 	require.NoError(t, err)
 	require.Equal(t, []string{"f-1"}, room.ids)
@@ -134,14 +141,14 @@ func TestReenrichWorker_BatchModePartialAdmissionKeepsTheRest(t *testing.T) {
 		ids[i] = fmt.Sprintf("f-%04d", i)
 	}
 	pending := &fakePending{fullAfter: enrichwork.MaxRequestRows}
-	w := batchWorker(&fakePager{pages: [][]string{ids}}, pending)
+	w := corpusWorker([][]string{ids}, pending)
 	next, err := w.round(batchCtx(t), corpusRound(""))
 	require.NoError(t, err)
 	require.Len(t, pending.ids, enrichwork.MaxRequestRows)
 	require.Equal(t, ids[enrichwork.MaxRequestRows-1], next.AfterID)
 
 	none := &fakePending{fullAfter: 1}
-	w = batchWorker(&fakePager{pages: [][]string{{"f-1", "f-2"}}}, none)
+	w = corpusWorker([][]string{{"f-1", "f-2"}}, none)
 	next, err = w.round(batchCtx(t), corpusRound("f-0"))
 	require.NoError(t, err)
 	require.Empty(t, none.ids)

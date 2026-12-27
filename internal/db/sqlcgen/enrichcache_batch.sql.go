@@ -66,7 +66,8 @@ func (q *Queries) BeginEnrichCacheBatch(ctx context.Context, arg BeginEnrichCach
 
 const completeEnrichCacheBatch = `-- name: CompleteEnrichCacheBatch :exec
 UPDATE enrich_cache AS current SET
-    logic_version=$1::text,
+    logic_version=$1::text, field_versions=done.field_versions,
+    source=done.source, check_id=done.check_id, finding_type=done.finding_type,
     input_fp=done.input_fp, context_fp=done.context_fp,
     score_band=done.score_band, enriched_at=done.enriched_at,
     graph_exposed=done.graph_exposed, graph_privesc=done.graph_privesc, graph_reach=done.graph_reach
@@ -77,21 +78,29 @@ FROM (SELECT unnest($3::text[]) AS finding_id,
              unnest($7::timestamptz[]) AS enriched_at,
              unnest($8::text[]) AS graph_exposed,
              unnest($9::text[]) AS graph_privesc,
-             unnest($10::text[]) AS graph_reach) AS done
+             unnest($10::text[]) AS graph_reach,
+             unnest($11::jsonb[]) AS field_versions,
+             unnest($12::text[]) AS source,
+             unnest($13::text[]) AS check_id,
+             unnest($14::text[]) AS finding_type) AS done
 WHERE current.finding_id=done.finding_id AND current.input_fp=$2::text
 `
 
 type CompleteEnrichCacheBatchParams struct {
-	LogicVersion string
-	PendingToken string
-	Ids          []string
-	InputFps     []string
-	ContextFps   []string
-	Bands        []string
-	EnrichedAts  []time.Time
-	Exposed      []string
-	Privesc      []string
-	Reach        []string
+	LogicVersion  string
+	PendingToken  string
+	Ids           []string
+	InputFps      []string
+	ContextFps    []string
+	Bands         []string
+	EnrichedAts   []time.Time
+	Exposed       []string
+	Privesc       []string
+	Reach         []string
+	FieldVersions [][]byte
+	Sources       []string
+	CheckIds      []string
+	FindingTypes  []string
 }
 
 func (q *Queries) CompleteEnrichCacheBatch(ctx context.Context, arg CompleteEnrichCacheBatchParams) error {
@@ -106,12 +115,16 @@ func (q *Queries) CompleteEnrichCacheBatch(ctx context.Context, arg CompleteEnri
 		arg.Exposed,
 		arg.Privesc,
 		arg.Reach,
+		arg.FieldVersions,
+		arg.Sources,
+		arg.CheckIds,
+		arg.FindingTypes,
 	)
 	return err
 }
 
 const getEnrichCacheBatch = `-- name: GetEnrichCacheBatch :many
-SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version FROM enrich_cache WHERE finding_id = ANY($1::text[])
+SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version, field_versions, source, check_id, finding_type FROM enrich_cache WHERE finding_id = ANY($1::text[])
 `
 
 func (q *Queries) GetEnrichCacheBatch(ctx context.Context, ids []string) ([]EnrichCache, error) {
@@ -133,6 +146,10 @@ func (q *Queries) GetEnrichCacheBatch(ctx context.Context, ids []string) ([]Enri
 			&i.GraphPrivesc,
 			&i.GraphReach,
 			&i.LogicVersion,
+			&i.FieldVersions,
+			&i.Source,
+			&i.CheckID,
+			&i.FindingType,
 		); err != nil {
 			return nil, err
 		}
@@ -145,7 +162,7 @@ func (q *Queries) GetEnrichCacheBatch(ctx context.Context, ids []string) ([]Enri
 }
 
 const lockEnrichCacheBatch = `-- name: LockEnrichCacheBatch :many
-SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version FROM enrich_cache WHERE finding_id=ANY($1::text[]) ORDER BY finding_id FOR UPDATE
+SELECT finding_id, input_fp, enriched_at, context_fp, score_band, graph_exposed, graph_privesc, graph_reach, logic_version, field_versions, source, check_id, finding_type FROM enrich_cache WHERE finding_id=ANY($1::text[]) ORDER BY finding_id FOR UPDATE
 `
 
 func (q *Queries) LockEnrichCacheBatch(ctx context.Context, ids []string) ([]EnrichCache, error) {
@@ -167,6 +184,10 @@ func (q *Queries) LockEnrichCacheBatch(ctx context.Context, ids []string) ([]Enr
 			&i.GraphPrivesc,
 			&i.GraphReach,
 			&i.LogicVersion,
+			&i.FieldVersions,
+			&i.Source,
+			&i.CheckID,
+			&i.FindingType,
 		); err != nil {
 			return nil, err
 		}
@@ -180,13 +201,16 @@ func (q *Queries) LockEnrichCacheBatch(ctx context.Context, ids []string) ([]Enr
 
 const upsertEnrichCacheBatch = `-- name: UpsertEnrichCacheBatch :exec
 INSERT INTO enrich_cache (finding_id, input_fp, context_fp, score_band, enriched_at,
-                          graph_exposed, graph_privesc, graph_reach, logic_version)
+                          graph_exposed, graph_privesc, graph_reach, logic_version,
+                          field_versions, source, check_id, finding_type)
 SELECT unnest($1::text[]), unnest($2::text[]), unnest($3::text[]),
        unnest($4::text[]), unnest($5::timestamptz[]),
        unnest($6::text[]), unnest($7::text[]), unnest($8::text[]),
-       $9::text
+       $9::text, unnest($10::jsonb[]),
+       unnest($11::text[]), unnest($12::text[]), unnest($13::text[])
 ON CONFLICT (finding_id) DO UPDATE SET
-    logic_version = EXCLUDED.logic_version,
+    logic_version = EXCLUDED.logic_version, field_versions = EXCLUDED.field_versions,
+    source = EXCLUDED.source, check_id = EXCLUDED.check_id, finding_type = EXCLUDED.finding_type,
     input_fp = EXCLUDED.input_fp, context_fp = EXCLUDED.context_fp,
     score_band = EXCLUDED.score_band, enriched_at = EXCLUDED.enriched_at,
     graph_exposed = EXCLUDED.graph_exposed, graph_privesc = EXCLUDED.graph_privesc,
@@ -194,15 +218,19 @@ ON CONFLICT (finding_id) DO UPDATE SET
 `
 
 type UpsertEnrichCacheBatchParams struct {
-	Ids          []string
-	InputFps     []string
-	ContextFps   []string
-	Bands        []string
-	EnrichedAts  []time.Time
-	Exposed      []string
-	Privesc      []string
-	Reach        []string
-	LogicVersion string
+	Ids           []string
+	InputFps      []string
+	ContextFps    []string
+	Bands         []string
+	EnrichedAts   []time.Time
+	Exposed       []string
+	Privesc       []string
+	Reach         []string
+	LogicVersion  string
+	FieldVersions [][]byte
+	Sources       []string
+	CheckIds      []string
+	FindingTypes  []string
 }
 
 func (q *Queries) UpsertEnrichCacheBatch(ctx context.Context, arg UpsertEnrichCacheBatchParams) error {
@@ -216,6 +244,10 @@ func (q *Queries) UpsertEnrichCacheBatch(ctx context.Context, arg UpsertEnrichCa
 		arg.Privesc,
 		arg.Reach,
 		arg.LogicVersion,
+		arg.FieldVersions,
+		arg.Sources,
+		arg.CheckIds,
+		arg.FindingTypes,
 	)
 	return err
 }

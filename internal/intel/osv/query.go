@@ -36,7 +36,8 @@ func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package]
 type Answer struct {
 	Package Package
 	// Vulns are the advisories affecting Package, each reduced to the answer
-	// it gives Package (reducedFor): ask them only about Package.
+	// it gives Package (reducedFor): asked about any other package, they
+	// answer nothing.
 	Vulns []Vuln
 	// Incomplete reports that at least one advisory Package names was not read:
 	// Vulns is a LOWER BOUND, not authoritative, so a caller must not infer

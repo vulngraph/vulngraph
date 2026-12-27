@@ -406,7 +406,8 @@ func TestQueryEach_MatchesTheWholeRecordPath(t *testing.T) {
 		}
 		require.Equal(t, wantIncomplete, a.Incomplete, p)
 		for _, v := range a.Vulns {
-			require.True(t, v.reduced, "%v holds %s reduced to its own answer", p, v.ID)
+			require.NotNil(t, v.reducedTo, "%v holds %s reduced to its own answer", p, v.ID)
+			require.Equal(t, p, *v.reducedTo)
 			require.Nil(t, v.affected, "%v holds no affected[] of %s", p, v.ID)
 			require.Nil(t, v.scores)
 		}

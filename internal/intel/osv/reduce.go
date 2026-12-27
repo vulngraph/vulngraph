@@ -15,9 +15,9 @@ package osv
 // record, not copied. affectsPackage, withdrawn and noAffected are decided
 // before the reduction (match). TestQueryEach_MatchesTheWholeRecordPath pins
 // that findings come out exactly as from the whole record.
-func (v Vuln) reducedFor(p Package) Vuln {
-	v.fixed, v.rating, v.shipped = v.FixedVersion(p), v.distroRating(p), v.shippedUnder(p)
-	v.reduced = true
+func (v Vuln) reducedFor(p *Package) Vuln {
+	v.fixed, v.rating, v.shipped = v.FixedVersion(*p), v.distroRating(*p), v.shippedUnder(*p)
+	v.reducedTo = p
 	v.affected, v.scores = nil, nil
 	return v
 }

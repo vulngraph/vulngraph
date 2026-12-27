@@ -74,15 +74,16 @@ type Vuln struct {
 	scores    []severity
 	withdrawn bool
 	// noAffected reports that the record as published lists no affected[]
-	// entry at all; affected itself keeps only the entries its askers read
-	// (keepAffected), so an emptied one says nothing about the record.
+	// entry at all. It is read before a reduction (reducedFor) drops
+	// affected, so the check never sees an emptied array.
 	noAffected bool
 
-	// reduced marks a record reduced to one package's answer (reducedFor):
+	// reducedTo is the package a record was reduced for (reducedFor):
 	// affected and scores are dropped, and fixed, rating and shipped hold
 	// what FixedVersion, distroRating and shippedUnder answered for that
-	// package.
-	reduced       bool
+	// package. Asked about any other package, they answer "" and false. It
+	// points at the waiting answer's Package, shared by all its records.
+	reducedTo     *Package
 	shipped       bool
 	fixed, rating string
 }

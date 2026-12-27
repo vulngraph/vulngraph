@@ -243,3 +243,38 @@ func TestIsDisputed(t *testing.T) {
 		require.Equal(t, want, isDisputed(text), text)
 	}
 }
+
+// A hit merging two advisories recommends a fix only when both name the same
+// one: when they disagree no exact release is claimed, whether the records
+// are whole or reduced to the package's answer.
+func TestHit_FixedVersionNeedsEveryMergedAdvisoryToAgree(t *testing.T) {
+	glibc := Package{Ecosystem: "Debian:12", Name: "glibc", Version: "2.36-9"}
+	fixedAt := func(id, fix string) Vuln {
+		a := entry("Debian:12", "glibc")
+		a.Ranges = append(a.Ranges, struct {
+			Type   string       `json:"type"`
+			Events []rangeEvent `json:"events"`
+		}{Type: "ECOSYSTEM", Events: []rangeEvent{{Introduced: "0"}, {Fixed: fix}}})
+		return Vuln{ID: id, Aliases: []string{"CVE-2026-0001"}, affected: []affectedPkg{a}}
+	}
+	for _, tc := range []struct {
+		name  string
+		vulns []Vuln
+		want  string
+	}{
+		{"agree", []Vuln{fixedAt("DSA-0001-1", "2.36-9+deb12u4"), fixedAt("DEBIAN-CVE-2026-0001", "2.36-9+deb12u4")}, "2.36-9+deb12u4"},
+		{"disagree", []Vuln{fixedAt("DSA-0001-1", "2.36-9+deb12u4"), fixedAt("DEBIAN-CVE-2026-0001", "2.36-9+deb12u7")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := Hits(glibc, tc.vulns)
+			require.Len(t, hits, 1, "one check id, two advisories")
+			require.Equal(t, tc.want, hits[0].FixedVersion(glibc))
+
+			reduced := make([]Vuln, len(tc.vulns))
+			for i, v := range tc.vulns {
+				reduced[i] = v.reducedFor(&glibc)
+			}
+			require.Equal(t, tc.want, Hits(glibc, reduced)[0].FixedVersion(glibc), "reduced")
+		})
+	}
+}

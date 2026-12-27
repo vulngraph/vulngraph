@@ -62,7 +62,7 @@ func TestReducedFor_AnswersAsTheWholeRecord(t *testing.T) {
 		{"not named at all", rhel, Package{Ecosystem: "npm", Name: "z", Version: "1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := tc.v.reducedFor(tc.p)
+			r := tc.v.reducedFor(&tc.p)
 			require.Nil(t, r.affected, "affected[] is dropped")
 			require.Nil(t, r.scores, "severity[] is dropped")
 			require.Equal(t, tc.v.FixedVersion(tc.p), r.FixedVersion(tc.p))
@@ -70,6 +70,27 @@ func TestReducedFor_AnswersAsTheWholeRecord(t *testing.T) {
 			require.Equal(t, tc.v.shippedUnder(tc.p), r.shippedUnder(tc.p))
 		})
 	}
+}
+
+// A reduction answers only for the package it was reduced for: asked about
+// another, it has nothing to say.
+func TestReducedFor_AnswersNothingForAnotherPackage(t *testing.T) {
+	const noble = "Ubuntu:24.04:LTS"
+	rec := entry(noble, "linux-aws", "6.8.0-1001.1", "6.8.0-1002.2")
+	rec.Ranges = append(rec.Ranges, struct {
+		Type   string       `json:"type"`
+		Events []rangeEvent `json:"events"`
+	}{Type: "ECOSYSTEM", Events: []rangeEvent{{Introduced: "0"}, {Fixed: "6.8.0-1009.9"}}})
+	rec.EcosystemSpecific.Urgency = "medium"
+	own := Package{Ecosystem: noble, Name: "linux-aws", Version: "6.8.0-1002.2"}
+	other := Package{Ecosystem: noble, Name: "linux-aws", Version: "6.8.0-1001.1"}
+	r := Vuln{ID: "UBUNTU-CVE-2026-0001", affected: []affectedPkg{rec}}.reducedFor(&own)
+	require.Equal(t, "6.8.0-1009.9", r.FixedVersion(own))
+	require.Equal(t, "medium", r.distroRating(own))
+	require.True(t, r.shippedUnder(own))
+	require.Empty(t, r.FixedVersion(other))
+	require.Empty(t, r.distroRating(other))
+	require.False(t, r.shippedUnder(other))
 }
 
 func TestPairBytesCoversTheStruct(t *testing.T) {

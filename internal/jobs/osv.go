@@ -391,16 +391,19 @@ type reconcileScope struct {
 // error is returned: the caller then stamps nothing, so the packages are asked
 // and reconciled again on the next run.
 func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope reconcileScope, recorded map[string]bool) error {
+	start := time.Now()
 	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, scope, recorded)
 	if err != nil {
 		// The job's error alone reads like any failed refresh; this line says
 		// the advisories were read and nothing was stamped, so the next run
 		// asks the same packages again.
-		log.FromContext(ctx).Error().Err(err).Bool("osv_reconcile_failed", true).
+		log.FromContext(ctx).Error().Err(err).Bool("osv_reconcile_failed", true).Dur("duration", time.Since(start)).
 			Msg("osv: supply-chain reconcile failed — no package stamped scanned")
 		return fmt.Errorf("reconcile: %w", err)
 	}
-	log.FromContext(ctx).Info().Int("fixed", fixed).Int("resource_gone", gone).Msg("osv: supply-chain reconcile")
+	// duration is what osvReconcileAllowance must cover.
+	log.FromContext(ctx).Info().Int("fixed", fixed).Int("resource_gone", gone).Dur("duration", time.Since(start)).
+		Msg("osv: supply-chain reconcile")
 	return nil
 }
 

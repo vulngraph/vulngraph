@@ -53,7 +53,10 @@ func normaliseRating(raw string) string {
 // "unimportant" for gcc-11 and "not yet assigned" for gcc-12 in the same
 // release), so only the affected entry for p's own (ecosystem, name) counts.
 func (v Vuln) distroRating(p Package) string {
-	if v.reduced {
+	if v.reducedTo != nil {
+		if *v.reducedTo != p {
+			return ""
+		}
 		return v.rating
 	}
 	fam, ok := distro.FamilyOf(p.Ecosystem)

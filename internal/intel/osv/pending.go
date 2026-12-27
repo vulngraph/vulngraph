@@ -36,7 +36,7 @@ func (s *pendingSet) retain(st *pending, v Vuln) {
 		st.answer.Vulns = make([]Vuln, 0, st.ids)
 		s.add(st, int64(st.ids)*vulnStructBytes)
 	}
-	r := v.reducedFor(st.answer.Package)
+	r := v.reducedFor(&st.answer.Package)
 	st.answer.Vulns = append(st.answer.Vulns, r)
 	s.add(st, pairBytes(r)-vulnStructBytes)
 	if s.refs[r.ID] == 0 {

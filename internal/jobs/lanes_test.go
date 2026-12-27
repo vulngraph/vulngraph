@@ -165,6 +165,28 @@ func TestOnlyControlProcessesLeadAndRunPeriodics(t *testing.T) {
 	}
 }
 
+// Only an engine-only process admits no worker work: its capacity says nothing
+// about the sync, enrich or control lanes.
+func TestOnlyEngineProcessesAdmitNoWork(t *testing.T) {
+	for setting, admits := range map[string]bool{
+		"":               true,
+		"all":            true,
+		"control":        true,
+		"sync":           true,
+		"enrich":         true,
+		"respond":        true,
+		"control,engine": true,
+		"engine":         false,
+		"graph":          false,
+	} {
+		t.Run(setting, func(t *testing.T) {
+			lanes, err := ParseLanes(setting)
+			require.NoError(t, err)
+			require.Equal(t, admits, lanes.AdmitsWork())
+		})
+	}
+}
+
 // A comma list may mix presets and queue names, in any case and spacing.
 func TestLaneListsCombine(t *testing.T) {
 	lanes, err := ParseLanes(" Sync , ENRICH,graph,, ")
@@ -226,42 +248,75 @@ func (r leaderRow) Scan(dest ...any) error {
 type fakeLeaderReader struct {
 	rows  []leaderRow
 	calls int
+	// stopAfter cancels the watch once this many polls ran (0: never).
+	stopAfter int
+	stop      context.CancelFunc
 }
 
 func (f *fakeLeaderReader) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
 	f.calls++
+	if f.stopAfter > 0 && f.calls >= f.stopAfter {
+		defer f.stop()
+	}
 	if sql != riverLeaderPresent {
 		return leaderRow{err: errors.New("unexpected query")}
 	}
-	row := f.rows[min(f.calls, len(f.rows))-1]
-	return row
+	return f.rows[min(f.calls, len(f.rows))-1]
 }
 
-func TestWaitForRiverLeader(t *testing.T) {
+// A process that cannot lead River never stops for want of a leader: an engine
+// task that did would take the graph RPC down with the control worker. It
+// keeps polling until its context ends, however long no leader appears.
+func TestWatchRiverLeaderNeverStopsTheProcess(t *testing.T) {
 	syncLanes, err := ParseLanes("sync")
 	require.NoError(t, err)
-	ctx := context.Background()
 
-	t.Run("an electable process does not wait", func(t *testing.T) {
+	t.Run("an electable process does not watch", func(t *testing.T) {
 		db := &fakeLeaderReader{}
-		require.NoError(t, waitForRiverLeader(ctx, db, Lanes{}, time.Minute, time.Millisecond))
+		WatchRiverLeader(t.Context(), db, Lanes{})
 		require.Zero(t, db.calls)
 	})
-	t.Run("a leader elsewhere lets it start", func(t *testing.T) {
-		db := &fakeLeaderReader{rows: []leaderRow{{present: false}, {present: true}}}
-		require.NoError(t, waitForRiverLeader(ctx, db, syncLanes, time.Minute, time.Millisecond))
-		require.Equal(t, 2, db.calls)
+	t.Run("no leader anywhere: it polls on until its context ends", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		db := &fakeLeaderReader{rows: []leaderRow{{present: false}}, stopAfter: 50, stop: cancel}
+		w := &leaderWatch{lanes: syncLanes, grace: 0, every: time.Hour}
+		watchRiverLeader(ctx, db, w, time.Microsecond)
+		require.Equal(t, 50, db.calls, "the watch returns only once its context ends")
+		require.False(t, w.missingSince.IsZero())
+		require.False(t, w.reported.IsZero(), "and has reported the process degraded")
 	})
-	t.Run("no leader anywhere is refused", func(t *testing.T) {
-		db := &fakeLeaderReader{rows: []leaderRow{{present: false}}}
-		err := waitForRiverLeader(ctx, db, syncLanes, 5*time.Millisecond, time.Millisecond)
-		require.ErrorContains(t, err, "control")
-		require.ErrorContains(t, err, `GRAPH_LANES="sync"`)
+	t.Run("an unreadable leader table is not a leader, and not a stop either", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		db := &fakeLeaderReader{rows: []leaderRow{{err: errors.New("relation does not exist")}}, stopAfter: 5, stop: cancel}
+		w := &leaderWatch{lanes: syncLanes, grace: 0, every: time.Hour}
+		watchRiverLeader(ctx, db, w, time.Microsecond)
+		require.Equal(t, 5, db.calls)
+		require.False(t, w.reported.IsZero())
 	})
-	t.Run("an unreadable leader table is an error, not a leader", func(t *testing.T) {
-		db := &fakeLeaderReader{rows: []leaderRow{{err: errors.New("relation does not exist")}}}
-		require.Error(t, waitForRiverLeader(ctx, db, syncLanes, time.Minute, time.Millisecond))
-	})
+}
+
+// Degraded is no leader seen for the grace; a leader that comes back clears
+// it, and the report repeats while it lasts.
+func TestLeaderWatchReportsDegradedPastTheGrace(t *testing.T) {
+	lanes, err := ParseLanes("engine")
+	require.NoError(t, err)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+	w := &leaderWatch{lanes: lanes, grace: 10 * time.Minute, every: 5 * time.Minute}
+
+	require.False(t, w.observe(ctx, at, false, nil), "inside the grace a control worker may still be booting")
+	require.False(t, w.observe(ctx, at.Add(9*time.Minute), false, nil))
+	require.True(t, w.observe(ctx, at.Add(10*time.Minute), false, nil))
+	require.Equal(t, at.Add(10*time.Minute), w.reported)
+	require.True(t, w.observe(ctx, at.Add(12*time.Minute), false, nil))
+	require.Equal(t, at.Add(10*time.Minute), w.reported, "the report repeats every interval, not every poll")
+	require.True(t, w.observe(ctx, at.Add(15*time.Minute), false, errors.New("timeout")), "an unreadable table keeps it degraded")
+	require.Equal(t, at.Add(15*time.Minute), w.reported)
+
+	require.False(t, w.observe(ctx, at.Add(16*time.Minute), true, nil), "a leader clears it")
+	require.True(t, w.missingSince.IsZero())
+	require.False(t, w.observe(ctx, at.Add(17*time.Minute), false, nil), "and a new absence starts a new grace")
+	require.Equal(t, at.Add(17*time.Minute), w.missingSince)
 }
 
 // NewClient builds a client River accepts for every role: River rejects

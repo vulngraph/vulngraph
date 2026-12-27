@@ -131,7 +131,7 @@ func New() *Metrics {
 		}, []string{"reason"}),
 		remoteGraph: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: "enrich", Name: "remote_graph_fallbacks_total",
-			Help: "Calls from a worker without the graph to the remote graph engine (GRAPH_RPC_URL) that did not answer, by reason: unavailable (transport error, timeout or 5xx, after one retry), busy (the engine's enrich-context lane was full), not_ready (the engine has no graph yet) or generation_moved (the graph changed under the page). Each unanswered page reads its graph inputs from ClickHouse, or leaves them unknown where there is no ClickHouse fallback (internet reach). A sustained rate means the split enrich pool is running on the slower ClickHouse path.",
+			Help: "Calls from a worker without the graph to the remote graph engine (GRAPH_RPC_URL) that did not answer, by reason: unavailable (transport error, timeout or 5xx, after one retry), busy (the engine's enrich-context lane was full), not_ready (the engine has no graph yet), generation_moved (the graph changed under the page) or other_replica (every try of a pinned read reached a sibling replica, not the one that read the page). Each unanswered page reads its graph inputs from ClickHouse, or leaves them unknown where there is no ClickHouse fallback (internet reach). A sustained rate means the split enrich pool is running on the slower ClickHouse path.",
 		}, []string{"reason"}),
 		checkEvaluable: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: namespace, Subsystem: "check", Name: "evaluable_ratio",

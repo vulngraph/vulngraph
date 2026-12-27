@@ -623,6 +623,11 @@ type StaleConnector struct {
 	Reason        string
 	PartialStreak int32
 	LastSuccessAt time.Time // zero when it never succeeded
+	// LatestFailed is a latest sync that failed: Note is then its error, and
+	// LastAttemptAt when it ran. LastSuccessAt is an older sync, never the
+	// latest, so nothing may describe the connector by that one alone.
+	LatestFailed  bool
+	LastAttemptAt time.Time // zero when it never ran
 	// Note is the connector's last sync note: which regions, services or
 	// permissions it could not read, the thing to fix.
 	Note string

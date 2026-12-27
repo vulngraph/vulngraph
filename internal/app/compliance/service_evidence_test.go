@@ -97,6 +97,15 @@ func TestCloudEvidence(t *testing.T) {
 		got["gcp"].StaleConnectors, "the stale cloud names the connector and why")
 	require.Equal(t, StaleNoRecentSuccess, got["azure"].StaleConnectors[0].Reason)
 
+	// A partial streak whose latest sync then failed says so, with when it ran:
+	// last_success_at is the older partial sync, never the latest.
+	failing := partial
+	attempted := syncedAt.Add(30 * time.Minute)
+	failing.SyncStatus, failing.SyncError, failing.LastSyncedAt = connector.SyncError, "write window ran out", &attempted
+	require.Equal(t, []StaleConnector{{Reason: StalePartial, PartialStreak: connector.DefaultPartialStreakThreshold, LastSuccessAt: syncedAt,
+		LatestFailed: true, LastAttemptAt: attempted, Note: "write window ran out"}},
+		cloudEvidence([]connector.Connector{failing}, map[string]bool{"gcp": true}, now)["gcp"].StaleConnectors)
+
 	never := cloudEvidence([]connector.Connector{conn(connector.TypeAWS, &syncedAt), conn(connector.TypeAWS, nil)},
 		map[string]bool{"aws": true}, now)["aws"]
 	require.True(t, never.Stale, "one account that never synced makes the cloud stale")

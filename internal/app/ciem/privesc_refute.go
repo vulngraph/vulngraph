@@ -86,7 +86,7 @@ func (idx *proofIndex) trustRefuses(rule, target, source string) bool {
 	if !read {
 		a, read = idx.external[target]
 	}
-	return read && needsTrust[rule] && trustAdmits(a, source) == admissionRefused
+	return read && needsTrust[rule] && idx.trustOf(a).admits(source) == admissionRefused
 }
 
 // TrustPolicyRead reports whether any IAM principal in stored carries a read

@@ -71,6 +71,26 @@ func TestAnalyzeIAM_TierReachesChecks(t *testing.T) {
 	assert.NotContains(t, byResource["unread"], "gcp-sa-admin-dormant", "an unknown tier never proves privilege")
 }
 
+// The CIEM analysis runs in the write window and stops when the window ends:
+// the sync fails naming the analysis and what ended it, rather than running
+// on for hours past its job's hard stop and failing later at whatever step
+// next asked Postgres (the load-set marker's Begin).
+func TestAnalyzeIAM_StopsWithTheWriteWindow(t *testing.T) {
+	now := time.Now()
+	wctx, window := openWriteWindow(withHardStop(t.Context(), now.Add(10*time.Millisecond)), now)
+	defer window.close()
+	<-wctx.Done()
+	swept := []asset.Asset{{ID: "sa", Type: "gcp_service_account", Provider: asset.ProviderGCP, AccountID: "project",
+		Metadata: map[string]string{"roles": "roles/owner", "roles_complete": "true", "disabled": "false"}}}
+	_, res, _, err := analyzeIAM(wctx, nil, nil, swept)
+	require.Error(t, err)
+	assert.Empty(t, res.Tiers, "a cut analysis grades nothing")
+	assert.Empty(t, swept[0].Metadata["privilege_tier"], "and stamps nothing")
+	named := window.name(wctx, err)
+	require.ErrorIs(t, named, errSyncHardStop)
+	assert.Contains(t, named.Error(), "CIEM analysis stopped")
+}
+
 func TestAnalyzeIAM_FingerprintIncludesCurrentScoreWithoutRestampNoise(t *testing.T) {
 	observation := func(at time.Time) []asset.Asset {
 		return []asset.Asset{{ID: "fingerprint-principal", Type: "gcp_service_account", Provider: asset.ProviderGCP, AccountID: "project",

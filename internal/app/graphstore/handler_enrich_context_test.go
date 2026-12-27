@@ -106,13 +106,20 @@ func TestEnrichContext_PinMismatchIsConflict(t *testing.T) {
 	gen, _ := svc.SignalGeneration()
 	require.Equal(t, gen, resp.Generation)
 
-	for name, pin := range map[string]EnrichContextPin{
-		"other engine":     {Engine: "other", Generation: gen},
-		"other generation": {Engine: h.engine, Generation: gen + 1},
+	// A sibling replica's pin says so, apart from a graph that moved: the
+	// caller asks again rather than falling back for a rebuild that did not
+	// happen.
+	for name, tc := range map[string]struct {
+		pin       EnrichContextPin
+		otherRepl bool
+	}{
+		"other engine":     {EnrichContextPin{Engine: "other", Generation: gen}, true},
+		"other generation": {EnrichContextPin{Engine: h.engine, Generation: gen + 1}, false},
 	} {
-		body, _ := json.Marshal(EnrichContextRequest{IDs: []string{"a"}, Pin: &pin})
+		body, _ := json.Marshal(EnrichContextRequest{IDs: []string{"a"}, Pin: &tc.pin})
 		rec := postLane(t, h, "/internal/graph/enrich-context", string(body))
 		require.Equal(t, http.StatusConflict, rec.Code, name)
+		require.Equal(t, tc.otherRepl, problemDetail(t, rec) == EnrichOtherEngineMessage, name)
 	}
 	body, _ := json.Marshal(EnrichContextRequest{IDs: []string{"a"}, Pin: &resp.EnrichContextPin})
 	rec = postLane(t, h, "/internal/graph/enrich-context", string(body))

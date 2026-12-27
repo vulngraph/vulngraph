@@ -45,6 +45,25 @@ func TestCapacityAdmissionPrecedesEveryGraphSource(t *testing.T) {
 	require.Zero(t, gate.checks)
 }
 
+// An engine-only process still guards its rebuilds with its capacity, but
+// reports worker_capacity as unknown: its idle slots, zero deferred and zero
+// waiting would read as sync and enrich lanes that keep up.
+func TestEngineOnlyProcessReportsWorkerCapacityUnknown(t *testing.T) {
+	gate := &testWorkCapacity{}
+	hl, err := (&Service{}).WithWorkCapacity(gate).GraphHealth(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "capacity_blocked", hl.WorkerCapacity.State, "a worker process reports its own capacity")
+
+	svc := (&Service{}).WithWorkCapacity(gate).WithCapacityElsewhere()
+	hl, err = svc.GraphHealth(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, WorkerCapacityUnknown, hl.WorkerCapacity.State)
+	require.Contains(t, hl.WorkerCapacity.Reason, "no sync or enrich work")
+	require.False(t, hl.WorkerCapacity.ObservedAt.IsZero())
+	require.ErrorIs(t, (&Service{}).WithWorkCapacity(&testWorkCapacity{rejectAdmission: true}).WithCapacityElsewhere().
+		RefreshSignals(t.Context(), nil), worklimit.ErrDeferred, "and still admits its rebuilds through it")
+}
+
 func TestNativeHeadroomRefusalPreservesServingGraphAndRetry(t *testing.T) {
 	for _, snapshot := range []bool{false, true} {
 		name := "sources"

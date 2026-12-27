@@ -214,7 +214,8 @@ func cloudResponses(clouds []CloudEvidence) []CloudResponse {
 		stale := make([]StaleConnectorResponse, 0, len(c.StaleConnectors))
 		for _, sc := range c.StaleConnectors {
 			stale = append(stale, StaleConnectorResponse{ID: sc.ID, Name: sc.Name, Reason: sc.Reason,
-				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt), Note: sc.Note})
+				PartialStreak: sc.PartialStreak, LastSuccessAt: timeOrNil(sc.LastSuccessAt),
+				LatestSyncFailed: sc.LatestFailed, LastAttemptAt: timeOrNil(sc.LastAttemptAt), Note: sc.Note})
 		}
 		excluded := make([]ExcludedRegionResponse, 0, len(c.ExcludedRegions))
 		for _, e := range c.ExcludedRegions {
@@ -300,6 +301,9 @@ type StaleConnectorResponse struct {
 	Reason        string     `json:"reason"`
 	PartialStreak int32      `json:"partial_streak"`
 	LastSuccessAt *time.Time `json:"last_success_at"`
+	// LatestSyncFailed says the latest sync failed; note is then its error.
+	LatestSyncFailed bool       `json:"latest_sync_failed"`
+	LastAttemptAt    *time.Time `json:"last_attempt_at"`
 	// Note is the connector's last sync note: what it could not read.
 	Note string `json:"note"`
 }

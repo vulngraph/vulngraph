@@ -86,7 +86,19 @@ func AnalyzeIAMAssets(ctx context.Context, assets []asset.Asset) AnalysisResult 
 // such an sts:AssumeRole path into another account's role that refuses the
 // holder is refuted as one in the sweep is, and an older or unhealthy read
 // stays unknown with the reason. Proving into them is ResolveExternalTargets.
+//
+// It runs to the end whatever happens to ctx (it reads only its logger); a
+// caller on a deadline uses AnalyzeIAMAssetsWithin.
 func AnalyzeIAMAssetsWith(ctx context.Context, assets []asset.Asset, external ExternalReads) AnalysisResult {
+	result, _ := AnalyzeIAMAssetsWithin(context.WithoutCancel(ctx), assets, external)
+	return result
+}
+
+// AnalyzeIAMAssetsWithin is AnalyzeIAMAssetsWith that stops between principals
+// once ctx ends, and then returns an error and no result: a sweep cut part-way
+// has not graded the principals it did not reach, and an empty analysis would
+// read as "no escalation".
+func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external ExternalReads) (AnalysisResult, error) {
 	logger := log.FromContext(ctx)
 	result := AnalysisResult{scoring: map[string]scoringInput{}}
 
@@ -125,6 +137,9 @@ func AnalyzeIAMAssetsWith(ctx context.Context, assets []asset.Asset, external Ex
 	for _, a := range assets {
 		if !isIAMAsset(a.Type) {
 			continue
+		}
+		if err := analysisStopped(ctx); err != nil {
+			return AnalysisResult{}, err
 		}
 		if asset.AdminSignalApplies(a) {
 			result.Admin[a.ID] = AdminVerdict{} // unknown until the evaluation below decides it
@@ -192,13 +207,19 @@ func AnalyzeIAMAssetsWith(ctx context.Context, assets []asset.Asset, external Ex
 
 	// Detect every principal's paths first: whether an assume-chain path is
 	// refuted depends on whether its targets can escalate on their own.
-	detected := detectAll(ctx, assets, organizationPolicies, ec2Roles)
+	detected, err := detectAll(ctx, assets, organizationPolicies, ec2Roles)
+	if err != nil {
+		return AnalysisResult{}, err
+	}
 	pathsByAsset := map[string][]PrivescResult{}
 	for _, d := range detected {
 		result.proof.escalates[d.asset.ID] = true
 		result.proof.identityAdmin[d.asset.ID] = d.identityAdmin
 	}
 	for _, d := range detected {
+		if err := analysisStopped(ctx); err != nil {
+			return AnalysisResult{}, err
+		}
 		a, perms, paths := d.asset, d.perms, refuteAssumeChains(d, result.proof)
 		if len(paths) == 0 {
 			continue
@@ -282,7 +303,20 @@ func AnalyzeIAMAssetsWith(ctx context.Context, assets []asset.Asset, external Ex
 	// The analysis result carries the same tier interpretation as its scores.
 	StampTiers(result.ScoredAssets, result.Tiers)
 	StampAdmin(result.ScoredAssets, result.Admin)
-	return result
+	return result, analysisStopped(ctx)
+}
+
+// analysisStopped is the error of an analysis whose ctx ended, naming the
+// cause (a sync's write window, say) when it has one; nil while ctx is live.
+func analysisStopped(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if cause := context.Cause(ctx); cause != err {
+		return fmt.Errorf("CIEM analysis stopped: %w: %w", err, cause)
+	}
+	return fmt.Errorf("CIEM analysis stopped: %w", err)
 }
 
 // detectedPaths is one principal's detected paths and the permissions they
@@ -303,12 +337,15 @@ type detectedPaths struct {
 }
 
 // detectAll runs path detection over every IAM principal.
-func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies map[string][]Policy, ec2Roles map[string]string) []detectedPaths {
+func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies map[string][]Policy, ec2Roles map[string]string) ([]detectedPaths, error) {
 	logger := log.FromContext(ctx)
 	var out []detectedPaths
 	for _, a := range assets {
 		if !isIAMAsset(a.Type) {
 			continue
+		}
+		if err := analysisStopped(ctx); err != nil {
+			return nil, err
 		}
 
 		principal, err := principalFromAsset(a)
@@ -347,7 +384,7 @@ func detectAll(ctx context.Context, assets []asset.Asset, organizationPolicies m
 		}
 		out = append(out, detectedPaths{asset: a, perms: perms, paths: paths, identityAdmin: identityAdmin(a, principal)})
 	}
-	return out
+	return out, nil
 }
 
 // effectivePermissions dispatches to the right evaluator for each provider.

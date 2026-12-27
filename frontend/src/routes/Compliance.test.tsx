@@ -77,6 +77,7 @@ const COMPLIANCE = {
   clouds: [
     { provider: "aws", connectors: 9, has_inventory: true, evidence_as_of: "2026-12-20T00:00:00Z", stale: true, stale_connectors: [
       { id: "c7", name: "aws-sandbox", reason: "partial_streak", partial_streak: 5, last_success_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+        latest_sync_failed: false, last_attempt_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
         note: "bedrock agentcore service not fully read (il-central-1): access denied (AccessDeniedException): the connector's role lacks the permission" },
     ] },
     { provider: "github", connectors: 1, has_inventory: true, evidence_as_of: new Date(Date.now() - 3600_000).toISOString(), stale: false, stale_connectors: [] },

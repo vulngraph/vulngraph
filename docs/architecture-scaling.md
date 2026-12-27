@@ -54,9 +54,11 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   rescuer and the cleaner, and at boot enqueues the boot correlate sweep and the enrichment full-pass
   check. Every other process sets River's `LeaderElectionDisabled`, carries no periodic jobs, and skips
   those boot steps.
-- **A process that cannot lead waits for one that can.** At startup it waits up to 10 minutes for a
-  River leader, then stops with an error naming `GRAPH_LANES`. A single worker set to `sync`, say, is
-  refused instead of running with no periodic jobs.
+- **A process that cannot lead keeps serving without one.** It starts at once and watches for a River
+  leader. When none has appeared for 10 minutes it logs `worker: degraded: no River leader` at error
+  level, and again every 5 minutes while that lasts, naming `GRAPH_LANES`. It never stops for that
+  reason: an engine task keeps answering graph reads, and a lane keeps draining what was queued. Until
+  a `control` process runs, nothing enqueues periodic jobs or rescues stuck ones.
 - **Bad values stop the worker at startup:** an unknown name, a list that names no lane, or a lane this
   process has no worker for (for example `drift` with drift analysis off).
 - **The startup log** says what the process took: `worker: lanes` with `graph_lanes`, `lanes` and
@@ -102,6 +104,7 @@ the worker logs `worker: graph engine is remote`.
 | does not answer (connection refused, a timeout of 2 seconds, a 5xx other than 503) | retries once, then answers as an unavailable engine |
 | answers 503 (not ready, or its lane is full) | answers as an unavailable engine at once |
 | refuses a pinned call (409, the graph changed) | answers that read as an unavailable engine |
+| refuses a pinned call because it is a sibling replica, not the one that read the page (409) | asks again, up to 4 tries in all, so the call reaches the replica that pinned it; if no try does, answers as an unavailable engine |
 | holds no node for a resource | reads it as missing: blast radius from ClickHouse, internet reach unknown |
 
 "An unavailable engine" means what it means in process: exposure, privilege-escalation counts, blast
@@ -109,7 +112,7 @@ radius, deployment exposure and respond's blast walk read ClickHouse, and intern
 ClickHouse fallback, stays unknown. No failure reads as 0 or as clean. A page whose first call fails
 answers every read that way without calling again, so a down engine costs a page one call.
 `graph_enrich_remote_graph_fallbacks_total{reason}` counts the calls that did not answer (`unavailable`,
-`busy`, `not_ready`, `generation_moved`).
+`busy`, `not_ready`, `generation_moved`, `other_replica`).
 
 What stays with the graph: saved-query detections and rebuilds (the `engine` lane), and the drift sweep's
 skip when the graph's signals have not changed, which a remote worker cannot see, so its drift sweep

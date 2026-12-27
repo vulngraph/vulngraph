@@ -6116,10 +6116,17 @@ export interface components {
                 partial_streak: number;
                 /**
                  * Format: date-time
-                 * @description When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one.
+                 * @description When its last sync finished without error. A partial sync counts, so under partial_streak this is the newest partial sync, not a full one. When latest_sync_failed it is an older sync than the latest.
                  */
                 last_success_at: string | null;
-                /** @description The connector's last sync note, naming what it could not read (a region, a service, a missing permission); empty when it reported none. */
+                /** @description Its latest sync failed: note is that error and last_attempt_at when it ran. Name the failure; never describe the connector by last_success_at alone. */
+                latest_sync_failed: boolean;
+                /**
+                 * Format: date-time
+                 * @description When its latest sync ran, whatever its outcome; null when it never ran.
+                 */
+                last_attempt_at: string | null;
+                /** @description The connector's last sync note, naming what it could not read (a region, a service, a missing permission), or the latest sync's error when latest_sync_failed; empty when it reported none. */
                 note: string;
             }[];
             /**

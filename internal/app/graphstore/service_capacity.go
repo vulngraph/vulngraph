@@ -21,6 +21,38 @@ func (s *Service) WithWorkCapacity(capacity WorkCapacity) *Service {
 	return s
 }
 
+// WorkerCapacityUnknown is the worker_capacity state of a reading that cannot
+// be made here.
+const WorkerCapacityUnknown = "unknown"
+
+// capacityElsewhereReason says why an engine-only process reports no worker
+// capacity.
+const capacityElsewhereReason = "this graph engine admits no sync or enrich work, so its own memory and slots say nothing " +
+	"about the lanes that do; their capacity is not read here"
+
+// WithCapacityElsewhere marks a process that admits no worker work (GRAPH_LANES
+// is the engine alone). Its capacity still guards graph rebuilds, but
+// GraphHealth reports worker_capacity as unknown: the engine's idle slots,
+// zero deferred and zero waiting would read as lanes that are keeping up when
+// the sync and enrich pools may be throttled.
+func (s *Service) WithCapacityElsewhere() *Service {
+	s.capacityElsewhere = true
+	return s
+}
+
+// workerCapacity is GraphHealth's worker_capacity: nil with no capacity
+// configured, unknown on an engine-only process.
+func (s *Service) workerCapacity() *worklimit.Status {
+	switch {
+	case s.capacityElsewhere:
+		return &worklimit.Status{State: WorkerCapacityUnknown, Reason: capacityElsewhereReason, ObservedAt: time.Now()}
+	case s.capacity != nil:
+		status := s.capacity.Status()
+		return &status
+	}
+	return nil
+}
+
 // WithRefreshInterval records the correlate cadence: every sweep rebuilds the
 // graph or stamps it current, so a build older than that has missed sweeps.
 // Safe to call while serving.

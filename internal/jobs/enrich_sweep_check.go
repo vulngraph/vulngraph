@@ -57,8 +57,11 @@ func (c *enrichmentSweepChecker) Page(ctx context.Context, scope finding.SweepRa
 		stop = deadline.Add(-checkDeadlineReserve)
 	}
 	keys := append([]string{finding.SecretValidityKey}, rootCauseMetaKeys[scope.Source]...)
-	if scope.Source == "cspm" {
+	switch scope.Source {
+	case "cspm":
 		keys = append(keys, finding.GKEOpenEndpointKey)
+	case "aws_guardduty":
+		keys = append(keys, finding.GuardDutyUpdatedAtKey)
 	}
 	var reasons []string
 	if scope.Source == "supply_chain" {

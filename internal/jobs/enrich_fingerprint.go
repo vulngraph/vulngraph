@@ -37,7 +37,25 @@ func fingerprintInput(f finding.Finding) enrichcache.FingerprintInput {
 		SecretValidity:      f.Metadata[finding.SecretValidityKey],
 		GKEEndpointEvidence: gkeExposure,
 		Escalation:          escalation,
+		ThreatEvidence:      threatEvidence(f),
 	}
+}
+
+// threatEvidence is enrichcache.FingerprintInput.ThreatEvidence: a threat
+// finding's GuardDuty update time (finding.GuardDutyUpdatedAtKey), "" for
+// any other finding. GuardDuty stamps it on every rewrite of the finding,
+// a new source IP in its description included, so it stands for the
+// description here: the reads that compare this fingerprint without
+// enriching (the sync's observation diff, the drift sweep's check) load
+// named metadata keys and never the description, and hashing the
+// description would mark every threat finding changed on every pass.
+// respond's evidence fingerprint, which reads the whole finding, hashes the
+// description itself.
+func threatEvidence(f finding.Finding) string {
+	if f.Type != "threat" {
+		return ""
+	}
+	return f.Metadata[finding.GuardDutyUpdatedAtKey]
 }
 
 // rootCauseMetaKeys are the membership counts of each root-cause finding kind
@@ -62,7 +80,7 @@ func rootCauseCounts(f finding.Finding) string {
 // observationMetadataKeys are the finding metadata keys any source's static
 // fingerprint reads; a producer loads only these from the stored version.
 func observationMetadataKeys() []string {
-	keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.EscalationKey}
+	keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.EscalationKey, finding.GuardDutyUpdatedAtKey}
 	for _, source := range []string{"base_image", "vm_vuln"} {
 		keys = append(keys, rootCauseMetaKeys[source]...)
 	}

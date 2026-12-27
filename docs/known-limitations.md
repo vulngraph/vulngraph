@@ -178,9 +178,8 @@ limits are in [capabilities](capabilities.md).
   source replay and output rather than the former 600,000-asset refusal. A million-asset
   mixed/native run passes its recorded checks, but uses swap and does not establish every
   estate size. The graph still rebuilds when the topology digest changes, and non-critical
-  bulk relationships have per-type and combined load caps. See the
-  [current sizing evidence](performance/sizing.md) and
-  [graph loading boundaries](architecture.md#current-state).
+  bulk relationships have per-type and combined load caps. See
+  [graph loading boundaries](architecture.md#current-state). Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
   Each staged correlation rule holds its complete context within a 16 MiB budget. Identity policy
   documents are dropped from that context, and the three rules that read them (`can_assume`,
   `iam_effective_permissions`, `secret_access`) page their principals instead, so a large IAM estate

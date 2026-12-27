@@ -20,9 +20,7 @@ claim in the code.
 ## Choosing it for a security team
 
 Vulngraph is an alternative to evaluate when you want a self-hosted infrastructure graph with
-posture checks and investigation workflows. The [sizing evidence](performance/sizing.md) reports the
-workloads that have been measured and their limits. There is no matched benchmark comparing its hosting
-cost or sync speed with Cartography or a commercial CNAPP.
+posture checks and investigation workflows. Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 Cloud security teams can maintain collection and posture checks. Product security teams can use the
 same evidence to investigate architectural changes, trace affected software to workloads and owners,

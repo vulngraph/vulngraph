@@ -196,79 +196,9 @@ scanner, or provide cluster-wide admission. Existing single graph-owner deployme
 constraints still apply. It does not silently shrink inventory coverage, truncate
 relationships, accelerate periodic schedules or convert partial work into success.
 
-The earlier no-swap integrated cohort on a 4 GiB worker was OOM-killed before its
-first verified wave. That failure remains a capacity result for its exact source
-and configuration. Unit/native/queue tests of admission do not supersede it or
-establish capacity for a million assets and tens of millions of findings.
-See [sizing and measured cohorts](performance/sizing.md) for the evidence boundary.
+Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
-## Measured behavior
-
-The [recorded results](performance/results/worker-capacity.json) use Go 1.26.11
-on Linux ARM64, ClickHouse 26.8.34.13, one 1-CPU/4-GiB worker, a 2-CPU/4-GiB
-ClickHouse container with a 3-GiB server cap, and 1-CPU/1-GiB Postgres. Swap is
-disabled for all three. The fixtures use synthetic collector Results, real
-storage and queue workers, and the graph engine as it was then (the former cgo engine;
-see [ADR 101](adr/101-native-graph-engine.md)). Each is one run, not a
-statistical throughput comparison.
-
-| Cohort | Outcome | Reads | Worker sampled peak |
-| --- | --- | --- | --- |
-| 5,000 assets, 25 scopes, admission enabled | Six lifecycle waves pass in 41.89 seconds; each wave drains in 5.35–8.88 seconds. All expected static severity factors match, including deletion and reappearance. | 164 successful; no errors | 347.4 MiB total cgroup usage |
-| One-million-asset target, 512 scopes, prior ungated source | OOM-killed before the first verified wave | 864 successful before death | No successful capacity claim |
-| Same large target and resource limits, admission enabled | Manually stopped after 647.79 seconds of the initial wave because repeated native headroom refusals left the graph behind progressing inventory. No OOM observed; no completed wave. | 2,588 successful; no errors | 2.22 GiB total cgroup usage |
-
-The large diagnostic completed 352 of 512 sync jobs, 5,437 enrichment jobs,
-63 correlation jobs and 10 graph jobs. It retained 1,123 pending jobs and no
-recorded failed attempts. The last successful graph held 450,854 source nodes
-and was 307.77 seconds old at the stop. Fourteen graph deferrals did not consume
-failed attempts. The 31,578 recorded application-user SQL terminal events (including bootstrap
-and settings reads) contained
-no exceptions; abrupt test interruption can omit in-flight terminal events.
-
-Inventory-page p95/p99 latency during that partial run was 191/237 ms; findings
-pages were 184/237 ms and summaries 129/155 ms. Stable-node graph reads were
-1.35/3.28 ms, which proves availability of that node, not current graph coverage.
-Completed sync jobs had created-to-completed p95 of 503 seconds, with 160 syncs
-still unfinished. This includes queueing, deferral and execution; it is not pure
-queue wait or an upper bound for pending jobs.
-
-The coincident worker/database cgroup peak was 4.60 GiB, aligned within 230 ms,
-including charged cache. The lower partial-run peak is **not** an equal-work
-memory improvement: the old process died and the candidate stopped without
-completing the dataset. The native reservation is conservative and does not
-measure the minimum RAM needed. This diagnostic establishes neither a million-
-asset capacity pass nor a freshness-deadline failure: the changed-data wave and
-its 30-minute static-factor window never began. Its target is about 10,392
-findings, not 20 million.
-
-Two earlier controller diagnostics are retained: an initial small run exposed
-idle gaps from durable admission delays; a later large run exposed a heavy
-waiter's reservation surviving its snooze. The current controller retains ordering only while a live waiter exists. A later
-ordering regression showed that newly queued heavy jobs could bypass an earlier
-light waiter; the checkpoint uses individual admission tickets to prevent that. Focused queue tests also cover pressure
-cancellation after committed sync writes, restart/retry, and an admission
-deadline with `MaxAttempts=1`. They do not turn the incomplete large run into a
-capacity pass.
-
-For an isolated smoke replay, use a fresh output directory and a dedicated Go
-cache:
-
-```sh
-mkdir -p /tmp/vulngraph-capacity-go-cache
-GOTOOLCHAIN=go1.26.12 PERF_ENVELOPE_SWAP=disabled \
-  PERF_LINUX_GO_CACHE=/tmp/vulngraph-capacity-go-cache \
-  bash scripts/benchmark-connector-envelope.sh smoke /tmp/vulngraph-capacity-smoke
-```
-
-The runner records exact source/configuration, SQL costs, job states/timings,
-resource samples and exit status. Failed runs retain their isolated containers;
-`retained-stores.txt` identifies them for inspection and later explicit cleanup.
-The `million` profile is a separate, expensive diagnostic, not a required PR or
-main-branch test. Preserve failures and queued work when assessing a deployment.
-
-
-### River admission and rescue
+## River admission and rescue
 
 River measures a running attempt's age from the PostgreSQL fetch timestamp. Before a capacity-managed job starts, the worker reserves its configured execution timeout and a one-minute margin before rescue. If too little time remains, the job snoozes without consuming an attempt.
 

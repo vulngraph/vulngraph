@@ -518,15 +518,10 @@ func isDNSNameType(t string) bool {
 	return t == "dns_record" || t == "dns_zone"
 }
 
-// PrincipalTypes are the IAM principal types a workload can execute as: the
-// valid targets of an executes_as edge. The graph engine's blast floor reads
-// a declared identity it does not hold as one the inventory lacks, which
-// holds only while every one of these is always loaded (graphstore
+// PrincipalTypes are the valid targets of an executes_as edge. The engine's
+// blast floor relies on each being always loaded (graphstore
 // TestPrincipalTypesAreAlwaysLoaded).
-var PrincipalTypes = []string{
-	"iam_role", "iam_user", "iam_group", "gcp_service_account",
-	"azure_service_principal", "azure_managed_identity",
-}
+var PrincipalTypes = []string{"iam_role", "iam_user", "iam_group", "gcp_service_account", "azure_service_principal", "azure_managed_identity"}
 
 // isPrincipalType reports whether an asset type is one of PrincipalTypes.
 func isPrincipalType(t string) bool { return slices.Contains(PrincipalTypes, t) }

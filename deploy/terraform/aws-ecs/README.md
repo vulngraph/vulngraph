@@ -18,6 +18,8 @@ starting point to read and adapt, not a managed product: review every resource b
 - CloudWatch log groups for serve, worker and migrate, with retention.
 - IAM: an execution role and a task role each for serve and the worker, with read-only collector
   permissions (optional: `create_iam_roles = false` takes your existing role ARNs).
+- Optionally (`engine_service_enabled`), an **engine** service of 2 or more tasks that hold the graph instead
+  of the worker ([Replicated graph engine](#replicated-graph-engine-optional)).
 - Optionally, a private S3 bucket and KMS key for graph snapshots, used by the engine service's tasks
   ([Replicated graph engine](#replicated-graph-engine-optional)); the default single worker does not use it.
 
@@ -140,7 +142,7 @@ memory and ClickHouse after the first full sync; read
 | `engine_desired_count`, `engine_cpu` / `engine_memory`, `engine_graph_memory_mb` | 2, 2048 / 8192, 4096 | the optional engine service ([below](#replicated-graph-engine-optional)) |
 
 The worker's container limit is `worker_memory` minus 256 MiB, left for the Service Connect proxy. ClickHouse
-does most of the heavy work and is usually the first capacity limit: size it with your provider, and watch
+does most of the heavy work: size it with your provider, and watch
 its memory and the worker's after the first full sync.
 
 ## Replicated graph engine (optional)

@@ -596,7 +596,7 @@ These are process layouts, not estate sizes: no estate size has been measured to
 | layout | shape | status |
 |---|---|---|
 | **One process** | One worker running all lanes (`GRAPH_LANES` unset). Compose, one VM, or the Helm and ECS defaults. | available |
-| **Replicated engine** | Two or more `engine` processes, each with its own copy of the graph (optionally warm-started from an S3 snapshot), beside a worker on `control,sync,enrich,respond`, so a worker or engine restart causes no graph outage. | on `main` ([Replicated engine](#replicated-engine)) |
+| **Replicated engine** | Two or more `engine` processes, each with its own copy of the graph (optionally warm-started from an S3 snapshot), beside a worker on `control,sync,enrich,respond`. With Helm's readiness-gated rollout a worker or engine restart causes no graph outage; on ECS that needs the S3 snapshot, since without it both replicas can be building at once during a deploy. | on `main` ([Replicated engine](#replicated-engine)) |
 | **Split pools** | One `control` process, `engine` replicas, and separate `sync`, `enrich` and `respond` processes, each the same image with its own `GRAPH_LANES`. | on `main` as processes you run yourself ([Lanes](#lanes)); no Helm or ECS service per pool |
 | **Autoscaled pools** | The split layout with `sync`, `enrich` and `respond` pools scaled on queue age, and sync work split per account. | planned |
 
@@ -608,14 +608,13 @@ replicas); `GRAPH_RESPOND_WORKERS` (1 to 16, default 1) for the `respond` lane; 
 concurrency per process is fixed in `queueWorkerCounts` (`internal/jobs/routing.go`), for example 20 sync
 and 10 enrich slots, which [worker admission](worker-capacity.md) lowers under memory or CPU pressure.
 
-**Where capacity runs out.** ClickHouse is usually the first limit: give it CPU and memory before the
-workers, and raise `clickhouse.tuning` with it ([Sizing](../deploy/README.md#sizing)). Scale the `sync`,
+**Where capacity runs out.** ClickHouse does most of the heavy work; no ranking of which component runs out
+first has been measured. When you give it more CPU and memory, raise `clickhouse.tuning` with it ([Sizing](../deploy/README.md#sizing)). Scale the `sync`,
 `enrich` and `respond` processes by queue age (`QueueOldestAvailableSeconds`,
 [Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)), not by CPU. Size an
 engine against its build peak (the load set plus the old and new graph during a swap), not its node count.
 
-**One measurement, not a requirement.** On one deployment holding about 118,000 findings, a logic-version
-re-score drove enrichment at about 3,120 findings a minute with ClickHouse using about 2.3 of its 4 cores
+**One measurement, not a requirement.** On one deployment, during a logic-version re-score (peaking at 2,585 a minute), enrichment ran at about 3,120 findings a minute with ClickHouse using about 2.3 of its 4 cores
 ([Logic re-scores are budgeted](#logic-re-scores-are-budgeted)). That is one estate on one day; the
 synthetic benchmarks are in [Sizing and benchmark evidence](performance/sizing.md).
 

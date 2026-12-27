@@ -749,7 +749,8 @@ When you raise `clickhouse.resources.limits`, raise `clickhouse.tuning` with it
 (`maxThreads` ≈ CPU limit, `maxServerMemoryBytes` ≈ 75% and `maxMemoryBytes` ≈
 50% of the memory limit — see the comments in `values.yaml`). For a larger
 graph, raise `graphEngine.memoryMB` alongside the worker's memory limit.
-ClickHouse is usually the first capacity limit; with split workers, add
+ClickHouse does most of the heavy work; no ranking of which component runs
+out first has been measured. With split workers, add
 `sync`, `enrich` or `respond` processes when their queues age
 ([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
 [Sizing and benchmark evidence](../docs/performance/sizing.md) has what has been

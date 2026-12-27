@@ -17,7 +17,7 @@ is an optional layer.
 Efficiency means low work per observed change and per useful investigation, measured together with
 correctness and time to a usable graph. It does not mean making an LLM inspect every asset. The current
 Go, ClickHouse, Postgres and native graph stack remains the implementation; a language rewrite is not
-an established performance improvement. See [sizing evidence](docs/performance/sizing.md) and
+an established performance improvement. See
 [inference cost controls](docs/llm-providers.md#controlling-inference-cost).
 
 | Area | Today | Gap to close |

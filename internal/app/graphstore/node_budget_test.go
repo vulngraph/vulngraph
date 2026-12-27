@@ -17,7 +17,7 @@ import (
 //
 // referenceLimitMiB/referenceGoMemLimitMiB are an example sizing of
 // worker.resources.limits.memory / worker.goMemLimit for a large graph, for
-// illustration: the chart ships small defaults (deploy/README.md "Sizing"), so
+// illustration: the chart ships small defaults (deploy/README.md "Resource settings"), so
 // the configuration NodeBudget is derived from is recorded here.
 const (
 	referenceLimitMiB      = 20480

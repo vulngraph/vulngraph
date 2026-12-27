@@ -96,9 +96,6 @@ nav:
       - Worker capacity and backpressure: worker-capacity.md
       - Security hardening: security-hardening.md
       - Threat model: threat-model.md
-      - Sizing and benchmark evidence: performance/sizing.md
-      - Run the benchmarks: pipeline-benchmarks.md
-      - Performance evidence: performance/README.md
       - Migrations: migrations.md
   - Develop:
       - Architecture: architecture.md

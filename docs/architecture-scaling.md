@@ -213,10 +213,9 @@ correlate did not refresh the graph, which waited for the next full sweep (every
 
 The `engine` preset (`GRAPH_LANES=engine`) runs only the graph, its refresh loop and the `graph` lane's
 light jobs (the saved-query tick, tracked refresh stages); run the other lanes on `control`, `sync`,
-`enrich` and `respond` workers with `GRAPH_RPC_PORT` unset and `GRAPH_RPC_URL` naming the engines. Size an
-engine-only process against the build peak (the load set plus the old and new graph during a swap), not
-the node count: start at 2 vCPU / 8 GB with `GRAPH_MEMORY_MB=4096`, set `GOMEMLIMIT` to the limit minus
-the measured non-Go memory minus a margin, and re-measure `memory.peak` (ADR 071).
+`enrich` and `respond` workers with `GRAPH_RPC_PORT` unset and `GRAPH_RPC_URL` naming the engines. An
+engine-only process's memory limit has to hold the build peak (the load set plus the old and new graph
+during a swap), not the node count (ADR 071).
 
 | platform | how to run engine replicas |
 |---|---|
@@ -274,31 +273,22 @@ narrow read is unmeasured for the page's fingerprints and for the fleet check, a
 KEV and resolution rechecks, never "none". A CVE with more than 2,000 open fleet findings is read as a
 capped listing, which never carries the package finding.
 
-Measured on one deployment before the fleet and recheck reads changed (30 minutes, about 3,120 enriched
-findings a minute): the fleet listings' hydrate was 58% of all ClickHouse bytes read, about 8 a page
-at 54 MB each, plus the same number of 4 MB key reads; the recheck read 37 to 73 MB a call. The page's
-one fleet read is about 80 MB for 8 or 65 CVEs and about 29 MB for one; the recheck reads about 4 MB
-for 30 findings.
-
 The drift check (the enrich sweep's check that admits findings whose inputs changed) reads its
 graph inputs the same way: once per slice of 128 findings, one remote graph call, one privesc count
 and one confirmed-exposure read for the resources the graph cannot place (a package, a resource
 pruned from the graph). An enrich page reads that exposure once too. Both used to be read once per
-finding; the single-resource privesc count was the query shape that read the most bytes on
-one measured deployment (see the tables below).
+finding.
 
 **Next step: enrich state in worker memory.** Designed in
 [Enrich state in memory](#enrich-state-in-memory) (ADR 115); not built yet.
 
-**Smaller `findings` granules (not done).** `findings` keeps `index_granularity` 8192. Its rows average
-about 1.2 KB uncompressed, most of it `tags` (a `vm_vuln` granule's `tags` alone is about 6 MB), so a
-granule holds a full 8,192 rows, and a read that the primary key and the bloom indexes narrow to a few
-ids still decodes every column it selects for every row of each granule they sit in. That is now the
-floor of every narrow read that touches `tags`: the page's fleet read decodes about 80 MB for 34 fleet
-findings, and the page hydrate about 54 MB for 40 findings, because both land in most of `vm_vuln`'s
-granules. `index_granularity` (and `index_granularity_bytes`) cannot be changed on an existing table,
-so a smaller granule means a rebuild. With 1,024 rows a granule, a read of a few ids decodes about an
-eighth as much; a read that lands in most granules of a source gains less.
+**Smaller `findings` granules (not done).** `findings` keeps `index_granularity` 8192, most of each row
+being `tags`, so a read that the primary key and the bloom indexes narrow to a few ids still decodes
+every column it selects for every row of each granule they sit in. That is the floor of every narrow
+read that touches `tags`, such as the page's fleet read and the page hydrate, because both land in most
+of `vm_vuln`'s granules. `index_granularity` (and `index_granularity_bytes`) cannot be changed on an
+existing table, so a smaller granule means a rebuild. With 1,024 rows a granule, a read of a few ids
+decodes about an eighth as much; a read that lands in most granules of a source gains less.
 
 Plan, for when it is worth a maintenance window:
 
@@ -330,56 +320,10 @@ read, one `synced_at` per row version (`TestUpsertVersionsNeverRepeat`), and the
 
 **Why.** A page hydrate decodes whole 8,192-row granules of wide `findings` rows, and a page's
 ids, being hashes, land in most granules of their source. So a page's bytes grow with the size of
-its source, not with the size of the page. One measured deployment, 13:23 to 13:37 UTC on 2026-12-26 (after
-#417), 13,284 findings scored, every read classified by its query shape:
-
-| read | calls | GB | CPU s | MB per scored finding | CPU ms per scored finding |
-|---|---|---|---|---|---|
-| drift check privesc count, one resource per call (now read per slice) | 20,226 | 93.0 | 548 | 7.00 | 41.2 |
-| page hydrate (`BySourceIDs`) | 926 | 51.4 | 112 | 3.87 | 8.5 |
-| `ByIDs` hydrate (the page's sourceless findings and other callers) | 864 | 41.0 | 100 | 3.09 | 7.6 |
-| fleet listings | 252 | 13.9 | 31 | 1.04 | 2.3 |
-| peer signals | 1,025 | 9.0 | 44 | 0.67 | 3.3 |
-| page privesc count | 637 | 3.1 | 20 | 0.24 | 1.5 |
-| single-finding hydrate (`Get`) | 248 | 3.0 | 13 | 0.23 | 0.9 |
-| **enrich path** | | **214.4** | **868** | **16.1** | **65** |
-
-All reads in the window were 384.8 GB and 2,060 CPU seconds. Asset rows by id (83.7 GB) and
-`graph_edges` reads (58.8 GB, 820 CPU seconds) run in the same minutes as enrich pages but are not
-tagged, so they are left out of the enrich total.
-
-The graph-input reads over a longer window, 13:15 to 14:15 UTC (104,201 findings scored; the per-page
-reads were not deployed yet):
-
-| read | calls | GB | CPU s | MB per scored finding | CPU ms per scored finding |
-|---|---|---|---|---|---|
-| privesc count, one resource per call | 62,347 | 204.4 | 1,654 | 1.96 | 15.9 |
-| confirmed exposure, one resource per call (`AnyConfirmedExposure`) | 200,623 | 26.1 | 1,624 | 0.25 | 15.6 |
-| other `graph_edges` reads | 82,418 | 171.0 | 1,148 | 1.64 | 11.0 |
-| page privesc count | 3,064 | 17.6 | 103 | 0.17 | 1.0 |
-
-Estimated with both per-page reads, from the measured cost of one page read (a privesc page read
-averages 5.7 MB and 34 ms; one exposure read of 100 resources measured 1.6 MB and 13 ms) and one read
-per 128 findings: about 490 privesc reads (2.8 GB, 17 CPU seconds) and 1,570 exposure reads (2.5 GB,
-20 CPU seconds) an hour, together about 0.05 MB and 0.35 ms per scored finding instead of 2.2 MB and
-31.5 ms. These are estimates until they are measured after a deploy.
-
-One `vm_vuln` page of 52 findings from that deployment, read four ways:
-
-| read | MB | CPU ms |
-|---|---|---|
-| today's hydrate (every column) | 80.6 | — |
-| `id`, `max(synced_at)`, `first_detected_at` of the same ids | 2.5 | 19 |
-| their `finding_enrichment` outputs | 4.1 | 13 |
-| only `id` and `max(enriched_at)` of `finding_enrichment` | 4.7 | 13 |
-
-The version read is a thirtieth of the hydrate. The `finding_enrichment` read does not get narrower
-by reading fewer columns: its cost is the `id` column of the granules the page's ids land in (106,556
-of the table's 133,184 rows here), so only smaller granules shrink it (below).
+its source, not with the size of the page.
 
 **What a sync writes.** Every row of one `Upsert` carries one `synced_at`, and a sync re-records
-every finding it observes, changed or not: in the 15 minutes before 14:15 UTC, 81,496 of the 118,398
-findings got a new row. So a finding's version changes every sync while its content seldom does, and
+every finding it observes, changed or not. So a finding's version changes every sync while its content seldom does, and
 a projection keyed by version must follow the writes, which is what the delta refresh does.
 
 **What it holds.** A projection, beside the graph, of the current row of every finding: keyed by
@@ -417,13 +361,10 @@ The options weighed:
 The design is (c) for correctness, reduced to the narrow version read, with (b) for the hit rate.
 
 **Build.** Paged, never one `GROUP BY` over the table: a single whole-row read of every finding
-measured 236 MB, 1.7 CPU seconds and 578 MB of ClickHouse memory for 118,398 findings (about 5.8 GB
-at 10x), which breaks the rule that every ClickHouse slot's query must fit at once. The build reads
+breaks the rule that every ClickHouse slot's query must fit at once. The build reads
 one source at a time in `(source, id)` key order, 4,096 findings a page, with
 `optimize_aggregation_in_order` so the page's `LIMIT` stops the aggregation (the drift sweep's key
-pages read the same way), `max_threads = 2` and the enrich read timeout. Two measured range reads:
-an eighth of `vm_vuln` (3,816 findings) read 34 MB in 105 MB of memory, a sixteenth of
-`supply_chain` (2,899) 59 MB in 120 MB. Pages replace rows in place, each stamped with the build's
+pages read the same way), `max_threads = 2` and the enrich read timeout. Pages replace rows in place, each stamped with the build's
 generation; when the build ends, rows of an older generation (findings no longer in ClickHouse) are
 dropped. So the build never holds two copies. A whole build runs at start, on a projection schema
 change (its own version constant, as `SchemaVersion` gates the graph), and once a day to drop rows
@@ -438,47 +379,29 @@ finding, the row with the newest version:
   records `now64(9)` as ClickHouse answers it, and the next read starts from that minus an overlap.
   The reads use read-own-writes.
 - **Tail read**, on demand: a request naming a version that is not held and is newer than the held
-  one (or a finding not held at all) wakes it. Its overlap is 15 seconds: rows stamped about 2
-  seconds before they landed in the measured parts. One read is in flight at a time, and the next
+  one (or a finding not held at all) wakes it. Its overlap is 15 seconds. One read is in flight at a time, and the next
   waits at least 2 seconds and at least 20 times the last read's duration, so the tail read takes
   at most a twentieth of one ClickHouse slot whatever it costs.
 - **Catch-up read**, every 5 minutes: overlap 6 minutes, longer than the write budget, so a row that
   landed late is held within 10 minutes. Until then it is a miss.
-- **Cost.** Each read reads the rows written since `from`. A 15-minute read returned 81,496 rows and
-  read 116 MB in 337 ms and 346 MB of memory, so at most about 10 reads of every written row (8 tail,
-  2 catch-up) cost about 1.3 MB/s per engine today, against 59 MB/s of page hydrates. Pruning is
-  measured with `EXPLAIN indexes = 1`: without an index the read has no key to prune by (no
-  partition key, `ORDER BY (source, id)`); ClickHouse Cloud's automatic `minmax` statistics skip
-  whole merged parts (7 of 8 parts and 18 of 34 granules read for a 15-minute window, 0 of 4 when nothing
-  was written), a self-hosted server skips nothing, and a just-inserted part has no statistics.
+- **Pruning.** Each read reads the rows written since `from`. Without an index the read has no key to
+  prune by (no partition key, `ORDER BY (source, id)`); ClickHouse Cloud's automatic `minmax` statistics
+  skip whole merged parts, a self-hosted server skips nothing, and a just-inserted part has no statistics.
   Migration 00015 adds a `minmax` index on `synced_at` so every server skips the granules written
   before `from`. A merge that folds fresh rows into a large part still makes its granules match, so
   the tail read's cost is the parts merged since `from`, which is why its rate is bounded by its
   duration.
 
-**Budget and eviction.** At 10x today's estate the projection holds about 1.2 million findings (one
-row each), while `findings` holds 1.2 to 1.8 rows per finding until merges collapse them (141,439 and 213,105 rows at two reads
-for 118,398 findings). Measured averages per finding: `id` 32 bytes,
-`resource_id` 42, `check_id` 19, `tags` 261 (6.3 keys), `title` 58, `description` 502, `remediation`
-157. Each row is one packed byte slice plus its version, its generation and a map slot (about 150
-bytes of overhead); the low-cardinality columns are small integers into shared tables.
-
-| held | bytes per finding | per 100,000 findings | today (118,398) | 10x (1.2 million) |
-|---|---|---|---|---|
-| scoring columns without the free text | ~550 | ~55 MB | ~65 MB | ~0.65 GB |
-| plus `title` and `description` of supply-chain package findings only | ~920 | ~92 MB | ~110 MB | ~1.1 GB |
-| plus `title` and `description` of every finding | ~1,110 | ~111 MB | ~130 MB | ~1.3 GB |
+**Budget and eviction.** Each row is one packed byte slice plus its version, its generation and a map
+slot; the low-cardinality columns are small integers into shared tables.
 
 Scoring reads `title` and `description` only for a supply-chain package's advisory platform, so only
 those findings keep them. The budget is the peak: the rows, plus one build page and one delta in
 decode (4,096 rows, about 5 MB, and a delta read's rows), with no second copy since builds replace in
-place. It defaults to an eighth of the process's memory limit (`GOMEMLIMIT`, else the container's):
-1 GiB on an 8 GB engine task (with `GRAPH_MEMORY_MB=4096` and the graph build beside it), 512 MiB on
-a 4 GB single-process worker. Eviction is deterministic, never load order: findings are held in
+place. It defaults to an eighth of the process's memory limit (`GOMEMLIMIT`, else the container's). Eviction is deterministic, never load order: findings are held in
 units of one source and one leading hex digit of the id, admitted in a fixed order (digit, then
 source) until the next unit would pass the budget. The same estate always holds the same findings,
-and every source keeps the same share. A finding outside the held units is a miss. Today's estate
-fits on either; at 10x an engine task holds about 95% of it, a single worker about half.
+and every source keeps the same share. A finding outside the held units is a miss.
 
 **RPC.** `POST /internal/graph/finding-state`, the request `{"findings": [{"source", "id",
 "version"}]}`, at most 128, on the enrich-context lane with the same bounds and retries as
@@ -491,27 +414,12 @@ No new configuration.
 **Enrichment outputs.** The other half of the narrow read, `finding_enrichment`, is not
 projected: every enrich worker writes it, from any process, so a projection of it would bring back
 the write-path problem, and a page could not know it is current without the read it would replace.
-Its cost is granules, not columns (above): the table is ordered by `id`, 8,192 rows a granule, so
-52 ids read 106,556 rows today and about 365,000 at 10x (about 13 MB). The table is narrow (26 MiB
-for 133,184 rows), so rebuilding it with `index_granularity = 256` is cheap; then a page's ids read
-at most 52 granules of 256 rows (about 13,000 rows, under 1 MB) whatever the table's size. That
+Its cost is granules, not columns: the table is ordered by `id`, 8,192 rows a granule, so a page's
+ids read most of its granules. The table is narrow, so rebuilding it with `index_granularity = 256` is
+cheap; then a page's ids read at most one 256-row granule each, whatever the table's size. That
 rebuild follows the plan above for `findings` (copy, exchange, carry-over), with one difference that
 makes it safer: a row lost in the carry-over reads as a finding not yet enriched, which the
 unenriched backfill scores again, never as a clean score.
-
-**Expected bytes.**
-
-| | MB per scored finding, enrich path |
-|---|---|
-| measured, after #417 | 16.1 |
-| with the drift check's and the exposure page reads (estimate) | ~9.2 |
-| with the projection serving page hydrates (estimate) | ~5.6 |
-| with privesc, peer and fleet reads answered from it too (estimate) | ~3.6, most of it `ByIDs` callers outside the page |
-
-Per page at 10x: today's hydrate grows to roughly 600 MB (a page's ids land in about 28 of each
-`vm_vuln` part's 38 granules, against all 4 today). With the projection: the `findings` version read
-about 15 MB, the enrichment read about 13 MB, or under 1 MB once `finding_enrichment` is rebuilt
-with small granules, plus the misses.
 
 **Failure modes.**
 
@@ -558,14 +466,9 @@ still admits everything whose inputs moved. A finding a sync changes, a correlat
 backstop reaches is scored under the new logic as part of that work, at the rate those produce it
 anyway.
 
-What ran before: the drift sweep admitted every logic-stale finding. On that deployment the v36 bump
-(about 11:42 UTC on 2026-12-26) re-scored about 97,000 distinct findings in two hours, peaking at
-2,585 a minute (12:00 to 12:10) with enrichment at about 3,120 findings a minute and ClickHouse at about
-2.3 of 4 cores. The pass itself admitted 1,150 a round, about 17,000 of them. Change-driven findings
-from CloudTrail-triggered syncs waited 4 to 10 minutes between being recorded and being scored at the
-peak, against under a minute once it passed. Earlier that day the passes for v31 and v32 had skipped
-every round for hours on a pending backlog over the pass's 8,000 ceiling: the pass was never what drove
-a wave.
+What ran before: the drift sweep admitted every logic-stale finding, so a logic-version bump re-scored
+its whole stale set at once and change-driven findings waited behind it. The pass was never what drove
+a wave: it skipped its rounds while the pending backlog was over its 8,000 ceiling.
 
 **Rate.** Each round chooses its budget. It runs at the ceiling, `REENRICH_FINDINGS_PER_MINUTE_MAX`
 (default 1,000), while change-driven work is idle: fewer than 1,000 pending rows at the default
@@ -626,7 +529,7 @@ old logic reading as current, so this waits until the adaptive pass is too slow 
 
 ## Layouts
 
-These are process layouts, not estate sizes: no estate size has been measured to need one or the other.
+These are process layouts, not estate sizes.
 
 | layout | shape | status |
 |---|---|---|
@@ -643,15 +546,12 @@ replicas); `GRAPH_RESPOND_WORKERS` (1 to 16, default 1) for the `respond` lane; 
 concurrency per process is fixed in `queueWorkerCounts` (`internal/jobs/routing.go`), for example 20 sync
 and 10 enrich slots, which [worker admission](worker-capacity.md) lowers under memory or CPU pressure.
 
-**Where capacity runs out.** ClickHouse does most of the heavy work; no ranking of which component runs out
-first has been measured. When you give it more CPU and memory, raise `clickhouse.tuning` with it ([Sizing](../deploy/README.md#sizing)). Scale the `sync`,
+**Scaling signals.** When you give ClickHouse more CPU and memory, raise `clickhouse.tuning` with it ([Resource settings](../deploy/README.md#resource-settings)). Scale the `sync`,
 `enrich` and `respond` processes by queue age (`QueueOldestAvailableSeconds`,
 [Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)), not by CPU. Size an
 engine against its build peak (the load set plus the old and new graph during a swap), not its node count.
 
-**One measurement, not a requirement.** On one deployment, during a logic-version re-score (peaking at 2,585 a minute), enrichment ran at about 3,120 findings a minute with ClickHouse using about 2.3 of its 4 cores
-([Logic re-scores are budgeted](#logic-re-scores-are-budgeted)). That is one estate on one day; the
-synthetic benchmarks are in [Sizing and benchmark evidence](performance/sizing.md).
+Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 In the one-process layout, grow by giving the worker more CPU and memory and by sizing ClickHouse
 ([Worker capacity and backpressure](worker-capacity.md)). A worker restart then means a short graph outage,

@@ -68,14 +68,12 @@ resources and their relationships.
 
 ## Operate a deployment
 
-Review permissions and resource requirements before connecting production environments.
-The sizing guide lists what has been measured; there is no validated size table per estate.
+Review permissions and deployment settings before connecting production environments.
 
 - [Production deployment](getting-started.md#6-production)
 - [Architecture and scaling](architecture-scaling.md)
 - [Security hardening](security-hardening.md)
 - [Threat model](threat-model.md)
-- [Sizing and benchmark evidence](performance/sizing.md)
 - [Database migrations](migrations.md)
 - [Model providers and costs](llm-providers.md)
 
@@ -108,5 +106,5 @@ Source permissions, coverage and background job completion affect freshness.
 
 Read [posture check coverage](cspm-coverage.md) for check coverage, [ATT&CK coverage](attack-coverage.md) for the MITRE techniques each check labels, [known limitations](known-limitations.md)
 for current boundaries, and the [roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md)
-for planned work. The [full documentation index](reference.md) includes operational guides,
-specifications and historical benchmark reports beyond the main navigation.
+for planned work. The [full documentation index](reference.md) includes operational guides
+and specifications beyond the main navigation.

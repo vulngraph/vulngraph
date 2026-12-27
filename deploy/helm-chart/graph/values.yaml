@@ -600,8 +600,8 @@ postgres:
 clickhouse:
   enabled: true
   image: clickhouse/clickhouse-server:26.8.69.10-alpine@sha256:d585c7e83b80e882b2cb9b84f964e9aa2a3a012a3670c916ddb22fd4872eef6c
-  # Data volume (default 50Gi; no estate size has been measured against it); see
-  # deploy/README.md "Sizing" before first install. Growing it later needs a storage class with
+  # Data volume (default 50Gi); see
+  # deploy/README.md "Resource settings" before first install. Growing it later needs a storage class with
   # allowVolumeExpansion (the system-log TTLs in clickhouse-config.yaml keep
   # ClickHouse's own logs from filling it). A StatefulSet's volume claim is
   # immutable: keep this value the same on every later `helm upgrade`, or the

@@ -36,9 +36,8 @@ for network, identity and freshness boundaries.
 ## Size for the estate you actually operate
 
 Scope count alone does not describe load. Record asset density, payload size, relationship
-fanout, retained versions, concurrent collection and the freshness you need. Use the
-[measured sizing guide](../performance/sizing.md) and validate representative workloads on
-your own deployment. The performance reports distinguish component results from whole-estate guarantees.
+fanout, retained versions, concurrent collection and the freshness you need, and validate
+representative workloads on your own deployment. Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 [Review the security model](../threat-model.md) before granting access, then
 [start with one scope](../getting-started.md).

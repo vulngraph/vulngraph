@@ -4,7 +4,7 @@ Start with estate volume and freshness requirements. **There is no validated
 whole-estate sizing table.** Nothing on this page is a supported estate size or a
 minimum. The settings that size a deployment are listed in
 [Architecture and scaling](../architecture-scaling.md#layouts) and, per platform, in
-the Helm and ECS [Sizing](../../deploy/README.md#sizing) sections.
+the Helm and ECS [Resource settings](../../deploy/README.md#resource-settings) sections.
 
 The largest synthetic database workload below completed its catch-up workload
 (every read and update returned) with 16 CPUs and a 32-GiB ClickHouse container;

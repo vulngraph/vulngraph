@@ -150,6 +150,34 @@ func TestSummarizeDrift_UnlimitedCallerSeesAccountlessChanges(t *testing.T) {
 	require.EqualValues(t, 3, scoped["unknown_account"])
 }
 
+// mute_drift's dry run counts, for an account-limited caller, only the
+// changes of its accounts: never another account's, and never a change with
+// no account. An account-limited credential cannot call mute_drift at all;
+// the dry run's own scoping is the second line behind that refusal.
+func TestMuteDriftDryRun_CountsOnlyTheCredentialsAccounts(t *testing.T) {
+	store := &memMuteStore{}
+	svc := asset.NewDriftViewService(staticDriftWindow{withAccountless(driftViewWindow())}, store)
+	h := newHandler().WithDriftView(svc)
+	unlimited := fencedBody(t, callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{"asset_type": "ebs_volume", "dry_run": true}))
+	require.EqualValues(t, 12, unlimited["matches"])
+	pkgs := fencedBody(t, callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{"asset_type": "package", "dry_run": true}))
+	require.EqualValues(t, 3, pkgs["matches"])
+
+	limited := limitedCtx(auth.CredentialLimits{Accounts: []string{"222222222222"}})
+	resp := callTool(t, limited, h, toolMuteDrift, map[string]any{"asset_type": "ebs_volume", "dry_run": true})
+	require.NotNil(t, resp.Error, "an account-limited credential cannot call mute_drift")
+
+	scopedAdmin := auth.ContextWithUser(limited, auth.User{ID: "u1", Email: "a@b.example", Role: auth.RoleAdmin})
+	dry := func(assetType string) int {
+		out, err := h.tools[toolMuteDrift].handler(scopedAdmin, map[string]any{"asset_type": assetType, "dry_run": true})
+		require.NoError(t, err)
+		return out.(asset.DriftMutePreviewResponse).Matches
+	}
+	require.Equal(t, 4, dry("ebs_volume"))
+	require.Equal(t, 0, dry("package"), "a change with no account is outside every account limit")
+	require.Zero(t, store.calls, "a dry run stores nothing")
+}
+
 func TestSummarizeDrift_InvalidParams(t *testing.T) {
 	h, _, _ := driftViewSetup()
 	for name, args := range map[string]map[string]any{

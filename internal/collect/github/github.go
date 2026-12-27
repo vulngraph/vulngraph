@@ -19,8 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/knowledge/contextfile"
@@ -189,8 +187,21 @@ func canReadBranchRules(permissions map[string]string) bool {
 }
 
 // Collect authenticates with the App credentials in cfg and returns one asset
-// per repository the installation can see.
+// per repository the installation can see: the split sweep (scoped.go) with a
+// single part.
 func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	part, err := c.collectPart(ctx, cfg, wholeSweep)
+	if err != nil {
+		return collect.Result{}, err
+	}
+	return c.join(ctx, []collect.Part{part}, nil)
+}
+
+// sweep reads what sel selects: the installation-wide reads, a set of
+// repositories, or both (wholeSweep). What rests on every repository having
+// been read (the installation's listings claimed complete) is join's; sweep
+// leaves what join needs for it in carry.
+func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSelection, carry *partCarry) (collect.Result, error) {
 	appID := cfg["app_id"]
 	installationID := cfg["installation_id"]
 	baseURL := c.baseURL
@@ -219,18 +230,23 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
 	}
 	defer func() { phases.log(ctx, instToken, len(repos)) }()
-	repos = sweepOrder(cfg, repos)
+	all := sweepOrder(cfg, repos)
+	repos = sel.of(all)
+	carry.Installation, carry.InstallationID, carry.ReposPartial, carry.RepoCount = sel.installation, installationID, reposPartial, len(all)
 
 	// Image tags that are commits: checked before the source scan, which is
 	// what runs out of time, and independent of it — commit search reaches
 	// every repository the installation can see, read or not.
-	imageCommits := c.collectImageCommits(ctx, baseURL, instToken, cfg[collect.ConnectorIDConfigKey], repos, reposPartial, time.Now())
+	var imageCommits []asset.Asset
+	if sel.installation {
+		imageCommits = c.collectImageCommits(ctx, baseURL, instToken, cfg[collect.ConnectorIDConfigKey], all, reposPartial, time.Now())
+	}
 
 	priorIDs := []string{visibilityID(baseURL, "inventory", installationID)}
 	for _, r := range repos {
 		priorIDs = append(priorIDs, r.FullName)
 	}
-	reads := c.readInstallation(ctx, phases, baseURL, jwtToken, credential, installationID, repos, reposPartial, cfg, priorIDs)
+	reads := c.readInstallation(ctx, phases, baseURL, jwtToken, credential, installationID, repos, all, sel.installation, reposPartial, cfg, priorIDs)
 	if len(reads.panicked) > 0 {
 		return collect.Result{}, fmt.Errorf("Collect: sweep phases panicked: %v", reads.panicked)
 	}
@@ -239,7 +255,12 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	branchProtection, reviews, ruleStates := reads.branchProtection, reads.reviews, reads.ruleStates
 	repoSettings, codeowners, codeownersFile, contextFiles := reads.repoSettings, reads.codeowners, reads.codeownersFile, reads.contextFiles
 	if ctx.Err() != nil {
-		return earlyCutResult(repos, reads.ghasRead, reads.ghas, causes), nil
+		carry.Cut = true
+		early := earlyCutResult(repos, reads.ghasRead, reads.ghas, causes)
+		if sel.split() && sel.installation {
+			early.UnreadScopes = append(early.UnreadScopes, installationID)
+		}
+		return early, nil
 	}
 	if reads.priorErr != nil {
 		return collect.Result{}, fmt.Errorf("Collect: prior GitHub visibility: %w", reads.priorErr)
@@ -341,11 +362,15 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 	assets = append(assets, pkgAssets...)
 	assets = append(assets, sources.Assets...)
 	assets = append(assets, workflows.Assets...)
-	assets = append(assets, appInventory.Assets...)
-	assets = append(assets, imageCommits...)
-	edges = append(edges, appInventory.Edges...)
-	assets = append(assets, orgs.Assets...)
-	edges = append(edges, orgs.Edges...)
+	// A batch reads the App inventory only for its repositories' coverage
+	// stamp; the installation's part emits it.
+	if sel.installation {
+		assets = append(assets, appInventory.Assets...)
+		assets = append(assets, imageCommits...)
+		edges = append(edges, appInventory.Edges...)
+		assets = append(assets, orgs.Assets...)
+		edges = append(edges, orgs.Edges...)
+	}
 	edges = append(edges, workflows.Edges...)
 	findings := append(ghasFindings, sources.Findings...)
 	findings = append(findings, workflows.Findings...)
@@ -357,34 +382,24 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		BudgetOnly: partial && !causes.other, ClosedFindings: ghasClosed}
 	result.ClosedFindings = append(result.ClosedFindings, workflowClosures(baseURL, repos, prior, workflows, appInventory)...)
 
-	// Only authoritative complete listings license retirement. Workflow and
-	// installation scopes are independent, so a denied workflow file cannot
-	// suppress a fully observed installation removal.
-	if !reposPartial {
-		result.MarkComplete(installationID+"/github:repos", []string{"github_repo"}, len(repos))
-	}
+	// Only authoritative complete listings license retirement. A repository's
+	// own listings are claimed here; the installation's, which rest on every
+	// repository's part, are join's (installationClaims).
 	markIaCScanComplete(&result, repos, sources.Coverage, sources.Findings)
 	for _, r := range repos {
 		result.UndecidedFindings = append(result.UndecidedFindings, sources.IaCPosture[r.FullName].Undecided...)
 	}
 	if !reposPartial {
 		markDeclaredComplete(&result, repos, sources.Coverage, sources.Assets)
-		markDepartedComplete(&result, cache.departed(ctx, repos))
-	}
-	markWorkflowsComplete(&result, installationID, repos, reposPartial, workflows)
-	if !reposPartial && workflows.Complete && appInventory.Snapshot.Coverage == "complete" {
-		result.MarkComplete(installationID+"/github:tokens", []string{"github_app_token_scope"}, len(workflows.Assets))
-	}
-	if !reposPartial && appInventory.Snapshot.Coverage == "complete" {
-		result.MarkComplete(installationID+"/github:installations", []string{"github_app_installation", "github_app_grant"}, len(appInventory.Snapshot.Installations)*2)
-	}
-	// Organizations come from the complete repository list; tokens only from a
-	// listing the permission allowed and every page of which was read.
-	if !reposPartial {
-		result.MarkComplete(installationID+"/github:orgs", []string{"github_org"}, orgScopeCount(orgs.Assets, "github_org"))
-		if orgs.PATsComplete {
-			result.MarkComplete(installationID+"/github:pats", []string{"github_pat"}, orgScopeCount(orgs.Assets, "github_pat"))
+		if sel.installation {
+			markDepartedComplete(&result, cache.departed(ctx, all))
 		}
+	}
+	markWorkflowsComplete(&result, repos, workflows)
+	carry.WorkflowsComplete, carry.WorkflowAssets = workflows.Complete, len(workflows.Assets)
+	if sel.installation {
+		carry.AppCoverage, carry.AppInstallations = appInventory.Snapshot.Coverage, len(appInventory.Snapshot.Installations)
+		carry.Orgs, carry.PATs, carry.PATsComplete = orgScopeCount(orgs.Assets, "github_org"), orgScopeCount(orgs.Assets, "github_pat"), orgs.PATsComplete
 	}
 	if ctx.Err() != nil || repoReads.sourcesCut {
 		// The collection deadline (or a cancellation, or the time held back for
@@ -392,70 +407,18 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 		// phase, and say what it did not.
 		read := readRepos(repos, sources.Read)
 		closures := append(slices.Clone(ghasClosed), workflowClosures(baseURL, read, prior, workflows, appInventory)...)
-		return cutResult(result, repos, sources.Read, closures, cutPhase), nil
+		carry.Cut = true
+		cut := cutResult(result, repos, sources.Read, closures, cutPhase)
+		if sel.split() && sel.installation {
+			cut.UnreadScopes = append(cut.UnreadScopes, installationID)
+		}
+		return cut, nil
 	}
 	result.ReadScopes = repoNames(repos)
+	if sel.split() && sel.installation {
+		result.ReadScopes = append(result.ReadScopes, installationID)
+	}
 	return result, nil
-}
-
-// normalizePEM repairs a PEM key whose line breaks were flattened — e.g. set
-// via `helm --set github.privateKey=...`, which strips newlines, leaving the
-// whole key on one line that Go's PEM parser rejects. It rebuilds the header/
-// footer and re-wraps the base64 body at 64 columns. A key that already has
-// newlines is returned unchanged.
-func normalizePEM(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" || strings.Contains(s, "\n") {
-		return s
-	}
-	const beginTag, endTag = "-----BEGIN ", "-----END "
-	if !strings.HasPrefix(s, beginTag) {
-		return s
-	}
-	ei := strings.Index(s, endTag)
-	if ei < 0 {
-		return s
-	}
-	hdrClose := strings.Index(s[len(beginTag):], "-----")
-	if hdrClose < 0 {
-		return s
-	}
-	header := s[:len(beginTag)+hdrClose+len("-----")]
-	footer := s[ei:]
-	body := strings.Join(strings.Fields(s[len(header):ei]), "")
-
-	var b strings.Builder
-	b.WriteString(header)
-	b.WriteByte('\n')
-	for i := 0; i < len(body); i += 64 {
-		b.WriteString(body[i:min(i+64, len(body))])
-		b.WriteByte('\n')
-	}
-	b.WriteString(footer)
-	b.WriteByte('\n')
-	return b.String()
-}
-
-// appJWT builds the short-lived RS256 JWT that authenticates as the App itself.
-func appJWT(appID, privateKeyPEM string) (string, error) {
-	if appID == "" || privateKeyPEM == "" {
-		return "", fmt.Errorf("appJWT: app_id and private_key_pem are required")
-	}
-	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(normalizePEM(privateKeyPEM)))
-	if err != nil {
-		return "", fmt.Errorf("appJWT: parse key: %w", err)
-	}
-	now := time.Now()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.RegisteredClaims{
-		Issuer:    appID,
-		IssuedAt:  jwt.NewNumericDate(now.Add(-30 * time.Second)), // clock-skew slack
-		ExpiresAt: jwt.NewNumericDate(now.Add(9 * time.Minute)),   // GitHub max is 10m
-	})
-	signed, err := tok.SignedString(key)
-	if err != nil {
-		return "", fmt.Errorf("appJWT: sign: %w", err)
-	}
-	return signed, nil
 }
 
 type installationCredential struct {
@@ -634,6 +597,7 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 	token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
 	ctx := req.Context()
 	rs := getRateStateFor(token, resourceOf(req))
+	budgetKey := sharedBudgetKey(ctx, req)
 
 	// A GET whose last body is kept goes out conditionally (conditional.go).
 	var cached []byte
@@ -654,6 +618,11 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 			countLimited(ctx)
 			return fmt.Errorf("doJSON: rate limit wait: %w", err)
 		}
+		// The installation's other batches share the token: draw on the
+		// shared budget too (rate_budget.go).
+		if err := waitSharedBudget(ctx, budgetKey); err != nil {
+			return err
+		}
 		release, err := rs.acquire(ctx)
 		if err != nil {
 			return fmt.Errorf("doJSON: %w", err)
@@ -665,12 +634,14 @@ func (c *Collector) doJSONLimit(req *http.Request, wantStatus int, out any, maxB
 		}
 		// Always update rate state from response headers, even on error responses.
 		updateRateState(token, rs, resp)
+		shareRateState(ctx, budgetKey, rs)
 		countRequest(ctx, req, resp)
 
 		if wait, limited := secondaryLimit(resp); limited {
 			_ = resp.Body.Close()
 			release()
 			countSecondary(ctx)
+			collect.PauseRateBudget(ctx, budgetKey, time.Now().Add(wait))
 			// Out of attempts, or told to wait longer than this sync is
 			// willing to: the caller gets a rate-limit error at once and
 			// reports the work unread, rather than sleeping the job away.

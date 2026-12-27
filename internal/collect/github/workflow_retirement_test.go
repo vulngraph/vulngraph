@@ -89,7 +89,7 @@ func TestWorkflowRetirement_PerRepositoryClaim(t *testing.T) {
 	}
 
 	var res collect.Result
-	markWorkflowsComplete(&res, "123", []repo{app, archived}, false, first)
+	markWorkflowsComplete(&res, []repo{app, archived}, first)
 	scopes := map[string]bool{}
 	for _, se := range res.CompletedEnumerations {
 		scopes[se.Scope] = true

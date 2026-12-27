@@ -89,6 +89,22 @@ change log. The repository's `secret_scanning:
 enabled` setting says what GitHub scans; it does not mean Vulngraph read the
 alerts, and a repository whose alerts are `unknown` is not clean.
 
+### A large installation
+
+An installation of more than 50 repositories is synced as several jobs
+([ADR 117](../adr/117-per-scope-sync.md)): one for what is installation-wide
+(the App inventory, organization posture and image commits) and one per batch
+of 50 repositories, the least recently read first, six at a time across every
+sync worker. Each batch has its own time budget, so an installation that one
+sync could not finish is read in full in one run. The installation's listings
+(repositories, workflows, App installations, organizations, personal access
+tokens) retire what they no longer return only when every batch was read in
+full; a batch that failed or ran out of time leaves its repositories unread
+and the sync partial. The batches share the installation token's rate budget,
+so they keep together to the pace one sync keeps alone, and a secondary rate
+limit any of them meets holds them all back. Each batch's SBOM reads have the
+per-sweep allowance below.
+
 ### SBOM reads and the rate budget
 
 Each repository's SBOM costs a generate request plus up to six polls against the

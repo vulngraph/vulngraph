@@ -11822,9 +11822,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestCollect_DeadlineDuringSourceScanKeepsTheReadPart", Pkg: "./internal/collect/github",
-		File: "internal/collect/github/github.go",
-		Old:  "\t\treturn cutResult(result, repos, sources.Read, closures, cutPhase), nil\n",
-		New:  "\t\tcut := cutResult(result, repos, sources.Read, closures, cutPhase)\n\t\tcut.CompletedEnumerations = result.CompletedEnumerations\n\t\treturn cut, nil\n",
+		File: "internal/collect/github/scoped.go",
+		Old:  "if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {",
+		New:  "if inst != nil && !inst.ReposPartial {",
 		Why:  "a sweep the deadline cut still claims its listings complete, so an unread repository or what it declares can be retired for its absence",
 	},
 	{
@@ -18659,6 +18659,49 @@ var mutations = []Mutation{
 		Old:  "\treturn Limit{}, false\n}",
 		New:  "\treturn awsIAM, true\n}",
 		Why:  "every API is paced and costs a store round trip, so a unit reading an API no other job shares runs slower than today",
+	},
+	// ── GitHub split sync (ADR 117): installation-wide claims rest on every batch ──
+	{
+		Guard: "TestJoin_UnreportedBatchClaimsNothingInstallationWide", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/scoped.go",
+		Old:  "!cut && len(unread) == 0 && len(res.UnreadScopes) == 0",
+		New:  "!cut && len(res.UnreadScopes) == 0",
+		Why:  "the installation's repository listing is claimed complete with a batch unread, so its repositories are retired for their absence",
+	},
+	{
+		Guard: "TestJoin_CutPartClaimsNothingInstallationWide", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/scoped.go",
+		Old:  "if inst != nil && !cut && ",
+		New:  "if inst != nil && ",
+		Why:  "a part its deadline cut still lets the installation's listings be claimed complete",
+	},
+	{
+		Guard: "TestSplitSweepEqualsTheSingleJobSweep", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/scoped.go",
+		Old:  "\t\t\tsel.installation = true\n",
+		New:  "\t\t\tsel.installation = false\n",
+		Why:  "the installation unit reads nothing installation-wide, so a split sweep loses the App, org and image-commit inventory a single sweep reads",
+	},
+	{
+		Guard: "TestPlanUnits", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/scoped.go",
+		Old:  "start += repoBatchSize {",
+		New:  "start += 2 * repoBatchSize {",
+		Why:  "a plan skips repositories, so they are never read by any unit",
+	},
+	{
+		Guard: "TestSweepDrawsOnTheInstallationsSharedBudget", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/github.go",
+		Old:  "if err := waitSharedBudget(ctx, budgetKey); err != nil {",
+		New:  "if err := waitSharedBudget(ctx, \"\"); err != nil {",
+		Why:  "the batches of one installation each pace themselves alone, so together they run past the token's secondary limit",
+	},
+	{
+		Guard: "TestLowUntil", Pkg: "./internal/collect/github",
+		File: "internal/collect/github/rate_budget.go",
+		Old:  "s.remaining >= rateLimitThreshold",
+		New:  "s.remaining >= 0",
+		Why:  "a window nearly spent never pauses the shared budget, so the other batches spend it to zero",
 	},
 }
 

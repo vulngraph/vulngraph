@@ -13178,8 +13178,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListFindingClusters_PagesByCursor", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_views.go",
-		Old:  "finding.ClusterPage{Offset: offset, Band: band}",
-		New:  "finding.ClusterPage{Band: band}",
+		Old:  "finding.ClusterPage{Offset: offset, Band: page.Band}",
+		New:  "finding.ClusterPage{Band: page.Band}",
 		Why:  "list_finding_clusters' cursor reads the first page again, so the checks past the first page are unreachable",
 	},
 	{

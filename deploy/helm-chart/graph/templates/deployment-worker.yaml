@@ -8,11 +8,12 @@
 - name: IAC_SANDBOX_MEMORY_MIB
   value: {{ . | quote }}
 {{- end }}
-{{- if and .Values.graphEngine.enabled .Values.engine.enabled }}
-# The graph runs in the engine Deployment: this worker reads it over the RPC.
+{{- with include "graph.workerLanes" . }}
+# The lanes no pool and no engine Deployment takes (graph.workerLanes).
 - name: GRAPH_LANES
-  value: control,sync,enrich,respond,reenrich_bulk
-{{- else if .Values.graphEngine.enabled }}
+  value: {{ . }}
+{{- end }}
+{{- if and .Values.graphEngine.enabled (not .Values.engine.enabled) }}
 {{- with .Values.graphEngine.memoryMB }}
 - name: GRAPH_MEMORY_MB
   value: {{ . | quote }}
@@ -24,25 +25,7 @@
   value: {{ .Values.graphEngine.snapshotPath | default "/data/graph/snapshot.gz" | quote }}
 {{- end }}
 {{- end }}
-{{- if .Values.config.smtpHost }}
-# The worker sends approval emails when it parks a decision.
-- name: SMTP_HOST
-  value: {{ .Values.config.smtpHost | quote }}
-{{- with .Values.config.smtpPort }}
-- name: SMTP_PORT
-  value: {{ . | quote }}
-{{- end }}
-- name: SMTP_FROM
-  value: {{ .Values.config.smtpFrom | quote }}
-- name: SMTP_TO
-  value: {{ .Values.config.smtpTo | quote }}
-- name: APPROVAL_BASE_URL
-  value: {{ .Values.config.approvalBaseUrl | quote }}
-{{- if .Values.config.smtpAllowPlaintext }}
-- name: SMTP_ALLOW_PLAINTEXT
-  value: "true"
-{{- end }}
-{{- end }}
+{{ include "graph.smtpEnv" . }}
 {{- if and .Values.scanner.enabled .Values.config.diskScanEnabled }}
 - name: SCAN_WORKER_DISABLED
   value: "true"

@@ -1,0 +1,88 @@
+{{/* Chart-set env for a pool's container (.root, .pool), merged with its env by graph.env. */}}
+{{- define "graph.chartEnv.pool" -}}
+{{ include "graph.podEnv" .root }}
+{{ include "graph.datastoreEnv" (dict "Values" .root.Values) }}
+{{ include "graph.appSecretEnv" .root }}
+{{ include "graph.awsEnv" .root }}
+- name: GRAPH_LANES
+  value: {{ join "," .pool.lanes | quote }}
+{{ include "graph.smtpEnv" .root }}
+{{- if and .root.Values.scanner.enabled .root.Values.config.diskScanEnabled }}
+- name: SCAN_WORKER_DISABLED
+  value: "true"
+{{- end }}
+{{- end -}}
+{{- range $name, $pool := include "graph.pools" . | fromJson }}
+{{- $component := printf "worker-%s" $name }}
+{{- /* graph.env and graph.envFrom read a component's lists at .Values.<component>. */ -}}
+{{- $values := merge (dict $component (dict "extraEnv" ($pool.env | default list))) $.Values }}
+---
+# Worker pool {{ $name }} (pools.{{ $name }}): the worker on GRAPH_LANES {{ join "," $pool.lanes }}.
+# It holds no graph and reads it over the RPC (graph-engine-internal).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: graph-{{ $component }}
+  labels:
+    {{- include "graph.labels" $ | nindent 4 }}
+spec:
+  replicas: {{ int $pool.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "graph.selectorLabels" (dict "component" $component) | nindent 6 }}
+  template:
+    metadata:
+      {{- if $.Values.metrics.enabled }}
+      annotations:
+        {{- include "graph.metricsAnnotations" $ | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "graph.labels" $ | nindent 8 }}
+        {{- include "graph.componentLabels" (dict "component" $component) | nindent 8 }}
+        {{- include "graph.metricsLabels" (dict "component" $component "Values" $.Values) | nindent 8 }}
+        {{- if eq ($pool.spot | default "allow") "avoid" }}
+        {{- range $k, $v := $.Values.avoidSpotPodLabels }}
+        {{ $k }}: {{ toString $v | quote }}
+        {{- end }}
+        {{- end }}
+        {{- include "graph.azureWorkloadIdentityLabel" $ | nindent 8 }}
+    spec:
+      # The worker's account and token: a sync job runs the Kubernetes collector.
+      serviceAccountName: {{ $.Values.serviceAccount.name }}
+      {{- include "graph.podSecurityContext" (dict "Values" $.Values) | nindent 6 }}
+      {{- include "graph.poolAffinity" (dict "root" $ "pool" $pool) | nindent 6 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # The worker's shutdown budget (deployment-worker.yaml).
+      terminationGracePeriodSeconds: 50
+      volumes:
+        {{- include "graph.tmpVolume" $ | nindent 8 }}
+        {{- include "graph.dbCAVolume" $ | nindent 8 }}
+        {{- include "graph.awsVolume" $ | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "graph.image" $ | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          args: ["worker"]
+          env:
+            {{- include "graph.env" (dict "component" $component "Values" $values "chart" (include "graph.chartEnv.pool" (dict "root" $ "pool" $pool))) | nindent 12 }}
+          {{- include "graph.envFrom" (dict "component" $component "Values" $values) | nindent 10 }}
+          volumeMounts:
+            {{- include "graph.tmpVolumeMount" $ | nindent 12 }}
+            {{- include "graph.dbCAVolumeMount" $ | nindent 12 }}
+            {{- include "graph.awsVolumeMount" $ | nindent 12 }}
+          {{- with include "graph.metricsPort" $ }}
+          ports:
+            {{- . | nindent 12 }}
+          {{- end }}
+          {{- include "graph.containerSecurityContext" $ | nindent 10 }}
+          resources:
+            {{- toYaml $pool.resources | nindent 12 }}
+{{- end }}

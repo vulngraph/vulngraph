@@ -23,8 +23,8 @@ The same image can also run as a split layout, each process choosing its job lan
 an S3 snapshot for warm starts, one `control` process (the periodic schedule, the singleton lanes and River
 leadership), and `sync`, `enrich`, `respond` and `reenrich_bulk` workers. On `main` (in [Unreleased](../CHANGELOG.md), not
 yet in a tagged release), the Helm chart (`engine.enabled`) and the ECS module (`engine_service_enabled`)
-can run the engine replicas; extra `sync`, `enrich`, `respond` or `reenrich_bulk` processes you run yourself. Neither ships a
-separate service per pool or autoscaling: those are **planned** ([ROADMAP](../ROADMAP.md#next)). See
+can run the engine replicas, and both can run `sync`, `enrich`, `reenrich_bulk` and `respond` worker pools
+(`pools`). Autoscaling the pools is **planned** ([ROADMAP](../ROADMAP.md#next)). See
 [Architecture and scaling](architecture-scaling.md) for the layouts and the settings for each
 process ([Resource settings](../deploy/README.md#resource-settings)).
 

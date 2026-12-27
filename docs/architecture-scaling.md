@@ -534,7 +534,7 @@ These are process layouts, not estate sizes.
 |---|---|---|
 | **One process** | One worker running all lanes (`GRAPH_LANES` unset). Compose, one VM, or the Helm and ECS defaults. | available |
 | **Replicated engine** | Two or more `engine` processes, each with its own copy of the graph (optionally warm-started from an S3 snapshot), beside a worker on `control,sync,enrich,respond,reenrich_bulk`. With Helm's readiness-gated rollout a worker or engine restart causes no graph outage; on ECS that needs the S3 snapshot, since without it both replicas can be building at once during a deploy. | on `main` ([Replicated engine](#replicated-engine)) |
-| **Split pools** | One `control` process, `engine` replicas, and separate `sync`, `enrich`, `respond` and `reenrich_bulk` processes (`reenrich_bulk` may share the sync process, `GRAPH_LANES=sync,reenrich_bulk`), each the same image with its own `GRAPH_LANES`. | on `main` as processes you run yourself ([Lanes](#lanes)); no Helm or ECS service per pool |
+| **Split pools** | One `control` process, `engine` replicas, and separate `sync`, `enrich`, `respond` and `reenrich_bulk` processes (`reenrich_bulk` may share the sync process, `GRAPH_LANES=sync,reenrich_bulk`), each the same image with its own `GRAPH_LANES`. | on `main`: Helm `pools`, ECS `pools`, or processes you run yourself ([Lanes](#lanes)) |
 | **Autoscaled pools** | The split layout with `sync`, `enrich`, `respond` and `reenrich_bulk` pools scaled on queue age, and sync work split per account. | planned |
 
 **What sizes a process.** Container CPU and memory limits (the worker derives `GOMEMLIMIT` from its
@@ -589,8 +589,11 @@ Available: the queue-age signal to scale on, published by the worker to CloudWat
 Available: an `engine` service of graph replicas (`engine_service_enabled`), with S3 snapshots
 ([Replicated engine](#replicated-engine)).
 
-Planned: an ECS service per remaining role, all on Service Connect; worker pools autoscaled on
-that queue age; Fargate Spot for the pools that can be interrupted (`sync`, `enrich`), never for `graph`.
+Available: worker pool services (`pools`), each on its own lanes, on Fargate with an optional Fargate Spot
+share ([Worker pools](../deploy/terraform/aws-ecs/README.md#worker-pools-optional)); the worker takes the
+lanes no pool does.
+
+Planned: worker pools autoscaled on that queue age.
 
 A deployment that already splits the worker into per-role services gives each a `GRAPH_LANES`: the
 `sync` service takes the `advisories` lane with its preset, and the re-score wave (`reenrich_bulk`)
@@ -608,8 +611,11 @@ Available: `engine.enabled` adds a `graph-engine` Deployment of graph replicas b
 ([Replicated engine](#replicated-engine)); the worker replicas then all run `control,sync,enrich,respond,reenrich_bulk`,
 and S3 snapshots need `GRAPH_SNAPSHOT_S3_BUCKET` in `engine.extraEnv`.
 
-Planned: a Deployment per remaining role; snapshots in GCS; pools scaled
-by an HPA or KEDA on queue depth or age.
+Available: `pools` adds a Deployment per pool (`sync`, `enrich`, `rescore`, `respond`, or your own), each
+on its own lanes; the worker takes the lanes no pool does, and the render refuses a layout that leaves a
+lane unconsumed or puts `control` in two places ([Worker pools](../deploy/README.md#worker-pools)).
+
+Planned: snapshots in GCS; pools scaled by an HPA or KEDA on queue depth or age.
 
 See [Choosing a deployment](deployment-options.md) for prerequisites, upgrades and image verification on
 each platform.

@@ -78,6 +78,7 @@ func TestOnlyTheWorkerHoldsKubernetesAPIAccess(t *testing.T) {
 func TestChartWorkloadsMountNoAPITokenUnlessTheyCallTheAPI(t *testing.T) {
 	callsAPI := map[string]string{
 		"deployment-worker.yaml": "runs the Kubernetes collector and the policy engine",
+		"deployment-pools.yaml":  "a sync pool runs the Kubernetes collector",
 	}
 	workload := regexp.MustCompile(`(?m)^kind: (Deployment|StatefulSet|DaemonSet|Job|CronJob)$`)
 	files, err := filepath.Glob(chartDir + "templates/*.yaml")
@@ -117,7 +118,7 @@ func TestChartImageHonoursDigest(t *testing.T) {
 		require.NotContains(t, string(body), "Values.image.repository", "%s builds the graph image reference itself, bypassing image.digest", f)
 		uses += strings.Count(string(body), `include "graph.image"`)
 	}
-	require.Equal(t, 6, uses, "serve, migrate, worker, engine, scanner and node-posture each run the graph image")
+	require.Equal(t, 7, uses, "serve, migrate, worker, engine, the pools, scanner and node-posture each run the graph image")
 
 	img, ok := chartValues(t)["image"].(map[string]any)
 	require.True(t, ok)
@@ -178,7 +179,7 @@ func TestChartDatastoreDSNsDeclareTransport(t *testing.T) {
 	require.Contains(t, tpl, "@graph-clickhouse:9440/graph?secure=true")
 	mount := helmDefine(t, "graph.dbCAVolume")
 	require.Contains(t, mount, "items: [{ key: ca.crt, path: ca.crt }]", "only the CA reaches the graph pods, never the server key")
-	for _, f := range []string{"deployment-serve.yaml", "deployment-worker.yaml", "deployment-scanner.yaml"} {
+	for _, f := range []string{"deployment-serve.yaml", "deployment-worker.yaml", "deployment-engine.yaml", "deployment-pools.yaml", "deployment-scanner.yaml"} {
 		body, err := os.ReadFile(chartDir + "templates/" + f)
 		require.NoError(t, err)
 		require.Equal(t, strings.Count(string(body), `include "graph.tmpVolumeMount"`), strings.Count(string(body), `include "graph.dbCAVolumeMount"`),

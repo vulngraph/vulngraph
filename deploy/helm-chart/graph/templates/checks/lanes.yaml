@@ -1,0 +1,61 @@
+{{- /*
+Lane placement checks (values.yaml pools). Renders no object. With a pool on,
+control must be in exactly one Deployment (it holds the singleton lanes, such
+as correlate, which two Deployments would run twice at once), and every lane,
+the graph's included, must be consumed somewhere, or its jobs queue forever. GRAPH_LANES itself is
+derived (graph.workerLanes, pools.<name>.lanes), so an extraEnv entry of it is
+refused rather than trusted. Whenever the chart sets GRAPH_LANES, a pinned
+image.tag older than the first release with the reenrich_bulk lane is refused:
+that binary ignores GRAPH_LANES and would run every lane in every pod.
+*/ -}}
+{{- $pools := include "graph.pools" . | fromJson }}
+{{- $engine := and .Values.graphEngine.enabled .Values.engine.enabled }}
+{{- $workerLanes := ternary (include "graph.workerLanes" .) "" .Values.worker.enabled }}
+
+{{- if $pools }}
+{{- range $key, $list := dict "extraEnv" .Values.extraEnv "worker.extraEnv" .Values.worker.extraEnv "engine.extraEnv" .Values.engine.extraEnv }}
+{{- range $list }}
+{{- if eq .name "GRAPH_LANES" }}
+{{- fail (printf "%s sets GRAPH_LANES: with pools on the chart derives every Deployment's lanes; set pools.<name>.lanes instead" $key) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- $homes := dict }}
+{{- if .Values.worker.enabled }}
+{{- $_ := set $homes "worker" (include "graph.laneQueues" (splitList "," $workerLanes) | fromJsonArray) }}
+{{- end }}
+{{- if $engine }}
+{{- $_ := set $homes "engine" (list "engine") }}
+{{- end }}
+{{- range $name, $pool := $pools }}
+{{- $_ := set $homes (printf "pools.%s" $name) (include "graph.laneQueues" $pool.lanes | fromJsonArray) }}
+{{- end }}
+
+{{- $control := list }}
+{{- $covered := list }}
+{{- range $home := keys $homes | sortAlpha }}
+{{- $queues := get $homes $home }}
+{{- if has "control" $queues }}{{ $control = append $control $home }}{{ end }}
+{{- $covered = concat $covered $queues }}
+{{- end }}
+{{- if gt (len $control) 1 }}
+{{- fail (printf "control is claimed by %s: exactly one Deployment may hold it" (join " and " $control)) }}
+{{- end }}
+{{- $missing := list }}
+{{- range list "control" "engine" "sync" "advisories" "enrich" "respond" "reenrich_bulk" }}
+{{- if not (has . $covered) }}{{ $missing = append $missing . }}{{ end }}
+{{- end }}
+{{- with $missing }}
+{{- fail (printf "no Deployment consumes the lanes %s, so their jobs would queue forever; add the lanes to a pool, or leave them to the worker (worker.enabled) or the engine Deployment (engine.enabled)" (join ", " .)) }}
+{{- end }}
+{{- end }}
+
+{{- $named := splitList "," $workerLanes }}
+{{- range $pools }}{{ $named = concat $named .lanes }}{{ end }}
+{{- with .Values.image.tag }}
+{{- $tag := trimPrefix "v" (toString .) }}
+{{- if and (has "reenrich_bulk" $named) (not $.Values.image.digest) (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<0.1.8" $tag) }}
+{{- fail (printf "image.tag %s predates the reenrich_bulk lane, first in 0.1.8: that binary ignores GRAPH_LANES and would run every lane in every pod. Upgrade the image first, then turn on pools or engine.enabled" (toString .)) }}
+{{- end }}
+{{- end }}

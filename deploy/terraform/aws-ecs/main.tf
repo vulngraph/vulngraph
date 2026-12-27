@@ -35,20 +35,32 @@ locals {
   extra_env     = [for k, v in var.environment : { name = k, value = v }]
   extra_secrets = [for k, v in var.extra_secrets : { name = k, valueFrom = v }]
 
-  log_groups = toset(concat(["serve", "worker", "migrate"], var.engine_service_enabled ? ["engine"] : []))
+  log_groups = toset(concat(["serve", "worker", "migrate"], var.engine_service_enabled ? ["engine"] : [],
+  [for k in keys(var.pools) : "worker-${k}"]))
+
+  # The worker's lanes: control unless a pool takes it, the graph lane unless the engine service holds the graph,
+  # and every preset no pool names. Unset (every lane) with neither pools nor the engine service.
+  pool_lanes = distinct(flatten([for p in values(var.pools) : p.lanes]))
+  worker_lanes = concat(
+    contains(local.pool_lanes, "control") ? [] : ["control"],
+    var.engine_service_enabled ? [] : ["engine"],
+    [for l in ["sync", "enrich", "respond", "reenrich_bulk"] : l if !contains(local.pool_lanes, l)],
+  )
+  worker_lanes_env = length(var.pools) > 0 || var.engine_service_enabled ? [
+    { name = "GRAPH_LANES", value = join(",", local.worker_lanes) },
+  ] : []
 
   # Where the graph runs. By default in the worker; with engine_service_enabled in the engine service, and the
-  # worker takes every other lane and reads the graph over Service Connect.
-  worker_graph_env = var.engine_service_enabled ? [
-    { name = "GRAPH_LANES", value = "control,sync,enrich,respond,reenrich_bulk" },
+  # worker reads the graph over Service Connect.
+  worker_graph_env = var.engine_service_enabled ? concat(local.worker_lanes_env, [
     { name = "GRAPH_RPC_URL", value = local.rpc_url },
-    ] : [
+    ]) : concat(local.worker_lanes_env, [
     { name = "GRAPH_RPC_PORT", value = tostring(local.rpc_port) },
     { name = "GRAPH_MEMORY_MB", value = tostring(var.graph_memory_mb) },
     # Fargate storage does not outlive the task, so a new worker task always rebuilds the graph from
     # ClickHouse. The warm-start path only has to be writable.
     { name = "GRAPH_SNAPSHOT_PATH", value = "/tmp/graph/snapshot.gz" },
-  ]
+  ])
 }
 
 resource "aws_cloudwatch_log_group" "this" {
@@ -76,6 +88,14 @@ resource "aws_ecs_cluster" "this" {
     name  = "containerInsights"
     value = var.container_insights ? "enabled" : "disabled"
   }
+}
+
+# The pool services place their tasks by capacity provider, Fargate and Fargate Spot (pools.tf). The other services
+# keep launch_type FARGATE, which this does not change.
+resource "aws_ecs_cluster_capacity_providers" "this" {
+  count              = length(var.pools) > 0 ? 1 : 0
+  cluster_name       = aws_ecs_cluster.this.name
+  capacity_providers = ["FARGATE", "FARGATE_SPOT"]
 }
 
 # --- Security groups ---------------------------------------------------------
@@ -122,9 +142,10 @@ resource "aws_vpc_security_group_ingress_rule" "worker_from_serve" {
   to_port                      = local.rpc_port
 }
 
-# The engine tasks share the worker's security group, and the worker reads their graph RPC.
+# The engine and pool tasks share the worker's security group, and everything in it but the graph's holder reads
+# the holder's graph RPC: the worker and the pools read the engine tasks', the pools read the worker's.
 resource "aws_vpc_security_group_ingress_rule" "engine_from_worker" {
-  count                        = var.engine_service_enabled ? 1 : 0
+  count                        = var.engine_service_enabled || length(var.pools) > 0 ? 1 : 0
   security_group_id            = aws_security_group.worker.id
   referenced_security_group_id = aws_security_group.worker.id
   description                  = "Graph RPC from the worker to the engine tasks"
@@ -134,7 +155,7 @@ resource "aws_vpc_security_group_ingress_rule" "engine_from_worker" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "worker_to_engine" {
-  count                        = var.engine_service_enabled ? 1 : 0
+  count                        = var.engine_service_enabled || length(var.pools) > 0 ? 1 : 0
   security_group_id            = aws_security_group.worker.id
   referenced_security_group_id = aws_security_group.worker.id
   description                  = "Graph RPC to the engine tasks"

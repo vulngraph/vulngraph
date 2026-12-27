@@ -163,7 +163,7 @@ worker:
 # builds and serves its own copy of the graph from ClickHouse and refreshes it
 # when a correlate sweep asks, so a rolling update or one pod's crash leaves
 # the graph up. With it on, the worker holds no graph (GRAPH_LANES
-# control,sync,enrich,respond,reenrich_bulk) and reads it over the RPC, graph-engine-internal
+# control,sync,enrich,respond,reenrich_bulk, less what pools take) and reads it over the RPC, graph-engine-internal
 # routes to the ready engine pods, the graph-engine claim is not created, and
 # worker.replicas may exceed 1. Needs graphEngine.enabled. Each pod keeps its
 # snapshot on /tmp, so set GRAPH_SNAPSHOT_S3_BUCKET (and its role) in
@@ -182,6 +182,85 @@ engine:
   goMemLimit: ""
   extraEnv: []
   extraEnvFrom: []
+
+# Optional worker pools, all off by default. Each enabled pool is a Deployment
+# (graph-worker-<name>) that runs the worker with GRAPH_LANES set to its lanes,
+# so a heavy lane gets its own pods and cannot starve the others. A pool may
+# name the presets sync (which also takes the advisories lane), enrich,
+# respond and reenrich_bulk, the advisories lane alone, or control (the
+# singleton lanes and the River leader); the graph lane belongs to the engine
+# Deployment or the worker. The worker's GRAPH_LANES is derived from what no
+# pool covers, so control and every lane run in exactly one place; the render
+# fails if two Deployments claim control, a lane has no consumer, or GRAPH_LANES
+# is also set in an extraEnv list. Pool pods hold no graph: they read it over
+# the RPC from the worker or the engine Deployment.
+#
+# A pool runs the same image as the worker. Lanes need an image that knows them
+# (reenrich_bulk first ships in 0.1.8, and an older binary ignores GRAPH_LANES
+# and runs every lane in every pod), so upgrade the image before you turn a
+# pool on; with image.tag pinned below 0.1.8 the render fails. A digest or a
+# non-release tag is not checked.
+#
+# Per pool: enabled, lanes, replicas, resources, env (EnvVar objects, merged
+# like worker.extraEnv; IAC_SANDBOX_MEMORY_MIB and GRAPH_RESPOND_WORKERS go
+# here), nodeSelector, tolerations, affinity, and spot:
+#   avoid  required node affinity off spot nodes (avoidSpotNodeLabelKey/Values)
+#   prefer preferred node affinity onto spot nodes, for work that restarts
+#          cheaply; add the tolerations your spot nodes need
+#   allow  no spot rule
+# An affinity value replaces the spot rule. Add a pool under any other name
+# with the same keys.
+pools:
+  sync:
+    enabled: false
+    lanes: [sync]
+    replicas: 2
+    spot: allow
+    resources:
+      requests: { cpu: "500m", memory: "2Gi" }
+      limits: { cpu: "1", memory: "4Gi" }
+    env: []
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  enrich:
+    enabled: false
+    lanes: [enrich]
+    replicas: 2
+    spot: allow
+    resources:
+      requests: { cpu: "500m", memory: "2Gi" }
+      limits: { cpu: "1", memory: "4Gi" }
+    env: []
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  # The re-score wave (reenrich_bulk), apart from change-driven enrichment.
+  rescore:
+    enabled: false
+    lanes: [reenrich_bulk]
+    replicas: 1
+    spot: prefer
+    resources:
+      requests: { cpu: "500m", memory: "2Gi" }
+      limits: { cpu: "1", memory: "4Gi" }
+    env: []
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  # Approved actions. GRAPH_RESPOND_WORKERS in env sets its concurrency.
+  respond:
+    enabled: false
+    lanes: [respond]
+    replicas: 1
+    spot: avoid
+    resources:
+      requests: { cpu: "500m", memory: "2Gi" }
+      limits: { cpu: "1", memory: "4Gi" }
+    env: []
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
 
 # Dedicated disk reader. Deployed only when config.diskScanEnabled is true.
 # Keep enabled to isolate volume reads from the worker and its application keys.

@@ -65,8 +65,8 @@ an established performance improvement. See
   image, LVM, and data volumes. The first pass is documented in [`docs/capabilities.md`](docs/capabilities.md).
 - **Split the worker's roles.** Available on `main`: `GRAPH_LANES` (which lanes a worker process takes),
   the remote graph (enrich and respond workers read the graph engine over RPC), graph engine replicas
-  (Helm `engine.enabled`, ECS `engine_service_enabled`) and graph snapshots in S3. Next: snapshots in GCS,
-  a Helm and ECS service per remaining role, and sync, enrich and respond pools that autoscale, with sync
+  (Helm `engine.enabled`, ECS `engine_service_enabled`), worker pools per lane (Helm and ECS `pools`) and
+  graph snapshots in S3. Next: snapshots in GCS, and sync, enrich and respond pools that autoscale, with sync
   work split per account. Unset settings keep today's single worker. The layouts are in
   [`docs/architecture-scaling.md`](docs/architecture-scaling.md).
 

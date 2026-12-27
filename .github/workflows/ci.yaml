@@ -1129,6 +1129,10 @@ jobs:
           fi
           helm template graph "$CHART" --set-string "$SECRETS" --set worker.replicas=2 --set graphEngine.enabled=false > /dev/null
           helm template graph "$CHART" --set-string "$SECRETS" --set serve.replicas=2 > /dev/null
+          # The split layout: engine replicas and every shipped worker pool
+          # (cmd/graph chart_pools_test.go checks the lanes it derives).
+          helm lint --strict "$CHART" --set-string "$SECRETS" --set engine.enabled=true --set image.tag=edge \
+            --set pools.sync.enabled=true,pools.enrich.enabled=true,pools.rescore.enabled=true,pools.respond.enabled=true
           # serve leaves the Service when it cannot reach Postgres (/readyz) but is
           # restarted only when the process itself stops answering (/healthz).
           SERVE=$(helm template graph "$CHART" --set-string "$SECRETS" --show-only templates/deployment-serve.yaml)

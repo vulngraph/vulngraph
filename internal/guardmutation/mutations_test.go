@@ -1388,15 +1388,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\", outcome=\"label_mismatch\"}[30m])) > 0",
 		Why:  "the worker's dangling-budget verdict would be emitted with no rule reading it and no contextOnly entry saying why",
 	},
 	{
 		Guard: "TestEdgeParityAlertExcludesEndpointAbsent", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0\n        for: 30m",
-		New:  "component=\"worker\", outcome=~\"label_mismatch|endpoint_absent\"}[30m])) > 0\n        for: 30m",
+		Old:  "component=\"__GRAPH_HOLDER__\", outcome=\"label_mismatch\"}[30m])) > 0\n        for: 30m",
+		New:  "component=\"__GRAPH_HOLDER__\", outcome=~\"label_mismatch|endpoint_absent\"}[30m])) > 0\n        for: 30m",
 		Why:  "summing endpoint_absent (permanent expected attrition) into the label-mismatch alarm makes it fire on every build",
 	},
 	{
@@ -1417,7 +1417,7 @@ var mutations = []Mutation{
 		Guard: "TestNoAbsentFeedAlertTargetsAFeedOffByDefault", Pkg: "./internal/jobs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
 		Old:  "feed=\"epss\"})\n        for: 26h",
-		New:  "feed=\"epss\"})\n          or absent(graph_feed_last_success_timestamp_seconds{namespace=\"__NAMESPACE__\", component=\"worker\", feed=\"scc\"})\n        for: 26h",
+		New:  "feed=\"epss\"})\n          or absent(graph_feed_last_success_timestamp_seconds{namespace=\"__NAMESPACE__\", component=\"__WORKERS__\", feed=\"scc\"})\n        for: 26h",
 		Why:  "the always-rendered never-refreshed alert waits for the SCC feed, which runs only with config.sccOrgId set, so it fires forever on every install without SCC",
 	},
 	{
@@ -1432,8 +1432,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDanglingBudgetAlertReadsTheWorkerVerdict", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_dangling_over_budget{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\", outcome=\"endpoint_expired\"}[30m])) > 0",
 		Why: "alarming on endpoint_expired is the permanently-firing alarm this rule set already had to un-break once: " +
 			"absent rows are dominated by edges to pods dead past the liveness cut, " +
 			"and re-deriving the per-type budget in PromQL puts a second copy of a declared graphschema number in a dashboard",
@@ -1441,8 +1441,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestExpiredShareStepAlertReadsTheWorkerVerdict", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_engine_edge_expired_share_step_change{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"endpoint_expired\"}[30m])) > 0",
+		Old:  "max_over_time(graph_engine_edge_expired_share_step_change{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\", outcome=\"endpoint_expired\"}[30m])) > 0",
 		Why: "alarming on a LEVEL of endpoint_expired instead of the worker's step-change verdict is exactly the " +
 			"permanently-firing shape this alert exists to avoid — endpoint_expired sits near 100% of some edge " +
 			"types' drops by design, and re-deriving the per-type step budget in PromQL puts a second copy of a " +
@@ -1451,8 +1451,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAlertRulesWrapInstantVectorsAgainstRestartGap", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}[30m])) > 0",
-		New:  "max by (namespace, edge_type) (graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"worker\", outcome=\"label_mismatch\"}) > 0",
+		Old:  "max by (namespace, edge_type) (max_over_time(graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\", outcome=\"label_mismatch\"}[30m])) > 0",
+		New:  "max by (namespace, edge_type) (graph_engine_edge_type_rows{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\", outcome=\"label_mismatch\"}) > 0",
 		Why: "an unwrapped instant-vector comparison on a component=\"worker\" gauge with for: >= 30m has its pending " +
 			"clock silently reset by every routine graph-worker redeploy (replicas:1, maxSurge:0 — a genuine total " +
 			"scrape gap), the same class an earlier fix only partially closed",
@@ -1460,8 +1460,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEngineColdStartGatedAlertsUseWidenedWindow", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[30m])) > 0",
-		New:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"worker\"}[10m])) > 0",
+		Old:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\"}[30m])) > 0",
+		New:  "max_over_time(graph_engine_identity_zero_hop{namespace=\"__NAMESPACE__\", component=\"__GRAPH_HOLDER__\"}[10m])) > 0",
 		Why: "graph_engine_identity_zero_hop is absent, not zero, until the worker's first the graph engine build completes " +
 			"after a restart, which can take tens of minutes on a cold start under ClickHouse pressure. Narrowing the " +
 			"window back to the file's 10m default doesn't bridge that gap, it just moves the restart-gap bug " +
@@ -4349,6 +4349,14 @@ var mutations = []Mutation{
 			"runtime_events key sends, which ADR 103 makes an explicit operator choice",
 	},
 	{
+		Guard: "TestChartPoolsOffByDefault", Pkg: "./cmd/graph",
+		File: "deploy/helm-chart/graph/values.yaml",
+		Old:  "  sync:\n    enabled: false\n    lanes: [sync]\n",
+		New:  "  sync:\n    enabled: true\n    lanes: [sync]\n",
+		Why: "the chart ships a sync pool on by default: every install would split its worker and take the sync lanes " +
+			"off it, a layout the operator never chose",
+	},
+	{
 		Guard: "TestSuppressIsWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/worker.go",
 		Old:  "suppress.NewService(suppress.NewPGRepo(pool)).WithAudit(suppress.NewCHAuditRepo(ch))",
@@ -6964,12 +6972,12 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckJunkRateAlertExcludesGuardDuty", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
-		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
 		Why: "drops the aws_guardduty exclusion from the measurable-selector half of GraphCheckJunkRateHigh " +
 			"— aws_guardduty findings have no coded 'fixed' path anywhere in this codebase, so their junk " +
 			"rate sits near 1.0 forever regardless of real detection quality, the same permanently-firing " +
@@ -6981,12 +6989,12 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckJunkRateAlertExcludesEveryNoFixedPathSource", Pkg: "./internal/obs",
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
-		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+		Old: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
-		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n",
+		New: "          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\"}[10m])) == 1\n",
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\"}[10m])) == 1\n",
 		Why: "drops the exclusions for gcp_scc/iac/nuclei/ci_access " +
 			"from GraphCheckJunkRateHigh — each shares aws_guardduty's exact structural gap " +
 			"(no coded 'fixed' resolution path anywhere in this codebase), so each is guaranteed to hit this " +
@@ -7000,17 +7008,17 @@ var mutations = []Mutation{
 		File: "deploy/helm-chart/graph/alerts/rules.yaml",
 		Old: "      - alert: GraphCheckJunkRateHigh\n" +
 			"        expr: |-\n" +
-			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
 			"        for: 24h\n" +
 			"        labels:\n" +
 			"          severity: warning\n",
 		New: "      - alert: GraphCheckJunkRateHigh\n" +
 			"        expr: |-\n" +
-			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
+			"          max by (namespace, check_id, source) (max_over_time(graph_check_junk_rate{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) > 0.9\n" +
 			"          and on (namespace, check_id, source)\n" +
-			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"worker\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
+			"          max by (namespace, check_id, source) (min_over_time(graph_check_quality_measurable{namespace=\"__NAMESPACE__\", component=\"__CONTROL__\", source!=\"aws_guardduty\", source!=\"gcp_scc\", source!=\"azure_defender\", source!=\"image_content\", source!=\"iac\", source!=\"nuclei\", source!=\"ci_access\"}[10m])) == 1\n" +
 			"        for: 24h\n" +
 			"        labels:\n" +
 			"          severity: critical\n",

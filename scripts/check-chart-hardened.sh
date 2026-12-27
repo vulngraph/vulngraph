@@ -154,6 +154,13 @@ refuses 'migrate.extraEnv sets CLICKHOUSE_URL, which the chart sets' --set-strin
 refuses 'worker.extraEnv sets SCAN_WORKER_DISABLED, which the chart sets' \
   --set-string 'worker.extraEnv[0].name=SCAN_WORKER_DISABLED,worker.extraEnv[0].value=false'
 refuses 'scanner.extraEnv sets ADDR, which the chart sets' --set-string 'scanner.extraEnv[0].name=ADDR,scanner.extraEnv[0].value=:9'
+# A pool's env is checked like a component's.
+refuses 'pools.sync.env sets BYPASS_AUTH' --set pools.sync.enabled=true \
+  --set-string 'pools.sync.env[0].name=BYPASS_AUTH,pools.sync.env[0].value=true'
+refuses 'pools.sync.env sets DATABASE_URL, which the chart sets' --set pools.sync.enabled=true \
+  --set-string 'pools.sync.env[0].name=DATABASE_URL,pools.sync.env[0].value=x'
+renders "pools.sync.env IAC_SANDBOX_MEMORY_MIB" --set pools.sync.enabled=true \
+  --set-string 'pools.sync.env[0].name=IAC_SANDBOX_MEMORY_MIB,pools.sync.env[0].value=1'
 for list in extraEnv serve.extraEnv worker.extraEnv scanner.extraEnv; do
   renders "$list OFFLINE_MODE" --set-string "${list}[0].name=OFFLINE_MODE,${list}[0].value=true"
 done

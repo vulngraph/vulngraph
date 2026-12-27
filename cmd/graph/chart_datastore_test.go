@@ -423,7 +423,8 @@ func TestChartNetworkPolicyIsLeastPrivilegeByDefault(t *testing.T) {
 		"limiting serve to the ingress namespace without node CIDRs blocks its kubelet probes")
 	require.Contains(t, tpl, "{{- if and $np.nodeCIDRs (not $np.ingressNamespace) }}\n{{- fail ",
 		"node CIDRs without the ingress namespace would leave serve open while looking restricted")
-	require.Contains(t, tpl, "values: [serve, worker{{ if $scanner }}, scanner{{ end }}]")
+	require.Contains(t, tpl, "values: [serve, worker{{ if and $.Values.graphEngine.enabled $.Values.engine.enabled }}, engine{{ end }}"+
+		"{{ range $name, $_ := $pools }}, worker-{{ $name }}{{ end }}{{ if $scanner }}, scanner{{ end }}]")
 	require.Equal(t, 1, strings.Count(tpl, "- podSelector:\n            matchExpressions:"),
 		"the datastores' one peer is the graph pods that hold their credentials")
 	require.NotContains(t, tpl, "port: 8123")

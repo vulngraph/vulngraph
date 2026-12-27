@@ -22,7 +22,8 @@ are quoted: a label value is a string.
 {{/*
 ClickHouse max_concurrent_queries: clickhouse.tuning.maxConcurrentQueries when
 set, else every graph pod's client-side cap (CH_MAX_CONCURRENT, default 8 —
-internal/db defaultCHMaxConcurrent) summed over the replicas that run, plus 8
+internal/db defaultCHMaxConcurrent) summed over the replicas that run (serve,
+worker, engine, pools, scanner), plus 8
 for migrate, CLI and operator sessions.
 */}}
 {{- define "graph.clickhouseMaxConcurrentQueries" -}}
@@ -32,6 +33,8 @@ for migrate, CLI and operator sessions.
 {{- $perPod := int (default "8" .Values.config.chMaxConcurrent) -}}
 {{- $pods := int .Values.serve.replicas -}}
 {{- if .Values.worker.enabled }}{{ $pods = add $pods .Values.worker.replicas }}{{ end -}}
+{{- if and .Values.graphEngine.enabled .Values.engine.enabled }}{{ $pods = add $pods .Values.engine.replicas }}{{ end -}}
+{{- range include "graph.pools" . | fromJson }}{{ $pods = add $pods (int .replicas) }}{{ end -}}
 {{- if and .Values.scanner.enabled .Values.config.diskScanEnabled }}{{ $pods = add $pods .Values.scanner.replicas }}{{ end -}}
 {{ add (mul $pods $perPod) 8 }}
 {{- end -}}
@@ -53,8 +56,7 @@ values that mark spot capacity under a key whose cloud values.yaml lists. Any
 other key fails the render without values: a guessed value that no node
 carries would leave every spot node eligible.
 */}}
-{{- define "graph.offSpotAffinity" -}}
-{{- if .Values.avoidSpotNodes }}
+{{- define "graph.spotValues" -}}
 {{- $key := .Values.avoidSpotNodeLabelKey }}
 {{- $known := dict
   "cloud.google.com/gke-spot" (list "true")
@@ -65,6 +67,13 @@ carries would leave every spot node eligible.
 {{- if not (and $key $values) }}
 {{- fail (printf "avoidSpotNodes needs avoidSpotNodeLabelKey and, for a key values.yaml does not list, avoidSpotNodeLabelValues: the values of that node label that mark spot capacity (key %q)" ($key | default "")) }}
 {{- end }}
+{{- toJson $values }}
+{{- end -}}
+
+{{- define "graph.offSpotAffinity" -}}
+{{- if .Values.avoidSpotNodes }}
+{{- $key := .Values.avoidSpotNodeLabelKey }}
+{{- $values := include "graph.spotValues" . | fromJsonArray }}
 affinity:
   nodeAffinity:
     # Keep this pod off preemptible/spot nodes. The worker holds the in-memory
@@ -763,6 +772,28 @@ both pods project the token and carry the AWS_* environment.
 - name: aws-token
   mountPath: /var/run/secrets/aws
   readOnly: true
+{{- end }}
+{{- end -}}
+
+{{/* SMTP for the approval emails a worker sends when it parks a decision. */}}
+{{- define "graph.smtpEnv" -}}
+{{- if .Values.config.smtpHost }}
+- name: SMTP_HOST
+  value: {{ .Values.config.smtpHost | quote }}
+{{- with .Values.config.smtpPort }}
+- name: SMTP_PORT
+  value: {{ . | quote }}
+{{- end }}
+- name: SMTP_FROM
+  value: {{ .Values.config.smtpFrom | quote }}
+- name: SMTP_TO
+  value: {{ .Values.config.smtpTo | quote }}
+- name: APPROVAL_BASE_URL
+  value: {{ .Values.config.approvalBaseUrl | quote }}
+{{- if .Values.config.smtpAllowPlaintext }}
+- name: SMTP_ALLOW_PLAINTEXT
+  value: "true"
+{{- end }}
 {{- end }}
 {{- end -}}
 

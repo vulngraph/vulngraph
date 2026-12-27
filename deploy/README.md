@@ -254,10 +254,12 @@ version regardless of chart changes with `image.tag: v0.1.0` in your values
 file, or track the rolling main-branch build with `image.tag: edge`. Every
 release is tagged both `vX.Y.Z` and `X.Y.Z`.
 
-With `engine.enabled`, the worker runs `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk`. An
-image older than the release that added `reenrich_bulk` refuses that lane and the worker stops at
-startup, so upgrade the image with the chart (the default) and do not pin an older `image.tag` against
-this chart version. A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
+With `engine.enabled`, the worker runs `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk`, less
+what [worker pools](#worker-pools) take. A release older than 0.1.8 does not read `GRAPH_LANES` and would
+run every lane in every pod, so do not run them against an older image: with `engine.enabled` or a
+pool on, the render refuses an `image.tag` below 0.1.8, and with `image.tag` unset it checks the chart's
+`appVersion` the same way (a digest or `edge` is not checked). Until a chart release with appVersion
+0.1.8 or later, set `image.tag` (for example `edge`) to use either from `main`. A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
 that takes `reenrich_bulk` once the new image runs; until one does, the re-score wave waits, fresh
 enrichment continues and `GraphJobQueueWedged` names the lane
 ([Lanes](../docs/architecture-scaling.md#lanes)).
@@ -663,6 +665,51 @@ restore failure and rebuilds from ClickHouse. No other role needs access: the
 snapshot holds the whole graph topology. Keep the bucket private and deny non-TLS
 access.
 
+### Worker pools
+
+`pools` in `values.yaml` splits lanes off the worker into Deployments of their own
+(`graph-worker-<name>`), all off by default. The chart ships four: `sync` (the
+`sync` preset, which also takes `advisories`), `enrich`, `rescore`
+(`reenrich_bulk`, the re-score wave) and `respond`. Add a pool under any other
+name with the same keys.
+
+```yaml
+image:
+  tag: edge   # until a release has the lanes (0.1.8); then leave it empty
+engine:
+  enabled: true
+pools:
+  sync:    { enabled: true }
+  enrich:  { enabled: true }
+  rescore: { enabled: true }
+  respond: { enabled: true, env: [{ name: GRAPH_RESPOND_WORKERS, value: "2" }] }
+```
+
+- **The worker keeps the rest.** Its `GRAPH_LANES` is derived: `control` unless a
+  pool takes it, the graph lane unless `engine.enabled`, and every preset no pool
+  names. With the values above the worker runs `GRAPH_LANES=control`.
+- **The render refuses** two Deployments holding `control`, two pools taking
+  the same preset, a pool with `replicas: 0`, a lane nobody consumes (for
+  example with `worker.enabled=false`), the graph lane in a pool,
+  `GRAPH_LANES` in any `extraEnv` or pool `env`, and an image older than 0.1.8
+  (`image.tag`, or the chart's `appVersion` when it is unset).
+- **Pool pods** hold no graph: they read it over the RPC from the worker or the
+  engine pods. They run as the worker's ServiceAccount; only a pool with the
+  `sync` or `control` lanes mounts its API token (a sync runs the Kubernetes
+  collector). Each pool gets its own NetworkPolicy and is admitted to the
+  graph RPC and the bundled datastores.
+- **Scheduling.** `spot: avoid` pins a pool off spot nodes (`avoidSpotNodeLabelKey`
+  and its values), `prefer` prefers them, `allow` (the default for `sync` and
+  `enrich`) sets no rule; `nodeSelector`, `tolerations` and `affinity` are per
+  pool, and `affinity` replaces the spot rule. The shipped `respond` pool avoids
+  spot; `rescore` prefers it.
+
+**Rollout order.** Upgrade to a chart and image that know the lanes first, with
+no pool on. Then turn the pools on in a second `helm upgrade`: the worker's
+`GRAPH_LANES` changes in the same release, so the worker restarts once and the
+pool pods start beside it. To undo, turn the pools off; the worker takes every
+lane back.
+
 ### Queue metrics for autoscaling
 
 The worker can publish how long its job queues have waited, the signal to
@@ -697,8 +744,9 @@ and, per shard, `graph_enrich_pending_shard_rows` and
 publisher does not run. Unset, nothing is sent to AWS (Docker Compose, Helm,
 local).
 
-Only one process publishes; today that is the worker, which runs as a single
-task. About 64 custom metrics are sent (three per queue plus four), which
+Only one process should publish: every `graph worker` process with the variable
+set does, engine replicas and pools included, so set it on the worker alone
+(`worker.extraEnv` in Helm; the ECS module keeps it off the engine and pool tasks). About 64 custom metrics are sent (three per queue plus four), which
 CloudWatch bills per metric per month. The upgrade adds `first_admitted_at` to
 `enrichment_pending` (Postgres migration 00061); rows already pending get the
 migration's time, so their age reads low until they drain.
@@ -751,6 +799,7 @@ and adjust.
 | `graphEngine.memoryMB` | 1280 | `GRAPH_MEMORY_MB`: the graph's memory budget in the worker |
 | `serve.replicas` | 1 | serve holds no graph, so it scales out |
 | `engine.enabled`, `engine.replicas`, `engine.memoryMB` | off, 2, 4096 | optional graph engine replicas ([Architecture and scaling](../docs/architecture-scaling.md#replicated-engine)) |
+| `pools.<name>.enabled`, `.replicas`, `.resources` | off | optional worker pools ([Worker pools](#worker-pools)) |
 | `scanner.resources.limits` | 2 CPU / 3Gi | the optional disk-scan reader |
 
 When you raise `clickhouse.resources.limits`, raise `clickhouse.tuning` with it

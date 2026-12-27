@@ -185,7 +185,7 @@ variable "require_admin_totp" {
 }
 
 variable "environment" {
-  description = "Extra plain environment for serve and the worker, e.g. ADMIN_EMAILS, LLM_PROVIDER, COST_COLLECT_DISABLED. See docs/configuration.md. Never put a secret here; use extra_secrets."
+  description = "Extra plain environment for serve, the worker, the engine and the pools, e.g. ADMIN_EMAILS, LLM_PROVIDER, COST_COLLECT_DISABLED. See docs/configuration.md. Never put a secret here; use extra_secrets."
   type        = map(string)
   default     = {}
 }
@@ -346,4 +346,66 @@ variable "engine_graph_memory_mb" {
   description = "GRAPH_MEMORY_MB on the engine tasks."
   type        = number
   default     = 4096
+}
+
+# --- Worker pools ------------------------------------------------------------
+
+variable "pools" {
+  description = <<-EOT
+    Optional worker pools: name => pool. Each is a service of tasks running the worker on its own GRAPH_LANES, so a
+    heavy lane gets its own tasks. lanes takes control, sync (which also takes advisories), enrich, respond and
+    reenrich_bulk; the graph lane stays with the engine service or the worker. The worker's lanes are
+    what no pool takes. Past on_demand_base Fargate tasks, spot_weight > 0 places tasks on FARGATE_SPOT
+    (on_demand_weight, 0 by default then, keeps a share on Fargate). environment is merged over var.environment
+    (IAC_SANDBOX_MEMORY_MIB, GRAPH_RESPOND_WORKERS). Deploy an image that knows these lanes before you add a pool
+    (module README: Worker pools).
+  EOT
+  type = map(object({
+    lanes            = list(string)
+    desired_count    = optional(number, 1)
+    cpu              = optional(number, 1024)
+    memory           = optional(number, 4096)
+    on_demand_base   = optional(number, 0)
+    on_demand_weight = optional(number)
+    spot_weight      = optional(number, 0)
+    environment      = optional(map(string), {})
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.pools) : can(regex("^[a-z][a-z0-9-]{0,19}$", k))])
+    error_message = "A pool name is 1 to 20 lowercase letters, digits or hyphens, starting with a letter (the service is worker-<name>)."
+  }
+  validation {
+    condition = alltrue(flatten([for p in values(var.pools) : [
+      for l in p.lanes : contains(["control", "sync", "enrich", "respond", "reenrich_bulk"], l)
+    ]]))
+    error_message = "A pool's lanes are among control, sync, enrich, respond and reenrich_bulk: the graph lane (engine) runs in the engine service or the worker, and every other queue runs with control."
+  }
+  validation {
+    condition     = alltrue([for p in values(var.pools) : length(p.lanes) > 0])
+    error_message = "Every pool names at least one lane."
+  }
+  validation {
+    condition     = length([for p in values(var.pools) : p if contains(p.lanes, "control")]) <= 1
+    error_message = "At most one pool may take control: it holds the singleton lanes, which two services would run twice at once."
+  }
+  validation {
+    condition     = length(flatten([for p in values(var.pools) : distinct(p.lanes)])) == length(distinct(flatten([for p in values(var.pools) : p.lanes])))
+    error_message = "Two pools take the same lane: each preset runs in one pool."
+  }
+  validation {
+    condition     = alltrue([for p in values(var.pools) : !contains(keys(p.environment), "GRAPH_LANES")])
+    error_message = "Set a pool's lanes, not GRAPH_LANES in its environment."
+  }
+  validation {
+    condition = alltrue([for p in values(var.pools) :
+      p.desired_count >= 1 && p.on_demand_base >= 0 && p.spot_weight >= 0 && (p.spot_weight > 0 || coalesce(p.on_demand_weight, 1) > 0)
+    ])
+    error_message = "A pool needs desired_count of at least 1 (a pool with no tasks consumes nothing, so its lanes would queue forever: remove the pool to give them back to the worker), on_demand_base and spot_weight cannot be negative, and a pool needs a positive weight on Fargate or Fargate Spot."
+  }
+  validation {
+    condition     = alltrue([for p in values(var.pools) : p.memory >= 4096])
+    error_message = "A pool task's memory must be at least 4096 MiB, like the worker's."
+  }
 }

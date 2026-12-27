@@ -20,6 +20,8 @@ starting point to read and adapt, not a managed product: review every resource b
   permissions (optional: `create_iam_roles = false` takes your existing role ARNs).
 - Optionally (`engine_service_enabled`), an **engine** service of 2 or more tasks that hold the graph instead
   of the worker ([Replicated graph engine](#replicated-graph-engine-optional)).
+- Optionally (`pools`), **worker pool** services that each run some lanes on Fargate or Fargate Spot
+  ([Worker pools](#worker-pools-optional)).
 - Optionally, a private S3 bucket and KMS key for graph snapshots, used by the engine service's tasks
   ([Replicated graph engine](#replicated-graph-engine-optional)); the default single worker does not use it.
 
@@ -131,8 +133,9 @@ Rolling the image back does not roll the schema back: restore the backups to go 
 **Lanes and image order.** With `engine_service_enabled`, the module sets the worker's
 `GRAPH_LANES` (`control,sync,enrich,respond,reenrich_bulk`) and its `image_digest` in the same task
 definition, so one apply moves both. Do not apply this module version while pinning an `image_digest`
-older than the release that added `reenrich_bulk`: that binary refuses the lane name and the worker stops
-at startup. If you split the worker into services of your own, deploy the new image first and then add
+older than 0.1.8: a release before it does not read `GRAPH_LANES`, so every task (the worker, the engine
+tasks and any pool) runs every lane, and the split silently does nothing. A `main` build from before
+`reenrich_bulk` refuses that name and stops at startup instead. If you split the worker into services of your own, deploy the new image first and then add
 `reenrich_bulk` to one service's `GRAPH_LANES`; until a service takes it the re-score wave waits (fresh
 enrichment is unaffected) and `GraphJobQueueWedged` names the lane
 ([Lanes](../../../docs/architecture-scaling.md#lanes)).
@@ -175,7 +178,8 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
   so give it subnets in two zones.
 - **Service Connect**: the engine service publishes `graph-engine-internal:8090`, the name serve and the
   worker already use, and the worker stops publishing it. The worker runs
-  `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk` and reads the graph over the RPC.
+  `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk` (less what [pools](#worker-pools-optional) take)
+  and reads the graph over the RPC.
 - **Identity**: engine tasks use the worker's task role and security group, because the internal RPC
   also serves serve's live AWS reads (connector roles trust the worker's identity) and the role holds the
   snapshot bucket grant. A security group rule lets the worker reach the engine tasks on 8090.
@@ -185,6 +189,49 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
   other with an older build.
 
 Run the migrate task first: the engine needs migration 00067 (`graph_refresh_requests`).
+
+## Worker pools (optional)
+
+`pools` splits lanes off the worker into services of their own, so a long sync or a re-score wave cannot
+hold up the rest. Empty by default; nothing changes until you add one.
+
+```hcl
+  engine_service_enabled = true
+  pools = {
+    sync    = { lanes = ["sync"], desired_count = 2, on_demand_base = 1, spot_weight = 1 }
+    enrich  = { lanes = ["enrich"], desired_count = 2, on_demand_base = 1, spot_weight = 1 }
+    rescore = { lanes = ["reenrich_bulk"], spot_weight = 1 }
+    respond = { lanes = ["respond"], environment = { GRAPH_RESPOND_WORKERS = "2" } }
+  }
+```
+
+- **Lanes.** A pool takes `control`, `sync` (which also takes `advisories`), `enrich`, `respond` or
+  `reenrich_bulk`. The worker runs what no pool takes: `control` unless a pool has it, the
+  graph lane unless the engine service holds the graph, and every preset no pool names. With the example
+  above the worker runs `GRAPH_LANES=control`. Two pools cannot both take `control`, the graph lane cannot
+  go to a pool, and the pools cannot leave the worker without a lane; `terraform plan` refuses each.
+- **Capacity.** Each pool service uses a capacity provider strategy: `on_demand_base` tasks on Fargate,
+  the rest on Fargate Spot when `spot_weight` is above 0 (`on_demand_weight` keeps a share on Fargate).
+  The module adds `FARGATE` and `FARGATE_SPOT` to the cluster's capacity providers once a pool exists. A
+  Spot interruption stops a task and its jobs are retried, so keep `control` and `respond` on Fargate.
+- **Tasks.** `cpu`, `memory` and `desired_count` (at least 1) per pool; `environment` is merged over
+  `environment`. Two pools cannot take the same lane.
+  Pool tasks use the worker's task role and security group, read the graph over Service Connect, publish
+  nothing, and log to `/<name>/worker-<pool>`. A deploy starts each new task before an old one stops,
+  except in a pool that takes `control`, which stops the old task first, as the worker does. A change to
+  a pool's capacity settings rolls its tasks in place rather than replacing the service.
+  `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` from `environment` reaches the worker only: the engine and pool
+  tasks drop it, so the queue metrics are published once.
+
+**Rollout order.** Lanes are read by the binary, so the image must know them before a pool exists: an
+image older than the `reenrich_bulk` lane ignores `GRAPH_LANES` and runs every lane in every task. The
+module pins a digest and cannot check this.
+
+1. Move `image_digest` (and `migrate_image_digest`, running the migrate task) to a release that has the
+   lanes, and apply with no pools.
+2. Add the pools and apply. The worker's `GRAPH_LANES` changes in the same apply, and ECS replaces it with
+   the new task definition.
+3. To undo, remove the pools and apply: the worker takes every lane back.
 
 ## Security notes
 

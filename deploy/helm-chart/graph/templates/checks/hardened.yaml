@@ -155,6 +155,20 @@ names cannot be read here, so extraEnvFrom is refused. */ -}}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* A pool's env reaches that pool alone, checked like a component's list. */ -}}
+{{- range $name, $pool := include "graph.pools" $ | fromJson }}
+{{- $chartSet := $chartOwned }}
+{{- range fromYamlArray (include "graph.chartEnv.pool" (dict "root" $ "pool" $pool)) }}
+{{- $chartSet = append $chartSet .name }}
+{{- end }}
+{{- range $pool.env }}
+{{- if has .name $dangerous }}
+{{- $gaps = append $gaps (printf "pools.%s.env sets %s (docs/security-hardening.md#dangerous-flags)" $name .name) }}
+{{- else if has .name $chartSet }}
+{{- $gaps = append $gaps (printf "pools.%s.env sets %s, which the chart sets from one of its values: set that value instead" $name .name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $key := keys $envFromLists | sortAlpha }}
 {{- if get $envFromLists $key }}
 {{- $gaps = append $gaps (printf "%s must be empty: the names an envFrom source sets cannot be checked here; list each variable in the matching extraEnv (valueFrom.secretKeyRef for a Secret's)" $key) }}

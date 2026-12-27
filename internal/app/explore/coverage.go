@@ -42,8 +42,8 @@ var (
 	worldOpenFilter = regexp.MustCompile(`(?i)\bpublic_tier\s*(?:(?::|=)\s*1|>=\s*1|>\s*0)\b`)
 )
 
-// QueryTypes names the asset types a query's text filters on, first
-// occurrence order.
+// QueryTypes names the asset types a query's text filters on by literal,
+// first occurrence order.
 func QueryTypes(text string) []string {
 	var out []string
 	add := func(t string) {
@@ -60,37 +60,79 @@ func QueryTypes(text string) []string {
 			add(w[1])
 		}
 	}
+	literals, _, _ := typePatterns(text)
+	for _, t := range literals {
+		add(t)
+	}
 	return out
 }
 
-// CoverageTypes is QueryTypes less the types the query's own filter keeps
-// whole in the graph: the load rule always keeps a world-open security group,
-// so a security group query filtered to public_tier 1 reads every one.
-func CoverageTypes(text string) []string {
-	types := QueryTypes(text)
-	if worldOpenFilter.MatchString(text) {
-		types = slices.DeleteFunc(types, func(t string) bool { return t == "security_group" })
+// CoverageTypes is the type filter a query's text applies, less the types the
+// query's own filter keeps whole in the graph: the load rule always keeps a
+// world-open security group, so a security group query filtered to
+// public_tier 1 reads every one.
+func CoverageTypes(text string) TypeFilter {
+	_, patterns, opaque := typePatterns(text)
+	f := TypeFilter{Types: QueryTypes(text), Patterns: patterns, Opaque: opaque}
+	for _, m := range nodeLabel.FindAllStringSubmatch(text, -1) {
+		f.labels = append(f.labels, m[1])
 	}
-	return types
+	if worldOpenFilter.MatchString(text) {
+		f.whole = []string{"security_group"}
+		f.Types = slices.DeleteFunc(f.Types, func(t string) bool { return slices.Contains(f.whole, t) })
+	}
+	return f
+}
+
+// resolve is the filter's literal types, then every inventory type one of its
+// patterns matches in name order, less the types the query keeps whole.
+func (f TypeFilter) resolve(inventory map[string]int) []string {
+	out := slices.Clone(f.Types)
+	known := make([]string, 0, len(inventory))
+	for t := range inventory {
+		known = append(known, t)
+	}
+	slices.Sort(known)
+	for _, t := range known {
+		if slices.Contains(out, t) || slices.Contains(f.whole, t) || graphschema.IsSentinelNodeType(t) || !assetTypeName.MatchString(t) {
+			continue
+		}
+		if slices.ContainsFunc(f.Patterns, func(p TypePattern) bool { return p.Matches(t) }) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // PrunedCoverage warns, for each asset type an answer filters on, when the
-// graph holds fewer of that type than the inventory. countedAt names where
-// the inventory of a type is counted on the caller's surface. A comparison
-// that cannot be read is said to be unknown, never left out: no warning would
-// read as "the graph holds every one".
-func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunner, types []string, countedAt func(assetType string) string) []string {
-	types = slices.DeleteFunc(slices.Clone(types), func(t string) bool { return !assetTypeName.MatchString(t) })
-	if len(types) == 0 {
+// graph holds fewer of that type than the inventory. A pattern on the type is
+// resolved against the inventory's types, and a type filter the check cannot
+// read gets the load rule's caveat. countedAt names where the inventory of a
+// type is counted on the caller's surface. A comparison that cannot be read
+// is said to be unknown, never left out: no warning would read as "the graph
+// holds every one".
+func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunner, f TypeFilter, countedAt func(assetType string) string) []string {
+	f.Types = slices.DeleteFunc(slices.Clone(f.Types), func(t string) bool { return !assetTypeName.MatchString(t) })
+	if f.Empty() {
 		return nil
 	}
-	if len(types) > maxCoverageTypes {
-		types = types[:maxCoverageTypes]
+	var out []string
+	if len(f.Opaque) > 0 {
+		out = append(out, fmt.Sprintf("the query filters the asset type in a form the coverage check cannot read (%s): "+
+			"the graph loads only some assets (%s), so a count or list here may be short of the inventory, and a 0 does not mean none in the estate",
+			strings.Join(f.Opaque, "; "), graphschema.LoadRule))
+	}
+	if len(f.Types) == 0 && len(f.Patterns) == 0 {
+		return out
+	}
+	names := slices.Clone(f.Types)
+	for _, p := range f.Patterns {
+		names = append(names, p.String())
 	}
 	unknown := func(reason string) []string {
-		return []string{fmt.Sprintf("whether the graph holds every %s asset could not be checked (%s): "+
+		return append(out, fmt.Sprintf("whether the graph holds every %s asset could not be checked (%s): "+
 			"the graph loads only some assets (%s), so a count or list here may be short of the inventory",
-			strings.Join(types, ", "), reason, graphschema.LoadRule)}
+			strings.Join(names, ", "), reason, graphschema.LoadRule))
 	}
 	if _, scoped := estatescope.From(ctx); scoped {
 		// The inventory counts span every account, so a credential limited to
@@ -105,7 +147,18 @@ func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunn
 		log.FromContext(ctx).Warn().Err(err).Msg("explore: graph coverage inventory counts unavailable")
 		return unknown("the inventory counts could not be read")
 	}
-	var out []string
+	types := f.resolve(sum.ByType)
+	for _, t := range f.substituted(types, sum.ByType) {
+		out = append(out, fmt.Sprintf("the question names %s, but the query filters on %s instead: its answer is not a count or list of %s",
+			t, strings.Join(names, ", "), t))
+		types = append(types, t)
+	}
+	if len(types) > maxCoverageTypes {
+		out = append(out, fmt.Sprintf("the query reads %d asset types and only %d were checked against the inventory (not %s): "+
+			"the graph loads only some assets (%s), so a count or list of them here may be short of the inventory",
+			len(types), maxCoverageTypes, strings.Join(types[maxCoverageTypes:], ", "), graphschema.LoadRule))
+		types = types[:maxCoverageTypes]
+	}
 	for _, t := range types {
 		inventory := int64(sum.ByType[t])
 		if inventory == 0 {

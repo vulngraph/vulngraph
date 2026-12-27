@@ -59,7 +59,7 @@ func (RefreshMalFeedArgs) Kind() string { return "refresh_osv_malfeed" }
 // InsertOpts: singleton with 3 attempts (periodicSingletonOpts) — the hourly
 // tick is the retry, and the watermark makes every run incremental.
 func (RefreshMalFeedArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueEnrich, 3)
+	return periodicSingletonOpts(queueAdvisories, 3)
 }
 
 // Timeout: one GitHub compare call, a handful of small per-record fetches

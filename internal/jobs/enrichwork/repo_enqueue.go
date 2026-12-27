@@ -87,7 +87,9 @@ func enqueueGroups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 		}
 		adjust.RowsDeltas = append(adjust.RowsDeltas, rowsDelta[shard])
 		adjust.BytesDeltas = append(adjust.BytesDeltas, bytesDelta[shard])
-		wake = append(wake, river.InsertManyParams{Args: EnrichBatchArgs{Shard: shard}, InsertOpts: &river.InsertOpts{Priority: priority}})
+		// A row already pending more urgently keeps its lane, so the job woken
+		// here may find nothing of its own and complete at once.
+		wake = append(wake, laneOf(priority).wakeup(shard, priority))
 	}
 	params := sqlcgen.UpsertPendingEnrichmentBatchParams{Ids: ids, Sources: sources, Shards: inputShards, Priority: int16(priority)}
 	for _, c := range changes {

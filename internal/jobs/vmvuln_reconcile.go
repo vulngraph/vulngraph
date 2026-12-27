@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -37,8 +39,11 @@ func (w *VMVulnWorker) openFleetFindings(ctx context.Context) (map[string]findin
 //     means "not observed", not "patched" — withheld;
 //   - a fleet with no live member: resource_gone only when every member is
 //     gone (goneFleets), or when no listed VM maps to the fleet any more and
-//     the finding was last observed before the absence fallback; a fleet that
-//     merely stopped being collected is withheld;
+//     either the sync recorded the deletion of every member the finding names,
+//     none still listed and each after its last sighting (membersDeleted:
+//     inventory retirement's proof, which outlives the retired asset rows),
+//     or the finding was last observed before the absence
+//     fallback; a fleet that merely stopped being collected is withheld;
 //   - a live, inventoried fleet that no longer runs the purl: fixed when its
 //     members run the same package at a NEWER version (versionNewer) that
 //     does not still carry the same CVE, else resource_gone (removed, or
@@ -76,7 +81,8 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 		switch {
 		case run.unknownFleets[fleet]:
 		case !run.liveFleets[fleet]:
-			if run.goneFleets[fleet] || (!run.listedFleets[fleet] && agedOut(f, now)) {
+			unlisted := !run.listedFleets[fleet]
+			if run.goneFleets[fleet] || (unlisted && (agedOut(f, now) || membersDeleted(f, run))) {
 				byReason[finding.ReasonResourceGone] = append(byReason[finding.ReasonResourceGone], f)
 			}
 		default:
@@ -119,6 +125,77 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 		resolved += len(byReason[r])
 	}
 	return resolved, nil
+}
+
+// findingMembers is the member instances a fleet finding names, and whether
+// that list is all of them: past maxAffectedIDs only the count is complete.
+func findingMembers(f finding.Finding) ([]string, bool) {
+	var ids []string
+	for _, id := range strings.Split(f.Metadata["affected_instance_ids"], ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	count, err := strconv.Atoi(f.Metadata["affected_instances"])
+	return ids, err == nil && count > 0 && count == len(ids)
+}
+
+// membersDeleted reports whether the sync recorded the deletion of every
+// member the finding names, each after that member's last observation
+// (assetGone's rule). A member still listed, under any fleet key, is not
+// gone. An unlisted member's row was retired, so its last sighting is bounded
+// by the finding instead: the finding was last recorded while the member was
+// live, at most vmLiveWindow after the member was last seen, so a deletion at
+// or before that point is older than a sighting and proves nothing. A list
+// cut at maxAffectedIDs, an empty one, an unknown last record, or a member
+// whose deletion read failed or found nothing proves nothing either.
+func membersDeleted(f finding.Finding, run vmVulnRun) bool {
+	ids, complete := findingMembers(f)
+	if !complete || f.LastRecordedAt.Year() <= 2000 {
+		return false
+	}
+	seenBy := f.LastRecordedAt.Add(-vmLiveWindow)
+	for _, id := range ids {
+		if run.listedVMs[id] {
+			return false
+		}
+		if !run.deletedMembers[id].After(seenBy) {
+			return false
+		}
+	}
+	return true
+}
+
+// unlistedMemberDeletions reads the recorded deletions of the members named
+// by open findings whose fleet no listed VM maps to: the asset rows of a
+// retired instance are gone, so this record is the evidence left. A failed
+// batch leaves its members without a record (assetDeletions), so their
+// findings stay open.
+func (w *VMVulnWorker) unlistedMemberDeletions(ctx context.Context, run vmVulnRun, open map[string]finding.Finding) map[string]time.Time {
+	if !run.complete {
+		return nil
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, f := range open {
+		fleet := f.Metadata["fleet_kind"] + ":" + f.Metadata["fleet_id"]
+		if run.listedFleets[fleet] {
+			continue
+		}
+		members, complete := findingMembers(f)
+		if !complete {
+			continue
+		}
+		for _, id := range members {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	sort.Strings(ids)
+	deleted, _ := assetDeletions(ctx, w.deletions, ids)
+	return deleted
 }
 
 // upgradedTo reports whether any of purls is the same package as purl at a

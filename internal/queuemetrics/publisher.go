@@ -34,6 +34,10 @@ const (
 	MetricQueueRunning         = "QueueRunning"
 	MetricEnrichPendingRows    = "EnrichPendingRows"
 	MetricEnrichOldestPending  = "EnrichOldestPendingSeconds"
+	// The re-score wave's pending rows (the reenrich_bulk lane), apart from
+	// the enrich lane's, which is what the enrich pool drains.
+	MetricRescorePendingRows   = "ReenrichBulkPendingRows"
+	MetricRescoreOldestPending = "ReenrichBulkOldestPendingSeconds"
 	// DimensionQueue names the River queue on the Queue* metrics.
 	DimensionQueue = "Queue"
 )
@@ -64,7 +68,7 @@ type CloudWatchAPI interface {
 // Config wires a Publisher.
 type Config struct {
 	Lanes   func(context.Context) ([]jobs.LaneStat, error)
-	Pending func(context.Context) (enrichwork.Backlog, error)
+	Pending func(context.Context) (enrichwork.LaneBacklogs, error)
 	Metrics *obs.Metrics
 	// CloudWatch is nil unless a namespace is configured; nil sends nothing
 	// to AWS.
@@ -186,8 +190,10 @@ func (p *Publisher) setPending(s obs.EnrichPendingStat, at time.Time) {
 	p.pending, p.pendingAt = s, at
 }
 
-func pendingStat(b enrichwork.Backlog) obs.EnrichPendingStat {
-	s := obs.EnrichPendingStat{Rows: b.Rows, OldestSeconds: b.OldestAge.Seconds()}
+func pendingStat(lanes enrichwork.LaneBacklogs) obs.EnrichPendingStat {
+	b := lanes.Fresh
+	s := obs.EnrichPendingStat{Rows: b.Rows, OldestSeconds: b.OldestAge.Seconds(),
+		RescoreRows: lanes.Rescore.Rows, RescoreOldestSeconds: lanes.Rescore.OldestAge.Seconds()}
 	for _, shard := range b.Shards {
 		s.Shards = append(s.Shards, obs.EnrichPendingShardStat{Shard: int(shard.Shard), Rows: shard.Rows, OldestSeconds: shard.OldestAge.Seconds()})
 	}
@@ -217,9 +223,13 @@ func laneData(lanes []jobs.LaneStat, at time.Time) []types.MetricDatum {
 	return out
 }
 
-func pendingData(b enrichwork.Backlog, at time.Time) []types.MetricDatum {
+// pendingData sends each lane under its own names: EnrichPending* is the
+// enrich lane alone, so the enrich pool never scales on a wave it cannot drain.
+func pendingData(lanes enrichwork.LaneBacklogs, at time.Time) []types.MetricDatum {
 	return []types.MetricDatum{
-		datum(MetricEnrichPendingRows, types.StandardUnitCount, float64(b.Rows), at),
-		datum(MetricEnrichOldestPending, types.StandardUnitSeconds, b.OldestAge.Seconds(), at),
+		datum(MetricEnrichPendingRows, types.StandardUnitCount, float64(lanes.Fresh.Rows), at),
+		datum(MetricEnrichOldestPending, types.StandardUnitSeconds, lanes.Fresh.OldestAge.Seconds(), at),
+		datum(MetricRescorePendingRows, types.StandardUnitCount, float64(lanes.Rescore.Rows), at),
+		datum(MetricRescoreOldestPending, types.StandardUnitSeconds, lanes.Rescore.OldestAge.Seconds(), at),
 	}
 }

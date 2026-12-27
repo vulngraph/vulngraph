@@ -29,8 +29,11 @@ SET rows_pending = rows_pending + @rows_delta, bytes_pending = bytes_pending + @
 WHERE shard = @shard;
 
 -- name: PendingEnrichmentPage :many
+-- One batch lane's page: the rows of the shard whose priority falls in that
+-- lane's range (enrichwork.Lane).
 SELECT finding_id, source, revision, change_origin_ms, change_run_id, change_origin, change_connector_id FROM enrichment_pending
-WHERE shard = @shard ORDER BY priority, revision LIMIT @page_limit;
+WHERE shard = @shard AND priority BETWEEN @min_priority AND @max_priority
+ORDER BY priority, revision LIMIT @page_limit;
 
 -- name: AckPendingEnrichment :many
 DELETE FROM enrichment_pending AS p
@@ -51,8 +54,12 @@ SELECT revision FROM enrichment_scan_progress WHERE mode = @mode FOR UPDATE;
 UPDATE enrichment_scan_progress SET cursor_value = @cursor_value, revision = revision + 1
 WHERE mode = @mode;
 
--- name: PendingEnrichmentPriority :one
-SELECT min(priority)::smallint FROM enrichment_pending WHERE shard = sqlc.arg(shard)::smallint;
+-- name: PendingEnrichmentLanePriority :one
+-- The most urgent priority one batch lane still has pending in the shard, or 0
+-- when that lane has nothing pending there.
+SELECT coalesce(min(priority), 0)::smallint FROM enrichment_pending
+WHERE shard = sqlc.arg(shard)::smallint
+  AND priority BETWEEN sqlc.arg(min_priority)::smallint AND sqlc.arg(max_priority)::smallint;
 
 -- name: LockEnrichmentShards :many
 SELECT shard, rows_pending, bytes_pending FROM enrichment_pending_shards
@@ -71,13 +78,15 @@ WHERE s.shard = delta.shard;
 SELECT coalesce(sum(rows_pending), 0)::bigint FROM enrichment_pending_shards;
 
 -- name: PendingEnrichmentBacklog :many
--- One row per shard holding pending work: its row count, its oldest admission
--- and the database's clock, so the age is measured on one clock. The table is
+-- One row per shard and batch lane holding pending work (rescore: admitted at
+-- the re-score wave's priorities): its row count, its oldest admission and
+-- the database's clock, so the age is measured on one clock. The table is
 -- bounded (64 shards x 512 rows), so the scan is small.
-SELECT shard, count(*)::bigint AS pending_rows,
+SELECT shard, (priority >= sqlc.arg(rescore_priority)::smallint)::boolean AS rescore,
+       count(*)::bigint AS pending_rows,
        min(first_admitted_at)::timestamptz AS oldest_admitted_at,
        now()::timestamptz AS read_at
-FROM enrichment_pending GROUP BY shard ORDER BY shard;
+FROM enrichment_pending GROUP BY shard, rescore ORDER BY shard, rescore;
 
 -- name: PendingEnrichmentFreshBacklog :one
 -- The change-driven part of the backlog: rows at the default priority (fresh

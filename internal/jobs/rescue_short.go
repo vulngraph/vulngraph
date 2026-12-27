@@ -22,8 +22,9 @@ import (
 // kind sooner than the rest; RunShortRescuer does, for these kinds only.
 // Every other kind keeps River's age.
 var shortRescueKinds = map[string]bool{
-	enrichwork.EnrichBatchArgs{}.Kind(): true, // a 5-minute batch: rescued after 11 minutes
-	SyncConnectorArgs{}.Kind():          true, // 40 minutes of execution: rescued after 46
+	enrichwork.EnrichBatchArgs{}.Kind():  true, // a 5-minute batch: rescued after 11 minutes
+	enrichwork.RescoreBatchArgs{}.Kind(): true, // the same batch on the re-score lane
+	SyncConnectorArgs{}.Kind():           true, // 40 minutes of execution: rescued after 46
 }
 
 // shortRescueAge is a short kind's rescue age: its execution budget, the

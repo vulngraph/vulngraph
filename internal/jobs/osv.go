@@ -60,13 +60,13 @@ type RefreshOSVArgs struct {
 
 func (RefreshOSVArgs) Kind() string { return "refresh_osv" }
 
-// InsertOpts puts the refresh on the enrich queue: it fans out over the whole
-// inventory, which would tie up the single LLM-bound respond worker for too
-// long. Singleton with 3 attempts (periodicSingletonOpts): the Postgres scan
+// InsertOpts puts the refresh on the advisories lane (queueAdvisories): a
+// whole-inventory pass of up to 45 minutes, which on the enrich lane was
+// deferred behind a re-score wave for hours. Singleton with 3 attempts (periodicSingletonOpts): the Postgres scan
 // cursor makes a retry resume rather than restart, and the daily tick is the
 // retry past that.
 func (RefreshOSVArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueEnrich, 3)
+	return periodicSingletonOpts(queueAdvisories, 3)
 }
 
 // Timeout overrides River's default 1-minute timeout. A full first-run scan of

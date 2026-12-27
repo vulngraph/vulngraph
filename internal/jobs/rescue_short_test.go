@@ -20,8 +20,9 @@ import (
 func TestRescueAgesPerKind(t *testing.T) {
 	mw := newCapacityMiddleware(nil)
 	want := map[string]time.Duration{
-		enrichwork.EnrichBatchArgs{}.Kind(): 11 * time.Minute,
-		SyncConnectorArgs{}.Kind():          46 * time.Minute,
+		enrichwork.EnrichBatchArgs{}.Kind():  11 * time.Minute,
+		enrichwork.RescoreBatchArgs{}.Kind(): 11 * time.Minute,
+		SyncConnectorArgs{}.Kind():           46 * time.Minute,
 	}
 	for kind, reg := range capacityJobKinds {
 		age, short := want[kind]

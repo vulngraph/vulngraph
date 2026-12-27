@@ -38,8 +38,10 @@ func TestReadmissionKeepsTheFirstAdmission(t *testing.T) {
 	newAt, _ := admittedAt(t, ctx, repo, "new")
 	require.True(t, newAt.After(first))
 
-	backlog, err := repo.Backlog(ctx)
+	lanes, err := repo.Backlog(ctx)
 	require.NoError(t, err)
+	require.Zero(t, lanes.Rescore.Rows, "the re-admission at the default priority took old onto the fresh lane")
+	backlog := lanes.Fresh
 	require.Equal(t, int64(2), backlog.Rows)
 	var dbNow time.Time
 	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT now()").Scan(&dbNow))
@@ -55,11 +57,31 @@ func TestReadmissionKeepsTheFirstAdmission(t *testing.T) {
 
 func TestBacklogOfAnEmptyTableIsMeasuredEmpty(t *testing.T) {
 	repo, _ := pendingStore(t)
-	backlog, err := repo.Backlog(t.Context())
+	lanes, err := repo.Backlog(t.Context())
 	require.NoError(t, err)
-	require.Zero(t, backlog.Rows)
-	require.Zero(t, backlog.OldestAge)
-	require.Empty(t, backlog.Shards)
+	for _, backlog := range []Backlog{lanes.Fresh, lanes.Rescore} {
+		require.Zero(t, backlog.Rows)
+		require.Zero(t, backlog.OldestAge)
+		require.Empty(t, backlog.Shards)
+	}
+}
+
+// Each lane's backlog counts only its own rows: a re-score wave nothing
+// drains yet is not the enrich lane's backlog, and its age is its own.
+func TestBacklogIsSplitByLane(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	repo, schema := pendingStore(t)
+	client := pendingClient(t, repo, schema, nil)
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "wave-1", Source: "s"}, {ID: "wave-2", Source: "s"}, {ID: "wave-3", Source: "s"}}, RescorePriority))
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "drift-1", Source: "s"}}, 2))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "change-1", Source: "s"}}, 1))
+	lanes, err := repo.Backlog(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), lanes.Fresh.Rows)
+	require.Equal(t, int64(3), lanes.Rescore.Rows)
+	require.Greater(t, lanes.Rescore.OldestAge, lanes.Fresh.OldestAge, "the wave waited longer, and only the wave's age shows it")
 }
 
 // A failed read is an error, never an empty Backlog.
@@ -140,9 +162,10 @@ func TestFirstAdmittedAtMigrationBackfillsPendingRows(t *testing.T) {
 	require.NoError(t, repo.pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE first_admitted_at IS NULL), count(*) FILTER (WHERE first_admitted_at < $1) FROM enrichment_pending", start).Scan(&nulls, &early))
 	require.Zero(t, nulls)
 	require.Zero(t, early)
-	backlog, err := repo.Backlog(ctx)
+	lanes, err := repo.Backlog(ctx)
 	require.NoError(t, err)
-	require.Equal(t, int64(3), backlog.Rows)
+	require.Equal(t, int64(2), lanes.Fresh.Rows)
+	require.Equal(t, int64(1), lanes.Rescore.Rows)
 
 	applyMigration(t, repo.pool, pendingMigrations[2], false)
 	applyMigration(t, repo.pool, pendingMigrations[2], true)

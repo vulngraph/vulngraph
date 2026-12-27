@@ -114,6 +114,12 @@ type Backlog struct {
 	Shards []ShardBacklog
 }
 
+// LaneBacklogs is the pending work of each batch lane at one read: Fresh is
+// what the enrich lane drains, Rescore what the re-score wave's lane drains.
+type LaneBacklogs struct {
+	Fresh, Rescore Backlog
+}
+
 // shardBacklog measures one shard: the age runs from its oldest first
 // admission to readAt. A clock step that puts the admission after the read is
 // clamped to zero rather than reported as a negative wait.

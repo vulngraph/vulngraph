@@ -163,7 +163,7 @@ worker:
 # builds and serves its own copy of the graph from ClickHouse and refreshes it
 # when a correlate sweep asks, so a rolling update or one pod's crash leaves
 # the graph up. With it on, the worker holds no graph (GRAPH_LANES
-# control,sync,enrich,respond) and reads it over the RPC, graph-engine-internal
+# control,sync,enrich,respond,reenrich_bulk) and reads it over the RPC, graph-engine-internal
 # routes to the ready engine pods, the graph-engine claim is not created, and
 # worker.replicas may exceed 1. Needs graphEngine.enabled. Each pod keeps its
 # snapshot on /tmp, so set GRAPH_SNAPSHOT_S3_BUCKET (and its role) in

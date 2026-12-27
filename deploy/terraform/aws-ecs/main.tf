@@ -40,7 +40,7 @@ locals {
   # Where the graph runs. By default in the worker; with engine_service_enabled in the engine service, and the
   # worker takes every other lane and reads the graph over Service Connect.
   worker_graph_env = var.engine_service_enabled ? [
-    { name = "GRAPH_LANES", value = "control,sync,enrich,respond" },
+    { name = "GRAPH_LANES", value = "control,sync,enrich,respond,reenrich_bulk" },
     { name = "GRAPH_RPC_URL", value = local.rpc_url },
     ] : [
     { name = "GRAPH_RPC_PORT", value = tostring(local.rpc_port) },

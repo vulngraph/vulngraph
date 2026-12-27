@@ -379,7 +379,9 @@ func verifyMixedScoring(t *testing.T, ctx context.Context, pool *pgxpool.Pool, c
 	river.AddWorker(workers, &BaseImageWorker{assets: inv, findings: findings})
 	river.AddWorker(workers, &KEVWorker{})
 	addRescueOnlyWorkers(workers)
-	queues := map[string]river.QueueConfig{queueEnrich: queueConfig(queueEnrich), queueFeeds: queueConfig(queueFeeds)}
+	// refresh_vm_vuln and refresh_base_images run on the advisories lane.
+	queues := map[string]river.QueueConfig{queueEnrich: queueConfig(queueEnrich), queueFeeds: queueConfig(queueFeeds),
+		queueAdvisories: queueConfig(queueAdvisories)}
 	queue, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Workers: workers, Queues: queues})
 	require.NoError(t, err)
 	require.NoError(t, queue.Start(ctx))
@@ -391,7 +393,7 @@ func verifyMixedScoring(t *testing.T, ctx context.Context, pool *pgxpool.Pool, c
 	deadline := time.Now().Add(10 * time.Minute)
 	for {
 		var pending, failed int
-		err := pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state <> 'completed'), count(*) FILTER (WHERE cardinality(errors)>0) FROM river_job WHERE queue=ANY($1)", []string{queueEnrich, queueFeeds}).Scan(&pending, &failed)
+		err := pool.QueryRow(ctx, "SELECT count(*) FILTER (WHERE state <> 'completed'), count(*) FILTER (WHERE cardinality(errors)>0) FROM river_job WHERE queue=ANY($1)", []string{queueEnrich, queueFeeds, queueAdvisories}).Scan(&pending, &failed)
 		require.NoError(t, err)
 		require.Zero(t, failed)
 		if pending == 0 {

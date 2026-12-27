@@ -43,11 +43,14 @@ func TestEnrichPendingUnknownEmitsNothing(t *testing.T) {
 func TestEnrichPendingExportsTheReading(t *testing.T) {
 	m := New()
 	m.RegisterEnrichPending(func() (EnrichPendingStat, bool) {
-		return EnrichPendingStat{Rows: 12, OldestSeconds: 90, Shards: []EnrichPendingShardStat{{Shard: 5, Rows: 12, OldestSeconds: 90}}}, true
+		return EnrichPendingStat{Rows: 12, OldestSeconds: 90, Shards: []EnrichPendingShardStat{{Shard: 5, Rows: 12, OldestSeconds: 90}},
+			RescoreRows: 4000, RescoreOldestSeconds: 7200}, true
 	})
 	m.ObserveMetricsPublishFailure("cloudwatch")
 	got := gatheredValues(t, m)
-	require.Equal(t, 12.0, got["graph_enrich_pending_rows"])
+	require.Equal(t, 12.0, got["graph_enrich_pending_rows"], "the enrich lane alone, not the wave")
+	require.Equal(t, 4000.0, got["graph_reenrich_bulk_pending_rows"])
+	require.Equal(t, 7200.0, got["graph_reenrich_bulk_pending_oldest_seconds"])
 	require.Equal(t, 90.0, got["graph_enrich_pending_oldest_seconds"])
 	require.Equal(t, 12.0, got["graph_enrich_pending_shard_rows{shard=5}"])
 	require.Equal(t, 90.0, got["graph_enrich_pending_shard_oldest_seconds{shard=5}"])

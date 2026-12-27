@@ -128,6 +128,15 @@ A worker started before its migrations have run waits, logging `waiting for migr
 job`, and starts by itself once they have; see [Upgrades](../../../docs/production-checklist.md#11-upgrades).
 Rolling the image back does not roll the schema back: restore the backups to go back.
 
+**Lanes and image order.** With `engine_service_enabled`, the module sets the worker's
+`GRAPH_LANES` (`control,sync,enrich,respond,reenrich_bulk`) and its `image_digest` in the same task
+definition, so one apply moves both. Do not apply this module version while pinning an `image_digest`
+older than the release that added `reenrich_bulk`: that binary refuses the lane name and the worker stops
+at startup. If you split the worker into services of your own, deploy the new image first and then add
+`reenrich_bulk` to one service's `GRAPH_LANES`; until a service takes it the re-score wave waits (fresh
+enrichment is unaffected) and `GraphJobQueueWedged` names the lane
+([Lanes](../../../docs/architecture-scaling.md#lanes)).
+
 ## Sizing
 
 There is no size table per estate: none has been measured. Start from the defaults and watch the worker's
@@ -169,7 +178,7 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
   so give it subnets in two zones.
 - **Service Connect**: the engine service publishes `graph-engine-internal:8090`, the name serve and the
   worker already use, and the worker stops publishing it. The worker runs
-  `GRAPH_LANES=control,sync,enrich,respond` and reads the graph over the RPC.
+  `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk` and reads the graph over the RPC.
 - **Identity**: engine tasks use the worker's task role and security group, because the internal RPC
   also serves serve's live AWS reads (connector roles trust the worker's identity) and the role holds the
   snapshot bucket grant. A security group rule lets the worker reach the engine tasks on 8090.

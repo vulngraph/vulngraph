@@ -139,7 +139,7 @@ func TestPipelineSoak(t *testing.T) {
 		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, refresh: syncRequester{syncGraph}})
 		river.AddWorker(workers, &EngineRebuildWorker{refresh: trackedRefreshFn(syncGraph)})
 		// A sync that writes new packages schedules a prompt refresh_osv on the
-		// enrich queue. The feed is off, as under OFFLINE_MODE: a nil querier
+		// advisories queue. The feed is off, as under OFFLINE_MODE: a nil querier
 		// completes the job as a no-op instead of calling OSV.
 		river.AddWorker(workers, &OSVWorker{assets: inv, findings: findings, pool: pool})
 		requireSoakWorksItsQueues(t, addRescueOnlyWorkers(workers))

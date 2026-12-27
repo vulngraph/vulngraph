@@ -258,6 +258,14 @@ version regardless of chart changes with `image.tag: v0.1.0` in your values
 file, or track the rolling main-branch build with `image.tag: edge`. Every
 release is tagged both `vX.Y.Z` and `X.Y.Z`.
 
+With `engine.enabled`, the worker runs `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk`. An
+image older than the release that added `reenrich_bulk` refuses that lane and the worker stops at
+startup, so upgrade the image with the chart (the default) and do not pin an older `image.tag` against
+this chart version. A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
+that takes `reenrich_bulk` once the new image runs; until one does, the re-score wave waits, fresh
+enrichment continues and `GraphJobQueueWedged` names the lane
+([Lanes](../docs/architecture-scaling.md#lanes)).
+
 Running your own fork, or want a specific commit? Build your own image —
 it's self-contained, with no external registry dependency and nothing to
 pre-stage: the binary is pure Go, built with `CGO_ENABLED=0`:
@@ -671,8 +679,10 @@ once a minute:
 | `QueueOldestAvailableSeconds` | `Queue` | Seconds | How long the oldest job ready to run on that River queue has waited; 0 when none is waiting |
 | `QueueAvailable` | `Queue` | Count | Jobs ready to run on that queue |
 | `QueueRunning` | `Queue` | Count | Jobs running on that queue |
-| `EnrichPendingRows` | none | Count | Findings waiting in `enrichment_pending` for batch scoring |
+| `EnrichPendingRows` | none | Count | Findings waiting in `enrichment_pending` for change-driven batch scoring: the `enrich` lane alone, the backlog the enrich pool drains |
 | `EnrichOldestPendingSeconds` | none | Seconds | How long the oldest of them has waited since it was first admitted (a re-admission keeps the first time) |
+| `ReenrichBulkPendingRows` | none | Count | Findings waiting for the re-score wave, on the `reenrich_bulk` lane; only a worker consuming that lane drains them |
+| `ReenrichBulkOldestPendingSeconds` | none | Seconds | How long the oldest wave row has waited since it was first admitted |
 
 Every queue the worker knows is sent each minute, so an idle queue reads 0.
 A failed database read sends **nothing** for that round's affected metrics, never a 0:
@@ -683,7 +693,8 @@ rounds are counted in `graph_metrics_publish_failures_total{source}`
 
 The same readings are on `/metrics` when `METRICS_PORT` is set:
 `graph_river_queue_oldest_available_seconds` and `graph_river_queue_depth`
-(already there), `graph_enrich_pending_rows`, `graph_enrich_pending_oldest_seconds`
+(already there), `graph_enrich_pending_rows`, `graph_enrich_pending_oldest_seconds`,
+`graph_reenrich_bulk_pending_rows`, `graph_reenrich_bulk_pending_oldest_seconds`
 and, per shard, `graph_enrich_pending_shard_rows` and
 `graph_enrich_pending_shard_oldest_seconds`. With neither variable set, the
 publisher does not run. Unset, nothing is sent to AWS (Docker Compose, Helm,

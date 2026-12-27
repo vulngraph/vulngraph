@@ -84,11 +84,20 @@ func groupInputs(inputs []Input, priority int) (map[int16][]Input, error) {
 	return groups, nil
 }
 
+// Page is the shard's next page on the change-driven lane.
 func (r *Repo) Page(ctx context.Context, shard int16) ([]Pending, error) {
+	return r.LanePage(ctx, shard, FreshLane)
+}
+
+// LanePage is the shard's next page on lane: only the rows admitted at that
+// lane's priorities, most urgent first.
+func (r *Repo) LanePage(ctx context.Context, shard int16, lane Lane) ([]Pending, error) {
 	if shard < 0 || shard >= Shards {
 		return nil, fmt.Errorf("Page: invalid shard")
 	}
-	rows, err := sqlcgen.New(r.pool).PendingEnrichmentPage(ctx, sqlcgen.PendingEnrichmentPageParams{Shard: shard, PageLimit: PageRows})
+	lowest, highest := lane.priorities()
+	rows, err := sqlcgen.New(r.pool).PendingEnrichmentPage(ctx, sqlcgen.PendingEnrichmentPageParams{
+		Shard: shard, MinPriority: lowest, MaxPriority: highest, PageLimit: PageRows})
 	if err != nil {
 		return nil, fmt.Errorf("Page: %w", err)
 	}
@@ -107,13 +116,16 @@ func (r *Repo) Page(ctx context.Context, shard int16) ([]Pending, error) {
 // job completion shares the shard lock and commit with the delete, so a producer
 // either wakes the still-running job or inserts its successor after completion.
 // ClickHouse writes are outside this transaction: retries remain at least once.
-func (r *Repo) Ack(ctx context.Context, job *river.Job[EnrichBatchArgs], page []Pending) (bool, error) {
-	if len(page) > PageRows || job.Args.Shard < 0 || job.Args.Shard >= Shards {
+// The job is done when its lane has nothing left in the shard; the other
+// lane's rows there are its own job's.
+func Ack[T BatchArgs](ctx context.Context, r *Repo, job *river.Job[T], page []Pending) (bool, error) {
+	shard, lane := job.Args.batch()
+	if len(page) > PageRows || shard < 0 || shard >= Shards {
 		return false, fmt.Errorf("Ack: invalid page or shard")
 	}
 	ids, revisions := make([]string, len(page)), make([]int64, len(page))
 	for i, row := range page {
-		if row.ID == "" || shardFor(row.ID) != job.Args.Shard {
+		if row.ID == "" || shardFor(row.ID) != shard {
 			return false, fmt.Errorf("Ack: mismatched finding")
 		}
 		ids[i], revisions[i] = row.ID, row.Revision
@@ -124,11 +136,10 @@ func (r *Repo) Ack(ctx context.Context, job *river.Job[EnrichBatchArgs], page []
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Commit or rollback owns this transaction.
 	q := sqlcgen.New(tx)
-	state, err := q.LockEnrichmentShard(ctx, job.Args.Shard)
-	if err != nil {
+	if _, err := q.LockEnrichmentShard(ctx, shard); err != nil {
 		return false, fmt.Errorf("Ack: lock: %w", err)
 	}
-	deleted, err := q.AckPendingEnrichment(ctx, sqlcgen.AckPendingEnrichmentParams{Shard: job.Args.Shard, Ids: ids, Revisions: revisions})
+	deleted, err := q.AckPendingEnrichment(ctx, sqlcgen.AckPendingEnrichmentParams{Shard: shard, Ids: ids, Revisions: revisions})
 	if err != nil {
 		return false, fmt.Errorf("Ack: delete: %w", err)
 	}
@@ -136,10 +147,13 @@ func (r *Repo) Ack(ctx context.Context, job *river.Job[EnrichBatchArgs], page []
 	for _, row := range deleted {
 		bytes += len(row.FindingID) + len(row.Source)
 	}
-	if err := q.AdjustEnrichmentShard(ctx, sqlcgen.AdjustEnrichmentShardParams{Shard: job.Args.Shard, RowsDelta: -int32(len(deleted)), BytesDelta: -int32(bytes)}); err != nil {
+	if err := q.AdjustEnrichmentShard(ctx, sqlcgen.AdjustEnrichmentShardParams{Shard: shard, RowsDelta: -int32(len(deleted)), BytesDelta: -int32(bytes)}); err != nil {
 		return false, fmt.Errorf("Ack: accounting: %w", err)
 	}
-	done := int(state.RowsPending) == len(deleted)
+	done, err := laneDone(ctx, q, shard, lane)
+	if err != nil {
+		return false, fmt.Errorf("Ack: %w", err)
+	}
 	if done {
 		if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
 			return false, fmt.Errorf("Ack: complete job: %w", err)
@@ -173,11 +187,11 @@ func (r *Repo) Wake(ctx context.Context, client *river.Client[pgx.Tx]) error {
 		if state.RowsPending == 0 {
 			continue
 		}
-		priority, e := q.PendingEnrichmentPriority(ctx, shard)
+		wake, e := shardWakeups(ctx, q, shard)
 		if e != nil {
-			return fmt.Errorf("Wake: priority: %w", e)
+			return fmt.Errorf("Wake: %w", e)
 		}
-		params = append(params, river.InsertManyParams{Args: EnrichBatchArgs{Shard: shard}, InsertOpts: &river.InsertOpts{Priority: int(priority)}})
+		params = append(params, wake...)
 	}
 	if err := ensureWakeups(ctx, tx, client, params); err != nil {
 		return err

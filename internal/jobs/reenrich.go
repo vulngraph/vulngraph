@@ -200,6 +200,17 @@ type ReenrichWorker struct {
 	// pending replaces the enrichwork repo the middleware puts in the context,
 	// so tests can drive batch mode without Postgres. Nil in production.
 	pending func(context.Context) reenrichPending
+	// waveLane reads whether any process consumes the re-score wave's lane;
+	// nil reads River's queue records.
+	waveLane func(context.Context) laneConsumption
+}
+
+// waveLaneConsumption is whether any process works the re-score wave's lane.
+func (w *ReenrichWorker) waveLaneConsumption(ctx context.Context) laneConsumption {
+	if w.waveLane != nil {
+		return w.waveLane(ctx)
+	}
+	return readLaneConsumption(ctx, riverQueueRecords(ctx), queueReenrichBulk, w.now())
 }
 
 func (w *ReenrichWorker) Timeout(_ *river.Job[ReenrichAllArgs]) time.Duration {
@@ -261,8 +272,9 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 		return nil, nil
 	}
 	if args.Skips >= reenrichMaxSkips {
-		logger.Error().Int("round", round).Int("skips", args.Skips).Time("cutoff", cutoff).
-			Msg("reenrich: enrich queue has been saturated for hours — pass abandoned, corpus NOT fully reprocessed")
+		logger.Error().Int("round", round).Int("skips", args.Skips).Time("cutoff", cutoff).Str("lane", queueReenrichBulk).
+			Msg("reenrich: the pending enrichment backlog has been at its ceiling for hours while the reenrich_bulk lane " +
+				"is consumed — pass abandoned, corpus NOT fully reprocessed")
 		return nil, nil
 	}
 
@@ -276,6 +288,18 @@ func (w *ReenrichWorker) round(ctx context.Context, args ReenrichAllArgs) (*Reen
 	urgent := !args.Corpus && !args.StaleWalk
 	if queue != nil && !urgent {
 		depth, derr := queue.depth(ctx, reenrichQueueCeiling)
+		if derr == nil && depth >= reenrichQueueCeiling && w.waveLaneConsumption(ctx) == laneUnconsumed {
+			// Nothing drains the wave: no process consumes its lane yet (a
+			// split deployment whose GRAPH_LANES does not name it). That is a
+			// deployment waiting to be completed, not a saturated queue, so
+			// the round waits without counting towards abandoning the pass.
+			logger.Warn().Str("lane", queueReenrichBulk).Int("queue_depth", depth).Int("round", round).
+				Msg("reenrich: no worker consumes the reenrich_bulk lane — the pass waits until one does " +
+					"(add reenrich_bulk to a worker's GRAPH_LANES); fresh enrichment is unaffected")
+			next := nextRound(args, cutoff, true, args.AfterID)
+			next.Skips = args.Skips
+			return &next, nil
+		}
 		if derr != nil || depth >= reenrichQueueCeiling {
 			logger.Warn().Int("queue_depth", depth).Int("round", round).Int("skips", args.Skips).Err(derr).
 				Msg("reenrich: enrich queue too deep — skipping this round, will retry")

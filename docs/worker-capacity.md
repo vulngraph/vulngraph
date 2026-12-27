@@ -83,8 +83,11 @@ The initial light-job ceilings are up to four syncs and two enrichment-class job
 per measured CPU, capped at the existing 20/10 worker limits. Decisions (`decide`)
 are light work with their own slot count under the enrichment ceiling, so the many
 enrichment-class kinds cannot keep them waiting; the respond queue runs one at a
-time anyway. They still wait for a heavy phase that is draining, so that phase's
-replacement fits. CPU tuning uses a
+time anyway. A re-score wave's batches (`reenrich_batch`, the `rescore` class) have
+their own slot count the same way, so on a worker that consumes both the `enrich` and
+`reenrich_bulk` lanes the wave never takes a change-driven enrichment slot (the `reenrich_bulk`
+lane itself runs two at a time); the memory marks still apply to both. Decisions and wave
+batches still wait for a heavy phase that is draining, so that phase's replacement fits. CPU tuning uses a
 five-second observation window. The queues retain their configured maxima; the
 controller admits fewer executions when needed. Missing CPU readings retain
 conservative limits and report unavailable telemetry, not measured CPU pressure.

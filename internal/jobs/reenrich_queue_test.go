@@ -55,8 +55,11 @@ func batchCtx(t *testing.T) context.Context {
 	return rivertest.WorkContext(t.Context(), client)
 }
 
+// batchWorker drives batch mode with a consumed reenrich_bulk lane; the
+// River client batchCtx gives a worker has no database to read it from.
 func batchWorker(pager reenrichPager, pending *fakePending) *ReenrichWorker {
-	return &ReenrichWorker{findings: pager, cache: &fakeMarker{}, pending: func(context.Context) reenrichPending { return pending }}
+	return &ReenrichWorker{findings: pager, cache: &fakeMarker{}, pending: func(context.Context) reenrichPending { return pending },
+		waveLane: func(context.Context) laneConsumption { return laneConsumed }}
 }
 
 func corpusRound(afterID string) ReenrichAllArgs {

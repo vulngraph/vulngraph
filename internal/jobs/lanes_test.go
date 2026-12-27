@@ -72,10 +72,11 @@ func TestUnsetLanesKeepTodaysClient(t *testing.T) {
 // presets together cover every queue once: a split topology strands nothing.
 func TestEachPresetConsumesExactlyItsQueues(t *testing.T) {
 	want := map[string][]string{
-		"engine":  {queueGraph},
-		"sync":    {queueSync},
-		"enrich":  {queueEnrich},
-		"respond": {queueRespond},
+		"engine":        {queueGraph},
+		"sync":          {queueSync, queueAdvisories},
+		"enrich":        {queueEnrich},
+		"respond":       {queueRespond},
+		"reenrich_bulk": {queueReenrichBulk},
 		// Pinned on purpose: a new queue lands in control unless a preset claims
 		// it, and that choice should show up in this diff.
 		"control": {
@@ -111,7 +112,7 @@ func TestEachPresetConsumesExactlyItsQueues(t *testing.T) {
 // left to its rescue-only stub would be fetched and handed back by a process
 // that can never run it.
 func TestEveryPresetWorksEveryKindOnItsLanes(t *testing.T) {
-	for _, setting := range []string{"", laneAll, lanePresetControl, "engine", "sync", "enrich", "respond"} {
+	for _, setting := range []string{"", laneAll, lanePresetControl, "engine", "sync", "enrich", "respond", "reenrich_bulk", "sync,reenrich_bulk"} {
 		for name, scanDisabled := range map[string]bool{"scanner separate": true, "all-in-one": false} {
 			t.Run(setting+"/"+name, func(t *testing.T) {
 				workers := river.NewWorkers()
@@ -144,6 +145,7 @@ func TestOnlyControlProcessesLeadAndRunPeriodics(t *testing.T) {
 		"sync":                       false,
 		"enrich":                     false,
 		"respond":                    false,
+		"reenrich_bulk":              false,
 		"sync,enrich,respond,engine": false,
 		"correlate":                  false,
 		"correlate,maintain,feeds":   false,
@@ -175,6 +177,7 @@ func TestOnlyEngineProcessesAdmitNoWork(t *testing.T) {
 		"sync":           true,
 		"enrich":         true,
 		"respond":        true,
+		"reenrich_bulk":  true,
 		"control,engine": true,
 		"engine":         false,
 		"graph":          false,
@@ -191,7 +194,7 @@ func TestOnlyEngineProcessesAdmitNoWork(t *testing.T) {
 func TestLaneListsCombine(t *testing.T) {
 	lanes, err := ParseLanes(" Sync , ENRICH,graph,, ")
 	require.NoError(t, err)
-	assert.Equal(t, []string{queueEnrich, queueGraph, queueSync}, lanes.Queues())
+	assert.Equal(t, []string{queueAdvisories, queueEnrich, queueGraph, queueSync}, lanes.Queues())
 	assert.Equal(t, "Sync , ENRICH,graph,,", lanes.Setting())
 	assert.False(t, lanes.Electable())
 }
@@ -326,7 +329,7 @@ func TestNewClientAcceptsEveryRole(t *testing.T) {
 	pool, err := pgxpool.New(context.Background(), "postgres://placeholder:placeholder@127.0.0.1:1/placeholder")
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	for _, setting := range []string{"", "all", "control", "engine", "sync", "enrich", "respond", "control,engine"} {
+	for _, setting := range []string{"", "all", "control", "engine", "sync", "enrich", "respond", "reenrich_bulk", "control,engine"} {
 		t.Run(setting, func(t *testing.T) {
 			lanes, err := ParseLanes(setting)
 			require.NoError(t, err)

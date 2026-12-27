@@ -24,18 +24,25 @@ func (r *Repo) Depth(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
-// Backlog reads every shard's pending rows and oldest admission age. Any
-// error returns no Backlog, so a failed read never reads as an empty queue.
-func (r *Repo) Backlog(ctx context.Context) (Backlog, error) {
-	rows, err := sqlcgen.New(r.pool).PendingEnrichmentBacklog(ctx)
+// Backlog reads every shard's pending rows and oldest admission age, per
+// batch lane: the enrich pool drains only the fresh lane, so a re-score wave
+// nothing consumes yet must not read as its backlog. Any error returns no
+// LaneBacklogs, so a failed read never reads as an empty queue.
+func (r *Repo) Backlog(ctx context.Context) (LaneBacklogs, error) {
+	rows, err := sqlcgen.New(r.pool).PendingEnrichmentBacklog(ctx, RescorePriority)
 	if err != nil {
-		return Backlog{}, fmt.Errorf("Backlog: %w", err)
+		return LaneBacklogs{}, fmt.Errorf("Backlog: %w", err)
 	}
-	shards := make([]ShardBacklog, 0, len(rows))
+	var fresh, rescore []ShardBacklog
 	for _, row := range rows {
-		shards = append(shards, shardBacklog(row.Shard, row.PendingRows, row.OldestAdmittedAt, row.ReadAt))
+		shard := shardBacklog(row.Shard, row.PendingRows, row.OldestAdmittedAt, row.ReadAt)
+		if row.Rescore {
+			rescore = append(rescore, shard)
+		} else {
+			fresh = append(fresh, shard)
+		}
 	}
-	return newBacklog(shards), nil
+	return LaneBacklogs{Fresh: newBacklog(fresh), Rescore: newBacklog(rescore)}, nil
 }
 
 // FreshBacklog reads the change-driven part of the backlog: the rows at the

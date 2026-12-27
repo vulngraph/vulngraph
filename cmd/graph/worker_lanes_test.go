@@ -66,6 +66,27 @@ func TestWorkerLanesDefaultToAll(t *testing.T) {
 	require.Equal(t, "all", lanes.Setting())
 }
 
+// The sync pool takes the advisory refreshes with its preset, and the re-score
+// wave is a lane of its own that no enrich worker takes.
+func TestWorkerLanesPlaceTheBulkLanes(t *testing.T) {
+	for setting, want := range map[string][]string{
+		"sync":               {"advisories", "sync"},
+		"enrich":             {"enrich"},
+		"reenrich_bulk":      {"reenrich_bulk"},
+		"sync,reenrich_bulk": {"advisories", "reenrich_bulk", "sync"},
+	} {
+		lanes, err := workerLanes(t.Context(), func(key string) string {
+			if key == "GRAPH_LANES" {
+				return setting
+			}
+			return ""
+		})
+		require.NoError(t, err, setting)
+		require.Equal(t, want, lanes.Queues(), setting)
+		require.False(t, lanes.Electable(), setting)
+	}
+}
+
 // A process that cannot lead River boots straight through with no leader and
 // no reachable database: an engine task that waited for a leader here kept
 // its graph RPC and liveness route closed, and exited after ten minutes.

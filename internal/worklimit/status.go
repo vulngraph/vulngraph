@@ -25,7 +25,11 @@ const (
 	// and holds little memory. It counts against its own slot limit, so the
 	// many enrichment-class kinds cannot keep it waiting, and charges a
 	// smaller allowance than other light work.
-	Decide    Class = "decide"
+	Decide Class = "decide"
+	// Rescore is a re-score wave's batch: light work like Enrich, counted
+	// against its own slot limit, so a wave sharing a process with
+	// change-driven enrichment never takes one of that work's slots.
+	Rescore   Class = "rescore"
 	Correlate Class = "correlate"
 	Graph     Class = "graph"
 	Bulk      Class = "bulk"

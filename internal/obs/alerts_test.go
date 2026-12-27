@@ -550,7 +550,12 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_enrich_pending_oldest_seconds":       true,
 		"graph_enrich_pending_shard_rows":           true,
 		"graph_enrich_pending_shard_oldest_seconds": true,
-		"graph_metrics_publish_failures_total":      true,
+		// The re-score wave's own pending backlog: a wave is budgeted to take
+		// hours, and an unconsumed reenrich_bulk lane is paged through
+		// GraphJobQueueWedged on its batch wakeups.
+		"graph_reenrich_bulk_pending_rows":           true,
+		"graph_reenrich_bulk_pending_oldest_seconds": true,
+		"graph_metrics_publish_failures_total":       true,
 		// The logic re-enrichment pass's progress (metrics_reenrich.go). A
 		// pass is budgeted to take hours, so a large stale count is normal
 		// after a bump; an abandoned pass logs at error level, and the stale
@@ -1062,4 +1067,27 @@ func TestAlertRulesReferenceOnlyKnownExternalMetrics(t *testing.T) {
 		require.Truef(t, seen[name],
 			"knownExternalMetrics[%q] is no longer referenced by any rule — remove it or the allowlist is lying about what this file depends on", name)
 	}
+}
+
+// An unconsumed lane (a split deployment whose GRAPH_LANES names no worker for
+// reenrich_bulk or advisories) leaves its jobs available forever. The wedged
+// queue alert is what pages for it, so it must cover every queue and say which
+// lane to add where.
+func TestQueueWedgedAlertNamesAnUnconsumedLane(t *testing.T) {
+	var expr string
+	var annotations map[string]string
+	for _, g := range loadAlertRules(t).Groups {
+		for _, r := range g.Rules {
+			if r.Alert == "GraphJobQueueWedged" {
+				expr, annotations = r.Expr, r.Annotations
+			}
+		}
+	}
+	require.NotEmpty(t, expr, "GraphJobQueueWedged must exist")
+	require.Contains(t, expr, "max by (namespace, queue)", "the alert is per queue")
+	require.NotContains(t, expr, "queue=", "no queue may be filtered out: an unconsumed lane is exactly what it catches")
+	require.NotContains(t, expr, "queue!", "no queue may be filtered out: an unconsumed lane is exactly what it catches")
+	require.Contains(t, annotations["summary"], "{{ $labels.queue }}", "the page names the lane")
+	require.Contains(t, annotations["description"], "GRAPH_LANES")
+	require.Contains(t, annotations["description"], "reenrich_bulk")
 }

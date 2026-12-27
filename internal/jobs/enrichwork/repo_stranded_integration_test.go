@@ -30,6 +30,7 @@ func strandedClient(t *testing.T, repo *Repo, schema string) *river.Client[pgx.T
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &legacyForwardWorker{repo: repo})
 	river.AddWorker(workers, &Worker{Repo: repo})
+	river.AddWorker(workers, &RescoreWorker{Repo: repo})
 	client, err := river.NewClient(riverpgxv5.New(repo.pool), &river.Config{Schema: schema, Workers: workers, Queues: map[string]river.QueueConfig{"enrich": {MaxWorkers: 1}}})
 	require.NoError(t, err)
 	return client
@@ -155,7 +156,7 @@ func TestForwardStrandedAdmitsEveryShardWithRoomPastAFullOne(t *testing.T) {
 	// The batch worker drains the shard; the next run forwards what was left.
 	page, err := repo.Page(ctx, 0)
 	require.NoError(t, err)
-	done, err := repo.Ack(ctx, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: 0}}, page)
+	done, err := Ack(ctx, repo, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: 0}}, page)
 	require.NoError(t, err)
 	require.False(t, done)
 	got, err = repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)

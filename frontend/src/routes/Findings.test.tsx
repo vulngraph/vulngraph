@@ -536,7 +536,7 @@ test("a truncated All view says at least, not an exact count", async () => {
 
   renderApp("/investigate/findings?view=all");
   const line = (await screen.findByText(/needs? attention/)).closest("span")!;
-  expect(line.textContent).toMatch(/^at least 1 issue needs attention · showing the top 1 of 8710 checks by score$/);
+  expect(line.textContent).toMatch(/^at least 1 issue needs attention · showing the top 1 of 8,710 checks by score$/);
 });
 
 test("search is written to the URL, so the views read it back from there", async () => {
@@ -817,6 +817,49 @@ test("a band=monitor link lists the monitor band and the tile's count", async ()
   expect(await screen.findByText("108,799")).toBeInTheDocument();
   expect(screen.queryByText(/0 matching/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Monitor" }).className).toContain("bg-surface-3");
+});
+
+// The monitor band's read is capped at the top checks, but the server counts
+// them all: the line names that total, not "at least" the capped page, and
+// reads as a sentence.
+test("a truncated monitor band names the known issue total", async () => {
+  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [monitor], total_checks: 28182, truncated: true })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json({ total: 108700, by_severity: {}, by_band: { monitor: 108663 } })),
+  );
+  renderApp("/investigate/findings?view=all&band=monitor");
+  const line = (await screen.findByText(/lower-risk/)).closest("span")!.parentElement!;
+  expect(line.textContent).toBe("108,663 lower-risk findings (monitor) across 28,182 issues · showing the top 1 by score");
+});
+
+test("a truncated monitor band with no total says at least", async () => {
+  const monitor = { ...sampleCluster, check_id: "aws-low-1", title: "Low-signal check", worst_band: "monitor", max_score: 20 };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [monitor], truncated: true })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json({ total: 108700, by_severity: {}, by_band: { monitor: 108663 } })),
+  );
+  renderApp("/investigate/findings?view=all&band=monitor");
+  const line = (await screen.findByText(/lower-risk/)).closest("span")!.parentElement!;
+  expect(line.textContent).toBe("108,663 lower-risk findings (monitor) across at least 1 issue · showing the top 1 by score");
+});
+
+// A band the browser filters (high) cannot use the server's total, which
+// counts every band: the count stays a floor.
+test("a truncated high band stays a floor", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/clusters", () => HttpResponse.json({ items: [sampleCluster], total_checks: 28182, truncated: true })),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+  );
+  renderApp("/investigate/findings?view=all&band=high");
+  const line = (await screen.findByText(/needs? attention/)).closest("span")!;
+  expect(line.textContent).toBe("at least 1 issue needs attention · showing the top 1 of 28,182 checks by score");
 });
 
 // The server refuses a one-character search (it would match nearly every

@@ -318,7 +318,7 @@ type soakReport struct {
 	ReadError      string                 `json:"first_read_error,omitempty"`
 }
 
-var soakQueues = []string{queueSync, queueEnrich, queueCorrelate, queueGraph}
+var soakQueues = []string{queueSync, queueAdvisories, queueEnrich, queueReenrichBulk, queueCorrelate, queueGraph}
 
 // soakUnproducedKinds are the kinds on soakQueues the soak has no real worker
 // for, each because nothing the soak runs enqueues it: its client schedules no

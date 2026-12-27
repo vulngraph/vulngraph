@@ -228,6 +228,7 @@ export type DriftViewEvent = Schemas["DriftViewEvent"];
 export type DriftFacet = Schemas["DriftFacet"];
 export type DriftMute = Schemas["DriftMute"];
 export type DriftMuteRequest = Schemas["DriftMuteRequest"];
+export type DriftMutePreview = Schemas["DriftMutePreview"];
 export type Asset = Schemas["Asset"];
 export type AssetPage = Schemas["AssetPage"];
 export type AssetRow = Schemas["AssetRow"];

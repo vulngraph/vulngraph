@@ -3,8 +3,8 @@
 -- that view only: findings, scores, alerts and the estate overview never read
 -- this table, and the view counts what each rule hides. '' in kind, provider,
 -- account_id, region or name_pattern matches any value; name_pattern is a
--- glob ("*" is any run) matched against the asset's name. expires_at NULL
--- never expires.
+-- pattern matched word by word against the asset's name (asset.PatternCovers).
+-- Every rule expires (at most 365 days out).
 CREATE TABLE drift_mutes (
     id           uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     kind         text        NOT NULL DEFAULT '',
@@ -16,7 +16,7 @@ CREATE TABLE drift_mutes (
     reason       text        NOT NULL DEFAULT '',
     created_by   text        NOT NULL,
     created_at   timestamptz NOT NULL DEFAULT now(),
-    expires_at   timestamptz
+    expires_at   timestamptz NOT NULL
 );
 
 -- +goose Down

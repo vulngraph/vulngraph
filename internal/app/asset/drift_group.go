@@ -127,19 +127,17 @@ func NamePattern(name string) string {
 	return strings.Join(collapseWild(parts), "")
 }
 
-// PatternMatches reports whether name matches a pattern, where "*" stands for
-// any run of characters (none included) and every other character for
-// itself. A mute stores a pattern and is matched against names this way, so
-// it keeps hiding the same names whatever else a later window holds.
-func PatternMatches(pattern, name string) bool {
+// wordGlob reports whether one word matches a pattern word, where "*" stands
+// for any run of characters (none included).
+func wordGlob(pattern, word string) bool {
 	p, n := 0, 0
 	star, mark := -1, 0
-	for n < len(name) {
+	for n < len(word) {
 		switch {
 		case p < len(pattern) && pattern[p] == '*':
 			star, mark = p, n
 			p++
-		case p < len(pattern) && pattern[p] == name[n]:
+		case p < len(pattern) && pattern[p] == word[n]:
 			p++
 			n++
 		case star >= 0:
@@ -156,13 +154,61 @@ func PatternMatches(pattern, name string) bool {
 	return p == len(pattern)
 }
 
+// PatternCovers reports whether a stored name pattern covers a name, the way
+// grouping puts the name in the pattern's row: the name itself, or the name's
+// own pattern (NamePattern) with the same words and separators, each word
+// equal to the stored one or matched by a stored wildcard word (*corp,
+// *). A wildcard word stands for one word, never several, so data-* does not
+// cover data-01-old, and a literal word is never covered by a wildcard, so
+// prod-db-01 does not cover prod-db-02. It does not depend on what else a
+// window holds, so a mute keeps hiding the same names.
+func PatternCovers(pattern, name string) bool {
+	if pattern == name {
+		return true
+	}
+	base := NamePattern(name)
+	if pattern == base {
+		return true
+	}
+	ps, bs := splitName(pattern), splitName(base)
+	if len(ps) != len(bs) {
+		return false
+	}
+	for i := range ps {
+		switch {
+		case ps[i] == bs[i]:
+		case isSeparator(ps[i]) || isSeparator(bs[i]):
+			return false
+		case !strings.Contains(ps[i], namePatternWild) || !wordGlob(ps[i], bs[i]):
+			return false
+		}
+	}
+	return true
+}
+
+// generatedWord reports a word that carries a generated token: a digit, or
+// a run NamePattern masked.
+func generatedWord(w string) bool {
+	return strings.ContainsAny(w, "0123456789"+namePatternWild)
+}
+
+// minFamily is how many distinct values a word position needs before
+// dictionary words there (tenant names) read as a generated family rather
+// than as names a person chose (prod, stress, load).
+const minFamily = 8
+
 // generalisePatterns merges a bucket's patterns that share a shape (the same
-// separators, first word and last word) and differ in a word position that
-// holds at least minVariants values: per-tenant names such as
-// acme-S3-<tenant>corp-cm-*-ew1-cf-Role become one acme-S3-*corp-cm-*-ew1-cf-Role.
-// The varying word keeps its values' common prefix and suffix. It returns
-// each input pattern's merged pattern; a merge that would leave fewer than
-// minLiteralWords literal words is not made.
+// separators, first word and last word) and differ in a word position, so
+// per-tenant names such as acme-S3-<tenant>corp-cm-*-ew1-cf-Role become one
+// acme-S3-*corp-cm-*-ew1-cf-Role. A position is merged only when its values
+// are generated: every value carries a digit or a masked run, or there are
+// at least minFamily of them and every pattern already carries a masked run
+// (names stamped out by a template). acme-prod-api-Role and
+// acme-stress-api-Role stay apart. The varying word keeps its values' common
+// prefix and suffix, and the merged pattern keeps every word, so
+// PatternCovers matches it word by word. A merge that would leave fewer than
+// minLiteralWords literal words is not made. It returns each input pattern's
+// merged pattern.
 func generalisePatterns(patterns []string) map[string]string {
 	type shaped struct {
 		pattern string
@@ -191,6 +237,10 @@ func generalisePatterns(patterns []string) map[string]string {
 		if len(members) < minVariants {
 			continue
 		}
+		templated := true
+		for _, m := range members {
+			templated = templated && strings.Contains(m.pattern, namePatternWild)
+		}
 		width := len(members[0].parts)
 		wild := make([]string, width)
 		for i := 1; i < width-1; i++ {
@@ -198,27 +248,29 @@ func generalisePatterns(patterns []string) map[string]string {
 				continue
 			}
 			values := map[string]bool{}
+			generated := true
 			for _, m := range members {
 				values[m.parts[i]] = true
+				generated = generated && generatedWord(m.parts[i])
 			}
-			if len(values) >= minVariants {
+			if len(values) >= minVariants && (generated || (templated && len(values) >= minFamily)) {
 				wild[i] = affixWild(values)
 			}
 		}
 		for _, m := range members {
 			merged := make([]string, width)
-			literal := 0
+			literal, changed := 0, false
 			for i, part := range m.parts {
 				if wild[i] != "" {
-					part = wild[i]
+					part, changed = wild[i], true
 				}
 				merged[i] = part
 				if !isSeparator(part) && !strings.Contains(part, namePatternWild) {
 					literal++
 				}
 			}
-			if literal >= minLiteralWords {
-				out[m.pattern] = strings.Join(collapseWild(merged), "")
+			if changed && literal >= minLiteralWords {
+				out[m.pattern] = strings.Join(merged, "")
 			}
 		}
 	}
@@ -272,8 +324,9 @@ type DriftGroup struct {
 	AccountID string
 	Region    string
 	// Pattern names the members: the shared name pattern, or a group of
-	// one's own name. MutePattern is the name pattern a mute of the group
-	// would match, the same as Pattern unless the group has one member.
+	// one's own name. MutePattern is what a mute of the group stores: the
+	// same, so it covers the row's names (PatternCovers) and, for a group of
+	// one, that name alone.
 	Pattern         string
 	MutePattern     string
 	Count           int
@@ -331,12 +384,6 @@ func parseDriftGroupKey(key string) (driftBucket, string, bool) {
 	return driftBucket{kind, f[1], f[2], f[3], f[4]}, f[5], true
 }
 
-// inDriftGroup reports whether an event belongs to the group a key names: its
-// bucket, and a name the group's pattern matches.
-func inDriftGroup(e DriftEvent, b driftBucket, pattern string) bool {
-	return bucketOf(e) == b && PatternMatches(pattern, driftDisplayName(e))
-}
-
 // driftKindRank orders kinds by how much a person needs to see them: a new
 // exposure first, a first sighting last.
 var driftKindRank = map[DriftKind]int{
@@ -348,7 +395,9 @@ var driftKindRank = map[DriftKind]int{
 
 // groupDrift groups events (newest first) into rows, ordered by kind rank,
 // then worst score, findings and size. hidden marks the events a mute hides.
-func groupDrift(events []DriftEvent, hidden []bool) []DriftGroup {
+// members maps each group's key to its events' indices: a group's members are
+// exactly the events counted in its row.
+func groupDrift(events []DriftEvent, hidden []bool) (groups []DriftGroup, members map[string][]int) {
 	byBucket := map[driftBucket][]int{}
 	var order []driftBucket
 	for i, e := range events {
@@ -358,7 +407,7 @@ func groupDrift(events []DriftEvent, hidden []bool) []DriftGroup {
 		}
 		byBucket[b] = append(byBucket[b], i)
 	}
-	var groups []DriftGroup
+	var memberIdx [][]int
 	for _, b := range order {
 		idx := byBucket[b]
 		base := make([]string, len(idx))
@@ -381,20 +430,28 @@ func groupDrift(events []DriftEvent, hidden []bool) []DriftGroup {
 				g = len(groups)
 				at[pattern] = g
 				groups = append(groups, DriftGroup{
-					Key: EncodeDriftGroupKey(b, pattern), Kind: b.kind, AssetType: b.assetType,
+					Kind: b.kind, AssetType: b.assetType,
 					Provider: b.provider, AccountID: b.account, Region: b.region, Pattern: pattern, MutePattern: pattern,
 					Sample: events[i], LastDetected: events[i].DetectedAt, FirstDetected: events[i].DetectedAt,
 				})
+				memberIdx = append(memberIdx, nil)
 			}
 			addToGroup(&groups[g], events[i], hidden != nil && hidden[i])
+			memberIdx[g] = append(memberIdx[g], i)
 		}
-		// A group of one names its member, not a pattern.
+		// A group of one names its member, and hiding it hides that name
+		// alone, never its siblings.
 		for g := start; g < len(groups); g++ {
 			if groups[g].Count == 1 {
 				groups[g].Pattern = driftDisplayName(groups[g].Sample)
-				groups[g].Key = EncodeDriftGroupKey(b, groups[g].Pattern)
+				groups[g].MutePattern = groups[g].Pattern
 			}
+			groups[g].Key = EncodeDriftGroupKey(b, groups[g].Pattern)
 		}
+	}
+	members = make(map[string][]int, len(groups))
+	for g := range groups {
+		members[groups[g].Key] = memberIdx[g]
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
 		a, b := groups[i], groups[j]
@@ -410,7 +467,7 @@ func groupDrift(events []DriftEvent, hidden []bool) []DriftGroup {
 		}
 		return a.Key < b.Key
 	})
-	return groups
+	return groups, members
 }
 
 func addToGroup(g *DriftGroup, e DriftEvent, hidden bool) {

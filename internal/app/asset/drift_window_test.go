@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,25 +18,50 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 )
 
-// pagedDriftRepo serves a fixed feed in pages of q.Limit, as ReadDrift does.
+// pagedDriftRepo serves a fixed feed in pages of q.Limit, narrowed to q.Kind,
+// as ReadDrift does. failAt fails the read of that page number;
+// contextFailed marks every read's context as unread; stuck returns a page
+// whose Next never moves on.
 type pagedDriftRepo struct {
-	feed  []DriftEvent
-	reads int
+	feed          []DriftEvent
+	reads         atomic.Int32
+	failAt        int
+	contextFailed bool
+	stuck         bool
+	gate          chan struct{}
 }
 
 func (r *pagedDriftRepo) ReadDrift(_ context.Context, q DriftQuery) (DriftRead, error) {
-	r.reads++
+	n := int(r.reads.Add(1))
+	if r.gate != nil {
+		<-r.gate
+	}
+	if r.failAt == n {
+		return DriftRead{}, errors.New("clickhouse down")
+	}
+	var feed []DriftEvent
+	for _, e := range r.feed {
+		if q.Kind == "" || e.Kind == q.Kind {
+			feed = append(feed, e)
+		}
+	}
 	start := 0
 	if !q.After.IsZero() {
-		for start < len(r.feed) && keyOf(r.feed[start]) != q.After {
+		for start < len(feed) && keyOf(feed[start]) != q.After {
 			start++
 		}
 		start++
 	}
-	end := min(start+q.Limit, len(r.feed))
-	read := DriftRead{Events: r.feed[start:end]}
-	if end < len(r.feed) {
-		read.Truncated, read.Next = true, keyOf(r.feed[end-1])
+	end := min(start+q.Limit, len(feed))
+	if start > end {
+		start = end
+	}
+	read := DriftRead{Events: feed[start:end], ContextFailed: r.contextFailed}
+	if end < len(feed) {
+		read.Truncated, read.Next = true, keyOf(feed[end-1])
+		if r.stuck && !q.After.IsZero() {
+			read.Next = q.After
+		}
 	}
 	return read, nil
 }
@@ -43,17 +70,17 @@ func (r *pagedDriftRepo) ReadPGDrift(context.Context, pgDriftPool, DriftQuery) (
 	return DriftRead{}, errors.New("not wired")
 }
 
-func feedOf(n int) []DriftEvent {
+func feedOf(kind DriftKind, n int) []DriftEvent {
 	t0 := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
 	out := make([]DriftEvent, n)
 	for i := range out {
-		out[i] = driftEv(DriftKindNewAsset, "ebs_volume", fmt.Sprintf("vol-%06d", i), t0.Add(-time.Duration(i)*time.Second))
+		out[i] = driftEv(kind, "ebs_volume", fmt.Sprintf("vol-%s-%06d", kind, i), t0.Add(-time.Duration(i)*time.Second))
 	}
 	return out
 }
 
 func TestDriftSourceWindow_ReadsEveryPageAndCaches(t *testing.T) {
-	feed := feedOf(driftWindowPage*2 + 5)
+	feed := feedOf(DriftKindNewAsset, driftWindowPage*2+5)
 	// The same asset read by a second connector is one change.
 	feed = append(feed, feed[0])
 	repo := &pagedDriftRepo{feed: feed}
@@ -64,20 +91,30 @@ func TestDriftSourceWindow_ReadsEveryPageAndCaches(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, w.Complete)
 	require.Len(t, w.Events, driftWindowPage*2+5)
-	require.Equal(t, 3, repo.reads)
+	reads := repo.reads.Load()
 
-	_, err = src.Window(context.Background(), time.Hour)
+	// 50m rounds up to the 1h preset, so it is the same cached window.
+	_, err = src.Window(context.Background(), 50*time.Minute)
 	require.NoError(t, err)
-	require.Equal(t, 3, repo.reads, "a second read within the TTL is served from the cache")
+	require.Equal(t, reads, repo.reads.Load(), "a second read of the preset within the TTL is served from the cache")
 
 	now = now.Add(driftWindowTTL)
 	_, err = src.Window(context.Background(), time.Hour)
 	require.NoError(t, err)
-	require.Equal(t, 6, repo.reads, "an expired entry is read again")
+	require.Equal(t, 2*reads, repo.reads.Load(), "an expired entry is read again")
+}
+
+func TestSnapDriftSince(t *testing.T) {
+	for in, want := range map[time.Duration]time.Duration{
+		time.Minute: time.Hour, time.Hour: time.Hour, 5 * time.Hour: 6 * time.Hour, 25 * time.Hour: 72 * time.Hour,
+		100 * time.Hour: 168 * time.Hour, 200 * time.Hour: 720 * time.Hour, 9999 * time.Hour: 720 * time.Hour,
+	} {
+		require.Equal(t, want, SnapDriftSince(in), in.String())
+	}
 }
 
 func TestDriftSourceWindow_CeilingMarksIncomplete(t *testing.T) {
-	src := &DriftSource{repo: &pagedDriftRepo{feed: feedOf(DriftWindowCeiling + 1)}}
+	src := &DriftSource{repo: &pagedDriftRepo{feed: feedOf(DriftKindNewAsset, DriftWindowCeiling+1)}}
 	w, err := src.Window(context.Background(), time.Hour)
 	require.NoError(t, err)
 	require.False(t, w.Complete, "a window over the ceiling never reads as complete")
@@ -85,10 +122,72 @@ func TestDriftSourceWindow_CeilingMarksIncomplete(t *testing.T) {
 }
 
 func TestDriftSourceWindow_ExactlyTheCeilingIsComplete(t *testing.T) {
-	src := &DriftSource{repo: &pagedDriftRepo{feed: feedOf(DriftWindowCeiling)}}
+	src := &DriftSource{repo: &pagedDriftRepo{feed: feedOf(DriftKindNewAsset, DriftWindowCeiling)}}
 	w, err := src.Window(context.Background(), time.Hour)
 	require.NoError(t, err)
 	require.True(t, w.Complete)
+}
+
+// A burst of first sightings past the ceiling fills only its own read: every
+// new exposure and change is still in the window.
+func TestDriftSourceWindow_CappedFirstSightingsKeepExposures(t *testing.T) {
+	feed := append(feedOf(DriftKindNewAsset, DriftWindowCeiling+10), feedOf(DriftKindNewExposure, 3)...)
+	feed = append(feed, feedOf(DriftKindChanged, 2)...)
+	src := &DriftSource{repo: &pagedDriftRepo{feed: feed}}
+	w, err := src.Window(context.Background(), time.Hour)
+	require.NoError(t, err)
+	require.False(t, w.Complete)
+	n := map[DriftKind]int{}
+	for _, e := range w.Events {
+		n[e.Kind]++
+	}
+	require.Equal(t, map[DriftKind]int{DriftKindNewAsset: DriftWindowCeiling, DriftKindNewExposure: 3, DriftKindChanged: 2}, n)
+}
+
+func TestDriftSourceWindow_FailedPageFailsAndIsNotCached(t *testing.T) {
+	repo := &pagedDriftRepo{feed: feedOf(DriftKindNewAsset, driftWindowPage+5), failAt: 5}
+	src := &DriftSource{repo: repo}
+	_, err := src.Window(context.Background(), time.Hour)
+	require.Error(t, err, "a failed page is an error, never a short window")
+
+	repo.failAt = 0
+	w, err := src.Window(context.Background(), time.Hour)
+	require.NoError(t, err)
+	require.Len(t, w.Events, driftWindowPage+5, "the failure was not cached")
+}
+
+// A failed ClickHouse context read leaves account, type and region blank:
+// counted, they would read as changes of no account (and as none at all for
+// an account-limited caller), so the window is refused.
+func TestDriftSourceWindow_UnreadContextIsNotAWindow(t *testing.T) {
+	src := &DriftSource{repo: &pagedDriftRepo{feed: feedOf(DriftKindNewAsset, 3), contextFailed: true}}
+	_, err := src.Window(context.Background(), time.Hour)
+	require.ErrorIs(t, err, ErrDriftContextUnread)
+}
+
+func TestDriftSourceWindow_NoProgressIsIncomplete(t *testing.T) {
+	src := &DriftSource{repo: &pagedDriftRepo{feed: feedOf(DriftKindNewAsset, driftWindowPage*3), stuck: true}}
+	w, err := src.Window(context.Background(), time.Hour)
+	require.NoError(t, err)
+	require.False(t, w.Complete, "a read that stopped making progress left changes unread")
+}
+
+func TestDriftSourceWindow_ConcurrentReadersShareOneRead(t *testing.T) {
+	repo := &pagedDriftRepo{feed: feedOf(DriftKindNewAsset, 3), gate: make(chan struct{})}
+	src := &DriftSource{repo: repo}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := src.Window(context.Background(), time.Hour)
+			require.NoError(t, err)
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(repo.gate)
+	wg.Wait()
+	require.EqualValues(t, len(driftWindowKinds), repo.reads.Load(), "one read per kind, shared by every caller")
 }
 
 // fakeDriftWindow and fakeMuteStore back the view service in tests.
@@ -110,10 +209,19 @@ type fakeMuteStore struct {
 func (f *fakeMuteStore) ListDriftMutes(context.Context) ([]DriftMute, error) {
 	return f.mutes, f.listErr
 }
-func (f *fakeMuteStore) CountDriftMutes(context.Context) (int, error) { return len(f.mutes), nil }
-func (f *fakeMuteStore) CreateDriftMute(_ context.Context, m DriftMute) (DriftMute, error) {
+
+func (f *fakeMuteStore) CreateDriftMute(_ context.Context, m DriftMute, maxActive int) (DriftMute, error) {
+	active := 0
+	for _, x := range f.mutes {
+		if x.Active(time.Now()) {
+			active++
+		}
+	}
+	if active >= maxActive {
+		return DriftMute{}, ErrDriftMuteLimit
+	}
 	f.created = append(f.created, m)
-	m.ID = "00000000-0000-0000-0000-000000000001"
+	m.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(f.mutes)+1)
 	f.mutes = append(f.mutes, m)
 	return m, nil
 }
@@ -134,17 +242,40 @@ func TestDriftViewService_UnreadMutesFailTheView(t *testing.T) {
 	require.Error(t, err, "a view that cannot read its mutes would say nothing is hidden")
 }
 
-func TestDriftViewService_CreateMuteStampsTheAuthorAndCaps(t *testing.T) {
+func TestDriftViewService_CreateMute(t *testing.T) {
 	store := &fakeMuteStore{}
 	svc := NewDriftViewService(fakeDriftWindow{}, store)
-	m, err := svc.CreateMute(context.Background(), DriftMute{ID: "forged", AssetType: "ebs_volume", CreatedBy: "forged"}, "admin@acme.test")
+	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	m, err := svc.CreateMute(context.Background(), DriftMute{ID: "forged", AssetType: "ebs_volume", CreatedBy: "forged"}, "admin@acme.test", false)
 	require.NoError(t, err)
 	require.Equal(t, "admin@acme.test", m.CreatedBy)
 	require.Empty(t, store.created[0].ID, "the store assigns the id")
+	require.Equal(t, now.Add(DefaultDriftMuteLifetime), m.ExpiresAt, "a mute without an expiry gets the default, never none")
 
-	store.mutes = make([]DriftMute, MaxDriftMutes)
-	_, err = svc.CreateMute(context.Background(), DriftMute{AssetType: "ebs_volume"}, "a")
-	require.ErrorIs(t, err, ErrDriftMuteLimit)
+	// Expired rules do not count against the cap.
+	expired := make([]DriftMute, MaxDriftMutes)
+	for i := range expired {
+		expired[i].ExpiresAt = now.Add(-time.Hour)
+	}
+	store.mutes = expired
+	_, err = svc.CreateMute(context.Background(), DriftMute{AssetType: "ebs_volume"}, "a", false)
+	require.NoError(t, err)
+
+	_, err = svc.CreateMute(context.Background(), DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, AccountID: "111111111111"}, "a", false)
+	require.ErrorIs(t, err, ErrDriftMuteUnconfirmed)
+}
+
+func TestDriftViewService_PreviewMute(t *testing.T) {
+	svc := NewDriftViewService(fakeDriftWindow{w: viewWindow()}, &fakeMuteStore{})
+	p, err := svc.PreviewMute(context.Background(), 24*time.Hour, DriftMute{AssetType: "ebs_volume", NamePattern: "vol-*"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 30, p.Matches)
+	p, err = svc.PreviewMute(context.Background(), 24*time.Hour, DriftMute{AssetType: "ec2_instance"}, func(a string) bool { return a == "111111111111" })
+	require.NoError(t, err)
+	require.Equal(t, 0, p.Matches, "the nodes are another account's, and a mute without kind never hides the exposure")
+	_, err = svc.PreviewMute(context.Background(), 24*time.Hour, DriftMute{}, nil)
+	require.ErrorIs(t, err, ErrDriftMuteInvalid)
 }
 
 func driftViewHandler(store *fakeMuteStore) *DriftHandler {
@@ -152,7 +283,7 @@ func driftViewHandler(store *fakeMuteStore) *DriftHandler {
 }
 
 func TestDriftHandlerView(t *testing.T) {
-	h := driftViewHandler(&fakeMuteStore{mutes: []DriftMute{{ID: "m1", AssetType: "ebs_volume"}}})
+	h := driftViewHandler(&fakeMuteStore{mutes: []DriftMute{{ID: "m1", AssetType: "ebs_volume", ExpiresAt: time.Now().Add(time.Hour)}}})
 	rec := httptest.NewRecorder()
 	h.View(rec, httptest.NewRequest(http.MethodGet, "/api/drift/view?since=24h&type=ebs_volume,ec2_instance&limit=10", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -174,6 +305,14 @@ func TestDriftHandlerView(t *testing.T) {
 		h.View(rec, httptest.NewRequest(http.MethodGet, "/api/drift/view?"+bad, nil))
 		require.Equal(t, http.StatusBadRequest, rec.Code, bad)
 	}
+
+	rec = httptest.NewRecorder()
+	h.PreviewMute(rec, httptest.NewRequest(http.MethodGet, "/api/drift/mutes/preview?asset_type=ebs_volume&name_pattern=vol-*", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"since":"24h","complete":true,"matches":30}`, rec.Body.String())
+	rec = httptest.NewRecorder()
+	h.PreviewMute(rec, httptest.NewRequest(http.MethodGet, "/api/drift/mutes/preview", nil))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestDriftHandlerMutes(t *testing.T) {
@@ -188,10 +327,15 @@ func TestDriftHandlerMutes(t *testing.T) {
 	var created DriftMuteResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
 	require.Equal(t, "admin@acme.test", created.CreatedBy, "the author comes from the session")
-	require.Nil(t, created.ExpiresAt)
+	require.WithinDuration(t, time.Now().Add(DefaultDriftMuteLifetime), created.ExpiresAt, time.Minute)
 	require.False(t, created.Expired)
 
-	for _, body := range []string{`{}`, `not json`, `{"asset_type":"x","kind":"bogus"}`} {
+	for _, body := range []string{
+		`{}`, `not json`, `{"asset_type":"x","kind":"bogus"}`,
+		`{"asset_type":"x","expires_at":"2099-01-01T00:00:00Z"}`,
+		`{"asset_type":"ec2_instance","kind":"new_exposure","account_id":"111111111111"}`,
+		`{"asset_type":"ec2_instance","kind":"new_exposure","confirm_exposure":true}`,
+	} {
 		rec := httptest.NewRecorder()
 		h.CreateMute(rec, httptest.NewRequest(http.MethodPost, "/api/drift/mutes", strings.NewReader(body)).WithContext(admin))
 		require.Equal(t, http.StatusBadRequest, rec.Code, body)

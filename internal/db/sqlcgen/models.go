@@ -562,7 +562,7 @@ type DriftMute struct {
 	Reason      string
 	CreatedBy   string
 	CreatedAt   time.Time
-	ExpiresAt   pgtype.Timestamptz
+	ExpiresAt   time.Time
 }
 
 type EnrichCache struct {

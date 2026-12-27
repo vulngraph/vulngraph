@@ -32,12 +32,11 @@ type (
 	ConnectorLister interface {
 		List(ctx context.Context, enabledOnly bool) ([]connector.Connector, error)
 	}
-	// DriftReader reads inventory changes. asset.DriftSource implements it.
+	// DriftReader reads a whole window of inventory changes, the read the
+	// Drift page and summarize_drift count from. asset.DriftSource
+	// implements it.
 	DriftReader interface {
-		Recent(ctx context.Context, since time.Duration, limit int) (asset.DriftRead, error)
-		// RecentKind is Recent narrowed to one kind by the read itself, so
-		// the limit applies to that kind alone.
-		RecentKind(ctx context.Context, since time.Duration, limit int, kind asset.DriftKind) (asset.DriftRead, error)
+		Window(ctx context.Context, since time.Duration) (asset.DriftWindow, error)
 	}
 	// Suppressions lists every suppression and judges expiry on the service
 	// clock. suppress.Service implements it.
@@ -74,9 +73,6 @@ const (
 	// maxStale is the oldest overview a caller may be given in place of a
 	// refresh.
 	maxStale = 5 * time.Minute
-	// driftFetchLimit bounds the drift read; when the read reports it hit its
-	// limit, the per-kind counts are a lower bound.
-	driftFetchLimit = 200
 )
 
 // Service assembles the estate overview. Safe for concurrent use.
@@ -371,27 +367,20 @@ var changeKindRank = map[asset.DriftKind]int{
 	asset.DriftKindNewAsset:        3,
 }
 
+// changes counts the 24h window's changes by kind from the same window the
+// Drift page reads, so its counts are the page's: the page's total plus what
+// its mute rules hide, since the overview applies no mute.
 func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
-	read, err := s.src.Drift.Recent(ctx, ChangesWindow, driftFetchLimit)
+	w, err := s.src.Drift.Window(ctx, ChangesWindow)
 	if err != nil {
 		return ChangesSection{}, fmt.Errorf("read changes: %w", err)
 	}
-	events := read.Events
-	sec := ChangesSection{Known: true, ByKind: map[string]int{}, CountsAtLeast: read.Truncated}
-	if read.Truncated {
-		// A capped feed fills with the most numerous kind (a burst of first
-		// sightings), so each kind is counted from its own read, as the
-		// Drift page and Home do, and its events join the ranking.
-		if events, err = s.changesByKind(ctx, &sec, events); err != nil {
-			return ChangesSection{}, err
-		}
-	} else {
-		for _, e := range events {
-			sec.ByKind[string(e.Kind)]++
-		}
+	sec := ChangesSection{Known: true, ByKind: map[string]int{}, CountsAtLeast: !w.Complete}
+	for _, e := range w.Events {
+		sec.ByKind[string(e.Kind)]++
 	}
 	// Events arrive newest first; the stable sort keeps that within a kind.
-	sorted := append([]asset.DriftEvent(nil), events...)
+	sorted := append([]asset.DriftEvent(nil), w.Events...)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		return eventRank(sorted[i]) < eventRank(sorted[j])
 	})
@@ -412,47 +401,6 @@ func (s *Service) changes(ctx context.Context) (ChangesSection, error) {
 		})
 	}
 	return sec, nil
-}
-
-// changesByKind counts each kind from its own read and returns the feed with
-// the events those reads add, each once. A kind read cut at its limit keeps
-// the counts a lower bound; a failed one fails the section, never a 0.
-func (s *Service) changesByKind(ctx context.Context, sec *ChangesSection, feed []asset.DriftEvent) ([]asset.DriftEvent, error) {
-	type key struct {
-		kind asset.DriftKind
-		id   string
-		at   time.Time
-	}
-	seen := map[key]bool{}
-	out := make([]asset.DriftEvent, 0, len(feed))
-	add := func(e asset.DriftEvent) {
-		k := key{e.Kind, e.AssetID, e.DetectedAt}
-		if !seen[k] {
-			seen[k] = true
-			out = append(out, e)
-		}
-	}
-	for _, e := range feed {
-		add(e)
-	}
-	sec.CountsAtLeast = false
-	for _, kind := range []asset.DriftKind{asset.DriftKindNewAsset, asset.DriftKindChanged, asset.DriftKindNewExposure, asset.DriftKindRemovedExposure} {
-		read, err := s.src.Drift.RecentKind(ctx, ChangesWindow, driftFetchLimit, kind)
-		if err != nil {
-			return nil, fmt.Errorf("read %s changes: %w", kind, err)
-		}
-		sec.ByKind[string(kind)] = len(read.Events)
-		sec.CountsAtLeast = sec.CountsAtLeast || read.Truncated
-		for _, e := range read.Events {
-			add(e)
-		}
-	}
-	for k, n := range sec.ByKind {
-		if n == 0 {
-			delete(sec.ByKind, k)
-		}
-	}
-	return out, nil
 }
 
 // eventRank orders an event for the list. A name read for the first time is

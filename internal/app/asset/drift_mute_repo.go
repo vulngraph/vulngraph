@@ -5,18 +5,28 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 )
 
-// DriftMuteRepo stores drift mute rules in Postgres.
-type DriftMuteRepo struct {
-	q *sqlcgen.Queries
+// driftMuteDB is what DriftMuteRepo needs of a pool: queries, and a
+// transaction for the capped insert. *pgxpool.Pool satisfies it.
+type driftMuteDB interface {
+	sqlcgen.DBTX
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
-// NewDriftMuteRepo constructs a DriftMuteRepo over a pool or transaction.
-func NewDriftMuteRepo(db sqlcgen.DBTX) *DriftMuteRepo { return &DriftMuteRepo{q: sqlcgen.New(db)} }
+// DriftMuteRepo stores drift mute rules in Postgres.
+type DriftMuteRepo struct {
+	db driftMuteDB
+	q  *sqlcgen.Queries
+}
+
+// NewDriftMuteRepo constructs a DriftMuteRepo over a pool.
+func NewDriftMuteRepo(db driftMuteDB) *DriftMuteRepo {
+	return &DriftMuteRepo{db: db, q: sqlcgen.New(db)}
+}
 
 func (r *DriftMuteRepo) ListDriftMutes(ctx context.Context) ([]DriftMute, error) {
 	rows, err := r.q.ListDriftMutes(ctx)
@@ -30,25 +40,40 @@ func (r *DriftMuteRepo) ListDriftMutes(ctx context.Context) ([]DriftMute, error)
 	return out, nil
 }
 
-func (r *DriftMuteRepo) CountDriftMutes(ctx context.Context) (int, error) {
-	n, err := r.q.CountDriftMutes(ctx)
+// CreateDriftMute stores a rule unless maxActive unexpired rules exist
+// (ErrDriftMuteLimit). The count and the insert run in one transaction under
+// an advisory lock, so two concurrent creates cannot both pass the cap.
+// Expired rules do not count.
+func (r *DriftMuteRepo) CreateDriftMute(ctx context.Context, m DriftMute, maxActive int) (_ DriftMute, err error) {
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("CountDriftMutes: %w", err)
+		return DriftMute{}, fmt.Errorf("CreateDriftMute begin: %w", err)
 	}
-	return int(n), nil
-}
-
-func (r *DriftMuteRepo) CreateDriftMute(ctx context.Context, m DriftMute) (DriftMute, error) {
-	var expires pgtype.Timestamptz
-	if m.ExpiresAt != nil {
-		expires = pgtype.Timestamptz{Time: *m.ExpiresAt, Valid: true}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback(ctx)
+		}
+	}()
+	q := r.q.WithTx(tx)
+	if err := q.LockDriftMutes(ctx); err != nil {
+		return DriftMute{}, fmt.Errorf("CreateDriftMute lock: %w", err)
 	}
-	row, err := r.q.CreateDriftMute(ctx, sqlcgen.CreateDriftMuteParams{
+	n, err := q.CountActiveDriftMutes(ctx)
+	if err != nil {
+		return DriftMute{}, fmt.Errorf("CreateDriftMute count: %w", err)
+	}
+	if n >= int64(maxActive) {
+		return DriftMute{}, fmt.Errorf("%w: at most %d active", ErrDriftMuteLimit, maxActive)
+	}
+	row, err := q.CreateDriftMute(ctx, sqlcgen.CreateDriftMuteParams{
 		Kind: string(m.Kind), AssetType: m.AssetType, Provider: m.Provider, AccountID: m.AccountID,
-		Region: m.Region, NamePattern: m.NamePattern, Reason: m.Reason, CreatedBy: m.CreatedBy, ExpiresAt: expires,
+		Region: m.Region, NamePattern: m.NamePattern, Reason: m.Reason, CreatedBy: m.CreatedBy, ExpiresAt: m.ExpiresAt,
 	})
 	if err != nil {
 		return DriftMute{}, fmt.Errorf("CreateDriftMute: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return DriftMute{}, fmt.Errorf("CreateDriftMute commit: %w", err)
 	}
 	return toDriftMute(row), nil
 }
@@ -69,14 +94,9 @@ func (r *DriftMuteRepo) DeleteDriftMute(ctx context.Context, id string) error {
 }
 
 func toDriftMute(row sqlcgen.DriftMute) DriftMute {
-	m := DriftMute{
+	return DriftMute{
 		ID: row.ID, Kind: DriftKind(row.Kind), AssetType: row.AssetType, Provider: row.Provider,
 		AccountID: row.AccountID, Region: row.Region, NamePattern: row.NamePattern, Reason: row.Reason,
-		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt,
+		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
 	}
-	if row.ExpiresAt.Valid {
-		t := row.ExpiresAt.Time
-		m.ExpiresAt = &t
-	}
-	return m
 }

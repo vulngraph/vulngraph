@@ -309,17 +309,18 @@ components:
         description: >-
           Every change in the window, grouped by kind, asset type, provider, account, region and name
           pattern (digit and hex runs become *), worst group first; or, with view=flat, the changes
-          themselves; or, with group, one group's members. total, hidden, by_kind and the facets are
-          exact over the window when complete is true. A mute rule (/api/drift/mutes) hides matching
-          changes from this view only, and hidden always says how many it hid.
+          themselves; or, with group, exactly the changes that group's count counted. total, hidden,
+          by_kind and the facets are exact over the window when complete is true. A mute rule
+          (/api/drift/mutes) hides matching changes from this view only; hidden says how many, and is
+          never part of total.
         parameters:
-          - { name: since, in: query, description: 'Lookback window as a Go duration (e.g. 24h). Default 24h, capped at 720h (30 days).', schema: { type: string } }
+          - { name: since, in: query, description: 'Lookback as a Go duration (e.g. 24h), rounded up to 1h, 6h, 24h, 72h, 168h or 720h (the response says which). Default 24h.', schema: { type: string } }
           - { name: kind, in: query, description: Only changes of this kind., schema: { type: string, enum: [new_asset, new_exposure, removed_exposure, changed] } }
           - { name: provider, in: query, description: 'Comma-separated providers; any of them.', schema: { type: string } }
           - { name: account, in: query, description: 'Comma-separated account ids; any of them.', schema: { type: string } }
           - { name: region, in: query, description: 'Comma-separated regions; any of them.', schema: { type: string } }
           - { name: type, in: query, description: 'Comma-separated asset types; any of them.', schema: { type: string } }
-          - { name: has_findings, in: query, description: Only changes to assets with open findings., schema: { type: string, enum: ['true', 'false'] } }
+          - { name: has_findings, in: query, description: 'Only changes to assets with open findings, and those whose findings were not read (findings_known false).', schema: { type: string, enum: ['true', 'false'] } }
           - { name: exposed, in: query, description: Only exposure changes and assets with a public IP., schema: { type: string, enum: ['true', 'false'] } }
           - { name: q, in: query, description: 'Case-insensitive substring of the name, id, type, account, region, IPs, domain or endpoint.', schema: { type: string } }
           - { name: show_hidden, in: query, description: 'Include the changes a mute hides, each with hidden_by.', schema: { type: string, enum: ['true', 'false'] } }
@@ -354,8 +355,9 @@ components:
         summary: Hide matching changes from the Drift view (admin only)
         description: >-
           A mute hides changes from the Drift view only: it never suppresses a finding or changes a score
-          or an alert, and the view counts what it hides. A rule without a kind never hides a new exposure.
-          The author is the signed-in user.
+          or an alert, and the view counts what it hides. A rule without a kind never hides a new exposure;
+          a rule of kind new_exposure needs account_id and confirm_exposure. Every rule expires (default 30
+          days, at most 365). At most 200 unexpired rules. The author is the signed-in user.
         requestBody:
           required: true
           content:
@@ -370,6 +372,28 @@ components:
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+
+    previewDriftMute:
+      get:
+        operationId: previewDriftMute
+        tags: [assets]
+        summary: How many of the window's changes a mute rule would hide
+        parameters:
+          - { name: since, in: query, description: 'Lookback, rounded up to a preset as for /api/drift/view. Default 24h.', schema: { type: string } }
+          - { name: asset_type, in: query, required: true, schema: { type: string } }
+          - { name: kind, in: query, schema: { type: string, enum: ['', new_asset, new_exposure, removed_exposure, changed] } }
+          - { name: provider, in: query, schema: { type: string } }
+          - { name: account_id, in: query, schema: { type: string } }
+          - { name: region, in: query, schema: { type: string } }
+          - { name: name_pattern, in: query, schema: { type: string } }
+        responses:
+          '200':
+            description: The count, other rules and filters aside.
+            content:
+              application/json:
+                schema: { $ref: '#/components/schemas/DriftMutePreview' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 
     driftMute:
       delete:
@@ -939,14 +963,15 @@ components:
         count: { type: integer }
     DriftView:
       type: object
-      required: [complete, window_ceiling, scanned, total, hidden, by_kind, facets, groups, groups_total, events, events_total, mute_hits]
+      required: [since, complete, window_ceiling, scanned, total, hidden, by_kind, facets, groups, groups_total, events, events_total, mute_hits]
       properties:
-        complete: { type: boolean, description: 'False when the window held more than window_ceiling changes: every count then covers the newest of them and is a lower bound, never the total.' }
+        since: { type: string, description: 'The preset the window was read for, e.g. 24h.' }
+        complete: { type: boolean, description: 'False when a kind held more than window_ceiling changes or a read stopped making progress: every count then covers what was read and is a lower bound, never the total.' }
         window_ceiling: { type: integer, description: The most changes one window read holds. }
         scanned: { type: integer, description: Changes in the window before any filter. }
-        total: { type: integer, description: 'Changes that match the filters and are shown (hidden ones included only with show_hidden).' }
-        hidden: { type: integer, description: 'Changes that match the filters and a mute hides, whether or not they are shown.' }
-        by_kind: { type: array, items: { $ref: '#/components/schemas/DriftFacet' }, description: Per-kind counts with every other filter applied. }
+        total: { type: integer, description: 'Changes that match the filters and no mute hides.' }
+        hidden: { type: integer, description: 'Changes that match the filters and a mute hides; never part of total.' }
+        by_kind: { type: array, items: { $ref: '#/components/schemas/DriftFacet' }, description: 'Per-kind counts of the listed changes (hidden ones too with show_hidden), with every other filter applied.' }
         facets:
           type: object
           required: [providers, accounts, regions, asset_types]
@@ -965,7 +990,7 @@ components:
         events_total: { type: integer }
         mute_hits:
           type: array
-          description: How many of the window's changes each active mute hides, filters aside.
+          description: 'How many of the hidden changes each active rule hides, under the same filters: it sums to hidden. An account-limited caller gets only the rules that can touch its accounts.'
           items:
             type: object
             required: [id, hidden]
@@ -989,7 +1014,7 @@ components:
         account_id: { type: string }
         region: { type: string }
         pattern: { type: string, description: "The members' shared name pattern (* is any run), or a group of one's own name." }
-        mute_pattern: { type: string, description: 'The name pattern a mute of this group would match.' }
+        mute_pattern: { type: string, description: "What a mute of this group stores: it covers this row's names (and their future siblings) word by word, and a group of one's is that one name." }
         count: { type: integer }
         findings_count: { type: integer, description: Open findings over the members whose findings were read. }
         findings_unknown: { type: integer, description: 'Members whose findings were not read; non-zero makes findings_count a lower bound.' }
@@ -1008,9 +1033,10 @@ components:
         provider: { type: string }
         account_id: { type: string }
         region: { type: string }
-        name_pattern: { type: string, description: 'Glob matched against the asset name (its id when it has none); * is any run. Empty matches every name.' }
+        name_pattern: { type: string, description: "A group's mute_pattern: it covers names word by word, a * word standing for one word. Empty matches every name." }
         reason: { type: string }
-        expires_at: { type: [string, 'null'], format: date-time, description: 'When the rule stops hiding (within 365 days); absent or null never expires.' }
+        expires_at: { type: string, format: date-time, description: 'When the rule stops hiding, within 365 days; absent is 30 days from now.' }
+        confirm_exposure: { type: boolean, description: 'Required true for a rule of kind new_exposure.' }
     DriftMute:
       type: object
       required: [id, kind, asset_type, provider, account_id, region, name_pattern, reason, created_by, created_at, expires_at, expired]
@@ -1025,8 +1051,15 @@ components:
         reason: { type: string }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
-        expires_at: { type: [string, 'null'], format: date-time }
+        expires_at: { type: string, format: date-time }
         expired: { type: boolean, description: The rule no longer hides anything. }
+    DriftMutePreview:
+      type: object
+      required: [since, complete, matches]
+      properties:
+        since: { type: string }
+        complete: { type: boolean, description: 'False when the window read was cut: matches is then a lower bound.' }
+        matches: { type: integer, description: "Changes in the window the rule would hide." }
     DriftMuteList:
       type: object
       required: [mutes]

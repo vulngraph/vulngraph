@@ -63,6 +63,7 @@ import {
   type FindingCodeFix,
   type DriftAnalysisList,
   type DriftMute,
+  type DriftMutePreview,
   type DriftMuteRequest,
   type DriftView,
   type FindingContext,
@@ -1196,6 +1197,23 @@ export function useDriftMutes() {
 function invalidateDriftView(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: ["drift-view"] });
   void qc.invalidateQueries({ queryKey: ["drift-mutes"] });
+}
+
+// useDriftMutePreview counts the window's changes a rule would hide, so the
+// Hide dialog says it before the rule is made.
+export function useDriftMutePreview(since: string, req: DriftMuteRequest, enabled = true) {
+  const sp = new URLSearchParams({ since });
+  for (const k of ["asset_type", "kind", "provider", "account_id", "region", "name_pattern"] as const) {
+    const v = req[k];
+    if (v) sp.set(k, v);
+  }
+  const path = `/api/drift/mutes/preview?${sp.toString()}`;
+  return useQuery({
+    queryKey: ["drift-mute-preview", path],
+    queryFn: () => api.get<DriftMutePreview>(path),
+    placeholderData: keepPreviousData,
+    enabled,
+  });
 }
 
 // A mute hides changes from the Drift view only; findings are untouched.

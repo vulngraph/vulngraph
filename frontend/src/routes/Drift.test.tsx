@@ -50,7 +50,7 @@ const volumes = group({ ...ev, asset_id: "vol-0abc", asset_name: "vol-0abc", ass
 
 function view(over: Record<string, unknown> = {}) {
   return {
-    complete: true, window_ceiling: 20000, scanned: 48, total: 48, hidden: 0,
+    since: "24h", complete: true, window_ceiling: 20000, scanned: 48, total: 48, hidden: 0,
     by_kind: [{ value: "new_asset", count: 48 }],
     facets: {
       providers: [{ value: "aws", count: 48 }],
@@ -160,11 +160,16 @@ test("hidden changes are counted on the page and can be shown", async () => {
   await waitFor(() => expect(requests.some((sp) => sp.get("show_hidden") === "true")).toBe(true));
 });
 
-test("an admin hides a group with a rule the server stores", async () => {
+test("an admin hides a group with a rule the server stores, seeing what it covers first", async () => {
   let posted: Record<string, unknown> | undefined;
+  const previews: URLSearchParams[] = [];
   server.use(
     meHandler("admin"),
     serveView(() => view()),
+    http.get("/api/drift/mutes/preview", ({ request }) => {
+      previews.push(new URL(request.url).searchParams);
+      return HttpResponse.json({ since: "24h", complete: true, matches: 47 });
+    }),
     http.post("/api/drift/mutes", async ({ request }) => {
       posted = (await request.json()) as Record<string, unknown>;
       return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expires_at: null, expired: false }, { status: 201 });
@@ -176,6 +181,9 @@ test("an admin hides a group with a rule the server stores", async () => {
   fireEvent.click(screen.getAllByRole("button", { name: "Hide…" })[0]);
   const dialog = screen.getByRole("dialog", { name: "Hide changes" });
   expect(within(dialog).getByText(/Findings, scores and alerts are untouched/)).toBeInTheDocument();
+  expect(await within(dialog).findByText("47 changes in the last 24h")).toBeInTheDocument();
+  expect(previews[0].get("name_pattern")).toBe("vol-*");
+  expect(within(dialog).queryByRole("option", { name: "Never" })).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Hide" }));
 
   await waitFor(() => expect(posted).toBeDefined());
@@ -244,4 +252,37 @@ test("with drift analysis off the drift page says so", async () => {
   server.use(meHandler("viewer"), serveView(() => view()));
   renderApp("/investigate/drift");
   expect(await screen.findByText("DRIFT_ANALYSIS_ENABLED=true")).toBeInTheDocument();
+});
+
+test("hiding a new exposure needs a second confirmation and is never offered everywhere", async () => {
+  let posted: Record<string, unknown> | undefined;
+  const exposed = group({ ...ev, kind: "new_exposure" as never, asset_id: "i-9", asset_name: "bastion", public_ip: "203.0.113.7" });
+  server.use(
+    meHandler("admin"),
+    serveView(() => view({ groups: [exposed] })),
+    http.get("/api/drift/mutes/preview", () => HttpResponse.json({ since: "24h", complete: true, matches: 1 })),
+    http.post("/api/drift/mutes", async ({ request }) => {
+      posted = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expired: false }, { status: 201 });
+    }),
+  );
+  renderApp("/investigate/drift");
+
+  await screen.findByText("bastion");
+  fireEvent.click(screen.getByRole("button", { name: "Hide…" }));
+  const dialog = screen.getByRole("dialog", { name: "Hide changes" });
+  expect(within(dialog).queryByText(/everywhere/)).not.toBeInTheDocument();
+  const hide = within(dialog).getByRole("button", { name: "Hide" });
+  expect(hide).toBeDisabled();
+  fireEvent.click(within(dialog).getByLabelText(/hides assets becoming internet-reachable/));
+  fireEvent.click(hide);
+  await waitFor(() => expect(posted).toBeDefined());
+  expect(posted).toMatchObject({ kind: "new_exposure", account_id: "111111111111", confirm_exposure: true });
+});
+
+test("the total never counts the hidden changes it shows", async () => {
+  server.use(meHandler("viewer"), serveView(() => view({ total: 30, hidden: 18, mute_hits: [{ id: "m1", hidden: 18 }] })));
+  renderApp("/investigate/drift?show_hidden=true");
+  expect(await screen.findByText(/plus 18 hidden shown/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Hidden \(18\)/ })).toBeInTheDocument();
 });

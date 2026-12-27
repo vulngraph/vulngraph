@@ -9,8 +9,8 @@ import (
 // DriftViewQuery is one read of the Drift view over a window. The list
 // filters (Providers, Accounts, Regions, AssetTypes) each match any of their
 // values; an empty list is no filter. Group, when set, lists that group's
-// members as Events; Flat lists every matching event; otherwise the view
-// lists groups. InScope, when set, keeps only the events of the accounts it
+// members as Events (with or without Flat); Flat lists every matching event; otherwise the view
+// lists groups (Group takes precedence over Flat). InScope, when set, keeps only the events of the accounts it
 // admits before anything is counted (an account-limited MCP credential).
 type DriftViewQuery struct {
 	Since       time.Duration
@@ -49,16 +49,21 @@ type DriftMuteHit struct {
 }
 
 // DriftView is the Drift view of a window. Every count is exact over the
-// window when Complete; when it is not, the window held more than
-// DriftWindowCeiling changes and the counts cover the newest of them, so they
-// are lower bounds.
+// window when Complete; when it is not, a kind held more than
+// DriftWindowCeiling changes (or a read stopped making progress) and the
+// counts cover what was read, so they are lower bounds. Since is the preset
+// the window was read for.
 //
-// Total is the changes that match the filters and are shown (hidden ones
-// included only with ShowHidden); Hidden is the changes that match the
-// filters and a mute hides, reported whether or not they are shown. ByKind
-// and the facets count with every filter applied but their own, so each
-// value's count is what choosing it would show.
+// Total is the changes that match the filters and no mute hides; Hidden is
+// the changes that match the filters and a mute hides. They never overlap.
+// ShowHidden lists the hidden ones too (each with HiddenBy), and ByKind, the
+// facets, GroupsTotal and EventsTotal then count them as well; Total and
+// Hidden do not change. ByKind and the facets count with every filter applied
+// but their own, so each value's count is what choosing it would list.
+// MuteHits splits Hidden by rule: it uses the same filters, so it sums to
+// Hidden.
 type DriftView struct {
+	Since       time.Duration
 	Complete    bool
 	Scanned     int
 	Total       int
@@ -147,7 +152,9 @@ func (f driftFilter) failing(e DriftEvent) (dims uint, other bool) {
 		}
 	}
 	switch {
-	case f.hasFindings && (!e.FindingsKnown || e.FindingsCount == 0):
+	// An asset whose findings were not read may have some: it stays in,
+	// shown as unknown, never dropped as "none".
+	case f.hasFindings && e.FindingsKnown && e.FindingsCount == 0:
 		other = true
 	case f.exposed && !driftExposed(e):
 		other = true
@@ -175,9 +182,11 @@ func driftSearchHit(e DriftEvent, needle string) bool {
 // buildDriftView is the view of a window's events (newest first) under the
 // mutes active at now.
 func buildDriftView(w DriftWindow, mutes []DriftMute, q DriftViewQuery, now time.Time) DriftView {
+	// An account-limited caller sees only the rules that can touch its
+	// accounts.
 	active := make([]DriftMute, 0, len(mutes))
 	for _, m := range mutes {
-		if m.Active(now) {
+		if m.Active(now) && (q.InScope == nil || m.AccountID == "" || q.InScope(m.AccountID)) {
 			active = append(active, m)
 		}
 	}
@@ -187,29 +196,33 @@ func buildDriftView(w DriftWindow, mutes []DriftMute, q DriftViewQuery, now time
 		facetCounts[d] = map[string]int{}
 	}
 	hits := map[string]int{}
-	var shown []DriftEvent
-	var shownHidden []bool
+	var listed []DriftEvent
+	var listedHidden []bool
 	var hiddenBy []string
-	view := DriftView{Complete: w.Complete}
+	view := DriftView{Since: w.Since, Complete: w.Complete}
 	for _, e := range w.Events {
 		if q.InScope != nil && !q.InScope(e.AccountID) {
 			continue
 		}
 		view.Scanned++
-		mute := ""
-		for _, m := range active {
-			if m.Matches(e) {
-				mute = m.ID
-				hits[m.ID]++
-				break
-			}
-		}
 		dims, other := f.failing(e)
 		if other {
 			continue
 		}
-		if dims == 0 && mute != "" {
-			view.Hidden++
+		mute := ""
+		for _, m := range active {
+			if m.Matches(e) {
+				mute = m.ID
+				break
+			}
+		}
+		if dims == 0 {
+			if mute != "" {
+				view.Hidden++
+				hits[mute]++
+			} else {
+				view.Total++
+			}
 		}
 		if mute != "" && !q.ShowHidden {
 			continue
@@ -220,12 +233,11 @@ func buildDriftView(w DriftWindow, mutes []DriftMute, q DriftViewQuery, now time
 			}
 		}
 		if dims == 0 {
-			shown = append(shown, e)
-			shownHidden = append(shownHidden, mute != "")
+			listed = append(listed, e)
+			listedHidden = append(listedHidden, mute != "")
 			hiddenBy = append(hiddenBy, mute)
 		}
 	}
-	view.Total = len(shown)
 	view.ByKind = driftFacetList(facetCounts[dimKind])
 	view.Providers = driftFacetList(facetCounts[dimProvider])
 	view.Accounts = driftFacetList(facetCounts[dimAccount])
@@ -236,20 +248,28 @@ func buildDriftView(w DriftWindow, mutes []DriftMute, q DriftViewQuery, now time
 	}
 
 	offset, limit := pageBounds(q.Offset, q.Limit)
-	if q.Group != "" || q.Flat {
-		var listed []DriftViewEvent
-		b, pattern, ok := parseDriftGroupKey(q.Group)
-		for i, e := range shown {
-			if q.Group != "" && (!ok || !inDriftGroup(e, b, pattern)) {
-				continue
-			}
-			listed = append(listed, DriftViewEvent{DriftEvent: e, HiddenBy: hiddenBy[i]})
+	if q.Flat && q.Group == "" {
+		events := make([]DriftViewEvent, 0, len(listed))
+		for i, e := range listed {
+			events = append(events, DriftViewEvent{DriftEvent: e, HiddenBy: hiddenBy[i]})
 		}
-		view.EventsTotal = len(listed)
-		view.Events = pageSlice(listed, offset, limit)
+		view.EventsTotal = len(events)
+		view.Events = pageSlice(events, offset, limit)
 		return view
 	}
-	groups := groupDrift(shown, shownHidden)
+	groups, members := groupDrift(listed, listedHidden)
+	if q.Group != "" {
+		// A group's members are the events its row counted, computed the
+		// same way over the same listed changes.
+		idx := members[q.Group]
+		events := make([]DriftViewEvent, 0, len(idx))
+		for _, i := range idx {
+			events = append(events, DriftViewEvent{DriftEvent: listed[i], HiddenBy: hiddenBy[i]})
+		}
+		view.EventsTotal = len(events)
+		view.Events = pageSlice(events, offset, limit)
+		return view
+	}
 	view.GroupsTotal = len(groups)
 	view.Groups = pageSlice(groups, offset, limit)
 	return view

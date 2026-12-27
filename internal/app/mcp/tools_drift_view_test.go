@@ -29,8 +29,8 @@ type memMuteStore struct {
 func (m *memMuteStore) ListDriftMutes(context.Context) ([]asset.DriftMute, error) {
 	return m.mutes, nil
 }
-func (m *memMuteStore) CountDriftMutes(context.Context) (int, error) { return len(m.mutes), nil }
-func (m *memMuteStore) CreateDriftMute(_ context.Context, x asset.DriftMute) (asset.DriftMute, error) {
+
+func (m *memMuteStore) CreateDriftMute(_ context.Context, x asset.DriftMute, _ int) (asset.DriftMute, error) {
 	m.calls++
 	x.ID = fmt.Sprintf("00000000-0000-0000-0000-%012d", len(m.mutes)+1)
 	m.mutes = append(m.mutes, x)
@@ -136,6 +136,14 @@ func TestMuteDrift_HidesFromSummarizeAndIsCounted(t *testing.T) {
 
 	resp = callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{"asset_type": "ebs_volume", "expires_at": "tomorrow"})
 	require.Equal(t, codeInvalidParams, resp.Error.Code)
+	resp = callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{"asset_type": "ebs_volume", "kind": "new_exposure", "account_id": "222222222222"})
+	require.Equal(t, codeInvalidParams, resp.Error.Code, "a mute of new exposures needs confirm_exposure")
+
+	// dry_run says what a rule would hide and stores nothing.
+	calls := store.calls
+	dry := fencedBody(t, callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{"asset_type": "ebs_volume", "account_id": "222222222222", "dry_run": true}))
+	require.EqualValues(t, 4, dry["matches"])
+	require.Equal(t, calls, store.calls)
 	resp = callTool(t, adminCtx(), h, toolMuteDrift, map[string]any{"asset_type": ""})
 	require.Equal(t, codeInvalidParams, resp.Error.Code)
 }

@@ -210,6 +210,7 @@ func newMux(h Handlers) *http.ServeMux {
 	// only (never a finding or a score), so reading is any role and writing admin.
 	mux.HandleFunc("GET /api/drift/view", authH.RequireAuth(h.DriftData.View))
 	mux.HandleFunc("GET /api/drift/mutes", authH.RequireAuth(h.DriftData.ListMutes))
+	mux.HandleFunc("GET /api/drift/mutes/preview", authH.RequireAuth(h.DriftData.PreviewMute))
 	mux.HandleFunc("POST /api/drift/mutes", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.DriftData.CreateMute)))
 	mux.HandleFunc("DELETE /api/drift/mutes/{id}", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.DriftData.DeleteMute)))
 	// Advisory LLM verdicts on drift batches: read-only for any role, and no

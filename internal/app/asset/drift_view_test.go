@@ -2,6 +2,7 @@ package asset
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,11 +28,14 @@ func viewWindow() DriftWindow {
 		e.AccountID = "222222222222"
 		es = append(es, e)
 	}
+	unread := driftEv(DriftKindNewAsset, "lambda_function", "acme-handler", viewNow)
+	unread.FindingsKnown, unread.ScoreKnown = false, false
+	es = append(es, unread)
 	exposed := driftEv(DriftKindNewExposure, "ec2_instance", "bastion", viewNow)
 	exposed.PublicIP = "203.0.113.7"
 	changed := driftEv(DriftKindChanged, "load_balancer", "acme-public", viewNow)
 	changed.Region = "eu-west-1"
-	return DriftWindow{Events: append(es, exposed, changed), Complete: true}
+	return DriftWindow{Events: append(es, exposed, changed), Complete: true, Since: 24 * time.Hour}
 }
 
 func facetCount(fs []DriftFacet, v string) int {
@@ -46,12 +50,12 @@ func facetCount(fs []DriftFacet, v string) int {
 func TestBuildDriftView_GroupsChurnAndCountsExactly(t *testing.T) {
 	v := buildDriftView(viewWindow(), nil, DriftViewQuery{}, viewNow)
 	require.True(t, v.Complete)
-	require.Equal(t, 52, v.Scanned)
-	require.Equal(t, 52, v.Total)
+	require.Equal(t, 53, v.Scanned)
+	require.Equal(t, 53, v.Total)
 	require.Equal(t, 0, v.Hidden)
-	require.Equal(t, 4, v.GroupsTotal, "52 changes read as 4 rows")
+	require.Equal(t, 5, v.GroupsTotal, "53 changes read as 5 rows")
 	require.Equal(t, DriftKindNewExposure, v.Groups[0].Kind)
-	require.Equal(t, 50, facetCount(v.ByKind, string(DriftKindNewAsset)))
+	require.Equal(t, 51, facetCount(v.ByKind, string(DriftKindNewAsset)))
 	require.Equal(t, 31, facetCount(v.AssetTypes, "ebs_volume")+facetCount(v.AssetTypes, "load_balancer"))
 	require.Equal(t, 20, facetCount(v.Accounts, "222222222222"))
 }
@@ -68,7 +72,7 @@ func TestBuildDriftView_FacetsIgnoreTheirOwnFilter(t *testing.T) {
 
 	v = buildDriftView(viewWindow(), nil, DriftViewQuery{Kind: DriftKindNewExposure}, viewNow)
 	require.Equal(t, 1, v.Total)
-	require.Equal(t, 50, facetCount(v.ByKind, string(DriftKindNewAsset)), "by_kind ignores the kind filter")
+	require.Equal(t, 51, facetCount(v.ByKind, string(DriftKindNewAsset)), "by_kind ignores the kind filter")
 }
 
 func TestBuildDriftView_Filters(t *testing.T) {
@@ -77,7 +81,7 @@ func TestBuildDriftView_Filters(t *testing.T) {
 		q    DriftViewQuery
 		want int
 	}{
-		"has findings":     {DriftViewQuery{HasFindings: true}, 1},
+		"has findings":     {DriftViewQuery{HasFindings: true}, 2},
 		"exposed":          {DriftViewQuery{Exposed: true}, 1},
 		"search name":      {DriftViewQuery{Search: "BASTION"}, 1},
 		"search ip":        {DriftViewQuery{Search: "203.0.113"}, 1},
@@ -103,22 +107,26 @@ func TestBuildDriftView_MutesHideAndAreCounted(t *testing.T) {
 	future := viewNow.Add(time.Hour)
 	past := viewNow.Add(-time.Hour)
 	mutes := []DriftMute{
-		{ID: "m-vol", AssetType: "ebs_volume", NamePattern: "vol-*", ExpiresAt: &future},
-		{ID: "m-old", AssetType: "ec2_instance", ExpiresAt: &past},
+		{ID: "m-vol", AssetType: "ebs_volume", NamePattern: "vol-*", ExpiresAt: future},
+		{ID: "m-old", AssetType: "ec2_instance", ExpiresAt: past},
 	}
 	v := buildDriftView(viewWindow(), mutes, DriftViewQuery{}, viewNow)
-	require.Equal(t, 22, v.Total)
+	require.Equal(t, 23, v.Total)
 	require.Equal(t, 30, v.Hidden)
-	require.Equal(t, 52, v.Scanned)
+	require.Equal(t, 53, v.Scanned)
 	require.Equal(t, []DriftMuteHit{{ID: "m-vol", Hidden: 30}}, v.MuteHits, "an expired mute hides nothing and is not counted")
 	require.Equal(t, 0, facetCount(v.AssetTypes, "ebs_volume"))
 
 	v = buildDriftView(viewWindow(), mutes, DriftViewQuery{Regions: []string{"eu-west-1"}}, viewNow)
 	require.Equal(t, 0, v.Hidden, "hidden counts only the changes the filters match")
+	require.Equal(t, []DriftMuteHit{{ID: "m-vol", Hidden: 0}}, v.MuteHits, "mute_hits uses the header's filters, so it sums to hidden")
 
+	// Showing the hidden ones lists them; total and hidden never overlap.
 	v = buildDriftView(viewWindow(), mutes, DriftViewQuery{ShowHidden: true, Flat: true, Limit: 500}, viewNow)
-	require.Equal(t, 52, v.Total)
+	require.Equal(t, 23, v.Total)
 	require.Equal(t, 30, v.Hidden)
+	require.Equal(t, 53, v.EventsTotal)
+	require.Equal(t, 30, facetCount(v.AssetTypes, "ebs_volume"))
 	marked := 0
 	for _, e := range v.Events {
 		if e.HiddenBy == "m-vol" {
@@ -171,21 +179,27 @@ func TestBuildDriftView_GroupMembersAndPaging(t *testing.T) {
 	}
 	require.NotEmpty(t, volKey)
 
-	page := buildDriftView(w, nil, DriftViewQuery{Group: volKey, Limit: 10, Offset: 25}, viewNow)
+	page := buildDriftView(w, nil, DriftViewQuery{Group: volKey, Flat: true, Limit: 10, Offset: 25}, viewNow)
 	require.Equal(t, 30, page.EventsTotal)
 	require.Len(t, page.Events, 5)
 	require.Empty(t, page.Groups)
 
+	// Expanding any row lists exactly the changes its count counted.
+	for _, g := range v.Groups {
+		members := buildDriftView(w, nil, DriftViewQuery{Group: g.Key, Flat: true, Limit: 500}, viewNow)
+		require.Equal(t, g.Count, members.EventsTotal, g.Pattern)
+	}
+
 	flat := buildDriftView(w, nil, DriftViewQuery{Flat: true, Limit: 10}, viewNow)
-	require.Equal(t, 52, flat.EventsTotal)
+	require.Equal(t, 53, flat.EventsTotal)
 	require.Len(t, flat.Events, 10)
 
 	past := buildDriftView(w, nil, DriftViewQuery{Flat: true, Offset: 100}, viewNow)
 	require.Empty(t, past.Events)
-	require.Equal(t, 52, past.EventsTotal)
+	require.Equal(t, 53, past.EventsTotal)
 
 	groups := buildDriftView(w, nil, DriftViewQuery{Limit: 1, Offset: 1}, viewNow)
-	require.Equal(t, 4, groups.GroupsTotal)
+	require.Equal(t, 5, groups.GroupsTotal)
 	require.Len(t, groups.Groups, 1)
 }
 
@@ -198,31 +212,45 @@ func TestBuildDriftView_IncompleteWindowSaysSo(t *testing.T) {
 
 func TestDriftMuteValidate(t *testing.T) {
 	soon, late, gone := viewNow.Add(30*24*time.Hour), viewNow.Add(400*24*time.Hour), viewNow.Add(-time.Minute)
-	long := make([]byte, 300)
-	for i := range long {
-		long[i] = 'a'
-	}
+	long := strings.Repeat("a", 300)
 	for name, tc := range map[string]struct {
-		m  DriftMute
-		ok bool
+		m       DriftMute
+		confirm bool
+		want    error
 	}{
-		"type only":       {DriftMute{AssetType: "ebs_volume"}, true},
-		"full":            {DriftMute{AssetType: "iam_role", Kind: DriftKindNewAsset, AccountID: "111111111111", NamePattern: "acme-*-Role", ExpiresAt: &soon}, true},
-		"no type":         {DriftMute{NamePattern: "vol-*"}, false},
-		"bad kind":        {DriftMute{AssetType: "ebs_volume", Kind: "exposed"}, false},
-		"expired":         {DriftMute{AssetType: "ebs_volume", ExpiresAt: &gone}, false},
-		"over a year":     {DriftMute{AssetType: "ebs_volume", ExpiresAt: &late}, false},
-		"pattern too big": {DriftMute{AssetType: "ebs_volume", NamePattern: string(long)}, false},
+		"type only":          {DriftMute{AssetType: "ebs_volume", ExpiresAt: soon}, false, nil},
+		"full":               {DriftMute{AssetType: "iam_role", Kind: DriftKindNewAsset, AccountID: "111111111111", NamePattern: "acme-*-Role", ExpiresAt: soon}, false, nil},
+		"no type":            {DriftMute{NamePattern: "vol-*", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"bad kind":           {DriftMute{AssetType: "ebs_volume", Kind: "exposed", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"no expiry":          {DriftMute{AssetType: "ebs_volume"}, false, ErrDriftMuteInvalid},
+		"expired":            {DriftMute{AssetType: "ebs_volume", ExpiresAt: gone}, false, ErrDriftMuteInvalid},
+		"over a year":        {DriftMute{AssetType: "ebs_volume", ExpiresAt: late}, false, ErrDriftMuteInvalid},
+		"pattern too big":    {DriftMute{AssetType: "ebs_volume", NamePattern: long, ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"only wildcards":     {DriftMute{AssetType: "ebs_volume", NamePattern: "*-*", ExpiresAt: soon}, false, ErrDriftMuteInvalid},
+		"exposure anywhere":  {DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, ExpiresAt: soon}, true, ErrDriftMuteInvalid},
+		"exposure unconfirm": {DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, AccountID: "111111111111", ExpiresAt: soon}, false, ErrDriftMuteUnconfirmed},
+		"exposure confirmed": {DriftMute{AssetType: "ec2_instance", Kind: DriftKindNewExposure, AccountID: "111111111111", ExpiresAt: soon}, true, nil},
 	} {
-		err := tc.m.Validate(viewNow)
-		if tc.ok {
+		err := tc.m.Validate(viewNow, tc.confirm)
+		if tc.want == nil {
 			require.NoError(t, err, name)
 		} else {
-			require.ErrorIs(t, err, ErrDriftMuteInvalid, name)
+			require.ErrorIs(t, err, tc.want, name)
 		}
 	}
-	m := DriftMute{AssetType: " ebs_volume ", NamePattern: "**"}
-	require.NoError(t, m.Validate(viewNow))
-	require.Equal(t, "ebs_volume", m.AssetType)
-	require.Empty(t, m.NamePattern, "an all-wildcard pattern is stored as no pattern")
+	m := DriftMute{AssetType: " ebs_volume ", AccountID: " 111111111111 ", Region: " us-east-2 ", Provider: " aws ", ExpiresAt: soon}
+	require.NoError(t, m.Validate(viewNow, false))
+	require.Equal(t, DriftMute{AssetType: "ebs_volume", AccountID: "111111111111", Region: "us-east-2", Provider: "aws", ExpiresAt: soon}, m, "every field is trimmed")
+}
+
+// A scoped caller sees only the rules that can touch its accounts.
+func TestBuildDriftView_ScopedMuteHits(t *testing.T) {
+	soon := viewNow.Add(time.Hour)
+	mutes := []DriftMute{
+		{ID: "mine", AssetType: "ec2_instance", AccountID: "222222222222", ExpiresAt: soon},
+		{ID: "theirs", AssetType: "ebs_volume", AccountID: "111111111111", ExpiresAt: soon},
+		{ID: "any", AssetType: "load_balancer", ExpiresAt: soon},
+	}
+	v := buildDriftView(viewWindow(), mutes, DriftViewQuery{InScope: func(a string) bool { return a == "222222222222" }}, viewNow)
+	require.Equal(t, []DriftMuteHit{{ID: "mine", Hidden: 20}, {ID: "any", Hidden: 0}}, v.MuteHits)
 }

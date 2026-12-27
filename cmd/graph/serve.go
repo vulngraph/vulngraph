@@ -187,8 +187,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	})
 
 	assetCHRepo := asset.NewCHRepo(ch)
-	// One drift source serves the overview, the Drift view and the MCP drift
-	// tools, so its window cache gives them the same counts.
+	// One drift source serves the estate overview, the Drift view and the MCP
+	// drift tools: all three count its one cached window, so they agree. The
+	// overview applies no mute, so its per-kind count is the Drift view's
+	// total plus hidden.
 	driftSource := asset.NewDriftSource(assetCHRepo, pool)
 	driftView := asset.NewDriftViewService(driftSource, asset.NewDriftMuteRepo(pool))
 	// The serve pod writes assets and edges too (package inventory submissions,

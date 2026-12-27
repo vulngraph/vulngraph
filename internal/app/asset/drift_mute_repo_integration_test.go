@@ -4,6 +4,7 @@ package asset
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,38 +20,64 @@ func TestDriftMuteRepo_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	repo := NewDriftMuteRepo(pool)
+	_, err = pool.Exec(ctx, "DELETE FROM drift_mutes")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM drift_mutes") })
 
 	expires := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Microsecond)
 	m, err := repo.CreateDriftMute(ctx, DriftMute{
 		Kind: DriftKindNewAsset, AssetType: "ebs_volume", AccountID: "111111111111",
-		NamePattern: "vol-*", Reason: "autoscaler churn", CreatedBy: "admin@acme.test", ExpiresAt: &expires,
-	})
+		NamePattern: "vol-*", Reason: "autoscaler churn", CreatedBy: "admin@acme.test", ExpiresAt: expires,
+	}, MaxDriftMutes)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = repo.DeleteDriftMute(ctx, m.ID) })
 	require.NotEmpty(t, m.ID)
 	require.False(t, m.CreatedAt.IsZero(), "DB default now() populates created_at")
 	require.True(t, m.ExpiresAt.Equal(expires))
 
-	forever, err := repo.CreateDriftMute(ctx, DriftMute{AssetType: "ebs_snapshot", CreatedBy: "admin@acme.test"})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = repo.DeleteDriftMute(ctx, forever.ID) })
-	require.Nil(t, forever.ExpiresAt, "no expiry reads back as none")
-
 	ms, err := repo.ListDriftMutes(ctx)
 	require.NoError(t, err)
-	var got DriftMute
-	for _, x := range ms {
-		if x.ID == m.ID {
-			got = x
-		}
-	}
-	require.Equal(t, "vol-*", got.NamePattern)
-	require.Equal(t, DriftKindNewAsset, got.Kind)
-	n, err := repo.CountDriftMutes(ctx)
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, n, 2)
+	require.Len(t, ms, 1)
+	require.Equal(t, "vol-*", ms[0].NamePattern)
+	require.Equal(t, DriftKindNewAsset, ms[0].Kind)
 
 	require.NoError(t, repo.DeleteDriftMute(ctx, m.ID))
 	require.ErrorIs(t, repo.DeleteDriftMute(ctx, m.ID), ErrDriftMuteNotFound)
 	require.ErrorIs(t, repo.DeleteDriftMute(ctx, "not-a-uuid"), ErrDriftMuteNotFound)
+}
+
+// The cap counts unexpired rules only, and concurrent creates cannot both
+// pass it: the count and the insert hold one lock.
+func TestDriftMuteRepo_CapIsAtomicAndIgnoresExpired(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := NewDriftMuteRepo(pool)
+	_, err = pool.Exec(ctx, "DELETE FROM drift_mutes")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM drift_mutes") })
+
+	_, err = pool.Exec(ctx, "INSERT INTO drift_mutes (asset_type, created_by, expires_at) VALUES ('old', 'a', now() - interval '1 hour')")
+	require.NoError(t, err)
+
+	const maxActive = 3
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	made := 0
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := repo.CreateDriftMute(ctx, DriftMute{AssetType: "ebs_volume", CreatedBy: "a", ExpiresAt: time.Now().Add(time.Hour)}, maxActive)
+			if err == nil {
+				mu.Lock()
+				made++
+				mu.Unlock()
+			} else {
+				require.ErrorIs(t, err, ErrDriftMuteLimit)
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, maxActive, made, "the expired rule did not count, and no create raced past the cap")
 }

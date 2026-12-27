@@ -11,11 +11,11 @@ type DriftWindowReader interface {
 	Window(ctx context.Context, since time.Duration) (DriftWindow, error)
 }
 
-// DriftMuteStore stores the Drift view's mute rules.
+// DriftMuteStore stores the Drift view's mute rules. CreateDriftMute refuses
+// with ErrDriftMuteLimit once maxActive unexpired rules exist.
 type DriftMuteStore interface {
 	ListDriftMutes(ctx context.Context) ([]DriftMute, error)
-	CountDriftMutes(ctx context.Context) (int, error)
-	CreateDriftMute(ctx context.Context, m DriftMute) (DriftMute, error)
+	CreateDriftMute(ctx context.Context, m DriftMute, maxActive int) (DriftMute, error)
 	DeleteDriftMute(ctx context.Context, id string) error
 }
 
@@ -48,6 +48,33 @@ func (s *DriftViewService) View(ctx context.Context, q DriftViewQuery) (DriftVie
 	return buildDriftView(w, mutes, q, s.now()), nil
 }
 
+// DriftMutePreview is how many of a window's changes a mute would hide.
+type DriftMutePreview struct {
+	Since    time.Duration
+	Complete bool
+	Matches  int
+}
+
+// PreviewMute counts the window's changes a mute would hide, other mutes and
+// filters aside, so a person sees what a rule covers before making it.
+// inScope, when set, counts only the changes of the accounts it admits.
+func (s *DriftViewService) PreviewMute(ctx context.Context, since time.Duration, m DriftMute, inScope func(string) bool) (DriftMutePreview, error) {
+	if err := m.ValidateScope(); err != nil {
+		return DriftMutePreview{}, err
+	}
+	w, err := s.window.Window(ctx, since)
+	if err != nil {
+		return DriftMutePreview{}, fmt.Errorf("PreviewDriftMute: %w", err)
+	}
+	p := DriftMutePreview{Since: w.Since, Complete: w.Complete}
+	for _, e := range w.Events {
+		if (inScope == nil || inScope(e.AccountID)) && m.Matches(e) {
+			p.Matches++
+		}
+	}
+	return p, nil
+}
+
 // Mutes lists every mute rule, expired ones included, newest first.
 func (s *DriftViewService) Mutes(ctx context.Context) ([]DriftMute, error) {
 	ms, err := s.mutes.ListDriftMutes(ctx)
@@ -61,20 +88,19 @@ func (s *DriftViewService) Mutes(ctx context.Context) ([]DriftMute, error) {
 func (s *DriftViewService) Expired(m DriftMute) bool { return !m.Active(s.now()) }
 
 // CreateMute validates and stores a mute rule. by is the person who made it,
-// taken from the session, never the request.
-func (s *DriftViewService) CreateMute(ctx context.Context, m DriftMute, by string) (DriftMute, error) {
-	if err := m.Validate(s.now()); err != nil {
+// taken from the session, never the request. A rule without an expiry
+// expires after DefaultDriftMuteLifetime; a rule of new exposures needs
+// confirmExposure.
+func (s *DriftViewService) CreateMute(ctx context.Context, m DriftMute, by string, confirmExposure bool) (DriftMute, error) {
+	now := s.now()
+	if m.ExpiresAt.IsZero() {
+		m.ExpiresAt = now.Add(DefaultDriftMuteLifetime)
+	}
+	if err := m.Validate(now, confirmExposure); err != nil {
 		return DriftMute{}, err
 	}
-	n, err := s.mutes.CountDriftMutes(ctx)
-	if err != nil {
-		return DriftMute{}, fmt.Errorf("CreateDriftMute count: %w", err)
-	}
-	if n >= MaxDriftMutes {
-		return DriftMute{}, fmt.Errorf("%w: at most %d", ErrDriftMuteLimit, MaxDriftMutes)
-	}
 	m.ID, m.CreatedBy = "", by
-	created, err := s.mutes.CreateDriftMute(ctx, m)
+	created, err := s.mutes.CreateDriftMute(ctx, m, MaxDriftMutes)
 	if err != nil {
 		return DriftMute{}, fmt.Errorf("CreateDriftMute: %w", err)
 	}

@@ -19,7 +19,8 @@ type DriftViewer interface {
 	View(ctx context.Context, q asset.DriftViewQuery) (asset.DriftView, error)
 	Mutes(ctx context.Context) ([]asset.DriftMute, error)
 	Expired(m asset.DriftMute) bool
-	CreateMute(ctx context.Context, m asset.DriftMute, by string) (asset.DriftMute, error)
+	CreateMute(ctx context.Context, m asset.DriftMute, by string, confirmExposure bool) (asset.DriftMute, error)
+	PreviewMute(ctx context.Context, since time.Duration, m asset.DriftMute, inScope func(string) bool) (asset.DriftMutePreview, error)
 	DeleteMute(ctx context.Context, id string) error
 }
 
@@ -44,9 +45,10 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 		Name:        toolSummarizeDrift,
 		Annotations: annRead,
 		Description: "The Drift page over MCP: inventory changes in a lookback window grouped by kind, asset type, provider, account, region and name pattern " +
-			"(digit and hex runs become *, e.g. vol-*, ip-*.us-east-*.compute.internal), worst group first, as GET /api/drift/view. " +
-			"total is the exact number of changes matching the filters that are shown; hidden is how many matching changes a mute rule hides (shown only with show_hidden, then each carries hidden_by). " +
-			"by_kind and facets count every value with the other filters applied. complete false means the window held more than window_ceiling changes: every count then covers the newest of them and is a lower bound, never the total. " +
+			"(digit and hex runs become *, e.g. vol-*, ip-*.us-east-*.compute.internal), worst group first, as GET /api/drift/view. since is rounded up to 1h, 6h, 24h, 72h, 168h or 720h (the response's since). " +
+			"total is the exact number of changes matching the filters that no mute hides; hidden is how many matching changes a mute hides, never part of total; mute_hits splits hidden by rule. show_hidden lists the hidden ones too (each with hidden_by), and by_kind, facets, groups_total and events_total then count them. " +
+			"by_kind and facets count every value with the other filters applied. complete false means a kind held more than window_ceiling changes or a read stopped early: every count is then a lower bound, never the total. " +
+			"has_findings keeps changes whose findings were not read (findings_known false). A group's members (group) are exactly the changes its count counts. " +
 			"A group's findings_count and max_score cover the members whose findings were read; findings_unknown and score_unknown count the others, so a non-zero unknown makes them lower bounds. " +
 			"view flat lists events instead of groups; group (a key from a grouped read) lists that group's members. Page with offset and limit (groups_total / events_total say how many). " +
 			"Filters: kind, provider, account, region and type (comma-separated, any of), has_findings, exposed (an exposure change or a public IP), q (substring of name, id, IPs, domain). " +
@@ -105,17 +107,21 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 		Name:        toolMuteDrift,
 		Annotations: annWrite,
 		Description: "Add a Drift view mute rule: hide changes of asset_type (required), optionally narrowed by kind, provider, account_id, region and name_pattern " +
-			"(a glob, * is any run, matched against the asset's name; take it from a summarize_drift group's mute_pattern). A rule without a kind never hides a new exposure. " +
-			"It hides from the Drift view only, never a finding, score or alert, and the view keeps counting what it hides. expires_at (RFC 3339, within 365 days) is optional; without it the rule stays until removed. Admin only.",
+			"(take it from a summarize_drift group's mute_pattern: it covers that row's names and their siblings word by word, and a group of one's pattern is that one name). " +
+			"A rule without a kind never hides a new exposure; a rule of kind new_exposure needs account_id and confirm_exposure true. " +
+			"It hides from the Drift view only, never a finding, score or alert, and the view keeps counting what it hides. Every rule expires: expires_at (RFC 3339, within 365 days) defaults to 30 days. " +
+			"dry_run true stores nothing and returns matches, how many of the 24h window's changes the rule would hide. Admin only.",
 		InputSchema: objSchema(map[string]any{
-			"asset_type":   strProp("the asset type to hide"),
-			"kind":         strProp("optional: new_asset, new_exposure, removed_exposure or changed"),
-			"provider":     strProp("optional provider"),
-			"account_id":   strProp("optional account id"),
-			"region":       strProp("optional region"),
-			"name_pattern": strProp("optional glob matched against the asset name"),
-			"reason":       strProp("why these changes are routine"),
-			"expires_at":   strProp("optional RFC 3339 time the rule stops hiding"),
+			"asset_type":       strProp("the asset type to hide"),
+			"kind":             strProp("optional: new_asset, new_exposure, removed_exposure or changed"),
+			"provider":         strProp("optional provider"),
+			"account_id":       strProp("optional account id"),
+			"region":           strProp("optional region"),
+			"name_pattern":     strProp("optional glob matched against the asset name"),
+			"reason":           strProp("why these changes are routine"),
+			"expires_at":       strProp("optional RFC 3339 time the rule stops hiding (default 30 days, at most 365)"),
+			"confirm_exposure": boolProp("required true for a rule of kind new_exposure"),
+			"dry_run":          boolProp("count what the rule would hide in the 24h window; store nothing"),
 		}, "asset_type"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			user, ok := auth.UserFromContext(ctx)
@@ -126,6 +132,14 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 				Kind: strArg(args, "kind"), AssetType: strArg(args, "asset_type"), Provider: strArg(args, "provider"),
 				AccountID: strArg(args, "account_id"), Region: strArg(args, "region"),
 				NamePattern: strArg(args, "name_pattern"), Reason: strArg(args, "reason"),
+			}
+			confirm, err := optionalBool(args, "confirm_exposure")
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", toolMuteDrift, err)
+			}
+			dryRun, err := optionalBool(args, "dry_run")
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", toolMuteDrift, err)
 			}
 			if raw := strArg(args, "expires_at"); raw != "" {
 				t, err := time.Parse(time.RFC3339, raw)
@@ -138,8 +152,18 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			if by == "" {
 				by = user.ID
 			}
-			m, err := v.CreateMute(ctx, req.Mute(), by)
-			if errors.Is(err, asset.ErrDriftMuteInvalid) || errors.Is(err, asset.ErrDriftMuteLimit) {
+			if dryRun {
+				p, err := v.PreviewMute(ctx, 24*time.Hour, req.Mute(), nil)
+				if errors.Is(err, asset.ErrDriftMuteInvalid) {
+					return nil, fmt.Errorf("%s: %w: %s", toolMuteDrift, errInvalidParams, err.Error())
+				}
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", toolMuteDrift, err)
+				}
+				return asset.ToDriftMutePreviewResponse(p), nil
+			}
+			m, err := v.CreateMute(ctx, req.Mute(), by, confirm)
+			if errors.Is(err, asset.ErrDriftMuteInvalid) || errors.Is(err, asset.ErrDriftMuteLimit) || errors.Is(err, asset.ErrDriftMuteUnconfirmed) {
 				return nil, fmt.Errorf("%s: %w: %s", toolMuteDrift, errInvalidParams, err.Error())
 			}
 			if err != nil {

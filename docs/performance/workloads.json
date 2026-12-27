@@ -4885,7 +4885,9 @@
         "http:POST /api/drift/mutes",
         "openapi:/api/drift/mutes",
         "openapi:/api/drift/mutes/{id}",
-        "openapi:/api/drift/view"
+        "openapi:/api/drift/view",
+        "http:GET /api/drift/mutes/preview",
+        "openapi:/api/drift/mutes/preview"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6533,7 +6535,9 @@
         "module:internal/app/asset/drift_view.go",
         "module:internal/app/asset/service_drift.go",
         "module:internal/app/mcp/tools_drift_view.go",
-        "module:internal/db/sqlcgen/drift_mutes.sql.go"
+        "module:internal/db/sqlcgen/drift_mutes.sql.go",
+        "module:internal/app/asset/drift_repo.go",
+        "module:internal/app/asset/drift_window.go"
       ],
       "next_action": "Retain historical query-measurements.md failures and the subsequent derived-state version-key page fix with populated 100k cost/parity guards. Measure remaining selective-read amplification and full-profile HTTP/browser, aged and concurrent-ingest scenarios; no full-profile coverage credit."
     },

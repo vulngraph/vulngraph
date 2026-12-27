@@ -123,6 +123,8 @@ paths:
     $ref: './domains/asset.yaml#/components/pathItems/getDriftView'
   /api/drift/mutes:
     $ref: './domains/asset.yaml#/components/pathItems/driftMutes'
+  /api/drift/mutes/preview:
+    $ref: './domains/asset.yaml#/components/pathItems/previewDriftMute'
   /api/drift/mutes/{id}:
     $ref: './domains/asset.yaml#/components/pathItems/driftMute'
   /api/drift/analyses:

@@ -170,24 +170,57 @@ func (h *DriftHandler) ListMutes(w http.ResponseWriter, r *http.Request) {
 }
 
 // DriftMuteRequest is the body of POST /api/drift/mutes and the mute_drift
-// MCP tool's arguments.
+// MCP tool's arguments. expires_at defaults to DefaultDriftMuteLifetime from
+// now; confirm_exposure must be true for a mute of new exposures.
 type DriftMuteRequest struct {
-	Kind        string     `json:"kind"`
-	AssetType   string     `json:"asset_type"`
-	Provider    string     `json:"provider"`
-	AccountID   string     `json:"account_id"`
-	Region      string     `json:"region"`
-	NamePattern string     `json:"name_pattern"`
-	Reason      string     `json:"reason"`
-	ExpiresAt   *time.Time `json:"expires_at"`
+	Kind            string     `json:"kind"`
+	AssetType       string     `json:"asset_type"`
+	Provider        string     `json:"provider"`
+	AccountID       string     `json:"account_id"`
+	Region          string     `json:"region"`
+	NamePattern     string     `json:"name_pattern"`
+	Reason          string     `json:"reason"`
+	ExpiresAt       *time.Time `json:"expires_at"`
+	ConfirmExposure bool       `json:"confirm_exposure"`
 }
 
-// Mute is the rule the request asks for.
+// Mute is the rule the request asks for; a zero ExpiresAt takes the default.
 func (req DriftMuteRequest) Mute() DriftMute {
-	return DriftMute{
+	m := DriftMute{
 		Kind: DriftKind(req.Kind), AssetType: req.AssetType, Provider: req.Provider, AccountID: req.AccountID,
-		Region: req.Region, NamePattern: req.NamePattern, Reason: req.Reason, ExpiresAt: req.ExpiresAt,
+		Region: req.Region, NamePattern: req.NamePattern, Reason: req.Reason,
 	}
+	if req.ExpiresAt != nil {
+		m.ExpiresAt = *req.ExpiresAt
+	}
+	return m
+}
+
+// PreviewMute handles GET /api/drift/mutes/preview: how many of the window's
+// changes a rule with these fields would hide, so the Hide dialog says it
+// before the rule is made. Read-only.
+func (h *DriftHandler) PreviewMute(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	since, err := parseDriftSince(v.Get("since"))
+	if err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	}
+	m := DriftMute{
+		Kind: DriftKind(v.Get("kind")), AssetType: v.Get("asset_type"), Provider: v.Get("provider"),
+		AccountID: v.Get("account_id"), Region: v.Get("region"), NamePattern: v.Get("name_pattern"),
+	}
+	p, err := h.view.PreviewMute(r.Context(), since, m, nil)
+	switch {
+	case errors.Is(err, ErrDriftMuteInvalid):
+		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
+		return
+	case err != nil:
+		log.FromContext(r.Context()).Error().Err(err).Msg("preview drift mute failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to preview drift mute"))
+		return
+	}
+	writeDriftJSON(r.Context(), w, http.StatusOK, ToDriftMutePreviewResponse(p))
 }
 
 // CreateMute handles POST /api/drift/mutes. Admin-only (gated by the router);
@@ -195,12 +228,12 @@ func (req DriftMuteRequest) Mute() DriftMute {
 func (h *DriftHandler) CreateMute(w http.ResponseWriter, r *http.Request) {
 	var req DriftMuteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with asset_type and optional kind, provider, account_id, region, name_pattern, reason and expires_at (RFC 3339)"))
+		errs.WriteHTTPError(w, errs.InvalidInput("request body must be JSON with asset_type and optional kind, provider, account_id, region, name_pattern, reason, expires_at (RFC 3339) and confirm_exposure"))
 		return
 	}
-	m, err := h.view.CreateMute(r.Context(), req.Mute(), driftActor(r.Context()))
+	m, err := h.view.CreateMute(r.Context(), req.Mute(), driftActor(r.Context()), req.ConfirmExposure)
 	switch {
-	case errors.Is(err, ErrDriftMuteInvalid), errors.Is(err, ErrDriftMuteLimit):
+	case errors.Is(err, ErrDriftMuteInvalid), errors.Is(err, ErrDriftMuteLimit), errors.Is(err, ErrDriftMuteUnconfirmed):
 		errs.WriteHTTPError(w, errs.InvalidInput(err.Error()))
 		return
 	case err != nil:

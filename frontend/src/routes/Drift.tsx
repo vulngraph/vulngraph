@@ -189,10 +189,12 @@ export function Drift() {
       {/* Totals and what is hidden: a hidden change is always counted */}
       {data && (
         <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text-3">
+          {/* total never includes hidden changes; Hidden (N) counts them apart */}
           <span>
             <span className="font-medium text-text-2">{atLeast}{data.total.toLocaleString()}</span> change{data.total !== 1 ? "s" : ""}
-            {!f.flat && <> in <span className="font-medium text-text-2">{data.groups_total.toLocaleString()}</span> row{data.groups_total !== 1 ? "s" : ""}</>}
             {filtered ? " matching the filters" : ""}
+            {f.hidden && data.hidden > 0 ? `, plus ${data.hidden.toLocaleString()} hidden shown` : ""}
+            {!f.flat && <> · <span className="font-medium text-text-2">{data.groups_total.toLocaleString()}</span> row{data.groups_total !== 1 ? "s" : ""}</>}
           </span>
           <button className="hover:text-text" onClick={() => setShowRules((s) => !s)} aria-expanded={showRules}>
             Hidden ({atLeast}{data.hidden.toLocaleString()}) ▾
@@ -209,11 +211,11 @@ export function Drift() {
       )}
 
       {showRules && <HiddenPanel hits={hits} canEdit={isAdmin} />}
-      {hiding && <HideForm group={hiding} onDone={() => setHiding(null)} />}
+      {hiding && <HideForm key={hiding.key} group={hiding} since={f.since} onDone={() => setHiding(null)} />}
 
       {view.isLoading && <Loading />}
       {view.isError && <ErrorNote message="Could not load drift changes." />}
-      {data && data.total === 0 && (
+      {data && rows === 0 && (
         <Empty
           message={
             filtered || data.hidden > 0
@@ -223,7 +225,7 @@ export function Drift() {
         />
       )}
 
-      {data && data.total > 0 && (
+      {data && rows > 0 && (
         <div className="glass overflow-x-auto rounded-xl">
           <table className="w-full table-fixed">
             <DriftTableHead />

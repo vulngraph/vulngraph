@@ -844,12 +844,15 @@ green run is one draw from a non-deterministic model, not a pass rate. No result
 for any model.
 
 The Drift page groups a window's changes by kind, asset type, provider, account, region and a name
-pattern (digit and hex runs become `*`, and a word that varies across three or more otherwise equal names,
-such as the tenant in a per-tenant role, becomes one too), so churn reads as one row with its count, open
-findings and worst risk. Every count is the server's exact count over the window (up to 20,000 changes; a
-larger window says its counts are lower bounds). Hide rules (`/api/drift/mutes`, admin only, or `mute_drift`
-over MCP) hide matching changes from that page and `summarize_drift` only: they never suppress a finding or
-change a score, a rule without a kind never hides a new exposure, and the page counts what they hide.
+pattern (digit and hex runs become `*`; a word that varies merges too, but only when its values carry
+digits, or when eight or more otherwise equal templated names differ in it, such as the tenant in a per-tenant
+role, so `prod`, `stress` and `load` stay apart), so churn reads as one row with its count, open findings and
+worst risk. Every count is the server's exact count over the window, read kind by kind (up to 20,000 changes
+of a kind; more says the counts are lower bounds), so first sightings never push out a new exposure. The
+estate overview counts the same window. Hide rules (`/api/drift/mutes`, admin only, or `mute_drift` over MCP)
+hide matching changes from that page and `summarize_drift` only: they never suppress a finding or change a
+score, every rule expires, a rule without a kind never hides a new exposure, and the page counts what they
+hide.
 
 The Drift page's own events need no LLM. A new asset is called created or launched only when its
 collected creation time (`created_at`, `pod_created_at`) lies within a day before it was first seen;

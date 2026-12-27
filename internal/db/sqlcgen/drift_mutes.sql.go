@@ -7,16 +7,15 @@ package sqlcgen
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
+	"time"
 )
 
-const countDriftMutes = `-- name: CountDriftMutes :one
-SELECT count(*) FROM drift_mutes
+const countActiveDriftMutes = `-- name: CountActiveDriftMutes :one
+SELECT count(*) FROM drift_mutes WHERE expires_at > now()
 `
 
-func (q *Queries) CountDriftMutes(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countDriftMutes)
+func (q *Queries) CountActiveDriftMutes(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveDriftMutes)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -37,7 +36,7 @@ type CreateDriftMuteParams struct {
 	NamePattern string
 	Reason      string
 	CreatedBy   string
-	ExpiresAt   pgtype.Timestamptz
+	ExpiresAt   time.Time
 }
 
 func (q *Queries) CreateDriftMute(ctx context.Context, arg CreateDriftMuteParams) (DriftMute, error) {
@@ -115,4 +114,13 @@ func (q *Queries) ListDriftMutes(ctx context.Context) ([]DriftMute, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockDriftMutes = `-- name: LockDriftMutes :exec
+SELECT pg_advisory_xact_lock(hashtext('drift_mutes'))
+`
+
+func (q *Queries) LockDriftMutes(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockDriftMutes)
+	return err
 }

@@ -341,7 +341,7 @@ components:
       get:
         operationId: listDriftMutes
         tags: [assets]
-        summary: The Drift view's mute rules, newest first, expired ones included
+        summary: The Drift view's unexpired mute rules, newest first (expired rules are deleted)
         responses:
           '200':
             description: Every mute rule.
@@ -1045,7 +1045,7 @@ components:
         confirm_exposure: { type: boolean, description: 'Required true for a rule of kind new_exposure.' }
     DriftMute:
       type: object
-      required: [id, kind, asset_type, provider, account_id, region, name, name_mask, name_glob, reason, created_by, created_at, expires_at, expired]
+      required: [id, kind, asset_type, provider, account_id, region, name, name_mask, name_glob, reason, created_by, created_at, expires_at]
       properties:
         id: { type: string }
         kind: { type: string }
@@ -1060,7 +1060,6 @@ components:
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
-        expired: { type: boolean, description: The rule no longer hides anything. }
     DriftMutePreview:
       type: object
       required: [since, complete, matches]

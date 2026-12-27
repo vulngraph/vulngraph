@@ -18,7 +18,6 @@ import (
 type DriftViewer interface {
 	View(ctx context.Context, q asset.DriftViewQuery) (asset.DriftView, error)
 	Mutes(ctx context.Context) ([]asset.DriftMute, error)
-	Expired(m asset.DriftMute) bool
 	CreateMute(ctx context.Context, m asset.DriftMute, by string, confirmExposure bool) (asset.DriftMute, error)
 	PreviewMute(ctx context.Context, since time.Duration, m asset.DriftMute, inScope func(string) bool) (asset.DriftMutePreview, error)
 	DeleteMute(ctx context.Context, id string) error
@@ -92,7 +91,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 	h.register(tool{
 		Name:        toolListDriftMutes,
 		Annotations: annRead,
-		Description: "The Drift view's mute rules, newest first, expired ones included (expired true). A mute hides matching changes from the Drift view and summarize_drift only: " +
+		Description: "The Drift view's unexpired mute rules, newest first (an expired rule is deleted, so it is not listed). A mute hides matching changes from the Drift view and summarize_drift only: " +
 			"it never suppresses a finding, changes a score or an alert, and the view counts what it hides (summarize_drift mute_hits). Any signed-in role.",
 		InputSchema: objSchema(map[string]any{}),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -100,7 +99,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolListDriftMutes, err)
 			}
-			return asset.ToDriftMuteList(ms, v.Expired), nil
+			return asset.ToDriftMuteList(ms), nil
 		},
 	})
 	h.register(tool{
@@ -173,7 +172,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolMuteDrift, err)
 			}
-			return asset.ToDriftMuteResponse(m, v.Expired(m)), nil
+			return asset.ToDriftMuteResponse(m), nil
 		},
 	})
 	h.register(tool{

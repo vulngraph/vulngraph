@@ -166,7 +166,7 @@ func (h *DriftHandler) ListMutes(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list drift mutes"))
 		return
 	}
-	writeDriftJSON(r.Context(), w, http.StatusOK, ToDriftMuteList(ms, h.view.Expired))
+	writeDriftJSON(r.Context(), w, http.StatusOK, ToDriftMuteList(ms))
 }
 
 // DriftMuteRequest is the body of POST /api/drift/mutes and the mute_drift
@@ -244,7 +244,7 @@ func (h *DriftHandler) CreateMute(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to create drift mute"))
 		return
 	}
-	writeDriftJSON(r.Context(), w, http.StatusCreated, ToDriftMuteResponse(m, h.view.Expired(m)))
+	writeDriftJSON(r.Context(), w, http.StatusCreated, ToDriftMuteResponse(m))
 }
 
 // DeleteMute handles DELETE /api/drift/mutes/{id}. Admin-only (gated by the router).

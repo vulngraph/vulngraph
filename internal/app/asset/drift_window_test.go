@@ -328,7 +328,6 @@ func TestDriftHandlerMutes(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
 	require.Equal(t, "admin@acme.test", created.CreatedBy, "the author comes from the session")
 	require.WithinDuration(t, time.Now().Add(DefaultDriftMuteLifetime), created.ExpiresAt, time.Minute)
-	require.False(t, created.Expired)
 
 	for _, body := range []string{
 		`{}`, `not json`, `{"asset_type":"x","kind":"bogus"}`,
@@ -377,4 +376,28 @@ func TestDriftSourceStore_CapsHeldEvents(t *testing.T) {
 	require.True(t, ok, "the newest window stays")
 	_, ok = src.windows[time.Hour]
 	require.False(t, ok, "the oldest goes first")
+}
+
+// A window larger than the whole cache is served once and never stored, so
+// the cap is a hard bound.
+func TestDriftSourceStore_OversizedWindowIsNotCached(t *testing.T) {
+	src := &DriftSource{}
+	src.store(DriftWindow{Since: time.Hour, Events: make([]DriftEvent, 10), ReadAt: time.Now()})
+	src.store(DriftWindow{Since: 24 * time.Hour, Events: make([]DriftEvent, driftCacheEvents+1), ReadAt: time.Now()})
+	_, cached := src.windows[24*time.Hour]
+	require.False(t, cached)
+	_, kept := src.windows[time.Hour]
+	require.True(t, kept, "storing nothing evicts nothing")
+
+	feed := append(feedOf(DriftKindNewAsset, DriftWindowCeiling), feedOf(DriftKindChanged, DriftWindowCeiling)...)
+	feed = append(feed, feedOf(DriftKindNewExposure, 5)...)
+	repo := &pagedDriftRepo{feed: feed}
+	src = &DriftSource{repo: repo}
+	w, err := src.Window(context.Background(), time.Hour)
+	require.NoError(t, err)
+	require.Len(t, w.Events, 2*DriftWindowCeiling+5, "an oversized window is still served")
+	reads := repo.reads.Load()
+	_, err = src.Window(context.Background(), time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, 2*reads, repo.reads.Load(), "and read again next time, never held")
 }

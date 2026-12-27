@@ -600,7 +600,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The Drift view's mute rules, newest first, expired ones included */
+        /** The Drift view's unexpired mute rules, newest first (expired rules are deleted) */
         get: operations["listDriftMutes"];
         put?: never;
         /**
@@ -4094,8 +4094,6 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             expires_at: string;
-            /** @description The rule no longer hides anything. */
-            expired: boolean;
         };
         DriftMuteList: {
             mutes: components["schemas"]["DriftMute"][];

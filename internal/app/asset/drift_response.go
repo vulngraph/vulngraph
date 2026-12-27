@@ -93,7 +93,6 @@ type DriftMuteResponse struct {
 	CreatedBy string    `json:"created_by"`
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
-	Expired   bool      `json:"expired"`
 }
 
 // DriftMutePreviewResponse is how many of the window's changes a mute would
@@ -151,19 +150,15 @@ func ToDriftViewResponse(v DriftView) DriftViewResponse {
 }
 
 // ToDriftMuteResponse shapes a mute for the wire.
-func ToDriftMuteResponse(m DriftMute, expired bool) DriftMuteResponse {
-	return DriftMuteResponse{
-		ID: m.ID, Kind: m.Kind, AssetType: m.AssetType, Provider: m.Provider, AccountID: m.AccountID,
-		Region: m.Region, Name: m.Name, NameMask: m.NameMask, NameGlob: m.NameGlob, Reason: m.Reason, CreatedBy: m.CreatedBy,
-		CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt, Expired: expired,
-	}
+func ToDriftMuteResponse(m DriftMute) DriftMuteResponse {
+	return DriftMuteResponse(m)
 }
 
 // ToDriftMuteList shapes the mute list for the wire.
-func ToDriftMuteList(ms []DriftMute, expired func(DriftMute) bool) DriftMuteListResponse {
+func ToDriftMuteList(ms []DriftMute) DriftMuteListResponse {
 	out := DriftMuteListResponse{Mutes: make([]DriftMuteResponse, 0, len(ms))}
 	for _, m := range ms {
-		out.Mutes = append(out.Mutes, ToDriftMuteResponse(m, expired(m)))
+		out.Mutes = append(out.Mutes, ToDriftMuteResponse(m))
 	}
 	return out
 }

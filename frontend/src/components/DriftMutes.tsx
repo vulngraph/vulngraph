@@ -142,12 +142,12 @@ export function HiddenPanel({ hits, canEdit }: { hits: Map<string, number>; canE
           </thead>
           <tbody>
             {list.map((m) => (
-              <tr key={m.id} className={`border-t border-border/60 ${m.expired ? "opacity-50" : ""}`}>
+              <tr key={m.id} className="border-t border-border/60">
                 <td className="py-1 pr-2 font-mono text-text-2">{muteScope(m)}</td>
-                <td className="py-1 pr-2 text-right tabular-nums text-text-2">{m.expired ? "—" : (hits.get(m.id) ?? 0).toLocaleString()}</td>
+                <td className="py-1 pr-2 text-right tabular-nums text-text-2">{(hits.get(m.id) ?? 0).toLocaleString()}</td>
                 <td className="py-1 pr-2 text-text-3">{m.reason || "—"}</td>
                 <td className="py-1 pr-2 text-text-3">{m.created_by}</td>
-                <td className="py-1 pr-2 text-text-3">{m.expired ? "expired" : formatDateTime(m.expires_at)}</td>
+                <td className="py-1 pr-2 text-text-3">{formatDateTime(m.expires_at)}</td>
                 <td className="py-1 text-right">
                   {canEdit && (
                     <button className="rounded px-1.5 py-0.5 text-[11px] text-text-3 hover:bg-surface-3 hover:text-text" onClick={() => del.mutate(m.id)} disabled={del.isPending}>

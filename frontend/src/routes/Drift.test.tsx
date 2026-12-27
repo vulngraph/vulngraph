@@ -146,7 +146,7 @@ test("hidden changes are counted on the page and can be shown", async () => {
     http.get("/api/drift/mutes", () => HttpResponse.json({ mutes: [{
       id: "m1", kind: "new_asset", asset_type: "ebs_snapshot", provider: "", account_id: "111111111111", region: "",
       name: "", name_mask: "snap-#", name_glob: "", reason: "backups", created_by: "admin@acme.test", created_at: "2026-06-14T00:00:00Z",
-      expires_at: null, expired: false,
+      expires_at: "2027-01-14T00:00:00Z",
     }] })),
   );
   renderApp("/investigate/drift");
@@ -172,7 +172,7 @@ test("an admin hides a group with a rule the server stores, seeing what it cover
     }),
     http.post("/api/drift/mutes", async ({ request }) => {
       posted = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expires_at: null, expired: false }, { status: 201 });
+      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expires_at: "2027-01-14T00:00:00Z" }, { status: 201 });
     }),
   );
   renderApp("/investigate/drift");
@@ -266,7 +266,7 @@ test("hiding a new exposure needs a second confirmation and is never offered eve
     http.get("/api/drift/mutes/preview", () => HttpResponse.json({ since: "24h", complete: true, matches: 1 })),
     http.post("/api/drift/mutes", async ({ request }) => {
       posted = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expired: false }, { status: 201 });
+      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expires_at: "2027-01-14T00:00:00Z" }, { status: 201 });
     }),
   );
   renderApp("/investigate/drift");
@@ -298,7 +298,7 @@ test("hiding a single change hides that exact name, never its siblings", async (
     http.get("/api/drift/mutes/preview", () => HttpResponse.json({ since: "24h", complete: true, matches: 1 })),
     http.post("/api/drift/mutes", async ({ request }) => {
       posted = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expired: false }, { status: 201 });
+      return HttpResponse.json({ id: "m1", ...posted, created_by: "a", created_at: "2026-06-14T00:00:00Z", expires_at: "2027-01-14T00:00:00Z" }, { status: 201 });
     }),
   );
   renderApp("/investigate/drift");

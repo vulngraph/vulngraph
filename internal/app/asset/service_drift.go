@@ -75,7 +75,7 @@ func (s *DriftViewService) PreviewMute(ctx context.Context, since time.Duration,
 	return p, nil
 }
 
-// Mutes lists every mute rule, expired ones included, newest first.
+// Mutes lists the unexpired mute rules, newest first (expired ones are deleted).
 func (s *DriftViewService) Mutes(ctx context.Context) ([]DriftMute, error) {
 	ms, err := s.mutes.ListDriftMutes(ctx)
 	if err != nil {
@@ -83,9 +83,6 @@ func (s *DriftViewService) Mutes(ctx context.Context) ([]DriftMute, error) {
 	}
 	return ms, nil
 }
-
-// Expired reports whether a mute no longer hides anything.
-func (s *DriftViewService) Expired(m DriftMute) bool { return !m.Active(s.now()) }
 
 // CreateMute validates and stores a mute rule. by is the person who made it,
 // taken from the session, never the request. A rule without an expiry

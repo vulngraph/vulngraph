@@ -150,13 +150,17 @@ func (s *DriftSource) readKind(ctx context.Context, since time.Duration, kind Dr
 }
 
 // store caches a window. Lookbacks are presets, stale entries go on every
-// store, and older windows go while the cache holds more than
+// store, and older windows go while the cache would hold more than
 // driftCacheEvents changes, so it never holds more than driftWindowCached
-// windows or (the new one aside) driftCacheEvents changes.
+// windows or driftCacheEvents changes. A window larger than the cap on its
+// own is served to its readers and not cached.
 func (s *DriftSource) store(w DriftWindow) {
 	now := s.clock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(w.Events) > driftCacheEvents {
+		return
+	}
 	if s.windows == nil {
 		s.windows = map[time.Duration]DriftWindow{}
 	}

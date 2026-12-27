@@ -6,19 +6,7 @@ import (
 	"time"
 
 	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/rivertype"
 )
-
-type EnrichBatchArgs struct {
-	Shard int16 `json:"shard"`
-}
-
-func (EnrichBatchArgs) Kind() string { return "enrich_batch" }
-func (EnrichBatchArgs) InsertOpts() river.InsertOpts {
-	return river.InsertOpts{Queue: "enrich", MaxAttempts: 3, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
-		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled,
-	}}}
-}
 
 // Processor scores a page of inputs. done is how many leading inputs it
 // handled; only those are acknowledged, and the rest stay pending.
@@ -33,21 +21,33 @@ type Processor interface {
 // would cut and River retry from the same rows.
 const pageReserve = 150 * time.Second
 
-type Worker struct {
-	river.WorkerDefaults[EnrichBatchArgs]
+// BatchWorker works one lane's pending rows of a shard.
+type BatchWorker[T BatchArgs] struct {
+	river.WorkerDefaults[T]
 	Repo      *Repo
 	Processor Processor
 	// now is the clock pageReserve is measured on; nil is time.Now.
 	now func() time.Time
 }
 
+// Worker works the change-driven lane, RescoreWorker the re-score wave's.
+type (
+	Worker        = BatchWorker[EnrichBatchArgs]
+	RescoreWorker = BatchWorker[RescoreBatchArgs]
+)
+
 func NewWorker(repo *Repo, processor Processor) *Worker {
-	return &Worker{Repo: repo, Processor: processor}
+	return &BatchWorker[EnrichBatchArgs]{Repo: repo, Processor: processor}
 }
 
-func (*Worker) Timeout(*river.Job[EnrichBatchArgs]) time.Duration { return 5 * time.Minute }
+func NewRescoreWorker(repo *Repo, processor Processor) *RescoreWorker {
+	return &BatchWorker[RescoreBatchArgs]{Repo: repo, Processor: processor}
+}
 
-func (w *Worker) Work(ctx context.Context, job *river.Job[EnrichBatchArgs]) error {
+func (*BatchWorker[T]) Timeout(*river.Job[T]) time.Duration { return 5 * time.Minute }
+
+func (w *BatchWorker[T]) Work(ctx context.Context, job *river.Job[T]) error {
+	shard, lane := job.Args.batch()
 	// Yield after bounded pages so urgent work and other shards get a turn.
 	// Unlike a per-finding job, one admission covers at most 128 hydrated rows
 	// at a time. The capacity middleware must hold its permit for this callback.
@@ -55,7 +55,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[EnrichBatchArgs]) erro
 		if i > 0 && !w.pageFits(ctx) {
 			break
 		}
-		page, err := w.Repo.Page(ctx, job.Args.Shard)
+		page, err := w.Repo.LanePage(ctx, shard, lane)
 		if err != nil {
 			return err
 		}
@@ -72,7 +72,7 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[EnrichBatchArgs]) erro
 				return fmt.Errorf("Work: processor handled %d of %d inputs", handled, len(page))
 			}
 		}
-		done, err := w.Repo.Ack(ctx, job, page[:handled])
+		done, err := Ack(ctx, w.Repo, job, page[:handled])
 		if err != nil {
 			return err
 		}
@@ -85,12 +85,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[EnrichBatchArgs]) erro
 			break
 		}
 	}
-	return w.Repo.FinishSlice(ctx, job)
+	return FinishSlice(ctx, w.Repo, job)
 }
 
 // pageFits reports whether a page still has pageReserve before the job's
 // deadline. A ctx without one always fits.
-func (w *Worker) pageFits(ctx context.Context) bool {
+func (w *BatchWorker[T]) pageFits(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return true

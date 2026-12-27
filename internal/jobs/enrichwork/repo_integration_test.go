@@ -103,8 +103,10 @@ func pendingClient(t *testing.T, repo *Repo, schema string, process processFunc)
 	t.Helper()
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &Worker{Repo: repo, Processor: process})
+	river.AddWorker(workers, &RescoreWorker{Repo: repo, Processor: process})
 	client, err := river.NewClient(riverpgxv5.New(repo.pool), &river.Config{Schema: schema, Workers: workers,
-		Queues: map[string]river.QueueConfig{"enrich": {MaxWorkers: 2}}, FetchCooldown: time.Millisecond, FetchPollInterval: 10 * time.Millisecond})
+		Queues:        map[string]river.QueueConfig{QueueFresh: {MaxWorkers: 2}, QueueRescore: {MaxWorkers: 2}},
+		FetchCooldown: time.Millisecond, FetchPollInterval: 10 * time.Millisecond})
 	require.NoError(t, err)
 	return client
 }
@@ -233,7 +235,7 @@ func TestPendingCapacityAndCompletionRollback(t *testing.T) {
 	page, err := repo.Page(ctx, shardFor(one.ID))
 	require.NoError(t, err)
 	workctx := rivertest.WorkContext(ctx, client)
-	done, err := repo.Ack(workctx, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: shardFor(one.ID)}}, page)
+	done, err := Ack(workctx, repo, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: shardFor(one.ID)}}, page)
 	require.Error(t, err)
 	require.False(t, done)
 	after, err := repo.Page(ctx, shardFor(one.ID))
@@ -439,7 +441,8 @@ func TestQueuedAndSnoozedWakeupsPromoteUrgentWork(t *testing.T) {
 			defer cancel()
 			repo, schema := pendingStore(t)
 			client := pendingClient(t, repo, schema, func(context.Context, []Input) error { return river.JobSnooze(time.Hour) })
-			require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "priority", Source: "source"}}, 4))
+			// Routine change-driven work, promoted within its lane.
+			require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "priority", Source: "source"}}, 2))
 			old, err := client.JobList(ctx, river.NewJobListParams().Kinds("enrich_batch"))
 			require.NoError(t, err)
 			require.Len(t, old.Jobs, 1)
@@ -490,7 +493,7 @@ func TestRunningWakeupHandsUrgentPriorityToNextSlice(t *testing.T) {
 	client = pendingClient(t, repo, schema, func(ctx context.Context, inputs []Input) error {
 		n := calls.Add(1)
 		if n <= 16 {
-			priority := 4
+			priority := 2
 			if n == 16 {
 				priority = 1
 			}
@@ -498,7 +501,7 @@ func TestRunningWakeupHandsUrgentPriorityToNextSlice(t *testing.T) {
 		}
 		return nil
 	})
-	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "handoff-priority"}}, 4))
+	require.NoError(t, repo.Enqueue(ctx, client, []Input{{ID: "handoff-priority"}}, 2))
 	// Jobs inherit the start context's deadline; this test's 20 seconds would
 	// leave less than pageReserve, so every slice would yield after one page.
 	startPending(t, t.Context(), client)
@@ -513,7 +516,7 @@ func TestRunningWakeupHandsUrgentPriorityToNextSlice(t *testing.T) {
 		require.Empty(t, job.Errors)
 		priorities = append(priorities, job.Priority)
 	}
-	require.ElementsMatch(t, []int{4, 1}, priorities)
+	require.ElementsMatch(t, []int{2, 1}, priorities)
 }
 
 type chainArgs struct {

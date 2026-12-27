@@ -155,7 +155,7 @@ func TestForwardStrandedAdmitsEveryShardWithRoomPastAFullOne(t *testing.T) {
 	// The batch worker drains the shard; the next run forwards what was left.
 	page, err := repo.Page(ctx, 0)
 	require.NoError(t, err)
-	done, err := repo.Ack(ctx, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: 0}}, page)
+	done, err := Ack(ctx, repo, &river.Job[EnrichBatchArgs]{JobRow: &rivertype.JobRow{ID: -1, State: rivertype.JobStateRunning}, Args: EnrichBatchArgs{Shard: 0}}, page)
 	require.NoError(t, err)
 	require.False(t, done)
 	got, err = repo.ForwardStranded(ctx, client, legacyFindingArgs{}.Kind(), 10*time.Minute, legacyID)

@@ -169,7 +169,7 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
   so give it subnets in two zones.
 - **Service Connect**: the engine service publishes `graph-engine-internal:8090`, the name serve and the
   worker already use, and the worker stops publishing it. The worker runs
-  `GRAPH_LANES=control,sync,enrich,respond` and reads the graph over the RPC.
+  `GRAPH_LANES=control,sync,enrich,respond,reenrich_bulk` and reads the graph over the RPC.
 - **Identity**: engine tasks use the worker's task role and security group, because the internal RPC
   also serves serve's live AWS reads (connector roles trust the worker's identity) and the role holds the
   snapshot bucket grant. A security group rule lets the worker reach the engine tasks on 8090.

@@ -2,6 +2,9 @@ package jobs
 
 import (
 	"context"
+	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,4 +204,61 @@ func TestVMVuln_RepresentativeIsSticky(t *testing.T) {
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
 	require.Equal(t, "i-b", fs.recorded[0].ResourceID, "an exposed member takes precedence")
 	require.Equal(t, "i-b", fs.recorded[0].Metadata["exposed_instance_ids"])
+}
+
+// failingDeletions is a deletion-record read that fails.
+type failingDeletions struct{}
+
+func (failingDeletions) AssetDeletions(context.Context, []string) (map[string]time.Time, error) {
+	return nil, errors.New("postgres unavailable")
+}
+
+func fleetOn(id, fleetID string, count int, members ...string) finding.Finding {
+	f := openFleet(id, "ami", fleetID)
+	f.LastRecordedAt = time.Now().Add(-time.Hour) // recent: the absence fallback is far off
+	f.Metadata["affected_instances"] = strconv.Itoa(count)
+	f.Metadata["affected_instance_ids"] = strings.Join(members, ",")
+	return f
+}
+
+// A fleet whose instances were deleted and retired has no listed VM left to
+// judge it. The sync's recorded deletion of every member it names (the proof
+// inventory retirement acts on) resolves it at once instead of after the
+// absence fallback. Only a confirmed deletion of every member counts: one
+// member without a record, a member list cut at maxAffectedIDs, a failed
+// deletion read or a truncated VM listing all keep the finding open.
+func TestVMVuln_RetiredFleetResolvesOnRecordedDeletion(t *testing.T) {
+	live := &fakeVMInventory{byType: map[string][]asset.Asset{"ec2_instance": {
+		ec2("i-live", "", "ami-1", asset.PackageInventorySSM),
+	}}}
+	findings := func() *fakeVMVulnFindings {
+		return &fakeVMVulnFindings{open: []finding.Finding{
+			fleetOn("f-retired", "111122223333/ami-9", 2, "i-gone-1", "i-gone-2"),
+			fleetOn("f-partial", "111122223333/ami-8", 2, "i-gone-3", "i-unproven"),
+			fleetOn("f-cut", "111122223333/ami-7", maxAffectedIDs+10, "i-gone-4"),
+			fleetOn("f-unnamed", "111122223333/ami-6", 1),
+		}}
+	}
+	at := time.Now().Add(-2 * time.Hour)
+	deleted := &fakeDepartures{deleted: map[string]time.Time{"i-gone-1": at, "i-gone-2": at, "i-gone-3": at, "i-gone-4": at}}
+
+	fs := findings()
+	require.NoError(t, (&VMVulnWorker{assets: live, findings: fs, deletions: deleted}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
+	require.Equal(t, map[finding.ResolutionReason][]string{finding.ReasonResourceGone: {"f-retired"}}, fs.resolved)
+
+	fs = findings()
+	require.NoError(t, (&VMVulnWorker{assets: live, findings: fs, deletions: failingDeletions{}}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
+	require.Empty(t, fs.resolved, "a failed deletion read proves nothing")
+
+	fs = findings()
+	require.NoError(t, (&VMVulnWorker{assets: live, findings: fs}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
+	require.Empty(t, fs.resolved, "no deletion reader proves nothing")
+
+	many := make([]asset.Asset, listVMLimit)
+	for i := range many {
+		many[i] = ec2("i-x", "", "ami-1", asset.PackageInventorySSM)
+	}
+	fs = findings()
+	require.NoError(t, (&VMVulnWorker{assets: &fakeVMInventory{byType: map[string][]asset.Asset{"ec2_instance": many}}, findings: fs, deletions: deleted}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
+	require.Empty(t, fs.resolved, "a truncated listing resolves nothing")
 }

@@ -80,6 +80,19 @@ func baseGroupCounts(fc FindingContext) (images, workloads, exposed int, ok bool
 	return images, workloads, exposed, true
 }
 
+// listedNote says how many of the counted workloads the line links, when it
+// links fewer than it counts: the links are capped at maxWhereLinks and, for a
+// base-image finding, name only the representative image's workloads.
+func listedNote(counted, listed int) string {
+	switch {
+	case listed >= counted:
+		return ""
+	case listed == 0:
+		return " (none listed)"
+	}
+	return fmt.Sprintf(" (%d listed)", listed)
+}
+
 // imageRunningLine is the image's running line. For an account-limited caller
 // (scoped) the installs were read within its accounts, so a "no" is unknown: a
 // workload in another account may run the image.
@@ -98,10 +111,11 @@ func imageRunningAnswer(fc FindingContext) WhereLine {
 	}
 	if images, workloads, _, ok := baseGroupCounts(fc); ok {
 		// The title counts the group, so this line does too; the links are
-		// the representative image's workloads.
-		return line(WhereYes, fmt.Sprintf("yes: %s %s built on this base, in %s",
+		// the representative image's workloads, so the text says how many of
+		// the counted ones are listed.
+		return line(WhereYes, fmt.Sprintf("yes: %s %s built on this base, in %s%s",
 			countNoun(images, false, "running image", "running images"), isAre(images),
-			countNoun(workloads, false, "workload", "workloads")), links...)
+			countNoun(workloads, false, "workload", "workloads"), listedNote(workloads, len(links))), links...)
 	}
 	if !fc.InstallsKnown || fc.Installs == nil {
 		return unknown("the workloads running it could not be read")
@@ -112,7 +126,8 @@ func imageRunningAnswer(fc FindingContext) WhereLine {
 		running += im.RunningCount
 	}
 	if running > 0 {
-		return line(WhereYes, fmt.Sprintf("yes: it runs in %s", countNoun(running, loc.RunningTruncated, "workload", "workloads")), links...)
+		return line(WhereYes, fmt.Sprintf("yes: it runs in %s%s",
+			countNoun(running, loc.RunningTruncated, "workload", "workloads"), listedNote(running, len(links))), links...)
 	}
 	switch {
 	case loc.RunningGap != "":

@@ -11,7 +11,7 @@
 {{- if and .Values.graphEngine.enabled .Values.engine.enabled }}
 # The graph runs in the engine Deployment: this worker reads it over the RPC.
 - name: GRAPH_LANES
-  value: control,sync,enrich,respond
+  value: control,sync,enrich,respond,reenrich_bulk
 {{- else if .Values.graphEngine.enabled }}
 {{- with .Values.graphEngine.memoryMB }}
 - name: GRAPH_MEMORY_MB

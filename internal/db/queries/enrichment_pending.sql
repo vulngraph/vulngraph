@@ -29,8 +29,11 @@ SET rows_pending = rows_pending + @rows_delta, bytes_pending = bytes_pending + @
 WHERE shard = @shard;
 
 -- name: PendingEnrichmentPage :many
+-- One batch lane's page: the rows of the shard whose priority falls in that
+-- lane's range (enrichwork.Lane).
 SELECT finding_id, source, revision, change_origin_ms, change_run_id, change_origin, change_connector_id FROM enrichment_pending
-WHERE shard = @shard ORDER BY priority, revision LIMIT @page_limit;
+WHERE shard = @shard AND priority BETWEEN @min_priority AND @max_priority
+ORDER BY priority, revision LIMIT @page_limit;
 
 -- name: AckPendingEnrichment :many
 DELETE FROM enrichment_pending AS p
@@ -51,8 +54,12 @@ SELECT revision FROM enrichment_scan_progress WHERE mode = @mode FOR UPDATE;
 UPDATE enrichment_scan_progress SET cursor_value = @cursor_value, revision = revision + 1
 WHERE mode = @mode;
 
--- name: PendingEnrichmentPriority :one
-SELECT min(priority)::smallint FROM enrichment_pending WHERE shard = sqlc.arg(shard)::smallint;
+-- name: PendingEnrichmentLanePriority :one
+-- The most urgent priority one batch lane still has pending in the shard, or 0
+-- when that lane has nothing pending there.
+SELECT coalesce(min(priority), 0)::smallint FROM enrichment_pending
+WHERE shard = sqlc.arg(shard)::smallint
+  AND priority BETWEEN sqlc.arg(min_priority)::smallint AND sqlc.arg(max_priority)::smallint;
 
 -- name: LockEnrichmentShards :many
 SELECT shard, rows_pending, bytes_pending FROM enrichment_pending_shards

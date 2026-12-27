@@ -47,6 +47,18 @@ const (
 	// backlog can't starve them (CLAUDE.md: "periodic work must never starve
 	// agent runs").
 	queueFeeds = "feeds"
+	// queueAdvisories carries the advisory refreshes and the findings they
+	// project: refresh_osv (with its prompt follow-ups), refresh_osv_malfeed,
+	// refresh_distro_advisories, refresh_vm_vuln and refresh_base_images. All
+	// are long bulk-class passes. On the enrich lane they shared a pool and a
+	// memory budget with a re-score wave, which deferred them for hours, so
+	// vulnerability data stopped moving. The sync preset consumes this lane.
+	queueAdvisories = "advisories"
+	// queueReenrichBulk carries the re-score wave's batches (enrichwork.
+	// RescoreLane: rows admitted at enrichwork.RescorePriority or below), so a
+	// logic-version re-score of the estate runs on its own workers and pool and
+	// change-driven enrichment on queueEnrich never waits behind it.
+	queueReenrichBulk = enrichwork.QueueRescore
 	// queueGraph is the dedicated lane for the graph engine rebuild and the per-minute
 	// saved-query tick. They must not ride the correlate queue, which has exactly
 	// ONE worker by design (a whole-graph join at a time) and runs near
@@ -88,6 +100,15 @@ const (
 	// fast — one worker is plenty and keeps them from ever competing with each
 	// other for the same external feed.
 	feedsWorkers = 1
+	// advisoriesWorkers: every advisory kind is a bulk-class heavy phase, and a
+	// process admits one heavy phase at a time, so a second slot would only
+	// hold a job waiting in admission. Each kind is a singleton, and two sync
+	// tasks still run two different kinds at once.
+	advisoriesWorkers = 1
+	// reenrichBulkWorkers bounds the re-score wave on one process. Its batches
+	// count against their own capacity class (worklimit.Rescore), never an
+	// enrich slot.
+	reenrichBulkWorkers = 2
 	// reenrichWorkers: one full-pass round at a time. Rounds are sequential by
 	// construction (each schedules the next), so concurrency here would only mean two
 	// passes racing to enqueue the same stale findings — doubling enrich queue depth

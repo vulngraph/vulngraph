@@ -529,6 +529,18 @@ export function Findings() {
 
 // ── Grouped (clustered) view ──────────────────────────────────────────────────
 
+// issueCount is how many issues the cluster line names. A truncated read holds
+// only the top checks, so its own count is a floor; the server's total_checks
+// is the exact count only when the page shows every cluster the server matched
+// (no band filter or monitor fold applied in the browser) and the total came back.
+function issueCount(shown: number, data: { truncated?: boolean; total_checks?: number } | undefined, showsServerSet: boolean): { count: number; atLeast: boolean } {
+  if (!data?.truncated) return { count: shown, atLeast: false };
+  if (showsServerSet && typeof data.total_checks === "number" && data.total_checks >= shown) {
+    return { count: data.total_checks, atLeast: false };
+  }
+  return { count: shown, atLeast: true };
+}
+
 // monitorTotal is the summary's monitor-band count, the number Home's tile
 // shows; undefined while it is unknown.
 function ClusterView({ band, source, provider, category, search, checks = [], monitorTotal }: { band: string; source: string; provider: string; category: string; search: string; checks?: string[]; monitorTotal?: number }) {
@@ -563,6 +575,7 @@ function ClusterView({ band, source, provider, category, search, checks = [], mo
 
   const expectedCount = filtered.filter((c) => c.worst_band === "monitor").length;
   const clusters = showExpected ? filtered : filtered.filter((c) => c.worst_band !== "monitor");
+  const issues = issueCount(clusters.length, data, showExpected && (monitorOnly || !isFilterBand(band)));
 
   return (
     <>
@@ -576,29 +589,32 @@ function ClusterView({ band, source, provider, category, search, checks = [], mo
             {monitorCount !== undefined && (
               <span>
                 <span className="font-medium text-text">{monitorCount.toLocaleString()}</span> lower-risk{" "}
-                {monitorCount === 1 ? "finding" : "findings"} (monitor) in{" "}
+                {monitorCount === 1 ? "finding" : "findings"} (monitor) across{" "}
               </span>
             )}
-            {/* A truncated read holds only the top checks, so its count is a floor. */}
-            {data?.truncated && "at least "}
-            <span className="font-medium text-text">{clusters.length}</span>{" "}
-            {clusters.length === 1 ? "issue" : "issues"}{" "}
+            {issues.atLeast && "at least "}
+            <span className="font-medium text-text">{issues.count.toLocaleString()}</span>{" "}
+            {monitorOnly && monitorCount === undefined && "lower-risk "}
+            {issues.count === 1 ? "issue" : "issues"}
+            {monitorOnly && monitorCount === undefined && " (monitor)"}
             {sq ? (
               <>
-                matching{" "}
+                {" "}matching{" "}
                 <span className="rounded bg-surface-3 px-1.5 py-0.5 font-mono text-[11px] text-text-2">"{search}"</span>
               </>
             ) : (
-              clusters.length === 1 ? "needs attention" : "need attention"
+              !monitorOnly && (issues.count === 1 ? " needs attention" : " need attention")
             )}
             {checks.length > 0 && (
               <span className="text-text-3">
-                {" "}· {clusters.reduce((n, c) => n + c.resources, 0)} affected resources
+                {" "}· {clusters.reduce((n, c) => n + c.resources, 0).toLocaleString()} affected resources
               </span>
             )}
             {data?.truncated && (
               <span className="text-text-3">
-                {" "}· showing the top {all.length} of {data.total_checks} {serverFiltered ? "matching " : ""}checks by score
+                {" "}· showing the top {all.length.toLocaleString()}
+                {issues.atLeast && typeof data.total_checks === "number" &&
+                  ` of ${data.total_checks.toLocaleString()} ${serverFiltered ? "matching " : ""}checks`} by score
               </span>
             )}
           </span>

@@ -112,7 +112,7 @@ var workerFieldAllowlist = map[string]string{
 	"ReenrichTriggerWorker.clock":   "nil-safe injectable clock, defaults to time.Now",
 	"ReenrichWorker.hot":            "nil-safe test seam: nil reads enrichcache.LogicVersionHotScope — see hotScope",
 	"KEVWorker.now":                 "nil-safe injectable clock, defaults to time.Now() — see clock()'s nil check",
-	"Worker.now":                    "enrichwork.Worker: nil-safe injectable clock, defaults to time.Now() — see pageFits",
+	"BatchWorker.now":               "enrichwork.BatchWorker: nil-safe injectable clock, defaults to time.Now() — see pageFits",
 	"DiskScanPlanWorker.now":        "nil-safe injectable clock, defaults to time.Now() — see clock()",
 	"DiskScanSweepWorker.now":       "nil-safe injectable clock, defaults to time.Now() — see clock()",
 	"DiskScanVolumeWorker.now":      "nil-safe injectable clock, defaults to time.Now() — see clock()",
@@ -191,7 +191,11 @@ func bestFieldCoverage(files map[string]*ast.File, structs map[string][]string) 
 			if !ok {
 				return true
 			}
-			ident, ok := cl.Type.(*ast.Ident)
+			typ := cl.Type
+			if index, generic := typ.(*ast.IndexExpr); generic {
+				typ = index.X // &BatchWorker[EnrichBatchArgs]{...} constructs BatchWorker
+			}
+			ident, ok := typ.(*ast.Ident)
 			if !ok {
 				return true
 			}

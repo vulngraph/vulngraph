@@ -147,6 +147,7 @@ func rescueRegistrations() map[string]rescueRegistration {
 		rescueEntry[EnqueueSyncsArgs](&EnqueueWorker{}),
 		rescueEntry[EnrichArgs](&EnrichWorker{}),
 		rescueEntry[enrichwork.EnrichBatchArgs](&enrichwork.Worker{}),
+		rescueEntry[enrichwork.RescoreBatchArgs](&enrichwork.RescoreWorker{}),
 		rescueEntry[EnrichChangesArgs](&EnrichChangesWorker{}),
 		rescueEntry[EnrichSweepArgs](&EnrichSweepWorker{}),
 		rescueEntry[DanglingSweepArgs](&DanglingSweepWorker{}),

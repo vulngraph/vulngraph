@@ -29,7 +29,7 @@ not opt in.
   (`GRAPH_SNAPSHOT_S3_BUCKET`, [Graph snapshot in S3](../deploy/README.md#graph-snapshot-in-s3)). Other
   object stores (GCS) are **planned**.
 - **`GRAPH_LANES`** picks which lanes a worker process consumes: `all`, `control`, `engine`, `sync`,
-  `enrich`, `respond`, or queue names ([Lanes](#lanes)). Unset means `all`, today's behaviour.
+  `enrich`, `respond`, `reenrich_bulk`, or queue names ([Lanes](#lanes)). Unset means `all`, today's behaviour.
 - **`migrate`** runs once per release, before the new processes use the schema. **`scanner`** is the
   optional isolated disk reader and already consumes only its own lane.
 
@@ -47,9 +47,31 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
 | `all` (default) | every queue | yes |
 | `control` | every queue no other preset names: `correlate`, `reenrich`, `dangling`, `adjudicate`, `drift`, `feeds`, `maintain`, `alerts`, `claims`, `truths`, `rollup`, `cost`, `content_scan`, `disk_scan` | yes |
 | `engine` | `graph` (graph rebuilds and the per-minute saved-query tick) | no |
-| `sync` | `sync` | no |
+| `sync` | `sync`, `advisories` | no |
 | `enrich` | `enrich` | no |
 | `respond` | `respond` | no |
+| `reenrich_bulk` | `reenrich_bulk` | no |
+
+- **`advisories`** carries the advisory refreshes and the findings they project: `refresh_osv` (and the
+  prompt match a sync asks for when it writes new packages), `refresh_osv_malfeed`,
+  `refresh_distro_advisories`, `refresh_vm_vuln` and `refresh_base_images`. They are long bulk-class
+  passes, one at a time per process (`queueWorkerCounts` 1). They used to ride `enrich`, where a
+  logic-version re-score held the enrich pool's memory and the capacity controller deferred them for
+  hours. The `sync` preset takes the lane: the sync pool has memory headroom, runs no other heavy phase
+  (`control` runs correlate, which would wait behind a 45-minute OSV pass), and a sync's new packages are
+  what ask for the prompt OSV match. `TestAdvisoryKindsStayOffTheEnrichLane` keeps every bulk-class kind
+  off `enrich`.
+- **`reenrich_bulk`** carries a re-score wave: the `reenrich_batch` jobs that work the pending rows
+  admitted at the wave's priorities (`enrichwork.RescorePriority`, 3, and below; the full-corpus pass of a
+  logic-version bump). Change-driven enrichment (fresh changes, the never-enriched backfill, the drift
+  sweep and the urgent known-exploited re-score) stays on `enrich` as `enrich_batch`. The two lanes share
+  the pending table and its per-shard fresh-change reserve, and each batch job pages only its own lane's
+  rows, so a fresh change never waits behind the wave for a River slot. Wave batches also count against
+  their own capacity class (`rescore`), never an enrich slot. The reenrich coordinator's adaptive budget
+  reads the same pending table, so it paces the wave unchanged. Run the lane on a pool of its own, or
+  beside sync (`GRAPH_LANES=sync,reenrich_bulk`); never on the enrich pool. A deployment that leaves it
+  unconsumed holds the wave (rows wait in the pending table and the coordinator stops admitting at its
+  depth ceiling) while fresh enrichment continues.
 
 - **A lane is consumed only where a worker for it is wired.** A kind whose queue is outside the lanes is
   registered rescue-only, so the process never fetches it; each queue keeps its `queueWorkerCounts`
@@ -69,7 +91,7 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   `leader_candidate`.
 
 What can be split today: one worker on `control,engine` with the graph engine (`GRAPH_RPC_PORT`), and
-any number of `sync`, `enrich` or `respond` workers with `GRAPH_RPC_PORT` unset. Give those workers
+any number of `sync`, `enrich`, `respond` or `reenrich_bulk` workers with `GRAPH_RPC_PORT` unset. Give those workers
 `GRAPH_RPC_URL` and `GRAPH_RPC_SECRET` and they read the graph engine over the internal RPC
 ([Remote graph](#remote-graph)); without them they read graph context from ClickHouse, as a worker does
 while its graph is down. An `engine` process without `control` stays current: every engine pulls its
@@ -192,7 +214,7 @@ the measured non-Go memory minus a margin, and re-measure `memory.peak` (ADR 071
 |---|---|
 | ECS Fargate | `engine_service_enabled = true` in [`deploy/terraform/aws-ecs`](../deploy/terraform/aws-ecs/README.md#replicated-graph-engine-optional): an `engine` service of 2 tasks replaced one at a time (min 100 / max 150), a container health check on liveness (`/internal/graph/live`), spread across availability zones, published on Service Connect as `graph-engine-internal`. ECS cannot wait for readiness, so a replacement task answers 503 with `X-Graph-Ready: false` until its first build; serve and the worker ask once more (usually reaching the other replica) before reading an unavailable engine. Without the S3 snapshot both replicas can be building at once for up to one cold build during a deploy; with it, seconds |
 | Helm | `engine.enabled=true` (`engine.replicas`, default 2): a `graph-engine` Deployment with a surge-first rollout, readiness on `/internal/graph/ready` and liveness on `/internal/graph/live`, `engine.memoryMB` (default 4096), zone and node spread, and the graph services pointed at it; the worker drops the graph and its claim and may run more than one replica |
-| Compose, VM | a second `graph worker` process with `GRAPH_LANES=engine` and `GRAPH_RPC_PORT`, and the worker on `control,sync,enrich,respond` without `GRAPH_RPC_PORT` |
+| Compose, VM | a second `graph worker` process with `GRAPH_LANES=engine` and `GRAPH_RPC_PORT`, and the worker on `control,sync,enrich,respond,reenrich_bulk` without `GRAPH_RPC_PORT` |
 
 **Partial correlates.** A sync records the assets it changed in the Postgres table
 `correlate_pending`, whichever process ran it. One coalescer, on the `control` process, turns them into
@@ -635,7 +657,7 @@ Available: the one-process layout, running the image with Compose (as above, wit
 systemd units, one per process (`graph serve`, `graph worker`, a `graph migrate` run before each upgrade).
 Keep exactly one worker holding the control lanes and the graph.
 
-Available: extra `graph worker` processes on `sync`, `enrich` or `respond` beside one worker on
+Available: extra `graph worker` processes on `sync`, `enrich`, `respond` or `reenrich_bulk` beside one worker on
 `control,engine` ([Lanes](#lanes)), reading its graph over the internal RPC when they set
 `GRAPH_RPC_URL` ([Remote graph](#remote-graph)).
 
@@ -656,6 +678,12 @@ Available: an `engine` service of graph replicas (`engine_service_enabled`), wit
 
 Planned: an ECS service per remaining role, all on Service Connect; worker pools autoscaled on
 that queue age; Fargate Spot for the pools that can be interrupted (`sync`, `enrich`), never for `graph`.
+
+A deployment that already splits the worker into per-role services gives each a `GRAPH_LANES`: the
+`sync` service takes the `advisories` lane with its preset, and the re-score wave (`reenrich_bulk`)
+needs a service of its own or `GRAPH_LANES=sync,reenrich_bulk` on the sync service. A service of its
+own keeps a wave's CPU off syncs; beside sync costs nothing more but shares the sync tasks' CPU while a
+wave runs. Never add it to the enrich service: that is the pool it is split off from.
 
 ### EKS or another Kubernetes cluster (Helm)
 

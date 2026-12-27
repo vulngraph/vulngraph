@@ -38,6 +38,7 @@ func TestReenrichBatchModeAdmitsPastStrandedJobsAndTheSweepForwardsThem(t *testi
 	river.AddWorker(workers, &EnrichWorker{})
 	river.AddWorker(workers, &ReenrichWorker{})
 	river.AddWorker(workers, enrichwork.NewWorker(repo, nil))
+	river.AddWorker(workers, enrichwork.NewRescoreWorker(repo, nil))
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{Schema: schema, Workers: workers})
 	require.NoError(t, err)
 

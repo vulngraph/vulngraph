@@ -25,17 +25,23 @@ func ensureWakeups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 	if err != nil {
 		return fmt.Errorf("ensureWakeups: insert: %w", err)
 	}
-	byShard := make(map[int16]river.InsertManyParams, len(params))
+	type wakeKey struct {
+		kind  string
+		shard int16
+	}
+	byShard := make(map[wakeKey]river.InsertManyParams, len(params))
 	for _, p := range params {
-		byShard[p.Args.(EnrichBatchArgs).Shard] = p
+		shard, _ := p.Args.(BatchArgs).batch()
+		byShard[wakeKey{p.Args.Kind(), shard}] = p
 	}
 	for _, result := range results {
+		// Both lanes' arguments are {"shard": n}.
 		var args EnrichBatchArgs
 		if err := json.Unmarshal(result.Job.EncodedArgs, &args); err != nil {
 			return fmt.Errorf("ensureWakeups: returned args: %w", err)
 		}
-		p, ok := byShard[args.Shard]
-		if !ok || result.Job.Kind != args.Kind() {
+		p, ok := byShard[wakeKey{result.Job.Kind, args.Shard}]
+		if !ok {
 			return fmt.Errorf("ensureWakeups: unexpected returned wakeup")
 		}
 		wanted := p.InsertOpts.Priority
@@ -64,7 +70,9 @@ func ensureWakeups(ctx context.Context, tx pgx.Tx, client *river.Client[pgx.Tx],
 // FinishSlice relinquishes execution after bounded pages without losing the
 // priority of work admitted while this job was running. Pending rows, current
 // completion and its successor's wakeup share the shard lock and transaction.
-func (r *Repo) FinishSlice(ctx context.Context, job *river.Job[EnrichBatchArgs]) error {
+// The successor works the same lane, and only while that lane has rows left.
+func FinishSlice[T BatchArgs](ctx context.Context, r *Repo, job *river.Job[T]) error {
+	shard, lane := job.Args.batch()
 	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
 	if err != nil {
 		return fmt.Errorf("FinishSlice: client: %w", err)
@@ -75,19 +83,18 @@ func (r *Repo) FinishSlice(ctx context.Context, job *river.Job[EnrichBatchArgs])
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // Commit or rollback owns this transaction.
 	q := sqlcgen.New(tx)
-	state, err := q.LockEnrichmentShard(ctx, job.Args.Shard)
-	if err != nil {
+	if _, err := q.LockEnrichmentShard(ctx, shard); err != nil {
 		return fmt.Errorf("FinishSlice: lock: %w", err)
 	}
 	if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
 		return fmt.Errorf("FinishSlice: complete: %w", err)
 	}
-	if state.RowsPending > 0 {
-		priority, err := q.PendingEnrichmentPriority(ctx, job.Args.Shard)
-		if err != nil {
-			return fmt.Errorf("FinishSlice: priority: %w", err)
-		}
-		if err := ensureWakeups(ctx, tx, client, []river.InsertManyParams{{Args: job.Args, InsertOpts: &river.InsertOpts{Priority: int(priority)}}}); err != nil {
+	priority, err := lanePriority(ctx, q, shard, lane)
+	if err != nil {
+		return fmt.Errorf("FinishSlice: %w", err)
+	}
+	if priority > 0 {
+		if err := ensureWakeups(ctx, tx, client, []river.InsertManyParams{lane.wakeup(shard, int(priority))}); err != nil {
 			return err
 		}
 	}

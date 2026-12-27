@@ -61,9 +61,9 @@ func TestPeriodicSingletonInsertOpts(t *testing.T) {
 		queue       string
 		maxAttempts int
 	}{
-		{RefreshOSVArgs{}, queueEnrich, 3},
-		{RefreshMalFeedArgs{}, queueEnrich, 3},
-		{RefreshDistroAdvisoriesArgs{}, queueEnrich, 3},
+		{RefreshOSVArgs{}, queueAdvisories, 3},
+		{RefreshMalFeedArgs{}, queueAdvisories, 3},
+		{RefreshDistroAdvisoriesArgs{}, queueAdvisories, 3},
 		{RefreshSCCArgs{}, queueEnrich, 3},
 		{RefreshEPSSArgs{}, queueFeeds, 3},
 		{AdjudicateArgs{}, queueAdjudicate, 2},

@@ -272,14 +272,38 @@ func (q *Queries) PendingEnrichmentFreshBacklog(ctx context.Context) (PendingEnr
 	return i, err
 }
 
+const pendingEnrichmentLanePriority = `-- name: PendingEnrichmentLanePriority :one
+SELECT coalesce(min(priority), 0)::smallint FROM enrichment_pending
+WHERE shard = $1::smallint
+  AND priority BETWEEN $2::smallint AND $3::smallint
+`
+
+type PendingEnrichmentLanePriorityParams struct {
+	Shard       int16
+	MinPriority int16
+	MaxPriority int16
+}
+
+// The most urgent priority one batch lane still has pending in the shard, or 0
+// when that lane has nothing pending there.
+func (q *Queries) PendingEnrichmentLanePriority(ctx context.Context, arg PendingEnrichmentLanePriorityParams) (int16, error) {
+	row := q.db.QueryRow(ctx, pendingEnrichmentLanePriority, arg.Shard, arg.MinPriority, arg.MaxPriority)
+	var column_1 int16
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const pendingEnrichmentPage = `-- name: PendingEnrichmentPage :many
 SELECT finding_id, source, revision, change_origin_ms, change_run_id, change_origin, change_connector_id FROM enrichment_pending
-WHERE shard = $1 ORDER BY priority, revision LIMIT $2
+WHERE shard = $1 AND priority BETWEEN $2 AND $3
+ORDER BY priority, revision LIMIT $4
 `
 
 type PendingEnrichmentPageParams struct {
-	Shard     int16
-	PageLimit int32
+	Shard       int16
+	MinPriority int16
+	MaxPriority int16
+	PageLimit   int32
 }
 
 type PendingEnrichmentPageRow struct {
@@ -292,8 +316,15 @@ type PendingEnrichmentPageRow struct {
 	ChangeConnectorID string
 }
 
+// One batch lane's page: the rows of the shard whose priority falls in that
+// lane's range (enrichwork.Lane).
 func (q *Queries) PendingEnrichmentPage(ctx context.Context, arg PendingEnrichmentPageParams) ([]PendingEnrichmentPageRow, error) {
-	rows, err := q.db.Query(ctx, pendingEnrichmentPage, arg.Shard, arg.PageLimit)
+	rows, err := q.db.Query(ctx, pendingEnrichmentPage,
+		arg.Shard,
+		arg.MinPriority,
+		arg.MaxPriority,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -318,17 +349,6 @@ func (q *Queries) PendingEnrichmentPage(ctx context.Context, arg PendingEnrichme
 		return nil, err
 	}
 	return items, nil
-}
-
-const pendingEnrichmentPriority = `-- name: PendingEnrichmentPriority :one
-SELECT min(priority)::smallint FROM enrichment_pending WHERE shard = $1::smallint
-`
-
-func (q *Queries) PendingEnrichmentPriority(ctx context.Context, shard int16) (int16, error) {
-	row := q.db.QueryRow(ctx, pendingEnrichmentPriority, shard)
-	var column_1 int16
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const pendingEnrichmentShards = `-- name: PendingEnrichmentShards :many

@@ -84,7 +84,7 @@ func TestChartEngineReplicas(t *testing.T) {
 
 	workerEnv, worker := containerEnv(t, objs["Deployment/graph-worker"])
 	require.NotContains(t, workerEnv, "GRAPH_RPC_PORT", "the worker no longer holds a graph")
-	require.Equal(t, "control,sync,enrich,respond", workerEnv["GRAPH_LANES"])
+	require.Equal(t, "control,sync,enrich,respond,reenrich_bulk", workerEnv["GRAPH_LANES"])
 	require.Equal(t, "http://graph-engine-internal:8090", workerEnv["GRAPH_RPC_URL"])
 	require.NotContains(t, worker, "readinessProbe")
 	require.NotContains(t, objs, "PersistentVolumeClaim/graph-engine", "no replica can share a ReadWriteOnce claim")

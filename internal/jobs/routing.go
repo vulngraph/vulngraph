@@ -32,6 +32,7 @@ func allJobArgs() []river.JobArgs {
 		EnqueueSyncsArgs{},
 		EnrichArgs{},
 		enrichwork.EnrichBatchArgs{},
+		enrichwork.RescoreBatchArgs{},
 		EnrichChangesArgs{},
 		EnrichSweepArgs{},
 		OptimizeAssetsArgs{},
@@ -96,6 +97,7 @@ var queueWorkerCounts = map[string]int{
 	queueDangling:   danglingWorkers,
 	queueMaintain:   maintainWorkers,
 	queueFeeds:      feedsWorkers,
+	queueAdvisories: advisoriesWorkers,
 	queueGraph:      graphWorkers,
 	queueAlerts:     alertWorkers,
 	queueReenrich:   reenrichWorkers,
@@ -105,6 +107,8 @@ var queueWorkerCounts = map[string]int{
 	queueTruths:     truthsWorkers,
 	queueRollup:     rollupWorkers,
 	queueCost:       costWorkers,
+	// The re-score wave, apart from change-driven enrichment (queueEnrich).
+	queueReenrichBulk: reenrichBulkWorkers,
 	// The heavy-scan lanes, split by pod-affinity. One worker per lane, so a lane
 	// runs at most one heavy scan at a time. See queueContentScan in client.go.
 	queueContentScan: heavyScanWorkers,

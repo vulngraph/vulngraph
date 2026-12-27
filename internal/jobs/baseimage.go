@@ -61,10 +61,10 @@ type RefreshBaseImagesArgs struct{}
 
 func (RefreshBaseImagesArgs) Kind() string { return "refresh_base_images" }
 
-// InsertOpts: the enrich lane, like refresh_vm_vuln — a bounded ClickHouse join
+// InsertOpts: the advisories lane, like refresh_vm_vuln — a bounded ClickHouse join
 // that records findings and enqueues their enrichment.
 func (RefreshBaseImagesArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueEnrich, 3)
+	return periodicSingletonOpts(queueAdvisories, 3)
 }
 
 // enqueueBaseImages queues the regroup. Best-effort: a missed insert waits for

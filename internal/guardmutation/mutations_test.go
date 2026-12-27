@@ -43,6 +43,48 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run.deletedMembers)))", New: "(unlisted && agedOut(f, now))",
+		Why: "a fleet whose instances were deleted and retired keeps its vm_vuln findings open until the absence fallback",
+	},
+	{
+		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "\t\tif deleted[id].IsZero() {\n", New: "\t\tif false && deleted[id].IsZero() {\n",
+		Why: "a fleet with one member proven deleted and another unproven, or a failed deletion read, resolves as gone",
+	},
+	{
+		Guard: "TestAdvisoryKindsStayOffTheEnrichLane", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  "return periodicSingletonOpts(queueAdvisories, 3)", New: "return periodicSingletonOpts(queueEnrich, 3)",
+		Why: "refresh_osv rides the enrich lane again, where a re-score wave's memory pressure defers it for hours",
+	},
+	{
+		Guard: "TestAdvisoryKindsStayOffTheEnrichLane", Pkg: "./internal/jobs",
+		File: "internal/jobs/lanes.go",
+		Old:  "\t\"sync\":            {queueSync, queueAdvisories},\n", New: "\t\"sync\":            {queueSync},\n",
+		Why: "the sync pool stops consuming the advisories lane, and the advisory refreshes fall to control beside correlate",
+	},
+	{
+		Guard: "TestRescoreWaveHasItsOwnLane", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrichwork/lane.go",
+		Old:  "{ return batchInsertOpts(QueueRescore) }", New: "{ return batchInsertOpts(QueueFresh) }",
+		Why: "the re-score wave's batches land on the enrich lane and take change-driven work's slots on the enrich pool",
+	},
+	{
+		Guard: "TestRescoreWaveHasItsOwnLane", Pkg: "./internal/jobs",
+		File: "internal/jobs/capacity.go",
+		Old:  "return worklimit.Rescore, true", New: "return worklimit.Enrich, true",
+		Why: "wave batches count against enrich admission slots, so in one process fresh enrichment waits behind the wave",
+	},
+	{
+		Guard: "TestLaneOfPriority", Pkg: "./internal/jobs/enrichwork",
+		File: "internal/jobs/enrichwork/lane.go",
+		Old:  "if priority >= RescorePriority {", New: "if priority > RescorePriority {",
+		Why: "rows admitted at the wave's priority wake the enrich lane's job, which never pages them, so they wait unworked",
+	},
+	{
 		Guard: "TestThreatCoverageIsNotAThreat", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/sources_threat_floor.go",
 		Old:  "\tif isThreatCoverage(f) {\n\t\treturn false\n\t}\n",
@@ -1219,8 +1261,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEveryPeriodicIsASingleton", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "return periodicSingletonOpts(queueEnrich, 3)",
-		New:  "return river.InsertOpts{Queue: queueEnrich}",
+		Old:  "return periodicSingletonOpts(queueAdvisories, 3)",
+		New:  "return river.InsertOpts{Queue: queueAdvisories}",
 		Why:  "every leader election stacks another copy of refresh_osv, and River's 25 default attempts hold the slot for days",
 	},
 
@@ -8467,8 +8509,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_UnlistedFleetAgesOut", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "			if run.goneFleets[fleet] || (!run.listedFleets[fleet] && agedOut(f, now)) {\n",
-		New:  "			if run.goneFleets[fleet] || (!run.listedFleets[fleet] && agedOut(f, now) && false) {\n",
+		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run.deletedMembers)))",
+		New:  "(unlisted && (agedOut(f, now) && false || membersDeleted(f, run.deletedMembers)))",
 		Why:  "a fleet finding whose key no VM maps to any more is never judged again and stays open forever",
 	},
 	{

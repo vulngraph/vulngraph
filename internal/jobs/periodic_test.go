@@ -156,7 +156,7 @@ func TestBuildPeriodicJobs_IntelFeedsRunOnStart(t *testing.T) {
 		queue string
 	}{
 		{"refresh_kev", queueFeeds},
-		{"refresh_osv", queueEnrich},
+		{"refresh_osv", queueAdvisories},
 		{"refresh_scc", queueEnrich},
 	}
 	for _, tc := range cases {
@@ -210,7 +210,7 @@ func TestBuildPeriodicJobs_MalFeedRunsOnStart(t *testing.T) {
 	require.NotNil(t, args, "refresh_osv_malfeed periodic must be scheduled when the feed is enabled")
 	require.True(t, runOnStart, "refresh_osv_malfeed must run on every worker boot, not only on the hourly interval")
 	require.NotNil(t, opts, "refresh_osv_malfeed must set explicit insert opts")
-	require.Equal(t, queueEnrich, opts.Queue, "refresh_osv_malfeed must land on a consumed queue")
+	require.Equal(t, queueAdvisories, opts.Queue, "refresh_osv_malfeed must land on a consumed queue")
 	require.False(t, opts.ScheduledAt.IsZero(), "refresh_osv_malfeed must be offset past the boot thundering herd")
 }
 

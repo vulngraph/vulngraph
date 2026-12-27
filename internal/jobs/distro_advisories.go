@@ -42,10 +42,10 @@ type RefreshDistroAdvisoriesArgs struct{}
 
 func (RefreshDistroAdvisoriesArgs) Kind() string { return "refresh_distro_advisories" }
 
-// InsertOpts: the enrich lane, beside the OSV refresh it mirrors — it records
-// findings and enqueues their enrichment.
+// InsertOpts: the advisories lane, beside the OSV refresh it mirrors — it
+// records findings and enqueues their enrichment.
 func (RefreshDistroAdvisoriesArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueEnrich, 3)
+	return periodicSingletonOpts(queueAdvisories, 3)
 }
 
 // DistroAdvisoryWorker runs the refresh. sources are the enabled feeds' releases

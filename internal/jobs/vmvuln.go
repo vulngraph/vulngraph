@@ -76,10 +76,10 @@ type RefreshVMVulnArgs struct{}
 
 func (RefreshVMVulnArgs) Kind() string { return "refresh_vm_vuln" }
 
-// InsertOpts: the enrich lane, like the OSV refresh it derives from — a bounded
+// InsertOpts: the advisories lane, like the OSV refresh it derives from — a bounded
 // ClickHouse join that records findings and enqueues their enrichment.
 func (RefreshVMVulnArgs) InsertOpts() river.InsertOpts {
-	return periodicSingletonOpts(queueEnrich, 3)
+	return periodicSingletonOpts(queueAdvisories, 3)
 }
 
 // enqueueVMVuln queues the fleet regroup. Best-effort: a missed insert waits for
@@ -173,7 +173,11 @@ type vmVulnRun struct {
 	// (an ASG tag or image_id appeared), or every member aged out of the
 	// listing — has nothing left to judge it, and resolves only by aging out.
 	listedFleets map[string]bool
-	complete     bool
+	// deletedMembers are the recorded deletions (the proofs inventory
+	// retirement acts on) of the members named by open findings whose fleet
+	// no listed VM maps to. A member whose read failed has no entry.
+	deletedMembers map[string]time.Time
+	complete       bool
 }
 
 // fleetPackages records, per (fleet, purl identity) a reconcile asked about,
@@ -242,6 +246,7 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 	}
 	resolved := 0
 	if openErr == nil {
+		run.deletedMembers = w.unlistedMemberDeletions(ctx, run, open)
 		if resolved, err = w.reconcile(ctx, run, open, seen, found); err != nil {
 			logger.Warn().Err(err).Msg("vm_vuln: reconcile skipped")
 		}

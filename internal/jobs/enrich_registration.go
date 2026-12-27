@@ -12,7 +12,9 @@ import (
 // the same cache, graph sources and downstream policies as the singleton worker.
 func registerEnrichmentWorkers(workers *river.Workers, pool *pgxpool.Pool, worker *EnrichWorker, findings *finding.Service) {
 	river.AddWorker(workers, worker)
-	river.AddWorker(workers, enrichwork.NewWorker(enrichwork.NewRepo(pool), &batchEnrichmentProcessor{worker: worker, findings: findings}))
+	repo, processor := enrichwork.NewRepo(pool), &batchEnrichmentProcessor{worker: worker, findings: findings}
+	river.AddWorker(workers, enrichwork.NewWorker(repo, processor))
+	river.AddWorker(workers, enrichwork.NewRescoreWorker(repo, processor))
 	river.AddWorker(workers, &EnrichChangesWorker{changes: findings})
 	river.AddWorker(workers, newEnrichSweepWorker(findings, worker.cache, &enrichmentSweepChecker{worker: worker, findings: findings}, newDriftSweepGate(worker.graph)))
 }

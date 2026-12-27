@@ -127,11 +127,50 @@ func TestWhere_ImageTruncatedRunnersAreNotNone(t *testing.T) {
 func TestWhere_BaseImageRunningAgreesWithTitle(t *testing.T) {
 	w := buildWhere(imageContext(baseImageFinding("0"), runningImage("wl-a", "wl-b"), tiers(asset.PublicAccessNone, "wl-a", "wl-b")), false)
 	assert.Equal(t, WhereYes, w.Running.State)
-	assert.Equal(t, "yes: 20 running images are built on this base, in 5 workloads", w.Running.Text)
+	assert.Equal(t, "yes: 20 running images are built on this base, in 5 workloads (2 listed)", w.Running.Text)
 	require.Len(t, w.Running.Links, 2)
 
 	single := buildWhere(imageContext(imageFinding(), runningImage("wl-a", "wl-b"), nil), false)
 	assert.Equal(t, "yes: it runs in 2 workloads", single.Running.Text)
+}
+
+// The running line links at most maxWhereLinks workloads, and a base-image
+// finding links only the representative image's: the text says how many of
+// the counted workloads are listed whenever it links fewer.
+func TestWhere_ImageRunningSaysHowManyAreListed(t *testing.T) {
+	baseOf := func(workloads string) finding.Finding {
+		f := baseImageFinding("0")
+		f.Metadata["workloads"] = workloads
+		return f
+	}
+	cases := []struct {
+		name  string
+		f     finding.Finding
+		loc   asset.Locations
+		text  string
+		links int
+	}{
+		{"base, some listed", baseOf("9"), runningImage("wl-a", "wl-b"),
+			"yes: 20 running images are built on this base, in 9 workloads (2 listed)", 2},
+		{"base, all listed", baseOf("2"), runningImage("wl-a", "wl-b"),
+			"yes: 20 running images are built on this base, in 2 workloads", 2},
+		{"base, none listed", baseOf("9"), runningImage(),
+			"yes: 20 running images are built on this base, in 9 workloads (none listed)", 0},
+		{"base, more than the link cap", baseOf("9"), runningImage("wl-a", "wl-b", "wl-c", "wl-d"),
+			"yes: 20 running images are built on this base, in 9 workloads (3 listed)", 3},
+		{"image, all listed", imageFinding(), runningImage("wl-a", "wl-b"),
+			"yes: it runs in 2 workloads", 2},
+		{"image, more than the link cap", imageFinding(), runningImage("wl-a", "wl-b", "wl-c", "wl-d"),
+			"yes: it runs in 4 workloads (3 listed)", 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := buildWhere(imageContext(tc.f, tc.loc, nil), false)
+			assert.Equal(t, WhereYes, w.Running.State)
+			assert.Equal(t, tc.text, w.Running.Text)
+			assert.Len(t, w.Running.Links, tc.links)
+		})
+	}
 }
 
 func TestContext_ImageReadsItsRunnersExposure(t *testing.T) {

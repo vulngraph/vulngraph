@@ -24,11 +24,21 @@ const lanePresetControl = "control"
 
 // lanePresets are the GRAPH_LANES role presets besides all and control. A queue
 // name is also accepted on its own (sync, enrich and respond are both).
+//
+// The sync preset also takes the advisories lane: the sync pool has the
+// memory headroom for a bulk pass, runs no other heavy phase (control runs
+// correlate, which would wait behind a 45-minute OSV pass), and a sync that
+// writes new packages is what asks for the prompt OSV match.
+//
+// reenrich_bulk is a preset of its own, so the re-score wave runs on a pool
+// chosen for it (its own, or beside sync with GRAPH_LANES=sync,reenrich_bulk),
+// never on the enrich pool that serves change-driven work.
 var lanePresets = map[string][]string{
-	"engine":  {queueGraph},
-	"sync":    {queueSync},
-	"enrich":  {queueEnrich},
-	"respond": {queueRespond},
+	"engine":          {queueGraph},
+	"sync":            {queueSync, queueAdvisories},
+	"enrich":          {queueEnrich},
+	"respond":         {queueRespond},
+	queueReenrichBulk: {queueReenrichBulk},
 }
 
 // Lanes is the set of queues one worker process consumes (GRAPH_LANES). The
@@ -39,7 +49,7 @@ type Lanes struct {
 }
 
 // ParseLanes resolves GRAPH_LANES: a comma-separated list of presets (all,
-// control, engine, sync, enrich, respond) and queue names. Unset or blank is
+// control, engine, sync, enrich, respond, reenrich_bulk) and queue names. Unset or blank is
 // all. An unknown name, or a list that names no lane, is refused.
 func ParseLanes(setting string) (Lanes, error) {
 	setting = strings.TrimSpace(setting)
@@ -64,7 +74,7 @@ func ParseLanes(setting string) (Lanes, error) {
 			queues[name] = true
 		default:
 			return Lanes{}, fmt.Errorf("%w: unknown lane %q in %q; use the presets all, control, engine, sync, "+
-				"enrich and respond, or queue names (%s)", ErrInvalidLanes, name, setting,
+				"enrich, respond and reenrich_bulk, or queue names (%s)", ErrInvalidLanes, name, setting,
 				strings.Join(slices.Sorted(maps.Keys(queueWorkerCounts)), ", "))
 		}
 	}

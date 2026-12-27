@@ -3,11 +3,19 @@
 `hero.mjs` drives a running Vulngraph in headless Chromium and writes
 `docs/images/hero-dark.gif`. On the bundled demo estate it:
 
-1. types a question into "Ask in plain English" and runs the generated Cypher;
-2. opens the result fullscreen and highlights the attack path from the internet
-   to an administrator role;
+1. asks "Ask in plain English" which repositories ship code to internet-exposed
+   workloads, opens the generated Cypher, and shows the result fullscreen: the
+   `acme-corp/ai-gateway` repository deploys the `ai-gateway` ECS service, which
+   is exposed to the internet; it opens the service's card;
+2. asks a second question and highlights the attack path from the internet
+   through the exposed web server and its role to the administrator role that
+   role can escalate to;
 3. opens the exposed server's card;
 4. clicks "Ask AI about this node" and shows the assistant's answer.
+
+The repository link is the demo's `deploys_to` edge (the service is named after
+the repository, a name-only match), and the exposure is its `exposed_to_internet`
+edge; `TestCorrelation_BuildsTheAttackPath` in `internal/collect/demo` pins both.
 
 The recording is taken at twice the layout size (1280×800 layout, 2560×1600
 pixels) and encoded at 1280 pixels wide with [gifski](https://gif.ski), which
@@ -46,10 +54,13 @@ The **Record screenshots** workflow (`.github/workflows/record-screenshots.yaml`
 this on a runner: it boots `deploy/docker-compose`, adds the demo connector, waits for the graph and a
 correlation sweep, runs `stills.mjs` and the `clips.mjs` scenes it is given, and uploads the images as the
 `screenshots` artifact. With `open_pr` it also commits them to the `docs/refresh-screenshots` pull request.
-It sets no LLM and has no cluster, so it does not record the hero, the runtime clips or the disk-scan clip.
+It has no cluster, so it does not record the runtime clips or the disk-scan clip. With `hero` it also sets
+an LLM from the `ANTHROPIC_API_KEY` repository secret and records the hero; without the secret that run fails
+at the start. Each hero take calls the model, up to eight takes.
 
 ```sh
 gh workflow run record-screenshots.yaml -R vulngraph/vulngraph --ref main -f open_pr=true
+gh workflow run record-screenshots.yaml -R vulngraph/vulngraph --ref main -f clips= -f hero=true   # the hero only
 ```
 
 ## Stills
@@ -140,9 +151,9 @@ Say so wherever the GIF is used: it is not a raw screen capture.
 
 - **Playback is 1.5× faster**, and the time spent waiting for the model is cut
   to about a second. The model's replies are what it actually returned.
-- **The four cards on the path are dragged into a zigzag** before the path is
-  highlighted, with the dragging cut. The force layout often places a card on
-  top of an edge label.
+- **The cards are dragged into place** (the repository, service and internet in
+  a row; the four cards on the attack path in a zigzag), with the dragging cut.
+  The force layout often places a card on top of an edge label.
 - **The script leaves fullscreen before asking the assistant**, because the
   assistant opens underneath a fullscreen canvas.
 - **A take is repeated, up to eight times**, when the model's Cypher returns

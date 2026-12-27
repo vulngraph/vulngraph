@@ -7,9 +7,11 @@ name: Record screenshots
 # clips in scripts/record-gifs. The images are uploaded as an artifact; with
 # open_pr they are also committed to a pull request against main.
 #
-# Not recorded here: the README hero and the runtime-ai clips need an LLM, the
-# runtime clips and stills a Kubernetes cluster with runtime events, and the
-# disk-scan clip the disk-scan opt-in. Record those by hand
+# The README hero (hero.mjs) asks plain-English questions, so it needs an LLM:
+# with hero it is recorded too, on the ANTHROPIC_API_KEY repository secret.
+# Not recorded here: the runtime-ai clips (an LLM and a cluster), the runtime
+# clips and stills (a Kubernetes cluster with runtime events) and the
+# disk-scan clip (the disk-scan opt-in). Record those by hand
 # (scripts/record-gifs/README.md).
 
 on:
@@ -23,6 +25,10 @@ on:
         description: "Minutes to wait after the graph is ready, so a correlation sweep measures blast radius"
         required: false
         default: "40"
+      hero:
+        description: "Also record the README hero (needs the ANTHROPIC_API_KEY repository secret; each take calls the model)"
+        type: boolean
+        default: false
       open_pr:
         description: "Open or update a pull request with the refreshed images"
         type: boolean
@@ -66,14 +72,22 @@ jobs:
           npx playwright install --with-deps chromium
 
       # No .env: the init service generates every secret. A shorter correlation
-      # cadence brings the sweep that measures blast radius sooner; no LLM is set.
+      # cadence brings the sweep that measures blast radius sooner. An LLM is set
+      # only for the hero.
       # A worker memory limit keeps Home's "memory protection is not configured"
       # notice out of the screenshots.
       - name: Start the stack
         working-directory: deploy/docker-compose
+        env:
+          HERO: ${{ inputs.hero }}
+          ANTHROPIC_API_KEY: ${{ inputs.hero && secrets.ANTHROPIC_API_KEY || '' }}
         run: |
           set -euo pipefail
           echo 'CORRELATE_INTERVAL=10m' > app.env
+          if [ "$HERO" = true ]; then
+            [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::hero needs the ANTHROPIC_API_KEY repository secret"; exit 1; }
+            echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" >> app.env
+          fi
           printf 'services:\n  worker:\n    mem_limit: 6g\n' > docker-compose.override.yml
           docker compose up -d --build --wait --wait-timeout 900
 
@@ -111,6 +125,7 @@ jobs:
         working-directory: scripts/record-gifs
         env:
           CLIPS: ${{ inputs.clips }}
+          HERO: ${{ inputs.hero }}
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/out"
@@ -129,6 +144,9 @@ jobs:
             case "$scene" in *[!a-z]*) echo "::error::unknown scene $scene"; exit 1 ;; esac
             OUT="$out/docs/images/clip-$scene-dark.gif" node clips.mjs "$scene" || echo "::warning::clip $scene failed"
           done
+          if [ "$HERO" = true ]; then
+            OUT="$out/docs/images/hero-dark.gif" node hero.mjs || echo "::warning::the hero failed"
+          fi
           find "$out" -type f | sort
           [ -n "$(find "$out" -type f)" ] || { echo "::error::nothing was recorded"; exit 1; }
 

@@ -13,6 +13,7 @@ package correlate
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -517,16 +518,18 @@ func isDNSNameType(t string) bool {
 	return t == "dns_record" || t == "dns_zone"
 }
 
-// isPrincipalType reports whether an asset type is an IAM principal that a
-// workload can execute as — the valid targets of an executes_as edge.
-func isPrincipalType(t string) bool {
-	switch t {
-	case "iam_role", "iam_user", "iam_group", "gcp_service_account",
-		"azure_service_principal", "azure_managed_identity":
-		return true
-	}
-	return false
+// PrincipalTypes are the IAM principal types a workload can execute as: the
+// valid targets of an executes_as edge. The graph engine's blast floor reads
+// a declared identity it does not hold as one the inventory lacks, which
+// holds only while every one of these is always loaded (graphstore
+// TestPrincipalTypesAreAlwaysLoaded).
+var PrincipalTypes = []string{
+	"iam_role", "iam_user", "iam_group", "gcp_service_account",
+	"azure_service_principal", "azure_managed_identity",
 }
+
+// isPrincipalType reports whether an asset type is one of PrincipalTypes.
+func isPrincipalType(t string) bool { return slices.Contains(PrincipalTypes, t) }
 
 // ExecWorkloads returns assets that declare the IAM identity they run as
 // (Metadata["exec_role"] = the target principal's node ID).

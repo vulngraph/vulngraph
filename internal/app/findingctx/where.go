@@ -703,7 +703,7 @@ func ownerProvenanceWords(provenance, repo string) string {
 func fixLine(fc FindingContext) WhereLine {
 	f := fc.Finding
 	// The no-fixed-version placeholder is a derivation that failed, not a fix.
-	underived := strings.TrimSpace(f.Remediation) == finding.NoFixedVersionRemediation
+	underived := firstSentence(f.Remediation) == finding.NoFixedVersionRemediation
 	if fix := firstSentence(f.Remediation); fix != "" && !underived {
 		return line(WhereKnown, fix)
 	}

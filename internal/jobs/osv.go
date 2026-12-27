@@ -84,6 +84,9 @@ type OSVWorker struct {
 	assets   PackageStore
 	findings FindingStore
 	pool     *pgxpool.Pool
+	// scanned is the osv_scanned_packages stamp table; nil reads it through
+	// pool (stamps), and with no pool either the job keeps no stamps.
+	scanned scannedStore
 	// departures reads the evidence a package that left the inventory is
 	// judged on (package_departure.go). A missing reader proves nothing: no
 	// departure resolves except by aging out.
@@ -98,8 +101,8 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		return nil
 	}
 	// Load packages already scanned within the rescan window, with when — skip
-	// those unless a purl mapping to one appeared after its scan. pool is nil
-	// only in unit tests; skip the optimisation in that case.
+	// those unless a purl mapping to one appeared after its scan. Without a
+	// stamp table (unit tests) skip the optimisation.
 	// One refresh at a time: a prompt follow-up waits for a run in progress.
 	release, err := w.serialize(ctx, job)
 	if err != nil || release == nil {
@@ -107,9 +110,8 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	}
 	defer release()
 	alreadyScanned := map[osv.Package]time.Time{}
-	var q *sqlcgen.Queries
-	if w.pool != nil {
-		q = sqlcgen.New(w.pool)
+	q := w.stamps()
+	if q != nil {
 		recentRows, err := q.GetScannedPackagesSince(ctx, time.Now().Add(-osvRescanAfter))
 		if err != nil {
 			return fmt.Errorf("Work: load scanned packages: %w", err)
@@ -148,7 +150,10 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// distro.UbuntuKernelSource) that are not rescanned: their stamp says the
 	// new question was answered in full and its findings recorded, so a
 	// finding the replaced binary-name question raised is withdrawn on any
-	// run, not only the one that first asked the new question.
+	// run, not only the one that first asked the new question. That holds only
+	// for a purl the stamping run saw, so a remapped purl whose first sighting
+	// is unknown is rescanned instead: withdrawn under a stamp that never
+	// recorded the new question's findings on it, it would read clean.
 	live := make(map[osv.Package]bool)
 	var inv packageInventory
 	purlFor := make(map[osv.Package][]string)
@@ -198,8 +203,9 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			if scannedAt, ok := alreadyScanned[p]; ok {
 				held[p] = append(held[p], h)
 				// A zero FirstSeen is unknown: keep the skip rather than rescan
-				// every node without one on every run.
-				if !a.FirstSeen.IsZero() && a.FirstSeen.After(scannedAt) {
+				// every node without one on every run, except for a remapped
+				// kernel (stampedRemaps).
+				if (!a.FirstSeen.IsZero() && a.FirstSeen.After(scannedAt)) || (a.FirstSeen.IsZero() && remapped(p, h)) {
 					rescan[p] = true
 				}
 				continue
@@ -223,7 +229,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			continue
 		}
 		for _, h := range hs {
-			if h.unsourced && h.binary != p.Name {
+			if remapped(p, h) {
 				stampedRemaps[h.id] = unsourcedQuestion{asked: p.Name, binary: h.binary}
 			}
 		}
@@ -342,7 +348,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		if err := w.findings.RecordObserved(ctx, found); err != nil {
 			return fmt.Errorf("Work: record findings: %w", err)
 		}
-		enqueueEnrich(ctx, found)
+		enqueueEnrichIfCapacity(ctx, found)
 		// Immediately kick a KEV refresh so newly-ingested supply-chain findings
 		// with CVE IDs get their known_exploited flag set before the daily KEV
 		// periodic fires.
@@ -391,7 +397,8 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 // hydrate/paging failure would hide its advisories for a week rather than
 // being retried on the next run.
 func (w *OSVWorker) markScanned(ctx context.Context, pkgs []osv.Package, incomplete map[osv.Package]bool) {
-	if w.pool == nil {
+	store := w.stamps()
+	if store == nil {
 		return
 	}
 	ecosystems := make([]string, 0, len(pkgs))
@@ -405,7 +412,7 @@ func (w *OSVWorker) markScanned(ctx context.Context, pkgs []osv.Package, incompl
 		names = append(names, p.Name)
 		versions = append(versions, p.Version)
 	}
-	if err := sqlcgen.New(w.pool).MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
+	if err := store.MarkPackagesScanned(ctx, sqlcgen.MarkPackagesScannedParams{
 		Ecosystems: ecosystems,
 		Names:      names,
 		Versions:   versions,
@@ -431,6 +438,11 @@ type reconcileScope struct {
 func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope reconcileScope, found []finding.Finding) error {
 	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, scope, found)
 	if err != nil {
+		// The job's error alone reads like any failed refresh; this line says
+		// the advisories were read and nothing was stamped, so the next run
+		// asks the same packages again.
+		log.FromContext(ctx).Error().Err(err).Bool("osv_reconcile_failed", true).
+			Msg("osv: supply-chain reconcile failed — no package stamped scanned")
 		return fmt.Errorf("reconcile: %w", err)
 	}
 	log.FromContext(ctx).Info().Int("fixed", fixed).Int("resource_gone", gone).Msg("osv: supply-chain reconcile")
@@ -500,7 +512,7 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 				toFix = append(toFix, f)
 			case askedUnsourced[f.ResourceID].asked != "" && !currentIDs[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
 				toWithdraw = append(toWithdraw, f)
-			case scope.stampedRemaps[f.ResourceID].asked != "" && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):
+			case scope.stampedRemaps[f.ResourceID].asked != "" && !currentIDs[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):
 				toWithdraw = append(toWithdraw, f)
 			}
 		}
@@ -540,6 +552,39 @@ type packageInventory struct {
 type heldPurl struct {
 	id, binary string
 	unsourced  bool
+}
+
+// remapped reports whether h is an unsourced binary asked as p by another
+// name: a backported kernel (distro.UbuntuKernelSource). A sourced binary
+// asked by its source (libssl3 as openssl) is not one: its findings were
+// always raised by the source question.
+func remapped(p osv.Package, h heldPurl) bool {
+	return h.unsourced && h.binary != p.Name
+}
+
+// scannedStore is the osv_scanned_packages stamp table. *sqlcgen.Queries
+// implements it; tests fake it.
+type scannedStore interface {
+	GetScannedPackagesSince(ctx context.Context, cutoff time.Time) ([]sqlcgen.OsvScannedPackage, error)
+	DeleteOrphanedScannedPackages(ctx context.Context, arg sqlcgen.DeleteOrphanedScannedPackagesParams) (int64, error)
+	MarkPackagesScanned(ctx context.Context, arg sqlcgen.MarkPackagesScannedParams) error
+}
+
+// scannedStoreFor is the stamp table in pool, or nil without one.
+func scannedStoreFor(pool *pgxpool.Pool) scannedStore {
+	if pool == nil {
+		return nil
+	}
+	return sqlcgen.New(pool)
+}
+
+// stamps returns the stamp table, or nil when the job keeps none. A worker
+// built with a pool but no table (the integration tests) reads it from pool.
+func (w *OSVWorker) stamps() scannedStore {
+	if w.scanned != nil {
+		return w.scanned
+	}
+	return scannedStoreFor(w.pool)
 }
 
 // gone reports whether f is a package finding whose package has left the live

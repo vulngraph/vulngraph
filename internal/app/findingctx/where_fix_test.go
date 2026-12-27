@@ -24,6 +24,13 @@ func TestFixLine(t *testing.T) {
 		{"first sentence of a longer fix", "Rebuild with lib 1.2. Then redeploy.", nil, WhereKnown, "Rebuild with lib 1.2."},
 		{"placeholder", finding.NoFixedVersionRemediation, nil, WhereUnknown,
 			"unknown: the fixed version could not be derived from the advisory"},
+		// A fleet (vm_vuln) finding written before fleetRemediation kept the
+		// placeholder alone appends its roll-out sentence.
+		{"fleet placeholder with a roll-out sentence", finding.NoFixedVersionRemediation +
+			" Bake the fix into the group's launch template / instance template image and roll the group.", nil, WhereUnknown,
+			"unknown: the fixed version could not be derived from the advisory"},
+		{"fleet placeholder with a CVE fix", finding.NoFixedVersionRemediation + " Rebuild the AMI with the fix and relaunch its instances.",
+			&respond.CVEContext{FixedPackage: "openssl", FixedVersion: "3.5.7-r0"}, WhereKnown, "Upgrade openssl to 3.5.7-r0."},
 		{"placeholder with a CVE fix", finding.NoFixedVersionRemediation,
 			&respond.CVEContext{FixedPackage: "openssl", FixedVersion: "3.5.7-r0"}, WhereKnown, "Upgrade openssl to 3.5.7-r0."},
 		{"no remediation, CVE fix", "", &respond.CVEContext{FixedVersion: "3.5.7-r0"}, WhereKnown, "Upgrade libcrypto3 to 3.5.7-r0."},

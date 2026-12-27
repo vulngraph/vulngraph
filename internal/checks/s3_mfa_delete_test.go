@@ -18,7 +18,7 @@ func TestAWSS3MFADeleteDisabled_VersioningStates(t *testing.T) {
 		mfa, noVersn bool
 	}{
 		{"enabled, MFA Delete disabled", map[string]string{"versioning": "enabled", "mfa_delete": "Disabled"}, true, false},
-		{"Enabled as IaC or the API spells it", map[string]string{"versioning": "Enabled", "mfa_delete": "Disabled"}, true, false},
+		{"Enabled, compared case-insensitively", map[string]string{"versioning": "Enabled", "mfa_delete": "Disabled"}, true, false},
 		{"enabled, MFA Delete enabled", map[string]string{"versioning": "enabled", "mfa_delete": "Enabled"}, false, false},
 		{"suspended", map[string]string{"versioning": "suspended", "mfa_delete": "Disabled"}, false, true},
 		{"never enabled", map[string]string{"versioning": "disabled", "mfa_delete": "Disabled"}, false, true},

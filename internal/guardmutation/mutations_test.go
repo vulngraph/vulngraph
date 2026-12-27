@@ -17446,7 +17446,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEveryPresetWorksEveryKindOnItsLanes", Pkg: "./internal/jobs",
 		File: "internal/jobs/client.go",
-		Old:  "\triver.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, departures: depReaders})\n",
+		Old:  "\triver.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, scanned: scannedStoreFor(pool), departures: depReaders})\n",
 		New:  "",
 		Why:  "the enrich lane consumes refresh_osv with only its rescue-only stub, so the advisory refresh never runs",
 	},
@@ -17675,9 +17675,44 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcileSupplyChain_StampedKernelWithdrawsTheReplacedQuestion", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
+		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && !currentIDs[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
 		New:  "\t\t\tcase false:\n",
 		Why:  "a backported kernel stamped under its source question keeps every CVE the old binary-name question raised until the stamp ages out, and again whenever that one reconcile fails",
+	},
+	{
+		Guard: "TestReconcileSupplyChain_StampedKernelKeepsWhatThisRunFound", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && !currentIDs[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
+		New:  "\t\t\tcase scope.stampedRemaps[f.ResourceID].asked != \"\" && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):\n",
+		Why:  "a finding this run recorded is withdrawn in the same pass by the stamped-kernel rule",
+	},
+	{
+		Guard: "TestOSVWorker_StampedPackages", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  "\treturn h.unsourced && h.binary != p.Name\n",
+		New:  "\treturn h.binary != p.Name\n",
+		Why:  "every sourced binary named apart from its source (libssl3 under openssl) counts as a remapped kernel, and its legacy findings are withdrawn",
+	},
+	{
+		Guard: "TestOSVWorker_StampedPackages", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  " || (a.FirstSeen.IsZero() && remapped(p, h)) {\n",
+		New:  " {\n",
+		Why:  "a remapped kernel the stamping run may never have seen loses its binary-name findings with none of the source question's recorded, and reads clean for a week",
+	},
+	{
+		Guard: "TestOSVWorker_FailedReconcileWithNothingToScanFailsTheRun", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  "\t\tif err != nil {\n\t\t\treturn fmt.Errorf(\"Work: %w\", err)\n\t\t}\n\t\treturn nil\n",
+		New:  "\t\t_ = err\n\t\treturn nil\n",
+		Why:  "a fully stamped inventory's reconcile error is swallowed, and nothing says its withdrawn findings stayed open",
+	},
+	{
+		Guard: "TestFleetRemediation_UnderivedFix", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln.go",
+		Old:  "\tif strings.TrimSpace(pkgRemediation) == finding.NoFixedVersionRemediation {\n",
+		New:  "\tif false {\n",
+		Why:  "a fleet finding with no derived fix tells the reader to bake the fix into the group's image",
 	},
 	{
 		Guard: "TestOSVWorker_FailedReconcileFailsTheRun", Pkg: "./internal/jobs",
@@ -17720,6 +17755,13 @@ var mutations = []Mutation{
 		Old:  "\tif fix := firstSentence(f.Remediation); fix != \"\" && !underived {\n",
 		New:  "\tif fix := firstSentence(f.Remediation); fix != \"\" {\n",
 		Why:  "the no-fixed-version placeholder reads as a known fix, so a reader takes the CVE for unfixable",
+	},
+	{
+		Guard: "TestFixLine", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/where.go",
+		Old:  "\tunderived := firstSentence(f.Remediation) == finding.NoFixedVersionRemediation\n",
+		New:  "\tunderived := strings.TrimSpace(f.Remediation) == finding.NoFixedVersionRemediation\n",
+		Why:  "a fleet finding's placeholder with its roll-out sentence reads as a known fix and hides the CVE's real fixed version",
 	},
 	{
 		Guard: "TestAWSS3MFADeleteDisabled_VersioningStates", Pkg: "./internal/checks",

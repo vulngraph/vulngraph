@@ -18703,6 +18703,13 @@ var mutations = []Mutation{
 		New:  "s.remaining >= 0",
 		Why:  "a window nearly spent never pauses the shared budget, so the other batches spend it to zero",
 	},
+	{
+		Guard: "TestEnforceableFamiliesAreDeclaredByACollector", Pkg: "./internal/app/forget",
+		File: "internal/collect/github/scoped.go",
+		Old:  "res.MarkComplete(id+\"/github:pats\"",
+		New:  "res.MarkComplete(id+\"/github:pat\"",
+		Why:  "forget allow-lists github:pats for deletion on the strength of this claim; a drifted key leaves that authority over nothing",
+	},
 }
 
 // exempt names discovered guards that are deliberately NOT mutation-verified,

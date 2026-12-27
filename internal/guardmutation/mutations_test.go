@@ -10383,8 +10383,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestReconcileDeletions_UndeliveredScopeRetiresNothing", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_reconcile.go",
-		Old:  "\treturn n >= se.Count\n",
-		New:  "\treturn true\n",
+		Old:  "\t\tif !checkDelivered(se, delivered) {\n\t\t\tlog.FromContext(ctx).Warn()",
+		New:  "\t\tif !checkDelivered(se, delivered) && false {\n\t\t\tlog.FromContext(ctx).Warn()",
 		Why:  "a scope that claimed complete and then lost its payload reads every stored asset of its types as deleted",
 	},
 	{
@@ -13948,8 +13948,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCIEMFindings_StampEscalationProof", Pkg: "./internal/jobs",
 		File: "internal/jobs/enrich_fingerprint.go",
-		Old:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.EscalationKey}",
-		New:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey}",
+		Old:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.EscalationKey, finding.GuardDutyUpdatedAtKey}",
+		New:  "keys := []string{finding.SecretValidityKey, finding.GKEOpenEndpointKey, finding.GuardDutyUpdatedAtKey}",
 		Why:  "a privesc finding whose escalation proof changed is read as unchanged and keeps its stale must-fix class",
 	},
 	{
@@ -14809,8 +14809,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDecide_StaleBlastIsAFreshnessChangeOnly", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "(cached.Fingerprint == fp || ctxFP != \"\" && cached.ContextFingerprint == ctxFP)",
-		New:  "(cached.Fingerprint == fp)",
+		Old:  "\tcase ctxFP != \"\" && cached.ContextFingerprint == ctxFP:\n\t\treturn reuseOutage\n",
+		New:  "",
 		Why:  "a correlate outage spends an LLM call per decided finding when it starts and again when it ends",
 	},
 	{
@@ -14858,8 +14858,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestDecide_NewAssetStaleWalkIsNoOutage", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/service.go",
-		Old:  "(cached.Fingerprint == fp || ctxFP != \"\" && cached.ContextFingerprint == ctxFP)",
-		New:  "(cached.Fingerprint == fp || cached.ContextFingerprint == ctxFP)",
+		Old:  "\tcase ctxFP != \"\" && cached.ContextFingerprint == ctxFP:",
+		New:  "\tcase cached.ContextFingerprint == ctxFP:",
 		Why:  "an entry with no context fingerprint matches any walk that is not an outage, so its plan is replayed over a changed context",
 	},
 	{

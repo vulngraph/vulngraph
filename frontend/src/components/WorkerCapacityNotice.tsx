@@ -8,9 +8,15 @@ export function WorkerCapacityNotice({ status }: { status: GraphStatus | undefin
   // nothing is limiting it, so it is no reason for a banner.
   if (!capacity || capacity.state === "ready" || capacity.state === "busy") return null;
   // An engine that runs no sync or enrich work cannot read those lanes'
-  // capacity by design (a split deployment): no alarm, on every page load,
-  // about something that is measured where the work runs.
-  if (capacity.state === "unknown" && capacity.measured_elsewhere) return null;
+  // capacity by design (a split deployment): no alarm on every page load, but
+  // a quiet note, so the gap is said rather than read as a worker keeping up.
+  if (capacity.state === "unknown" && capacity.measured_elsewhere) {
+    return (
+      <p role="note" className="my-2 text-[11px] text-text-3">
+        Worker capacity is measured on the sync and enrich worker pools and is not read here, so this page cannot say whether they are keeping up.
+      </p>
+    );
+  }
   const heading = capacity.state === "capacity_blocked"
     ? "Graph refresh is waiting for memory"
     : capacity.state === "unknown"

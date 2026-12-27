@@ -24,11 +24,16 @@ test("unknown resource readings do not say idle or ready", () => {
 });
 // A split deployment's graph engine runs no sync or enrich work, so it cannot
 // read those lanes' capacity by design: Home and Graph raised a permanent,
-// unactionable banner on every load.
-test("an engine whose capacity is measured elsewhere raises no banner", () => {
+// unactionable banner on every load. It raises no alarm now, but never shows
+// nothing either: a quiet note says the capacity is not read here, so the
+// gap never reads as pools keeping up.
+test("an engine whose capacity is measured elsewhere says so quietly, never nothing", () => {
   const elsewhere = { ...status.worker_capacity!, state: "unknown" as const, measured_elsewhere: true, deferred: 0, waiting: 0 };
-  const { container } = render(<WorkerCapacityNotice status={{ ...status, worker_capacity: elsewhere }} />);
-  expect(container).toBeEmptyDOMElement();
+  render(<WorkerCapacityNotice status={{ ...status, worker_capacity: elsewhere }} />);
+  expect(screen.getByRole("note")).toHaveTextContent("measured on the sync and enrich worker pools and is not read here");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByText("Worker capacity cannot be measured")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Queued work/)).not.toBeInTheDocument();
 });
 // Pending work is said only when the reading counts some.
 test("queued work is claimed only when the reading shows it", () => {

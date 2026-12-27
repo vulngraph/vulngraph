@@ -1097,11 +1097,14 @@ groups:
       # above. EnrichSweepWorker's backfill (backfillQueueCeiling=5000) and
       # ReenrichWorker's full-corpus convergence (reenrichQueueCeiling=8000,
       # internal/jobs/reenrich.go) both deliberately let this queue ride up to
-      # 5000-8000 routinely: every enrichcache.LogicVersion bump re-enriches the whole open corpus at a paced rate
+      # 5000-8000 routinely: a logic bump re-enriches the findings in its scope
+      # (per-field versions, ADR 116) at a paced rate
       # (TestReenrichPacingDrainsEachRoundAndFinishesWithinADay) that can hold depth
-      # elevated for hours by design. The shared 5000/6h threshold would fire on
+      # elevated for hours by design. In batch mode (production) that wave runs on
+      # the reenrich_bulk lane, not here: its backlog is graph_reenrich_bulk_pending_rows.
+      # The shared 5000/6h threshold would fire on
       # every routine convergence: a depth just above 5000 sits between the two
-      # designed self-throttle ceilings, tied to a LogicVersion bump. The enrich
+      # designed self-throttle ceilings. The enrich
       # workers drain such backlogs once new enqueueing stops (enrich.go). 12000 sits
       # above BOTH documented ceilings, so it only fires once depth has grown
       # past what the system's own backpressure is supposed to cap it at.
@@ -1117,9 +1120,10 @@ groups:
             level the platform is designed to intentionally reach during a routine bulk
             re-scoring pass, and stayed there for 6 hours — meaning the scoring workers
             genuinely cannot keep up with new work, not just a normal bulk catch-up in
-            progress. Before treating this as a regression, check whether a full
-            re-scoring pass is currently running (a recent scoring-logic version bump)
-            — that alone can push this queue up for hours by design
+            progress. Before treating this as a regression, check whether a re-scoring
+            pass is running after a recent scoring-logic bump, which re-scores only the
+            findings in its scope. In batch mode that wave runs on the reenrich_bulk
+            lane: check graph_reenrich_bulk_pending_rows
             (internal/jobs/reenrich.go).
 
       # RunOnStart:false plus a long interval means a periodic job NEVER fires,

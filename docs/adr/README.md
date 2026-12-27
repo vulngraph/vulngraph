@@ -112,7 +112,7 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [066](066-scp-permission-boundary-caps.md) | SCP + permission-boundary caps for CIEM effective permissions | amended |
 | [067](067-scoring-integrity-pipeline.md) | Scoring-integrity pipeline: fix reach-poisoning at the source | amended |
 | [068](068-policy-scope-and-liveness-semantics.md) | Policy scope/deny semantics, and liveness vs row-presence | amended |
-| [069](069-enrichment-version-full-pass.md) | Version-triggered full re-enrichment | accepted |
+| [069](069-enrichment-version-full-pass.md) | Version-triggered full re-enrichment | superseded in part by 116 |
 | [070](070-identifier-harvest-ownership.md) | Map IAM-as-code by harvesting identifiers, not by per-tool parsers | accepted |
 | [071](071-worker-memory-budget.md) | The worker memory budget: GOMEMLIMIT bounds Go, the cgroup kills the process | amended |
 | [072](072-cluster-identity-is-discovered-not-configured.md) | A cluster's identity is discovered, not configured | accepted |
@@ -158,5 +158,5 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [112](112-remote-eks-kubernetes-connector.md) | Read EKS clusters from outside them, bound to the cluster and never stored | accepted |
 | [113](113-k8s-cronjob-templates.md) | CronJobs are collected as their pod template | accepted |
 | [114](114-correctness-reports-and-truth-cases.md) | Correctness reports and truth cases: "this answer is wrong", pinned and re-checked | accepted |
-| [115](115-enrich-state-in-memory.md) | Enrich state in memory: ClickHouse names the version, the projection supplies its content | proposed |
-| [116](116-per-field-logic-versions.md) | Per-field logic versions: a fix re-scores only what it can change | proposed |
+| [115](115-enrich-state-in-memory.md) | Enrich state in memory: ClickHouse names the version, the projection supplies its content | partially implemented |
+| [116](116-per-field-logic-versions.md) | Per-field logic versions: a fix re-scores only what it can change | accepted |

@@ -1,6 +1,6 @@
 # ADR 069: Version-triggered full re-enrichment — feed the idle path, don't build a second one
 
-**Status:** accepted (2026-07-28)
+**Status:** accepted (2026-07-28) · superseded in part by [ADR 116](116-per-field-logic-versions.md) (a bump re-scores only the findings in its scope, not the full corpus)
 
 ## Context
 

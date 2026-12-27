@@ -1,6 +1,6 @@
 # ADR 116 — Per-field logic versions: a fix re-scores only what it can change
 
-**Status:** proposed (2026-12-27) · replaces the single global `enrichcache.LogicVersion` as the
+**Status:** accepted (2026-12-27, built in #447) · replaces the single global `enrichcache.LogicVersion` as the
 unit of re-scoring · builds on the budgeted pass of #424
 
 ## Context
@@ -64,7 +64,7 @@ LLM itself: it enqueues a decide only when the band moved and the score is at le
 and respond reuses its reasoning cache unless the band or evidence moved. 3,160 of 111,768 open
 findings are at pipeline or above; the decision trail shows about 530 decisions an hour in the
 26 Dec wave against 150 to 350 otherwise, so on the order of one decide per 200 to 300 re-scores.
-The cost of a wave is ClickHouse and the enrich pool, not the LLM.
+The cost of a wave is ClickHouse and the pool that runs it (the `reenrich_bulk` pool since #445), not the LLM.
 
 A bump also stamped every row it re-scored with the same `enriched_at`, so the 24h freshness
 backstop brought the whole wave back a day later, every day. Each finding's backstop is now
@@ -200,7 +200,7 @@ probe) and `SupplyChainExposure` (the graph engine's package lineage).
 `TestProbedScoreSourcesCoverTheWiredOnes` reads the worker's source wiring and fails a source
 that is neither probed nor listed. A change to an unprobed source without a bump is not caught
 by CI; on stored findings it lands only when the freshness backstop re-scores them (within
-`ENRICH_MAX_AGE` of each finding's last enrichment), not never. `TestEveryEnrichmentColumnHasOneField` holds every
+the finding's backstop, `ENRICH_MAX_AGE` ±25%, 18 to 30 hours by default, of its last enrichment), not never. `TestEveryEnrichmentColumnHasOneField` holds every
 `finding_enrichment` column to exactly one field. The decision-table pins stay.
 
 ### How per-source scope composes
@@ -226,9 +226,10 @@ and neither re-scores more than its scope; v31's "holds both" re-enrichment has 
   no pass.
 - Rows written before 00070 read version 1 of every field and an empty key, so the first scoped
   bump after deploy also re-scores the rows that have not been enriched since (all are, within the
-  24h backstop).
+  18 to 30 hour backstop).
 - The #424 budget, priorities, backpressure and triggers are unchanged; the backfill runs inside
-  the same pass and lane. Which queue the pass runs on is not decided here.
+  the same pass. The wave's batches run on the `reenrich_bulk` lane (#445); the coordinator stays on
+  `reenrich`.
 - Rolling back to a build without this ADR: its `LogicVersion` is still `v38` and it ignores the
   new columns, so it scores as before. Its cache writes leave `field_versions` and the key as they
   were while rewriting the verdict with its own logic. That is harmless at the baseline (the old

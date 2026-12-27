@@ -692,12 +692,13 @@ The same readings are on `/metrics` when `METRICS_PORT` is set:
 (already there), `graph_enrich_pending_rows`, `graph_enrich_pending_oldest_seconds`,
 `graph_reenrich_bulk_pending_rows`, `graph_reenrich_bulk_pending_oldest_seconds`
 and, per shard, `graph_enrich_pending_shard_rows` and
-`graph_enrich_pending_shard_oldest_seconds`. With neither variable set, the
+`graph_enrich_pending_shard_oldest_seconds` (the enrich lane only, like
+`graph_enrich_pending_rows`). With neither variable set, the
 publisher does not run. Unset, nothing is sent to AWS (Docker Compose, Helm,
 local).
 
 Only one process publishes; today that is the worker, which runs as a single
-task. About 50 custom metrics are sent (three per queue plus two), which
+task. About 64 custom metrics are sent (three per queue plus four), which
 CloudWatch bills per metric per month. The upgrade adds `first_admitted_at` to
 `enrichment_pending` (Postgres migration 00061); rows already pending get the
 migration's time, so their age reads low until they drain.
@@ -757,7 +758,8 @@ When you raise `clickhouse.resources.limits`, raise `clickhouse.tuning` with it
 50% of the memory limit — see the comments in `values.yaml`). For a larger
 graph, raise `graphEngine.memoryMB` alongside the worker's memory limit.
 With split workers, add `sync`, `enrich` or `respond` processes when their
-queues age ([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
+queues age, and `reenrich_bulk` processes when `ReenrichBulkOldestPendingSeconds`
+grows ([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
 Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 ## Network policy

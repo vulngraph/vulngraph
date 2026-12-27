@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { DriftFacet } from "../lib/api";
 
+// NO_VALUE is the filter value that selects the changes with no value for a
+// facet (a GitHub change has no account): the server reports that facet value
+// as "", which a comma-separated URL list cannot carry.
+export const NO_VALUE = "(none)";
+
 // FilterMenu is a multi-select over one facet: each value with how many
 // changes choosing it would show (the server counts it with every other
-// filter applied).
+// filter applied). selected and onChange speak filter values, so the empty
+// facet value is NO_VALUE there.
 export function FilterMenu({
   label,
   facets,
   selected,
   onChange,
-  format = (v) => v || "(none)",
+  format = (v) => v,
 }: {
   label: string;
   facets: DriftFacet[];
@@ -29,7 +35,7 @@ export function FilterMenu({
   }, [open]);
   // A selected value the current filters no longer match still shows, at 0,
   // so it can be cleared.
-  const values = [...facets];
+  const values = facets.map((f) => ({ ...f, value: f.value || NO_VALUE }));
   for (const s of selected) {
     if (!values.some((f) => f.value === s)) values.push({ value: s, count: 0 });
   }
@@ -46,16 +52,16 @@ export function FilterMenu({
         }`}
       >
         {label}
-        {selected.length > 0 && <span className="ml-1 font-medium">· {selected.length === 1 ? format(selected[0]) : selected.length}</span>}
+        {selected.length > 0 && <span className="ml-1 font-medium">· {selected.length !== 1 ? selected.length : selected[0] === NO_VALUE ? NO_VALUE : format(selected[0])}</span>}
         <span className="ml-1 text-text-3">▾</span>
       </button>
       {open && (
-        <div role="listbox" aria-label={label} aria-multiselectable="true" className="absolute left-0 z-20 mt-1 max-h-72 w-72 overflow-auto rounded-lg border border-border bg-surface p-1 shadow-lg">
+        <div role="listbox" aria-label={label} aria-multiselectable="true" className="vg-popover absolute left-0 z-20 mt-1 max-h-72 w-72 overflow-auto p-1">
           {values.length === 0 && <div className="px-2 py-1.5 text-[12px] text-text-3">No values in this window</div>}
           {values.map((f) => (
             <label key={f.value} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-[12px] hover:bg-surface-2">
               <input type="checkbox" checked={selected.includes(f.value)} onChange={() => toggle(f.value)} />
-              <span className="min-w-0 flex-1 truncate font-mono text-text-2" title={f.value}>{format(f.value)}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-text-2" title={f.value}>{f.value === NO_VALUE ? NO_VALUE : format(f.value)}</span>
               <span className="tabular-nums text-text-3">{f.count.toLocaleString()}</span>
             </label>
           ))}

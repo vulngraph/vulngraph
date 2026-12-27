@@ -316,10 +316,10 @@ components:
         parameters:
           - { name: since, in: query, description: 'Lookback as a Go duration (e.g. 24h), rounded up to 1h, 6h, 24h, 72h, 168h or 720h (the response says which). Default 24h.', schema: { type: string } }
           - { name: kind, in: query, description: Only changes of this kind., schema: { type: string, enum: [new_asset, new_exposure, removed_exposure, changed] } }
-          - { name: provider, in: query, description: 'Comma-separated providers; any of them.', schema: { type: string } }
-          - { name: account, in: query, description: 'Comma-separated account ids; any of them.', schema: { type: string } }
-          - { name: region, in: query, description: 'Comma-separated regions; any of them.', schema: { type: string } }
-          - { name: type, in: query, description: 'Comma-separated asset types; any of them.', schema: { type: string } }
+          - { name: provider, in: query, description: 'Comma-separated providers; any of them. (none) matches a change with no provider (the facet value "").', schema: { type: string } }
+          - { name: account, in: query, description: 'Comma-separated account ids; any of them. (none) matches a change with no account (the facet value ""), such as a GitHub change.', schema: { type: string } }
+          - { name: region, in: query, description: 'Comma-separated regions; any of them. (none) matches a change with no region (the facet value "").', schema: { type: string } }
+          - { name: type, in: query, description: 'Comma-separated asset types; any of them. (none) matches a change with no asset type (the facet value "").', schema: { type: string } }
           - { name: has_findings, in: query, description: 'Only changes to assets with open findings, and those whose findings were not read (findings_known false).', schema: { type: string, enum: ['true', 'false'] } }
           - { name: exposed, in: query, description: Only exposure changes and assets with a public IP., schema: { type: string, enum: ['true', 'false'] } }
           - { name: q, in: query, description: 'Case-insensitive substring of the name, id, type, account, region, IPs, domain or endpoint.', schema: { type: string } }

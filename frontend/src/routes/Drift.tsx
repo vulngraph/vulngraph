@@ -170,7 +170,7 @@ export function Drift() {
 
       {/* Facet filters */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <FilterMenu label="Provider" facets={data?.facets.providers ?? []} selected={f.provider} onChange={(v) => setParams({ provider: v })} format={(v) => v.toUpperCase() || "(none)"} />
+        <FilterMenu label="Provider" facets={data?.facets.providers ?? []} selected={f.provider} onChange={(v) => setParams({ provider: v })} format={(v) => v.toUpperCase()} />
         <FilterMenu label="Account" facets={data?.facets.accounts ?? []} selected={f.account} onChange={(v) => setParams({ account: v })} />
         <FilterMenu label="Region" facets={data?.facets.regions ?? []} selected={f.region} onChange={(v) => setParams({ region: v })} />
         <FilterMenu label="Asset type" facets={data?.facets.asset_types ?? []} selected={f.type} onChange={(v) => setParams({ type: v })} />

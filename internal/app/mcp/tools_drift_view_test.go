@@ -115,7 +115,7 @@ func withAccountless(w asset.DriftWindow) asset.DriftWindow {
 func TestSummarizeDrift_UnlimitedCallerSeesAccountlessChanges(t *testing.T) {
 	svc := asset.NewDriftViewService(staticDriftWindow{withAccountless(driftViewWindow())}, &memMuteStore{})
 	h := newHandler().WithDriftView(svc)
-	for _, query := range []string{"", "provider=github", "type=package"} {
+	for _, query := range []string{"", "provider=github", "type=package", "account=(none)"} {
 		args := map[string]any{}
 		if query != "" {
 			k, v, _ := strings.Cut(query, "=")
@@ -141,6 +141,8 @@ func TestSummarizeDrift_UnlimitedCallerSeesAccountlessChanges(t *testing.T) {
 	require.EqualValues(t, 3, providers["github"])
 	gh := fencedBody(t, callTool(t, viewerCtx(), h, toolSummarizeDrift, map[string]any{"provider": "github"}))
 	require.EqualValues(t, 3, gh["total"])
+	none := fencedBody(t, callTool(t, viewerCtx(), h, toolSummarizeDrift, map[string]any{"account": "(none)"}))
+	require.EqualValues(t, 3, none["total"], "(none) selects the changes with no account")
 
 	// A limited credential still has them withheld, and is told how many.
 	scoped := fencedBody(t, callTool(t, limitedCtx(auth.CredentialLimits{Accounts: []string{"222222222222"}}), h, toolSummarizeDrift, nil))

@@ -8974,13 +8974,13 @@ export interface operations {
                 since?: string;
                 /** @description Only changes of this kind. */
                 kind?: "new_asset" | "new_exposure" | "removed_exposure" | "changed";
-                /** @description Comma-separated providers; any of them. */
+                /** @description Comma-separated providers; any of them. (none) matches a change with no provider (the facet value ""). */
                 provider?: string;
-                /** @description Comma-separated account ids; any of them. */
+                /** @description Comma-separated account ids; any of them. (none) matches a change with no account (the facet value ""), such as a GitHub change. */
                 account?: string;
-                /** @description Comma-separated regions; any of them. */
+                /** @description Comma-separated regions; any of them. (none) matches a change with no region (the facet value ""). */
                 region?: string;
-                /** @description Comma-separated asset types; any of them. */
+                /** @description Comma-separated asset types; any of them. (none) matches a change with no asset type (the facet value ""). */
                 type?: string;
                 /** @description Only changes to assets with open findings, and those whose findings were not read (findings_known false). */
                 has_findings?: "true" | "false";

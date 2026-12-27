@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -312,6 +313,26 @@ func TestDriftHandlerView(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.PreviewMute(rec, httptest.NewRequest(http.MethodGet, "/api/drift/mutes/preview", nil))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// The facets report a change with no value for a dimension (a GitHub
+// change's account) as "", which a comma-separated list cannot carry; the
+// filter value (none) selects it, alone or beside real values.
+func TestParseDriftViewQuery_NoneSelectsTheEmptyValue(t *testing.T) {
+	q, err := ParseDriftViewQuery(url.Values{"account": {"(none), 111111111111,,"}, "region": {"(none)"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"", "111111111111"}, q.Accounts)
+	require.Equal(t, []string{""}, q.Regions)
+
+	w := DriftWindow{Complete: true, Events: []DriftEvent{
+		{Kind: DriftKindNewAsset, AssetID: "pkg-1", AssetType: "package", Provider: "github"},
+		{Kind: DriftKindNewAsset, AssetID: "i-1", AssetType: "ec2_instance", Provider: "aws", AccountID: "222222222222"},
+	}}
+	q, err = ParseDriftViewQuery(url.Values{"account": {"(none)"}})
+	require.NoError(t, err)
+	v := buildDriftView(w, nil, q, viewNow)
+	require.Equal(t, 1, v.Total)
+	require.Equal(t, 1, facetCount(v.Accounts, ""), "the facet still reports the empty value as the empty string")
 }
 
 func TestDriftHandlerMutes(t *testing.T) {

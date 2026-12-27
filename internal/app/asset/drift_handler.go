@@ -102,7 +102,8 @@ func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
 
 // ParseDriftViewQuery reads a Drift view query from URL parameters, the
 // shape GET /api/drift/view and the summarize_drift MCP tool share. List
-// filters are comma-separated.
+// filters are comma-separated; "(none)" in one selects the changes with no
+// value for it.
 func ParseDriftViewQuery(v url.Values) (DriftViewQuery, error) {
 	since, err := parseDriftSince(v.Get("since"))
 	if err != nil {
@@ -139,10 +140,19 @@ func ParseDriftViewQuery(v url.Values) (DriftViewQuery, error) {
 	return q, nil
 }
 
+// driftNoValue is the list filter value that selects the changes with no
+// value for that facet (a GitHub change has no account), which the facets
+// report as "". It cannot be an account, provider, region or asset type.
+const driftNoValue = "(none)"
+
 func splitList(raw string) []string {
 	var out []string
 	for _, v := range strings.Split(raw, ",") {
-		if v = strings.TrimSpace(v); v != "" {
+		switch v = strings.TrimSpace(v); v {
+		case "":
+		case driftNoValue:
+			out = append(out, "")
+		default:
 			out = append(out, v)
 		}
 	}

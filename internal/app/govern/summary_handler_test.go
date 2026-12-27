@@ -48,13 +48,15 @@ func TestQueueSummary(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Equal(t, QueueSummaryResponse{Proposals: 2, Verdicts: 2, DecisionsTotal: 2, DecisionsRead: 2}, resp)
 
-	// The counts cover the decisions the capped scan read, and say so.
+	// The counts cover the decisions the capped scan read, and say so: both
+	// are floors.
 	pending.total = map[string]int{"modify": 1, "isolate": 1, "observe": 5000}
 	cut := NewHandler(svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}))
 	rec = httptest.NewRecorder()
 	cut.QueueSummary(rec, httptest.NewRequest(http.MethodGet, "/api/queue/summary", nil))
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	require.Equal(t, QueueSummaryResponse{Proposals: 2, Verdicts: 2, Truncated: true, DecisionsTotal: 5002, DecisionsRead: 2}, resp)
+	require.Equal(t, QueueSummaryResponse{Proposals: 2, ProposalsLowerBound: true, Verdicts: 2, VerdictsLowerBound: true,
+		Truncated: true, DecisionsTotal: 5002, DecisionsRead: 2}, resp)
 
 	failing := NewHandler(svc(&fakeVerdicts{}, failingPending{}, finds, &fakeOutcomes{}, &fakeAudit{}))
 	rec = httptest.NewRecorder()

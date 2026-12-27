@@ -20,8 +20,28 @@ components:
   schemas:
     Belief:
       type: object
-      required: [finding_id, resource_id, claim, severity, confidence, status, provenance, evidence]
+      required: [finding_id, resource_id, claim, severity, confidence, status, provenance, evidence, finding_state, superseded]
       properties:
+        finding_state:
+          type: string
+          enum: [open, resolved, unknown]
+          description: >
+            Whether the finding the belief is about is still open. resolved:
+            it was closed after the belief was formed, so the belief is
+            superseded. unknown: the finding could not be read (the read
+            failed or it is no longer stored), never read as open.
+        superseded:
+          type: boolean
+          description: >
+            True when the finding has resolved since the belief was formed:
+            the claim and evidence describe the finding as it was, not now.
+        finding_resolved_at:
+          type: string
+          format: date-time
+          description: When the finding resolved. Present only when superseded.
+        resolution_reason:
+          type: string
+          description: Why the finding resolved (fixed, resource deleted, ...). Present only when superseded and recorded.
         finding_id:  { type: string }
         resource_id: { type: string }
         claim:       { type: string, description: "The true-severity verdict + optional re-frame." }

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // assetIDRe matches unambiguous cloud resource identifiers — AWS type-prefixed
@@ -189,6 +190,38 @@ func dependentsState(imp ImpactAssessment) string {
 		return fmt.Sprintf("at least %d", imp.Dependents)
 	}
 	return fmt.Sprintf("%d", imp.Dependents)
+}
+
+// generatedPodNameRe matches a Kubernetes pod name a controller generated: a
+// ReplicaSet's "<name>-<template hash>-<suffix>" or a DaemonSet's or Job's
+// "<name>-<suffix>", the suffixes drawn from the alphabet Kubernetes uses
+// for generated names (no vowels, no 0, 1 or 3). A rollout replaces these.
+// A suffix of digits alone is left out (citesAbsentMember): it is how a CVE
+// id or a date reads.
+var generatedPodNameRe = regexp.MustCompile(`\b[a-z0-9]+(?:-[a-z0-9]+)*?(?:-[bcdfghjklmnpqrstvwxz2456789]{6,10})?-([bcdfghjklmnpqrstvwxz2456789]{5})\b`)
+
+// citesAbsentMember reports a plan whose text names an asset the pack does
+// not hold: a cloud resource id or ARN (assetIDRe), or a generated pod name.
+// A plan reused on unchanged evidence while member ids churned (planFor,
+// reuseEvidence) must not name a pod a rollout replaced. It errs toward
+// true, which only costs a fresh reasoning.
+func citesAbsentMember(plan Plan, pack ContextPack) bool {
+	corpus := groundingCorpus(pack) + pack.Finding.Title + "\n" + pack.Finding.Description
+	for _, p := range pack.Peers {
+		corpus += "\n" + p.CheckID + "\n" + p.Title
+	}
+	text := plan.Summary + "\n" + plan.Rationale
+	for _, cited := range assetIDRe.FindAllString(text, -1) {
+		if !strings.Contains(corpus, cited) {
+			return true
+		}
+	}
+	for _, m := range generatedPodNameRe.FindAllStringSubmatch(text, -1) {
+		if strings.IndexFunc(m[1], unicode.IsLetter) >= 0 && !strings.Contains(corpus, m[0]) {
+			return true
+		}
+	}
+	return false
 }
 
 // groundingCorpus concatenates every identifier the pack surfaces to the prompt

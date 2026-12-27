@@ -145,6 +145,21 @@ test("the verdict card counts the queue and the trail reads as history", async (
   expect(screen.queryByText(/awaiting approval/)).not.toBeInTheDocument();
 });
 
+// A cut scan counts only the decisions it read, so the card says "at least".
+test("the verdict card reads 'at least' when the queue scan was cut", async () => {
+  server.use(
+    http.get("/api/queue/summary", () => HttpResponse.json({
+      proposals: 548, proposals_lower_bound: true, verdicts: 528, verdicts_lower_bound: true,
+      truncated: true, decisions_total: 4138, decisions_read: 1000,
+    })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("at least 528")).toBeInTheDocument();
+  expect(screen.getByText(/Covering at least 548 agent proposals/)).toBeInTheDocument();
+});
+
 test("shows connectors with pending count", async () => {
   server.use(...baseHandlers());
   renderApp("/");

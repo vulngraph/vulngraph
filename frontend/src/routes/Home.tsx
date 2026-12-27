@@ -269,7 +269,7 @@ export function Home() {
           icon={ShieldAlert}
         />
         <ActionCard
-          value={fmt(patternCount)}
+          value={queue.data?.verdicts_lower_bound ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
           headline={patternCount === 1 ? "verdict awaits you" : "verdicts await you"}
           state={queue.isError ? "error" : queue.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load the verdict queue"

@@ -77,12 +77,14 @@ type fakeQueue struct {
 	err      error
 	gotClass *string
 	log      *reads
+	// pending is the decisions pending beyond those read; 0 is a complete scan.
+	pending int
 }
 
 func (f fakeQueue) Queue(_ context.Context, class string) (govern.Queue, error) {
 	f.log.add("Queue")
 	*f.gotClass = class
-	return govern.Queue{Items: f.items, DecisionsTotal: len(f.items), DecisionsRead: len(f.items)}, f.err
+	return govern.Queue{Items: f.items, DecisionsTotal: len(f.items) + f.pending, DecisionsRead: len(f.items)}, f.err
 }
 
 type decisionFixture struct {
@@ -306,7 +308,9 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 	want, err := govern.NewQueueResponse(govern.Queue{Items: queueItems(), DecisionsTotal: n, DecisionsRead: n}, "", defaultQueueLimit)
 	require.NoError(t, err)
 	require.EqualValues(t, govern.SummarizeQueue(queueItems()).Verdicts, got["verdicts"], "Home's verdict count")
+	require.Equal(t, false, got["verdicts_lower_bound"], "a complete scan's count is exact")
 	delete(got, "verdicts")
+	delete(got, "verdicts_lower_bound")
 	require.Equal(t, asMap(t, want), got)
 	first := got["items"].([]any)[0].(map[string]any)
 	require.Equal(t, false, first["blast_radius_known"], "an unmeasured blast radius is not small")
@@ -314,6 +318,17 @@ func TestGetReviewQueue_MatchesTheRESTShapeAndKeepsBlastRadiusKnownness(t *testi
 
 	fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"action_class": "modify"}))
 	require.Equal(t, "modify", *fx.class, "the filter reaches the service")
+}
+
+// A cut scan builds clusters from the decisions it read only, so total and
+// verdicts are floors and say so, never the whole queue.
+func TestGetReviewQueue_ACutScanCountsAreLowerBounds(t *testing.T) {
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems(), pending: 3000})
+	got := fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", nil))
+	require.Equal(t, true, got["truncated"])
+	require.Equal(t, true, got["total_lower_bound"])
+	require.Equal(t, true, got["verdicts_lower_bound"])
+	require.EqualValues(t, govern.SummarizeQueue(queueItems()).Verdicts, got["verdicts"])
 }
 
 // The queue pages: every cluster is read once across the pages, total counts

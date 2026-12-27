@@ -119,9 +119,10 @@ func offsetCursor(cursor string) (int, error) {
 	return n, nil
 }
 
-// BeliefReader reads the current belief on a finding. *belief.Service implements it.
+// BeliefReader reads the current belief on a finding, with whether the
+// finding is still open. *belief.Service implements it.
 type BeliefReader interface {
-	Get(ctx context.Context, findingID string) (belief.Belief, error)
+	Current(ctx context.Context, findingID string) (belief.Current, error)
 }
 
 // WithBeliefs registers the read-only get_finding_belief tool. It is a tool of
@@ -133,7 +134,10 @@ func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
 		Annotations: annRead,
 		Description: "The adjudicator's current belief on one finding, as GET /api/beliefs/{finding_id}: its claim, the severity and confidence it reached, " +
 			"its status and provenance, and the evidence it cites. A belief is a judgement with its grounds, not a fact: weigh the evidence. " +
-			"A finding with no belief yet is an error (not adjudicated), never a clean verdict.",
+			"A finding with no belief yet is an error (not adjudicated), never a clean verdict. " +
+			"finding_state says whether the finding is still open: resolved means it was closed after the belief was formed (finding_resolved_at, resolution_reason), " +
+			"so superseded is true and the claim and evidence describe the finding as it was, not now (an \"active path\" there is no longer a current claim); " +
+			"unknown means the finding could not be read, never that it is open.",
 		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, err := optionalString(args, "finding_id")
@@ -143,7 +147,7 @@ func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
 			if id == "" {
 				return nil, fmt.Errorf("get_finding_belief: %w: finding_id is required", errInvalidParams)
 			}
-			b, err := r.Get(ctx, id)
+			b, err := r.Current(ctx, id)
 			if errors.Is(err, belief.ErrNotFound) {
 				return nil, errNotFound("belief for finding", id)
 			}

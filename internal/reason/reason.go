@@ -191,6 +191,8 @@ func buildPrompt(pack respond.ContextPack) string {
 	if f.Source == finding.SourceIaC {
 		b.WriteString(declaredInCodeNote)
 	}
+	b.WriteString(mustFixLine(f))
+	b.WriteString(secretValidityLine(f))
 
 	// Score breakdown: explains WHY the score is what it is (base + graph signals).
 	// Skip zero-contribution factors (no points, no floor, not a suppression) to
@@ -329,6 +331,41 @@ func buildPrompt(pack respond.ContextPack) string {
 		b.WriteString("- Other findings on this resource: unknown (peer inventory incomplete)\n")
 	}
 	return b.String()
+}
+
+// mustFixLine states the urgency class enrichment gave the finding from its
+// evidence, and the reason, which the finding page shows beside the plan: a
+// plan that contradicts it must say what evidence it disputes. The reason is
+// composed from evidence that can carry resource and repository names, so it
+// is fenced. An unclassified finding gets no line.
+func mustFixLine(f finding.Finding) string {
+	if f.MustFixClass == "" {
+		return ""
+	}
+	line := "Must-fix class: " + f.MustFixClass
+	if f.MustFixReason != "" {
+		line += " — " + fence(f.MustFixReason)
+	}
+	return line + " (the evidence-based urgency shown beside your plan; do not contradict it without naming the evidence you dispute)\n"
+}
+
+// secretValidityLine states GitHub's validity check of a leaked secret
+// (finding.SecretValidityKey). An inactive key is revoked or expired, so the
+// plan is to confirm that at the provider and purge it from the history, not
+// to call it a live credential; no verdict is unknown, never "revoked".
+func secretValidityLine(f finding.Finding) string {
+	if f.Source != "ghas_secrets" {
+		return ""
+	}
+	switch f.Metadata[finding.SecretValidityKey] {
+	case finding.SecretValidityActive:
+		return "Secret validity: active (GitHub's validity check reports the credential still works: it is a live credential; revoke and rotate it first)\n"
+	case finding.SecretValidityInactive:
+		return "Secret validity: inactive (GitHub's validity check reports the credential no longer works: revoked or expired). " +
+			"Do not call it a live credential or urge an emergency rotation: the plan is to confirm at the provider that it is revoked, " +
+			"then purge it from the repository history.\n"
+	}
+	return "Secret validity: unknown (GitHub has not reported whether the credential works) — this is NOT evidence it is revoked; treat it as live until the provider confirms otherwise\n"
 }
 
 // exposureLine renders the exposure flags. They are derived from the resource's

@@ -191,15 +191,23 @@ components:
         Pending agent decisions awaiting human authorization, or one page of
         them. The queue is built from a capped scan of the pending decisions,
         ranked isolate, destroy, remediate, modify, then observe before the
-        cap, so a full scan cuts observe decisions first.
-      required: [items, total, truncated, decisions_total, decisions_read]
+        cap, so a full scan cuts observe decisions first. A decision on a
+        finding that is resolved, or no longer in the store, is not queued:
+        it counts toward no cluster, worst score or verdict.
+      required: [items, total, total_lower_bound, truncated, decisions_total, decisions_read]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/QueueItem' }
         total:
           type: integer
-          description: Clusters in the whole queue, every page included.
+          description: Clusters in the whole queue, every page included. A floor when total_lower_bound is true.
+        total_lower_bound:
+          type: boolean
+          description: >
+            The scan was cut (truncated), so total counts only the clusters
+            built from the decisions it read: the queue holds at least that
+            many.
         next_cursor:
           type: string
           description: Present while clusters remain after this page.
@@ -224,11 +232,15 @@ components:
       description: >
         The decision queue's counts. verdicts <= proposals. truncated,
         decisions_total and decisions_read are the queue's: the counts cover
-        the pending decisions its capped scan read.
-      required: [proposals, verdicts, truncated, decisions_total, decisions_read]
+        the pending decisions its capped scan read, so when truncated is true
+        both proposals and verdicts are floors (proposals_lower_bound,
+        verdicts_lower_bound).
+      required: [proposals, proposals_lower_bound, verdicts, verdicts_lower_bound, truncated, decisions_total, decisions_read]
       properties:
         proposals: { type: integer, minimum: 0 }
+        proposals_lower_bound: { type: boolean, description: "proposals counts only the scanned decisions' clusters: at least that many." }
         verdicts: { type: integer, minimum: 0 }
+        verdicts_lower_bound: { type: boolean, description: "verdicts counts only the scanned decisions' clusters: at least that many." }
         truncated: { type: boolean }
         decisions_total: { type: integer, minimum: 0 }
         decisions_read: { type: integer, minimum: 0 }

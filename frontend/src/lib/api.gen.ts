@@ -5122,6 +5122,20 @@ export interface components {
             }[];
         };
         Belief: {
+            /**
+             * @description Whether the finding the belief is about is still open. resolved: it was closed after the belief was formed, so the belief is superseded. unknown: the finding could not be read (the read failed or it is no longer stored), never read as open.
+             * @enum {string}
+             */
+            finding_state: "open" | "resolved" | "unknown";
+            /** @description True when the finding has resolved since the belief was formed: the claim and evidence describe the finding as it was, not now. */
+            superseded: boolean;
+            /**
+             * Format: date-time
+             * @description When the finding resolved. Present only when superseded.
+             */
+            finding_resolved_at?: string;
+            /** @description Why the finding resolved (fixed, resource deleted, ...). Present only when superseded and recorded. */
+            resolution_reason?: string;
             finding_id: string;
             resource_id: string;
             /** @description The true-severity verdict + optional re-frame. */
@@ -6176,11 +6190,13 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
-        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. */
+        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. A decision on a finding that is resolved, or no longer in the store, is not queued: it counts toward no cluster, worst score or verdict. */
         Queue: {
             items: components["schemas"]["QueueItem"][];
-            /** @description Clusters in the whole queue, every page included. */
+            /** @description Clusters in the whole queue, every page included. A floor when total_lower_bound is true. */
             total: number;
+            /** @description The scan was cut (truncated), so total counts only the clusters built from the decisions it read: the queue holds at least that many. */
+            total_lower_bound: boolean;
             /** @description Present while clusters remain after this page. */
             next_cursor?: string;
             /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
@@ -6192,10 +6208,14 @@ export interface components {
             /** @description Pending decisions the scan read. */
             decisions_read: number;
         };
-        /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read. */
+        /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read, so when truncated is true both proposals and verdicts are floors (proposals_lower_bound, verdicts_lower_bound). */
         QueueSummary: {
             proposals: number;
+            /** @description proposals counts only the scanned decisions' clusters: at least that many. */
+            proposals_lower_bound: boolean;
             verdicts: number;
+            /** @description verdicts counts only the scanned decisions' clusters: at least that many. */
+            verdicts_lower_bound: boolean;
             truncated: boolean;
             decisions_total: number;
             decisions_read: number;

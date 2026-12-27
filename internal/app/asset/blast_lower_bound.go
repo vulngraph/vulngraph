@@ -10,25 +10,34 @@ import (
 // counts only a floor of what its seed reaches, or "" when the walk models
 // every grant it holds. A walk that holds an AWS role or user (the seed, or one
 // the seed executes as or assumes) misses what that identity's policies grant
-// without an edge (graphschema.BlastLowerBoundReason). The reason travels with
-// the count, so no reader shows a small floor as "touches little".
+// without an edge, and one holding a GitHub workflow what its runners reach
+// (graphschema.BlastLowerBoundReason). Every distinct reason is named. The
+// reason travels with the count, so no reader shows a small floor as "touches
+// little".
 func BlastLowerBound(types ...string) string {
-	for _, t := range types {
-		if why := graphschema.BlastLowerBoundReason(t); why != "" {
-			return why
-		}
+	why := make([]string, len(types))
+	for i, t := range types {
+		why[i] = graphschema.BlastLowerBoundReason(t)
 	}
-	return ""
+	return graphschema.BlastLowerBoundJoin(why...)
 }
 
-// BlastLowerBoundOf is BlastLowerBound over a walk's assets, the seed among them.
+// BlastLowerBoundOf is BlastLowerBound over a walk's assets, the seed among
+// them, and graphschema.BlastUnconfirmedNote beside it when the walk holds a
+// workload whose image set was not all re-read: the walk does not count the
+// images only an earlier deployment linked, so its count is a floor for that
+// reason too, and the identity note must not hide it.
 func BlastLowerBoundOf(assets []Asset) string {
+	why := make([]string, 0, len(assets)+1)
+	unconfirmed := false
 	for _, a := range assets {
-		if why := graphschema.BlastLowerBoundReason(a.Type); why != "" {
-			return why
-		}
+		why = append(why, graphschema.BlastLowerBoundReason(a.Type))
+		unconfirmed = unconfirmed || graphschema.UnconfirmedSource(a.Metadata)
 	}
-	return ""
+	if unconfirmed {
+		why = append(why, graphschema.BlastUnconfirmedNote)
+	}
+	return graphschema.BlastLowerBoundJoin(why...)
 }
 
 // BlastAtLeast renders a lower-bound count for a person: "at least N (why)".

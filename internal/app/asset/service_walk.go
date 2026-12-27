@@ -2,6 +2,7 @@ package asset
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -110,4 +111,52 @@ func farEndpoints(e Edge, frontier []string, dir Direction, seen map[string]bool
 		consider(e.DstID, e.DstType)
 	}
 	return out
+}
+
+// withoutUnconfirmed drops the hop's edges their source's latest sweep did not
+// re-read (graphschema.UnconfirmedEdge: an ECS service's runs_image edge to an
+// image only an earlier deployment linked), as the graph engine's walk does:
+// whether the workload still runs that image is unknown, so it is not counted
+// as reach, and the two walks give one answer. skipped reports an edge left
+// out, or a source whose set was not all re-read, so the walk's count is a
+// floor. A source's metadata comes from the row the caller holds
+// (WithCurrentRow), else one read for the hop's sources of such edges.
+func (s *Service) withoutUnconfirmed(ctx context.Context, edges []Edge) ([]Edge, bool, error) {
+	meta := map[string]map[string]string{}
+	var unread []string
+	for _, e := range edges {
+		if !graphschema.DeclaresConfirmedBy(e.EdgeType) {
+			continue
+		}
+		if _, ok := meta[e.SrcID]; ok || slices.Contains(unread, e.SrcID) {
+			continue
+		}
+		if row, held := CurrentRow(ctx, e.SrcID); held {
+			meta[e.SrcID] = row.Metadata
+			continue
+		}
+		unread = append(unread, e.SrcID)
+	}
+	if len(meta) == 0 && len(unread) == 0 {
+		return edges, false, nil
+	}
+	if len(unread) > 0 {
+		rows, err := s.repo.ByIDs(ctx, unread)
+		if err != nil {
+			// Unread is not confirmed: the walk would count what may be an
+			// earlier deployment's image as reach.
+			return nil, false, fmt.Errorf("withoutUnconfirmed: %d sources: %w", len(unread), err)
+		}
+		for _, r := range rows {
+			meta[r.ID] = r.Metadata
+		}
+	}
+	skipped := false
+	for _, m := range meta {
+		skipped = skipped || graphschema.UnconfirmedSource(m)
+	}
+	kept := slices.DeleteFunc(edges, func(e Edge) bool {
+		return graphschema.UnconfirmedEdge(e.EdgeType, meta[e.SrcID], e.DstID)
+	})
+	return kept, skipped, nil
 }

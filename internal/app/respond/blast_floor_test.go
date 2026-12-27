@@ -23,8 +23,10 @@ func TestBlastFloor_TruncatedWalkIsALowerBound(t *testing.T) {
 	}{
 		{"complete walk", asset.BlastRadius{Assets: []asset.Asset{seed, {ID: "a"}}}, false, ""},
 		{"truncated walk", asset.BlastRadius{Assets: []asset.Asset{seed, {ID: "a"}}, Truncated: true}, true, graphschema.BlastBudgetNote},
-		{"identity floor", asset.BlastRadius{Assets: []asset.Asset{seed}, LowerBound: "grants not modelled"}, true, "grants not modelled"},
-		{"truncated identity walk names both", asset.BlastRadius{Assets: []asset.Asset{seed}, LowerBound: "grants not modelled", Truncated: true}, true, both},
+		{"identity floor", asset.BlastRadius{Assets: []asset.Asset{seed}, LowerBound: graphschema.BlastLowerBoundNote}, true, graphschema.BlastLowerBoundNote},
+		{"truncated identity walk names both", asset.BlastRadius{Assets: []asset.Asset{seed}, LowerBound: graphschema.BlastLowerBoundNote, Truncated: true}, true, both},
+		{"truncated walk with unconfirmed images names both", asset.BlastRadius{Assets: []asset.Asset{seed}, LowerBound: graphschema.BlastUnconfirmedNote, Truncated: true},
+			true, graphschema.BlastBudgetNote + "; " + graphschema.BlastUnconfirmedNote},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

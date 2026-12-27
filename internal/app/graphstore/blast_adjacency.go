@@ -15,6 +15,7 @@ package graphstore
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
@@ -288,19 +289,26 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 }
 
 // lowerBound is asset.BlastLowerBound over the types of the nodes in seen,
-// or graphschema.BlastUnconfirmedNote when seen holds an unconfirmed source.
+// and graphschema.BlastUnconfirmedNote beside it when seen holds an
+// unconfirmed source: both are named, as the ClickHouse walk names them
+// (asset.BlastLowerBoundOf), so an identity note never hides the images the
+// walk did not count. Types are taken in sorted order, so the reason is the
+// same on every call.
 func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
 	unconfirmed := false
+	var types []string
 	for id := range seen {
-		if why := asset.BlastLowerBound(a.meta[id].typ); why != "" {
-			return why
+		if t := a.meta[id].typ; asset.BlastLowerBound(t) != "" && !slices.Contains(types, t) {
+			types = append(types, t)
 		}
 		unconfirmed = unconfirmed || a.unconfirmed[id]
 	}
+	slices.Sort(types)
+	why := asset.BlastLowerBound(types...)
 	if unconfirmed {
-		return graphschema.BlastUnconfirmedNote
+		why = graphschema.BlastLowerBoundJoin(why, graphschema.BlastUnconfirmedNote)
 	}
-	return ""
+	return why
 }
 
 // errPrunedReach: the walk expanded a node that lost a walkable neighbour to

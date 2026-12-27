@@ -149,13 +149,31 @@ func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, pr
 		go func() {
 			defer wg.Done()
 			defer recoverSignal("internet_hops")
-			if hops, found, err := r.InternetHops(ctx, f.ResourceID); err == nil && found {
+			hops, found, err := r.InternetHops(ctx, f.ResourceID)
+			switch {
+			case err != nil:
+			case found:
 				in.ReachBucket, m.Reach = enrichcache.ReachBucketFor(hops, found), true
+			case graphBuilt(w.graph):
+				// A built graph that does not hold the node: the resource left
+				// the inventory, so its reach is unknown now. Carrying the last
+				// "none" forward kept a -25 "no internet path" and a contained
+				// class standing beside a Where line that said the exposure is
+				// unknown, and nothing re-scored the finding.
+				in.ReachBucket, m.Reach = "", true
 			}
 		}()
 	}
 	wg.Wait()
 	return enrichcache.CarryForward(in, m, prev)
+}
+
+// graphBuilt reports a graph context that says a topology build is serving,
+// so a node it does not hold is absent, not unloaded mid-rebuild. A provider
+// that cannot say is never built: its miss stays unmeasured.
+func graphBuilt(g GraphContextProvider) bool {
+	r, ok := g.(interface{ GraphReady() bool })
+	return ok && r.GraphReady()
 }
 
 // correlationStale reports a read marker showing no current correlation sweep,

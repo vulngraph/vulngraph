@@ -355,8 +355,9 @@ boundary or SCPs were not read: those only ever narrow a grant. In a member acco
 the connector cannot read, a principal whose own, group and boundary policies grant admin, and
 which only the unread SCPs keep unknown, carries `admin_unless_scp` true (the API and the graph's
 `IamRole` nodes, where it is 1 only beside `admin_known = 0`). It is admin unconfirmed, never
-admin: an admin question in Ask AI or `graph_query` answers with the known admins and says how
-many roles and users have admin policies while their SCPs were not read. The CIEM `admin` privilege tier
+admin: an admin question in Ask AI, `graph_query` or `run_cypher` answers with the known admins and
+says, with the identity census's own numbers and reasons, how many roles and users are unconfirmed
+admins (SCPs unread or an approximate grant) and how many have an admin status not yet established. The CIEM `admin` privilege tier
 judges Denies by the same rule, Condition-gated ones included, so an AdministratorAccess role
 under a guardrail Deny or a region lock is an admin source (no self-escalation findings, never
 `can_escalate_to_admin`) and an admin target (a chain into it is a proven escalation). A
@@ -699,8 +700,12 @@ an identity (the role itself, or a workload that executes as it) is shown as "at
 is not modelled (`lower_bound` and `lower_bound_reason` in REST, `blast_radius_lower_bound` over
 MCP and in the decision webhook). Must-fix treats a floor under its 5-asset threshold as unknown,
 not small, so a privilege escalation on it is `elevated`, not `routine`. An isolate or destroy plan
-on such a floor gets a verification concern and goes to a person. See
-[known limitations](known-limitations.md).
+on such a floor gets a verification concern and goes to a person. A GitHub workflow's blast radius
+is a floor for the same reason: the runners its jobs run on (a self-hosted runner's host, network
+and credentials) are not modelled, so a workflow that reaches nothing else reads "at least 0",
+never "reaches no other asset". An ECS service's `runs_image` edge to an image its latest sweep did
+not re-read is not counted as reach by either walk (the graph engine and the ClickHouse fallback),
+and the reason says so beside any identity gap. See [known limitations](known-limitations.md).
 
 **An asset's risk is its findings.** The Assets page, asset detail and the investigation summary show
 the asset's risk as its worst open finding score (`max_score`), named as the worst finding's score

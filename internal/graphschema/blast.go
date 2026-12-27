@@ -1,6 +1,9 @@
 package graphschema
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // SentinelNodeTypes are the node types that stand for a concept rather than a
 // resource: the internet an exposure edge points at, the wildcard secret a
@@ -195,21 +198,43 @@ func BlastUnwalkedReason(assetType string) string {
 	return ""
 }
 
-// blastLowerBoundTypes are identity types a walk can leave, but only along
-// part of what they grant: an AWS role, user or group reaches what has an edge
+// blastLowerBoundTypes are types a walk can leave, but only along part of what
+// they reach. An AWS role, user or group reaches what has an edge
 // (accesses_secret, can_assume and can_escalate_to onto inventoried roles), and
-// nothing else. A walk that holds one counts at least what it reached, never
-// all of it, so its radius is a lower bound. Azure identities, which carry no
-// such edge at all, are blastSinkTypes instead.
+// nothing else. A GitHub workflow runs its jobs' code on runners the graph
+// holds no node for. A walk that holds one counts at least what it reached,
+// never all of it, so its radius is a lower bound. Azure identities, which
+// carry no such edge at all, are blastSinkTypes instead.
 var blastLowerBoundTypes = map[string]string{
-	"iam_role":  awsIdentityUnmodelled,
-	"iam_user":  awsIdentityUnmodelled,
-	"iam_group": awsIdentityUnmodelled,
+	"iam_role":        awsIdentityUnmodelled,
+	"iam_user":        awsIdentityUnmodelled,
+	"iam_group":       awsIdentityUnmodelled,
+	"github_workflow": BlastWorkflowRunnerNote,
 }
 
 // BlastLowerBoundNote says what an AWS identity's lower-bound radius leaves
-// out. Every lower-bound type shares it today.
+// out.
 const BlastLowerBoundNote = awsIdentityUnmodelled
+
+// BlastWorkflowRunnerNote is why a walk holding a GitHub workflow is a lower
+// bound: a self-hosted runner's host, its network and the credentials on it
+// are reached by the code a job runs, and no edge models them.
+const BlastWorkflowRunnerNote = "the runners its jobs execute on are not modelled: code a job runs reaches the runner's host, " +
+	"its network and the credentials on it (which persist on a self-hosted runner), and none of that is counted"
+
+// BlastLowerBoundJoin joins the distinct non-empty reasons a walk's count is
+// a floor, in order: every reason is named, so one never hides another.
+func BlastLowerBoundJoin(reasons ...string) string {
+	var out []string
+	for _, r := range reasons {
+		for _, part := range strings.Split(r, "; ") {
+			if part != "" && !slices.Contains(out, part) {
+				out = append(out, part)
+			}
+		}
+	}
+	return strings.Join(out, "; ")
+}
 
 // BlastUnresolvedTargetNote is why a walk through a load balancer's target
 // group is a lower bound when the group's registrations or the balancer's
@@ -232,16 +257,16 @@ const BlastBudgetNote = "the walk stopped at its 500-asset budget, so more may b
 const BlastIdentityAlsoNote = "an AWS identity's data-plane grants are also not modelled"
 
 // BlastFloorReason is why a walk's count is a floor: cut says it stopped at
-// the budget, identity is the identity gap the walk holds ("" for none).
-// Both can hold at once, and then both are named.
-func BlastFloorReason(cut bool, identity string) string {
+// the budget, why is every other reason the walk holds ("" for none). Both
+// can hold at once, and then both are named, the identity gap shortened.
+func BlastFloorReason(cut bool, why string) string {
 	switch {
-	case cut && identity != "":
-		return BlastBudgetNote + "; " + BlastIdentityAlsoNote
+	case cut && why != "":
+		return BlastLowerBoundJoin(BlastBudgetNote, strings.Replace(why, BlastLowerBoundNote, BlastIdentityAlsoNote, 1))
 	case cut:
 		return BlastBudgetNote
 	}
-	return identity
+	return why
 }
 
 // BlastLowerBoundNoteFor says why a stored lower-bound count is one when the

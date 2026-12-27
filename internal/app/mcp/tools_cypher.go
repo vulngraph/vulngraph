@@ -85,10 +85,19 @@ func (h *Handler) registerValidateCypher() {
 	})
 }
 
+// unconfirmedAdmins is the census count an admin answer carries; no explorer
+// is an unread count, never zero.
+func unconfirmedAdmins(ctx context.Context, graph GraphExplorer) explore.AdminUnconfirmed {
+	if graph == nil {
+		return explore.AdminUnconfirmed{}
+	}
+	return graph.UnconfirmedAdmins(ctx)
+}
+
 // registerRunCypher adds run_cypher over the graph engine. A query is the
 // caller's text or a worked example's, chosen by example_id with its params
 // bound as literals; either way it passes the same read-only guard.
-func (h *Handler) registerRunCypher(runner GraphCypher) {
+func (h *Handler) registerRunCypher(graph GraphExplorer, runner GraphCypher) {
 	h.register(tool{
 		Name:        "run_cypher",
 		Annotations: annRead,
@@ -152,10 +161,11 @@ func (h *Handler) registerRunCypher(runner GraphCypher) {
 				}
 			}
 			w := append(cypherWarnings(q), h.prunedCoverage(ctx, runner, explore.CoverageTypes(q))...)
-			// An admin filter cannot match a principal whose admin only its
-			// unread SCPs leave unconfirmed, so the answer says how many.
+			// An admin filter cannot match a principal whose admin the identity
+			// census counts unconfirmed or not established, so the answer says
+			// how many, by the census's reasons.
 			if explore.AppliesIAMAdmin(explore.CypherFilterText(q)) {
-				if note := explore.UnconfirmedAdmins(ctx, runner).Note(); note != "" {
+				if note := unconfirmedAdmins(ctx, graph).Note(); note != "" {
 					w = append(w, note)
 				}
 			}

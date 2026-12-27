@@ -13,6 +13,10 @@ type blastWalk struct {
 	nodes     []endpoint
 	edges     []Edge
 	truncated bool
+	// unconfirmed: the walk left an edge its source's latest sweep did not
+	// re-read uncounted (withoutUnconfirmed), so its count is a floor. The
+	// account counts, which read no metadata, say so from it.
+	unconfirmed bool
 }
 
 // BlastRadiusDir performs a bounded BFS, then hydrates the selected nodes once.
@@ -168,6 +172,9 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 		return BlastAccountCounts{}, err
 	}
 	out := BlastAccountCounts{ByAccount: map[string]int{}, Truncated: walk.truncated, LowerBound: BlastLowerBound(seed.Type)}
+	if walk.unconfirmed {
+		out.LowerBound = graphschema.BlastLowerBoundJoin(out.LowerBound, graphschema.BlastUnconfirmedNote)
+	}
 	if len(walk.nodes) == 0 {
 		// Nothing to hydrate, and the seed was found above: a second lookup of
 		// the seed alone would only repeat that answer.
@@ -193,9 +200,7 @@ func (s *Service) BlastRadiusAccounts(ctx context.Context, seedID string, maxDep
 		if graphschema.IsSentinelNodeType(typ) {
 			continue
 		}
-		if out.LowerBound == "" {
-			out.LowerBound = BlastLowerBound(typ)
-		}
+		out.LowerBound = graphschema.BlastLowerBoundJoin(out.LowerBound, BlastLowerBound(typ))
 		out.Total++
 		key := accounts[ep.id].AccountID
 		if key == "" {
@@ -478,6 +483,11 @@ func (s *Service) walkBlastRadius(ctx context.Context, seedID string, maxDepth i
 		if err != nil {
 			return result, fmt.Errorf("BlastRadius: deletion proofs: %w", err)
 		}
+		var skipped bool
+		if hopEdges, skipped, err = s.withoutUnconfirmed(ctx, hopEdges); err != nil {
+			return result, fmt.Errorf("BlastRadius: depth %d: %w", depth, err)
+		}
+		result.unconfirmed = result.unconfirmed || skipped
 		for _, e := range hopEdges {
 			key := e.SrcID + "\x00" + e.DstID + "\x00" + e.EdgeType
 			if !seenEdge[key] {

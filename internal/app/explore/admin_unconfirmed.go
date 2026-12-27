@@ -3,66 +3,104 @@ package explore
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// AdminUnconfirmedCountQuery counts the AWS roles and users an admin answer cannot
-// include: their own and boundary policies grant admin, but their SCPs were
-// not read, so admin_known is 0 (graphschema admin_unless_scp).
-const AdminUnconfirmedCountQuery = `MATCH (r:IamRole) WHERE r.admin_known = 0 AND r.admin_unless_scp = 1
-RETURN r.type AS type, count(r) AS n`
+// AdminCounts are the identity census's admin counts of AWS roles and users,
+// the numbers get_identity_summary and GET /api/identity/summary report:
+// Unconfirmed is principals whose own policies grant admin while their
+// verdict is unknown, by reason (scps_unread, grant_unresolved); Unknown is
+// principals with no admin grant seen whose admin status is not established,
+// by reason (not_evaluated, policies_unread, unevaluable).
+type AdminCounts struct {
+	Unconfirmed map[string]int
+	Unknown     map[string]int
+}
 
-// adminUnconfirmedCaps bound the count's read: it returns one row per type,
-// at most a few, so a cap well above that never cuts a row, and a result the
-// engine still marks truncated is not a count.
-const adminUnconfirmedCaps = 16
+// AdminCensus reads AdminCounts from the identity census. cmd/graph adapts
+// *identity.Service; the explore domain does not import it.
+type AdminCensus interface {
+	AdminCounts(ctx context.Context) (AdminCounts, error)
+}
 
 // AdminUnconfirmed is what an admin answer about AWS roles and users leaves
-// out: the principals that hold admin policies while only their unread SCPs
-// keep the verdict unknown. They are never counted as admin. Known false means
-// the count could not be read, so the answer may miss them; it is never zero.
-// The count is estate-wide: it is not narrowed to the question's own filters
-// (an account, a name), and the note says so.
+// out: the principals the identity census counts as unconfirmed admins, and
+// those whose admin status it has not established. They are never counted as
+// admin. Known false means the census could not be read, so the answer may
+// miss them; it is never zero. The counts are estate-wide: they are not
+// narrowed to the question's own filters (an account, a name), and the note
+// says so.
 type AdminUnconfirmed struct {
 	Known bool
-	Roles int
-	Users int
+	AdminCounts
+}
+
+// Total is every principal the note names: unconfirmed, then not established.
+func (a AdminUnconfirmed) Total() (unconfirmed, unknown int) {
+	for _, n := range a.Unconfirmed {
+		unconfirmed += n
+	}
+	for _, n := range a.Unknown {
+		unknown += n
+	}
+	return unconfirmed, unknown
 }
 
 // Note is the sentence an answer carries for it, "" when there is nothing to
-// say.
+// say. It uses the census's numbers and reasons, so an empty answer never
+// names fewer unconfirmed admins than the identity summary reports.
 func (a AdminUnconfirmed) Note() string {
 	if !a.Known {
-		return "whether any AWS role or user holds admin policies with only its SCPs unread could not be read: " +
-			"the answer may leave out principals whose admin is unconfirmed"
+		return "the identity census's admin counts could not be read: the answer may leave out AWS roles and users " +
+			"whose admin is unconfirmed or not established"
 	}
-	if a.Roles+a.Users == 0 {
-		return ""
+	unconfirmed, unknown := a.Total()
+	var parts []string
+	if unconfirmed > 0 {
+		parts = append(parts, fmt.Sprintf("across the estate (not narrowed to this question's filters), the identity census counts %s "+
+			"whose policies grant admin while their admin is unconfirmed (%s), so they are not counted as admin",
+			principals(unconfirmed), byReason(a.Unconfirmed)))
 	}
-	have := "have"
-	if a.Roles+a.Users == 1 {
-		have = "has"
+	if unknown > 0 {
+		lead := "the admin status of %s is not established (%s), so they are not counted either"
+		if unconfirmed == 0 {
+			lead = "across the estate (not narrowed to this question's filters), the admin status of %s is not established (%s), " +
+				"so they are not counted as admin"
+		}
+		parts = append(parts, fmt.Sprintf(lead, principals(unknown), byReason(a.Unknown)))
 	}
-	return fmt.Sprintf("across the estate (not narrowed to this question's filters), %s %s admin policies; "+
-		"admin unconfirmed because SCPs were not read (admin_unless_scp = 1), so they are not counted as admin",
-		principalCount(a.Roles, a.Users), have)
+	return strings.Join(parts, "; ")
 }
 
-func principalCount(roles, users int) string {
-	plural := func(n int, one, many string) string {
-		if n == 1 {
-			return fmt.Sprintf("1 %s", one)
+func principals(n int) string {
+	if n == 1 {
+		return "1 AWS role or user"
+	}
+	return fmt.Sprintf("%d AWS roles and users", n)
+}
+
+// byReason renders counts by reason, largest first, then by name.
+func byReason(counts map[string]int) string {
+	reasons := make([]string, 0, len(counts))
+	for r, n := range counts {
+		if n > 0 {
+			reasons = append(reasons, r)
 		}
-		return fmt.Sprintf("%d %s", n, many)
 	}
-	switch {
-	case users == 0:
-		return plural(roles, "role", "roles")
-	case roles == 0:
-		return plural(users, "user", "users")
+	sort.Slice(reasons, func(i, j int) bool {
+		if counts[reasons[i]] != counts[reasons[j]] {
+			return counts[reasons[i]] > counts[reasons[j]]
+		}
+		return reasons[i] < reasons[j]
+	})
+	out := make([]string, len(reasons))
+	for i, r := range reasons {
+		out[i] = fmt.Sprintf("%s %d", r, counts[r])
 	}
-	return plural(roles, "role", "roles") + " and " + plural(users, "user", "users")
+	return strings.Join(out, ", ")
 }
 
 // AsksIAMAdmin reports an admin question whose query applies the AWS role and
@@ -80,48 +118,16 @@ func AppliesIAMAdmin(filterText string) bool {
 	return tokens["admin_known"] || tokens["is_admin"] || tokens["admin_unless_scp"]
 }
 
-// UnconfirmedAdmins reads AdminUnconfirmed from the graph. A failed read is
-// Known false, never a zero count.
-func UnconfirmedAdmins(ctx context.Context, runner CypherRunner) AdminUnconfirmed {
-	res, err := runner.RunCypher(ctx, AdminUnconfirmedCountQuery, adminUnconfirmedCaps, adminUnconfirmedCaps)
+// UnconfirmedAdmins reads AdminUnconfirmed from the identity census. No
+// census, or a failed read, is Known false, never a zero count.
+func (s *Service) UnconfirmedAdmins(ctx context.Context) AdminUnconfirmed {
+	if s.admins == nil {
+		return AdminUnconfirmed{}
+	}
+	counts, err := s.admins.AdminCounts(ctx)
 	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Msg("explore: unconfirmed admin count unread")
+		log.FromContext(ctx).Warn().Err(err).Msg("explore: identity census admin counts unread")
 		return AdminUnconfirmed{}
 	}
-	if res.Truncated {
-		log.FromContext(ctx).Warn().Msg("explore: unconfirmed admin count cut by the engine's caps")
-		return AdminUnconfirmed{}
-	}
-	out := AdminUnconfirmed{Known: true}
-	for _, row := range res.Rows {
-		n, ok := rowCount(row["n"])
-		if !ok {
-			log.FromContext(ctx).Warn().Any("n", row["n"]).Msg("explore: unconfirmed admin count unreadable")
-			return AdminUnconfirmed{}
-		}
-		if row["type"] == "iam_user" {
-			out.Users += n
-		} else {
-			out.Roles += n
-		}
-	}
-	return out
-}
-
-// rowCount reads a count() cell: an integer from the engine, a float64 once
-// it has crossed the worker RPC as JSON.
-func rowCount(v any) (int, bool) {
-	switch n := v.(type) {
-	case int64:
-		return int(n), true
-	case int:
-		return n, true
-	case int32:
-		return int(n), true
-	case uint64:
-		return int(n), true
-	case float64:
-		return int(n), true
-	}
-	return 0, false
+	return AdminUnconfirmed{Known: true, AdminCounts: counts}
 }

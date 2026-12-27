@@ -120,7 +120,7 @@ func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
 // modelled: what it reaches is a floor. A type the walk models in full, or one
 // it cannot walk at all (a sink), is no lower bound.
 func TestBlastLowerBoundReason(t *testing.T) {
-	for _, typ := range []string{"iam_role", "iam_user", "iam_group"} {
+	for _, typ := range []string{"iam_role", "iam_user", "iam_group", "github_workflow"} {
 		assert.NotEmpty(t, BlastLowerBoundReason(typ), typ)
 		assert.Empty(t, BlastUnwalkedReason(typ), "%s is walked, so its radius is a lower bound, not unmeasured", typ)
 	}
@@ -183,4 +183,19 @@ func TestBlastFloorReason(t *testing.T) {
 	assert.Equal(t, BlastLowerBoundNote, BlastFloorReason(false, BlastLowerBoundNote))
 	assert.Equal(t, BlastBudgetNote, BlastFloorReason(true, ""))
 	assert.Equal(t, BlastBudgetNote+"; "+BlastIdentityAlsoNote, BlastFloorReason(true, BlastLowerBoundNote))
+	// A reason other than the identity gap is named as it is, never called
+	// the identity's data-plane grants.
+	assert.Equal(t, BlastBudgetNote+"; "+BlastUnconfirmedNote, BlastFloorReason(true, BlastUnconfirmedNote))
+	assert.Equal(t, BlastBudgetNote+"; "+BlastIdentityAlsoNote+"; "+BlastUnconfirmedNote,
+		BlastFloorReason(true, BlastLowerBoundJoin(BlastLowerBoundNote, BlastUnconfirmedNote)))
+}
+
+// Every distinct reason is named once, in order.
+func TestBlastLowerBoundJoin(t *testing.T) {
+	assert.Equal(t, "", BlastLowerBoundJoin())
+	assert.Equal(t, "", BlastLowerBoundJoin("", ""))
+	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundJoin("", BlastLowerBoundNote, BlastLowerBoundNote))
+	both := BlastLowerBoundJoin(BlastLowerBoundNote, BlastUnconfirmedNote)
+	assert.Equal(t, BlastLowerBoundNote+"; "+BlastUnconfirmedNote, both)
+	assert.Equal(t, both, BlastLowerBoundJoin(both, BlastUnconfirmedNote), "a joined reason is not repeated")
 }

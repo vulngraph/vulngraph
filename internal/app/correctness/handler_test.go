@@ -97,6 +97,37 @@ func TestRecheck_EmptyBodyRunsTheFirstCases(t *testing.T) {
 	assert.Zero(t, got.Pass)
 }
 
+// The list endpoints take the limit the contract declares, an integer from 1
+// to 200, and refuse anything else with an RFC 9457 400: 0, 500, "abc" and
+// 2.5 were each answered 200 with a page of a size nobody asked for.
+func TestList_LimitOutsideTheContractIs400(t *testing.T) {
+	svc := newTestService(newMemRepo(), Sources{})
+	h := NewHandler(svc)
+	for _, route := range []struct {
+		name string
+		fn   http.HandlerFunc
+	}{{"reports", h.List}, {"truth-cases", h.Cases}} {
+		for _, limit := range []string{"0", "-1", "201", "500", "abc", "2.5", "1e2"} {
+			rec := serve(t, route.fn, session(auth.RoleViewer), http.MethodGet, "/?limit="+limit, "", "")
+			assert.Equalf(t, http.StatusBadRequest, rec.Code, "%s limit=%s: %s", route.name, limit, rec.Body.String())
+			assert.Containsf(t, rec.Header().Get("Content-Type"), "application/problem+json", "%s limit=%s", route.name, limit)
+		}
+		for _, q := range []string{"/", "/?limit=1", "/?limit=200"} {
+			rec := serve(t, route.fn, session(auth.RoleViewer), http.MethodGet, q, "", "")
+			assert.Equalf(t, http.StatusOK, rec.Code, "%s %s: %s", route.name, q, rec.Body.String())
+		}
+	}
+}
+
+// A re-check limit outside 0..10 is refused, never clamped to the default.
+func TestRecheck_LimitOutsideTheContractIs400(t *testing.T) {
+	svc := newTestService(newMemRepo(), Sources{})
+	for _, body := range []string{`{"limit":-1}`, `{"limit":11}`, `{"limit":2.5}`} {
+		rec := serve(t, NewHandler(svc).Recheck, session(auth.RoleViewer), http.MethodPost, "/", body, "")
+		assert.Equalf(t, http.StatusBadRequest, rec.Code, "%s: %s", body, rec.Body.String())
+	}
+}
+
 type fakeFindingCtx struct{ fc findingctx.FindingContext }
 
 func (f fakeFindingCtx) Context(context.Context, string) (findingctx.FindingContext, error) {

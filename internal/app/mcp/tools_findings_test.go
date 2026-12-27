@@ -246,6 +246,7 @@ func TestListFindings_InvalidParams(t *testing.T) {
 		"live_only without check_id":           {"live_only": true},
 		"limit over the maximum":               {"limit": maxFindingsLimit + 1},
 		"limit string":                         {"limit": "5"},
+		"limit fractional":                     {"limit": 2.5},
 		"must_fix string":                      {"must_fix": "yes"},
 		"must_fix_class unknown":               {"must_fix_class": "urgent"},
 		"must_fix_class number":                {"must_fix_class": 1},

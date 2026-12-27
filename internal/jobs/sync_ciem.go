@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -215,4 +216,52 @@ func fetchSCPAssets(ctx context.Context, store assetReader, assets []asset.Asset
 		return nil, remote, fmt.Errorf("fetchSCPAssets: %w", err)
 	}
 	return scps, remote, nil
+}
+
+// escalationEdgeStore writes the CIEM escalation edges and retires the stale
+// ones. *asset.Service satisfies it.
+type escalationEdgeStore interface {
+	edgeSetStore
+	IngestEdges(ctx context.Context, edges []asset.Edge) error
+}
+
+// writeEscalationEdges writes the can_escalate_to edges of the analysis's
+// paths, then retires the stored ones it no longer builds out of the
+// principals it evaluated in full (ciem.AnalysisResult.EdgeSources).
+//
+// Sync never deletes an edge, only re-stamps the live ones, so an edge whose
+// path was refuted (its target's trust now admits only another principal)
+// stayed traversable for the whole edge freshness window: Cypher, blast and
+// attack paths still walked an escalation the analysis had dropped. Only a
+// complete sweep retires (partial: an SCP set or a scope unread), only after
+// the write succeeded, and only versions older than before, this sweep's
+// start.
+func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connectorID string, input []asset.Asset, result ciem.AnalysisResult, partial bool, before time.Time) {
+	logger := log.FromContext(ctx)
+	edges, dangling := ciem.EscalationEdges(input, result.Paths)
+	if dangling > 0 {
+		logger.Debug().Int("dangling", dangling).Msg("ciem: escalation targets outside this sweep's asset set, not written")
+	}
+	if len(edges) > 0 {
+		if err := store.IngestEdges(ciemLoadSet(ctx, connectorID), edges); err != nil {
+			logger.Warn().Err(err).Int("edges", len(edges)).Msg("ciem: escalation edge ingest failed")
+			return
+		}
+		logger.Debug().Int("edges", len(edges)).Msg("ciem: escalation edges written")
+	}
+	if partial || len(result.EdgeSources) == 0 {
+		return
+	}
+	res := collect.Result{Edges: edges}
+	for _, id := range result.EdgeSources {
+		res.CompleteEdgeSets = append(res.CompleteEdgeSets, collect.EdgeSet{SrcID: id, EdgeType: ciem.EscalationEdgeType})
+	}
+	n, err := retireSupersededEdges(ctx, store, res, before)
+	if err != nil {
+		logger.Warn().Err(err).Str("connector_id", connectorID).Msg("ciem: stale escalation edges not retired; the next sweep retries")
+		return
+	}
+	if n > 0 {
+		logger.Info().Str("connector_id", connectorID).Int("edges", n).Msg("ciem: retired escalation edges the analysis no longer derives")
+	}
 }

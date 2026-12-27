@@ -112,6 +112,11 @@ func (g *engineGraphCtx) InternetHops(ctx context.Context, resourceID string) (i
 	return sig.InternetHops, true, nil
 }
 
+// GraphReady reports a built graph serving its signals: InternetHops' miss
+// on it is a node the graph does not hold, which the enrichment fingerprint
+// reads as unknown reach rather than carrying the last answer forward.
+func (g *engineGraphCtx) GraphReady() bool { return g.graph.Ready() }
+
 func (g *engineGraphCtx) PrivescBucket(ctx context.Context, resourceID string) (string, error) {
 	if bucket, ok := g.enginePrivesc(ctx, resourceID); ok {
 		return bucket, nil

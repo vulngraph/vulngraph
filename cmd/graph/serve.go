@@ -305,7 +305,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	}
 	// NL→query translation only when an LLM is configured: the explore
 	// service answers ErrTranslateUnavailable for a nil translator.
-	exploreOpts := []explore.Option{explore.WithAddressReader(chRepo)}
+	samlDirectories, err := identity.ParseSAMLDirectories(getenv("IDENTITY_SAML_DIRECTORIES"))
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories)
+	// An admin answer names what it leaves out with the identity census's numbers.
+	exploreOpts := []explore.Option{explore.WithAddressReader(chRepo), explore.WithAdminCensus(identityAdminCensus{identitySvc})}
 	if llmClient != nil {
 		nlClient := llmUsage.Client(llmClient, llmusage.PurposeNLQuery)
 		exploreOpts = append(exploreOpts,
@@ -572,11 +578,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)).
 		WithCurrentPlans(reasonCacheSvc) // a trail row offers an approval only while it is the pending plan
-	samlDirectories, err := identity.ParseSAMLDirectories(getenv("IDENTITY_SAML_DIRECTORIES"))
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories)
 	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch))

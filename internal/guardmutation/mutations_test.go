@@ -6390,7 +6390,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestConfirmedEdgesMarkSupersededImages", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/blast_adjacency.go",
-		Old:  "\tif unconfirmed {\n\t\treturn graphschema.BlastUnconfirmedNote\n\t}\n",
+		Old:  "\tif unconfirmed {\n\t\twhy = graphschema.BlastLowerBoundJoin(why, graphschema.BlastUnconfirmedNote)\n\t}\n",
 		New:  "",
 		Why:  "a blast walk through an unconfirmed image edge reads as a full measurement",
 	},
@@ -6467,7 +6467,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCypherHandler_CarriesUnconfirmedAdminWarning", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/handler.go",
-		Old:  "Warnings: append(cypherAnswerWarnings(r.Context(), h.cypher, req.Query),",
+		Old:  "Warnings: append(cypherAnswerWarnings(r.Context(), h.svc, h.cypher, req.Query),",
 		New:  "Warnings: append([]string(nil),",
 		Why:  "the REST cypher answer to an admin filter omits the principals whose admin is unconfirmed",
 	},
@@ -6479,10 +6479,10 @@ var mutations = []Mutation{
 		Why:  "an asset renamed away still resolves by its old name through a stale row",
 	},
 	{
-		Guard: "TestBlastRadius_UnconfirmedImagesMarkTheFallbackWalk", Pkg: "./internal/app/asset",
-		File: "internal/app/asset/blast_targets.go",
-		Old:  "\t\t\tif graphschema.UnconfirmedSource(a.Metadata) {",
-		New:  "\t\t\tif false && graphschema.UnconfirmedSource(a.Metadata) {",
+		Guard: "TestBlastRadius_UnconfirmedImagesAreNotCounted", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/blast_lower_bound.go",
+		Old:  "\t\tunconfirmed = unconfirmed || graphschema.UnconfirmedSource(a.Metadata)\n",
+		New:  "",
 		Why:  "the ClickHouse blast walk counts an earlier deployment's image as exact while the graph calls it a floor",
 	},
 	{
@@ -14928,8 +14928,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_AWSIdentityIsALowerBound", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\t\t\tout.LowerBound = BlastLowerBound(typ)\n",
-		New:  "\t\t\tout.LowerBound = \"\"\n",
+		Old:  "\t\tout.LowerBound = graphschema.BlastLowerBoundJoin(out.LowerBound, BlastLowerBound(typ))\n",
+		New:  "\t\tout.LowerBound = graphschema.BlastLowerBoundJoin(out.LowerBound)\n",
 		Why:  "the account summary of a walk through an executed-as role disagrees with the full walk about being a floor",
 	},
 	{
@@ -14942,8 +14942,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusMeasure_AWSIdentityIsALowerBound", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/blast_adjacency.go",
-		Old:  "\t\tif why := asset.BlastLowerBound(a.meta[id].typ); why != \"\" {",
-		New:  "\t\tif why := asset.BlastLowerBound(a.meta[id].typ); false && why != \"\" {",
+		Old:  "\t\tif t := a.meta[id].typ; asset.BlastLowerBound(t) != \"\" && !slices.Contains(types, t) {",
+		New:  "\t\tif t := a.meta[id].typ; false && asset.BlastLowerBound(t) != \"\" && !slices.Contains(types, t) {",
 		Why:  "the engine count of a role's walk reads as a full count while the ClickHouse walk calls it a floor",
 	},
 	{
@@ -14963,7 +14963,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastLowerBoundReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"iam_role\":  awsIdentityUnmodelled,\n",
+		Old:  "\t\"iam_role\":        awsIdentityUnmodelled,\n",
 		New:  "",
 		Why:  "an AWS role's blast radius, which models only its secret and assume edges, reads as a full measurement",
 	},
@@ -15321,8 +15321,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastFloorReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\tcase cut && identity != \"\":\n\t\treturn BlastBudgetNote + \"; \" + BlastIdentityAlsoNote\n",
-		New:  "\tcase cut && identity != \"\":\n\t\treturn BlastBudgetNote\n",
+		Old:  "\tcase cut && why != \"\":\n\t\treturn BlastLowerBoundJoin(BlastBudgetNote, strings.Replace(why, BlastLowerBoundNote, BlastIdentityAlsoNote, 1))\n",
+		New:  "\tcase cut && why != \"\":\n\t\treturn BlastBudgetNote\n",
 		Why:  "a cut walk that also holds an AWS identity names only the budget, hiding the identity gap",
 	},
 	{
@@ -15741,9 +15741,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestTranslateAndRunCypher_CountsUnconfirmedAdmins", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/admin_unconfirmed.go",
-		Old:  "Msg(\"explore: unconfirmed admin count unread\")\n\t\treturn AdminUnconfirmed{}",
-		New:  "Msg(\"explore: unconfirmed admin count unread\")\n\t\treturn AdminUnconfirmed{Known: true}",
-		Why:  "a failed unconfirmed-admin count reads as none, so an admin answer says nothing is left out when it does not know",
+		Old:  "Msg(\"explore: identity census admin counts unread\")\n\t\treturn AdminUnconfirmed{}",
+		New:  "Msg(\"explore: identity census admin counts unread\")\n\t\treturn AdminUnconfirmed{Known: true}",
+		Why:  "a failed census read reads as none, so an admin answer says nothing is left out when it does not know",
 	},
 	{
 		Guard: "TestELBHTTPRedirect_UnreadIsNeverClean", Pkg: "./internal/checks",
@@ -15769,9 +15769,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestTranslateAndRunCypher_CountsUnconfirmedAdmins", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/admin_unconfirmed.go",
-		Old:  "\tif res.Truncated {\n",
-		New:  "\tif false && res.Truncated {\n",
-		Why:  "a count the engine cut at its caps reads as known, so the users past the first row drop out of an answer that says it counted them",
+		Old:  "return AdminUnconfirmed{Known: true, AdminCounts: counts}",
+		New:  "return AdminUnconfirmed{Known: true, AdminCounts: AdminCounts{Unconfirmed: map[string]int{\"scps_unread\": counts.Unconfirmed[\"scps_unread\"]}}}",
+		Why:  "an empty admin answer names only the SCP-gated admins, fewer than the identity census reports",
 	},
 	{
 		Guard: "TestDispatch_PreexistingEmailScopedChannelStillRoutes", Pkg: "./internal/app/notify",
@@ -17902,6 +17902,97 @@ var mutations = []Mutation{
 		Old:  "\t\treturn strings.EqualFold(a.Metadata[\"versioning\"], \"enabled\") && a.Metadata[\"mfa_delete\"] == \"Disabled\"\n",
 		New:  "\t\treturn a.Metadata[\"versioning\"] != \"disabled\" && a.Metadata[\"versioning\"] != \"\" && a.Metadata[\"mfa_delete\"] == \"Disabled\"\n",
 		Why:  "a bucket with versioning Suspended is told its versioning is enabled and is counted twice against CIS 3.1.x",
+	},
+	{
+		Guard: "TestBlastRadius_UnconfirmedImagesAreNotCounted", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service_walk.go",
+		Old:  "\t\treturn graphschema.UnconfirmedEdge(e.EdgeType, meta[e.SrcID], e.DstID)\n",
+		New:  "\t\treturn false && graphschema.UnconfirmedEdge(e.EdgeType, meta[e.SrcID], e.DstID)\n",
+		Why:  "the ClickHouse fallback walk counts an ECS service's superseded images over unconfirmed runs_image edges as reach, which the graph engine does not",
+	},
+	{
+		Guard: "TestBlastLowerBoundOf_NamesEveryReason", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/blast_lower_bound.go",
+		Old:  "\tif unconfirmed {\n\t\twhy = append(why, graphschema.BlastUnconfirmedNote)\n\t}\n",
+		New:  "",
+		Why:  "a walk holding an AWS identity and a workload with unconfirmed images names only the identity gap, so the floor reason hides the images it did not count",
+	},
+	{
+		Guard: "TestBlastRadius_WorkflowIsALowerBound", Pkg: "./internal/app/asset",
+		File: "internal/graphschema/blast.go",
+		Old:  "\t\"github_workflow\": BlastWorkflowRunnerNote,\n",
+		New:  "",
+		Why:  "a self-hosted-runner workflow that reaches no modelled asset reads 'reaches no other asset', a clean zero, though its runner host and credentials are not modelled",
+	},
+	{
+		Guard: "TestClusterTitle", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/clusters.go",
+		Old:  "\t\thead := checkID\n",
+		New:  "\t\thead := top\n",
+		Why:  "a multi-resource cluster that shares under two title words is titled with one member's AMI and '1 instance'",
+	},
+	{
+		Guard: "TestFixLocationOf", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/impact.go",
+		Old:  "\t\t\" confidence, not established as the repository that declares it (verify it is the right repo), and redeploy what runs it\"\n",
+		New:  "\t\t\" confidence, the repository that declares it, and redeploy what runs it\"\n",
+		Why:  "the fix hint calls a low-confidence linked repository the one that declares the image, contradicting the owner line in the same response",
+	},
+	{
+		Guard: "TestToResponse_ProvenanceEnvironmentIsLabelled", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/handler.go",
+		Old:  "\t\t\tEnvironmentNote:             provenanceEnvironmentNote(fc.Provenance.Environment, f.Environment),\n",
+		New:  "",
+		Why:  "provenance.environment unknown sits beside environment prod with nothing saying which describes the resource itself",
+	},
+	{
+		Guard: "TestList_LimitOutsideTheContractIs400", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/handler.go",
+		Old:  "\tif err != nil || n < 1 || n > MaxListLimit {\n",
+		New:  "\tif err != nil {\n",
+		Why:  "a REST correctness list limit of 0 or 500 is answered 200 with a page of a size nobody asked for, outside the contract's 1..200",
+	},
+	{
+		Guard: "TestRecheck_LimitOutsideTheContractIs400", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/service_recheck.go",
+		Old:  "\tif limit < 0 || limit > MaxRecheckNow {\n",
+		New:  "\tif limit < 0 {\n",
+		Why:  "a re-check limit over 10 is clamped silently instead of refused",
+	},
+	{
+		Guard: "TestOptionalInt_RefusesNonIntegers", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/mcp.go",
+		Old:  "\t\tif v != math.Trunc(v) || math.Abs(v) > math.MaxInt32 {\n",
+		New:  "\t\tif math.Abs(v) > math.MaxInt32 {\n",
+		Why:  "an MCP limit of 2.5 is truncated to a page of 2 rather than refused",
+	},
+	{
+		Guard: "TestEnrichWorker_NodeLeftTheGraphReScoresOnce", Pkg: "./internal/jobs",
+		File: "internal/jobs/enrich_fingerprint.go",
+		Old:  "\t\t\tcase graphBuilt(w.graph):\n",
+		New:  "\t\t\tcase false && graphBuilt(w.graph):\n",
+		Why:  "a finding whose resource left the inventory keeps its -25 'no internet path' and contained class, its reach bucket carried forward as none",
+	},
+	{
+		Guard: "TestWriteEscalationEdges_RetiresRefutedEdges", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_ciem.go",
+		Old:  "\tfor _, id := range result.EdgeSources {\n",
+		New:  "\tfor _, id := range result.EdgeSources[:0] {\n",
+		Why:  "a can_escalate_to edge the CIEM analysis no longer derives (its target's trust now refuses the source) stays traversable for the freshness window",
+	},
+	{
+		Guard: "TestWriteEscalationEdges_RetiresRefutedEdges", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_ciem.go",
+		Old:  "\tif partial || len(result.EdgeSources) == 0 {\n",
+		New:  "\tif len(result.EdgeSources) == 0 {\n",
+		Why:  "a partial sweep, which may have missed a grant, retires escalation edges it could not re-derive",
+	},
+	{
+		Guard: "TestAnalyze_RefusingTrustWritesNoEscalationEdge", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/service.go",
+		Old:  "\t\tif a.Provider != asset.ProviderAWS || awsOwnPermissionsObserved(a) {\n",
+		New:  "\t\tif true {\n",
+		Why:  "a principal whose own policies were not read counts as a complete escalation-edge source, so sync retires its edges for a path it could not see",
 	},
 }
 

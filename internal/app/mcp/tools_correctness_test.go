@@ -137,6 +137,10 @@ func TestCorrectnessTools_RefuseBadArguments(t *testing.T) {
 		{"a cases limit over the max", toolListTruthCases, map[string]any{"limit": correctness.MaxListLimit + 1}, nil, codeInvalidParams},
 		{"a zero recheck limit", toolRecheckTruthCases, map[string]any{"limit": 0}, nil, codeInvalidParams},
 		{"a recheck limit over the max", toolRecheckTruthCases, map[string]any{"limit": correctness.MaxRecheckNow + 1}, nil, codeInvalidParams},
+		// A fractional limit was truncated to a page nobody asked for.
+		{"a fractional list limit", toolListCorrectness, map[string]any{"limit": 2.5}, nil, codeInvalidParams},
+		{"a fractional cases limit", toolListTruthCases, map[string]any{"limit": 3.7}, nil, codeInvalidParams},
+		{"a fractional recheck limit", toolRecheckTruthCases, map[string]any{"limit": 1.5}, nil, codeInvalidParams},
 		{"a missing report_id", toolGetCorrectness, map[string]any{}, nil, codeInvalidParams},
 		{"recheck rate limited", toolRecheckTruthCases, map[string]any{},
 			fmt.Errorf("RecheckNow: %w: retry in 30s", correctness.ErrRateLimited), codeRateLimited},

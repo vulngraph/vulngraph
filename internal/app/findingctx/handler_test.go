@@ -189,3 +189,21 @@ func TestRepositoryLineageResponseCarriesTheRepositoriesWithoutAnSBOM(t *testing
 	require.Equal(t, 3, *out.RepositoryLineage.WithoutSBOM)
 	require.Contains(t, out.Narrative, "3 repositories have no dependency graph and are not covered")
 }
+
+// An image's own environment is unknown while the finding is routed prod from
+// the workloads that run it: the provenance environment says it is the
+// resource's own, so the payload does not contradict itself. A matching pair
+// carries no note.
+func TestToResponse_ProvenanceEnvironmentIsLabelled(t *testing.T) {
+	pack := respond.ContextPack{
+		Finding:    finding.Finding{ID: "f1", Environment: "prod"},
+		Provenance: respond.Provenance{Environment: "unknown"},
+	}
+	out := ToResponse(FindingContext{ContextPack: pack})
+	require.Equal(t, "unknown", out.Provenance.Environment)
+	require.Contains(t, out.Provenance.EnvironmentNote, "on the resource itself")
+	require.Contains(t, out.Provenance.EnvironmentNote, "(prod)")
+
+	pack.Provenance.Environment = "prod"
+	require.Empty(t, ToResponse(FindingContext{ContextPack: pack}).Provenance.EnvironmentNote)
+}

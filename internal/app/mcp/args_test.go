@@ -73,7 +73,7 @@ func TestSearchAssets_Limit(t *testing.T) {
 		"over max":     {500, 0, true},
 		"string":       {"25", 0, true},
 		"boolean":      {true, 0, true},
-		"fractional":   {7.9, 7, false},
+		"fractional":   {7.9, 0, true},
 		"explicit one": {1, 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {

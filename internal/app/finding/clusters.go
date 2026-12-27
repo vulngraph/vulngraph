@@ -269,8 +269,10 @@ const clusterBandCond = "\n\t\tWHERE fe.score_band = ?"
 // is cut before an unclosed "(" and stripped of a trailing count ("1
 // instance" describes one member, never the row) and a dangling connector;
 // the suffix is cut after an unopened ")" and stripped of a leading count or
-// connector. When they share under two words, the row is the top title with
-// its resource count. One title throughout is kept as it is.
+// connector. When they share under two words, the row is the check id with
+// its resource count: the top title is one member's, and named that member's
+// AMI and "1 instance" on a row of three resources. One title throughout is
+// kept as it is.
 func clusterTitle(top, checkID string, resources int, t sharedTitles) string {
 	if t.lo == t.hi {
 		return top
@@ -283,10 +285,11 @@ func clusterTitle(top, checkID string, resources int, t sharedTitles) string {
 		suffix, s = nil, ""
 	}
 	if len(prefix)+len(suffix) < 2 {
-		if top == "" {
-			top = checkID
+		head := checkID
+		if head == "" {
+			head = top
 		}
-		return fmt.Sprintf("%s (%d resources)", top, resources)
+		return fmt.Sprintf("%s (%d resources)", head, resources)
 	}
 	switch {
 	case s == "":

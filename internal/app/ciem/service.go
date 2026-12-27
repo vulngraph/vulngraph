@@ -20,6 +20,13 @@ type AnalysisResult struct {
 	ScoredAssets               []asset.Asset
 	OrganizationPolicyCoverage map[string]bool
 	Paths                      []PrivescResult
+	// EdgeSources are the IAM principals whose own permissions this analysis
+	// read and evaluated in full: Paths hold every escalation each of them
+	// has, so a stored can_escalate_to edge out of one that EscalationEdges
+	// no longer builds (a target whose trust now refuses it) is stale. A
+	// principal that could not be evaluated, or whose own policies were not
+	// all read, is not among them: its missing path is unknown, not absent.
+	EdgeSources []string
 	// Findings is one privesc finding per detected path, ready for the sync job
 	// to persist as ciem_privesc findings. This is the single source of privesc
 	// findings, with severity scaled by inbound assumability at the source.
@@ -189,6 +196,9 @@ func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external 
 		}
 		tierByAsset[a.ID] = tier
 		permsByAsset[a.ID] = perms
+		if a.Provider != asset.ProviderAWS || awsOwnPermissionsObserved(a) {
+			result.EdgeSources = append(result.EdgeSources, a.ID)
+		}
 		if tier > scopeMax[a.AccountID] {
 			scopeMax[a.AccountID] = tier
 		}

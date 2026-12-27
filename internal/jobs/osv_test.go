@@ -30,9 +30,12 @@ type fakeOSVQuerier struct {
 	checked  []osv.Package
 }
 
-func (f *fakeOSVQuerier) Query(_ context.Context, pkgs []osv.Package) (map[osv.Package][]osv.Vuln, map[osv.Package]bool, error) {
+func (f *fakeOSVQuerier) QueryEach(_ context.Context, pkgs []osv.Package, fn func(osv.Part) error) error {
 	f.queried = append(f.queried, pkgs...)
-	return f.affected, f.incomplete, f.err
+	if f.err != nil {
+		return f.err
+	}
+	return fn(osv.Part{Packages: pkgs, Affected: f.affected, Incomplete: f.incomplete})
 }
 
 func (f *fakeOSVQuerier) Known(_ context.Context, pkgs []osv.Package) (map[osv.Package]bool, error) {

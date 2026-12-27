@@ -68,7 +68,7 @@ func (f *fakeOSV) server(t *testing.T) *httptest.Server {
 // newTestClient points a client at the fake server (bypassing safenet, which
 // blocks loopback addresses).
 func newTestClient(srv *httptest.Server) *Client {
-	return &Client{client: srv.Client(), baseURL: srv.URL}
+	return &Client{client: srv.Client(), baseURL: srv.URL, partPairs: maxPartPairs}
 }
 
 const lodashGHSA = `{
@@ -225,9 +225,9 @@ func TestHydrate_EndedContextStopsAndReturnsCause(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			t.Cleanup(srv.Close)
 
-			ids := map[string]bool{}
+			ids := map[string][]Package{}
 			for i := range 200 {
-				ids[fmt.Sprintf("GHSA-%03d", i)] = true
+				ids[fmt.Sprintf("GHSA-%03d", i)] = nil
 			}
 			out, failed, err := newTestClient(srv).hydrate(ctx, ids)
 			require.ErrorIs(t, err, deferred)

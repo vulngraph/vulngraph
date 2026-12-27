@@ -145,7 +145,7 @@ func TestReconcileSupplyChain_StampedKernelKeepsWhatThisRunFound(t *testing.T) {
 	w := &OSVWorker{findings: store}
 	inv := packageInventory{ids: map[string]bool{backportedPurl: true}, listedAt: time.Now()}
 	scope := reconcileScope{stampedRemaps: map[string]unsourcedQuestion{backportedPurl: {asked: "linux-aws-7.0", binary: "linux-aws"}}}
-	_, _, err := w.reconcileSupplyChain(context.Background(), inv, scope, []finding.Finding{{ID: legacy.ID}})
+	_, _, err := w.reconcileSupplyChain(context.Background(), inv, scope, map[string]bool{legacy.ID: true})
 	require.NoError(t, err)
 	require.Empty(t, store.resolved)
 }

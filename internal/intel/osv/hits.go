@@ -125,9 +125,9 @@ type Hit struct {
 	// not identity, for this package (identityCVEs): a different implementation's
 	// vulnerability, so neither the check id nor KEV/EPSS comes from them.
 	RelatedCVEs []string
-	// Additional affected-package records for the same check. Keep even an
-	// empty record: that advisory could not independently verify a fix.
-	otherAffected [][]affectedPkg
+	// The other advisories merged into this check. Keep even one with no
+	// affected entry: that advisory could not independently verify a fix.
+	others []Vuln
 	// pkg is the package the hit was matched on.
 	pkg Package
 }
@@ -139,8 +139,8 @@ func (h Hit) FixedVersion(p Package) string {
 	if fix == "" {
 		return ""
 	}
-	for _, affected := range h.otherAffected {
-		if (Vuln{affected: affected}).FixedVersion(p) != fix {
+	for _, other := range h.others {
+		if other.FixedVersion(p) != fix {
 			return ""
 		}
 	}
@@ -166,12 +166,12 @@ func Hits(p Package, vulns []Vuln) []Hit {
 				if h.DataNotice != v.dataNotice() {
 					h.DataNotice = "" // one advisory that is not the same notice keeps the hit a vulnerability
 				}
-				other := v.affected
+				other := v
 				if moreSpecific(p, v, h.Vuln) {
-					other = h.Vuln.affected
+					other = h.Vuln
 					h.Vuln = v
 				}
-				h.otherAffected = append(h.otherAffected, other)
+				h.others = append(h.others, other)
 			}
 			if !slices.Contains(h.Advisories, v.ID) {
 				h.Advisories = append(h.Advisories, v.ID)

@@ -60,7 +60,17 @@ the binary. Unset, blank or `all` consumes every lane, exactly as before.
   hours. The `sync` preset takes the lane: the sync pool has memory headroom, runs no other heavy phase
   (`control` runs correlate, which would wait behind a 45-minute OSV pass), and a sync's new packages are
   what ask for the prompt OSV match. `TestAdvisoryKindsStayOffTheEnrichLane` keeps every bulk-class kind
-  off `enrich`.
+  off `enrich`. `refresh_osv` streams every distinct advisory of the pass once through 8 fetches
+  (`osv.Client.QueryEach`), those of the packages naming the fewest first, and matches each record
+  against every package naming it as it arrives, reducing it per package to the answer it gives
+  (~240 B a pair) and dropping its `affected[]`. A distro kernel record lists every release × source
+  (up to ~11k version strings) and a kernel source names 10-13k advisories; a pass holding them grew
+  a 4 GB worker past 3 GB. The waiting answers are accounted and capped at 512 MiB (30 kernel sources
+  over 25k shared advisories hold ~100-125 MB); past the cap the packages last in a per-run random
+  order are answered incomplete and asked again. A package's findings are written, in batches of
+  2,000, once its last advisory is read. No advisory is dispatched in the last 8 minutes before the
+  job's deadline: the packages still waiting are incomplete, so the run reconciles and stamps what it
+  read and the next asks only for the rest. Reconcile and stamps still wait for the whole pass.
 - **`reenrich_bulk`** carries a re-score wave: the `reenrich_batch` jobs that work the pending rows
   admitted at the wave's priorities (`enrichwork.RescorePriority`, 3, and below; the re-enrichment pass after a
   logic bump, only the findings in its scope). Change-driven enrichment (fresh changes, the never-enriched backfill, the drift

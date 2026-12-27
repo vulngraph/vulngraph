@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -30,9 +29,12 @@ const (
 	httpTimeout    = 60 * time.Second
 	// maxBatch is osv.dev's hard cap on queries per /v1/querybatch call.
 	maxBatch = 1000
-	// maxQueryPages bounds the per-batch pagination walk; a package with more
-	// than maxQueryPages×1000 advisories is pathological input, not data.
-	maxQueryPages = 10
+	// maxQueryPages bounds the per-package pagination walk at 100,000
+	// advisories. Real packages come close to the old 10-page cap: an Ubuntu
+	// 22.04 kernel source names ~10.5k advisories, so at 10 pages every kernel
+	// read as partial on every run and was never stamped or reconciled. The
+	// ids cost ~40 B each, so a package at the cap holds ~4 MB.
+	maxQueryPages = 100
 	// hydrateConcurrency bounds the /v1/vulns fan-out.
 	hydrateConcurrency = 8
 )
@@ -71,6 +73,19 @@ type Vuln struct {
 	// entry of type "Ubuntu" there, next to the NVD vector.
 	scores    []severity
 	withdrawn bool
+	// noAffected reports that the record as published lists no affected[]
+	// entry at all. It is read before a reduction (reducedFor) drops
+	// affected, so the check never sees an emptied array.
+	noAffected bool
+
+	// reducedTo is the package a record was reduced for (reducedFor):
+	// affected and scores are dropped, and fixed, rating and shipped hold
+	// what FixedVersion, distroRating and shippedUnder answered for that
+	// package. Asked about any other package, they answer "" and false. It
+	// points at the waiting answer's Package, shared by all its records.
+	reducedTo     *Package
+	shipped       bool
+	fixed, rating string
 }
 
 // CVE returns the advisory's first identity CVE for p (identityCVEs), or "" if
@@ -122,77 +137,12 @@ func (e rangeEvent) version() string {
 type Client struct {
 	client  *http.Client
 	baseURL string
+	// maxPending caps QueryEach's waiting answers: maxPendingBytes, lower in tests.
+	maxPending int64
 }
 
 func NewClient() *Client {
-	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL}
-}
-
-// Query returns the advisories affecting each package. It batch-queries for
-// advisory IDs (chunked, paginated), then hydrates each distinct ID once with
-// bounded fan-out. A single advisory failing to hydrate is logged and skipped —
-// the feed degrades rather than losing the whole refresh.
-//
-// incomplete lists packages for which at least one advisory ID failed to
-// hydrate: their returned Vuln slice is a LOWER BOUND, not authoritative, so a
-// caller must not infer "advisory withdrawn" from an absent entry (see the OSV
-// reconcile in internal/jobs/osv.go). A package whose ecosystem OSV does not
-// serve is never sent — one such query fails the whole batch — and is reported
-// incomplete with no advisories: unqueried, not clean.
-func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package][]Vuln, incomplete map[Package]bool, err error) {
-	incomplete = map[Package]bool{}
-	queryable := make([]Package, 0, len(pkgs))
-	for _, p := range pkgs {
-		if Supported(p.Ecosystem) {
-			queryable = append(queryable, p)
-		} else {
-			incomplete[p] = true
-		}
-	}
-	if skipped := len(pkgs) - len(queryable); skipped > 0 {
-		log.FromContext(ctx).Warn().Int("packages", skipped).
-			Msg("osv: packages on ecosystems OSV does not serve were not queried — reported incomplete, not clean")
-	}
-
-	idsByPkg, partial, err := c.queryIDs(ctx, queryable)
-	if err != nil {
-		return nil, nil, fmt.Errorf("Query: %w", err)
-	}
-	for p := range partial {
-		incomplete[p] = true
-	}
-
-	unique := map[string]bool{}
-	for _, ids := range idsByPkg {
-		for _, id := range ids {
-			unique[id] = true
-		}
-	}
-	vulns, failed, err := c.hydrate(ctx, unique)
-	if err != nil {
-		return nil, nil, fmt.Errorf("Query: %w", err)
-	}
-
-	out := make(map[Package][]Vuln, len(idsByPkg))
-	for pkg, ids := range idsByPkg {
-		for _, id := range ids {
-			if v, ok := vulns[id]; ok {
-				if v.withdrawn {
-					continue
-				}
-				if targetFor(pkg.Ecosystem).recheck && len(v.affected) == 0 {
-					incomplete[pkg] = true
-					continue
-				}
-				if v.affectsPackage(pkg) {
-					out[pkg] = append(out[pkg], v)
-				}
-			} else if failed[id] {
-				incomplete[pkg] = true // an advisory this package needs was not hydrated
-			}
-		}
-	}
-	return out, incomplete, nil
+	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, maxPending: maxPendingBytes}
 }
 
 // batchQuery / batchResult are the /v1/querybatch wire shapes. Results align
@@ -390,68 +340,6 @@ func (c *Client) queryBatch(ctx context.Context, queries any) ([]batchResult, er
 	return results, nil
 }
 
-// hydrate fetches each advisory once via /v1/vulns/{id} with bounded fan-out.
-// It errors when every fetch failed, or when ctx ended (a capacity deferral or
-// shutdown): the run is over, so it stops fetching and returns the cause rather
-// than logging one failure per remaining advisory. Other partial loss is logged
-// and skipped, but the skipped IDs are returned so callers can tell which
-// advisories are missing (the reconcile path must NOT treat a
-// transiently-missing advisory as "withdrawn" and resolve a still-valid finding).
-func (c *Client) hydrate(ctx context.Context, ids map[string]bool) (map[string]Vuln, map[string]bool, error) {
-	logger := log.FromContext(ctx)
-	var (
-		mu     sync.Mutex
-		out    = make(map[string]Vuln, len(ids))
-		failed = map[string]bool{}
-		wg     sync.WaitGroup
-		sem    = make(chan struct{}, hydrateConcurrency)
-	)
-	for id := range ids {
-		sem <- struct{}{}
-		if ctx.Err() != nil {
-			<-sem
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			defer func() {
-				if rec := recover(); rec != nil {
-					mu.Lock()
-					failed[id] = true
-					mu.Unlock()
-					logger.Error().Any("panic", rec).Str("osv_id", id).
-						Msg("osv hydrate panicked; advisory skipped")
-				}
-			}()
-
-			v, err := c.getVuln(ctx, id)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				failed[id] = true
-				if ctx.Err() == nil {
-					logger.Warn().Err(err).Str("osv_id", id).Msg("osv hydrate failed; advisory skipped")
-				}
-				return
-			}
-			out[id] = v
-		}()
-	}
-	wg.Wait()
-
-	if ctx.Err() != nil {
-		return nil, nil, fmt.Errorf("hydrate: %d of %d advisories fetched before the run ended: %w",
-			len(out), len(ids), context.Cause(ctx))
-	}
-
-	if len(failed) > 0 && len(out) == 0 {
-		return nil, failed, fmt.Errorf("hydrate: all %d advisory fetches failed", len(failed))
-	}
-	return out, failed, nil
-}
-
 func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/vulns/"+url.PathEscape(id), nil)
 	if err != nil {
@@ -469,6 +357,9 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	if err != nil {
 		return Vuln{}, fmt.Errorf("getVuln: %w", err)
 	}
+	// The decoder stops at the record's end; reading the rest lets an
+	// HTTP/1.1 connection be reused for the next of a pass's advisories.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if v.ID != id {
 		return Vuln{}, fmt.Errorf("getVuln: requested %q, received advisory %q", id, v.ID)
 	}
@@ -506,6 +397,8 @@ func ParseVuln(r io.Reader) (Vuln, error) {
 		affected:  body.Affected,
 		scores:    body.Severity,
 		withdrawn: body.Withdrawn != nil,
+
+		noAffected: len(body.Affected) == 0,
 	}, nil
 }
 

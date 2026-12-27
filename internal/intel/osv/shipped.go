@@ -44,6 +44,9 @@ func ShippedUnder(p Package, vulns []Vuln) []Vuln {
 }
 
 func (v Vuln) shippedUnder(p Package) bool {
+	if v.reducedTo != nil {
+		return *v.reducedTo == p && v.shipped
+	}
 	version := binNMU.ReplaceAllString(p.Version, "")
 	listed := func(a affectedPkg) bool {
 		return slices.Contains(a.Versions, p.Version) || slices.Contains(a.Versions, version)

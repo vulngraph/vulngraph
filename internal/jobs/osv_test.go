@@ -23,6 +23,9 @@ type fakeOSVQuerier struct {
 	incomplete map[osv.Package]bool
 	queried    []osv.Package
 	err        error
+	// slow packages are not read when QueryEach's readBy has passed: they
+	// are answered incomplete, as osv.Client does past its read deadline.
+	slow map[osv.Package]bool
 	// known is what Known answers (by name; the version is ignored), and
 	// knownErr fails it; checked records what it was asked.
 	known    map[string]bool
@@ -30,9 +33,21 @@ type fakeOSVQuerier struct {
 	checked  []osv.Package
 }
 
-func (f *fakeOSVQuerier) Query(_ context.Context, pkgs []osv.Package) (map[osv.Package][]osv.Vuln, map[osv.Package]bool, error) {
+func (f *fakeOSVQuerier) QueryEach(_ context.Context, pkgs []osv.Package, readBy time.Time, fn func(osv.Answer) error) error {
 	f.queried = append(f.queried, pkgs...)
-	return f.affected, f.incomplete, f.err
+	if f.err != nil {
+		return f.err
+	}
+	for _, p := range pkgs {
+		a := osv.Answer{Package: p, Vulns: f.affected[p], Incomplete: f.incomplete[p]}
+		if f.slow[p] && !readBy.IsZero() && time.Now().After(readBy) {
+			a = osv.Answer{Package: p, Incomplete: true} // not read before the deadline
+		}
+		if err := fn(a); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *fakeOSVQuerier) Known(_ context.Context, pkgs []osv.Package) (map[osv.Package]bool, error) {

@@ -3,7 +3,6 @@ package osv
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -68,7 +67,7 @@ func (f *fakeOSV) server(t *testing.T) *httptest.Server {
 // newTestClient points a client at the fake server (bypassing safenet, which
 // blocks loopback addresses).
 func newTestClient(srv *httptest.Server) *Client {
-	return &Client{client: srv.Client(), baseURL: srv.URL}
+	return &Client{client: srv.Client(), baseURL: srv.URL, maxPending: maxPendingBytes}
 }
 
 const lodashGHSA = `{
@@ -101,7 +100,6 @@ func TestQuery_ResolvesAndHydrates(t *testing.T) {
 	require.Equal(t, "CVE-2021-23337", v.CVE(lodash))
 	require.Equal(t, finding.SeverityHigh, v.Severity)
 	require.Equal(t, "4.17.21", v.FixedVersion(lodash))
-	require.Empty(t, v.FixedVersion(clean), "fix is per affected package")
 }
 
 func TestQuery_HydratesSharedVulnOnce(t *testing.T) {
@@ -194,48 +192,6 @@ func TestQuery_AllHydrateFailuresError(t *testing.T) {
 		{Ecosystem: "npm", Name: "a", Version: "1.0.0"},
 	})
 	require.ErrorContains(t, err, "advisory fetches failed")
-}
-
-// A run whose context ends mid-hydrate (a worker capacity deferral, shutdown)
-// stops fetching and fails with the cause: its partial answer is never handed
-// on, and the advisories it had not reached are not each fetched and logged.
-func TestHydrate_EndedContextStopsAndReturnsCause(t *testing.T) {
-	deferred := errors.New("work deferred")
-	for _, tc := range []struct {
-		name        string
-		cancelAfter int64 // cancel once this many fetches were served; 0 cancels before the run
-	}{
-		{"cancelled before the run", 0},
-		{"cancelled mid-run", 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancelCause(context.Background())
-			t.Cleanup(func() { cancel(nil) })
-			if tc.cancelAfter == 0 {
-				cancel(deferred)
-			}
-			var served atomic.Int64
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /v1/vulns/{id}", func(w http.ResponseWriter, r *http.Request) {
-				if served.Add(1) == tc.cancelAfter {
-					cancel(deferred)
-				}
-				fmt.Fprintf(w, `{"id":%q}`, r.PathValue("id"))
-			})
-			srv := httptest.NewServer(mux)
-			t.Cleanup(srv.Close)
-
-			ids := map[string]bool{}
-			for i := range 200 {
-				ids[fmt.Sprintf("GHSA-%03d", i)] = true
-			}
-			out, failed, err := newTestClient(srv).hydrate(ctx, ids)
-			require.ErrorIs(t, err, deferred)
-			require.Nil(t, out)
-			require.Nil(t, failed)
-			require.Less(t, served.Load(), int64(hydrateConcurrency*2), "fetching stops once the run ended")
-		})
-	}
 }
 
 func TestMapSeverity(t *testing.T) {

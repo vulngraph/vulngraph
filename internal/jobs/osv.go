@@ -3,10 +3,10 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -32,11 +32,12 @@ const osvReconcilePageLimit = 200
 // OSVQuerier resolves package versions to the advisories affecting them.
 // *osv.Client implements it; tests fake it.
 type OSVQuerier interface {
-	// Query returns advisories per package plus the packages whose advisory
-	// hydration was incomplete this run (a lower bound — the reconcile must not
-	// resolve findings on those, since an absent advisory may be a transient miss
-	// rather than a withdrawal).
-	Query(ctx context.Context, pkgs []osv.Package) (result map[osv.Package][]osv.Vuln, incomplete map[osv.Package]bool, err error)
+	// QueryEach hands fn each package's advisories once they are read, with
+	// whether its read was incomplete this run (a lower bound — the reconcile
+	// must not resolve findings on those, since an absent advisory may be a
+	// transient miss rather than a withdrawal). No advisory is dispatched
+	// after readBy; the packages left waiting are answered incomplete.
+	QueryEach(ctx context.Context, pkgs []osv.Package, readBy time.Time, fn func(osv.Answer) error) error
 	// Known returns the packages OSV names in any advisory at any version: an
 	// empty answer at a version is clean only for a name OSV knows.
 	Known(ctx context.Context, pkgs []osv.Package) (map[osv.Package]bool, error)
@@ -94,6 +95,7 @@ type OSVWorker struct {
 }
 
 func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
+	readBy := osvReadBy(ctx)
 	// Nil querier: the feed is switched off (INTEL_OSV_DISABLED / OFFLINE_MODE)
 	// and the periodic is not scheduled; a stray job completes as a no-op.
 	if w.querier == nil {
@@ -278,6 +280,9 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	for p := range purlFor {
 		pkgs = append(pkgs, p)
 	}
+	// QueryEach sheds the packages last in this order first if its memory cap
+	// is ever reached; a fresh order each run means none is shed every run.
+	rand.Shuffle(len(pkgs), func(i, j int) { pkgs[i], pkgs[j] = pkgs[j], pkgs[i] })
 
 	logger.Info().
 		Int("total_scanned", len(alreadyScanned)).
@@ -298,64 +303,14 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		return nil
 	}
 
-	affected, incomplete, err := w.querier.Query(ctx, pkgs)
+	pass, err := w.queryAndRecord(ctx, pkgs, readBy, purlFor, binaryName, unsourced)
 	if err != nil {
-		return fmt.Errorf("Work: query osv: %w", err)
+		return fmt.Errorf("Work: %w", err)
 	}
-	// A failed advisory hydrate is retried soon (osvRetryIncomplete); a
-	// capacity deferral fails Query above and snoozes the job instead.
-	hydrateIncomplete := len(incomplete)
-	// An unsourced kernel asked by the source its version names
-	// (distro.UbuntuKernelSource) that OSV answers with nothing is clean only
-	// when OSV knows the name (unknownInferredSources). Otherwise it is
-	// incomplete: never stamped scanned, never reconciled by absence.
-	if unknown := w.unknownInferredSources(ctx, purlFor, affected, unsourced, incomplete); len(unknown) > 0 {
-		if incomplete == nil {
-			incomplete = map[osv.Package]bool{}
-		}
-		for p := range unknown {
-			incomplete[p] = true
-		}
-	}
+	incomplete := pass.incomplete
 	for p := range incomplete {
 		for _, purl := range purlFor[p] {
 			unverified[purl] = true
-		}
-	}
-
-	now := time.Now()
-	var found []finding.Finding
-	for p, vulns := range affected {
-		hits := osv.Hits(p, vulns)
-		// An unsourced binary asked by its own name matches any source of that
-		// name at any version; only advisories for a version that source
-		// actually shipped describe it (osv.ShippedUnder).
-		var shipped []osv.Hit
-		for _, purl := range purlFor[p] {
-			purlHits := hits
-			if unsourced[purl] != "" {
-				if shipped == nil {
-					shipped = osv.Hits(p, osv.ShippedUnder(p, vulns))
-				}
-				purlHits = shipped
-			}
-			for _, h := range purlHits {
-				found = append(found, supplyChainFinding(p, purl, binaryName[purl], h, now))
-			}
-		}
-	}
-	if len(found) > 0 {
-		if err := w.findings.RecordObserved(ctx, found); err != nil {
-			return fmt.Errorf("Work: record findings: %w", err)
-		}
-		enqueueEnrichIfCapacity(ctx, found)
-		// Immediately kick a KEV refresh so newly-ingested supply-chain findings
-		// with CVE IDs get their known_exploited flag set before the daily KEV
-		// periodic fires.
-		if client, cerr := river.ClientFromContextSafely[pgx.Tx](ctx); cerr == nil {
-			if _, err := client.Insert(ctx, RefreshKEVArgs{}, nil); err != nil {
-				logger.Warn().Err(err).Msg("osv: could not enqueue kev refresh")
-			}
 		}
 	}
 
@@ -370,7 +325,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
 	}
 	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps}
-	if err := w.reconcile(ctx, inv, scope, found); err != nil {
+	if err := w.reconcile(ctx, inv, scope, pass.recorded); err != nil {
 		// Nothing is stamped: the stamp skips a package for osvRescanAfter, so
 		// a reconcile lost after it would leave its withdrawn advisories open
 		// for a week. Unstamped, the next run asks again and reconciles again.
@@ -382,11 +337,11 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 
 	logger.Info().
 		Int("scanned", len(pkgs)).
-		Int("findings", len(found)).
+		Int("findings", pass.findings).
 		Msg("osv inventory refreshed")
 	enqueueVMVuln(ctx)
 	enqueueBaseImages(ctx)
-	return osvRetryIncomplete(ctx, job, hydrateIncomplete)
+	return osvRetryIncomplete(ctx, job, pass.hydrateIncomplete)
 }
 
 // markScanned stamps every fully-read package scanned — even ones with no
@@ -435,17 +390,20 @@ type reconcileScope struct {
 // reconcile runs reconcileSupplyChain and logs its outcome. A list or resolve
 // error is returned: the caller then stamps nothing, so the packages are asked
 // and reconciled again on the next run.
-func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope reconcileScope, found []finding.Finding) error {
-	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, scope, found)
+func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope reconcileScope, recorded map[string]bool) error {
+	start := time.Now()
+	fixed, gone, err := w.reconcileSupplyChain(ctx, inv, scope, recorded)
 	if err != nil {
 		// The job's error alone reads like any failed refresh; this line says
 		// the advisories were read and nothing was stamped, so the next run
 		// asks the same packages again.
-		log.FromContext(ctx).Error().Err(err).Bool("osv_reconcile_failed", true).
+		log.FromContext(ctx).Error().Err(err).Bool("osv_reconcile_failed", true).Dur("duration", time.Since(start)).
 			Msg("osv: supply-chain reconcile failed — no package stamped scanned")
 		return fmt.Errorf("reconcile: %w", err)
 	}
-	log.FromContext(ctx).Info().Int("fixed", fixed).Int("resource_gone", gone).Msg("osv: supply-chain reconcile")
+	// duration is what osvReconcileAllowance must cover.
+	log.FromContext(ctx).Info().Int("fixed", fixed).Int("resource_gone", gone).Dur("duration", time.Since(start)).
+		Msg("osv: supply-chain reconcile")
 	return nil
 }
 
@@ -463,8 +421,9 @@ func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope r
 // The run that stamped it recorded every finding the new question raises,
 // so one still carrying the old question was not raised by it.
 //
-// Returns the counts resolved.
-func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInventory, scope reconcileScope, found []finding.Finding) (fixed, gone int, err error) {
+// recorded holds the ids of the findings this run recorded. Returns the
+// counts resolved.
+func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInventory, scope reconcileScope, recorded map[string]bool) (fixed, gone int, err error) {
 	purlFor, incomplete, unsourced := scope.purlFor, scope.incomplete, scope.unsourced
 	// Only reconcile purls whose advisory set was FULLY read this run. A package
 	// with an incomplete hydrate, or a source-keyed binary asked by its own name,
@@ -488,11 +447,6 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 			}
 		}
 	}
-	currentIDs := make(map[string]bool, len(found))
-	for _, f := range found {
-		currentIDs[f.ID] = true
-	}
-
 	var (
 		toFix, toWithdraw, departed []finding.Finding
 		cursor                      string
@@ -508,11 +462,11 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 				departed = append(departed, f)
 			// Only touch findings on packages we actually re-scanned this run; if
 			// the advisory is gone from the fresh scan, close it.
-			case scannedPurls[f.ResourceID] && !currentIDs[f.ID]:
+			case scannedPurls[f.ResourceID] && !recorded[f.ID]:
 				toFix = append(toFix, f)
-			case askedUnsourced[f.ResourceID].asked != "" && !currentIDs[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
+			case askedUnsourced[f.ResourceID].asked != "" && !recorded[f.ID] && raisedByQuery(f, askedUnsourced[f.ResourceID]):
 				toWithdraw = append(toWithdraw, f)
-			case scope.stampedRemaps[f.ResourceID].asked != "" && !currentIDs[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):
+			case scope.stampedRemaps[f.ResourceID].asked != "" && !recorded[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):
 				toWithdraw = append(toWithdraw, f)
 			}
 		}
@@ -681,47 +635,6 @@ func supersededQuestion(f finding.Finding, q unsourcedQuestion) bool {
 		return asked == q.binary
 	}
 	return f.Metadata["origin"] == ""
-}
-
-// unknownInferredSources returns the packages asked by an inferred source
-// name (inferredSourceOnly) that OSV answered with nothing and that OSV does
-// not name in any advisory. A name OSV knows answered with nothing is clean:
-// the backported kernel's own advisories leave its version unaffected, and
-// the findings the old binary-name question raised on it are withdrawn. A
-// failed check leaves every such package unknown.
-func (w *OSVWorker) unknownInferredSources(ctx context.Context, purlFor map[osv.Package][]string, affected map[osv.Package][]osv.Vuln, unsourced map[string]string, incomplete map[osv.Package]bool) map[osv.Package]bool {
-	var empty []osv.Package
-	for p := range purlFor {
-		if len(affected[p]) == 0 && !incomplete[p] && inferredSourceOnly(p, purlFor[p], unsourced) {
-			empty = append(empty, p)
-		}
-	}
-	if len(empty) == 0 {
-		return nil
-	}
-	unknown := make(map[osv.Package]bool, len(empty))
-	known, err := w.querier.Known(ctx, empty)
-	if err != nil {
-		log.FromContext(ctx).Warn().Err(err).Int("packages", len(empty)).
-			Msg("osv: could not check inferred kernel sources — their empty answers stay unknown")
-	}
-	for _, p := range empty {
-		if !known[p] {
-			unknown[p] = true
-		}
-	}
-	return unknown
-}
-
-// inferredSourceOnly reports whether every purl of p is an unsourced binary
-// asked by a name other than its own: p's name was inferred, not recorded.
-func inferredSourceOnly(p osv.Package, purls []string, unsourced map[string]string) bool {
-	for _, purl := range purls {
-		if binary := unsourced[purl]; binary == "" || binary == p.Name {
-			return false
-		}
-	}
-	return len(purls) > 0
 }
 
 // upgradeRemediation names the fix. Source-keyed distributions are queried by

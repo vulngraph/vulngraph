@@ -103,7 +103,7 @@ type scopeRunStore interface {
 	Units(ctx context.Context, runID int64) ([]scopeUnit, error)
 	Parts(ctx context.Context, runID int64) (map[int][]byte, error)
 	Lease(ctx context.Context, runID int64, position int, token string, until, now time.Time) ([]string, bool, error)
-	Release(ctx context.Context, runID int64, position int, token string) error
+	Release(ctx context.Context, runID int64, position int, token, failure string) error
 	Finish(ctx context.Context, runID int64, position int, token string, out unitOutcome, jobs scopeJobs) (bool, error)
 	FailUnits(ctx context.Context, run scopeRun, failed map[int]string, now time.Time, jobs scopeJobs) error
 	CloseRun(ctx context.Context, runID int64) error
@@ -225,13 +225,18 @@ func scopeRunStep(ctx context.Context, store scopeRunStore, jobs scopeJobs, spli
 	if err != nil {
 		return nil, err
 	}
+	if !now.Before(open.Deadline) {
+		// The budget has ended: what has not reported is cut, not lost, and
+		// nothing more is queued.
+		return open, nil
+	}
 	if err := failLostUnits(ctx, store, jobs, *open, units, now); err != nil {
 		return nil, err
 	}
 	if units, err = store.Units(ctx, open.ID); err != nil {
 		return nil, err
 	}
-	if !now.Before(open.Deadline) || !slices.ContainsFunc(units, func(u scopeUnit) bool { return !u.reported() }) {
+	if !slices.ContainsFunc(units, func(u scopeUnit) bool { return !u.reported() }) {
 		return open, nil
 	}
 	return nil, river.JobSnooze(min(scopePoll, open.Deadline.Sub(now)))
@@ -320,22 +325,25 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 			if err != nil {
 				return collect.Result{}, "", fmt.Errorf("collectScopeRun: unit %d: %w", u.Position, err)
 			}
+			delete(encoded, u.Position) // hold each part once
 			parts = append(parts, p)
 			continue
 		}
 		unread = append(unread, u.Scopes...)
-		if u.State == unitFailed {
-			failures = append(failures, fmt.Sprintf("%s not read: %s", strings.Join(u.Scopes, ", "), u.Error))
-			continue
-		}
-		cut = append(cut, u.Scopes...)
-		if u.JobID != 0 {
+		if !u.reported() && u.JobID != 0 {
 			// The run's budget ended before it reported: what it reads now is
 			// never joined.
 			if _, err := jobs.JobCancel(ctx, u.JobID); err != nil && !errors.Is(err, river.ErrNotFound) {
 				log.FromContext(ctx).Debug().Err(err).Int64("job_id", u.JobID).Msg("sync: unreported scope job not cancelled")
 			}
 		}
+		// A unit that failed, or whose last attempt failed and was waiting
+		// on its retry when the budget ended, is a failure, never a budget cut.
+		if u.State == unitFailed || u.Error != "" {
+			failures = append(failures, fmt.Sprintf("%s not read: %s", strings.Join(u.Scopes, ", "), noteText(u.Error)))
+			continue
+		}
+		cut = append(cut, u.Scopes...)
 	}
 	phases.collect = time.Since(run.StartedAt)
 	if len(parts) == 0 {
@@ -356,6 +364,19 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		note = budgetNote(run.Deadline.Sub(run.StartedAt).Round(time.Second), cut)
 	}
 	return res, note, nil
+}
+
+// maxUnitErrorText bounds a unit's error in the connector's note.
+const maxUnitErrorText = 200
+
+// noteText is a unit's error for the connector's note: its first line,
+// bounded, so a long collector error does not swamp the note.
+func noteText(err string) string {
+	err, _, _ = strings.Cut(err, "\n")
+	if len(err) > maxUnitErrorText {
+		err = strings.ToValidUTF8(err[:maxUnitErrorText], "") + "…"
+	}
+	return err
 }
 
 // holdUnread is the chokepoint for a split sweep's unread scopes, whatever the

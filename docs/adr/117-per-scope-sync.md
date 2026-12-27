@@ -105,3 +105,7 @@ withholds every control. Two cases differ:
 - A run limited to the scopes a CloudTrail probe named, once a partial sync can say it read only
   those.
 - A transient per-scope partial (a timeout) re-read within the run's budget.
+- Key unit jobs for memory admission (today they are limited by count alone), and stamp the bucket
+  with Postgres's clock rather than each worker's, so a skewed worker only ever slows itself.
+- Map a unit's scope to its claim prefix explicitly (AWS global services claim under `global/`);
+  today only the global unit makes those claims, so no claim of an unread unit can survive.

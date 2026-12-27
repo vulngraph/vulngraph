@@ -353,19 +353,30 @@ func (q *Queries) QueueScopeUnits(ctx context.Context, arg QueueScopeUnitsParams
 }
 
 const releaseScopeUnit = `-- name: ReleaseScopeUnit :exec
-UPDATE sync_scope_units SET lease_until = NULL
-WHERE run_id = $1 AND position = $2 AND lease_token = $3 AND state = 'running'
+UPDATE sync_scope_units
+SET lease_until = NULL,
+    error = CASE WHEN $1::text = '' THEN error ELSE $1::text END
+WHERE run_id = $2 AND position = $3
+  AND lease_token = $4 AND state = 'running'
 `
 
 type ReleaseScopeUnitParams struct {
-	RunID      int64
-	Position   int32
-	LeaseToken string
+	Error    string
+	RunID    int64
+	Position int32
+	Token    string
 }
 
-// A job that will retry gives its lease back, so the retry can take it.
+// A job that will retry gives its lease back, so the retry can take it, and
+// records why its attempt failed (@error, kept when empty), so a unit still
+// waiting on its retry when the run's budget ends is read as failed.
 func (q *Queries) ReleaseScopeUnit(ctx context.Context, arg ReleaseScopeUnitParams) error {
-	_, err := q.db.Exec(ctx, releaseScopeUnit, arg.RunID, arg.Position, arg.LeaseToken)
+	_, err := q.db.Exec(ctx, releaseScopeUnit,
+		arg.Error,
+		arg.RunID,
+		arg.Position,
+		arg.Token,
+	)
 	return err
 }
 

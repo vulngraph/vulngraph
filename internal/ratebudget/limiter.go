@@ -56,6 +56,7 @@ type Limiter struct {
 	mu       sync.Mutex
 	held     map[string]float64
 	fallback map[string]*State
+	asking   map[string]*sync.Mutex
 }
 
 // New is a Limiter over store on the wall clock.
@@ -63,7 +64,7 @@ func New(store Store) *Limiter { return NewWithClock(store, realClock{}) }
 
 // NewWithClock is New on clock.
 func NewWithClock(store Store, clock Clock) *Limiter {
-	return &Limiter{store: store, clock: clock, held: map[string]float64{}, fallback: map[string]*State{}}
+	return &Limiter{store: store, clock: clock, held: map[string]float64{}, fallback: map[string]*State{}, asking: map[string]*sync.Mutex{}}
 }
 
 var _ collect.RateBudget = (*Limiter)(nil)
@@ -75,14 +76,25 @@ func (l *Limiter) Wait(ctx context.Context, key string) error {
 		if l.takeHeld(key) {
 			return nil
 		}
-		granted, wait, err := l.spend(ctx, key, lim, leaseSize(lim), time.Time{})
-		if err != nil {
-			return err
+		// One caller per key asks the store at a time; the rest take from
+		// the lease it brings back.
+		asking := l.asker(key)
+		asking.Lock()
+		if l.takeHeld(key) {
+			asking.Unlock()
+			return nil
 		}
+		granted, wait, err := l.spend(ctx, key, lim, leaseSize(lim), time.Time{})
 		if granted >= 1 {
 			l.mu.Lock()
 			l.held[key] += granted - 1
 			l.mu.Unlock()
+		}
+		asking.Unlock()
+		if err != nil {
+			return err
+		}
+		if granted >= 1 {
 			return nil
 		}
 		if deadline, ok := ctx.Deadline(); ok && l.clock.Now().Add(wait).After(deadline) {
@@ -103,6 +115,18 @@ func (l *Limiter) Pause(ctx context.Context, key string, until time.Time) {
 	if _, _, err := l.spend(ctx, key, LimitFor(key), 0, until); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Str("key", key).Msg("rate budget: pause not recorded")
 	}
+}
+
+// asker is key's lock for asking the store.
+func (l *Limiter) asker(key string) *sync.Mutex {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m, ok := l.asking[key]
+	if !ok {
+		m = &sync.Mutex{}
+		l.asking[key] = m
+	}
+	return m
 }
 
 func (l *Limiter) takeHeld(key string) bool {

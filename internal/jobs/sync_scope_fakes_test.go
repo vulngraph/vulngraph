@@ -141,11 +141,14 @@ func (m *memScopeRuns) Lease(_ context.Context, runID int64, pos int, token stri
 	return u.Scopes, true, nil
 }
 
-func (m *memScopeRuns) Release(_ context.Context, runID int64, pos int, token string) error {
+func (m *memScopeRuns) Release(_ context.Context, runID int64, pos int, token, failure string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if u := m.unit(runID, pos); u != nil && u.token == token && u.State == unitRunning {
 		u.LeaseUntil = time.Time{}
+		if failure != "" {
+			u.Error = failure
+		}
 	}
 	return nil
 }
@@ -182,8 +185,7 @@ func (m *memScopeRuns) advanceLocked(ctx context.Context, jobs scopeJobs, run sc
 		return m.queueLocked(ctx, jobs, run, run.FanOut-active)
 	}
 	if active == 0 {
-		_, err := jobs.JobRetryTx(ctx, nil, run.ID)
-		return err
+		return wakeCoordinator(ctx, nil, jobs, run.ID)
 	}
 	return nil
 }
@@ -265,6 +267,7 @@ func (f *fakeScopeJobs) JobCancel(_ context.Context, id int64) (*rivertype.JobRo
 func scopeStoreContract(t *testing.T, store scopeRunStore, connectorID string, runID int64) {
 	ctx := t.Context()
 	jobs := newFakeScopeJobs()
+	jobs.states[runID] = rivertype.JobStateScheduled // the coordinator, snoozed
 	now := time.Now().Truncate(time.Microsecond)
 	run := scopeRun{ID: runID, ConnectorID: connectorID, StartedAt: now, Deadline: now.Add(time.Hour), FanOut: 2}
 	require.NoError(t, store.StartRun(ctx, run, [][]string{{"a"}, {"b"}, {"c"}}, jobs))
@@ -306,7 +309,7 @@ func scopeStoreContract(t *testing.T, store scopeRunStore, connectorID string, r
 	_, ok, err = store.Lease(ctx, runID, 1, "t4", later.Add(time.Minute), later)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.NoError(t, store.Release(ctx, runID, 1, "t4"))
+	require.NoError(t, store.Release(ctx, runID, 1, "t4", ""))
 	_, ok, err = store.Lease(ctx, runID, 1, "t5", later.Add(time.Minute), later)
 	require.NoError(t, err)
 	require.True(t, ok, "a released lease is taken at once by the retry")

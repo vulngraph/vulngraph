@@ -18515,7 +18515,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSyncScopeWorker_RetriesThenRecordsTheFailure", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_scope.go",
-		Old:  "\t\tw.release(ctx, run.ID, job.Args.Position, token)\n\t\tlogger.Warn().Err(collectErr)",
+		Old:  "\t\tw.release(ctx, run.ID, job.Args.Position, token, collectErr.Error())\n\t\tlogger.Warn().Err(collectErr)",
 		New:  "\t\tlogger.Warn().Err(collectErr)",
 		Why:  "a failed unit keeps its lease, so its retry cannot take it and the unit waits out the lease instead of retrying",
 	},
@@ -18553,6 +18553,34 @@ var mutations = []Mutation{
 		Old:  "`json:\"carry,omitempty\"`",
 		New:  "`json:\"-\"`",
 		Why:  "a scope job's collector state is dropped between its job and the run's, so Join assembles the sweep without it",
+	},
+	{
+		Guard: "TestScopeRun_ResumeAfterTheDeadlineKeepsCutUnitsCut", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "\tif !now.Before(open.Deadline) {\n\t\t// The budget has ended",
+		New:  "\tif false {\n\t\t// The budget has ended",
+		Why:  "a coordinator resumed after its budget fails the units it cut as lost, so the budget note and the budget-only cause are dropped",
+	},
+	{
+		Guard: "TestScopeRun_RetryPendingAtTheDeadlineIsAFailure", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "if u.State == unitFailed || u.Error != \"\" {",
+		New:  "if u.State == unitFailed {",
+		Why:  "a unit whose read failed and was waiting on its retry at the deadline reads as a budget cut, hiding the real cause",
+	},
+	{
+		Guard: "TestScopeRun_LastUnitNeverRevivesAFinishedCoordinator", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_repo.go",
+		Old:  "\tdefault:\n\t\treturn nil\n\t}\n\tif _, err := jobs.JobRetryTx",
+		New:  "\t}\n\tif _, err := jobs.JobRetryTx",
+		Why:  "the last unit revives a coordinator that completed or an operator cancelled, re-running its write phase",
+	},
+	{
+		Guard: "TestJoinMarksTagsUnknownInAnUnreadRegion", Pkg: "./internal/collect/aws",
+		File: "internal/collect/aws/scoped.go",
+		Old:  "\t\ttags.merge(tagsCarry{Unread: unread})\n",
+		New:  "",
+		Why:  "a bucket in a region no part read gets neither its tags nor tags_unknown, so it reads as untagged",
 	},
 }
 

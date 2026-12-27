@@ -45,9 +45,14 @@ WHERE run_id = sqlc.arg('run_id') AND position = sqlc.arg('position')
 RETURNING scopes;
 
 -- name: ReleaseScopeUnit :exec
--- A job that will retry gives its lease back, so the retry can take it.
-UPDATE sync_scope_units SET lease_until = NULL
-WHERE run_id = $1 AND position = $2 AND lease_token = $3 AND state = 'running';
+-- A job that will retry gives its lease back, so the retry can take it, and
+-- records why its attempt failed (@error, kept when empty), so a unit still
+-- waiting on its retry when the run's budget ends is read as failed.
+UPDATE sync_scope_units
+SET lease_until = NULL,
+    error = CASE WHEN sqlc.arg('error')::text = '' THEN error ELSE sqlc.arg('error')::text END
+WHERE run_id = sqlc.arg('run_id') AND position = sqlc.arg('position')
+  AND lease_token = sqlc.arg('token') AND state = 'running';
 
 -- name: FinishScopeUnit :execrows
 -- Records a unit's outcome, only for the job that still holds its lease: a

@@ -129,6 +129,9 @@ func (c *Collector) join(ctx context.Context, cfg map[string]string, parts []col
 		log.FromContext(ctx).Warn().Str("account_id", accountID).Strs("unread", unread).
 			Msg("scopes of a split sweep did not report; they are unread and nothing in them is complete")
 		swept.notStarted(unread)
+		// A bucket the global scope listed in a region no part read has no
+		// tag listing behind it: its tags are unknown, never "untagged".
+		tags.merge(tagsCarry{Unread: unread})
 	}
 
 	// Emit the cloud_account anchor node once per sync, unconditionally — not

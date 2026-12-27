@@ -18,6 +18,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/ratebudget"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // scopeJobs is the part of the River client a split sync uses: its unit jobs
@@ -179,8 +180,8 @@ func (r scopeRunRepo) Lease(ctx context.Context, runID int64, position int, toke
 	return scopes, true, nil
 }
 
-func (r scopeRunRepo) Release(ctx context.Context, runID int64, position int, token string) error {
-	if err := sqlcgen.New(r.pool).ReleaseScopeUnit(ctx, sqlcgen.ReleaseScopeUnitParams{RunID: runID, Position: int32(position), LeaseToken: token}); err != nil {
+func (r scopeRunRepo) Release(ctx context.Context, runID int64, position int, token, failure string) error {
+	if err := sqlcgen.New(r.pool).ReleaseScopeUnit(ctx, sqlcgen.ReleaseScopeUnitParams{Error: failure, RunID: runID, Position: int32(position), Token: token}); err != nil {
 		return fmt.Errorf("scopeRuns.Release: %w", err)
 	}
 	return nil
@@ -247,9 +248,31 @@ func advanceRun(ctx context.Context, tx pgx.Tx, jobs scopeJobs, run scopeRun) er
 		return queueUnits(ctx, tx, jobs, run, run.FanOut-active)
 	}
 	if active == 0 {
-		if _, err := jobs.JobRetryTx(ctx, tx, run.ID); err != nil && !errors.Is(err, river.ErrNotFound) {
-			return fmt.Errorf("wake coordinator: %w", err)
-		}
+		return wakeCoordinator(ctx, tx, jobs, run.ID)
+	}
+	return nil
+}
+
+// wakeCoordinator makes the run's waiting coordinator available now. Only a
+// waiting one: JobRetry would revive a coordinator that completed, was
+// cancelled by an operator or discarded, and re-run its write phase.
+func wakeCoordinator(ctx context.Context, tx pgx.Tx, jobs scopeJobs, id int64) error {
+	job, err := jobs.JobGet(ctx, id)
+	if errors.Is(err, river.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		// Not worth losing the unit's outcome over: the poll looks again.
+		log.FromContext(ctx).Debug().Err(err).Int64("job_id", id).Msg("sync: coordinator not woken")
+		return nil
+	}
+	switch job.State {
+	case rivertype.JobStateScheduled, rivertype.JobStateRetryable, rivertype.JobStateAvailable:
+	default:
+		return nil
+	}
+	if _, err := jobs.JobRetryTx(ctx, tx, id); err != nil && !errors.Is(err, river.ErrNotFound) {
+		return fmt.Errorf("wake coordinator: %w", err)
 	}
 	return nil
 }

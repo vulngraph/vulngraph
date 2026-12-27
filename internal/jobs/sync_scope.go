@@ -81,8 +81,10 @@ func (w *SyncScopeWorker) Work(ctx context.Context, job *river.Job[SyncScopeArgs
 		budget = run.Deadline
 	}
 	if budget.Sub(now) < minScopeBudget {
+		// Stay queued past the deadline, so the coordinator counts the unit
+		// cut by the budget (and cancels this job) rather than lost.
 		logger.Info().Time("deadline", run.Deadline).Msg("scope job started too late in its run; its scopes are left to the run's budget")
-		return nil
+		return river.JobSnooze(max(run.Deadline.Sub(now), 0) + scopePoll)
 	}
 	token := uuid.NewString()
 	scopes, ok, err := w.runs.Lease(ctx, run.ID, job.Args.Position, token, now.Add(scopeJobTimeout), now)
@@ -97,7 +99,7 @@ func (w *SyncScopeWorker) Work(ctx context.Context, job *river.Job[SyncScopeArgs
 	part, collectErr := w.collect(ctx, *run, scopes, budget)
 	jobs, err := w.jobs(ctx)
 	if err != nil {
-		w.release(ctx, run.ID, job.Args.Position, token)
+		w.release(ctx, run.ID, job.Args.Position, token, "")
 		return fmt.Errorf("SyncScopeWorker: %w", err)
 	}
 	out := unitOutcome{State: unitDone, At: w.now()}
@@ -108,11 +110,14 @@ func (w *SyncScopeWorker) Work(ctx context.Context, job *river.Job[SyncScopeArgs
 		}
 	case ctx.Err() != nil:
 		// The job itself stopped (a shutdown, a cancellation): the retry, or
-		// the run's budget cut, owns the unit.
-		w.release(ctx, run.ID, job.Args.Position, token)
+		// the run's budget cut, owns the unit. A shutdown spends no attempt.
+		w.release(ctx, run.ID, job.Args.Position, token, "")
+		if snooze := interruptedSnooze(ctx, collectErr); snooze != nil {
+			return snooze
+		}
 		return fmt.Errorf("SyncScopeWorker: %w", collectErr)
 	case !errors.Is(collectErr, collect.ErrPermanent) && job.Attempt < scopeJobAttempts:
-		w.release(ctx, run.ID, job.Args.Position, token)
+		w.release(ctx, run.ID, job.Args.Position, token, collectErr.Error())
 		logger.Warn().Err(collectErr).Int("attempt", job.Attempt).Msg("scope read failed; retrying")
 		return fmt.Errorf("SyncScopeWorker: %w", collectErr)
 	default:
@@ -120,7 +125,7 @@ func (w *SyncScopeWorker) Work(ctx context.Context, job *river.Job[SyncScopeArgs
 	}
 	recorded, err := w.runs.Finish(ctx, run.ID, job.Args.Position, token, out, jobs)
 	if err != nil {
-		w.release(ctx, run.ID, job.Args.Position, token)
+		w.release(ctx, run.ID, job.Args.Position, token, "")
 		return fmt.Errorf("SyncScopeWorker: %w", err)
 	}
 	ev := logger.Info()
@@ -163,12 +168,13 @@ func (w *SyncScopeWorker) collect(ctx context.Context, run scopeRun, scopes []st
 	return part, err
 }
 
-// release gives the unit's lease back so a retry can take it. A failure only
-// makes the retry wait for the lease to run out.
-func (w *SyncScopeWorker) release(ctx context.Context, runID int64, position int, token string) {
+// release gives the unit's lease back so a retry can take it, with why the
+// attempt failed ("" keeps what is recorded). A failure only makes the retry
+// wait for the lease to run out.
+func (w *SyncScopeWorker) release(ctx context.Context, runID int64, position int, token, failure string) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := w.runs.Release(cleanup, runID, position, token); err != nil {
+	if err := w.runs.Release(cleanup, runID, position, token, failure); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("scope job's lease not released; its retry waits for it to run out")
 	}
 }

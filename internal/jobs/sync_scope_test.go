@@ -42,6 +42,7 @@ func isSnooze(err error) bool {
 func TestScopeRun_FansOutAndFinalizes(t *testing.T) {
 	store, jobs := newMemScopeRuns(), newFakeScopeJobs()
 	split := fakeSplit{scopes: scopeNames(scopeFanOut + 3)}
+	jobs.states[testRun] = rivertype.JobStateScheduled // the coordinator, snoozed
 	t0 := time.Now()
 
 	_, err := scopeRunStep(t.Context(), store, jobs, split, nil, testConnector, testRun, t0)
@@ -332,7 +333,8 @@ func TestSyncScopeWorker_ClosedOrLateRunReadsNothing(t *testing.T) {
 	w := scopeWorker(store, jobs, split, now)
 
 	now.now = now.now.Add(scopeRunBudget - minScopeBudget/2)
-	require.NoError(t, w.Work(t.Context(), scopeJob(0, 1)))
+	require.True(t, isSnooze(w.Work(t.Context(), scopeJob(0, 1))),
+		"it stays queued past the deadline, so the coordinator reads the unit cut, not lost")
 	units, _ := store.Units(t.Context(), testRun)
 	assert.Equal(t, unitQueued, units[0].State, "too late: left to the run's budget cut")
 

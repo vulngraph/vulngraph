@@ -31,12 +31,12 @@ const osvReconcilePageLimit = 200
 // OSVQuerier resolves package versions to the advisories affecting them.
 // *osv.Client implements it; tests fake it.
 type OSVQuerier interface {
-	// QueryEach hands fn the advisories per package one bounded part at a
-	// time, each with the packages whose advisory hydration was incomplete this
-	// run (a lower bound — the reconcile must not resolve findings on those,
-	// since an absent advisory may be a transient miss rather than a
-	// withdrawal).
-	QueryEach(ctx context.Context, pkgs []osv.Package, fn func(osv.Part) error) error
+	// QueryEach hands fn each package's advisories once they are read, with
+	// whether its read was incomplete this run (a lower bound — the reconcile
+	// must not resolve findings on those, since an absent advisory may be a
+	// transient miss rather than a withdrawal). No advisory is dispatched
+	// after readBy; the packages left waiting are answered incomplete.
+	QueryEach(ctx context.Context, pkgs []osv.Package, readBy time.Time, fn func(osv.Answer) error) error
 	// Known returns the packages OSV names in any advisory at any version: an
 	// empty answer at a version is clean only for a name OSV knows.
 	Known(ctx context.Context, pkgs []osv.Package) (map[osv.Package]bool, error)
@@ -94,6 +94,7 @@ type OSVWorker struct {
 }
 
 func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
+	readBy := time.Now().Add(osvReadBudget)
 	// Nil querier: the feed is switched off (INTEL_OSV_DISABLED / OFFLINE_MODE)
 	// and the periodic is not scheduled; a stray job completes as a no-op.
 	if w.querier == nil {
@@ -298,7 +299,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		return nil
 	}
 
-	pass, err := w.queryAndRecord(ctx, pkgs, purlFor, binaryName, unsourced)
+	pass, err := w.queryAndRecord(ctx, pkgs, readBy, purlFor, binaryName, unsourced)
 	if err != nil {
 		return fmt.Errorf("Work: %w", err)
 	}
@@ -333,7 +334,6 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	logger.Info().
 		Int("scanned", len(pkgs)).
 		Int("findings", pass.findings).
-		Int("parts", pass.parts).
 		Msg("osv inventory refreshed")
 	enqueueVMVuln(ctx)
 	enqueueBaseImages(ctx)

@@ -17,7 +17,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -129,15 +128,10 @@ func (e rangeEvent) version() string {
 type Client struct {
 	client  *http.Client
 	baseURL string
-	// partAdvisories and cacheBytes size QueryEach's parts and its cross-part
-	// advisory cache: maxPartAdvisories and maxCacheBytes, lower in tests.
-	partAdvisories int
-	cacheBytes     int64
 }
 
 func NewClient() *Client {
-	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL,
-		partAdvisories: maxPartAdvisories, cacheBytes: maxCacheBytes}
+	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL}
 }
 
 // batchQuery / batchResult are the /v1/querybatch wire shapes. Results align
@@ -335,68 +329,6 @@ func (c *Client) queryBatch(ctx context.Context, queries any) ([]batchResult, er
 	return results, nil
 }
 
-// hydrate fetches each advisory once via /v1/vulns/{id} with bounded fan-out,
-// keeping only the affected[] entries its askers read (keepAffected). It
-// errors when ctx ended (a capacity deferral or shutdown): the run is over, so
-// it stops fetching and returns the cause rather than logging one failure per
-// remaining advisory. Other loss is logged and skipped, but the skipped IDs
-// are returned so callers can tell which advisories are missing (the
-// reconcile path must NOT treat a transiently-missing advisory as "withdrawn"
-// and resolve a still-valid finding).
-func (c *Client) hydrate(ctx context.Context, askers map[string][]Package) (map[string]Vuln, map[string]bool, error) {
-	logger := log.FromContext(ctx)
-	var (
-		mu     sync.Mutex
-		out    = make(map[string]Vuln, len(askers))
-		failed = map[string]bool{}
-		wg     sync.WaitGroup
-		sem    = make(chan struct{}, hydrateConcurrency)
-	)
-	for id, pkgs := range askers {
-		sem <- struct{}{}
-		if ctx.Err() != nil {
-			<-sem
-			break
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			defer func() {
-				if rec := recover(); rec != nil {
-					mu.Lock()
-					failed[id] = true
-					mu.Unlock()
-					logger.Error().Any("panic", rec).Str("osv_id", id).
-						Msg("osv hydrate panicked; advisory skipped")
-				}
-			}()
-
-			v, err := c.getVuln(ctx, id)
-			if err == nil {
-				v.affected = keepAffected(v.affected, pkgs)
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				failed[id] = true
-				if ctx.Err() == nil {
-					logger.Warn().Err(err).Str("osv_id", id).Msg("osv hydrate failed; advisory skipped")
-				}
-				return
-			}
-			out[id] = v
-		}()
-	}
-	wg.Wait()
-
-	if ctx.Err() != nil {
-		return nil, nil, fmt.Errorf("hydrate: %d of %d advisories fetched before the run ended: %w",
-			len(out), len(askers), context.Cause(ctx))
-	}
-	return out, failed, nil
-}
-
 func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/vulns/"+url.PathEscape(id), nil)
 	if err != nil {
@@ -414,6 +346,9 @@ func (c *Client) getVuln(ctx context.Context, id string) (Vuln, error) {
 	if err != nil {
 		return Vuln{}, fmt.Errorf("getVuln: %w", err)
 	}
+	// The decoder stops at the record's end; reading the rest lets an
+	// HTTP/1.1 connection be reused for the next of a pass's advisories.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if v.ID != id {
 		return Vuln{}, fmt.Errorf("getVuln: requested %q, received advisory %q", id, v.ID)
 	}

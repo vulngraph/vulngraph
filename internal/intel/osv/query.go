@@ -3,35 +3,27 @@ package osv
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
-	"maps"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-const (
-	// maxPartAdvisories bounds one QueryEach part by distinct advisories. An
-	// Ubuntu kernel source names ~10.5k, and the kernels of a fleet share
-	// nearly all of them (linux and linux-aws on 22.04 share 10,132), so a
-	// fleet's kernels fit one part and each kernel advisory is fetched once.
-	// Trimmed (keepAffected), a kernel record keeps the entries of the pass's
-	// kernels, ~30 KB decoded, so a full part is ~400 MB at worst; most
-	// advisories keep one entry and are a few KB.
-	maxPartAdvisories = 12000
-	// maxCacheBytes bounds the trimmed advisories kept for a later part that
-	// asks for them again (an advisory naming packages that sorted apart).
-	maxCacheBytes = 128 << 20
-)
-
-// Query is QueryEach's parts merged into one answer, for a caller asking about
-// a bounded package set (one image's packages). A whole-inventory pass uses
+// Query is QueryEach's answers merged into one, for a caller asking about a
+// bounded package set (one image's packages). A whole-inventory pass uses
 // QueryEach, so it never holds every advisory at once.
 func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package][]Vuln, incomplete map[Package]bool, err error) {
 	result, incomplete = map[Package][]Vuln{}, map[Package]bool{}
-	err = c.QueryEach(ctx, pkgs, func(part Part) error {
-		maps.Copy(result, part.Affected)
-		maps.Copy(incomplete, part.Incomplete)
+	err = c.QueryEach(ctx, pkgs, time.Time{}, func(a Answer) error {
+		if len(a.Vulns) > 0 {
+			result[a.Package] = a.Vulns
+		}
+		if a.Incomplete {
+			incomplete[a.Package] = true
+		}
 		return nil
 	})
 	if err != nil {
@@ -40,76 +32,77 @@ func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package]
 	return result, incomplete, nil
 }
 
-// Part is one bounded part of a QueryEach answer. Every package QueryEach was
-// asked about is in exactly one part's Packages.
-type Part struct {
-	Packages []Package
-	// Affected holds the advisories affecting each of Packages.
-	Affected map[Package][]Vuln
-	// Incomplete lists the packages of Packages for which at least one
-	// advisory ID failed to hydrate: their Affected slice is a LOWER BOUND, not
-	// authoritative, so a caller must not infer "advisory withdrawn" from an
-	// absent entry (see the OSV reconcile in internal/jobs/osv.go). A package
-	// whose ecosystem OSV does not serve is never sent — one such query fails
-	// the whole batch — and is reported incomplete with no advisories:
-	// unqueried, not clean.
-	Incomplete map[Package]bool
+// Answer is QueryEach's answer for one package.
+type Answer struct {
+	Package Package
+	// Vulns are the advisories affecting Package, each keeping only the
+	// affected[] entries Package's answer reads (trimmedFor).
+	Vulns []Vuln
+	// Incomplete reports that at least one advisory Package names was not read:
+	// Vulns is a LOWER BOUND, not authoritative, so a caller must not infer
+	// "advisory withdrawn" from an absent entry (see the OSV reconcile in
+	// internal/jobs/osv.go). A package whose ecosystem OSV does not serve is
+	// never sent — one such query fails the whole batch — and is answered
+	// incomplete with no advisories: unqueried, not clean.
+	Incomplete bool
 }
 
-// pass is one QueryEach call's state: the advisory ids of every package, who
-// asks for each id across the whole pass, and the last part that needs it.
-type pass struct {
-	pkgs       []Package
-	idsByPkg   map[Package][]string
-	askers     map[string][]int32 // id → indices into pkgs
-	lastPart   map[string]int
-	incomplete map[Package]bool
-	cache      advisoryCache
-
-	fetched, failed, cached int
+// pending is one package's answer while its advisories arrive.
+type pending struct {
+	remaining int
+	answer    Answer
 }
 
-// askersOf is every package of the pass that names id.
-func (ps *pass) askersOf(id string) []Package {
-	out := make([]Package, len(ps.askers[id]))
-	for i, idx := range ps.askers[id] {
-		out[i] = ps.pkgs[idx]
-	}
-	return out
+// fetched is one advisory read by the fetch pool: v, or err, or skipped when
+// the read deadline passed before it was dispatched.
+type fetched struct {
+	id      string
+	v       Vuln
+	err     error
+	skipped bool
 }
 
-// QueryEach resolves the advisories affecting each package and hands them to
-// fn one part at a time. It batch-queries for advisory IDs (chunked,
-// paginated), then splits the packages, sorted by name, into parts of at most
-// c.partAdvisories distinct advisories, so packages sharing advisories (a
-// fleet's kernels) share a part. Per part it hydrates each advisory once with
-// bounded fan-out, keeping only the affected[] entries the pass's packages
-// read (keepAffected), hands the part to fn and drops it. An advisory a later
-// part needs again is kept, trimmed, within c.cacheBytes.
+// QueryEach resolves the advisories affecting each package and hands fn each
+// package's Answer as soon as its last advisory is read. It batch-queries for
+// advisory IDs (chunked, paginated), then streams every distinct advisory
+// once through a pool of hydrateConcurrency fetches. Each record is matched
+// against every package that names it and kept per package trimmed to the
+// entries that package reads (trimmedFor), so the pass holds the in-flight
+// decodes plus the trimmed answers of packages not yet complete, never a
+// whole record past its match.
+//
+// Advisories are dispatched for the packages naming the fewest first, so a
+// kernel-sized package (~10-13k advisories) does not hold the rest back. Once
+// readBy passes (zero: never), no further advisory is dispatched: the
+// packages still waiting on one are answered incomplete, so the caller can
+// finish what was read and ask again for the rest.
 //
 // A single advisory failing to hydrate is logged and skipped — the feed
-// degrades rather than losing the whole refresh — but its packages are
-// reported incomplete. QueryEach errors when every fetch of the pass failed,
-// when ctx ends, or when fn errors; parts already handed to fn stay handed on.
-func (c *Client) QueryEach(ctx context.Context, pkgs []Package, fn func(Part) error) error {
+// degrades rather than losing the whole refresh — and its packages are
+// answered incomplete. QueryEach errors when every fetch of the pass failed,
+// when ctx ends (a capacity deferral or shutdown: the cause is returned and
+// nothing further is answered), or when fn errors; answers already handed to
+// fn stay handed on.
+func (c *Client) QueryEach(ctx context.Context, pkgs []Package, readBy time.Time, fn func(Answer) error) error {
+	logger := log.FromContext(ctx)
 	sorted := slices.Clone(pkgs)
 	slices.SortFunc(sorted, func(a, b Package) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Ecosystem, b.Ecosystem), cmp.Compare(a.Version, b.Version))
+		return cmp.Or(cmp.Compare(a.Ecosystem, b.Ecosystem), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
 	sorted = slices.Compact(sorted)
 
-	ps := &pass{pkgs: sorted, incomplete: map[Package]bool{}, askers: map[string][]int32{}, lastPart: map[string]int{},
-		cache: advisoryCache{max: c.cacheBytes, held: map[string]cachedVuln{}}}
+	state := make(map[Package]*pending, len(sorted))
 	queryable := make([]Package, 0, len(sorted))
 	for _, p := range sorted {
+		state[p] = &pending{answer: Answer{Package: p}}
 		if Supported(p.Ecosystem) {
 			queryable = append(queryable, p)
 		} else {
-			ps.incomplete[p] = true
+			state[p].answer.Incomplete = true
 		}
 	}
 	if skipped := len(sorted) - len(queryable); skipped > 0 {
-		log.FromContext(ctx).Warn().Int("packages", skipped).
+		logger.Warn().Int("packages", skipped).
 			Msg("osv: packages on ecosystems OSV does not serve were not queried — reported incomplete, not clean")
 	}
 
@@ -117,191 +110,180 @@ func (c *Client) QueryEach(ctx context.Context, pkgs []Package, fn func(Part) er
 	if err != nil {
 		return fmt.Errorf("QueryEach: %w", err)
 	}
-	ps.idsByPkg = idsByPkg
-	for p := range partial {
-		ps.incomplete[p] = true
-	}
-	for i, p := range sorted {
+	askers := map[string][]Package{}
+	for _, p := range sorted {
+		// An id listed twice (across pages) is one advisory to wait for.
+		slices.Sort(idsByPkg[p])
+		idsByPkg[p] = slices.Compact(idsByPkg[p])
+		state[p].answer.Incomplete = state[p].answer.Incomplete || partial[p]
+		state[p].remaining = len(idsByPkg[p])
 		for _, id := range idsByPkg[p] {
-			ps.askers[id] = append(ps.askers[id], int32(i))
+			askers[id] = append(askers[id], p)
+		}
+	}
+	// A package naming no advisory is answered now.
+	for _, p := range sorted {
+		if state[p].remaining == 0 {
+			if err := fn(state[p].answer); err != nil {
+				return fmt.Errorf("QueryEach: %w", err)
+			}
+			delete(state, p)
 		}
 	}
 
-	parts := partition(sorted, idsByPkg, c.partAdvisories)
-	for k, part := range parts {
-		for _, p := range part {
-			for _, id := range idsByPkg[p] {
-				ps.lastPart[id] = k
+	var stats struct{ fetched, failed, skipped int }
+	unique := len(askers)
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var fnErr error
+	for r := range c.fetchAll(runCtx, dispatchOrder(sorted, idsByPkg), readBy) {
+		if fnErr != nil || ctx.Err() != nil {
+			continue // drain: the pass is over
+		}
+		switch {
+		case r.skipped:
+			stats.skipped++
+		case r.err != nil:
+			stats.failed++
+			logger.Warn().Err(r.err).Str("osv_id", r.id).Msg("osv hydrate failed; advisory skipped")
+		default:
+			stats.fetched++
+		}
+		waiting := askers[r.id]
+		delete(askers, r.id) // a record is matched once, and then dropped
+		for _, p := range waiting {
+			st := state[p]
+			st.remaining--
+			match(&st.answer, r)
+			if st.remaining > 0 {
+				continue
+			}
+			delete(state, p)
+			if err := fn(st.answer); err != nil {
+				fnErr = err
+				cancel(err)
+				break
 			}
 		}
 	}
-	for k, part := range parts {
-		if err := c.answer(ctx, ps, k, part, fn); err != nil {
-			return fmt.Errorf("QueryEach: %w", err)
+	if fnErr != nil {
+		return fmt.Errorf("QueryEach: %w", fnErr)
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("QueryEach: %d of %d advisories fetched before the run ended: %w",
+			stats.fetched, unique, context.Cause(ctx))
+	}
+	// A package still waiting (the dispatch stopped short) was not read in
+	// full: it is answered incomplete, never left out of the answer.
+	for _, p := range sorted {
+		if st, ok := state[p]; ok {
+			st.answer.Incomplete = true
+			if err := fn(st.answer); err != nil {
+				return fmt.Errorf("QueryEach: %w", err)
+			}
 		}
 	}
-	log.FromContext(ctx).Info().Int("packages", len(sorted)).Int("parts", len(parts)).
-		Int("advisories", len(ps.askers)).Int("fetched", ps.fetched).Int("from_cache", ps.cached).
-		Int("failed", ps.failed).Msg("osv: advisories read")
-	if ps.failed > 0 && ps.fetched == 0 {
-		return fmt.Errorf("QueryEach: all %d advisory fetches failed", ps.failed)
+	logger.Info().Int("packages", len(sorted)).Int("advisories", unique).Int("fetched", stats.fetched).
+		Int("failed", stats.failed).Int("not_read_by_deadline", stats.skipped).Msg("osv: advisories read")
+	if stats.skipped > 0 {
+		logger.Warn().Int("advisories", stats.skipped).
+			Msg("osv: read deadline passed — packages waiting on these advisories are incomplete and asked again")
+	}
+	if stats.failed > 0 && stats.fetched == 0 {
+		return fmt.Errorf("QueryEach: all %d advisory fetches failed", stats.failed)
 	}
 	return nil
 }
 
-// partition splits sorted into consecutive parts of at most maxAdvisories
-// distinct advisories. A package naming more than maxAdvisories alone is a
-// part of its own: its advisories are matched together (Hits).
-func partition(sorted []Package, idsByPkg map[Package][]string, maxAdvisories int) [][]Package {
-	var (
-		parts [][]Package
-		part  []Package
-		seen  = map[string]bool{}
-	)
-	for _, p := range sorted {
-		added := 0
+// match applies one read advisory to a package's answer.
+func match(a *Answer, r fetched) {
+	p := a.Package
+	switch {
+	case r.skipped || r.err != nil:
+		a.Incomplete = true // an advisory this package needs was not hydrated
+	case r.v.withdrawn:
+	case targetFor(p.Ecosystem).recheck && r.v.noAffected:
+		a.Incomplete = true
+	case r.v.affectsPackage(p):
+		a.Vulns = append(a.Vulns, r.v.trimmedFor(p))
+	}
+}
+
+// dispatchOrder lists every distinct advisory id once, those of the packages
+// naming the fewest first: small packages complete early, and a kernel-sized
+// one cannot starve them before a read deadline.
+func dispatchOrder(sorted []Package, idsByPkg map[Package][]string) []string {
+	bySize := slices.Clone(sorted)
+	slices.SortStableFunc(bySize, func(a, b Package) int { return cmp.Compare(len(idsByPkg[a]), len(idsByPkg[b])) })
+	seen := map[string]bool{}
+	var order []string
+	for _, p := range bySize {
 		for _, id := range idsByPkg[p] {
 			if !seen[id] {
-				added++
+				seen[id] = true
+				order = append(order, id)
 			}
 		}
-		if len(part) > 0 && len(seen)+added > maxAdvisories {
-			parts = append(parts, part)
-			part, seen = nil, map[string]bool{}
-		}
-		part = append(part, p)
-		for _, id := range idsByPkg[p] {
-			seen[id] = true
-		}
 	}
-	if len(part) > 0 {
-		parts = append(parts, part)
-	}
-	return parts
+	return order
 }
 
-// answer reads part k's advisories (from the cache, else hydrated), matches
-// them to its packages and hands the result to fn. Advisories a later part
-// needs are cached; the cache drops each one after its last part.
-func (c *Client) answer(ctx context.Context, ps *pass, k int, part []Package, fn func(Part) error) error {
-	vulns := map[string]Vuln{}
-	toFetch := map[string][]Package{}
-	for _, p := range part {
-		for _, id := range ps.idsByPkg[p] {
-			if _, ok := vulns[id]; ok {
-				continue
+// fetchAll reads ids through hydrateConcurrency fetches and streams the
+// results; ids not dispatched before readBy come back skipped. It stops
+// dispatching once ctx ends. The channel closes once every goroutine is done.
+func (c *Client) fetchAll(ctx context.Context, ids []string, readBy time.Time) <-chan fetched {
+	logger := log.FromContext(ctx)
+	out := make(chan fetched, hydrateConcurrency)
+	work := make(chan string)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(work)
+		defer func() {
+			if rec := recover(); rec != nil {
+				logger.Error().Any("panic", rec).Msg("osv dispatch panicked; remaining advisories not read")
 			}
-			if _, ok := toFetch[id]; ok {
-				continue
-			}
-			if v, ok := ps.cache.get(id); ok {
-				vulns[id] = v
-				ps.cached++
-				continue
-			}
-			toFetch[id] = ps.askersOf(id)
-		}
-	}
-	got, lost, err := c.hydrate(ctx, toFetch)
-	if err != nil {
-		return fmt.Errorf("answer: %w", err)
-	}
-	ps.fetched, ps.failed = ps.fetched+len(got), ps.failed+len(lost)
-	for id, v := range got {
-		vulns[id] = v
-		if ps.lastPart[id] > k {
-			ps.cache.put(id, v)
-		}
-	}
-
-	out := make(map[Package][]Vuln, len(part))
-	inc := map[Package]bool{}
-	for _, pkg := range part {
-		if ps.incomplete[pkg] {
-			inc[pkg] = true
-		}
-		for _, id := range ps.idsByPkg[pkg] {
-			if v, ok := vulns[id]; ok {
-				if v.withdrawn {
-					continue
+		}()
+		for i, id := range ids {
+			if !readBy.IsZero() && time.Now().After(readBy) {
+				for _, rest := range ids[i:] {
+					out <- fetched{id: rest, skipped: true}
 				}
-				if targetFor(pkg.Ecosystem).recheck && v.noAffected {
-					inc[pkg] = true
-					continue
-				}
-				if v.affectsPackage(pkg) {
-					out[pkg] = append(out[pkg], v)
-				}
-			} else if lost[id] {
-				inc[pkg] = true // an advisory this package needs was not hydrated
+				return
+			}
+			select {
+			case work <- id:
+			case <-ctx.Done():
+				return
 			}
 		}
-	}
-	for id := range vulns {
-		if ps.lastPart[id] <= k {
-			ps.cache.drop(id)
-		}
-	}
-	if err := fn(Part{Packages: part, Affected: out, Incomplete: inc}); err != nil {
-		return fmt.Errorf("answer: %w", err)
-	}
-	return nil
-}
-
-// advisoryCache holds trimmed advisories for a later part, within max bytes
-// (vulnBytes); an advisory that does not fit is fetched again when asked.
-type advisoryCache struct {
-	max, bytes int64
-	held       map[string]cachedVuln
-}
-
-type cachedVuln struct {
-	v    Vuln
-	size int64
-}
-
-func (c *advisoryCache) get(id string) (Vuln, bool) {
-	e, ok := c.held[id]
-	return e.v, ok
-}
-
-func (c *advisoryCache) put(id string, v Vuln) {
-	size := vulnBytes(v)
-	if _, ok := c.held[id]; ok || c.bytes+size > c.max {
-		return
-	}
-	c.held[id] = cachedVuln{v: v, size: size}
-	c.bytes += size
-}
-
-func (c *advisoryCache) drop(id string) {
-	if e, ok := c.held[id]; ok {
-		delete(c.held, id)
-		c.bytes -= e.size
-	}
-}
-
-// vulnBytes estimates a decoded advisory's heap size: string bytes plus a
-// 16-byte header per string and a fixed cost per struct.
-func vulnBytes(v Vuln) int64 {
-	n := 256 + len(v.ID) + len(v.Summary) + len(v.Details)
-	for _, s := range slices.Concat(v.Aliases, v.Upstream) {
-		n += 16 + len(s)
-	}
-	for _, s := range v.scores {
-		n += 32 + len(s.Type) + len(s.Score)
-	}
-	for _, a := range v.affected {
-		n += 160 + len(a.Package.Ecosystem) + len(a.Package.Name) + len(a.EcosystemSpecific.Urgency)
-		for _, ver := range a.Versions {
-			n += 16 + len(ver)
-		}
-		for _, r := range a.Ranges {
-			n += 40 + len(r.Type)
-			for _, e := range r.Events {
-				n += 64 + len(e.Introduced) + len(e.Fixed) + len(e.LastAffected) + len(e.Limit)
+	}()
+	for range hydrateConcurrency {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range work {
+				out <- c.fetchOne(ctx, id)
 			}
-		}
+		}()
 	}
-	return int64(n)
+	go func() {
+		wg.Wait()
+		close(out)
+	}()
+	return out
+}
+
+// fetchOne reads one advisory; a panic is a failed read, not a crash.
+func (c *Client) fetchOne(ctx context.Context, id string) (r fetched) {
+	r.id = id
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.FromContext(ctx).Error().Any("panic", rec).Str("osv_id", id).Msg("osv hydrate panicked; advisory skipped")
+			r.err = errors.New("hydrate panicked")
+		}
+	}()
+	r.v, r.err = c.getVuln(ctx, id)
+	return r
 }

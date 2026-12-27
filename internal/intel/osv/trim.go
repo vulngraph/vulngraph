@@ -2,13 +2,14 @@ package osv
 
 import "slices"
 
-// keepAffected returns the affected[] entries any of the askers can read: a
+// trimmedFor is v keeping only the affected[] entries p's answer reads: a
 // decoded distro advisory lists every release × package it touches (Ubuntu
 // kernel records carry 130-258 entries and ~11k version strings), and a
 // refresh holding thousands of them whole ran a 4 GB worker out of memory.
 //
-// Every reader of affected[] looks only at entries for its own package, so the
-// kept set answers each asker exactly as the whole record would:
+// Every reader of affected[] looks only at entries for the package it is
+// asked about, so the kept set answers for p exactly as the whole record
+// would (TestTrimmedFor_AnswersAsTheWholeRecord):
 //   - p's own entries, by its name (samePackageName) in its own ecosystem or a
 //     release targetFor matches: affectsPackage, FixedVersion, distroRating
 //     and shippedUnder's own-entry walk;
@@ -16,16 +17,17 @@ import "slices"
 //     shippedUnder's "the same release ships this version under another
 //     source".
 //
-// The result is a fresh slice, so the dropped entries' version lists are not
-// kept alive by the backing array.
-func keepAffected(affected []affectedPkg, askers []Package) []affectedPkg {
+// The kept entries are a fresh slice, so the dropped entries' version lists
+// are not kept alive by the backing array.
+func (v Vuln) trimmedFor(p Package) Vuln {
 	var kept []affectedPkg
-	for _, a := range affected {
-		if slices.ContainsFunc(askers, func(p Package) bool { return readsEntry(p, a) }) {
+	for _, a := range v.affected {
+		if readsEntry(p, a) {
 			kept = append(kept, a)
 		}
 	}
-	return kept
+	v.affected = kept
+	return v
 }
 
 // readsEntry reports whether any affected[] reader asked about p looks at a.

@@ -27,7 +27,7 @@
       <nav aria-label="Main navigation">
         <a href="how-it-works.html" aria-current="page">How it works</a>
         <a href="index.html#agents">Agents</a>
-        <a href="index.html#architecture">Architecture</a>
+        <a href="index.html#start">Get started</a>
         <a href="https://docs.vulngraph.ai/">Docs</a>
         <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
       </nav>
@@ -39,6 +39,7 @@
       <p class="eyebrow">How it works</p>
       <h1 id="page-title">From a cloud API call to a fix a person approved.</h1>
       <p class="intro">Vulngraph is one Go binary with ClickHouse and Postgres. It reads your sources, joins them into one graph, scores every finding against that graph, and serves the same answers to people and agents. This page follows the data through each step.</p>
+      <p class="hero-note">This page describes <code>main</code>; some parts are not yet in a tagged release.</p>
       <ol class="toc" aria-label="On this page">
         <li><a href="#collect"><span>01</span>Collect</a></li>
         <li><a href="#correlate"><span>02</span>Correlate</a></li>
@@ -147,8 +148,8 @@
           <p>Correlation reads assets and source edges from ClickHouse and writes derived edges back next to them. A few of the rules:</p>
           <ul>
             <li><code>exposed_to_internet</code>: reachability from security groups, load balancers, firewall rules and network security groups.</li>
-            <li><code>can_assume</code>: IAM trust policies, and Kubernetes service accounts mapped to AWS roles.</li>
-            <li><code>federated_access</code>: GitHub OIDC, GKE Workload Identity, and Okta, Google or Identity Center people to cloud roles.</li>
+            <li><code>can_assume</code>: IAM trust policies (one role assuming another) and GCP service-account impersonation.</li>
+            <li><code>federated_access</code>: GitHub OIDC, EKS IRSA and GKE Workload Identity, and Okta, Google or Identity Center people to cloud roles.</li>
             <li><code>executes_as</code>: the role a Lambda, VM or container runs as.</li>
             <li><code>deploys_to</code> and <code>defined_in</code>: which repository ships which workload, and which repository builds an image.</li>
           </ul>
@@ -158,7 +159,7 @@
           <div class="diagram-box">
             <svg viewBox="0 0 400 336" role="img" aria-labelledby="co-title co-desc">
               <title id="co-title">Edges joined across sources</title>
-              <desc id="co-desc">A fictional Acme estate. The acme-web pod runs the image acme/web:1.42, which the repository acme-corp/web builds. The pod is exposed to the internet and can assume the AWS role acme-web-role, which an Okta group can also reach by federation.</desc>
+              <desc id="co-desc">A fictional Acme estate. The acme-web pod runs the image acme/web:1.42, which the repository acme-corp/web builds. The pod is exposed to the internet and runs as the AWS role acme-web-role, which an Okta user can also reach by federation.</desc>
               <defs>
                 <marker id="co-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 10 5 0 10z"/></marker>
                 <marker id="co-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow-teal" d="M0 0 10 5 0 10z"/></marker>
@@ -167,8 +168,8 @@
               <text class="d-t" x="24" y="35">Internet</text>
               <text class="d-s" x="24" y="51">sentinel node</text>
               <rect class="d-node" x="250" y="14" width="140" height="46" rx="10"/>
-              <text class="d-t" x="264" y="35">platform-admins</text>
-              <text class="d-s" x="264" y="51">Okta group</text>
+              <text class="d-t" x="264" y="35">Dana at Acme</text>
+              <text class="d-s" x="264" y="51">Okta user</text>
               <rect class="d-node" x="10" y="128" width="140" height="46" rx="10"/>
               <text class="d-t" x="24" y="149">acme-web</text>
               <text class="d-s" x="24" y="165">Kubernetes pod</text>
@@ -184,7 +185,7 @@
               <path class="d-edge-teal" d="M80 128V62" marker-end="url(#co-t)"/>
               <text class="d-m" x="88" y="106">exposed_to_internet</text>
               <path class="d-edge-teal" d="M150 151h98" marker-end="url(#co-t)"/>
-              <text class="d-m" x="200" y="143" text-anchor="middle">can_assume</text>
+              <text class="d-m" x="200" y="143" text-anchor="middle">executes_as</text>
               <path class="d-edge-teal" d="M320 60v66" marker-end="url(#co-t)"/>
               <text class="d-m" x="314" y="84" text-anchor="end">federated_access</text>
               <path class="d-edge" d="M80 174v66" marker-end="url(#co-a)"/>
@@ -235,7 +236,7 @@
               <text class="d-s" x="20" y="166">TTL deletes later</text>
             </svg>
           </div>
-          <figcaption>Each dot is a sync that saw the edge and stamped it.</figcaption>
+          <figcaption>Each dot is a sync that saw the edge and stamped it. Not to scale.</figcaption>
         </figure>
       </div>
     </section>
@@ -245,9 +246,9 @@
       <div class="split wide-figure">
         <div class="prose">
           <p><strong>Built, never edited.</strong> The engine reads the load set (nodes and fresh edges) from ClickHouse and builds an immutable snapshot. A refresh builds new arrays and swaps a pointer, so every query sees one consistent generation.</p>
-          <p><strong>Rebuilt only when it changed.</strong> After a correlate sweep, each engine compares a content digest of the load set. Nothing changed: nothing to do. Only scores changed: refresh them in place. Topology changed: rebuild.</p>
+          <p><strong>Rebuilt only when it changed.</strong> After a correlate sweep, each engine compares a content digest of the load set. Nothing changed: nothing to do. Only scores or signals changed: refresh them in place. Topology changed: rebuild.</p>
           <p><strong>Warm start.</strong> A restarted engine loads its last snapshot from disk (optionally from S3) and serves within seconds, then catches up. A snapshot from another schema version, or older than a day, is rejected and rebuilt.</p>
-          <p><strong>Replicas.</strong> On <code>main</code>, two or more engine processes can each build their own copy. They need no coordination: each polls for rebuild requests. The serve process and the other workers read them over an internal RPC, and the graph status (in the API and over MCP) reports the oldest replica&rsquo;s build, so a lagging one is never hidden.</p>
+          <p><strong>Replicas.</strong> Two or more engine processes can each build their own copy. They need no coordination: each polls for rebuild requests. The serve process and the other workers read them over an internal RPC, and the graph status (in the API and over MCP) reports the oldest replica&rsquo;s build, so a lagging one is never hidden.</p>
           <p><strong>When the engine is down,</strong> traversal reads fall back to a breadth-first walk in ClickHouse. Raw Cypher returns an error, and internet reach reads unknown.</p>
         </div>
         <figure class="diagram">
@@ -264,7 +265,7 @@
               <rect class="d-node" x="60" y="76" width="280" height="76" rx="10"/>
               <text class="d-t" x="200" y="97" text-anchor="middle">Content digest</text>
               <text class="d-s" x="200" y="115" text-anchor="middle">same → nothing to do</text>
-              <text class="d-s" x="200" y="131" text-anchor="middle">scores changed → refresh in place</text>
+              <text class="d-s" x="200" y="131" text-anchor="middle">scores or signals → refresh in place</text>
               <text class="d-s" x="200" y="147" text-anchor="middle">topology changed → rebuild</text>
               <path class="d-edge" d="M200 152v20" marker-end="url(#en-a)"/>
               <rect class="d-group" x="16" y="174" width="368" height="86" rx="12"/>
@@ -313,7 +314,7 @@
             <li><strong>Threat:</strong> CISA KEV (known exploited) and the EPSS probability.</li>
             <li><strong>Supply chain:</strong> where a vulnerable package runs: package to image to workload, or package to repository to the workloads it deploys.</li>
           </ul>
-          <p>Then a <strong>must-fix class</strong>: <code>must_fix</code> needs reachable, exploitable and a real blast radius, or an observed compromise, or a live credential leaked in a public repo. The other classes are <code>elevated</code>, <code>contained</code>, <code>controlled</code>, <code>unproven</code> and <code>routine</code>. Each finding also gets an owner and a safety class for its fix.</p>
+          <p>Then a <strong>must-fix class</strong>: <code>must_fix</code> needs reachable, exploitable and a real blast radius, or an observed compromise, or a leaked credential in a public repo that is not known to be a test key or revoked. The other classes are <code>elevated</code>, <code>contained</code>, <code>controlled</code>, <code>unproven</code> and <code>routine</code>. Each finding also gets an owner and a safety class for its fix.</p>
           <h3>A fix re-scores only what it changes</h3>
           <p>Each stored field (score, must-fix class, safety, routing and the rest) has its own logic version. A fix to one rule declares which sources, checks or finding types it can move. Only the findings in that scope are re-scored, plus the fields that read the changed one. The re-score runs on its own lane, so fresh changes never wait behind it.</p>
         </div>
@@ -397,7 +398,7 @@
         <li><div class="pair"><span class="chip chip-unk">reach unknown</span></div>Internet reach has no ClickHouse fallback. While the graph engine is down it reads unknown, not unreachable.</li>
         <li><div class="pair"><span class="chip chip-unk">not priced</span><s>not $0</s></div>Missing billing data on the Cost page reads not priced. A scoring source that errors is listed as unmeasured on the score.</li>
       </ul>
-      <p class="note">In code, each such value is paired with a <code>Known</code> flag whose zero value is the safe one, and a test checks that every comparison looks at it.</p>
+      <p class="note">In code, the fields that gate scoring and autonomy are paired with a <code>Known</code> flag whose zero value is the safe one, and a structural test checks that comparisons of those fields also read the flag.</p>
     </section>
 
     <section class="wrap section" id="mcp" aria-labelledby="mcp-title">
@@ -406,7 +407,7 @@
         <div class="prose">
           <p><strong>Same answers.</strong> MCP tools call the same services as the UI&rsquo;s API, and tests check that findings, asset lists, summaries and asset context match the REST responses.</p>
           <p><strong>Limited.</strong> An agent can be held to some tools and some cloud accounts. It can propose, ask another agent for a second opinion, and run a fix only after a person approves it.</p>
-          <p><strong>Report what is wrong.</strong> <code>report_incorrect</code> lets any signed-in person or agent flag a finding, asset or edge: the claim, the expected value and the evidence. A report is not a verdict. It changes no score, finding or suppression.</p>
+          <p><strong>Report what is wrong.</strong> <code>report_incorrect</code> lets any signed-in person, or an agent not limited to some accounts, flag a finding, asset or edge: the claim, the expected value and the evidence. A report is not a verdict. It changes no score, finding or suppression.</p>
           <p><strong>Truth cases keep it fixed.</strong> An admin verifies the report. A confirmed one can be pinned as a truth case: a probe through the same services the pages use, with the expected value. Truth cases are re-checked every 30 minutes and after each deploy. Only a passing run marks one passing; a failure reopens its report.</p>
         </div>
         <figure class="diagram">
@@ -457,9 +458,9 @@
       <div class="section-heading"><p class="eyebrow">08 · Lanes</p><h2 id="lanes-title">One image, and <code>GRAPH_LANES</code> picks the work</h2><p>Every role runs from the same image. A worker process consumes the job lanes its <code>GRAPH_LANES</code> setting names. Unset, it runs them all.</p></div>
       <div class="split">
         <div class="prose">
-          <p><strong>Why lanes.</strong> A queue is a lane, and each lane has its own fixed number of slots. So one kind of work can never starve another: a long advisory pass cannot hold up a correlate sweep, a re-score wave never takes a slot from fresh changes, and a busy decide backlog cannot block periodic work.</p>
+          <p><strong>Why lanes.</strong> A queue is a lane, and each lane has its own number of slots. So one kind of work can never starve another: a long advisory pass cannot hold up a correlate sweep, a re-score wave never takes a slot from fresh changes, and a busy decide backlog cannot block periodic work.</p>
           <p><strong>Leadership.</strong> Only a process holding every control lane can lead the job queue, which runs the schedule and rescues stuck jobs. The heavy singleton lanes, such as correlate, run one job at a time across all processes.</p>
-          <p><strong>Splitting.</strong> The default is one worker on every lane. On <code>main</code>, the Helm chart and the ECS module can add engine replicas, and you can run separate sync, enrich and respond processes yourself, each the same image with its own <code>GRAPH_LANES</code>.</p>
+          <p><strong>Splitting.</strong> The default is one worker on every lane. The Helm chart and the ECS module can add engine replicas, and you can run separate sync, enrich and respond processes yourself, each the same image with its own <code>GRAPH_LANES</code>.</p>
         </div>
         <div class="vg-table-wrap">
           <table>
@@ -484,12 +485,12 @@
           <p><code>serve</code> answers the UI, REST and MCP. One <code>worker</code> with <code>GRAPH_LANES</code> unset runs every lane and holds the graph. Compose, a VM, and the Helm and ECS defaults.</p>
         </article>
         <article>
-          <p class="label">Replicated engine · on main</p>
+          <p class="label">Replicated engine</p>
           <h3>The graph on its own</h3>
           <p>Two or more processes on <code>engine</code>, each with its own graph, warm-started from a snapshot. The worker runs <code>control,sync,enrich,respond,reenrich_bulk</code> and reads the graph over RPC.</p>
         </article>
         <article>
-          <p class="label">Split pools · on main</p>
+          <p class="label">Split pools</p>
           <h3>One process per kind of work</h3>
           <p>One <code>control</code> process, the <code>engine</code> replicas, and separate <code>sync</code>, <code>enrich</code>, <code>reenrich_bulk</code> and <code>respond</code> processes, run yourself. No Helm or ECS service per pool yet.</p>
         </article>

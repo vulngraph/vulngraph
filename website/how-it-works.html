@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <!-- The same policy as index.html; scripts/check-site.py checks every page. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="How Vulngraph works: connectors collect into ClickHouse, correlation builds one graph across sources, an in-memory engine answers reach and blast radius, every finding is scored, and nothing changes in your cloud without a person's approval.">
+  <meta name="theme-color" content="#050507">
+  <title>How Vulngraph works</title>
+  <link rel="canonical" href="https://vulngraph.ai/how-it-works.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How Vulngraph works">
+  <meta property="og:description" content="From collection to a person's approval: the pipeline, the graph engine, scoring, lanes and the agent interface, explained.">
+  <meta property="og:url" content="https://vulngraph.ai/how-it-works.html">
+  <meta property="og:image" content="https://vulngraph.ai/assets/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="topbar">
+    <header class="header wrap">
+      <a class="brand" href="./" aria-label="Vulngraph home"><img src="assets/mark.svg" width="26" height="26" alt=""><span class="wordmark">Vuln<span>graph</span></span></a>
+      <nav aria-label="Main navigation">
+        <a href="how-it-works.html" aria-current="page">How it works</a>
+        <a href="index.html#agents">Agents</a>
+        <a href="index.html#start">Get started</a>
+        <a href="https://docs.vulngraph.ai/">Docs</a>
+        <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
+      </nav>
+    </header>
+  </div>
+
+  <main id="main">
+    <section class="wrap hero" aria-labelledby="page-title">
+      <p class="eyebrow">How it works</p>
+      <h1 id="page-title">From a cloud API call to a fix a person approved.</h1>
+      <p class="intro">Vulngraph is one Go binary with ClickHouse and Postgres. It reads your sources, joins them into one graph, scores every finding against that graph, and serves the same answers to people and agents. This page follows the data through each step.</p>
+      <p class="hero-note">This page describes <code>main</code>; some parts are not yet in a tagged release.</p>
+      <ol class="toc" aria-label="On this page">
+        <li><a href="#collect"><span>01</span>Collect</a></li>
+        <li><a href="#correlate"><span>02</span>Correlate</a></li>
+        <li><a href="#engine"><span>03</span>Graph engine</a></li>
+        <li><a href="#enrich"><span>04</span>Enrich and score</a></li>
+        <li><a href="#respond"><span>05</span>Reason and respond</a></li>
+        <li><a href="#unknown"><span>06</span>Unknown is never clean</a></li>
+        <li><a href="#mcp"><span>07</span>MCP and agents</a></li>
+        <li><a href="#lanes"><span>08</span>Lanes</a></li>
+      </ol>
+    </section>
+
+    <section class="wrap section" aria-labelledby="overview-title">
+      <div class="split">
+        <div class="prose">
+          <h2 id="overview-title" class="sub">The whole pipeline</h2>
+          <p>Every step on the right is deterministic. No model is needed to collect, correlate or score.</p>
+          <p><strong>ClickHouse is the source of truth.</strong> It holds assets, every graph edge, findings and change history. Postgres holds users, connectors, proposals and the job queue.</p>
+          <p><strong>The graph engine is a projection.</strong> It is rebuilt from ClickHouse, so it never needs a backup.</p>
+          <p><strong>A person closes the loop.</strong> Reading is automatic. Changing your cloud is not.</p>
+        </div>
+        <figure class="diagram">
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 548" role="img" aria-labelledby="ov-title ov-desc">
+              <title id="ov-title">The Vulngraph pipeline</title>
+              <desc id="ov-desc">Sources feed collectors, which write to ClickHouse. Correlation adds edges, the graph engine loads them, enrichment scores findings, and the UI, REST API and MCP serve the results. A proposed change runs only after a person approves it.</desc>
+              <defs><marker id="ov-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 10 5 0 10z"/></marker></defs>
+              <g>
+                <rect class="d-node" x="40" y="6" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="27">Sources</text>
+                <text class="d-s" x="56" y="44">AWS · GCP · Azure · Oracle · GitHub · Kubernetes · Okta …</text>
+                <rect class="d-node" x="40" y="74" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="95">Collect</text>
+                <text class="d-s" x="56" y="112">on a schedule, and when a source reports a change</text>
+                <rect class="d-node-store" x="40" y="142" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="163">ClickHouse</text>
+                <text class="d-s" x="56" y="180">source of truth: assets, edges, findings, changes</text>
+                <rect class="d-node" x="40" y="210" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="231">Correlate</text>
+                <text class="d-s" x="56" y="248">rules add the edges no single source has</text>
+                <rect class="d-node-teal" x="40" y="278" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="299">Graph engine</text>
+                <text class="d-s" x="56" y="316">in memory: reach, blast radius, paths, Cypher</text>
+                <rect class="d-node" x="40" y="346" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="367">Enrich and score</text>
+                <text class="d-s" x="56" y="384">every finding, against the graph</text>
+                <rect class="d-node" x="40" y="414" width="320" height="48" rx="10"/>
+                <text class="d-t" x="56" y="435">Web UI · REST · MCP</text>
+                <text class="d-s" x="56" y="452">the same answers for people and agents</text>
+                <rect class="d-node-person" x="40" y="482" width="320" height="58" rx="10"/>
+                <text class="d-t" x="56" y="504">A person approves, then it runs once</text>
+                <text class="d-s" x="56" y="522">only read-only checks run without one</text>
+              </g>
+              <g>
+                <path class="d-edge" d="M200 54v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge" d="M200 122v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge" d="M200 190v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge" d="M200 258v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge" d="M200 326v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge" d="M200 394v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge" d="M200 462v18" marker-end="url(#ov-a)"/>
+                <path class="d-edge-stale" d="M360 511h26V30h-24" marker-end="url(#ov-a)"/>
+                <text class="d-m" x="392" y="280" transform="rotate(90 392 280)" text-anchor="middle">the next sync shows the result</text>
+              </g>
+            </svg>
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap section" id="collect" aria-labelledby="collect-title">
+      <div class="section-heading"><p class="eyebrow">01 · Collect</p><h2 id="collect-title">Connectors read your sources</h2><p>A connector reads one source with the read-only grants you give it, and writes what it finds to ClickHouse.</p></div>
+      <div class="split">
+        <div class="prose">
+          <p><strong>Sources.</strong> AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Okta, Google Workspace and Cloudflare. An AWS Organizations connector discovers the accounts and keeps one AWS connector per account. A bundled demo connector serves a fictional Acme estate with no cloud calls.</p>
+          <p><strong>On a schedule.</strong> Each connector fully re-syncs every 2 hours by default. A scheduler checks every 5 minutes which connectors are due.</p>
+          <p><strong>When something changes.</strong> A sync can start early:</p>
+          <ul>
+            <li>Each check reads the CloudTrail event history of every AWS account. A recent write brings that account&rsquo;s sync forward.</li>
+            <li>A verified GitHub webhook syncs that connector at once.</li>
+            <li>Signed change notifications from GCP, Azure, Oracle Cloud and AWS, relayed by small functions you deploy, queue an earlier sync. So can Kubernetes audit events, Okta event hooks, Google Workspace and Cloudflare, through one relay.</li>
+            <li>An EC2 security-group rule change can refresh just that one group.</li>
+          </ul>
+          <p>The schedule stays the backstop: a missed event never leaves a source unread.</p>
+          <p><strong>What is stored.</strong> Assets, the edges a source reports itself (a pod runs an image, a repo depends on a package), findings, and an append-only log of every field change.</p>
+        </div>
+        <div class="vg-table-wrap">
+          <table>
+            <thead><tr><th scope="col">Trigger</th><th scope="col">What it does</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">periodic</th><td>A full sync when the connector is due</td></tr>
+              <tr><th scope="row">cloudtrail</th><td>An AWS write since the last read brings the sync forward</td></tr>
+              <tr><th scope="row">webhook</th><td>A GitHub event or a signed change hint queues a sync</td></tr>
+              <tr><th scope="row">manual</th><td>An admin runs a sync from the UI or API</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <nav class="links" aria-label="Collection documentation"><a href="https://docs.vulngraph.ai/architecture/#1-collect-inventory-and-change-history">Collection in the docs</a><a href="https://docs.vulngraph.ai/connector-change-events/">Change notifications</a><a href="https://docs.vulngraph.ai/capabilities/">What each connector reads</a></nav>
+    </section>
+
+    <section class="wrap section" id="correlate" aria-labelledby="correlate-title">
+      <div class="section-heading"><p class="eyebrow">02 · Correlate</p><h2 id="correlate-title">One graph across every source</h2><p>No single source knows that a GitHub repository builds the image a Kubernetes pod runs, or that the pod can act as an AWS role. Correlation rules work that out.</p></div>
+      <div class="split wide-figure">
+        <div class="prose">
+          <p>Correlation reads assets and source edges from ClickHouse and writes derived edges back next to them. A few of the rules:</p>
+          <ul>
+            <li><code>exposed_to_internet</code>: reachability from security groups, load balancers, firewall rules and network security groups.</li>
+            <li><code>can_assume</code>: IAM trust policies (one role assuming another) and GCP service-account impersonation.</li>
+            <li><code>federated_access</code>: GitHub OIDC, EKS IRSA and GKE Workload Identity, and Okta, Google or Identity Center people to cloud roles.</li>
+            <li><code>executes_as</code>: the role a Lambda, VM or container runs as.</li>
+            <li><code>deploys_to</code> and <code>defined_in</code>: which repository ships which workload, and which repository builds an image.</li>
+          </ul>
+          <p>A full sweep runs every 30 minutes. Between sweeps, the assets a sync changed are batched into a partial correlate, so a change reaches the graph without waiting for the next sweep.</p>
+        </div>
+        <figure class="diagram">
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 336" role="img" aria-labelledby="co-title co-desc">
+              <title id="co-title">Edges joined across sources</title>
+              <desc id="co-desc">A fictional Acme estate. The acme-web pod runs the image acme/web:1.42, which the repository acme-corp/web builds. The pod is exposed to the internet and runs as the AWS role acme-web-role, which an Okta user can also reach by federation.</desc>
+              <defs>
+                <marker id="co-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 10 5 0 10z"/></marker>
+                <marker id="co-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow-teal" d="M0 0 10 5 0 10z"/></marker>
+              </defs>
+              <rect class="d-node-crit" x="10" y="14" width="140" height="46" rx="10"/>
+              <text class="d-t" x="24" y="35">Internet</text>
+              <text class="d-s" x="24" y="51">sentinel node</text>
+              <rect class="d-node" x="250" y="14" width="140" height="46" rx="10"/>
+              <text class="d-t" x="264" y="35">Dana at Acme</text>
+              <text class="d-s" x="264" y="51">Okta user</text>
+              <rect class="d-node" x="10" y="128" width="140" height="46" rx="10"/>
+              <text class="d-t" x="24" y="149">acme-web</text>
+              <text class="d-s" x="24" y="165">Kubernetes pod</text>
+              <rect class="d-node" x="250" y="128" width="140" height="46" rx="10"/>
+              <text class="d-t" x="264" y="149">acme-web-role</text>
+              <text class="d-s" x="264" y="165">AWS IAM role</text>
+              <rect class="d-node" x="10" y="242" width="140" height="46" rx="10"/>
+              <text class="d-t" x="24" y="263">acme/web:1.42</text>
+              <text class="d-s" x="24" y="279">container image</text>
+              <rect class="d-node" x="250" y="242" width="140" height="46" rx="10"/>
+              <text class="d-t" x="264" y="263">acme-corp/web</text>
+              <text class="d-s" x="264" y="279">GitHub repository</text>
+              <path class="d-edge-teal" d="M80 128V62" marker-end="url(#co-t)"/>
+              <text class="d-m" x="88" y="106">exposed_to_internet</text>
+              <path class="d-edge-teal" d="M150 151h98" marker-end="url(#co-t)"/>
+              <text class="d-m" x="200" y="143" text-anchor="middle">executes_as</text>
+              <path class="d-edge-teal" d="M320 60v66" marker-end="url(#co-t)"/>
+              <text class="d-m" x="314" y="84" text-anchor="end">federated_access</text>
+              <path class="d-edge" d="M80 174v66" marker-end="url(#co-a)"/>
+              <text class="d-m" x="88" y="213">runs_image</text>
+              <path class="d-edge-teal" d="M150 265h98" marker-end="url(#co-t)"/>
+              <text class="d-m" x="200" y="257" text-anchor="middle">defined_in</text>
+              <circle class="d-dot" cx="16" cy="318" r="4"/>
+              <text class="d-s" x="26" y="322">reported by a source</text>
+              <circle class="d-dot-teal" cx="196" cy="318" r="4"/>
+              <text class="d-s" x="206" y="322">derived by correlation</text>
+            </svg>
+          </div>
+          <figcaption>Fictional Acme names. Teal edges are derived; grey edges come straight from a source.</figcaption>
+        </figure>
+      </div>
+
+      <h3 class="sub" id="freshness">Freshness: re-stamp, then age out</h3>
+      <div class="split wide-figure">
+        <div class="prose">
+          <p>Every edge row carries the time it was last seen. Each sync and each correlate sweep re-stamps the edges that are still true.</p>
+          <p>Readers only use edges stamped in the last 48 hours. An edge nobody re-stamps drops out of every query, and ClickHouse removes the row after 30 days. Old topology does not come back.</p>
+          <p>A sync does not need to prove an edge is gone. Some edges are removed straight away: when a collector reports an edge set it read completely, when an asset is retired, when an internet exposure is retracted, and when an admin purges a connector.</p>
+        </div>
+        <figure class="diagram">
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 236" role="img" aria-labelledby="fr-title fr-desc">
+              <title id="fr-title">How an edge ages out</title>
+              <desc id="fr-desc">Four syncs over time. A live edge is re-stamped by every sync and stays in the graph. An edge that stopped being seen after the second sync falls outside the 48-hour read window, so readers skip it, and the TTL later deletes the row.</desc>
+              <rect class="d-node-store" x="196" y="14" width="190" height="168" rx="8"/>
+              <text class="d-m d-teal" x="206" y="32">read window: last 48 hours</text>
+              <path class="d-edge" d="M20 196h366"/>
+              <g>
+                <circle class="d-dot" cx="60" cy="196" r="3"/><text class="d-m" x="60" y="214" text-anchor="middle">sync 1</text>
+                <circle class="d-dot" cx="140" cy="196" r="3"/><text class="d-m" x="140" y="214" text-anchor="middle">sync 2</text>
+                <circle class="d-dot" cx="230" cy="196" r="3"/><text class="d-m" x="230" y="214" text-anchor="middle">sync 3</text>
+                <circle class="d-dot" cx="320" cy="196" r="3"/><text class="d-m" x="320" y="214" text-anchor="middle">sync 4</text>
+                <text class="d-m" x="386" y="230" text-anchor="end">now</text>
+              </g>
+              <text class="d-t" x="20" y="64">pod → image 1.42</text>
+              <path class="d-edge-teal" d="M60 80H320"/>
+              <circle class="d-dot-teal" cx="60" cy="80" r="5"/><circle class="d-dot-teal" cx="140" cy="80" r="5"/><circle class="d-dot-teal" cx="230" cy="80" r="5"/><circle class="d-dot-teal" cx="320" cy="80" r="5"/>
+              <text class="d-s d-teal" x="330" y="84">live</text>
+              <text class="d-t" x="20" y="128">pod → image 1.41</text>
+              <path class="d-edge" d="M60 144H140"/>
+              <path class="d-edge-stale" d="M140 144H320"/>
+              <circle class="d-dot" cx="60" cy="144" r="5"/><circle class="d-dot" cx="140" cy="144" r="5"/>
+              <text class="d-s" x="206" y="166">not re-stamped: readers skip it</text>
+              <text class="d-s" x="20" y="166">TTL deletes later</text>
+            </svg>
+          </div>
+          <figcaption>Each dot is a sync that saw the edge and stamped it. Not to scale.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap section" id="engine" aria-labelledby="engine-title">
+      <div class="section-heading"><p class="eyebrow">03 · Graph engine</p><h2 id="engine-title">An in-memory graph, rebuilt from ClickHouse</h2><p>Multi-hop questions are slow as SQL joins. So the worker loads the graph into memory, in a first-party Go engine with no native library, and answers them there.</p></div>
+      <div class="split wide-figure">
+        <div class="prose">
+          <p><strong>Built, never edited.</strong> The engine reads the load set (nodes and fresh edges) from ClickHouse and builds an immutable snapshot. A refresh builds new arrays and swaps a pointer, so every query sees one consistent generation.</p>
+          <p><strong>Rebuilt only when it changed.</strong> After a correlate sweep, each engine compares a content digest of the load set. Nothing changed: nothing to do. Only scores or signals changed: refresh them in place. Topology changed: rebuild.</p>
+          <p><strong>Warm start.</strong> A restarted engine loads its last snapshot from disk (optionally from S3) and serves within seconds, then catches up. A snapshot from another schema version, or older than a day, is rejected and rebuilt.</p>
+          <p><strong>Replicas.</strong> Two or more engine processes can each build their own copy. They need no coordination: each polls for rebuild requests. The serve process and the other workers read them over an internal RPC, and the graph status (in the API and over MCP) reports the oldest replica&rsquo;s build, so a lagging one is never hidden.</p>
+          <p><strong>When the engine is down,</strong> traversal reads fall back to a breadth-first walk in ClickHouse. Raw Cypher returns an error, and internet reach reads unknown.</p>
+        </div>
+        <figure class="diagram">
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 356" role="img" aria-labelledby="en-title en-desc">
+              <title id="en-title">The graph engine</title>
+              <desc id="en-desc">ClickHouse supplies the load set. A content digest decides whether to do nothing, refresh scores in place or rebuild. Engine replicas each hold their own copy. A snapshot on disk or S3 warm-starts a replica, and serve and the workers read the engines over an internal RPC.</desc>
+              <defs><marker id="en-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 10 5 0 10z"/></marker></defs>
+              <rect class="d-node-store" x="100" y="8" width="200" height="46" rx="10"/>
+              <text class="d-t" x="200" y="29" text-anchor="middle">ClickHouse</text>
+              <text class="d-s" x="200" y="45" text-anchor="middle">nodes and fresh edges</text>
+              <path class="d-edge" d="M200 54v20" marker-end="url(#en-a)"/>
+              <text class="d-m" x="208" y="68">load set</text>
+              <rect class="d-node" x="60" y="76" width="280" height="76" rx="10"/>
+              <text class="d-t" x="200" y="97" text-anchor="middle">Content digest</text>
+              <text class="d-s" x="200" y="115" text-anchor="middle">same → nothing to do</text>
+              <text class="d-s" x="200" y="131" text-anchor="middle">scores or signals → refresh in place</text>
+              <text class="d-s" x="200" y="147" text-anchor="middle">topology changed → rebuild</text>
+              <path class="d-edge" d="M200 152v20" marker-end="url(#en-a)"/>
+              <rect class="d-group" x="16" y="174" width="368" height="86" rx="12"/>
+              <text class="d-m" x="28" y="190">engine replicas, each with its own copy</text>
+              <rect class="d-node-teal" x="30" y="198" width="160" height="50" rx="10"/>
+              <text class="d-t" x="44" y="219">engine 1</text>
+              <text class="d-m" x="44" y="237">generation 41</text>
+              <rect class="d-node-teal" x="210" y="198" width="160" height="50" rx="10"/>
+              <text class="d-t" x="224" y="219">engine 2</text>
+              <text class="d-m" x="224" y="237">generation 41</text>
+              <rect class="d-node" x="30" y="292" width="160" height="56" rx="10"/>
+              <text class="d-t" x="44" y="314">Snapshot</text>
+              <text class="d-s" x="44" y="332">disk, optionally S3</text>
+              <path class="d-edge" d="M110 292v-30" marker-end="url(#en-a)"/>
+              <text class="d-m" x="116" y="282">warm start</text>
+              <rect class="d-node" x="210" y="292" width="160" height="56" rx="10"/>
+              <text class="d-t" x="224" y="314">serve · workers</text>
+              <text class="d-s" x="224" y="332">internal RPC</text>
+              <path class="d-edge" d="M290 292v-30" marker-end="url(#en-a)"/>
+              <text class="d-m" x="296" y="282">reads</text>
+            </svg>
+          </div>
+          <figcaption>One engine inside the worker is the default. Replicas are optional.</figcaption>
+        </figure>
+      </div>
+
+      <h3 class="sub">What the engine answers</h3>
+      <div class="cards four">
+        <article><p class="label">Blast radius</p><h3>What a compromise touches</h3><p>A walk outward from a resource over the edges an attacker can use. Where the walk passes an AWS role or user, the count is a lower bound and reads &ldquo;at least N&rdquo;.</p></article>
+        <article><p class="label">Internet reach</p><h3>How many hops from the internet</h3><p>A hop-count search from the internet node, up to 3 hops. &ldquo;Not reachable&rdquo; and &ldquo;not known&rdquo; are different answers.</p></article>
+        <article><p class="label">Attack paths</p><h3>How an attacker gets there</h3><p>Shipped queries such as <code>attack_path_check</code> find the shortest attacker path of up to 4 hops. Risk spreads to neighbours as a score on each node, decaying with every hop.</p></article>
+        <article><p class="label">Cypher</p><h3>Your own questions, read-only</h3><p>A hand-written parser whose grammar has no write clauses, so a query cannot change the graph. Variable-length paths stop at 6 hops.</p></article>
+      </div>
+      <nav class="links" aria-label="Graph engine documentation"><a href="https://docs.vulngraph.ai/architecture-scaling/#replicated-engine">Replicated engine</a><a href="https://docs.vulngraph.ai/queries/">Cypher and shipped queries</a><a href="https://docs.vulngraph.ai/graph-schema/">Graph schema</a></nav>
+    </section>
+
+    <section class="wrap section" id="enrich" aria-labelledby="enrich-title">
+      <div class="section-heading"><p class="eyebrow">04 · Enrich and score</p><h2 id="enrich-title">Every finding, scored against the graph</h2><p>A scanner&rsquo;s severity says how bad a bug is in general. Enrichment asks how bad it is here: can it be reached, is it exploited, and what does it touch.</p></div>
+      <div class="split">
+        <div class="prose">
+          <p>Each finding gets a score from 0 to 100 and a band: <code>page</code>, <code>high</code>, <code>pipeline</code> or <code>monitor</code>. The score adds up factors, each one stored with the finding so you can see why:</p>
+          <ul>
+            <li><strong>Exposure and reach:</strong> internet exposure (observed or possible) and the hops from the internet.</li>
+            <li><strong>Blast radius:</strong> what the resource can reach, and attack paths through it.</li>
+            <li><strong>Identity:</strong> privilege escalation, proven or unknown, and the kind of principal involved.</li>
+            <li><strong>Threat:</strong> CISA KEV (known exploited) and the EPSS probability.</li>
+            <li><strong>Supply chain:</strong> where a vulnerable package runs: package to image to workload, or package to repository to the workloads it deploys.</li>
+          </ul>
+          <p>Then a <strong>must-fix class</strong>: <code>must_fix</code> needs reachable, exploitable and a real blast radius, or an observed compromise, or a leaked credential in a public repo that is not known to be a test key or revoked. The other classes are <code>elevated</code>, <code>contained</code>, <code>controlled</code>, <code>unproven</code> and <code>routine</code>. Each finding also gets an owner and a safety class for its fix.</p>
+          <h3>A fix re-scores only what it changes</h3>
+          <p>Each stored field (score, must-fix class, safety, routing and the rest) has its own logic version. A fix to one rule declares which sources, checks or finding types it can move. Only the findings in that scope are re-scored, plus the fields that read the changed one. The re-score runs on its own lane, so fresh changes never wait behind it.</p>
+        </div>
+        <figure class="finding" aria-labelledby="finding-cap">
+          <div class="finding-head"><span class="chip chip-crit">page</span><b>Known-exploited CVE in libexample on acme-web</b><span class="finding-score">score 88</span></div>
+          <dl>
+            <div><dt>Internet exposure</dt><dd><span class="chip chip-high">observed</span>2 hops from the internet</dd></div>
+            <div><dt>Blast radius</dt><dd><span class="chip chip-info">at least 14</span>through acme-web-role</dd></div>
+            <div><dt>Escalation</dt><dd><span class="chip chip-crit">proven</span>acme-web-role</dd></div>
+            <div><dt>Threat</dt><dd><span class="chip chip-crit">KEV</span><span class="chip chip-med">EPSS high</span></dd></div>
+            <div><dt>Supply chain</dt><dd>libexample in acme/web:1.42, built by acme-corp/web</dd></div>
+            <div><dt>Must-fix class</dt><dd><span class="chip chip-crit">must_fix</span>reachable, exploitable, real blast radius</dd></div>
+            <div><dt>Owner</dt><dd>team-web, from CODEOWNERS</dd></div>
+          </dl>
+          <figcaption id="finding-cap">An illustrative finding on fictional Acme data, laid out like the app&rsquo;s finding page.</figcaption>
+        </figure>
+      </div>
+      <nav class="links" aria-label="Scoring documentation"><a href="https://docs.vulngraph.ai/architecture/#2-correlate-inventory-into-graph-structure">Scoring in the docs</a><a href="https://docs.vulngraph.ai/architecture-scaling/#logic-re-scores-are-budgeted">Logic re-scores</a></nav>
+    </section>
+
+    <section class="wrap section" id="respond" aria-labelledby="respond-title">
+      <div class="section-heading"><p class="eyebrow">05 · Reason and respond</p><h2 id="respond-title">Proposed with evidence, approved by a person</h2><p>Vulngraph never remediates on its own (ADR 087). It can propose a change and explain it. Only a person can say yes.</p></div>
+      <div class="split wide-figure">
+        <div class="prose">
+          <p><strong>LLM reasoning is optional.</strong> Without a provider, everything above still runs: findings are collected, correlated and scored, just not reasoned about.</p>
+          <p><strong>A proposal carries its evidence.</strong> With a provider configured, the respond step reads a finding&rsquo;s context and proposes a plan: the action, a summary and the reasoning. It comes with the fix steps, a rollback, the equivalent CLI command and the must-fix evidence. An agent can also propose a fix over MCP.</p>
+          <p><strong>Read-only runs, changes wait.</strong> Only <code>observe</code> actions, which change nothing, run without a person. Every state-changing action waits for an approval, and is built only from the UI, the API or an approved MCP request.</p>
+          <p><strong>Sometimes two people.</strong> A destructive action, and any request over MCP or an API key, needs a grant from a second admin, bound to the exact plan. An agent&rsquo;s proposal is approved by someone other than its owner, and runs once.</p>
+          <p><strong>Scoped credentials.</strong> On AWS the executor mints a 15-minute session that allows only that action on that resource. The next sync shows whether it worked.</p>
+        </div>
+        <figure class="diagram">
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 392" role="img" aria-labelledby="re-title re-desc">
+              <title id="re-title">From finding to approved change</title>
+              <desc id="re-desc">A finding and its evidence lead to a proposal from reasoning, an agent or a person. A read-only observe action runs without a person. A state-changing action waits until a person approves it, then the executor runs it once with scoped credentials, and the next sync shows the result.</desc>
+              <defs><marker id="re-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 10 5 0 10z"/></marker></defs>
+              <rect class="d-node" x="60" y="8" width="280" height="46" rx="10"/>
+              <text class="d-t" x="200" y="29" text-anchor="middle">Finding and its evidence</text>
+              <text class="d-s" x="200" y="45" text-anchor="middle">score, paths, blast radius, owner</text>
+              <path class="d-edge" d="M200 54v18" marker-end="url(#re-a)"/>
+              <rect class="d-node" x="60" y="74" width="280" height="46" rx="10"/>
+              <text class="d-t" x="200" y="95" text-anchor="middle">Proposal</text>
+              <text class="d-s" x="200" y="111" text-anchor="middle">from reasoning, an agent or a person</text>
+              <path class="d-edge" d="M150 120l-50 30" marker-end="url(#re-a)"/>
+              <path class="d-edge" d="M250 120l50 30" marker-end="url(#re-a)"/>
+              <rect class="d-node-teal" x="16" y="152" width="170" height="60" rx="10"/>
+              <text class="d-t" x="30" y="174">observe</text>
+              <text class="d-s" x="30" y="191">read-only: runs</text>
+              <text class="d-s" x="30" y="205">without a person</text>
+              <rect class="d-node" x="214" y="152" width="170" height="60" rx="10"/>
+              <text class="d-t" x="228" y="174">state-changing</text>
+              <text class="d-s" x="228" y="191">waits on the</text>
+              <text class="d-s" x="228" y="205">Decisions page</text>
+              <path class="d-edge" d="M299 212v20" marker-end="url(#re-a)"/>
+              <rect class="d-node-person" x="134" y="234" width="250" height="60" rx="10"/>
+              <text class="d-t" x="148" y="256">A person approves</text>
+              <text class="d-s" x="148" y="273">a second admin for destructive,</text>
+              <text class="d-s" x="148" y="287">MCP and API-key requests</text>
+              <path class="d-edge" d="M299 294v20" marker-end="url(#re-a)"/>
+              <rect class="d-node" x="134" y="316" width="250" height="68" rx="10"/>
+              <text class="d-t" x="148" y="338">Executor runs it once</text>
+              <text class="d-s" x="148" y="355">rechecks the approval, scoped</text>
+              <text class="d-s" x="148" y="369">credentials, audit log</text>
+              <path class="d-edge-stale" d="M134 350H8V31h50" marker-end="url(#re-a)"/>
+              <text class="d-m" x="16" y="300">next sync</text>
+              <text class="d-m" x="16" y="314">shows it</text>
+            </svg>
+          </div>
+        </figure>
+      </div>
+      <nav class="links" aria-label="Response documentation"><a href="https://docs.vulngraph.ai/architecture/#3-decide-reason-in-context-a-person-approves">Decide and approve</a><a href="https://docs.vulngraph.ai/llm-providers/">LLM providers</a><a href="https://github.com/vulngraph/vulngraph/blob/main/docs/adr/087-no-autonomous-remediation.md">ADR 087</a></nav>
+    </section>
+
+    <section class="wrap section" id="unknown" aria-labelledby="unknown-title">
+      <div class="section-heading"><p class="eyebrow">06 · Unknown is never clean</p><h2 id="unknown-title">Missing data reads as unknown, never as safe</h2><p>A zero that means &ldquo;we could not look&rdquo; is the most dangerous number on a security page. Vulngraph keeps the two apart, and the app shows unknown in its own style: indigo, dashed and hatched, never grey or green.</p></div>
+      <ul class="unknowns">
+        <li><div class="pair"><span class="chip chip-unk">unmeasured</span><s>not 0</s></div>A blast radius whose walk failed, or that no current correlation sweep covers, says so. It never reads as &ldquo;touches nothing&rdquo;.</li>
+        <li><div class="pair"><span class="chip chip-info">at least 14</span><s>not 14</s></div>A walk through an AWS role or user only counts a floor of what the role can reach, and says it is a lower bound.</li>
+        <li><div class="pair"><span class="chip chip-high">possible</span><span class="chip chip-crit">observed</span></div>Internet exposure reads possible until something confirms it. An exposure that was never read adds nothing; it does not read as none.</li>
+        <li><div class="pair"><span class="chip chip-ok">contained</span></div>Needs a measured no: reach is known and a sweep read the current resource and found no internet path. A truncated walk never earns it.</li>
+        <li><div class="pair"><span class="chip chip-unk">reach unknown</span></div>Internet reach has no ClickHouse fallback. While the graph engine is down it reads unknown, not unreachable.</li>
+        <li><div class="pair"><span class="chip chip-unk">not priced</span><s>not $0</s></div>Missing billing data on the Cost page reads not priced. A scoring source that errors is listed as unmeasured on the score.</li>
+      </ul>
+      <p class="note">In code, the fields that gate scoring and autonomy are paired with a <code>Known</code> flag whose zero value is the safe one, and a structural test checks that comparisons of those fields also read the flag.</p>
+    </section>
+
+    <section class="wrap section" id="mcp" aria-labelledby="mcp-title">
+      <div class="section-heading"><p class="eyebrow">07 · MCP and agents</p><h2 id="mcp-title">The same answers, and a way to say they are wrong</h2><p>Agents connect to one MCP endpoint. They get the evidence people see, never your cloud credentials.</p></div>
+      <div class="split wide-figure">
+        <div class="prose">
+          <p><strong>Same answers.</strong> MCP tools call the same services as the UI&rsquo;s API, and tests check that findings, asset lists, summaries and asset context match the REST responses.</p>
+          <p><strong>Limited.</strong> An agent can be held to some tools and some cloud accounts. It can propose, ask another agent for a second opinion, and run a fix only after a person approves it.</p>
+          <p><strong>Report what is wrong.</strong> <code>report_incorrect</code> lets any signed-in person, or an agent not limited to some accounts, flag a finding, asset or edge: the claim, the expected value and the evidence. A report is not a verdict. It changes no score, finding or suppression.</p>
+          <p><strong>Truth cases keep it fixed.</strong> An admin verifies the report. A confirmed one can be pinned as a truth case: a probe through the same services the pages use, with the expected value. Truth cases are re-checked every 30 minutes and after each deploy. Only a passing run marks one passing; a failure reopens its report.</p>
+        </div>
+        <figure class="diagram">
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 340" role="img" aria-labelledby="mc-title mc-desc">
+              <title id="mc-title">One service layer, and the correctness loop</title>
+              <desc id="mc-desc">The web UI and REST API and the MCP endpoint call the same services. A report filed with report_incorrect is verified by an admin, pinned as a truth case, and re-checked on a schedule and after deploys; a failing re-check reopens the report.</desc>
+              <defs><marker id="mc-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-arrow" d="M0 0 10 5 0 10z"/></marker></defs>
+              <rect class="d-node-teal" x="100" y="8" width="200" height="46" rx="10"/>
+              <text class="d-t" x="200" y="29" text-anchor="middle">Services</text>
+              <text class="d-s" x="200" y="45" text-anchor="middle">one code path</text>
+              <path class="d-edge" d="M150 54l-40 30" marker-end="url(#mc-a)"/>
+              <path class="d-edge" d="M250 54l40 30" marker-end="url(#mc-a)"/>
+              <rect class="d-node" x="20" y="86" width="160" height="46" rx="10"/>
+              <text class="d-t" x="34" y="107">Web UI · REST</text>
+              <text class="d-s" x="34" y="123">people</text>
+              <rect class="d-node" x="220" y="86" width="160" height="46" rx="10"/>
+              <text class="d-t" x="234" y="107">MCP endpoint</text>
+              <text class="d-s" x="234" y="123">agents</text>
+              <rect class="d-group" x="8" y="152" width="384" height="180" rx="12"/>
+              <text class="d-m" x="20" y="170">correctness loop</text>
+              <path class="d-edge" d="M300 132v46" marker-end="url(#mc-a)"/>
+              <rect class="d-node" x="220" y="180" width="160" height="56" rx="10"/>
+              <text class="d-t" x="234" y="202">report_incorrect</text>
+              <text class="d-s" x="234" y="220">claim, expected, evidence</text>
+              <path class="d-edge" d="M220 208h-38" marker-end="url(#mc-a)"/>
+              <rect class="d-node-person" x="20" y="180" width="160" height="56" rx="10"/>
+              <text class="d-t" x="34" y="202">Admin verifies</text>
+              <text class="d-s" x="34" y="220">confirmed or refuted</text>
+              <path class="d-edge" d="M100 236v26" marker-end="url(#mc-a)"/>
+              <rect class="d-node" x="20" y="264" width="160" height="56" rx="10"/>
+              <text class="d-t" x="34" y="286">Truth case</text>
+              <text class="d-s" x="34" y="304">probe + expected value</text>
+              <path class="d-edge" d="M180 292h38" marker-end="url(#mc-a)"/>
+              <rect class="d-node" x="220" y="264" width="160" height="56" rx="10"/>
+              <text class="d-t" x="234" y="286">Re-check</text>
+              <text class="d-s" x="234" y="304">every 30 min, after deploys</text>
+              <path class="d-edge-stale" d="M300 264c0-12-60-12-110-30" marker-end="url(#mc-a)"/>
+              <text class="d-m" x="244" y="252">fails: reopens</text>
+            </svg>
+          </div>
+        </figure>
+      </div>
+      <nav class="links" aria-label="Agent documentation"><a href="https://docs.vulngraph.ai/agent-access/">Agent access</a><a href="https://docs.vulngraph.ai/correctness/">Correctness reports and truth cases</a></nav>
+    </section>
+
+    <section class="wrap section" id="lanes" aria-labelledby="lanes-title">
+      <div class="section-heading"><p class="eyebrow">08 · Lanes</p><h2 id="lanes-title">One image, and <code>GRAPH_LANES</code> picks the work</h2><p>Every role runs from the same image. A worker process consumes the job lanes its <code>GRAPH_LANES</code> setting names. Unset, it runs them all.</p></div>
+      <div class="split">
+        <div class="prose">
+          <p><strong>Why lanes.</strong> A queue is a lane, and each lane has its own number of slots. So one kind of work can never starve another: a long advisory pass cannot hold up a correlate sweep, a re-score wave never takes a slot from fresh changes, and a busy decide backlog cannot block periodic work.</p>
+          <p><strong>Leadership.</strong> Only a process holding every control lane can lead the job queue, which runs the schedule and rescues stuck jobs. The heavy singleton lanes, such as correlate, run one job at a time across all processes.</p>
+          <p><strong>Splitting.</strong> The default is one worker on every lane. The Helm chart and the ECS module can add engine replicas, and you can run separate sync, enrich and respond processes yourself, each the same image with its own <code>GRAPH_LANES</code>.</p>
+        </div>
+        <div class="vg-table-wrap">
+          <table>
+            <thead><tr><th scope="col">Preset</th><th scope="col">Work</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">control</th><td>Every lane no other preset names: correlate, drift, alerts, feeds, truth re-checks, cost, maintenance and the rest</td></tr>
+              <tr><th scope="row">sync</th><td>Connector syncs, plus the advisories lane: OSV and distro advisory refreshes</td></tr>
+              <tr><th scope="row">enrich</th><td>Change-driven enrichment and scoring</td></tr>
+              <tr><th scope="row">reenrich_bulk</th><td>A logic re-score wave, kept off the enrich lane</td></tr>
+              <tr><th scope="row">respond</th><td>Decisions: reasoning and proposals</td></tr>
+              <tr><th scope="row">engine</th><td>The graph engine: rebuilds and saved-query detections</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <h3 class="sub">From one process to separate services</h3>
+      <div class="cards">
+        <article>
+          <p class="label">One process · the default</p>
+          <h3>Everything in one worker</h3>
+          <p><code>serve</code> answers the UI, REST and MCP. One <code>worker</code> with <code>GRAPH_LANES</code> unset runs every lane and holds the graph. Compose, a VM, and the Helm and ECS defaults.</p>
+        </article>
+        <article>
+          <p class="label">Replicated engine</p>
+          <h3>The graph on its own</h3>
+          <p>Two or more processes on <code>engine</code>, each with its own graph, warm-started from a snapshot. The worker runs <code>control,sync,enrich,respond,reenrich_bulk</code> and reads the graph over RPC.</p>
+        </article>
+        <article>
+          <p class="label">Split pools</p>
+          <h3>One process per kind of work</h3>
+          <p>One <code>control</code> process, the <code>engine</code> replicas, and separate <code>sync</code>, <code>enrich</code>, <code>reenrich_bulk</code> and <code>respond</code> processes, run yourself. No Helm or ECS service per pool yet.</p>
+        </article>
+      </div>
+      <nav class="links" aria-label="Lane documentation"><a href="https://docs.vulngraph.ai/architecture-scaling/#lanes">Lanes in the docs</a><a href="https://docs.vulngraph.ai/architecture-scaling/#layouts">Layouts</a><a href="https://docs.vulngraph.ai/deployment-options/">Choosing a deployment</a></nav>
+    </section>
+
+    <section class="wrap section" aria-labelledby="next-title">
+      <div class="section-heading"><h2 id="next-title">Try it</h2><p>The evaluation stack runs every lane in one worker, with a bundled demo connector and no cloud credentials.</p></div>
+      <div class="next"><a class="button primary" href="index.html#start">Run the demo</a><a class="button" href="https://docs.vulngraph.ai/architecture/">Architecture documentation</a><a class="button" href="https://docs.vulngraph.ai/known-limitations/">Known limitations</a></div>
+    </section>
+  </main>
+  <footer class="wrap footer"><div><a class="brand" href="./"><img src="assets/mark.svg" width="24" height="24" alt=""><span class="wordmark">Vuln<span>graph</span></span></a><p>Apache-2.0 · Security context for your team and your agents</p></div><nav aria-label="Project links"><a href="https://docs.vulngraph.ai/">Documentation</a><a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Security</a><a href="https://github.com/vulngraph/vulngraph/discussions">Discussions</a></nav></footer>
+</body>
+</html>

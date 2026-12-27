@@ -14,25 +14,31 @@ the datastores, not in what Vulngraph does.
 ## What runs
 
 Every option except the quick scan runs the same default topology: **serve** (API, UI and MCP; scales
-horizontally), exactly **one worker** (every background job, and the in-memory graph it rebuilds from
+horizontally), exactly **one worker** (every background job lane, and the in-memory graph it rebuilds from
 ClickHouse), a one-off **migrate** before each release, and the optional **scanner** for disk scans. With
 no new settings, every platform keeps running this single-process topology.
 
-Large estates will be able to split the worker's roles (a separate graph role, object-storage snapshots,
-autoscaled job pools). That is **planned**, not released: see
-[Architecture and scaling](architecture-scaling.md) for the model and the tiers, and the
-[ROADMAP](../ROADMAP.md#next) and [CHANGELOG](../CHANGELOG.md) for progress. Until then, grow by giving the
-one worker more CPU and memory and by sizing ClickHouse ([Sizing](../deploy/README.md#sizing)).
+The same image can also run as a split layout, each process choosing its job lanes with `GRAPH_LANES`
+(`all`, `control`, `engine`, `sync`, `enrich`, `respond`): serve, two or more graph `engine` replicas with
+an S3 snapshot for warm starts, one `control` process (the periodic schedule, the singleton lanes and River
+leadership), and `sync`, `enrich` and `respond` workers. On `main` (in [Unreleased](../CHANGELOG.md), not
+yet in a tagged release), the Helm chart (`engine.enabled`) and the ECS module (`engine_service_enabled`)
+can run the engine replicas; extra `sync`, `enrich` or `respond` processes you run yourself. Neither ships a
+separate service per pool or autoscaling: those are **planned** ([ROADMAP](../ROADMAP.md#next)). See
+[Architecture and scaling](architecture-scaling.md) for the layouts and the settings that size each
+process ([Sizing](../deploy/README.md#sizing)).
 
 ## Docker Compose
 
 **For** trying Vulngraph on a laptop or a single VM, the bundled demo, and small evaluations. It is not a
 production deployment: one host, no high availability, datastores on local volumes.
 
-**Prerequisites.** Docker with Compose v2.24 or newer and about 6 GB of memory.
+**Prerequisites.** Docker with Compose v2.24 or newer. No minimum machine size has been measured; CI
+builds and starts the stack on a 4-CPU, 16 GB runner.
 
-**Sizing.** The bundled defaults fit the demo and a small account. For more, see
-[Sizing](../deploy/README.md#sizing) and [Sizing and benchmark evidence](performance/sizing.md).
+**Sizing.** The Compose stack sets no container limits. See
+[`deploy/docker-compose`](../deploy/docker-compose/README.md) for what the containers ask for, and
+[Sizing and benchmark evidence](performance/sizing.md) for what has been measured.
 
 **Upgrades.** From a checkout, `git pull` and `docker compose up -d`; to run a published release, set
 `GRAPH_VERSION` and add `docker-compose.release.yml`. Migrations run on every start, before serve and
@@ -53,8 +59,8 @@ serve; for production, the [hardened values overlay](../deploy/helm-values/harde
 to render until every value only you know is set. Workload identity (EKS Pod Identity, IRSA, GCP
 Workload Identity) for the collectors is recommended ([Cloud auth: OIDC](../deploy/README.md#cloud-auth-oidc)).
 
-**Sizing.** Volume sizes and container limits per estate size are in
-[Sizing](../deploy/README.md#sizing); set the volume sizes before the first install.
+**Sizing.** The values that size a deployment (volume sizes, container limits, `graphEngine.memoryMB`) are
+in [Sizing](../deploy/README.md#sizing); set the volume sizes before the first install.
 
 **Upgrades.** Pull the chart at the new release and `helm upgrade`; migrations run in serve's `migrate`
 init container before the new serve starts, and the worker waits for them
@@ -79,8 +85,8 @@ Managed Postgres or Amazon RDS) set up as in [External datastores](../deploy/REA
 and [ClickHouse Cloud and ClickHouse Managed Postgres](../deploy/README.md#clickhouse-cloud-and-clickhouse-managed-postgres);
 an ACM certificate, or an internal load balancer behind something that ends TLS.
 
-**Sizing.** Task sizes per estate size, mapped from the Helm table, and approximate Fargate costs are in
-the module's [Sizing](../deploy/terraform/aws-ecs/README.md#sizing) and
+**Sizing.** The task-size variables and the Fargate list-price cost of the default sizes are in the
+module's [Sizing](../deploy/terraform/aws-ecs/README.md#sizing) and
 [Cost](../deploy/terraform/aws-ecs/README.md#cost) sections.
 
 **Upgrades.** Set the new digest for the migrate task, run it, then move the services to the same

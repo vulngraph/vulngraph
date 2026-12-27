@@ -18,7 +18,10 @@ starting point to read and adapt, not a managed product: review every resource b
 - CloudWatch log groups for serve, worker and migrate, with retention.
 - IAM: an execution role and a task role each for serve and the worker, with read-only collector
   permissions (optional: `create_iam_roles = false` takes your existing role ARNs).
-- Optionally, a private S3 bucket and KMS key for graph snapshots.
+- Optionally (`engine_service_enabled`), an **engine** service of 2 or more tasks that hold the graph instead
+  of the worker ([Replicated graph engine](#replicated-graph-engine-optional)).
+- Optionally, a private S3 bucket and KMS key for graph snapshots, used by the engine service's tasks
+  ([Replicated graph engine](#replicated-graph-engine-optional)); the default single worker does not use it.
 
 **What you bring**
 
@@ -127,19 +130,20 @@ Rolling the image back does not roll the schema back: restore the backups to go 
 
 ## Sizing
 
-The defaults fit a small estate. Raise the worker first; serve rarely needs more than more tasks. The rows
-follow the Helm [Sizing](../../README.md#sizing) table, as starting points rather than measurements; read
-[Sizing and benchmark evidence](../../../docs/performance/sizing.md) before choosing production resources.
+There is no size table per estate: none has been measured. Start from the defaults and watch the worker's
+memory and ClickHouse after the first full sync; read
+[Sizing and benchmark evidence](../../../docs/performance/sizing.md) for what has been measured.
 
-| estate | assets | `worker_cpu` / `worker_memory` | `graph_memory_mb` | serve |
-|---|---|---|---|---|
-| small | up to ~10k | 1024 / 4096 (default) | 1280 (default) | 2 × 512 / 1024 (default) |
-| medium | ~10k–100k | 2048 / 6144 | 2048 | 2 × 512 / 1024 |
-| large | 100k+ | 4096 / 8192 or more | 4096 | 3 × 1024 / 2048 |
+| variable | default | what it sizes |
+|---|---|---|
+| `worker_cpu` / `worker_memory` | 1024 / 4096 (at least 4096) | the worker task, including the in-memory graph |
+| `graph_memory_mb` | 1280 | `GRAPH_MEMORY_MB`: the graph's memory budget in the worker |
+| `serve_desired_count`, `serve_cpu` / `serve_memory` | 2, 512 / 1024 | serve holds no graph, so add tasks rather than size |
+| `engine_desired_count`, `engine_cpu` / `engine_memory`, `engine_graph_memory_mb` | 2, 2048 / 8192, 4096 | the optional engine service ([below](#replicated-graph-engine-optional)) |
 
 The worker's container limit is `worker_memory` minus 256 MiB, left for the Service Connect proxy. ClickHouse
-does most of the heavy work: size it with your provider, and watch its memory and the worker's after the
-first full sync.
+does most of the heavy work: size it with your provider, and watch
+its memory and the worker's after the first full sync.
 
 ## Replicated graph engine (optional)
 
@@ -173,7 +177,7 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
   `GRAPH_SNAPSHOT_S3_PREFIX` and `GRAPH_SNAPSHOT_KMS_KEY_ID`, warm-starts from the manifest and publishes
   after its own full builds; the manifest's conditional writes keep two replicas from overwriting each
   other with an older build.
-- **Cost**: two 2 vCPU / 8 GB tasks are about $190 a month at the list prices below, while the worker can
+- **Cost**: two 2 vCPU / 8 GB tasks are about $170 a month at the list prices below, while the worker can
   shrink by the graph's share of its memory.
 
 Run the migrate task first: the engine needs migration 00067 (`graph_refresh_requests`).
@@ -195,9 +199,8 @@ Approximate monthly cost of what the module runs, at AWS **list prices in us-eas
 
 That is roughly **$100 a month** for the default compute, before the datastores. Not included: the NAT
 gateway (about $33 a month plus data processing, if you do not already have one), Container Insights
-metrics, data transfer, and Postgres and ClickHouse, which usually cost more than the compute. A medium
-worker (2 vCPU / 6 GB) is about $79 and a large one (4 vCPU / 8 GB) about $144. `cpu_architecture = "ARM64"`
-runs the same image on Graviton for less.
+metrics, data transfer, and Postgres and ClickHouse. At the same prices a 2 vCPU / 6 GB worker is about $79
+and a 4 vCPU / 8 GB one about $144. `cpu_architecture = "ARM64"` runs the same image on Graviton for less.
 
 ## Security notes
 
@@ -232,10 +235,10 @@ runs the same image on Graviton for less.
   plaintext transport and any write not encrypted with that key, versioning, and expiry of replaced
   versions after `graph_snapshot_noncurrent_days`. The bucket and key policies grant only the worker task
   role, and only under `graph_snapshot_prefix`. If your roles have a permissions boundary, it must allow
-  those S3 and KMS actions. **The current release does not write snapshots to S3**: storing the warm-start
-  snapshot in S3 is in progress and not merged. Until it is, leave this off, or create the bucket ahead of
-  time. Without it, every new worker task rebuilds the graph from ClickHouse, which takes longer on a large
-  estate.
+  those S3 and KMS actions. Only the engine service's tasks read and write snapshots there
+  ([Replicated graph engine](#replicated-graph-engine-optional)); the default single worker keeps its
+  snapshot on task storage, so every new worker task rebuilds the graph from ClickHouse, which takes longer
+  on a large estate. S3 snapshot support is on `main` and not yet in a tagged release.
 - **Logs** are kept for `log_retention_days` (default 90). The audit trail itself is in ClickHouse, not in
   these logs; see [Log and audit retention](../../../docs/production-checklist.md#13-log-and-audit-retention).
 

@@ -730,20 +730,31 @@ connectors and jobs and stays small. Set the volume sizes before the first
 install — growing a bound PVC later needs a storage class with
 `allowVolumeExpansion`. Keep `clickhouse.storage` and `postgres.storage` the
 same on every later `helm upgrade`: a StatefulSet's volume claim template cannot
-change, so the upgrade would be rejected. The rows are starting points, not measurements: watch
-the ClickHouse volume and the worker's memory after the first full sync and
-adjust.
+change, so the upgrade would be rejected. There is no size table per estate:
+no such table has been measured. Start from the defaults, watch the ClickHouse
+volume and memory and the worker's memory after the first full sync, and adjust.
 
-| estate | assets | `clickhouse.storage` | `clickhouse.resources.limits` | `worker.resources.limits` | `postgres.storage` |
-|---|---|---|---|---|---|
-| small | up to ~10k | 50Gi (default) | 2 CPU / 4Gi (default) | 1 CPU / 4Gi (default) | 20Gi (default) |
-| medium | ~10k–100k | 150Gi | 4 CPU / 8Gi | 2 CPU / 6Gi | 20Gi |
-| large | 100k+ | 500Gi+ | 8 CPU / 16Gi | 4 CPU / 8Gi | 50Gi |
+| setting | default | what it sizes |
+|---|---|---|
+| `clickhouse.storage` | 50Gi | the ClickHouse volume |
+| `clickhouse.resources.limits` | 2 CPU / 4Gi | the ClickHouse container |
+| `postgres.storage` | 20Gi | the Postgres volume |
+| `worker.resources.limits` | 1 CPU / 4Gi | the worker container, including the in-memory graph |
+| `graphEngine.memoryMB` | 1280 | `GRAPH_MEMORY_MB`: the graph's memory budget in the worker |
+| `serve.replicas` | 1 | serve holds no graph, so it scales out |
+| `engine.enabled`, `engine.replicas`, `engine.memoryMB` | off, 2, 4096 | optional graph engine replicas ([Architecture and scaling](../docs/architecture-scaling.md#replicated-engine)) |
+| `scanner.resources.limits` | 2 CPU / 3Gi | the optional disk-scan reader |
 
 When you raise `clickhouse.resources.limits`, raise `clickhouse.tuning` with it
 (`maxThreads` ≈ CPU limit, `maxServerMemoryBytes` ≈ 75% and `maxMemoryBytes` ≈
-50% of the memory limit — see the comments in `values.yaml`). For a large
+50% of the memory limit — see the comments in `values.yaml`). For a larger
 graph, raise `graphEngine.memoryMB` alongside the worker's memory limit.
+ClickHouse does most of the heavy work; no ranking of which component runs
+out first has been measured. With split workers, add
+`sync`, `enrich` or `respond` processes when their queues age
+([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
+[Sizing and benchmark evidence](../docs/performance/sizing.md) has what has been
+measured.
 
 ## Network policy
 

@@ -1,8 +1,10 @@
 # Architecture and scaling
 
-How Vulngraph's processes fit together, and how a deployment grows. Items marked **planned** are not in a
-release yet: they are direction, tracked in the [ROADMAP](../ROADMAP.md#next) and announced in the
-[CHANGELOG](../CHANGELOG.md) when they land. Everything else is available on `main` today.
+How Vulngraph's processes fit together, and how a deployment grows. Items marked **planned** are not built:
+they are direction, tracked in the [ROADMAP](../ROADMAP.md#next) and announced in the
+[CHANGELOG](../CHANGELOG.md) when they land. Everything else is available on `main` today; lanes, the
+remote graph, engine replicas and S3 snapshots are listed under Unreleased and are not yet in a tagged
+release.
 
 **The guarantee:** with no new settings, every platform runs today's single-process topology: one
 worker doing all the work and holding the graph. Nothing planned below changes a deployment that does
@@ -22,8 +24,10 @@ not opt in.
   so can a worker that does not hold the graph ([Remote graph](#remote-graph)). When the graph is unavailable, traversal reads fall
   back to a breadth-first walk in ClickHouse; raw Cypher returns an error
   ([Architecture](architecture.md)).
-- **The snapshot store** lets a restarted worker warm-load the graph instead of rebuilding it. Today it is
-  a file on local disk (`GRAPH_SNAPSHOT_PATH`, a PVC in Helm). Object storage (S3, GCS) is **planned**.
+- **The snapshot store** lets a restarted worker warm-load the graph instead of rebuilding it. It is a
+  file on local disk (`GRAPH_SNAPSHOT_PATH`, a PVC in Helm), optionally mirrored to S3
+  (`GRAPH_SNAPSHOT_S3_BUCKET`, [Graph snapshot in S3](../deploy/README.md#graph-snapshot-in-s3)). Other
+  object stores (GCS) are **planned**.
 - **`GRAPH_LANES`** picks which lanes a worker process consumes: `all`, `control`, `engine`, `sync`,
   `enrich`, `respond`, or queue names ([Lanes](#lanes)). Unset means `all`, today's behaviour.
 - **`migrate`** runs once per release, before the new processes use the schema. **`scanner`** is the
@@ -240,7 +244,7 @@ narrow read is unmeasured for the page's fingerprints and for the fleet check, a
 KEV and resolution rechecks, never "none". A CVE with more than 2,000 open fleet findings is read as a
 capped listing, which never carries the package finding.
 
-Measured on production before the fleet and recheck reads changed (30 minutes, about 3,120 enriched
+Measured on one deployment before the fleet and recheck reads changed (30 minutes, about 3,120 enriched
 findings a minute): the fleet listings' hydrate was 58% of all ClickHouse bytes read, about 8 a page
 at 54 MB each, plus the same number of 4 MB key reads; the recheck read 37 to 73 MB a call. The page's
 one fleet read is about 80 MB for 8 or 65 CVEs and about 29 MB for one; the recheck reads about 4 MB
@@ -251,7 +255,7 @@ graph inputs the same way: once per slice of 128 findings, one remote graph call
 and one confirmed-exposure read for the resources the graph cannot place (a package, a resource
 pruned from the graph). An enrich page reads that exposure once too. Both used to be read once per
 finding; the single-resource privesc count was the query shape that read the most bytes on
-production (see the tables below).
+one measured deployment (see the tables below).
 
 **Next step: enrich state in worker memory.** Designed in
 [Enrich state in memory](#enrich-state-in-memory) (ADR 115); not built yet.
@@ -296,7 +300,7 @@ read, one `synced_at` per row version (`TestUpsertVersionsNeverRepeat`), and the
 
 **Why.** A page hydrate decodes whole 8,192-row granules of wide `findings` rows, and a page's
 ids, being hashes, land in most granules of their source. So a page's bytes grow with the size of
-its source, not with the size of the page. Production, 13:23 to 13:37 UTC on 2026-12-26 (after
+its source, not with the size of the page. One measured deployment, 13:23 to 13:37 UTC on 2026-12-26 (after
 #417), 13,284 findings scored, every read classified by its query shape:
 
 | read | calls | GB | CPU s | MB per scored finding | CPU ms per scored finding |
@@ -330,7 +334,7 @@ per 128 findings: about 490 privesc reads (2.8 GB, 17 CPU seconds) and 1,570 exp
 20 CPU seconds) an hour, together about 0.05 MB and 0.35 ms per scored finding instead of 2.2 MB and
 31.5 ms. These are estimates until they are measured after a deploy.
 
-One production `vm_vuln` page of 52 findings, read four ways:
+One `vm_vuln` page of 52 findings from that deployment, read four ways:
 
 | read | MB | CPU ms |
 |---|---|---|
@@ -520,7 +524,7 @@ still admits everything whose inputs moved. A finding a sync changes, a correlat
 backstop reaches is scored under the new logic as part of that work, at the rate those produce it
 anyway.
 
-What ran before: the drift sweep admitted every logic-stale finding. On production the v36 bump
+What ran before: the drift sweep admitted every logic-stale finding. On that deployment the v36 bump
 (about 11:42 UTC on 2026-12-26) re-scored about 97,000 distinct findings in two hours, peaking at
 2,585 a minute (12:00 to 12:10) with enrichment at about 3,120 findings a minute and ClickHouse at about
 2.3 of 4 cores. The pass itself admitted 1,150 a round, about 17,000 of them. Change-driven findings
@@ -585,29 +589,49 @@ version becomes a set, and `stale_logic` counts per scope), and a review rule th
 really covers every finding the change can move. A scope too narrow would then leave findings on the
 old logic reading as current, so this waits until the adaptive pass is too slow in practice.
 
-## Tiers
+## Layouts
 
-| tier | shape | status |
+These are process layouts, not estate sizes: no estate size has been measured to need one or the other.
+
+| layout | shape | status |
 |---|---|---|
-| **Small** | One worker running all lanes. Compose, one VM, or the Helm and ECS defaults. | available |
-| **Medium** | Replicated `engine` processes plus object-storage snapshots, so a worker or engine restart causes no graph outage. | available ([Replicated engine](#replicated-engine)) |
-| **Large** | Autoscaled `sync`, `enrich` and `respond` pools, with sync work split per account. | planned |
+| **One process** | One worker running all lanes (`GRAPH_LANES` unset). Compose, one VM, or the Helm and ECS defaults. | available |
+| **Replicated engine** | Two or more `engine` processes, each with its own copy of the graph (optionally warm-started from an S3 snapshot), beside a worker on `control,sync,enrich,respond`. With Helm's readiness-gated rollout a worker or engine restart causes no graph outage; on ECS that needs the S3 snapshot, since without it both replicas can be building at once during a deploy. | on `main` ([Replicated engine](#replicated-engine)) |
+| **Split pools** | One `control` process, `engine` replicas, and separate `sync`, `enrich` and `respond` processes, each the same image with its own `GRAPH_LANES`. | on `main` as processes you run yourself ([Lanes](#lanes)); no Helm or ECS service per pool |
+| **Autoscaled pools** | The split layout with `sync`, `enrich` and `respond` pools scaled on queue age, and sync work split per account. | planned |
 
-Until medium and large land, grow a small deployment by giving the one worker more CPU and memory and by
-sizing ClickHouse ([Sizing](../deploy/README.md#sizing), [Sizing and benchmark evidence](performance/sizing.md),
-[Worker capacity and backpressure](worker-capacity.md)). A worker restart then means a short graph outage,
+**What sizes a process.** Container CPU and memory limits (the worker derives `GOMEMLIMIT` from its
+limit, [ADR 071](adr/071-worker-memory-budget.md)); `GRAPH_MEMORY_MB`, the graph's budget in the process
+that holds it (default 1280; `engine.memoryMB` and `engine_graph_memory_mb` default to 4096 on engine
+replicas); `GRAPH_RESPOND_WORKERS` (1 to 16, default 1) for the `respond` lane; `CH_MAX_CONCURRENT` (default
+8) for each process's ClickHouse query slots; and the number of processes per lane. Each queue's
+concurrency per process is fixed in `queueWorkerCounts` (`internal/jobs/routing.go`), for example 20 sync
+and 10 enrich slots, which [worker admission](worker-capacity.md) lowers under memory or CPU pressure.
+
+**Where capacity runs out.** ClickHouse does most of the heavy work; no ranking of which component runs out
+first has been measured. When you give it more CPU and memory, raise `clickhouse.tuning` with it ([Sizing](../deploy/README.md#sizing)). Scale the `sync`,
+`enrich` and `respond` processes by queue age (`QueueOldestAvailableSeconds`,
+[Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)), not by CPU. Size an
+engine against its build peak (the load set plus the old and new graph during a swap), not its node count.
+
+**One measurement, not a requirement.** On one deployment, during a logic-version re-score (peaking at 2,585 a minute), enrichment ran at about 3,120 findings a minute with ClickHouse using about 2.3 of its 4 cores
+([Logic re-scores are budgeted](#logic-re-scores-are-budgeted)). That is one estate on one day; the
+synthetic benchmarks are in [Sizing and benchmark evidence](performance/sizing.md).
+
+In the one-process layout, grow by giving the worker more CPU and memory and by sizing ClickHouse
+([Worker capacity and backpressure](worker-capacity.md)). A worker restart then means a short graph outage,
 covered by the ClickHouse fallback for traversals, while the new worker loads its snapshot or rebuilds.
 
 ## Per platform
 
 ### Docker Compose
 
-Available: the small tier on one host, all lanes in the `worker` service, the snapshot on a named volume.
+Available: the one-process layout on one host, all lanes in the `worker` service, the snapshot on a named volume.
 For evaluation; see [`deploy/docker-compose`](../deploy/docker-compose/README.md).
 
 ### EC2 or another VM
 
-Available: the small tier, running the image with Compose (as above, with external datastores) or as
+Available: the one-process layout, running the image with Compose (as above, with external datastores) or as
 systemd units, one per process (`graph serve`, `graph worker`, a `graph migrate` run before each upgrade).
 Keep exactly one worker holding the control lanes and the graph.
 
@@ -620,9 +644,9 @@ each instance setting `GRAPH_LANES`, with snapshots in S3.
 
 ### AWS ECS Fargate
 
-Available: the small tier from [`deploy/terraform/aws-ecs`](../deploy/terraform/aws-ecs/README.md): serve
-behind an ALB, one worker service reached through Service Connect, a one-off migrate task, and an
-optional private S3 snapshot bucket that the release does not write to yet.
+Available: the one-process layout from [`deploy/terraform/aws-ecs`](../deploy/terraform/aws-ecs/README.md):
+serve behind an ALB, one worker service reached through Service Connect, a one-off migrate task, and an
+optional private S3 snapshot bucket, which only the `engine` service below uses.
 
 Available: the queue-age signal to scale on, published by the worker to CloudWatch when
 `QUEUE_METRICS_CLOUDWATCH_NAMESPACE` is set ([Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)).
@@ -635,12 +659,13 @@ that queue age; Fargate Spot for the pools that can be interrupted (`sync`, `enr
 
 ### EKS or another Kubernetes cluster (Helm)
 
-Available: the small tier from [the Helm chart](../deploy/README.md): a serve Deployment that scales, one
-worker Deployment (the chart refuses more while the graph engine is on), the snapshot on a PVC, and the
-optional scanner Deployment.
+Available: the one-process layout from [the Helm chart](../deploy/README.md): a serve Deployment that
+scales, one worker Deployment (the chart refuses more while the worker holds the graph), the snapshot on a
+PVC, and the optional scanner Deployment.
 
 Available: `engine.enabled` adds a `graph-engine` Deployment of graph replicas behind the graph Services
-([Replicated engine](#replicated-engine)).
+([Replicated engine](#replicated-engine)); the worker replicas then all run `control,sync,enrich,respond`,
+and S3 snapshots need `GRAPH_SNAPSHOT_S3_BUCKET` in `engine.extraEnv`.
 
 Planned: a Deployment per remaining role; snapshots in GCS; pools scaled
 by an HPA or KEDA on queue depth or age.

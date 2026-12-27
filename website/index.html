@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <!-- The browser enforces what scripts/check-site.py checks: only same-origin
-       styles and fetches, plus the star badge image. It also blocks
+       styles, fonts and fetches, plus the star badge image. It also blocks
        scripts the Cloudflare proxy injects (its challenge platform); the site
        does not rely on them. check-site.py requires exactly this policy. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Vulngraph is the open-source security context layer for your team and your agents: one graph of your cloud, code and identities, self-hosted on ClickHouse. People use the UI, agents connect over MCP with your team's declared knowledge, and agents propose fixes that a person approves.">
-  <meta name="theme-color" content="#0b1012">
+  <meta name="theme-color" content="#050507">
   <title>Vulngraph — Security context for your team and your agents</title>
   <link rel="canonical" href="https://vulngraph.ai/">
   <meta property="og:type" content="website">
@@ -19,25 +19,28 @@
   <meta property="og:image" content="https://vulngraph.ai/assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="header wrap">
-    <a class="brand" href="./" aria-label="Vulngraph home"><img src="assets/mark.svg" width="30" height="30" alt="">vulngraph</a>
-    <nav aria-label="Main navigation">
-      <a class="nav-section" href="#how">How it works</a>
-      <a class="nav-section" href="#agents">Agents</a>
-      <a class="nav-section" href="#architecture">Architecture</a>
-      <a href="https://docs.vulngraph.ai/">Docs</a>
-      <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
-    </nav>
-  </header>
+  <div class="topbar">
+    <header class="header wrap">
+      <a class="brand" href="./" aria-label="Vulngraph home"><img src="assets/mark.svg" width="26" height="26" alt=""><span class="wordmark">Vuln<span>graph</span></span></a>
+      <nav aria-label="Main navigation">
+        <a href="how-it-works.html">How it works</a>
+        <a href="#agents">Agents</a>
+        <a href="#architecture">Architecture</a>
+        <a href="https://docs.vulngraph.ai/">Docs</a>
+        <a class="github-link" href="https://github.com/vulngraph/vulngraph"><span>GitHub</span><img src="https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&amp;label=stars&amp;color=6ce3ca&amp;labelColor=172326" width="66" height="20" alt="Vulngraph repository star count" referrerpolicy="no-referrer"></a>
+      </nav>
+    </header>
+  </div>
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
       <h1 id="hero-title">A self-hosted security graph of your cloud, code and identities, for people and agents.</h1>
       <p class="intro">Vulngraph is open source (Apache-2.0). It collects from AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Okta, Google Workspace and Cloudflare into one graph on ClickHouse, ranks findings by what can actually be reached, and serves the same evidence to agents over MCP. A person approves every fix.</p>
-      <div class="actions"><a class="button primary" href="#start">Run the demo</a><a class="button secondary" href="https://docs.vulngraph.ai/">Read the docs</a></div>
+      <div class="actions"><a class="button primary" href="#start">Run the demo</a><a class="button" href="how-it-works.html">How it works</a><a class="button" href="https://docs.vulngraph.ai/">Read the docs</a></div>
       <p class="hero-note">No LLM required: collection, correlation and scoring are deterministic.</p>
     </section>
 
@@ -77,6 +80,24 @@
         <li class="step" id="step-propose"><span class="step-num">03 · Propose</span><h3>An agent drafts the fix</h3><p>Over MCP, with the evidence attached; another agent can review it. A code change, such as upgrading a package, your team makes in the repository. A cloud change the executor can make, such as revoking an ingress rule open to the internet, is proposed with its reasoning. An agent cannot approve its own work.</p><a href="https://docs.vulngraph.ai/agent-access/#proposals-and-the-agent-queue">Proposals and the queue</a></li>
         <li class="step step-decide" id="step-decide"><span class="step-num">04 · Decide</span><h3>A person approves, it runs once</h3><p>The proposal waits on the Decisions page until a person other than the one who connected the agent approves, denies or asks for changes. Then it runs once; on AWS, in a 15-minute session limited to that action on that resource. No fix runs without a person.</p><a href="https://docs.vulngraph.ai/agent-access/#proposals-and-the-agent-queue">Approvals in the docs</a></li>
       </ol>
+
+      <aside class="card teaser" aria-labelledby="teaser-title">
+        <div>
+          <h2 id="teaser-title">How it works, step by step</h2>
+          <p>Collection, correlation across sources, the in-memory graph engine, scoring, approvals, job lanes and the agent interface, with diagrams.</p>
+          <a class="button primary" href="how-it-works.html">Read how it works</a>
+        </div>
+        <ol class="toc" aria-label="How it works sections">
+          <li><a href="how-it-works.html#collect"><span>01</span>Collect</a></li>
+          <li><a href="how-it-works.html#correlate"><span>02</span>Correlate</a></li>
+          <li><a href="how-it-works.html#engine"><span>03</span>Graph engine</a></li>
+          <li><a href="how-it-works.html#enrich"><span>04</span>Enrich and score</a></li>
+          <li><a href="how-it-works.html#respond"><span>05</span>Reason and respond</a></li>
+          <li><a href="how-it-works.html#unknown"><span>06</span>Unknown is never clean</a></li>
+          <li><a href="how-it-works.html#mcp"><span>07</span>MCP and agents</a></li>
+          <li><a href="how-it-works.html#lanes"><span>08</span>Lanes</a></li>
+        </ol>
+      </aside>
 
       <figure class="product explorer">
         <div class="explorer-copy">
@@ -229,6 +250,6 @@ vulngraph scan demo</code></pre>
     </section>
     <aside class="wrap scope"><span class="scope-label">Current scope</span><p>The graph models collected configuration. It is not a runtime sensor: it shows the events your Falco, Tetragon, Sysdig Secure or GuardDuty sensor reports, on the workload they happened on. Scheduled collection, change notifications and webhooks keep it current; see the <a href="https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md">roadmap</a> for what is next. Read the <a href="https://docs.vulngraph.ai/capabilities/">capabilities</a> and <a href="https://docs.vulngraph.ai/known-limitations/">current limitations</a>.</p></aside>
   </main>
-  <footer class="wrap footer"><div><a class="brand" href="./"><img src="assets/mark.svg" width="28" height="28" alt="">vulngraph</a><p>Apache-2.0 · Security context for your team and your agents</p></div><nav aria-label="Project links"><a href="https://docs.vulngraph.ai/">Documentation</a><a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Security</a><a href="https://github.com/vulngraph/vulngraph/discussions">Discussions</a></nav></footer>
+  <footer class="wrap footer"><div><a class="brand" href="./"><img src="assets/mark.svg" width="24" height="24" alt=""><span class="wordmark">Vuln<span>graph</span></span></a><p>Apache-2.0 · Security context for your team and your agents</p></div><nav aria-label="Project links"><a href="https://docs.vulngraph.ai/">Documentation</a><a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contribute</a><a href="https://github.com/vulngraph/vulngraph/blob/main/SECURITY.md">Security</a><a href="https://github.com/vulngraph/vulngraph/discussions">Discussions</a></nav></footer>
 </body>
 </html>

@@ -20,8 +20,17 @@ class CheckSiteTest(unittest.TestCase):
     def page(self, body):
         return check_site.check(HEAD + body + "</body></html>", self.root)
 
-    def test_published_page_passes(self):
-        check_site.check((check_site.ROOT / "index.html").read_text())
+    def test_published_pages_pass(self):
+        names = [path.name for path in check_site.pages()]
+        self.assertIn("index.html", names)
+        for path in check_site.pages():
+            with self.subTest(page=path.name):
+                check_site.check(path.read_text())
+
+    def test_anchor_on_another_page_must_exist(self):
+        (self.root / "other.html").write_text('<p id="there">x</p>')
+        self.page('<a href="other.html#there">x</a>')
+        self.rejects('<a href="other.html#missing">x</a>')
 
     def test_relative_same_origin_script_is_allowed(self):
         self.assertEqual(["demo.js"], self.page('<script src="demo.js" defer></script>').scripts)

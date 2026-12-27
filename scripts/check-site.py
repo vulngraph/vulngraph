@@ -30,7 +30,7 @@ SCRIPT_TEXT = re.compile(r"<\s*script", re.I)
 # The browser-enforced policy the page must declare, first in <head>. The rules
 # below are defence in depth: this policy is what stops a parser differential.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; "
-       "connect-src 'self'; base-uri 'none'; form-action 'none'")
+       "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'")
 # A CSS url() in an attribute (SVG fill, filter, mask) that leaves the page.
 EXTERNAL_CSS_URL = re.compile(r"url\(\s*['\"]?\s*(?:[a-z][a-z0-9+.-]*:|//|\\\\)", re.I)
 STAR_BADGE = "https://img.shields.io/github/stars/vulngraph/vulngraph?style=flat&label=stars&color=6ce3ca&labelColor=172326"
@@ -161,14 +161,32 @@ def check(html, root=ROOT):
                 assert not in_svg and ((tag == "a" and attr == "href") or (canonical and attr == "href")), f"External resource: <{tag} {attr}={url!r}>"
             continue
         assert not url.startswith("//"), f"Protocol-relative URL: {url}"
+        ids = page.ids
         if parsed.path:
             target = (root / unquote(parsed.path)).resolve()
             assert target.is_relative_to(root.resolve()) and target.exists(), f"Missing or unsafe local path: {url}"
+            if parsed.fragment and target.suffix == ".html":
+                ids = ids_of(target.read_text())
         if parsed.fragment:
-            assert parsed.fragment in page.ids, f"Missing anchor: {url}"
+            assert parsed.fragment in ids, f"Missing anchor: {url}"
     return page
 
 
+def ids_of(html):
+    """The element IDs of another page, for a link to one of its anchors."""
+    other = Page()
+    other.feed(html)
+    other.close()
+    return other.ids
+
+
+def pages(root=ROOT):
+    """Every published page: each .html file at the top of website/."""
+    return sorted(root.glob("*.html"))
+
+
 if __name__ == "__main__":
-    page = check((ROOT / "index.html").read_text())
-    print(f"Website checks passed: {len(page.urls)} links/assets, {len(page.scripts)} same-origin script(s), semantic metadata, no inline or external scripts")
+    for path in pages():
+        page = check(path.read_text())
+        print(f"{path.name}: {len(page.urls)} links/assets, {len(page.scripts)} same-origin script(s), semantic metadata, no inline or external scripts")
+    print("Website checks passed")

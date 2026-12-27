@@ -25,10 +25,10 @@ func readCgroup(read func(string) ([]byte, error), now time.Time) (Sample, error
 	s := Sample{At: now}
 	base := "/sys/fs/cgroup/"
 	limit, err := read(base + "memory.max")
-	currentPath := base + "memory.current"
+	currentPath, statPath, inactiveKey := base+"memory.current", base+"memory.stat", "inactive_file"
 	if os.IsNotExist(err) {
 		limit, err = read(base + "memory/memory.limit_in_bytes")
-		currentPath = base + "memory/memory.usage_in_bytes"
+		currentPath, statPath, inactiveKey = base+"memory/memory.usage_in_bytes", base+"memory/memory.stat", "total_inactive_file"
 	}
 	if err != nil {
 		return s, fmt.Errorf("read worker memory limit: %w", err)
@@ -50,6 +50,16 @@ func readCgroup(read func(string) ([]byte, error), now time.Time) (Sample, error
 	s.MemoryUsed, err = strconv.ParseInt(strings.TrimSpace(string(current)), 10, 64)
 	if err != nil || s.MemoryUsed < 0 {
 		return s, fmt.Errorf("invalid worker memory usage")
+	}
+	// The working set, as kubelet measures it: usage counts page cache from
+	// clones, downloads and the sandbox that the kernel reclaims under
+	// pressure, and a worker throttled on that cache never resumes. Without a
+	// readable inactive_file the raw usage stands, an overstatement that only
+	// defers work.
+	if stat, statErr := read(statPath); statErr == nil {
+		if inactive, ok := statValue(stat, inactiveKey); ok {
+			s.MemoryUsed = max(0, s.MemoryUsed-inactive)
+		}
 	}
 	s.MemoryKnown = true
 	// Missing CPU telemetry does not erase a valid memory measurement. Admission
@@ -73,4 +83,16 @@ func readCgroup(read func(string) ([]byte, error), now time.Time) (Sample, error
 		}
 	}
 	return s, nil
+}
+
+// statValue is one non-negative "key value" line of a cgroup memory.stat.
+func statValue(stat []byte, key string) (int64, bool) {
+	for _, line := range strings.Split(string(stat), "\n") {
+		parts := strings.Fields(line)
+		if len(parts) == 2 && parts[0] == key {
+			v, err := strconv.ParseInt(parts[1], 10, 64)
+			return v, err == nil && v >= 0
+		}
+	}
+	return 0, false
 }

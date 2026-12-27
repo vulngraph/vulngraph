@@ -302,8 +302,8 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	if err != nil {
 		return fmt.Errorf("Work: query osv: %w", err)
 	}
-	// What the querier itself could not read (a failed or deferred advisory
-	// hydrate) is retried soon, not at the next daily run (osvRetryIncomplete).
+	// A failed advisory hydrate is retried soon (osvRetryIncomplete); a
+	// capacity deferral fails Query above and snoozes the job instead.
 	hydrateIncomplete := len(incomplete)
 	// An unsourced kernel asked by the source its version names
 	// (distro.UbuntuKernelSource) that OSV answers with nothing is clean only

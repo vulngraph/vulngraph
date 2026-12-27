@@ -68,7 +68,7 @@ func (f *fakeOSV) server(t *testing.T) *httptest.Server {
 // newTestClient points a client at the fake server (bypassing safenet, which
 // blocks loopback addresses).
 func newTestClient(srv *httptest.Server) *Client {
-	return &Client{client: srv.Client(), baseURL: srv.URL, partPairs: maxPartPairs}
+	return &Client{client: srv.Client(), baseURL: srv.URL, partAdvisories: maxPartAdvisories, cacheBytes: maxCacheBytes}
 }
 
 const lodashGHSA = `{

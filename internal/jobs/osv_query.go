@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -73,6 +76,16 @@ func (w *OSVWorker) queryAndRecord(ctx context.Context, pkgs []osv.Package, purl
 			return fmt.Errorf("record findings: %w", err)
 		}
 		enqueueEnrichIfCapacity(ctx, found)
+		if pass.findings == 0 {
+			// Kick a KEV refresh once per pass, on its first findings, so they get
+			// their known_exploited flag before the daily KEV periodic fires, even
+			// when a later part fails.
+			if client, cerr := river.ClientFromContextSafely[pgx.Tx](ctx); cerr == nil {
+				if _, err := client.Insert(ctx, RefreshKEVArgs{}, nil); err != nil {
+					log.FromContext(ctx).Warn().Err(err).Msg("osv: could not enqueue kev refresh")
+				}
+			}
+		}
 		for _, f := range found {
 			pass.recorded[f.ID] = true
 		}

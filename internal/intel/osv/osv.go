@@ -8,17 +8,14 @@ package osv
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,16 +30,14 @@ const (
 	httpTimeout    = 60 * time.Second
 	// maxBatch is osv.dev's hard cap on queries per /v1/querybatch call.
 	maxBatch = 1000
-	// maxQueryPages bounds the per-batch pagination walk; a package with more
-	// than maxQueryPages×1000 advisories is pathological input, not data.
-	maxQueryPages = 10
+	// maxQueryPages bounds the per-package pagination walk at 100,000
+	// advisories. Real packages come close to the old 10-page cap: an Ubuntu
+	// 22.04 kernel source names ~10.5k advisories, so at 10 pages every kernel
+	// read as partial on every run and was never stamped or reconciled. The
+	// ids cost ~40 B each, so a package at the cap holds ~4 MB.
+	maxQueryPages = 100
 	// hydrateConcurrency bounds the /v1/vulns fan-out.
 	hydrateConcurrency = 8
-	// maxPartPairs bounds one QueryEach part by package×advisory pairs. A pair
-	// keeps its package's affected[] entries (keepAffected): one or two, tens
-	// to a few hundred version strings, so a few KB to ~20 KB decoded, and a
-	// part stays under ~200 MB however many advisories the pass names.
-	maxPartPairs = 10000
 )
 
 // Package identifies one package version in OSV's naming: Ecosystem is the OSV
@@ -134,168 +129,15 @@ func (e rangeEvent) version() string {
 type Client struct {
 	client  *http.Client
 	baseURL string
-	// partPairs is QueryEach's part size: maxPartPairs, lower in tests.
-	partPairs int
+	// partAdvisories and cacheBytes size QueryEach's parts and its cross-part
+	// advisory cache: maxPartAdvisories and maxCacheBytes, lower in tests.
+	partAdvisories int
+	cacheBytes     int64
 }
 
 func NewClient() *Client {
-	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL, partPairs: maxPartPairs}
-}
-
-// Query is QueryEach's parts merged into one answer, for a caller asking about
-// a bounded package set (one image's packages). A whole-inventory pass uses
-// QueryEach, so it never holds every advisory at once.
-func (c *Client) Query(ctx context.Context, pkgs []Package) (result map[Package][]Vuln, incomplete map[Package]bool, err error) {
-	result, incomplete = map[Package][]Vuln{}, map[Package]bool{}
-	err = c.QueryEach(ctx, pkgs, func(part Part) error {
-		maps.Copy(result, part.Affected)
-		maps.Copy(incomplete, part.Incomplete)
-		return nil
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("Query: %w", err)
-	}
-	return result, incomplete, nil
-}
-
-// Part is one bounded part of a QueryEach answer. Every package QueryEach was
-// asked about is in exactly one part's Packages.
-type Part struct {
-	Packages []Package
-	// Affected holds the advisories affecting each of Packages.
-	Affected map[Package][]Vuln
-	// Incomplete lists the packages of Packages for which at least one
-	// advisory ID failed to hydrate: their Affected slice is a LOWER BOUND, not
-	// authoritative, so a caller must not infer "advisory withdrawn" from an
-	// absent entry (see the OSV reconcile in internal/jobs/osv.go). A package
-	// whose ecosystem OSV does not serve is never sent — one such query fails
-	// the whole batch — and is reported incomplete with no advisories:
-	// unqueried, not clean.
-	Incomplete map[Package]bool
-}
-
-// QueryEach resolves the advisories affecting each package and hands them to
-// fn one part at a time. It batch-queries for advisory IDs (chunked,
-// paginated), splits the packages into parts of at most c.partPairs
-// package×advisory pairs, and per part hydrates each distinct ID once with
-// bounded fan-out, keeping only the affected[] entries the part's packages
-// read (keepAffected). A part's advisories are dropped once fn returns, so a
-// pass holds one part, not the whole inventory's advisories.
-//
-// A single advisory failing to hydrate is logged and skipped — the feed
-// degrades rather than losing the whole refresh — but its packages are
-// reported incomplete. QueryEach errors when every fetch of the pass failed,
-// when ctx ends, or when fn errors; parts already handed to fn stay handed on.
-func (c *Client) QueryEach(ctx context.Context, pkgs []Package, fn func(Part) error) error {
-	incomplete := map[Package]bool{}
-	queryable := make([]Package, 0, len(pkgs))
-	for _, p := range pkgs {
-		if Supported(p.Ecosystem) {
-			queryable = append(queryable, p)
-		} else {
-			incomplete[p] = true
-		}
-	}
-	if skipped := len(pkgs) - len(queryable); skipped > 0 {
-		log.FromContext(ctx).Warn().Int("packages", skipped).
-			Msg("osv: packages on ecosystems OSV does not serve were not queried — reported incomplete, not clean")
-	}
-
-	idsByPkg, partial, err := c.queryIDs(ctx, queryable)
-	if err != nil {
-		return fmt.Errorf("QueryEach: %w", err)
-	}
-	for p := range partial {
-		incomplete[p] = true
-	}
-
-	var fetched, failed int
-	for _, part := range partition(pkgs, idsByPkg, c.partPairs) {
-		got, lost, err := c.answer(ctx, part, idsByPkg, incomplete, fn)
-		fetched, failed = fetched+got, failed+lost
-		if err != nil {
-			return fmt.Errorf("QueryEach: %w", err)
-		}
-	}
-	if failed > 0 && fetched == 0 {
-		return fmt.Errorf("QueryEach: all %d advisory fetches failed", failed)
-	}
-	return nil
-}
-
-// partition splits pkgs, sorted and deduplicated, into parts of at most
-// maxPairs package×advisory pairs. Sorted, a package's other versions and its
-// neighbours by name (linux, linux-aws, …) share a part and so their shared
-// advisories are fetched once. A package with more advisories than maxPairs
-// is a part of its own: its advisories are matched together (Hits).
-func partition(pkgs []Package, idsByPkg map[Package][]string, maxPairs int) [][]Package {
-	sorted := slices.Clone(pkgs)
-	slices.SortFunc(sorted, func(a, b Package) int {
-		return cmp.Or(cmp.Compare(a.Ecosystem, b.Ecosystem), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
-	})
-	sorted = slices.Compact(sorted)
-	var (
-		parts [][]Package
-		part  []Package
-		pairs int
-	)
-	for _, p := range sorted {
-		n := len(idsByPkg[p])
-		if len(part) > 0 && pairs+n > maxPairs {
-			parts = append(parts, part)
-			part, pairs = nil, 0
-		}
-		part = append(part, p)
-		pairs += n
-	}
-	if len(part) > 0 {
-		parts = append(parts, part)
-	}
-	return parts
-}
-
-// answer hydrates one part's advisories, matches them to its packages and
-// hands the result to fn. It returns how many advisories were fetched and how
-// many failed.
-func (c *Client) answer(ctx context.Context, part []Package, idsByPkg map[Package][]string, incomplete map[Package]bool, fn func(Part) error) (fetched, failed int, err error) {
-	askers := map[string][]Package{}
-	for _, p := range part {
-		for _, id := range idsByPkg[p] {
-			askers[id] = append(askers[id], p)
-		}
-	}
-	vulns, lost, err := c.hydrate(ctx, askers)
-	if err != nil {
-		return 0, 0, fmt.Errorf("answer: %w", err)
-	}
-
-	out := make(map[Package][]Vuln, len(part))
-	inc := map[Package]bool{}
-	for _, pkg := range part {
-		if incomplete[pkg] {
-			inc[pkg] = true
-		}
-		for _, id := range idsByPkg[pkg] {
-			if v, ok := vulns[id]; ok {
-				if v.withdrawn {
-					continue
-				}
-				if targetFor(pkg.Ecosystem).recheck && v.noAffected {
-					inc[pkg] = true
-					continue
-				}
-				if v.affectsPackage(pkg) {
-					out[pkg] = append(out[pkg], v)
-				}
-			} else if lost[id] {
-				inc[pkg] = true // an advisory this package needs was not hydrated
-			}
-		}
-	}
-	if err := fn(Part{Packages: part, Affected: out, Incomplete: inc}); err != nil {
-		return len(vulns), len(lost), fmt.Errorf("answer: %w", err)
-	}
-	return len(vulns), len(lost), nil
+	return &Client{client: safenet.New(httpTimeout), baseURL: defaultBaseURL,
+		partAdvisories: maxPartAdvisories, cacheBytes: maxCacheBytes}
 }
 
 // batchQuery / batchResult are the /v1/querybatch wire shapes. Results align

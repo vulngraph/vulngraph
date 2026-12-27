@@ -4192,6 +4192,7 @@
         "module:internal/intel/osv/check.go",
         "module:internal/jobs/osv_prompt.go",
         "module:internal/intel/osv/trim.go",
+        "module:internal/intel/osv/query.go",
         "module:internal/jobs/osv_query.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."

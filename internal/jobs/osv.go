@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
@@ -307,16 +306,6 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	for p := range incomplete {
 		for _, purl := range purlFor[p] {
 			unverified[purl] = true
-		}
-	}
-	if pass.findings > 0 {
-		// Immediately kick a KEV refresh so newly-ingested supply-chain findings
-		// with CVE IDs get their known_exploited flag set before the daily KEV
-		// periodic fires.
-		if client, cerr := river.ClientFromContextSafely[pgx.Tx](ctx); cerr == nil {
-			if _, err := client.Insert(ctx, RefreshKEVArgs{}, nil); err != nil {
-				logger.Warn().Err(err).Msg("osv: could not enqueue kev refresh")
-			}
 		}
 	}
 

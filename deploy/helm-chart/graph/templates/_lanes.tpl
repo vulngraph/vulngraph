@@ -17,12 +17,16 @@ binary's own parser.
 {{- if and (not (kindIs "invalid" $pool.replicas)) (lt (int $pool.replicas) 1) -}}
 {{- fail (printf "pools.%s.replicas is %v: a pool with no pods consumes nothing, so its lanes would queue forever; set pools.%s.enabled=false to give them back to the worker" $name $pool.replicas $name) -}}
 {{- end -}}
-{{- range $pool.lanes -}}
-{{- $lane := toString . -}}
-{{- if and (ne $lane "control") (hasKey $taken $lane) -}}
-{{- fail (printf "pools.%s and pools.%s both take %s: each preset runs in one pool" (get $taken $lane) $name $lane) -}}
+{{- $spot := $pool.spot | default "allow" -}}
+{{- if ne (len $pool.lanes) (len (uniq $pool.lanes)) -}}
+{{- fail (printf "pools.%s.lanes names a lane twice: %s" $name (join ", " $pool.lanes)) -}}
 {{- end -}}
-{{- $_ := set $taken $lane $name -}}
+{{- range $pool.lanes -}}
+{{- $key := printf "%s/%s" (toString .) $spot -}}
+{{- if and (ne (toString .) "control") (hasKey $taken $key) -}}
+{{- fail (printf "pools.%s and pools.%s both take %s with spot: %s: a preset runs in one pool per spot setting (an on-demand and a spot pool of one preset is the one split the chart allows)" (get $taken $key) $name (toString .) $spot) -}}
+{{- end -}}
+{{- $_ := set $taken $key $name -}}
 {{- end -}}
 {{- if not (regexMatch "^[a-z][a-z0-9-]{0,30}$" $name) -}}
 {{- fail (printf "pools.%s: a pool name is 1 to 31 lowercase letters, digits or hyphens, starting with a letter (the Deployment is graph-worker-<name>)" $name) -}}

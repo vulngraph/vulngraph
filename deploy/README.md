@@ -37,11 +37,7 @@ with the published release you intend to install:
 docker buildx imagetools inspect "ghcr.io/vulngraph/vulngraph:<version>"
 ```
 
-Both native Linux architectures run the real pipeline checks in PR CI. ARM64
-hardware varies: an Apple Silicon result is not a Graviton capacity measurement.
-Use [the pipeline benchmarks](../docs/pipeline-benchmarks.md) on your target machine
-with its intended memory and CPU limits. The in-memory graph is only part of
-the worker's memory use; account for the full process and the two datastores.
+Both native Linux architectures run the real pipeline checks in PR CI.
 
 ## Quickstart
 
@@ -319,7 +315,7 @@ CONTRIBUTING.md's [Dev setup](../CONTRIBUTING.md#dev-setup)).
 
 Postgres + ClickHouse ship as StatefulSets in the chart (`postgres.enabled` /
 `clickhouse.enabled`, default true) — self-contained, no managed-service
-dependency, marginal cost ≈ just the PVCs. There is nothing to wire: the chart
+dependency. There is nothing to wire: the chart
 builds the DSNs itself from the passwords in `secret.*`, pointing at the
 headless Services (`graph-postgres:5432`, `graph-clickhouse:9000`).
 
@@ -734,16 +730,16 @@ the worker logs `no finite container memory limit; memory protection cannot be
 established`. On ECS or Kubernetes, set a hard memory limit on the worker
 container (see [ADR 071](../docs/adr/071-worker-memory-budget.md)).
 
-### Sizing
+### Resource settings
 
 ClickHouse holds the inventory, findings and graph edges; Postgres holds users,
 connectors and jobs and stays small. Set the volume sizes before the first
 install — growing a bound PVC later needs a storage class with
 `allowVolumeExpansion`. Keep `clickhouse.storage` and `postgres.storage` the
 same on every later `helm upgrade`: a StatefulSet's volume claim template cannot
-change, so the upgrade would be rejected. There is no size table per estate:
-no such table has been measured. Start from the defaults, watch the ClickHouse
-volume and memory and the worker's memory after the first full sync, and adjust.
+change, so the upgrade would be rejected. Start from the defaults, watch the
+ClickHouse volume and memory and the worker's memory after the first full sync,
+and adjust.
 
 | setting | default | what it sizes |
 |---|---|---|
@@ -760,12 +756,9 @@ When you raise `clickhouse.resources.limits`, raise `clickhouse.tuning` with it
 (`maxThreads` ≈ CPU limit, `maxServerMemoryBytes` ≈ 75% and `maxMemoryBytes` ≈
 50% of the memory limit — see the comments in `values.yaml`). For a larger
 graph, raise `graphEngine.memoryMB` alongside the worker's memory limit.
-ClickHouse does most of the heavy work; no ranking of which component runs
-out first has been measured. With split workers, add
-`sync`, `enrich` or `respond` processes when their queues age
-([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
-[Sizing and benchmark evidence](../docs/performance/sizing.md) has what has been
-measured.
+With split workers, add `sync`, `enrich` or `respond` processes when their
+queues age ([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
+Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 ## Network policy
 

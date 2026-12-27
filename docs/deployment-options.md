@@ -25,20 +25,18 @@ leadership), and `sync`, `enrich` and `respond` workers. On `main` (in [Unreleas
 yet in a tagged release), the Helm chart (`engine.enabled`) and the ECS module (`engine_service_enabled`)
 can run the engine replicas; extra `sync`, `enrich` or `respond` processes you run yourself. Neither ships a
 separate service per pool or autoscaling: those are **planned** ([ROADMAP](../ROADMAP.md#next)). See
-[Architecture and scaling](architecture-scaling.md) for the layouts and the settings that size each
-process ([Sizing](../deploy/README.md#sizing)).
+[Architecture and scaling](architecture-scaling.md) for the layouts and the settings for each
+process ([Resource settings](../deploy/README.md#resource-settings)).
 
 ## Docker Compose
 
 **For** trying Vulngraph on a laptop or a single VM, the bundled demo, and small evaluations. It is not a
 production deployment: one host, no high availability, datastores on local volumes.
 
-**Prerequisites.** Docker with Compose v2.24 or newer. No minimum machine size has been measured; CI
-builds and starts the stack on a 4-CPU, 16 GB runner.
+**Prerequisites.** Docker with Compose v2.24 or newer.
 
-**Sizing.** The Compose stack sets no container limits. See
-[`deploy/docker-compose`](../deploy/docker-compose/README.md) for what the containers ask for, and
-[Sizing and benchmark evidence](performance/sizing.md) for what has been measured.
+**Resources.** The Compose stack sets no container limits. See
+[`deploy/docker-compose`](../deploy/docker-compose/README.md) for what the containers ask for.
 
 **Upgrades.** From a checkout, `git pull` and `docker compose up -d`; to run a published release, set
 `GRAPH_VERSION` and add `docker-compose.release.yml`. Migrations run on every start, before serve and
@@ -59,8 +57,8 @@ serve; for production, the [hardened values overlay](../deploy/helm-values/harde
 to render until every value only you know is set. Workload identity (EKS Pod Identity, IRSA, GCP
 Workload Identity) for the collectors is recommended ([Cloud auth: OIDC](../deploy/README.md#cloud-auth-oidc)).
 
-**Sizing.** The values that size a deployment (volume sizes, container limits, `graphEngine.memoryMB`) are
-in [Sizing](../deploy/README.md#sizing); set the volume sizes before the first install.
+**Resources.** The volume sizes, container limits and `graphEngine.memoryMB` are listed in
+[Resource settings](../deploy/README.md#resource-settings); set the volume sizes before the first install.
 
 **Upgrades.** Pull the chart at the new release and `helm upgrade`; migrations run in serve's `migrate`
 init container before the new serve starts, and the worker waits for them
@@ -85,9 +83,8 @@ Managed Postgres or Amazon RDS) set up as in [External datastores](../deploy/REA
 and [ClickHouse Cloud and ClickHouse Managed Postgres](../deploy/README.md#clickhouse-cloud-and-clickhouse-managed-postgres);
 an ACM certificate, or an internal load balancer behind something that ends TLS.
 
-**Sizing.** The task-size variables and the Fargate list-price cost of the default sizes are in the
-module's [Sizing](../deploy/terraform/aws-ecs/README.md#sizing) and
-[Cost](../deploy/terraform/aws-ecs/README.md#cost) sections.
+**Resources.** The task-size variables are in the module's
+[Resource settings](../deploy/terraform/aws-ecs/README.md#resource-settings).
 
 **Upgrades.** Set the new digest for the migrate task, run it, then move the services to the same
 digest. serve rolls with no gap; the single worker is stopped before its replacement starts and rebuilds
@@ -109,7 +106,7 @@ graph across accounts and no MCP.
 **Prerequisites.** Linux or macOS (AMD64 or ARM64) and read-only credentials for the account in the
 environment. No Postgres, no ClickHouse, no LLM key; nothing is stored.
 
-**Sizing.** None: it runs in one process on your machine for the length of the scan.
+**Resources.** None: it runs in one process on your machine for the length of the scan.
 
 **Upgrades.** Run the installer again; `VULNGRAPH_VERSION=vX.Y.Z` pins a release.
 

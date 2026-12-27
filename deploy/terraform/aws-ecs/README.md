@@ -137,11 +137,9 @@ at startup. If you split the worker into services of your own, deploy the new im
 enrichment is unaffected) and `GraphJobQueueWedged` names the lane
 ([Lanes](../../../docs/architecture-scaling.md#lanes)).
 
-## Sizing
+## Resource settings
 
-There is no size table per estate: none has been measured. Start from the defaults and watch the worker's
-memory and ClickHouse after the first full sync; read
-[Sizing and benchmark evidence](../../../docs/performance/sizing.md) for what has been measured.
+Start from the defaults and watch the worker's memory and ClickHouse after the first full sync.
 
 | variable | default | what it sizes |
 |---|---|---|
@@ -150,9 +148,8 @@ memory and ClickHouse after the first full sync; read
 | `serve_desired_count`, `serve_cpu` / `serve_memory` | 2, 512 / 1024 | serve holds no graph, so add tasks rather than size |
 | `engine_desired_count`, `engine_cpu` / `engine_memory`, `engine_graph_memory_mb` | 2, 2048 / 8192, 4096 | the optional engine service ([below](#replicated-graph-engine-optional)) |
 
-The worker's container limit is `worker_memory` minus 256 MiB, left for the Service Connect proxy. ClickHouse
-does most of the heavy work: size it with your provider, and watch
-its memory and the worker's after the first full sync.
+The worker's container limit is `worker_memory` minus 256 MiB, left for the Service Connect proxy. Size
+ClickHouse with your provider.
 
 ## Replicated graph engine (optional)
 
@@ -162,9 +159,9 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
 - **engine**: `engine_desired_count` tasks (default 2, at least 2) running only the graph lane
   (`GRAPH_LANES=engine`). Each builds and serves its own copy of the graph from ClickHouse and refreshes
   it when a correlate sweep asks, through the Postgres counter `graph_refresh_requests`; the replicas need
-  no coordination. Default size 2 vCPU / 8 GB (`engine_cpu`, `engine_memory`) with
-  `engine_graph_memory_mb = 4096`: size against the build peak (the load set plus the old and new graph
-  during a swap), then re-measure (ADR 071).
+  no coordination. Task size is `engine_cpu` / `engine_memory` (default 2048 / 8192) with
+  `engine_graph_memory_mb` (default 4096); the memory has to hold the build peak, the load set plus the
+  old and new graph during a swap (ADR 071).
 - **Health check and deploys.** The container health check is liveness, `/graph healthcheck worker-live`
   (HTTP 200 from `/internal/graph/live` while the process serves its RPC; interval 10 s, 3 retries, start
   period 60 s), so a long first build or an emptied estate never gets the task killed in a loop. A deploy
@@ -186,30 +183,8 @@ or one task's crash no longer takes the graph down. Off by default; nothing chan
   `GRAPH_SNAPSHOT_S3_PREFIX` and `GRAPH_SNAPSHOT_KMS_KEY_ID`, warm-starts from the manifest and publishes
   after its own full builds; the manifest's conditional writes keep two replicas from overwriting each
   other with an older build.
-- **Cost**: two 2 vCPU / 8 GB tasks are about $170 a month at the list prices below, while the worker can
-  shrink by the graph's share of its memory.
 
 Run the migrate task first: the engine needs migration 00067 (`graph_refresh_requests`).
-
-## Cost
-
-Approximate monthly cost of what the module runs, at AWS **list prices in us-east-1 when this was written**
-(Fargate Linux x86: about $0.0405 per vCPU-hour and $0.0044 per GB-hour; ARM64 about 20% less). Check the
-[AWS pricing pages](https://aws.amazon.com/fargate/pricing/) for your region before relying on any figure.
-
-| item | default size | about per month |
-|---|---|---|
-| serve | 2 × 0.5 vCPU / 1 GB | $36 |
-| worker | 1 vCPU / 4 GB | $43 |
-| Application Load Balancer | base charge, light traffic | $17–25 |
-| Secrets Manager | 5 secrets | $2 |
-| CloudWatch Logs | ingestion and storage | a few dollars, with volume |
-| Graph snapshot KMS key (optional) | 1 key | $1 |
-
-That is roughly **$100 a month** for the default compute, before the datastores. Not included: the NAT
-gateway (about $33 a month plus data processing, if you do not already have one), Container Insights
-metrics, data transfer, and Postgres and ClickHouse. At the same prices a 2 vCPU / 6 GB worker is about $79
-and a 4 vCPU / 8 GB one about $144. `cpu_architecture = "ARM64"` runs the same image on Graviton for less.
 
 ## Security notes
 

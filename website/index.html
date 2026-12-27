@@ -38,7 +38,7 @@
       <h1 id="hero-title">A self-hosted security graph of your cloud, code and identities, for people and agents.</h1>
       <p class="intro">Vulngraph is open source (Apache-2.0). It collects from AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Okta, Google Workspace and Cloudflare into one graph on ClickHouse, ranks findings by what can actually be reached, and serves the same evidence to agents over MCP. A person approves every fix.</p>
       <div class="actions"><a class="button primary" href="#start">Run the demo</a><a class="button secondary" href="https://docs.vulngraph.ai/">Read the docs</a></div>
-      <p class="hero-note">No LLM required: collection, correlation and scoring are deterministic. <a href="#performance">What has been measured</a>.</p>
+      <p class="hero-note">No LLM required: collection, correlation and scoring are deterministic.</p>
     </section>
 
     <section class="wrap" aria-label="An agent answering where to fix a finding">
@@ -163,14 +163,8 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
       </div>
       <p class="egress"><b>Outside the box:</b> api.osv.dev gets package ecosystem, name and version (default); crt.sh gets monitored domains (default); CISA KEV and EPSS are plain GETs with no data sent; an LLM provider gets finding, asset and graph context only if you configure one. No usage telemetry. <code>OFFLINE_MODE</code> turns off every call with a switch. <a href="https://docs.vulngraph.ai/configuration/#network-egress">Full egress list</a></p>
 
-      <h3 class="sub" id="performance">Performance and freshness</h3>
-      <p class="measured-lead">The project publishes its benchmarks with their fixtures, resource limits and raw results.</p>
+      <h3 class="sub" id="freshness">Freshness</h3>
       <div class="measured">
-        <div class="panel">
-          <h4>How fast</h4>
-          <p class="panel-sub">ClickHouse read latency and catch-up under write load, measured on synthetic fixtures from hundreds of thousands to a million assets, at stated CPU and memory limits.</p>
-          <p class="panel-links"><a href="https://docs.vulngraph.ai/performance/query-measurements/">Query measurements</a><a href="https://docs.vulngraph.ai/performance/sizing/">Sizing guide</a><a href="https://docs.vulngraph.ai/performance/catchup-capacity/">Catch-up capacity</a></p>
-        </div>
         <div class="panel">
           <h4>How current</h4>
           <p class="panel-sub">What triggers a refresh, with the documented defaults.</p>
@@ -195,7 +189,7 @@ execute_proposal      <span class="code-ok">executed</span>, once</code></pre></
     </section>
 
     <section class="wrap section start" id="start" aria-labelledby="start-title">
-      <div class="section-heading"><h2 id="start-title">Run the demo, then connect an agent</h2><p>The evaluation stack needs Docker Compose v2.24 or newer; CI builds and starts it on a 4-CPU, 16&nbsp;GB runner. Create a user, open localhost:8080 and add the bundled demo connector: no cloud credentials are needed. Then mint an API key under Settings and point your agent at the MCP endpoint. To scan one account without the stack, the <a href="https://docs.vulngraph.ai/quick-scan/">quick scan</a> needs no database and stores nothing.</p></div>
+      <div class="section-heading"><h2 id="start-title">Run the demo, then connect an agent</h2><p>The evaluation stack needs Docker Compose v2.24 or newer. Create a user, open localhost:8080 and add the bundled demo connector: no cloud credentials are needed. Then mint an API key under Settings and point your agent at the MCP endpoint. To scan one account without the stack, the <a href="https://docs.vulngraph.ai/quick-scan/">quick scan</a> needs no database and stores nothing.</p></div>
       <div class="commands">
         <div>
           <h3>Run the full stack</h3>
@@ -223,7 +217,7 @@ vulngraph scan demo</code></pre>
     </section>
 
     <section class="wrap project" aria-labelledby="project-title">
-      <div><h2 id="project-title">Project status</h2><p>Vulngraph is pre-1.0 and maintainer-led. Bugs and proposals are tracked in GitHub issues; changes go through pull requests. Contributions to code, documentation, connectors and reproducible benchmarks are welcome.</p></div>
+      <div><h2 id="project-title">Project status</h2><p>Vulngraph is pre-1.0 and maintainer-led. Bugs and proposals are tracked in GitHub issues; changes go through pull requests. Contributions to code, documentation and connectors are welcome.</p></div>
       <nav aria-label="Project development">
         <a href="https://github.com/vulngraph/vulngraph/blob/main/CONTRIBUTING.md">Contributing</a>
         <a href="https://github.com/vulngraph/vulngraph/blob/main/GOVERNANCE.md">Governance</a>

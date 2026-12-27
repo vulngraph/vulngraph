@@ -700,10 +700,11 @@ an identity (the role itself, or a workload that executes as it) is shown as "at
 is not modelled (`lower_bound` and `lower_bound_reason` in REST, `blast_radius_lower_bound` over
 MCP and in the decision webhook). Must-fix treats a floor under its 5-asset threshold as unknown,
 not small, so a privilege escalation on it is `elevated`, not `routine`. An isolate or destroy plan
-on such a floor gets a verification concern and goes to a person. A GitHub workflow's blast radius
-is a floor for the same reason: the runners its jobs run on (a self-hosted runner's host, network
-and credentials) are not modelled, so a workflow that reaches nothing else reads "at least 0",
-never "reaches no other asset". An ECS service's `runs_image` edge to an image its latest sweep did
+on such a floor gets a verification concern and goes to a person. A GitHub workflow with a job
+on a self-hosted runner, or whose runners were not read, is a floor for the same reason: the
+runner's host, network and credentials are not modelled, so such a workflow that reaches nothing
+else reads "at least 0", never "reaches no other asset". A workflow whose every job runs on a
+GitHub-hosted runner is an exact count. An ECS service's `runs_image` edge to an image its latest sweep did
 not re-read is not counted as reach by either walk (the graph engine and the ClickHouse fallback),
 and the reason says so beside any identity gap. See [known limitations](known-limitations.md).
 

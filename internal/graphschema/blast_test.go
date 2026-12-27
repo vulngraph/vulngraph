@@ -120,7 +120,7 @@ func TestOwnsAndDefinedInAreNotAttackEdges(t *testing.T) {
 // modelled: what it reaches is a floor. A type the walk models in full, or one
 // it cannot walk at all (a sink), is no lower bound.
 func TestBlastLowerBoundReason(t *testing.T) {
-	for _, typ := range []string{"iam_role", "iam_user", "iam_group", "github_workflow"} {
+	for _, typ := range []string{"iam_role", "iam_user", "iam_group"} {
 		assert.NotEmpty(t, BlastLowerBoundReason(typ), typ)
 		assert.Empty(t, BlastUnwalkedReason(typ), "%s is walked, so its radius is a lower bound, not unmeasured", typ)
 	}
@@ -198,4 +198,17 @@ func TestBlastLowerBoundJoin(t *testing.T) {
 	both := BlastLowerBoundJoin(BlastLowerBoundNote, BlastUnconfirmedNote)
 	assert.Equal(t, BlastLowerBoundNote+"; "+BlastUnconfirmedNote, both)
 	assert.Equal(t, both, BlastLowerBoundJoin(both, BlastUnconfirmedNote), "a joined reason is not repeated")
+}
+
+// A GitHub workflow is a floor by its runners: a job on a self-hosted runner,
+// or runners not read, is one; GitHub-hosted runners only are not. A type the
+// metadata says nothing about keeps its type's answer.
+func TestBlastLowerBoundReasonOf(t *testing.T) {
+	assert.Equal(t, BlastWorkflowRunnerNote, BlastLowerBoundReasonOf("github_workflow", map[string]string{WorkflowSelfHostedJobsKey: `["build"]`}))
+	assert.Equal(t, BlastWorkflowRunnerNote, BlastLowerBoundReasonOf("github_workflow", nil), "not read is unknown, a floor")
+	assert.Empty(t, BlastLowerBoundReasonOf("github_workflow", map[string]string{WorkflowSelfHostedJobsKey: "[]"}))
+	assert.Empty(t, BlastLowerBoundReason("github_workflow"), "the type alone decides nothing")
+	assert.Equal(t, BlastLowerBoundNote, BlastLowerBoundReasonOf("iam_role", nil))
+	assert.Empty(t, BlastLowerBoundReasonOf("ec2_instance", nil))
+	assert.Contains(t, BlastLowerBoundMetadataKeys(), WorkflowSelfHostedJobsKey)
 }

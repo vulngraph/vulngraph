@@ -196,7 +196,7 @@ func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external 
 		}
 		tierByAsset[a.ID] = tier
 		permsByAsset[a.ID] = perms
-		if a.Provider != asset.ProviderAWS || awsOwnPermissionsObserved(a) {
+		if permissionDataObserved(a) && (a.Provider != asset.ProviderAWS || awsOwnPermissionsObserved(a)) {
 			result.EdgeSources = append(result.EdgeSources, a.ID)
 		}
 		if tier > scopeMax[a.AccountID] {

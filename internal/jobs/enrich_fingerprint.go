@@ -149,18 +149,14 @@ func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, pr
 		go func() {
 			defer wg.Done()
 			defer recoverSignal("internet_hops")
-			hops, found, err := r.InternetHops(ctx, f.ResourceID)
-			switch {
-			case err != nil:
-			case found:
+			hops, found, measured, err := internetHopsRead(ctx, r, w.graph, f.ResourceID)
+			if err == nil && (found || measured) {
+				// A measured miss is a built graph that answered and does not
+				// hold the node: the resource left the inventory, so its reach
+				// is unknown now. Carrying the last "none" forward kept a -25
+				// "no internet path" and a contained class standing beside a
+				// Where line that said the exposure is unknown.
 				in.ReachBucket, m.Reach = enrichcache.ReachBucketFor(hops, found), true
-			case graphBuilt(w.graph):
-				// A built graph that does not hold the node: the resource left
-				// the inventory, so its reach is unknown now. Carrying the last
-				// "none" forward kept a -25 "no internet path" and a contained
-				// class standing beside a Where line that said the exposure is
-				// unknown, and nothing re-scored the finding.
-				in.ReachBucket, m.Reach = "", true
 			}
 		}()
 	}
@@ -168,12 +164,19 @@ func (w *EnrichWorker) fingerprintFor(ctx context.Context, f finding.Finding, pr
 	return enrichcache.CarryForward(in, m, prev)
 }
 
-// graphBuilt reports a graph context that says a topology build is serving,
-// so a node it does not hold is absent, not unloaded mid-rebuild. A provider
-// that cannot say is never built: its miss stays unmeasured.
-func graphBuilt(g GraphContextProvider) bool {
-	r, ok := g.(interface{ GraphReady() bool })
-	return ok && r.GraphReady()
+// internetHopsRead reads reach for the fingerprint: InternetHopsMeasured when
+// the provider can say whether a miss is a measurement, else InternetHops,
+// whose miss is never one.
+func internetHopsRead(ctx context.Context, r interface {
+	InternetHops(context.Context, string) (int, bool, error)
+}, g GraphContextProvider, id string) (hops int, found, measured bool, err error) {
+	if mr, ok := g.(interface {
+		InternetHopsMeasured(context.Context, string) (int, bool, bool, error)
+	}); ok {
+		return mr.InternetHopsMeasured(ctx, id)
+	}
+	hops, found, err = r.InternetHops(ctx, id)
+	return hops, found, found, err
 }
 
 // correlationStale reports a read marker showing no current correlation sweep,

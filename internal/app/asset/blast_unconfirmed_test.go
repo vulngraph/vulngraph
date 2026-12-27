@@ -79,12 +79,15 @@ func TestBlastRadius_IdentityNoteDoesNotHideUnconfirmedImages(t *testing.T) {
 func TestBlastLowerBoundOf_NamesEveryReason(t *testing.T) {
 	svc := Asset{ID: "svc", Type: "ecs_service", Metadata: map[string]string{graphschema.RunningImageIDsKey: "img-new"}}
 	role := Asset{ID: "role", Type: "iam_role"}
-	wf := Asset{ID: "wf", Type: "github_workflow"}
+	wf := Asset{ID: "wf", Type: "github_workflow", Metadata: map[string]string{graphschema.WorkflowSelfHostedJobsKey: `["build"]`}}
 	assert.Equal(t, graphschema.BlastUnconfirmedNote, BlastLowerBoundOf([]Asset{svc}))
 	assert.Equal(t, graphschema.BlastLowerBoundJoin(graphschema.BlastLowerBoundNote, graphschema.BlastUnconfirmedNote),
-		BlastLowerBoundOf([]Asset{role, svc, role}))
-	assert.Equal(t, graphschema.BlastLowerBoundJoin(graphschema.BlastWorkflowRunnerNote, graphschema.BlastLowerBoundNote),
-		BlastLowerBoundOf([]Asset{wf, role}))
+		BlastLowerBoundOf([]Asset{svc, role, role}), "the unconfirmed note comes last, whatever the walk order")
+	// Sorted, as the engine sorts them: the order the walk met them in never
+	// changes the reason.
+	both := BlastLowerBoundOf([]Asset{wf, role})
+	assert.Equal(t, both, BlastLowerBoundOf([]Asset{role, wf}))
+	assert.Equal(t, graphschema.BlastLowerBoundJoin(graphschema.BlastWorkflowRunnerNote, graphschema.BlastLowerBoundNote), both)
 	assert.Empty(t, BlastLowerBoundOf([]Asset{{ID: "i", Type: "ec2_instance"}}))
 }
 
@@ -97,14 +100,33 @@ func TestBlastRadius_UnreadImageSetFailsTheWalk(t *testing.T) {
 	require.ErrorIs(t, err, assert.AnError)
 }
 
-// A GitHub workflow's jobs run on runners the graph holds no node for, so a
-// walk that reaches nothing else is a floor, never "reaches no other asset".
+// A GitHub workflow with a job on a self-hosted runner reaches that runner's
+// host, network and credentials, which the graph holds no node for, so a walk
+// that reaches nothing else is a floor, never "reaches no other asset"; so is
+// one whose runners were not read. A workflow whose every job runs on a
+// GitHub-hosted runner is a measurement. The account counts say the same.
 func TestBlastRadius_WorkflowIsALowerBound(t *testing.T) {
-	repo := newFakeRepo()
-	repo.assets["wf"] = Asset{ID: "wf", Type: "github_workflow", Provider: ProviderGitHub,
-		Metadata: map[string]string{"lint_self_hosted_jobs": `["build"]`, "source_visibility": "public"}}
-	br, err := NewService(repo).BlastRadius(t.Context(), "wf", 0)
-	require.NoError(t, err)
-	assert.Zero(t, br.ReachableCount())
-	assert.Equal(t, graphschema.BlastWorkflowRunnerNote, br.LowerBound)
+	for name, tc := range map[string]struct {
+		meta map[string]string
+		want string
+	}{
+		"self-hosted":        {map[string]string{graphschema.WorkflowSelfHostedJobsKey: `["build"]`}, graphschema.BlastWorkflowRunnerNote},
+		"runners not read":   {map[string]string{}, graphschema.BlastWorkflowRunnerNote},
+		"GitHub-hosted only": {map[string]string{graphschema.WorkflowSelfHostedJobsKey: "[]"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := newFakeRepo()
+			repo.assets["wf"] = Asset{ID: "wf", Type: "github_workflow", Provider: ProviderGitHub, Metadata: tc.meta}
+			repo.assets["repo"] = Asset{ID: "repo", Type: "github_repo", Provider: ProviderGitHub}
+			repo.edges["wf"] = []Edge{{SrcID: "wf", SrcType: "github_workflow", DstID: "tok", DstType: "github_app_token_scope", EdgeType: "github_workflow_token"}}
+			repo.assets["tok"] = Asset{ID: "tok", Type: "github_app_token_scope", Provider: ProviderGitHub}
+			svc := NewService(repo)
+			br, err := svc.BlastRadius(t.Context(), "wf", 0)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, br.LowerBound)
+			counts, err := svc.BlastRadiusAccounts(t.Context(), "wf", 0)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, counts.LowerBound, "the account counts read the workflow's runners too")
+		})
+	}
 }

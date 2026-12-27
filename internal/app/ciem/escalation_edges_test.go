@@ -27,3 +27,13 @@ func TestEscalationEdges(t *testing.T) {
 	require.Empty(t, edges)
 	require.Zero(t, dangling)
 }
+
+// The SSM rules take their targets from the sweep's EC2 instances, so sync
+// never retires their edges for a target the sweep did not resolve; every
+// other rule's targets come from its grant.
+func TestInstanceTargetedRule(t *testing.T) {
+	require.True(t, InstanceTargetedRule("aws-privesc-19"))
+	require.True(t, InstanceTargetedRule("aws-privesc-28"))
+	require.False(t, InstanceTargetedRule("aws-privesc-15"))
+	require.False(t, InstanceTargetedRule(""))
+}

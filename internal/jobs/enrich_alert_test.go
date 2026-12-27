@@ -244,13 +244,17 @@ func TestEnrichWorker_GraphReadErrorIsNotAStateChange(t *testing.T) {
 	assert.Equal(t, 2, e.calls, "a measured change still re-enriches")
 }
 
-// builtGraph is flakyGraph that says whether a topology build is serving.
+// builtGraph is flakyGraph that says whether a miss is a measurement: a
+// built graph that answered (ready) and does not hold the node.
 type builtGraph struct {
 	*flakyGraph
 	ready bool
 }
 
-func (g builtGraph) GraphReady() bool { return g.ready }
+func (g builtGraph) InternetHopsMeasured(ctx context.Context, id string) (int, bool, bool, error) {
+	hops, found, err := g.InternetHops(ctx, id)
+	return hops, found, err == nil && (found || g.ready), err
+}
 
 // A finding scored -25 "no internet path" kept that score after its resource
 // left the inventory: the built graph no longer holds the node, the reach

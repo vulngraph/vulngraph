@@ -36,6 +36,9 @@ type blastNeighbor struct {
 // asset.Asset would change BlastRadius's output.
 type blastNodeMeta struct {
 	name, typ, provider, accountID, region string
+	// floorMeta holds the node's graphschema.BlastLowerBoundMetadataKeys it
+	// was loaded with (a workflow's runners), nil when it has none.
+	floorMeta map[string]string
 }
 
 // blastAdjacency is the retained, directed adjacency engineBlastProvider.BlastRadius
@@ -95,6 +98,7 @@ func buildBlastAdjacency(assets []asset.Asset, edges []asset.Edge) *blastAdjacen
 			provider:  string(a.Provider),
 			accountID: a.AccountID,
 			region:    a.Region,
+			floorMeta: floorMetadata(a.Metadata),
 		}
 	}
 
@@ -166,6 +170,7 @@ func (s *Service) assetFromMeta(id string, adj *blastAdjacency) asset.Asset {
 		Provider:  asset.Provider(m.provider),
 		AccountID: m.accountID,
 		Region:    m.region,
+		Metadata:  m.floorMeta,
 	}
 	if v, ok := s.nodeSignalsCache.Load(id); ok {
 		a.RiskScore = uint8(v.(NodeSignals).MaxScore)
@@ -288,27 +293,42 @@ func (a *blastAdjacency) measure(ctx context.Context, seed string, depth int) (n
 	return n, a.lowerBound(seen), nil
 }
 
-// lowerBound is asset.BlastLowerBound over the types of the nodes in seen,
+// lowerBound is the floor reason of the nodes in seen, from their types and
+// the metadata they were loaded with (graphschema.BlastLowerBoundReasonOf),
 // and graphschema.BlastUnconfirmedNote beside it when seen holds an
-// unconfirmed source: both are named, as the ClickHouse walk names them
-// (asset.BlastLowerBoundOf), so an identity note never hides the images the
-// walk did not count. Types are taken in sorted order, so the reason is the
-// same on every call.
+// unconfirmed source: both are named, sorted, as the ClickHouse walk names
+// them (asset.BlastLowerBoundOf), so an identity note never hides the images
+// the walk did not count, and the reason is the same on every call.
 func (a *blastAdjacency) lowerBound(seen map[string]bool) string {
 	unconfirmed := false
-	var types []string
+	var why []string
 	for id := range seen {
-		if t := a.meta[id].typ; asset.BlastLowerBound(t) != "" && !slices.Contains(types, t) {
-			types = append(types, t)
+		m := a.meta[id]
+		if r := graphschema.BlastLowerBoundReasonOf(m.typ, m.floorMeta); r != "" && !slices.Contains(why, r) {
+			why = append(why, r)
 		}
 		unconfirmed = unconfirmed || a.unconfirmed[id]
 	}
-	slices.Sort(types)
-	why := asset.BlastLowerBound(types...)
+	slices.Sort(why)
 	if unconfirmed {
-		why = graphschema.BlastLowerBoundJoin(why, graphschema.BlastUnconfirmedNote)
+		why = append(why, graphschema.BlastUnconfirmedNote)
 	}
-	return why
+	return graphschema.BlastLowerBoundJoin(why...)
+}
+
+// floorMetadata keeps the graphschema.BlastLowerBoundMetadataKeys of meta,
+// nil when it has none.
+func floorMetadata(meta map[string]string) map[string]string {
+	var out map[string]string
+	for _, k := range graphschema.BlastLowerBoundMetadataKeys() {
+		if v, ok := meta[k]; ok {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // errPrunedReach: the walk expanded a node that lost a walkable neighbour to

@@ -166,13 +166,16 @@ func (r *remoteEngine) node(ctx context.Context, id string, depth int) (graphsto
 }
 
 // TryNodeSignals is the engine's node signals for id. A call that did not
-// answer reads as a node the engine cannot place (InternetHops unknown, nil
-// error), which is what a not-ready engine answers in process: the exposure
-// and privesc reads fall back to ClickHouse and reach stays unknown.
+// answer is graphstore.ErrEngineUnavailable, never a node the engine cannot
+// place: the exposure and privesc reads fall back to ClickHouse and reach
+// stays unknown, as before, but the enrichment fingerprint can tell an
+// outage from a node the engine answered it does not hold
+// (engineGraphCtx.InternetHopsMeasured), so a restart never re-scores the
+// estate twice.
 func (r *remoteEngine) TryNodeSignals(ctx context.Context, id string) (graphstore.NodeSignals, error) {
 	n, err := r.node(ctx, id, graphschema.BlastDepthBySeed)
 	if err != nil {
-		return graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, nil
+		return graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, fmt.Errorf("TryNodeSignals: %w: %w", graphstore.ErrEngineUnavailable, err)
 	}
 	if n.Signals == nil {
 		return graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, fmt.Errorf("TryNodeSignals: remote: %s", n.SignalsError)

@@ -6455,7 +6455,7 @@ export interface components {
         };
         WorkerCapacity: {
             /**
-             * @description Process admission status, not a guarantee of freshness or a hard allocator limit. busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it. throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back.
+             * @description Process admission status, not a guarantee of freshness or a hard allocator limit. busy: every slot at the configured concurrency cap is in use and work waits its turn; nothing is limiting it. throttled: memory pressure, or a concurrency limit tuned below its cap for CPU pressure or missing CPU telemetry, is holding work back. unknown: the reading could not be made: the worker is unreachable, or the answering graph engine runs no sync or enrich work (a split topology), so its own slots say nothing about those lanes. Every number is then zero and means nothing; never read it as spare capacity.
              * @enum {string}
              */
             state: "ready" | "busy" | "throttled" | "capacity_blocked" | "unknown" | "unmanaged";

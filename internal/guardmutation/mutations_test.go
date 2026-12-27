@@ -4710,7 +4710,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestRemoteEngine_FailureIsUnknownNeverZero", Pkg: "./cmd/graph",
 		File: "cmd/graph/engine_remote.go",
-		Old:  "\tif err != nil {\n\t\treturn graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, nil\n",
+		Old:  "\tif err != nil {\n\t\treturn graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, fmt.Errorf(\"TryNodeSignals: %w: %w\", graphstore.ErrEngineUnavailable, err)\n",
 		New:  "\tif err != nil {\n\t\treturn graphstore.NodeSignals{}, nil\n",
 		Why:  "a remote engine that did not answer reads as a node that is not exposed and directly internet-facing, a clean answer from no data",
 	},
@@ -6390,8 +6390,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestConfirmedEdgesMarkSupersededImages", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/blast_adjacency.go",
-		Old:  "\tif unconfirmed {\n\t\twhy = graphschema.BlastLowerBoundJoin(why, graphschema.BlastUnconfirmedNote)\n\t}\n",
-		New:  "",
+		Old:  "\tslices.Sort(why)\n\tif unconfirmed {\n\t\twhy = append(why, graphschema.BlastUnconfirmedNote)\n\t}\n\treturn graphschema.BlastLowerBoundJoin(why...)\n}\n\n// floorMetadata",
+		New:  "\tslices.Sort(why)\n\treturn graphschema.BlastLowerBoundJoin(why...)\n}\n\n// floorMetadata",
 		Why:  "a blast walk through an unconfirmed image edge reads as a full measurement",
 	},
 	{
@@ -14928,8 +14928,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadius_AWSIdentityIsALowerBound", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/service_blast.go",
-		Old:  "\t\tout.LowerBound = graphschema.BlastLowerBoundJoin(out.LowerBound, BlastLowerBound(typ))\n",
-		New:  "\t\tout.LowerBound = graphschema.BlastLowerBoundJoin(out.LowerBound)\n",
+		Old:  "\tif out.LowerBound, err = s.accountsFloor(ctx, held, heldIDs, walk.unconfirmed); err != nil {\n\t\treturn BlastAccountCounts{}, fmt.Errorf(\"BlastRadiusAccounts: %w\", err)\n\t}\n\treturn out, nil\n}\n",
+		New:  "\treturn out, nil\n}\n",
 		Why:  "the account summary of a walk through an executed-as role disagrees with the full walk about being a floor",
 	},
 	{
@@ -14942,8 +14942,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastRadiusMeasure_AWSIdentityIsALowerBound", Pkg: "./internal/app/graphstore",
 		File: "internal/app/graphstore/blast_adjacency.go",
-		Old:  "\t\tif t := a.meta[id].typ; asset.BlastLowerBound(t) != \"\" && !slices.Contains(types, t) {",
-		New:  "\t\tif t := a.meta[id].typ; false && asset.BlastLowerBound(t) != \"\" && !slices.Contains(types, t) {",
+		Old:  "\t\tif r := graphschema.BlastLowerBoundReasonOf(m.typ, m.floorMeta); r != \"\" && !slices.Contains(why, r) {",
+		New:  "\t\tif r := graphschema.BlastLowerBoundReasonOf(m.typ, m.floorMeta); false && r != \"\" && !slices.Contains(why, r) {",
 		Why:  "the engine count of a role's walk reads as a full count while the ClickHouse walk calls it a floor",
 	},
 	{
@@ -14963,7 +14963,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastLowerBoundReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"iam_role\":        awsIdentityUnmodelled,\n",
+		Old:  "\t\"iam_role\":  awsIdentityUnmodelled,\n",
 		New:  "",
 		Why:  "an AWS role's blast radius, which models only its secret and assume edges, reads as a full measurement",
 	},
@@ -17913,15 +17913,15 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastLowerBoundOf_NamesEveryReason", Pkg: "./internal/app/asset",
 		File: "internal/app/asset/blast_lower_bound.go",
-		Old:  "\tif unconfirmed {\n\t\twhy = append(why, graphschema.BlastUnconfirmedNote)\n\t}\n",
-		New:  "",
+		Old:  "\t\tunconfirmed = unconfirmed || graphschema.UnconfirmedSource(a.Metadata)\n\t}\n\treturn blastReasons(why, unconfirmed)\n",
+		New:  "\t\tunconfirmed = unconfirmed || graphschema.UnconfirmedSource(a.Metadata)\n\t}\n\treturn blastReasons(why, unconfirmed && false)\n",
 		Why:  "a walk holding an AWS identity and a workload with unconfirmed images names only the identity gap, so the floor reason hides the images it did not count",
 	},
 	{
 		Guard: "TestBlastRadius_WorkflowIsALowerBound", Pkg: "./internal/app/asset",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"github_workflow\": BlastWorkflowRunnerNote,\n",
-		New:  "",
+		Old:  "\tif assetType == \"github_workflow\" && meta[WorkflowSelfHostedJobsKey] != \"[]\" {\n",
+		New:  "\tif false && assetType == \"github_workflow\" && meta[WorkflowSelfHostedJobsKey] != \"[]\" {\n",
 		Why:  "a self-hosted-runner workflow that reaches no modelled asset reads 'reaches no other asset', a clean zero, though its runner host and credentials are not modelled",
 	},
 	{
@@ -17969,8 +17969,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestEnrichWorker_NodeLeftTheGraphReScoresOnce", Pkg: "./internal/jobs",
 		File: "internal/jobs/enrich_fingerprint.go",
-		Old:  "\t\t\tcase graphBuilt(w.graph):\n",
-		New:  "\t\t\tcase false && graphBuilt(w.graph):\n",
+		Old:  "\t\t\tif err == nil && (found || measured) {\n",
+		New:  "\t\t\tif err == nil && found || false && measured {\n",
 		Why:  "a finding whose resource left the inventory keeps its -25 'no internet path' and contained class, its reach bucket carried forward as none",
 	},
 	{
@@ -17983,16 +17983,72 @@ var mutations = []Mutation{
 	{
 		Guard: "TestWriteEscalationEdges_RetiresRefutedEdges", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_ciem.go",
-		Old:  "\tif partial || len(result.EdgeSources) == 0 {\n",
+		Old:  "\tif !complete || len(result.EdgeSources) == 0 {\n",
 		New:  "\tif len(result.EdgeSources) == 0 {\n",
-		Why:  "a partial sweep, which may have missed a grant, retires escalation edges it could not re-derive",
+		Why:  "an incomplete sweep, which may have missed a grant, retires escalation edges it could not re-derive",
 	},
 	{
 		Guard: "TestAnalyze_RefusingTrustWritesNoEscalationEdge", Pkg: "./internal/app/ciem",
 		File: "internal/app/ciem/service.go",
-		Old:  "\t\tif a.Provider != asset.ProviderAWS || awsOwnPermissionsObserved(a) {\n",
+		Old:  "\t\tif permissionDataObserved(a) && (a.Provider != asset.ProviderAWS || awsOwnPermissionsObserved(a)) {\n",
 		New:  "\t\tif true {\n",
 		Why:  "a principal whose own policies were not read counts as a complete escalation-edge source, so sync retires its edges for a path it could not see",
+	},
+	{
+		Guard: "TestWriteEscalationEdges_RetiresRefutedEdges", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_ciem.go",
+		Old:  "Msg(\"ciem: escalation edge ingest failed\")\n\t\t\treturn\n",
+		New:  "Msg(\"ciem: escalation edge ingest failed\")\n",
+		Why:  "a failed escalation-edge write still retires the stored edges, so the graph loses every escalation of the sweep",
+	},
+	{
+		Guard: "TestWriteEscalationEdges_RetiresRefutedEdges", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_ciem.go",
+		Old:  "return ciem.InstanceTargetedRule(e.Properties[\"rule\"])",
+		New:  "return false && ciem.InstanceTargetedRule(e.Properties[\"rule\"])",
+		Why:  "a true SSM escalation edge into an instance role the sweep did not resolve is hard-deleted as refuted",
+	},
+	{
+		Guard: "TestEscalationSetComplete", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_ciem.go",
+		Old:  "\treturn !partial && len(gap.regions) == 0\n",
+		New:  "\treturn !partial\n",
+		Why:  "a gap-only sweep, whose input lacks an unreachable region's instances, retires their roles' escalation edges",
+	},
+	{
+		Guard: "TestRemoteEngine_FailureIsUnknownNeverZero", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
+		Old:  "\tcase errors.Is(err, graphstore.ErrEngineUnavailable):\n\t\treturn 0, false, false, nil\n",
+		New:  "\tcase errors.Is(err, graphstore.ErrEngineUnavailable):\n\t\treturn 0, false, true, nil\n",
+		Why:  "every remote engine outage reads as every node gone, so the whole estate re-scores on the outage and again on recovery",
+	},
+	{
+		Guard: "TestRemoteEngine_FailureIsUnknownNeverZero", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_remote.go",
+		Old:  "return graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, fmt.Errorf(\"TryNodeSignals: %w: %w\", graphstore.ErrEngineUnavailable, err)",
+		New:  "return graphstore.NodeSignals{InternetHops: graphstore.ReachUnknown}, nil",
+		Why:  "an unanswered remote read looks like a node the engine answered it does not hold, a measured miss on every outage",
+	},
+	{
+		Guard: "TestInstanceTargetedRule", Pkg: "./internal/app/ciem",
+		File: "internal/app/ciem/privesc_aws.go",
+		Old:  "\t\tif usesSSMInstanceTargeting(r) {\n\t\t\tout[r.ID] = true\n",
+		New:  "\t\tif false && usesSSMInstanceTargeting(r) {\n\t\t\tout[r.ID] = true\n",
+		Why:  "no rule counts as instance-targeted, so sync retires SSM escalation edges it could not rebuild",
+	},
+	{
+		Guard: "TestBlastAdjacency_WorkflowFloorFollowsItsRunners", Pkg: "./internal/app/graphstore",
+		File: "internal/app/graphstore/blast_adjacency.go",
+		Old:  "\t\t\tfloorMeta: floorMetadata(a.Metadata),\n",
+		New:  "",
+		Why:  "the engine walk of a workflow whose jobs all run on GitHub-hosted runners reads as a floor while the ClickHouse walk calls it exact",
+	},
+	{
+		Guard: "TestRemoteGraphCtx_AnsweredMissIsMeasured", Pkg: "./cmd/graph",
+		File: "cmd/graph/engine_blast.go",
+		Old:  "\t\treturn 0, false, true, nil // node not an Asset/IamRole or absent\n",
+		New:  "\t\treturn 0, false, false, nil // node not an Asset/IamRole or absent\n",
+		Why:  "a node the built graph answered it does not hold is no measurement, so a finding whose resource left the inventory keeps its stale -25",
 	},
 }
 

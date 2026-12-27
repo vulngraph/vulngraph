@@ -198,29 +198,51 @@ func BlastUnwalkedReason(assetType string) string {
 	return ""
 }
 
-// blastLowerBoundTypes are types a walk can leave, but only along part of what
-// they reach. An AWS role, user or group reaches what has an edge
+// blastLowerBoundTypes are identity types a walk can leave, but only along
+// part of what they grant: an AWS role, user or group reaches what has an edge
 // (accesses_secret, can_assume and can_escalate_to onto inventoried roles), and
-// nothing else. A GitHub workflow runs its jobs' code on runners the graph
-// holds no node for. A walk that holds one counts at least what it reached,
-// never all of it, so its radius is a lower bound. Azure identities, which
-// carry no such edge at all, are blastSinkTypes instead.
+// nothing else. A walk that holds one counts at least what it reached, never
+// all of it, so its radius is a lower bound. Azure identities, which carry no
+// such edge at all, are blastSinkTypes instead. A GitHub workflow is a floor
+// by its metadata, not its type (BlastLowerBoundReasonOf).
 var blastLowerBoundTypes = map[string]string{
-	"iam_role":        awsIdentityUnmodelled,
-	"iam_user":        awsIdentityUnmodelled,
-	"iam_group":       awsIdentityUnmodelled,
-	"github_workflow": BlastWorkflowRunnerNote,
+	"iam_role":  awsIdentityUnmodelled,
+	"iam_user":  awsIdentityUnmodelled,
+	"iam_group": awsIdentityUnmodelled,
+}
+
+// WorkflowSelfHostedJobsKey is the GitHub workflow metadata key the collector
+// writes: the jobs that run on a self-hosted runner, a JSON list, "[]" when
+// every job runs on a GitHub-hosted one. Absent, the workflow was not linted.
+const WorkflowSelfHostedJobsKey = "lint_self_hosted_jobs"
+
+// BlastLowerBoundMetadataKeys are the metadata keys BlastLowerBoundReasonOf
+// reads: a reader that builds a walk's floor must project them.
+func BlastLowerBoundMetadataKeys() []string { return []string{WorkflowSelfHostedJobsKey} }
+
+// BlastLowerBoundReasonOf is BlastLowerBoundReason for an asset whose
+// metadata is in hand. A GitHub workflow with a job on a self-hosted runner,
+// or one whose runners were not read, is a floor: code a job runs there
+// reaches the runner's host, its network and its credentials, which no edge
+// models. A workflow whose every job runs on a GitHub-hosted runner is not.
+func BlastLowerBoundReasonOf(assetType string, meta map[string]string) string {
+	if why := BlastLowerBoundReason(assetType); why != "" {
+		return why
+	}
+	if assetType == "github_workflow" && meta[WorkflowSelfHostedJobsKey] != "[]" {
+		return BlastWorkflowRunnerNote
+	}
+	return ""
 }
 
 // BlastLowerBoundNote says what an AWS identity's lower-bound radius leaves
 // out.
 const BlastLowerBoundNote = awsIdentityUnmodelled
 
-// BlastWorkflowRunnerNote is why a walk holding a GitHub workflow is a lower
-// bound: a self-hosted runner's host, its network and the credentials on it
-// are reached by the code a job runs, and no edge models them.
-const BlastWorkflowRunnerNote = "the runners its jobs execute on are not modelled: code a job runs reaches the runner's host, " +
-	"its network and the credentials on it (which persist on a self-hosted runner), and none of that is counted"
+// BlastWorkflowRunnerNote is why a walk holding a GitHub workflow with a job
+// on a self-hosted runner (or runners not read) is a lower bound.
+const BlastWorkflowRunnerNote = "a workflow it holds runs a job on a self-hosted runner, or its runners were not read: " +
+	"the runner's host, its network and the credentials on it are not modelled, and none of that is counted"
 
 // BlastLowerBoundJoin joins the distinct non-empty reasons a walk's count is
 // a floor, in order: every reason is named, so one never hides another.
@@ -272,8 +294,9 @@ func BlastFloorReason(cut bool, why string) string {
 // BlastLowerBoundNoteFor says why a stored lower-bound count is one when the
 // record carries only the flag and the count (a decision recorded before its
 // reason was stored). Every walk counts only what it reports against the
-// budget, so a cut walk stores exactly the budget; any other floor is an AWS
-// identity's unmodelled grants.
+// budget, so a cut walk stores exactly the budget. Records that old predate
+// every other floor reason but the AWS identity's unmodelled grants, so that
+// is the reason given; a record made since stores its own.
 func BlastLowerBoundNoteFor(count int) string {
 	if count >= BlastNodeBudget {
 		return BlastBudgetNote

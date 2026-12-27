@@ -455,7 +455,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// Runs on skipped sweeps too: the can_escalate_to edges must keep being
 	// re-stamped (freshness eviction, see above).
 	if runErr == nil && w.assets != nil {
-		writeEscalationEdges(ctx, w.assets, c.ID, ciemInput, ciemResult, partial, start)
+		writeEscalationEdges(ctx, w.assets, c.ID, ciemInput, ciemResult, escalationSetComplete(partial, gap), start)
 	}
 
 	// A streamed collection recorded its findings before any of the above was

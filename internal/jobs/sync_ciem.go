@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,10 +234,13 @@ type escalationEdgeStore interface {
 // path was refuted (its target's trust now admits only another principal)
 // stayed traversable for the whole edge freshness window: Cypher, blast and
 // attack paths still walked an escalation the analysis had dropped. Only a
-// complete sweep retires (partial: an SCP set or a scope unread), only after
-// the write succeeded, and only versions older than before, this sweep's
-// start.
-func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connectorID string, input []asset.Asset, result ciem.AnalysisResult, partial bool, before time.Time) {
+// complete sweep retires (complete false: an SCP set or a scope unread, or a
+// region excluded as unreachable), only after the write succeeded, only
+// versions older than before, this sweep's start, and never an edge of a rule
+// whose targets come off the sweep's EC2 instances
+// (ciem.InstanceTargetedRule): an instance profile that did not resolve
+// drops a true target without refuting it.
+func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connectorID string, input []asset.Asset, result ciem.AnalysisResult, complete bool, before time.Time) {
 	logger := log.FromContext(ctx)
 	edges, dangling := ciem.EscalationEdges(input, result.Paths)
 	if dangling > 0 {
@@ -249,14 +253,14 @@ func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connec
 		}
 		logger.Debug().Int("edges", len(edges)).Msg("ciem: escalation edges written")
 	}
-	if partial || len(result.EdgeSources) == 0 {
+	if !complete || len(result.EdgeSources) == 0 {
 		return
 	}
 	res := collect.Result{Edges: edges}
 	for _, id := range result.EdgeSources {
 		res.CompleteEdgeSets = append(res.CompleteEdgeSets, collect.EdgeSet{SrcID: id, EdgeType: ciem.EscalationEdgeType})
 	}
-	n, err := retireSupersededEdges(ctx, store, res, before)
+	n, err := retireSupersededEdges(ctx, keepInstanceTargeted{store}, res, before)
 	if err != nil {
 		logger.Warn().Err(err).Str("connector_id", connectorID).Msg("ciem: stale escalation edges not retired; the next sweep retries")
 		return
@@ -264,4 +268,26 @@ func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connec
 	if n > 0 {
 		logger.Info().Str("connector_id", connectorID).Int("edges", n).Msg("ciem: retired escalation edges the analysis no longer derives")
 	}
+}
+
+// escalationSetComplete reports a sweep whose CIEM analysis saw every
+// principal and instance of its scope: not partial, and no region excluded as
+// unreachable. A gap-only sweep reconciles assets like a complete one
+// (observeCoverageGap), but an instance in an excluded region is not in its
+// input, so an escalation into its role would read as refuted.
+func escalationSetComplete(partial bool, gap coverageGap) bool {
+	return !partial && len(gap.regions) == 0
+}
+
+// keepInstanceTargeted is an edge-set store whose reads leave out the
+// escalation edges of instance-targeted rules (ciem.InstanceTargetedRule), so
+// retirement never removes one.
+type keepInstanceTargeted struct{ edgeSetStore }
+
+func (k keepInstanceTargeted) EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error) {
+	edges, err := k.edgeSetStore.EdgesOutBatch(ctx, srcIDs, edgeType)
+	if err != nil {
+		return nil, fmt.Errorf("keepInstanceTargeted: %w", err)
+	}
+	return slices.DeleteFunc(edges, func(e asset.Edge) bool { return ciem.InstanceTargetedRule(e.Properties["rule"]) }), nil
 }

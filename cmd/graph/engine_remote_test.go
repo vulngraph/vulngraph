@@ -120,6 +120,29 @@ func TestRemoteEngine_ParityWithInProcess(t *testing.T) {
 	}
 }
 
+// A remote engine that answered and does not hold a node is a measured miss
+// (the resource left the inventory), as the in-process engine's is; a node
+// it holds is found. Only an unanswered call is no measurement.
+func TestRemoteGraphCtx_AnsweredMissIsMeasured(t *testing.T) {
+	svc := remoteTopology(t)
+	remote, _ := countingEngine(t, svc)
+	gc := remoteGraphCtx{engineGraphCtx: &engineGraphCtx{graph: remote, assetsFallback: &stubExposedFallback{}, findingsFallback: &stubFindingsFallback{}}, remote: remote}
+	local := &engineGraphCtx{graph: svc, assetsFallback: &stubExposedFallback{}, findingsFallback: &stubFindingsFallback{}}
+	ctx := context.Background()
+	page := gc.PreloadGraphPage(ctx, remoteParityIDs)
+	for _, id := range remoteParityIDs {
+		wh, wf, wm, werr := local.InternetHopsMeasured(ctx, id)
+		for _, c := range []context.Context{page, ctx} {
+			h, f, m, err := gc.InternetHopsMeasured(c, id)
+			require.Equal(t, [4]any{wh, wf, wm, werr == nil}, [4]any{h, f, m, err == nil}, id)
+		}
+	}
+	_, found, measured, err := gc.InternetHopsMeasured(ctx, "not-in-graph")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.True(t, measured, "an answered miss on a built graph is a measurement")
+}
+
 // One enrich page reads its whole graph context in one call: every
 // fingerprint, reach and blast read of its resources is answered from it.
 func TestRemoteEngine_OnePageIsOneCall(t *testing.T) {
@@ -222,6 +245,13 @@ func assertUnavailable(t *testing.T, remote *remoteEngine, calls *atomic.Int64, 
 	require.NoError(t, err)
 	require.False(t, ok, "internet reach is unknown")
 	require.Zero(t, hops)
+	// An engine that did not answer is no measurement: the enrichment
+	// fingerprint carries the last reach forward rather than re-scoring the
+	// whole estate on every outage and again on recovery.
+	_, found, measured, err := gc.InternetHopsMeasured(ctx, "role-1")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.False(t, measured, "a transport failure is never a measured miss")
 	n, _, err := engineBlastCounter{graph: remote}.BlastRadiusMeasure(ctx, "role-1", graphschema.BlastDepthBySeed)
 	require.Error(t, err, "a blast count the engine did not give is an error, never 0 reachable")
 	require.ErrorIs(t, err, graphstore.ErrEngineUnavailable)
@@ -233,8 +263,11 @@ func assertUnavailable(t *testing.T, remote *remoteEngine, calls *atomic.Int64, 
 
 	// Outside a page each read is its own call, and still never a clean answer.
 	sig, err := remote.TryNodeSignals(context.Background(), "role-1")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, graphstore.ErrEngineUnavailable, "an unanswered read says so, never a node the engine cannot place")
 	require.Equal(t, graphstore.ReachUnknown, sig.InternetHops)
+	_, _, measured, err = gc.InternetHopsMeasured(context.Background(), "role-1")
+	require.NoError(t, err)
+	require.False(t, measured)
 
 	ch := &stubBlastAssets{br: asset.BlastRadius{Assets: []asset.Asset{{ID: "role-1"}, {ID: "role-2"}}}}
 	br, err := (&engineBlastProvider{remote: remote, assets: ch}).BlastRadius(context.Background(), "role-1", 2)
@@ -271,7 +304,7 @@ func TestRemoteEngine_GenerationPinning(t *testing.T) {
 	require.ErrorIs(t, err, graphstore.ErrEngineUnavailable)
 	require.Zero(t, n)
 	sig, err := remote.TryNodeSignals(ctx, "role-2")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, graphstore.ErrEngineUnavailable, "a moved generation is no answer, never a measured miss")
 	require.Equal(t, graphstore.ReachUnknown, sig.InternetHops)
 	_, _, err = remote.DeployedWorkloadExposed(ctx, []string{"repo-1"})
 	require.ErrorIs(t, err, errRemoteGenerationMoved)

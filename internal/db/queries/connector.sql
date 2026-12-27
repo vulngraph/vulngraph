@@ -88,6 +88,20 @@ SET sync_status = CASE
     partial_streak = CASE WHEN sqlc.arg('sync_status')::text = 'interrupted' THEN partial_streak
         WHEN sqlc.arg('partial')::boolean THEN partial_streak + 1 ELSE 0 END,
     partial_cause = CASE WHEN sqlc.arg('sync_status')::text = 'interrupted' THEN partial_cause ELSE sqlc.arg('partial_cause') END,
+    scope_run_deferrals = 0,
+    updated_at = now()
+WHERE id = sqlc.arg('id');
+
+-- name: NoteConnectorScopeRunDeferred :exec
+-- A split sync run ended with no scope job run (ADR 117): a deferral, not a
+-- sync outcome, so status, streaks and times are left alone. The note says
+-- so, how many runs in a row, and keeps what the last finished sync noted.
+UPDATE connectors
+SET sync_error = sqlc.arg('note')::text || ' (' || (scope_run_deferrals + 1)::text || ' in a row)' ||
+        COALESCE(substring(sync_error from '; the last finished sync noted: .*$'),
+            CASE WHEN scope_run_deferrals > 0 OR sync_error = '' THEN ''
+                ELSE '; the last finished sync noted: ' || sync_error END),
+    scope_run_deferrals = scope_run_deferrals + 1,
     updated_at = now()
 WHERE id = sqlc.arg('id');
 

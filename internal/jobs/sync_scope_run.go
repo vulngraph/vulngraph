@@ -125,7 +125,23 @@ type splitRun struct {
 	split collect.ScopedCollector
 	store scopeRunStore
 	jobs  scopeJobs
+	notes deferralNoter // nil notes nothing
 }
+
+// deferralNoter notes a deferred run on its connector (connector.Service).
+type deferralNoter interface {
+	NoteScopeRunDeferred(ctx context.Context, id, note string) error
+}
+
+// noScopeRan is a run in which no scope job ran before its budget ended: a
+// capacity deferral (worklimit.ErrDeferred), not a sync outcome.
+type noScopeRan struct{ scopes int }
+
+func (e noScopeRan) Error() string {
+	return fmt.Sprintf("no scope job ran within the run's budget (%d scopes); deferred", e.scopes)
+}
+
+func (noScopeRan) Unwrap() error { return worklimit.ErrDeferred }
 
 // splitStep is the coordinator's turn in Work: nil to collect in this job, a
 // run to finalize, or a snooze while the run's scope jobs read. A sync that
@@ -146,7 +162,16 @@ func (w *SyncWorker) splitStep(ctx context.Context, job *river.Job[SyncConnector
 	if err != nil {
 		return nil, err
 	}
-	return &splitRun{run: *run, split: split, store: w.scopeRuns, jobs: jobs}, nil
+	return &splitRun{run: *run, split: split, store: w.scopeRuns, jobs: jobs, notes: w.deferralNotes()}, nil
+}
+
+// deferralNotes is where a deferred run is noted: the connector service, or
+// nothing without one (never a typed nil).
+func (w *SyncWorker) deferralNotes() deferralNoter {
+	if w.connectors == nil {
+		return nil
+	}
+	return w.connectors
 }
 
 // resumesScopeRun reports whether job is the coordinator of its connector's
@@ -196,8 +221,18 @@ func waitForRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, connec
 	return nil
 }
 
+// collect joins the run. A run in which no scope job ran is noted on the
+// connector, its status untouched, so a lane that never frees up shows on the
+// connectors page instead of only as a sync that goes stale a day later.
 func (s *splitRun) collect(ctx context.Context, phases *syncPhases, cfg map[string]string) (collect.Result, string, error) {
-	return collectScopeRun(ctx, s.store, s.jobs, phases, s.split, cfg, s.run)
+	res, note, err := collectScopeRun(ctx, s.store, s.jobs, phases, s.split, cfg, s.run)
+	var none noScopeRan
+	if errors.As(err, &none) && s.notes != nil {
+		if nerr := s.notes.NoteScopeRunDeferred(ctx, s.run.ConnectorID, none.Error()); nerr != nil {
+			log.FromContext(ctx).Warn().Err(nerr).Msg("sync: deferred run not noted on the connector")
+		}
+	}
+	return res, note, err
 }
 
 // close ends the run once its outcome is recorded, so the next sync plans a
@@ -375,7 +410,7 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		if err := store.CloseRun(ctx, run.ID); err != nil {
 			return collect.Result{}, "", fmt.Errorf("collectScopeRun: %w", err)
 		}
-		return collect.Result{}, "", fmt.Errorf("collectScopeRun: no scope job ran within the run's budget (%d scopes): %w", len(cut), worklimit.ErrDeferred)
+		return collect.Result{}, "", noScopeRan{scopes: len(cut)}
 	}
 	if len(parts) == 0 {
 		return collect.Result{}, "", fmt.Errorf("no scope of the split sync reported: %s", strings.Join(append(failures, fmt.Sprintf("%d scopes cut by the run's budget", len(cut))), "; "))
@@ -385,17 +420,22 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		return collect.Result{}, "", fmt.Errorf("collectScopeRun: join: %w", err)
 	}
 	holdUnread(&res, unread)
-	cut = append(cut, unstampCut(&res)...)
+	unitCut := unstampCut(&res)
 	if len(failures) > 0 {
 		res.BudgetOnly = false
 		res.PartialReasons = append(res.PartialReasons, failures...)
 	}
 	phases.scopes = res.ScopeDurations
-	note := ""
+	// Each cut names the budget that cut it: the run's for units that never
+	// reported, a scope job's own for a scope its unit's deadline cut.
+	var notes []string
 	if len(cut) > 0 {
-		note = budgetNote(run.Deadline.Sub(run.StartedAt).Round(time.Second), cut)
+		notes = append(notes, budgetNote(run.Deadline.Sub(run.StartedAt).Round(time.Second), cut))
 	}
-	return res, note, nil
+	if len(unitCut) > 0 {
+		notes = append(notes, "a scope job's "+budgetNote(scopeJobTimeout-scopeSpoolReserve, unitCut))
+	}
+	return res, strings.Join(notes, "; "), nil
 }
 
 // unstampCut takes out of ReadScopes the scopes a part both read and left

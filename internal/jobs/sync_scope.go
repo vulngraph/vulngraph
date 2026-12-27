@@ -19,11 +19,21 @@ import (
 type SyncScopeArgs struct {
 	RunID    int64 `json:"run_id" river:"unique"`
 	Position int   `json:"position" river:"unique"`
+	// PlannedAt is when the run was planned (unix microseconds, as Postgres
+	// keeps it). A retried coordinator plans again under the same run id;
+	// this keeps its units' jobs from being skipped as duplicates of an
+	// earlier plan's still-running ones.
+	PlannedAt int64 `json:"planned_at" river:"unique"`
 	// ConnectorID is for the logs and the job list; the run names it.
 	ConnectorID string `json:"connector_id"`
 }
 
 func (SyncScopeArgs) Kind() string { return "sync_scope" }
+
+// unitArgs is the job of run's unit at position.
+func unitArgs(run scopeRun, position int) SyncScopeArgs {
+	return SyncScopeArgs{RunID: run.ID, Position: position, PlannedAt: run.StartedAt.UnixMicro(), ConnectorID: run.ConnectorID}
+}
 
 // InsertOpts keeps unit jobs on the sync lane beside the syncs they split,
 // unique per unit, and retried twice: a unit that fails on every attempt is

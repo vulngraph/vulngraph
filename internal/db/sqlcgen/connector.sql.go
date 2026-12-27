@@ -47,7 +47,7 @@ func (q *Queries) CompleteAssetRetirements(ctx context.Context, arg CompleteAsse
 const createConnector = `-- name: CreateConnector :one
 INSERT INTO connectors (type, name, config_enc, enabled, event_source)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered
+RETURNING id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered, scope_run_deferrals
 `
 
 type CreateConnectorParams struct {
@@ -94,6 +94,7 @@ func (q *Queries) CreateConnector(ctx context.Context, arg CreateConnectorParams
 		&i.Environment,
 		&i.AccountEnvironments,
 		&i.NotOffered,
+		&i.ScopeRunDeferrals,
 	)
 	return i, err
 }
@@ -191,7 +192,7 @@ func (q *Queries) GetAssetDeletions(ctx context.Context, assetIds []string) ([]G
 }
 
 const getConnector = `-- name: GetConnector :one
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered FROM connectors WHERE id = $1
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered, scope_run_deferrals FROM connectors WHERE id = $1
 `
 
 func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error) {
@@ -224,6 +225,7 @@ func (q *Queries) GetConnector(ctx context.Context, id string) (Connector, error
 		&i.Environment,
 		&i.AccountEnvironments,
 		&i.NotOffered,
+		&i.ScopeRunDeferrals,
 	)
 	return i, err
 }
@@ -505,7 +507,7 @@ func (q *Queries) ListConnectorUnreachableScopes(ctx context.Context, connectorI
 }
 
 const listConnectors = `-- name: ListConnectors :many
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered FROM connectors ORDER BY type, name
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered, scope_run_deferrals FROM connectors ORDER BY type, name
 `
 
 func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
@@ -544,6 +546,7 @@ func (q *Queries) ListConnectors(ctx context.Context) ([]Connector, error) {
 			&i.Environment,
 			&i.AccountEnvironments,
 			&i.NotOffered,
+			&i.ScopeRunDeferrals,
 		); err != nil {
 			return nil, err
 		}
@@ -586,7 +589,7 @@ func (q *Queries) ListConnectorsCollectingAsset(ctx context.Context, assetID str
 }
 
 const listEnabledConnectors = `-- name: ListEnabledConnectors :many
-SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered FROM connectors WHERE enabled = true ORDER BY type, name
+SELECT id, type, name, config_enc, enabled, event_source, sync_status, sync_error, last_synced_at, created_at, updated_at, sync_fingerprint, mode, last_success_at, sync_streak, partial_streak, disk_scan_mode, disk_scan_enabled_by, disk_scan_enabled_at, deletion_observed_at, partial_cause, excluded_regions, unreachable_regions, environment, account_environments, not_offered, scope_run_deferrals FROM connectors WHERE enabled = true ORDER BY type, name
 `
 
 func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error) {
@@ -625,6 +628,7 @@ func (q *Queries) ListEnabledConnectors(ctx context.Context) ([]Connector, error
 			&i.Environment,
 			&i.AccountEnvironments,
 			&i.NotOffered,
+			&i.ScopeRunDeferrals,
 		); err != nil {
 			return nil, err
 		}
@@ -677,6 +681,30 @@ type MarkConnectorScopesUnreachableParams struct {
 // sweeps began.
 func (q *Queries) MarkConnectorScopesUnreachable(ctx context.Context, arg MarkConnectorScopesUnreachableParams) error {
 	_, err := q.db.Exec(ctx, markConnectorScopesUnreachable, arg.ConnectorID, arg.Since, arg.Scopes)
+	return err
+}
+
+const noteConnectorScopeRunDeferred = `-- name: NoteConnectorScopeRunDeferred :exec
+UPDATE connectors
+SET sync_error = $1::text || ' (' || (scope_run_deferrals + 1)::text || ' in a row)' ||
+        COALESCE(substring(sync_error from '; the last finished sync noted: .*$'),
+            CASE WHEN scope_run_deferrals > 0 OR sync_error = '' THEN ''
+                ELSE '; the last finished sync noted: ' || sync_error END),
+    scope_run_deferrals = scope_run_deferrals + 1,
+    updated_at = now()
+WHERE id = $2
+`
+
+type NoteConnectorScopeRunDeferredParams struct {
+	Note string
+	ID   string
+}
+
+// A split sync run ended with no scope job run (ADR 117): a deferral, not a
+// sync outcome, so status, streaks and times are left alone. The note says
+// so, how many runs in a row, and keeps what the last finished sync noted.
+func (q *Queries) NoteConnectorScopeRunDeferred(ctx context.Context, arg NoteConnectorScopeRunDeferredParams) error {
+	_, err := q.db.Exec(ctx, noteConnectorScopeRunDeferred, arg.Note, arg.ID)
 	return err
 }
 
@@ -1060,6 +1088,7 @@ SET sync_status = CASE
     partial_streak = CASE WHEN $1::text = 'interrupted' THEN partial_streak
         WHEN $6::boolean THEN partial_streak + 1 ELSE 0 END,
     partial_cause = CASE WHEN $1::text = 'interrupted' THEN partial_cause ELSE $7 END,
+    scope_run_deferrals = 0,
     updated_at = now()
 WHERE id = $8
 `

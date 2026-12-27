@@ -83,7 +83,7 @@ func (m *memScopeRuns) queueLocked(ctx context.Context, jobs scopeJobs, run scop
 		}
 		if u.State == unitPending {
 			queued = append(queued, u)
-			params = append(params, river.InsertManyParams{Args: SyncScopeArgs{RunID: run.ID, Position: u.Position, ConnectorID: run.ConnectorID}})
+			params = append(params, river.InsertManyParams{Args: unitArgs(run, u.Position)})
 		}
 	}
 	if len(params) == 0 {

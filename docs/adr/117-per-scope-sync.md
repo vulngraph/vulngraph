@@ -52,8 +52,11 @@ instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12
    so the coordinator leaves it unstamped (`unstampCut`) and it leads the next run. A unit that
    failed, or whose attempt failed and was waiting on its retry when the budget ended, is a failure
    with its recorded error, never a cut. A run in which no unit got to run before its budget ended
-   read nothing and failed nothing: it is a capacity deferral, recorded nowhere, and the run is
-   closed so the retry plans afresh.
+   read nothing and failed nothing: it is a capacity deferral, not a sync outcome. The run is
+   closed so the retry plans afresh, and the connector's note says so with how many runs in a row
+   (`connectors.scope_run_deferrals`), keeping what the last finished sync noted; its status,
+   streaks and sync times are untouched, and the next finished sync replaces the note. A scope its
+   unit's own deadline cut is named with a scope job's budget, the rest with the run's.
 4. **Leases and rescue.** A unit's lease is its job's 15-minute timeout. A unit job killed mid-read
    is rescued after 21 minutes (`shortRescueKinds`), when its lease has run out and the retry takes
    the unit over; the dead attempt's late result is not recorded. A unit whose job River discarded
@@ -112,6 +115,18 @@ withholds every control. Two cases differ:
 - The `SyncConnectorArgs` unique slot is held by a snoozed coordinator for the whole run, so a
   CloudTrail probe during a run is found again by the next tick after it.
 - Postgres migration 00071.
+
+## Known degraded-but-safe cases
+
+- A unit whose job River discarded between the coordinator's last look and the run's deadline is
+  reported as cut by the budget, not as failed. Its scopes are still unread and the sweep is still
+  partial, so nothing is retired; only the cause reads as a budget (amber) instead of a failure
+  (red), and the next run reads the scope first. Telling it apart on the budget's end needs the run
+  to record which units it cut before it cancels them, so a resumed coordinator does not read its
+  own cancellations as losses.
+- A coordinator retried after a failed write replans under the same run id. Its units' jobs carry
+  the plan time in their unique key (`SyncScopeArgs.PlannedAt`), so they are never skipped as
+  duplicates of the earlier plan's jobs that are still winding down.
 
 ## Follow-ups
 

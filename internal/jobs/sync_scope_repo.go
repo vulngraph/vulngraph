@@ -116,7 +116,7 @@ func queueUnits(ctx context.Context, tx pgx.Tx, jobs scopeJobs, run scopeRun, n 
 	}
 	params := make([]river.InsertManyParams, len(queued))
 	for i, u := range queued {
-		params[i] = river.InsertManyParams{Args: SyncScopeArgs{RunID: run.ID, Position: int(u.Position), ConnectorID: run.ConnectorID}}
+		params[i] = river.InsertManyParams{Args: unitArgs(run, int(u.Position))}
 	}
 	inserted, err := jobs.InsertManyTx(ctx, tx, params)
 	if err != nil {

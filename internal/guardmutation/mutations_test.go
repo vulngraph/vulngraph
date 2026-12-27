@@ -18585,8 +18585,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScopeRun_UnitCutByItsDeadlineIsNotStampedRead", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_scope_run.go",
-		Old:  "\tcut = append(cut, unstampCut(&res)...)\n",
-		New:  "",
+		Old:  "\tunitCut := unstampCut(&res)\n",
+		New:  "\tvar unitCut []string\n",
 		Why:  "a unit its own deadline cut is stamped read, so it loses its place in the next run and a change probe skips what it never read",
 	},
 	{
@@ -18616,6 +18616,34 @@ var mutations = []Mutation{
 		Old:  "return next, 0, max(wait, minWait)",
 		New:  "return next, 0, time.Duration((1 - next.Tokens) / lim.Rate * float64(time.Second))",
 		Why:  "a remainder just short of one token names a zero wait, and the caller spins on the store",
+	},
+	{
+		Guard: "TestUnitArgs_EachPlanHasItsOwnUniqueKey", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope.go",
+		Old:  "PlannedAt: run.StartedAt.UnixMicro(),",
+		New:  "PlannedAt: 0,",
+		Why:  "a replanned run's unit jobs are skipped as duplicates of the earlier plan's, and the units fail as lost",
+	},
+	{
+		Guard: "TestSplitRun_DeferralIsNotedOnTheConnector", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync_scope_run.go",
+		Old:  "if errors.As(err, &none) && s.notes != nil {",
+		New:  "if false {",
+		Why:  "a run whose scope jobs never ran leaves nothing on the connector, which shows healthy until it goes stale a day later",
+	},
+	{
+		Guard: "TestSingleJobSyncDrawsNoBudget", Pkg: "./internal/jobs",
+		File: "internal/jobs/sync.go",
+		Old:  "\tvar phases syncPhases\n\tdefer phases.log(&logger, c.ID, start)\n",
+		New:  "\tctx = collect.WithRateBudget(ctx, nil)\n\tvar phases syncPhases\n\tdefer phases.log(&logger, c.ID, start)\n",
+		Why:  "a single-job sync is paced by the shared budget and runs slower than before the split existed",
+	},
+	{
+		Guard: "TestLimiter_UnbudgetedKeyIsNotPaced", Pkg: "./internal/ratebudget",
+		File: "internal/ratebudget/limits.go",
+		Old:  "\treturn Limit{}, false\n}",
+		New:  "\treturn awsIAM, true\n}",
+		Why:  "every API is paced and costs a store round trip, so a unit reading an API no other job shares runs slower than today",
 	},
 }
 

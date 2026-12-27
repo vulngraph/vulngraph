@@ -278,6 +278,8 @@ func (f *fakeRepo) ListProvenCapabilities(_ context.Context, connectorID string)
 	return out, nil
 }
 
+func (f *fakeRepo) NoteScopeRunDeferred(context.Context, string, string) error { return nil }
+
 func (f *fakeRepo) RecordScopeReads(_ context.Context, connectorID string, scopes []string, at time.Time) error {
 	if f.scopeReads == nil {
 		f.scopeReads = map[string]map[string]time.Time{}

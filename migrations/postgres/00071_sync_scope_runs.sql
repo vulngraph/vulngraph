@@ -43,7 +43,13 @@ CREATE TABLE api_rate_budgets (
     paused_until timestamptz
 );
 
+-- How many split runs in a row ended with no scope job run (a saturated sync
+-- lane, a lost worker): a deferral, not a sync outcome. The connector's note
+-- says so with this count; the next finished sync resets it.
+ALTER TABLE connectors ADD COLUMN scope_run_deferrals integer NOT NULL DEFAULT 0;
+
 -- +goose Down
+ALTER TABLE connectors DROP COLUMN scope_run_deferrals;
 DROP TABLE api_rate_budgets;
 DROP TABLE sync_scope_units;
 DROP TABLE sync_scope_runs;

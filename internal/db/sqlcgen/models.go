@@ -302,6 +302,7 @@ type Connector struct {
 	Environment         string
 	AccountEnvironments []byte
 	NotOffered          []string
+	ScopeRunDeferrals   int32
 }
 
 type ConnectorAssetHash struct {

@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -32,6 +34,50 @@ func TestScopeRun_UnitCutByItsDeadlineIsNotStampedRead(t *testing.T) {
 	assert.Contains(t, res.ReadScopes, "r1")
 	assert.Contains(t, note, "collection exceeded its time budget")
 	assert.Contains(t, note, "r0")
+	assert.Contains(t, note, "a scope job's collection exceeded its time budget (14m0s)",
+		"the note names the scope job's budget, which cut it, not the run's")
+	assert.NotContains(t, note, "(45m0s)", "no unit was cut by the run's budget")
+}
+
+// recordingNotes records what a run notes on its connector.
+type recordingNotes struct{ notes []string }
+
+func (r *recordingNotes) NoteScopeRunDeferred(_ context.Context, _, note string) error {
+	r.notes = append(r.notes, note)
+	return nil
+}
+
+// A run in which no unit ran is noted on its connector, as a deferral, so it
+// shows on the connectors page instead of only going stale a day later; a run
+// that read anything is noted by its sync's outcome as before.
+func TestSplitRun_DeferralIsNotedOnTheConnector(t *testing.T) {
+	store, jobs := newMemScopeRuns(), newFakeScopeJobs()
+	split := fakeSplit{scopes: scopeNames(2)}
+	t0 := time.Now()
+	_, err := scopeRunStep(t.Context(), store, jobs, split, nil, testConnector, testRun, t0)
+	require.True(t, isSnooze(err))
+	run, err := scopeRunStep(t.Context(), store, jobs, split, nil, testConnector, testRun, t0.Add(scopeRunBudget))
+	require.NoError(t, err)
+
+	notes := &recordingNotes{}
+	s := &splitRun{run: *run, split: split, store: store, jobs: jobs, notes: notes}
+	_, _, err = s.collect(t.Context(), &syncPhases{}, nil)
+	require.ErrorIs(t, err, worklimit.ErrDeferred)
+	require.Equal(t, []string{"no scope job ran within the run's budget (2 scopes); deferred"}, notes.notes)
+
+	store2, jobs2, run2 := finishedRun(t, split)
+	notes2 := &recordingNotes{}
+	_, _, err = (&splitRun{run: run2, split: split, store: store2, jobs: jobs2, notes: notes2}).collect(t.Context(), &syncPhases{}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, notes2.notes)
+}
+
+// A single-job sync draws on no rate budget: pacing it could only make it
+// slower than before; only parallel scope jobs share one (ADR 117).
+func TestSingleJobSyncDrawsNoBudget(t *testing.T) {
+	src, err := os.ReadFile("sync.go")
+	require.NoError(t, err)
+	require.NotContains(t, string(src), "WithRateBudget(", "the single-job sync path draws on the shared rate budget")
 }
 
 // A run in which no unit ran before its budget ended (a saturated lane, a

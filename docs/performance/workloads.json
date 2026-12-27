@@ -4150,6 +4150,7 @@
         "module:internal/app/respond/cove.go",
         "module:internal/app/respond/domain.go",
         "module:internal/app/respond/grounding.go",
+        "module:internal/app/respond/plan_reuse.go",
         "module:internal/app/respond/handler.go",
         "module:internal/app/respond/impact.go",
         "module:internal/app/respond/pattern_verdict.go",
@@ -4491,6 +4492,8 @@
         "module:internal/app/explore/graph_values.go",
         "module:internal/app/explore/filter_check.go",
         "module:internal/app/explore/coverage.go",
+        "module:internal/app/explore/coverage_question.go",
+        "module:internal/app/explore/coverage_pattern.go",
         "module:internal/app/explore/handler.go",
         "module:internal/app/explore/handler_nl.go",
         "module:internal/app/explore/inventory_repo.go",
@@ -5956,6 +5959,7 @@
         "module:internal/app/assetctx/reach_rank.go",
         "module:internal/app/assetctx/runtime_impact.go",
         "module:internal/app/assetctx/service.go",
+        "module:internal/app/assetctx/blast_edges.go",
         "module:internal/app/assetctx/wire.go",
         "module:internal/app/assetctx/workload.go",
         "module:internal/app/assetctx/workload_exposure.go",
@@ -5996,6 +6000,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/belief/adjudicate.go",
+        "module:internal/app/belief/current.go",
         "module:internal/app/belief/crystallize.go",
         "module:internal/app/belief/disagreement.go",
         "module:internal/app/belief/domain.go",
@@ -6507,6 +6512,7 @@
         "module:internal/app/asset/search_term.go",
         "module:internal/app/asset/service.go",
         "module:internal/app/asset/service_blast.go",
+        "module:internal/app/asset/blast_exec_role.go",
         "module:internal/app/asset/service_carried.go",
         "module:internal/app/asset/service_derivations.go",
         "module:internal/app/asset/service_edge_liveness.go",
@@ -7078,7 +7084,8 @@
         "module:internal/migrate/migrate.go",
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go",
-        "migration:migrations/postgres/00073_drift_mutes.sql"
+        "migration:migrations/postgres/00073_drift_mutes.sql",
+        "migration:migrations/postgres/00074_reasoning_cache_reuse_fingerprint.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -7129,6 +7136,7 @@
         "module:cmd/graph/serve.go",
         "module:cmd/graph/serve_adapters.go",
         "module:cmd/graph/worker.go",
+        "module:cmd/graph/aws_inventory_wire.go",
         "module:cmd/graph/worker_aws_events.go",
         "module:cmd/graph/worker_lanes.go"
       ],

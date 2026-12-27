@@ -258,7 +258,8 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 	branchProtection, reviews, ruleStates := reads.branchProtection, reads.reviews, reads.ruleStates
 	repoSettings, codeowners, codeownersFile, contextFiles := reads.repoSettings, reads.codeowners, reads.codeownersFile, reads.contextFiles
 	if ctx.Err() != nil {
-		carry.Cut = true
+		// No SBOM was read; the cut's own note says why the part is short.
+		carry.Cut, carry.SBOM = true, &sbomCarry{}
 		early := earlyCutResult(repos, reads.ghasRead, reads.ghas, causes)
 		if sel.split() && sel.installation {
 			early.UnreadScopes = append(early.UnreadScopes, installationID)
@@ -283,6 +284,7 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 		return collect.Result{}, fmt.Errorf("Collect: sbom phase panicked")
 	}
 	pkgAssets, edges, sbomCoverage, sbomRollup := repoReads.pkgAssets, repoReads.pkgEdges, repoReads.sbomCoverage, repoReads.sbomRollup
+	carry.SBOM = sbomRollup.carry()
 	if reason := sbomRollup.reason(); reason != "" {
 		log.FromContext(ctx).Warn().Int("read", sbomRollup.read).Int("deferred", sbomRollup.skipped).
 			Int("rate_limited", sbomRollup.rateLimited).Int("not_enabled", sbomRollup.notEnabled).

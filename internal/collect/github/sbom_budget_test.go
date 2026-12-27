@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -451,4 +452,45 @@ func TestCollect_SBOMReserveCutIsACutSweep(t *testing.T) {
 	require.Empty(t, res.CompletedEnumerations, "a cut sweep proves no listing complete")
 	require.Contains(t, res.PartialReasons, cutReason(cutAtSBOMReserve, 1, 2))
 	require.True(t, res.BudgetOnly, "the reserve is a budget: %q", res.PartialReasons)
+}
+
+// A split sweep's batches each note their own SBOM counts; the join reports
+// one installation-wide count in their place, so no batch's "36 of 37" reads
+// as the installation's readable-repository count.
+func TestJoin_SBOMNotesAddUpToOneNote(t *testing.T) {
+	a := sbomRollup{read: 36, failed: 1, notEnabled: 2}
+	b := sbomRollup{read: 48, failed: 1, skipped: 3, notEnabled: 4}
+	clean := sbomRollup{read: 10}
+	part := func(r sbomRollup, scopes ...string) collect.Part {
+		res := collect.Result{Partial: r.reason() != ""}
+		if note := r.reason(); note != "" {
+			res.PartialReasons = []string{"an unrelated note", note}
+		}
+		carry, err := json.Marshal(partCarry{SBOM: r.carry()})
+		require.NoError(t, err)
+		return collect.Part{Result: res, Carry: carry, Scopes: scopes}
+	}
+	res, err := New().join(context.Background(), []collect.Part{part(a, "org/a"), part(clean, "org/c"), part(b, "org/b")}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"an unrelated note",
+		"SBOM read for 94 of 99 readable repositories; 3 deferred to later sweeps by the per-sweep read budget, 2 failed; " +
+			"the others report sbom_coverage unknown; 6 more have no dependency graph enabled (sbom_coverage not_enabled) and are not covered",
+	}, res.PartialReasons)
+
+	// Two batches with the same counts write the same note, which the merge
+	// keeps once; the total still counts both.
+	res, err = New().join(context.Background(), []collect.Part{part(a, "org/a"), part(a, "org/b")}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"an unrelated note",
+		"SBOM read for 72 of 74 readable repositories; 2 failed; the others report sbom_coverage unknown; " +
+			"4 more have no dependency graph enabled (sbom_coverage not_enabled) and are not covered"}, res.PartialReasons)
+
+	// A carry without counts (written before they were carried) leaves the
+	// notes as the parts wrote them, rather than total without it.
+	old := part(b, "org/b")
+	old.Carry = []byte(`{}`)
+	res, err = New().join(context.Background(), []collect.Part{part(a, "org/a"), old}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"an unrelated note", a.reason(), b.reason()}, res.PartialReasons)
 }

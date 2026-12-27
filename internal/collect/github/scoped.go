@@ -67,6 +67,8 @@ type partCarry struct {
 	Orgs             int            `json:"orgs,omitempty"`
 	PATs             int            `json:"pats,omitempty"`
 	PATsComplete     bool           `json:"pats_complete,omitempty"`
+	// SBOM is the part's SBOM outcomes, which join adds up into one note.
+	SBOM *sbomCarry `json:"sbom,omitempty"`
 	// Cut: the part's context ended before it read everything it set out to.
 	Cut bool `json:"cut,omitempty"`
 	// Repos are the repositories the installation unit listed, which the
@@ -194,11 +196,13 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 	res.Assets = dedupeAssets(res.Assets)
 	var inst *partCarry
 	workflowsComplete, workflowCounts, cut := true, map[string]int{}, false
+	sboms := make([]*sbomCarry, 0, len(parts))
 	for _, p := range parts {
 		var pc partCarry
 		if err := json.Unmarshal(p.Carry, &pc); err != nil {
 			return collect.Result{}, fmt.Errorf("join: part %v: %w", p.Scopes, err)
 		}
+		sboms = append(sboms, pc.SBOM)
 		workflowsComplete = workflowsComplete && pc.WorkflowsComplete && pc.WorkflowCounts != nil
 		for t, n := range pc.WorkflowCounts {
 			workflowCounts[t] += n
@@ -208,6 +212,7 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 			inst = &pc
 		}
 	}
+	res.PartialReasons = joinSBOMNotes(res.PartialReasons, sboms)
 	if inst != nil {
 		// A listed repository no part read, and none named unread, is unread
 		// all the same: the sweep is partial for it, and the claims below,

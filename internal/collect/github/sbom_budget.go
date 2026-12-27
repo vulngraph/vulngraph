@@ -160,6 +160,65 @@ func (r sbomRollup) reason() string {
 	return note
 }
 
+// sbomCarry is a part's sbomRollup as it reaches join, so a split sweep's
+// note is one installation-wide count rather than one per batch.
+type sbomCarry struct {
+	Read        int `json:"read,omitempty"`
+	RateLimited int `json:"rate_limited,omitempty"`
+	NotEnabled  int `json:"not_enabled,omitempty"`
+	Failed      int `json:"failed,omitempty"`
+	Skipped     int `json:"skipped,omitempty"`
+	Backoff     int `json:"backoff,omitempty"`
+}
+
+func (r sbomRollup) carry() *sbomCarry {
+	return &sbomCarry{Read: r.read, RateLimited: r.rateLimited, NotEnabled: r.notEnabled, Failed: r.failed, Skipped: r.skipped, Backoff: r.backoff}
+}
+
+func (c sbomCarry) rollup() sbomRollup {
+	return sbomRollup{read: c.Read, rateLimited: c.RateLimited, notEnabled: c.NotEnabled, failed: c.Failed, skipped: c.Skipped, backoff: c.Backoff}
+}
+
+// joinSBOMNotes replaces each part's SBOM note in reasons with one note over
+// every part's counts, at the first one's place. A part that carried no
+// counts (a carry written before they were carried) leaves the notes as the
+// parts wrote them: a total that left it out would understate the gap.
+func joinSBOMNotes(reasons []string, parts []*sbomCarry) []string {
+	var total sbomRollup
+	notes := map[string]bool{}
+	for _, c := range parts {
+		if c == nil {
+			return reasons
+		}
+		r := c.rollup()
+		if note := r.reason(); note != "" {
+			notes[note] = true
+		}
+		total.read += r.read
+		total.rateLimited += r.rateLimited
+		total.notEnabled += r.notEnabled
+		total.failed += r.failed
+		total.skipped += r.skipped
+		total.backoff += r.backoff
+	}
+	if len(notes) == 0 {
+		return reasons
+	}
+	out := make([]string, 0, len(reasons))
+	placed := false
+	for _, reason := range reasons {
+		if !notes[reason] {
+			out = append(out, reason)
+			continue
+		}
+		if !placed {
+			out = append(out, total.reason())
+			placed = true
+		}
+	}
+	return out
+}
+
 // sbomState is what the store remembers of one repository's last SBOM attempt.
 type sbomState struct {
 	// At is when the repository was last asked for, successfully or not. It

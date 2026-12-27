@@ -6,6 +6,16 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// The collector records an Elastic IP's attachment (its instance and
+// network interface ids), so its reason names what is missing, the walk from
+// the address to it, never that the attachment is not recorded.
+func TestBlastUnwalkedReason_ElasticIPNamesWhatIsMissing(t *testing.T) {
+	why := BlastUnwalkedReason("elastic_ip")
+	assert.NotContains(t, why, "not recorded")
+	assert.Contains(t, why, "its metadata records their ids")
+	assert.Contains(t, why, "the walk does not follow")
+}
+
 func TestBlastUnwalkedReason(t *testing.T) {
 	cases := []struct {
 		assetType string

@@ -4751,7 +4751,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestBlastUnwalkedReason", Pkg: "./internal/graphschema",
 		File: "internal/graphschema/blast.go",
-		Old:  "\t\"elastic_ip\":                \"an Elastic IP has no blast radius of its own, and the instance or network interface it is attached to is not recorded\",\n",
+		Old:  "\t\"elastic_ip\":                \"an Elastic IP has no blast radius of its own; its reach is that of the instance or network interface it is attached to (its metadata records their ids), which the walk does not follow from the address\",\n",
 		New:  "",
 		Why:  "an Elastic IP loads as Asset, so without the declaration its walk (only the DNS records pointing at it) reads as its reach",
 	},

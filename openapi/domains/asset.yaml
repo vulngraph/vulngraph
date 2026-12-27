@@ -656,6 +656,12 @@ components:
         risk_known: { type: boolean, description: "False when the finding rollup could not be read, for a container image whose package findings were not rolled in (every list row), or when every open finding on the asset is unscored (never enriched); risk_unknown_reason names the last two. finding_count, max_score and risk_band are then unmeasured: they are sent as 0 and empty, never a partial rollup, and mean nothing." }
         risk_unknown_reason: { type: string, description: "Why risk_known is false when the cause is not a failed read: a container image's findings are keyed to the packages it ships, so its own rollup counts none of them; or no open finding on the asset is scored yet." }
         risk_includes_packages: { type: boolean, description: "On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships." }
+        risk_lower_bound: { type: boolean, description: "With risk_includes_packages: the package findings rolled in are a floor (risk_lower_bound_reasons), so finding_count and max_score are at least, and a finding on a package not judged may score higher." }
+        risk_lower_bound_reasons:
+          type: array
+          items: { type: string }
+          description: "Why the package rollup is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap."
+        own_finding_count: { type: integer, description: "On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships." }
         finding_count: { type: integer, description: Number of open findings on this asset. Meaningful only when risk_known is true. }
         max_score: { type: integer, minimum: 0, maximum: 100, description: 'The asset''s risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true.' }
         risk_band: { type: string, description: Score band of the worst finding on this asset. }

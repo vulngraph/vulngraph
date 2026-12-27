@@ -3196,6 +3196,12 @@ export interface components {
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
+            /** @description With risk_includes_packages: the package findings rolled in are a floor (risk_lower_bound_reasons), so finding_count and max_score are at least, and a finding on a package not judged may score higher. */
+            risk_lower_bound?: boolean;
+            /** @description Why the package rollup is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. */
+            risk_lower_bound_reasons?: string[];
+            /** @description On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships. */
+            own_finding_count?: number;
             /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
             finding_count: number;
             /** @description The asset's risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true. */

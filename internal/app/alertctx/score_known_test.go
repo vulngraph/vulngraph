@@ -9,7 +9,7 @@ import (
 )
 
 func TestFindingRefScoreKnown(t *testing.T) {
-	refs := findingRefs([]FindingRef{findingRef(finding.Finding{}), findingRef(finding.Finding{EnrichedAt: time.Now()})})
+	refs := findingRefs([]FindingRef{findingRef(finding.Finding{}), findingRef(finding.Finding{ScoreBand: "monitor", EnrichedAt: time.Now()})})
 	require.False(t, refs[0].ScoreKnown)
 	require.True(t, refs[1].ScoreKnown)
 }

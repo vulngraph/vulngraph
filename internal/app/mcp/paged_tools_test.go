@@ -31,6 +31,7 @@ type pagedCall struct {
 var pagedCalls = []pagedCall{
 	{"list_findings", map[string]any{"limit": 1}},
 	{"list_decisions", map[string]any{"limit": 1}},
+	{"get_decision_execution_audit", map[string]any{"decision_id": "d"}},
 	{"search_assets", map[string]any{"query": "web", "limit": 1}},
 	{"list_assets", map[string]any{"limit": 1}},
 	{"list_notes", map[string]any{"claims": "all", "limit": 1}},
@@ -54,7 +55,7 @@ func pagedToolsHandler() *Handler {
 	drift := &fakeDrift{read: asset.DriftRead{Events: driftEvents(), Truncated: true, Next: asset.DriftKey{At: time.Now(), AssetID: "a3"}}}
 	clusters := fakeClusters{clusters: sampleClusters(), total: 40, gotSource: new(string), log: &reads{}}
 	cost := fakeCostStatus{log: &reads{}, savings: costdata.OpportunityReport{Items: []costdata.Opportunity{{AssetID: "vol-1", Type: "ebs_volume"}}}}
-	return dec.h.WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift).WithFindingClusters(clusters).
+	return dec.h.WithDecisionExecution(&fakeExecutionAudit{}).WithNoteReads(notes).WithAssetList(&fakeLister{}).WithDriftEvents(drift).WithFindingClusters(clusters).
 		WithCostSummary(cost, &fakeCostAtRisk{log: &reads{}}, cost, cost).
 		WithDSPMSummary(fakeRunner{res: explore.Result{Nodes: []explore.Node{{ID: "store-1", Type: "s3_bucket"}}}, log: &reads{}}).
 		WithCypherLimit(unlimited{})

@@ -233,12 +233,13 @@ func TestAnnotationClassValues(t *testing.T) {
 // roleGatedReads are the tools gated on a role that only read. Every other
 // role-gated tool is taken to write and must be in writeTools.
 var roleGatedReads = map[string]string{
-	"get_note_gaps":               "aggregate counts of missing knowledge across the estate; admin only, changes nothing",
-	"list_note_suggestions":       "reads the unconfirmed suggestions; admin only, changes nothing",
-	"get_llm_usage":               "reads LLM spend; admin only, changes nothing",
-	"get_resource_refresh_status": "reads the progress of a refresh an admin requested; changes nothing",
-	"live_aws_describe":           "a live AWS describe call (audited); changes no cloud resource",
-	"get_cloudtrail_events":       "a live CloudTrail lookup (audited); changes no cloud resource",
+	"get_decision_execution_audit": "reads the admin-only execution audit without changing it",
+	"get_note_gaps":                "aggregate counts of missing knowledge across the estate; admin only, changes nothing",
+	"list_note_suggestions":        "reads the unconfirmed suggestions; admin only, changes nothing",
+	"get_llm_usage":                "reads LLM spend; admin only, changes nothing",
+	"get_resource_refresh_status":  "reads the progress of a refresh an admin requested; changes nothing",
+	"live_aws_describe":            "a live AWS describe call (audited); changes no cloud resource",
+	"get_cloudtrail_events":        "a live CloudTrail lookup (audited); changes no cloud resource",
 }
 
 // TestEveryMCPToolDeclaresAnnotations keeps a client that reads a tool with

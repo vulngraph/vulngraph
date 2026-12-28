@@ -57,11 +57,12 @@ func fencedBody(t *testing.T, resp rpcResponse) map[string]any {
 }
 
 func TestDriftTools_ReadToolsWorkForViewersAndAreFenced(t *testing.T) {
-	r := &fakeDriftReader{listing: driftanalysis.Listing{Enabled: true, Analyses: []driftanalysis.Batch{driftBatch()}}, batch: driftBatch()}
+	r := &fakeDriftReader{listing: driftanalysis.Listing{Enabled: true, Truncated: true, Analyses: []driftanalysis.Batch{driftBatch()}}, batch: driftBatch()}
 	h := driftHandler(r)
 
 	list := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "list_drift_analyses", map[string]any{"since": "24h", "limit": 5})))
 	require.Equal(t, true, list["enabled"])
+	require.Equal(t, true, list["truncated"])
 	a := list["analyses"].([]any)[0].(map[string]any)
 	require.Equal(t, "recommended", a["scan_recommendation"])
 	require.Equal(t, "llm", a["source"])

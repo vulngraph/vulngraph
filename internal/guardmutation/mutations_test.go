@@ -43,6 +43,138 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestPlanDecision_ResponseShape", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/handler.go",
+		Old:  "AuditTruncated: p.AuditTruncated, NextCursor: p.AuditNextCursor", New: "AuditTruncated: false, NextCursor: \"\"",
+		Why: "the REST execution audit hides its truncation and cursor",
+	},
+	{
+		Guard: "TestCheckKnowness", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "if r.measured && !r.floor {", New: "if r.measured {",
+		Why: "a degraded zero explicitly marked as a floor is incorrectly treated as exact",
+	},
+	{
+		Guard: "TestListProposals_CarriesReviews", Pkg: "./internal/app/agentwork",
+		File: "internal/app/agentwork/handler.go",
+		Old:  "reviews := make([]reviewResponse, len(p.Reviews))", New: "reviews := make([]reviewResponse, 0)\n\tp.Reviews = nil",
+		Why: "proposal cards omit their stored second opinions",
+	},
+	{
+		Guard: "TestSaysMeasured", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "case ModeLowerBound, ModeInvertedBool:", New: "case ModeLowerBound:",
+		Why: "an inverted unknown flag reads as measured",
+	},
+	{
+		Guard: "TestSaysMeasured", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "return slices.Contains(c.KnownValues, s)", New: "return !slices.Contains(c.KnownValues, s)",
+		Why: "enum-known states invert measured and unmeasured",
+	},
+	{
+		Guard: "TestSaysMeasured", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "return c.Mode != ModeNonemptyMeansKnown", New: "return true",
+		Why: "an omitted empty source reads as measured",
+	},
+	{
+		Guard: "TestSaysMeasured", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "return ok && n == 0", New: "return ok && n != 0",
+		Why: "unread-input counts invert known and unknown",
+	},
+	{
+		Guard: "TestCheckKnowness", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "r.floor = c.SaysFloor(fv, fpresent)", New: "r.floor = false\n\t\t_, _ = fv, fpresent",
+		Why: "a second lower-bound companion is ignored",
+	},
+	{
+		Guard: "TestCheckKnowness", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "if c.NullIsUnknown && m.Value == nil {", New: "if false && c.NullIsUnknown && m.Value == nil {",
+		Why: "a null that means unknown reads as a measurement",
+	},
+	{
+		Guard: "TestDecisionAuditQueryPages", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/repo.go",
+		Old:  "LIMIT 101`", New: "LIMIT 100`",
+		Why: "the audit query cannot detect rows beyond its page",
+	},
+	{
+		Guard: "TestSearchKnowledge_TruncationIsOnTheWire", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_knowledge.go",
+		Old:  "Claims: k.Claims, Truncated: k.Truncated", New: "Claims: k.Claims, Truncated: false",
+		Why: "a truncated knowledge result reads as complete",
+	},
+	{
+		Guard: "TestInvestigateResource_FullFindingsWithoutCountAreLowerBound", Pkg: "./internal/app/mcp",
+		File: "internal/app/assetctx/service.go",
+		Old:  `out["findings_count_at_least"] = true`, New: `out["findings_count_at_least"] = false`,
+		Why: "the findings count reads exact when only a page was read",
+	},
+	{
+		Guard: "TestInvestigateResource_UnreadableSkillsAreNotNoSkills", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_skill.go",
+		Old:  `out["skills_known"] = false`, New: `out["skills_known"] = true`,
+		Why: "a failed skills read is presented as known",
+	},
+	{
+		Guard: "TestDecisionExecutionAudit_AdminAndCursor", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_decisions.go",
+		Old:  `"audit_truncated": p.AuditTruncated`, New: `"audit_truncated": false`,
+		Why: "the MCP audit trail hides its truncation",
+	},
+	{
+		Guard: "TestDecisionExecutionAudit_AdminAndCursor", Pkg: "./internal/app/mcp",
+		File: "internal/app/mcp/tools_decisions.go",
+		Old:  "if !ok || u.Role != auth.RoleAdmin {", New: "if !ok && u.Role != auth.RoleAdmin {",
+		Why: "a viewer can read the admin-only execution audit",
+	},
+	{
+		Guard: "TestPlanDecision_AuditPages", Pkg: "./internal/app/executor",
+		File: "internal/app/executor/service_decision.go",
+		Old:  "p.AuditTruncated = len(events) > decisionAuditLimit", New: "p.AuditTruncated = false",
+		Why: "a cut decision audit trail reads as complete",
+	},
+	{
+		Guard: "TestKernelCapUsesTheFindingsPageContract", Pkg: "./internal/invariants",
+		File: "internal/invariants/caps.yaml",
+		Old:  "      - call: {call: \"GET /api/findings?resource_id={id}&limit=200\", path: \"$\"}\n",
+		New:  "      - call: {call: \"GET /api/findings?resource_id={id}&limit=200\", path: \"$\"}\n        flag: total_lower_bound\n        count: total\n",
+		Why:  "the kernel test's contract names fields the findings endpoint does not return",
+	},
+	{
+		Guard: "TestList_Truncated", Pkg: "./internal/app/driftanalysis",
+		File: "internal/app/driftanalysis/service.go",
+		Old:  "truncated := len(rows) > p.Limit", New: "truncated := false",
+		Why: "a capped analysis list reads as complete",
+	},
+	{
+		Guard: "TestHandler_List_Truncation", Pkg: "./internal/app/driftanalysis",
+		File: "internal/app/driftanalysis/handler.go",
+		Old:  "Truncated: l.Truncated", New: "Truncated: false",
+		Why: "REST and MCP omit the analysis list's truncation",
+	},
+	{
+		Guard: "TestSpendResponse_TotalsComplete", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/handler_spend.go",
+		Old:  "if out.ConnectorsUnpriced > 0 {", New: "if false && out.ConnectorsUnpriced > 0 {",
+		Why: "a total with unpriced connectors reads complete",
+	},
+	{
+		Guard: "TestSpendResponse_TotalsComplete", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/handler_spend.go",
+		Old:  "if out.ConnectorsStale > 0 {", New: "if false && out.ConnectorsStale > 0 {",
+		Why: "a total with stale connectors reads complete",
+	},
+	{
+		Guard: "TestListProposals_SaysTruncatedAndPages", Pkg: "./internal/app/agentwork",
+		File: "internal/app/agentwork/cursor.go",
+		Old:  "return page, true, key(page[limit-1]).Encode()", New: "return page, false, key(page[limit-1]).Encode()",
+		Why: "a cut proposal list is presented as complete",
+	},
+	{
+		Guard: "TestListWork_SaysTruncatedAndPages", Pkg: "./internal/app/agentwork",
+		File: "internal/app/agentwork/cursor.go",
+		Old:  "return page, true, key(page[limit-1]).Encode()", New: "return page, false, key(page[limit-1]).Encode()",
+		Why: "a cut work list is presented as complete",
+	},
+	{
 		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
 		File: "internal/jobs/enrichwork/repo_lane.go",
 		Old:  "\treturn left == 0, nil\n", New: "\treturn left >= 0, nil\n",
@@ -4394,8 +4526,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestK4EveryValueIsClassified", Pkg: "./internal/invariants",
 		File: "internal/invariants/knownness.yaml",
-		Old:  "    \"by_type.*\": {class: exact, dimension: \"collection\", proposed: true}\n    \"total\": {class: exact, dimension: \"collection\", proposed: true}\n  \"GET /api/assets/tag-values\":",
-		New:  "    \"by_type.*\": {class: exact, dimension: \"collection\", proposed: true}\n  \"GET /api/assets/tag-values\":",
+		Old:  "    \"by_type.*\": {class: exact, dimension: \"collection\"}\n    \"total\": {class: exact, dimension: \"collection\"}\n  \"GET /api/assets/tag-values\":",
+		New:  "    \"by_type.*\": {class: exact, dimension: \"collection\"}\n  \"GET /api/assets/tag-values\":",
 		Why:  "a number a GET returns has no knownness class, so no K check knows how it must read when its input is missing",
 	},
 	{

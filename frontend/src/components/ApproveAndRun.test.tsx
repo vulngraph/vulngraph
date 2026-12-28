@@ -22,6 +22,7 @@ function plan(over: Partial<DecisionExecutionPlan>): DecisionExecutionPlan {
     requires_second_admin: false,
     audit: [],
     audit_known: true,
+    audit_truncated: false,
     ...over,
   };
 }
@@ -47,6 +48,18 @@ function servePlan(initial: DecisionExecutionPlan) {
   server.use(http.get(PLAN, () => HttpResponse.json(state.current)));
   return state;
 }
+
+test("an incomplete audit exposes the next page", async () => {
+  server.use(http.get(PLAN, ({ request }) => {
+    const cursor = new URL(request.url).searchParams.get("cursor");
+    return HttpResponse.json(plan({ run: run({}), audit_truncated: !cursor, next_cursor: cursor ? undefined : "next" }));
+  }));
+  renderWithClient(<ApproveAndRun decisionId="d1" />);
+  expect(await screen.findByText("More audit rows are available.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByRole("button", { name: "Previous" })).toBeInTheDocument();
+  expect(screen.queryByText("More audit rows are available.")).not.toBeInTheDocument();
+});
 
 test("a fix that cannot run from Vulngraph says why and offers no run button", async () => {
   servePlan(plan({ state: "guidance_only", reason: "2 connectors collect this resource (c1, c2). Vulngraph will not guess which one should change it." }));

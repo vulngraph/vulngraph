@@ -208,7 +208,7 @@ func TestCHAuditRepo_DecisionAudit(t *testing.T) {
 		require.NoError(t, repo.RecordAudit(ctx, e), i)
 	}
 
-	events, err := repo.DecisionAudit(ctx, decision, ts.Add(-time.Minute))
+	events, err := repo.DecisionAudit(ctx, decision, ts.Add(-time.Minute), AuditCursor{})
 	require.NoError(t, err)
 	require.Len(t, events, 2)
 	require.Equal(t, AuditActionDryRun, events[0].Action, "oldest first")

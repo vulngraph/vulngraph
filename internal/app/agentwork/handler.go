@@ -141,19 +141,35 @@ func limitParam(r *http.Request) int {
 	return int(n)
 }
 
+// listResponse is a page of a capped list. truncated true means more exist
+// past it; next_cursor (passed back as ?cursor=) reads them, and is absent
+// when nothing more exists.
+type listResponse[T any] struct {
+	Items      []T    `json:"items"`
+	Truncated  bool   `json:"truncated"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
 // ListProposals returns proposals, newest first, by ?status= (comma-separated)
-// and ?finding_id=. Any signed-in user.
+// and ?finding_id=, each with its reviews, paged by ?limit= and ?cursor=. Any
+// signed-in user.
 func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	ps, _, err := h.svc.List(r.Context(), ProposalFilter{Statuses: splitList(q.Get("status")), FindingID: q.Get("finding_id"), Limit: limitParam(r)}, false)
+	after, err := DecodeCursor(q.Get("cursor"))
+	if h.writeError(w, r, err, "list agent proposals") {
+		return
+	}
+	page, err := h.svc.List(r.Context(), ProposalFilter{
+		Statuses: splitList(q.Get("status")), FindingID: q.Get("finding_id"), After: after, Limit: limitParam(r),
+	}, false)
 	if h.writeError(w, r, err, "list agent proposals") {
 		return
 	}
 	now := time.Now()
-	display := h.svc.Display(r.Context(), ps)
-	out := make([]proposalResponse, len(ps))
-	for i, p := range ps {
-		out[i] = toProposalResponse(p, display[i], now)
+	display := h.svc.Display(r.Context(), page.Items)
+	out := listResponse[proposalResponse]{Items: make([]proposalResponse, len(page.Items)), Truncated: page.Truncated, NextCursor: page.NextCursor}
+	for i, p := range page.Items {
+		out.Items[i] = toProposalResponse(p, display[i], now)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }
@@ -210,16 +226,22 @@ func (h *Handler) RequestReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(r.Context(), w, http.StatusCreated, toWorkItemResponse(item, time.Now()))
 }
 
-// ListWork returns the queue, newest first, by ?status=.
+// ListWork returns the queue, newest first, by ?status=, paged by ?limit=
+// and ?cursor=.
 func (h *Handler) ListWork(w http.ResponseWriter, r *http.Request) {
-	items, err := h.svc.ListWork(r.Context(), splitList(r.URL.Query().Get("status")), limitParam(r))
+	q := r.URL.Query()
+	after, err := DecodeCursor(q.Get("cursor"))
+	if h.writeError(w, r, err, "list agent work") {
+		return
+	}
+	page, err := h.svc.ListWork(r.Context(), splitList(q.Get("status")), after, limitParam(r))
 	if h.writeError(w, r, err, "list agent work") {
 		return
 	}
 	now := time.Now()
-	out := make([]workItemResponse, len(items))
-	for i, it := range items {
-		out[i] = toWorkItemResponse(it, now)
+	out := listResponse[workItemResponse]{Items: make([]workItemResponse, len(page.Items)), Truncated: page.Truncated, NextCursor: page.NextCursor}
+	for i, it := range page.Items {
+		out.Items[i] = toWorkItemResponse(it, now)
 	}
 	writeJSON(r.Context(), w, http.StatusOK, out)
 }

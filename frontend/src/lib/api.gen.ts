@@ -4188,6 +4188,8 @@ export interface components {
             /** @description False means no analysis runs. That is not a verdict on any change. */
             enabled: boolean;
             analyses: components["schemas"]["DriftAnalysis"][];
+            /** @description More analyses exist beyond the requested limit. */
+            truncated: boolean;
         };
         AlertIdentifier: {
             input: string;
@@ -5980,6 +5982,10 @@ export interface components {
             audit: components["schemas"]["DecisionAuditRow"][];
             /** @description False when the run's audit rows could not be read — an empty audit list is then not "no rows". */
             audit_known: boolean;
+            /** @description More audit rows exist after this page. */
+            audit_truncated: boolean;
+            /** @description Cursor for the next audit page; absent when complete. */
+            next_cursor?: string;
         };
         DecisionExecutionRequest: {
             /** @description Values for the plan's inputs — parameters the finding does not carry. Any other key is rejected. */
@@ -7665,6 +7671,10 @@ export interface components {
             currency: string;
             /** @description False: no spend is stored for any account, so every figure is unknown. */
             collected: boolean;
+            /** @description False if no spend is stored, a connector is unpriced, or a connector has stale spend. */
+            totals_complete: boolean;
+            /** @description Why totals are incomplete; absent when complete. */
+            partial_reason?: string;
             window_days: number;
             /** Format: date */
             window_start?: string;
@@ -10117,6 +10127,8 @@ export interface operations {
                 status?: string;
                 finding_id?: string;
                 limit?: number;
+                /** @description A previous page's next_cursor, to read the rows after it. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -10124,13 +10136,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Proposals, newest first. */
+            /** @description Proposals, newest first, each with its reviews. truncated true means more exist past the page; pass next_cursor back as cursor to read them. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentProposal"][];
+                    "application/json": {
+                        items: components["schemas"]["AgentProposal"][];
+                        /** @description More proposals exist past this page. */
+                        truncated: boolean;
+                        /** @description Reads the next page; absent when nothing more exists. */
+                        next_cursor?: string;
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -10238,6 +10256,8 @@ export interface operations {
                 /** @description Comma-separated statuses (open, claimed, done, cancelled); empty is all. */
                 status?: string;
                 limit?: number;
+                /** @description A previous page's next_cursor, to read the rows after it. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -10245,13 +10265,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Work items, newest first. */
+            /** @description Work items, newest first. truncated true means more exist past the page; pass next_cursor back as cursor to read them. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentWorkItem"][];
+                    "application/json": {
+                        items: components["schemas"]["AgentWorkItem"][];
+                        /** @description More work items exist past this page. */
+                        truncated: boolean;
+                        /** @description Reads the next page; absent when nothing more exists. */
+                        next_cursor?: string;
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -10884,7 +10910,10 @@ export interface operations {
     };
     getDecisionExecutionPlan: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The previous audit page's next_cursor. */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["IdPath"];
@@ -10902,6 +10931,7 @@ export interface operations {
                     "application/json": components["schemas"]["DecisionExecutionPlan"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

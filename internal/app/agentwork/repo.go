@@ -209,28 +209,66 @@ func (r *PGRepo) GetProposal(ctx context.Context, id string) (Proposal, error) {
 	return p, nil
 }
 
-// ProposalFilter narrows ListProposals. Empty fields match everything.
+// ProposalFilter narrows ListProposals. Empty fields match everything;
+// After resumes a listing after a page's last row.
 type ProposalFilter struct {
 	Statuses  []string
 	Agent     string
 	FindingID string
+	After     *PageCursor
 	Limit     int
 }
 
+// cursorParams are a cursor's query arguments; nil is the first page.
+func cursorParams(after *PageCursor) (pgtype.Timestamptz, pgtype.UUID, error) {
+	var ts pgtype.Timestamptz
+	var id pgtype.UUID
+	if after == nil {
+		return ts, id, nil
+	}
+	ts = pgtype.Timestamptz{Time: after.CreatedAt, Valid: true}
+	if err := id.Scan(after.ID); err != nil {
+		return ts, id, fmt.Errorf("%w: cursor is not one a listing returned", ErrInvalid)
+	}
+	return ts, id, nil
+}
+
+// ListProposals returns up to f.Limit proposals, newest first, each with its
+// reviews: one read for the page, one for every review on it.
 func (r *PGRepo) ListProposals(ctx context.Context, f ProposalFilter) ([]Proposal, error) {
+	ts, id, err := cursorParams(f.After)
+	if err != nil {
+		return nil, fmt.Errorf("ListProposals: %w", err)
+	}
 	rows, err := r.q.ListAgentProposals(ctx, sqlcgen.ListAgentProposalsParams{
-		Statuses: nonNil(f.Statuses), Agent: f.Agent, FindingID: f.FindingID, Lim: int32(f.Limit),
+		Statuses: nonNil(f.Statuses), Agent: f.Agent, FindingID: f.FindingID, CursorTs: ts, CursorID: id, Lim: int32(f.Limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ListProposals: %w", err)
 	}
 	out := make([]Proposal, 0, len(rows))
+	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		p, err := toProposal(row)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, p)
+		ids = append(ids, p.ID)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	reviews, err := r.q.ListAgentProposalReviewsFor(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ListProposals: reviews: %w", err)
+	}
+	byProposal := map[string][]Review{}
+	for _, rv := range reviews {
+		byProposal[rv.ProposalID] = append(byProposal[rv.ProposalID], toReview(rv))
+	}
+	for i := range out {
+		out[i].Reviews = byProposal[out[i].ID]
 	}
 	return out, nil
 }
@@ -373,8 +411,14 @@ func (r *PGRepo) ListWorkForAgent(ctx context.Context, agent string, kinds []str
 	return toWorkItems(rows), nil
 }
 
-func (r *PGRepo) ListWorkItems(ctx context.Context, statuses []string, limit int) ([]WorkItem, error) {
-	rows, err := r.q.ListAgentWorkItems(ctx, sqlcgen.ListAgentWorkItemsParams{Statuses: nonNil(statuses), Lim: int32(limit)})
+// ListWorkItems returns up to limit items, newest first, after the cursor
+// when one is given.
+func (r *PGRepo) ListWorkItems(ctx context.Context, statuses []string, after *PageCursor, limit int) ([]WorkItem, error) {
+	ts, id, err := cursorParams(after)
+	if err != nil {
+		return nil, fmt.Errorf("ListWorkItems: %w", err)
+	}
+	rows, err := r.q.ListAgentWorkItems(ctx, sqlcgen.ListAgentWorkItemsParams{Statuses: nonNil(statuses), CursorTs: ts, CursorID: id, Lim: int32(limit)})
 	if err != nil {
 		return nil, fmt.Errorf("ListWorkItems: %w", err)
 	}

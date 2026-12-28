@@ -101,9 +101,12 @@ func TestK4EveryValueIsClassified(t *testing.T) {
 			for _, e := range ValidateClass(s, p.Path, c) {
 				t.Error(e)
 			}
-			if c.Class == ClassFlagged && !strings.HasPrefix(c.Companion, "$") {
-				if _, ok := fields[s][c.Companion]; !ok {
-					t.Errorf("%s %s: companion %s is not a field of the response", s, p.Path, c.Companion)
+			for _, comp := range []string{c.Companion, c.Floor} {
+				if c.Class != ClassFlagged || comp == "" || strings.HasPrefix(comp, "$") {
+					continue
+				}
+				if _, ok := fields[s][comp]; !ok {
+					t.Errorf("%s %s: companion %s is not a field of the response", s, p.Path, comp)
 				}
 			}
 		}
@@ -187,10 +190,25 @@ func knownnessDoc(k Knownness) string {
 		for _, p := range paths {
 			c := k.Surfaces[s][p]
 			parts := []string{"class: " + c.Class}
-			for _, kv := range [][2]string{{"companion", c.Companion}, {"mode", c.Mode}, {"dimension", c.Dimension}, {"reason", c.Reason}} {
+			for _, kv := range [][2]string{{"companion", c.Companion}, {"mode", c.Mode}} {
 				if kv[1] != "" {
 					parts = append(parts, kv[0]+": "+strconv.Quote(kv[1]))
 				}
+			}
+			if len(c.KnownValues) > 0 {
+				quoted := make([]string, len(c.KnownValues))
+				for i, v := range c.KnownValues {
+					quoted[i] = strconv.Quote(v)
+				}
+				parts = append(parts, "known_values: ["+strings.Join(quoted, ", ")+"]")
+			}
+			for _, kv := range [][2]string{{"floor", c.Floor}, {"floor_mode", c.FloorMode}, {"dimension", c.Dimension}, {"reason", c.Reason}} {
+				if kv[1] != "" {
+					parts = append(parts, kv[0]+": "+strconv.Quote(kv[1]))
+				}
+			}
+			if c.NullIsUnknown {
+				parts = append(parts, "null_is_unknown: true")
 			}
 			if c.Proposed {
 				parts = append(parts, "proposed: true")
@@ -206,9 +224,15 @@ const knownnessHeader = `# Knownness catalogue (ADR 118, docs/invariants.md). Ev
 #   exact    the value is always a measurement; 0 and [] mean none.
 #   flagged  a companion field says whether it was measured: mode known
 #            (bool, true = measured), lower_bound (bool, true = a floor),
-#            complete (bool, true = every input read) or unknown_reason
-#            (string, non-empty = not measured). dimension names the input.
+#            complete (bool, true = every input read), unknown_reason
+#            (string, non-empty = not measured), enum_known (string, one of
+#            known_values = measured), inverted_bool (bool, true = not
+#            measured), nonempty_means_known (string, non-empty = measured)
+#            or count_zero_means_known (number, 0 = measured). floor is a
+#            second companion saying the value is a floor (floor_mode
+#            lower_bound, the default, or complete). dimension names the input.
 #   exempt   not checked, with a reason.
+# null_is_unknown: true says a null value is the surface's "not measured".
 # proposed: true marks the heuristic's guess; a reviewer deletes it to confirm.
 # Regenerate proposals with: go test ./internal/invariants -run TestK4 -update
 `

@@ -101,6 +101,27 @@ func TestSpendResponse_ReportingFollowsTheLatestCollection(t *testing.T) {
 	require.Equal(t, 1, resp.ConnectorsUnpriced)
 }
 
+func TestSpendResponse_TotalsComplete(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		summary  SpendSummary
+		complete bool
+		reason   string
+	}{
+		{"not collected", SpendSummary{}, false, "no spend is stored"},
+		{"complete", SpendSummary{Collected: true}, true, ""},
+		{"unpriced", SpendSummary{Collected: true, Connectors: []ConnectorCoverage{{}}}, false, "some connectors have no stored spend"},
+		{"stale", SpendSummary{Collected: true, Connectors: []ConnectorCoverage{{Priced: true, Outcome: OutcomeAPIError}}}, false, "some connectors have stale spend"},
+		{"both", SpendSummary{Collected: true, Connectors: []ConnectorCoverage{{}, {Priced: true, Outcome: OutcomeAPIError}}}, false, "some connectors have no stored spend; some connectors have stale spend"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := NewSpendResponse(tc.summary)
+			require.Equal(t, tc.complete, got.TotalsComplete)
+			require.Equal(t, tc.reason, got.PartialReason)
+		})
+	}
+}
+
 func TestSummarize_TotalsServicesAndWeek(t *testing.T) {
 	var rows []CostSnapshot
 	rows = append(rows, spendRows("c1", "111", "Amazon S3", end, 30, 10)...)

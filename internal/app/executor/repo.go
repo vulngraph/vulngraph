@@ -58,15 +58,16 @@ func (r *CHAuditRepo) RecordAudit(ctx context.Context, e AuditEvent) error {
 // at will, and under the oldest-first LIMIT they would push a later run's
 // rows out of the panel. They are kept in audit_events.
 const selectDecisionAudit = `
-	SELECT ts, actor, action, target_type, target_id, details
+	SELECT id, ts, actor, action, target_type, target_id, details
 	FROM audit_events
 	WHERE ts >= ?
+	  AND (ts, id) > (?, ?)
 	  AND action IN ('executor.dry_run', 'executor.approve', 'executor.execute_intent',
 	                 'executor.execute', 'executor.execute_failed', 'executor.execute_outcome_unknown',
 	                 'executor.run_marked_failed')
 	  AND JSONExtractString(details, 'decision_id') = ?
 	ORDER BY ts, id
-	LIMIT 100`
+	LIMIT 101`
 
 // selectDecisionRunEvents fetches only the intent and result rows of one
 // decision's runs, oldest first — the stalled-run check's evidence. Dry runs
@@ -86,8 +87,23 @@ const auditReadTimeout = 10 * time.Second
 
 // DecisionAudit returns the executor audit rows tagged with decisionID since
 // the given time.
-func (r *CHAuditRepo) DecisionAudit(ctx context.Context, decisionID string, since time.Time) ([]AuditEvent, error) {
-	out, err := r.selectEvents(ctx, selectDecisionAudit, since.UTC(), decisionID)
+func (r *CHAuditRepo) DecisionAudit(ctx context.Context, decisionID string, since time.Time, after AuditCursor) ([]AuditEvent, error) {
+	if after.Time.IsZero() {
+		after.Time = since.Add(-time.Second)
+	}
+	qCtx, cancel := context.WithTimeout(ctx, auditReadTimeout)
+	defer cancel()
+	var out []AuditEvent
+	err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var e AuditEvent
+			if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Action, &e.TargetType, &e.TargetID, &e.Details); err != nil {
+				return fmt.Errorf("scan: %w", err)
+			}
+			out = append(out, e)
+		}
+		return rows.Err()
+	}, selectDecisionAudit, since.UTC(), after.Time.UTC(), after.ID, decisionID)
 	if err != nil {
 		return nil, fmt.Errorf("DecisionAudit: %w", err)
 	}

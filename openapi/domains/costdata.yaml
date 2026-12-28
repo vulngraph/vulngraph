@@ -217,13 +217,15 @@ components:
   schemas:
     CostSpendSummary:
       type: object
-      required: [kind, source, basis, currency, collected, window_days, accounts_billed, connectors_total, connectors_reporting, connectors_not_priced, connectors_stale, daily, services, accounts, connectors, week]
+      required: [kind, source, basis, currency, collected, totals_complete, window_days, accounts_billed, connectors_total, connectors_reporting, connectors_not_priced, connectors_stale, daily, services, accounts, connectors, week]
       properties:
         kind: { type: string, enum: [actual] }
         source: { type: string }
         basis: { type: string, description: 'What the figure is: the Cost Explorer metric and which charges it includes.' }
         currency: { type: string }
         collected: { type: boolean, description: 'False: no spend is stored for any account, so every figure is unknown.' }
+        totals_complete: { type: boolean, description: 'False if no spend is stored, a connector is unpriced, or a connector has stale spend.' }
+        partial_reason: { type: string, description: 'Why totals are incomplete; absent when complete.' }
         window_days: { type: integer }
         window_start: { type: string, format: date }
         window_end: { type: string, format: date }

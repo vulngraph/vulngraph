@@ -19,17 +19,18 @@ import { Button, ErrorNote, Loading, SeverityBadge } from "./ui";
 // proposing agent carry out exactly this plan once, before the approval
 // expires. Nothing runs from this page.
 export function AgentProposals() {
-  const q = useAgentProposals("pending,changes_requested,approved");
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const q = useAgentProposals("pending,changes_requested,approved", cursors[cursors.length - 1]);
   const isAdmin = useIsAdmin();
   if (q.isLoading) return <Loading />;
   if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
-  const items = q.data ?? [];
+  const items = q.data?.items ?? [];
   return (
     <section aria-label="Agent proposals" className="mb-6">
       <h2 className="mb-2 border-b border-border-subtle pb-2 text-[12px] font-medium text-text">
         Agent proposals <span className="tabular-nums text-text-3">({items.length})</span>
       </h2>
-      {items.length === 0 && (
+      {items.length === 0 && !q.data?.truncated && cursors.length === 1 && (
         <p className="text-[11px] text-text-3">
           No agent proposals waiting. An agent proposes a cloud fix over MCP with propose_fix, or a code fix with
           propose_code_fix; it waits here for a person.
@@ -40,6 +41,7 @@ export function AgentProposals() {
           <ProposalCard key={p.id} proposal={p} isAdmin={isAdmin} />
         ))}
       </div>
+      <PageControls cursors={cursors} setCursors={setCursors} truncated={q.data?.truncated ?? false} next={q.data?.next_cursor} />
     </section>
   );
 }
@@ -299,12 +301,13 @@ function ProposalCard({ proposal: p, isAdmin }: { proposal: AgentProposal; isAdm
 // AgentQueue shows the work handed to agents and lets a person hand an
 // investigation of a finding or an asset to them.
 export function AgentQueue() {
-  const q = useAgentWorkItems("open,claimed");
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const q = useAgentWorkItems("open,claimed", cursors[cursors.length - 1]);
   const isAdmin = useIsAdmin();
   const cancel = useCancelAgentWork();
   if (q.isLoading) return <Loading />;
   if (q.isError) return <ErrorNote message={(q.error as Error).message} />;
-  const items = (q.data ?? []).filter((w) => w.kind !== "proposal_decided");
+  const items = (q.data?.items ?? []).filter((w) => w.kind !== "proposal_decided");
   return (
     <section aria-label="Agent queue" className="mb-6">
       <h2 className="mb-2 border-b border-border-subtle pb-2 text-[12px] font-medium text-text">
@@ -316,12 +319,26 @@ export function AgentQueue() {
           <WorkRow key={w.id} item={w} canCancel={isAdmin} onCancel={() => cancel.mutate(w.id)} />
         ))}
       </ul>
+      <PageControls cursors={cursors} setCursors={setCursors} truncated={q.data?.truncated ?? false} next={q.data?.next_cursor} />
       {cancel.isError && (
         <p role="alert" className="mt-1 text-[11px] text-red">
           {(cancel.error as Error).message}
         </p>
       )}
     </section>
+  );
+}
+
+function PageControls({ cursors, setCursors, truncated, next }: {
+  cursors: string[]; setCursors: (cursors: string[]) => void; truncated: boolean; next?: string;
+}) {
+  if (!truncated && cursors.length === 1) return null;
+  return (
+    <div className="mt-2 flex items-center gap-2 text-[11px] text-text-3">
+      {truncated && <span>More items are available.</span>}
+      {cursors.length > 1 && <Button onClick={() => setCursors(cursors.slice(0, -1))}>Previous</Button>}
+      {truncated && next && <Button onClick={() => setCursors([...cursors, next])}>Next</Button>}
+    </div>
   );
 }
 

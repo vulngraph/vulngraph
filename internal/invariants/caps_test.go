@@ -42,6 +42,23 @@ func TestCapsMatchTheirSource(t *testing.T) {
 	}
 }
 
+func TestKernelCapUsesTheFindingsPageContract(t *testing.T) {
+	cat, err := Load()
+	require.NoError(t, err)
+	for _, cap := range cat.Caps.Caps {
+		if cap.ID != "kernel_advisory_pages" {
+			continue
+		}
+		require.Len(t, cap.Surfaces, 1)
+		surface := cap.Surfaces[0]
+		require.Equal(t, "GET /api/findings?resource_id={id}&limit=200", surface.Call.Call)
+		require.Empty(t, surface.Flag)
+		require.Empty(t, surface.Count)
+		return
+	}
+	t.Fatal("kernel cap is missing")
+}
+
 func constValue(t *testing.T, path, ident string) (int, bool) {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)

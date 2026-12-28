@@ -56,6 +56,7 @@ import (
 // errors that never reach Execute (an unknown decision, a wrong confirmation
 // text, a grant asked for an action that needs none) write no row.
 type AuditEvent struct {
+	ID         string
 	TS         time.Time
 	Actor      string // authenticated principal's email; "unknown" when unresolved
 	Action     string // one of the AuditAction* constants
@@ -394,8 +395,10 @@ type DecisionPlan struct {
 	Run *DecisionRun
 	// Audit is the run's executor audit rows, oldest first. AuditKnown is
 	// false when they could not be read — an empty list is then not "no rows".
-	Audit      []AuditEvent
-	AuditKnown bool
+	Audit           []AuditEvent
+	AuditKnown      bool
+	AuditTruncated  bool
+	AuditNextCursor string
 }
 
 // BoundPlan is a DecisionPlan with every parameter settled and resolved

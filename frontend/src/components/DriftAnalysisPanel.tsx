@@ -75,7 +75,7 @@ export function DriftAnalysisPanel({ since, onOpenAsset }: { since: string; onOp
 
   const latest = data.analyses.find((a) => a.status !== "baseline");
   if (!latest) {
-    return shell(<p className="text-[11px] text-text-3">No analysed changes in this window.</p>);
+    return shell(<p className="text-[11px] text-text-3">{data.truncated ? "No analysed changes in the returned analyses; more analyses are not shown." : "No analysed changes in this window."}</p>);
   }
 
   const state = scanState(latest);
@@ -84,6 +84,7 @@ export function DriftAnalysisPanel({ since, onOpenAsset }: { since: string; onOp
 
   return shell(
     <div className="space-y-2">
+      {data.truncated && <p className="text-[11px] text-amber">More analyses are not shown.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${scan.cls}`}>{scan.label}</span>
         {exposure && (

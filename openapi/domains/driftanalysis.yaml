@@ -42,7 +42,7 @@ components:
   schemas:
     DriftAnalysisList:
       type: object
-      required: [enabled, analyses]
+      required: [enabled, analyses, truncated]
       properties:
         enabled:
           type: boolean
@@ -50,6 +50,7 @@ components:
         analyses:
           type: array
           items: { $ref: '#/components/schemas/DriftAnalysis' }
+        truncated: { type: boolean, description: More analyses exist beyond the requested limit. }
 
     DriftAnalysis:
       type: object

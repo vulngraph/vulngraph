@@ -51,6 +51,8 @@ const notCollectedSpend = {
   basis: "AWS Cost Explorer AmortizedCost, USD: credits, refunds and tax are excluded.",
   currency: "USD",
   collected: false,
+  totals_complete: false,
+  partial_reason: "no spend is stored; some connectors have no stored spend",
   window_days: 30,
   accounts_billed: 0,
   connectors_total: 1,
@@ -105,6 +107,7 @@ function day(i: number) {
 const collectedSpend = {
   ...notCollectedSpend,
   collected: true,
+  partial_reason: "some connectors have no stored spend",
   window_start: day(0),
   window_end: day(29),
   last_collected_at: "2026-12-30T10:00:00Z",
@@ -318,6 +321,7 @@ test("billed spend is labelled actual, with its source, period and unpriced acco
   // The coverage count is the server's, as MCP reads it: enabled AWS
   // connectors, not the browser's connector list.
   expect(screen.getByText(/1 AWS account · 1 of 2 connectors reporting · 1 not priced/)).toBeInTheDocument();
+  expect(screen.getByText("Incomplete total: some connectors have no stored spend.")).toBeInTheDocument();
   expect(screen.getByText(/amortized; credits, refunds and tax excluded/)).toBeInTheDocument();
   expect(screen.getByText("123456789012")).toBeInTheDocument();
   expect(screen.getByText(/AWS Cost Explorer · collected/)).toBeInTheDocument();

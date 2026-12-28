@@ -292,22 +292,33 @@ func (s *Service) Release(ctx context.Context, id string) (WorkItem, error) {
 	return w, nil
 }
 
+// WorkPage is one page of ListWork. Truncated says more items exist past
+// it; NextCursor reads them, and is "" when nothing more exists.
+type WorkPage struct {
+	Items      []WorkItem
+	Truncated  bool
+	NextCursor string
+}
+
 // ListWork returns every work item, newest first: what people see. Any
 // signed-in person.
-func (s *Service) ListWork(ctx context.Context, statuses []string, limit int) ([]WorkItem, error) {
+func (s *Service) ListWork(ctx context.Context, statuses []string, after *PageCursor, limit int) (WorkPage, error) {
 	if _, err := personCaller(ctx, auth.RoleViewer); err != nil {
-		return nil, fmt.Errorf("ListWork: %w", err)
+		return WorkPage{}, fmt.Errorf("ListWork: %w", err)
 	}
 	for _, st := range statuses {
 		if !slices.Contains([]string{WorkOpen, WorkClaimed, WorkDone, WorkCancelled}, st) {
-			return nil, fmt.Errorf("ListWork: %w: unknown status %q", ErrInvalid, st)
+			return WorkPage{}, fmt.Errorf("ListWork: %w: unknown status %q", ErrInvalid, st)
 		}
 	}
-	items, err := s.repo.ListWorkItems(ctx, statuses, clampLimit(limit))
+	limit = clampLimit(limit)
+	rows, err := s.repo.ListWorkItems(ctx, statuses, after, limit+1)
 	if err != nil {
-		return nil, fmt.Errorf("ListWork: %w", err)
+		return WorkPage{}, fmt.Errorf("ListWork: %w", err)
 	}
-	return items, nil
+	var p WorkPage
+	p.Items, p.Truncated, p.NextCursor = cutPage(rows, limit, workItemKey)
+	return p, nil
 }
 
 // CancelWork withdraws an unfinished item. Admins on a session.

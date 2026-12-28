@@ -23,7 +23,7 @@ type AgentWork interface {
 	Revise(ctx context.Context, id string, in agentwork.NewProposal) (agentwork.Proposal, error)
 	Withdraw(ctx context.Context, id string) (agentwork.Proposal, error)
 	Get(ctx context.Context, id string) (agentwork.Proposal, error)
-	List(ctx context.Context, f agentwork.ProposalFilter, mine bool) ([]agentwork.Proposal, bool, error)
+	List(ctx context.Context, f agentwork.ProposalFilter, mine bool) (agentwork.ProposalPage, error)
 	RequestReview(ctx context.Context, proposalID, question, assignee string) (agentwork.WorkItem, error)
 	SubmitReview(ctx context.Context, workItemID, verdict, notes string) (agentwork.Review, error)
 	Queue(ctx context.Context, kinds []string, limit int) ([]agentwork.WorkItem, bool, error)
@@ -257,15 +257,15 @@ func (h *Handler) WithAgentWork(work AgentWork, exec ApprovedExecutor) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("list_my_proposals: %w", err)
 			}
-			ps, full, err := work.List(ctx, agentwork.ProposalFilter{Statuses: strListArg(args, "statuses"), Limit: limit}, true)
+			page, err := work.List(ctx, agentwork.ProposalFilter{Statuses: strListArg(args, "statuses"), Limit: limit}, true)
 			if err != nil {
 				return nil, agentWorkError("list_my_proposals", err)
 			}
-			out := make([]map[string]any, len(ps))
-			for i, p := range ps {
+			out := make([]map[string]any, len(page.Items))
+			for i, p := range page.Items {
 				out[i] = proposalView(p)
 			}
-			return limitedList(out, full), nil
+			return limitedList(out, page.Truncated), nil
 		},
 	})
 	h.register(tool{

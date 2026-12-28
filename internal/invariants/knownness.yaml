@@ -3,9 +3,15 @@
 #   exact    the value is always a measurement; 0 and [] mean none.
 #   flagged  a companion field says whether it was measured: mode known
 #            (bool, true = measured), lower_bound (bool, true = a floor),
-#            complete (bool, true = every input read) or unknown_reason
-#            (string, non-empty = not measured). dimension names the input.
+#            complete (bool, true = every input read), unknown_reason
+#            (string, non-empty = not measured), enum_known (string, one of
+#            known_values = measured), inverted_bool (bool, true = not
+#            measured), nonempty_means_known (string, non-empty = measured)
+#            or count_zero_means_known (number, 0 = measured). floor is a
+#            second companion saying the value is a floor (floor_mode
+#            lower_bound, the default, or complete). dimension names the input.
 #   exempt   not checked, with a reason.
+# null_is_unknown: true says a null value is the surface's "not measured".
 # proposed: true marks the heuristic's guess; a reviewer deletes it to confirm.
 # Regenerate proposals with: go test ./internal/invariants -run TestK4 -update
 version: 1
@@ -16,14 +22,14 @@ surfaces:
     "items[*].allowed_tools": {class: exact, dimension: "collection"}
     "items[*].max_ttl_seconds": {class: exact, dimension: "collection"}
   "GET /api/agent/proposals":
-    "$": {class: exact, dimension: "collection", proposed: true}
-    "[*].reviews": {class: exact, dimension: "collection", proposed: true}
-    "[*].revision": {class: exact, dimension: "collection"}
+    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "items[*].reviews": {class: exact, dimension: "collection"}
+    "items[*].revision": {class: exact, dimension: "collection"}
   "GET /api/agent/proposals/{id}":
     "reviews": {class: exact, dimension: "collection"}
     "revision": {class: exact, dimension: "collection"}
   "GET /api/agent/work-items":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "GET /api/alerts/channels":
     "channels": {class: exact, dimension: "collection"}
     "channels[*].environments": {class: exact, dimension: "collection"}
@@ -325,7 +331,7 @@ surfaces:
     "services[*].cost_usd": {class: exact, dimension: "collection"}
     "services[*].last_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
     "services[*].prior_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
-    "total_usd": {class: flagged, companion: "collected", mode: "known", dimension: "collection"}
+    "total_usd": {class: flagged, companion: "totals_complete", mode: "known", dimension: "collection"}
     "week.last_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
     "week.prior_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
     "window_days": {class: exact, dimension: "collection"}
@@ -347,7 +353,7 @@ surfaces:
     "total": {class: exact, dimension: "decisions"}
     "unique_resources": {class: exact, dimension: "decisions"}
   "GET /api/decisions/{id}/execution":
-    "audit": {class: flagged, companion: "audit_known", mode: "known", dimension: "collection"}
+    "audit": {class: flagged, companion: "audit_known", mode: "known", floor: "audit_truncated", dimension: "collection"}
     "inputs": {class: exact, dimension: "collection"}
   "GET /api/disk-scans":
     "runs": {class: exact, dimension: "collection"}
@@ -356,7 +362,7 @@ surfaces:
     "runs[*].counts.scanned": {class: exact, dimension: "scan"}
     "runs[*].counts.volumes": {class: exact, dimension: "collection"}
   "GET /api/drift/analyses":
-    "analyses": {class: flagged, companion: "enabled", mode: "known", dimension: "collection"}
+    "analyses": {class: flagged, companion: "enabled", mode: "known", floor: "truncated", dimension: "collection"}
     "analyses[*].changes": {class: flagged, companion: "analyses[*].unknown_reason", mode: "unknown_reason", dimension: "collection"}
     "analyses[*].evidence": {class: flagged, companion: "analyses[*].unknown_reason", mode: "unknown_reason", dimension: "collection"}
   "GET /api/drift/analyses/{batch_id}":
@@ -437,8 +443,8 @@ surfaces:
     "stores.total": {class: exact, dimension: "collection"}
   "GET /api/findings":
     "items": {class: exact, dimension: "collection"}
-    "items[*].dependents": {class: flagged, companion: "items[*].dependents_known", mode: "known", dimension: "collection"}
-    "items[*].score": {class: exact, dimension: "collection", proposed: true}
+    "items[*].dependents": {class: flagged, companion: "items[*].dependents_known", mode: "known", floor: "items[*].dependents_lower_bound", dimension: "collection"}
+    "items[*].score": {class: flagged, companion: "items[*].enrichment_state", mode: "enum_known", known_values: ["enriched"], dimension: "advisory"}
   "GET /api/findings/clusters":
     "items": {class: exact, dimension: "collection", proposed: true}
     "items[*].escalation_proven": {class: exact, dimension: "collection"}
@@ -468,17 +474,17 @@ surfaces:
     "total": {class: exact, dimension: "collection"}
     "unenriched": {class: exact, dimension: "collection"}
   "GET /api/findings/{id}":
-    "blast.by_type.*": {class: flagged, companion: "blast.lower_bound", mode: "lower_bound", dimension: "graph"}
+    "blast.by_type.*": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
     "blast.can_assume": {class: flagged, companion: "blast.can_assume_truncated", mode: "lower_bound", dimension: "graph"}
-    "blast.can_assume_roles": {class: flagged, companion: "blast.lower_bound", mode: "lower_bound", dimension: "graph"}
-    "blast.count": {class: flagged, companion: "blast.known", mode: "known", dimension: "graph"}
+    "blast.can_assume_roles": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
+    "blast.count": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
     "blast.graph_assets": {class: flagged, companion: "blast.graph_assets_truncated", mode: "lower_bound", dimension: "graph"}
     "blast.graph_assets[*].max_score": {class: flagged, companion: "blast.risk_known", mode: "known", dimension: "graph"}
-    "blast.graph_assets_total": {class: flagged, companion: "blast.known", mode: "known", dimension: "graph"}
-    "blast.graph_edge_counts.*": {class: flagged, companion: "blast.lower_bound", mode: "lower_bound", dimension: "graph"}
+    "blast.graph_assets_total": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
+    "blast.graph_edge_counts.*": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
     "blast.graph_edges": {class: flagged, companion: "blast.graph_edges_truncated", mode: "lower_bound", dimension: "graph"}
-    "blast.graph_edges_total": {class: flagged, companion: "blast.known", mode: "known", dimension: "graph"}
-    "blast.top_reachable": {class: flagged, companion: "blast.lower_bound", mode: "lower_bound", dimension: "graph"}
+    "blast.graph_edges_total": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
+    "blast.top_reachable": {class: flagged, companion: "blast.risk_known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
     "blast.top_reachable[*].max_score": {class: flagged, companion: "blast.risk_known", mode: "known", dimension: "graph"}
     "code_links": {class: flagged, companion: "code_links_known", mode: "known", dimension: "collection"}
     "code_links[*].line": {class: exact, dimension: "collection"}
@@ -486,7 +492,7 @@ surfaces:
     "factors[*].ceiling": {class: exact, dimension: "collection"}
     "factors[*].floor": {class: exact, dimension: "collection"}
     "factors[*].points": {class: exact, dimension: "collection"}
-    "impact.dependents": {class: flagged, companion: "impact.dependents_known", mode: "known", dimension: "collection"}
+    "impact.dependents": {class: flagged, companion: "impact.dependents_known", mode: "known", floor: "impact.dependents_lower_bound", dimension: "collection"}
     "impact.signals": {class: exact, dimension: "collection"}
     "notes": {class: flagged, companion: "notes_known", mode: "known", dimension: "collection"}
     "peers": {class: flagged, companion: "exposure.peers_known", mode: "known", dimension: "collection"}
@@ -503,7 +509,7 @@ surfaces:
     "repository_lineage.repositories_without_sbom": {class: exact, dimension: "collection"}
     "repository_lineage.workloads_observed": {class: exact, dimension: "collection", proposed: true}
     "repository_lineage.workloads_running": {class: exact, dimension: "collection", proposed: true}
-    "score": {class: exact, dimension: "collection", proposed: true}
+    "score": {class: flagged, companion: "enrichment_state", mode: "enum_known", known_values: ["enriched"], dimension: "advisory"}
     "where.blast.links": {class: exempt, dimension: "graph", reason: "navigation links for the where line's text; the line's state and text say whether it was measured"}
     "where.environment.links": {class: exempt, dimension: "collection", reason: "navigation links for the where line's text; the line's state and text say whether it was measured"}
     "where.exposure.links": {class: exempt, dimension: "collection", reason: "navigation links for the where line's text; the line's state and text say whether it was measured"}
@@ -605,7 +611,7 @@ surfaces:
     "domains": {class: exact, dimension: "collection"}
   "GET /api/intel/phishing":
     "candidates": {class: exact, dimension: "collection", proposed: true}
-    "candidates[*].ai_confidence": {class: exact, dimension: "collection", proposed: true}
+    "candidates[*].ai_confidence": {class: flagged, companion: "candidates[*].triage_source", mode: "nonempty_means_known", dimension: "collection"}
     "candidates[*].similarity_score": {class: exact, dimension: "collection"}
     "total": {class: exact, dimension: "collection", proposed: true}
   "GET /api/kev/additions":
@@ -937,9 +943,12 @@ surfaces:
     "spend.connectors_total": {class: exact, dimension: "collection"}
     "spend.daily": {class: flagged, companion: "spend.collected", mode: "known", dimension: "collection"}
     "spend.services": {class: flagged, companion: "spend.collected", mode: "known", dimension: "collection"}
+    "spend.total_usd": {class: flagged, companion: "spend.totals_complete", mode: "known", dimension: "collection"}
     "spend.week.last_7d_usd": {class: flagged, companion: "spend.week.known", mode: "known", dimension: "collection"}
     "spend.week.prior_7d_usd": {class: flagged, companion: "spend.week.known", mode: "known", dimension: "collection"}
     "spend.window_days": {class: exact, dimension: "collection"}
+  "mcp get_decision_execution_audit":
+    "audit": {class: flagged, companion: "audit_known", mode: "known", floor: "audit_truncated", dimension: "collection"}
   "mcp get_decisions_summary":
     "cold_start_escalations": {class: exact, dimension: "decisions"}
     "escalated": {class: exact, dimension: "decisions"}
@@ -1042,15 +1051,15 @@ surfaces:
   "mcp get_finding_belief":
     "evidence": {class: exact, dimension: "collection"}
   "mcp get_finding_context":
-    "blast.count": {class: flagged, companion: "blast.known", mode: "known", dimension: "graph"}
+    "blast.count": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
     "blast.graph_assets": {class: flagged, companion: "blast.graph_assets_truncated", mode: "lower_bound", dimension: "graph"}
     "blast.graph_assets[*].max_score": {class: flagged, companion: "blast.risk_known", mode: "known", dimension: "graph"}
-    "blast.graph_assets_total": {class: flagged, companion: "blast.known", mode: "known", dimension: "graph"}
-    "blast.graph_edges_total": {class: flagged, companion: "blast.known", mode: "known", dimension: "graph"}
+    "blast.graph_assets_total": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
+    "blast.graph_edges_total": {class: flagged, companion: "blast.known", mode: "known", floor: "blast.lower_bound", dimension: "graph"}
     "factors": {class: flagged, companion: "factors_known", mode: "known", dimension: "collection"}
     "factors[*].floor": {class: exact, dimension: "collection"}
     "factors[*].points": {class: exact, dimension: "collection"}
-    "impact.dependents": {class: flagged, companion: "impact.dependents_known", mode: "known", dimension: "collection"}
+    "impact.dependents": {class: flagged, companion: "impact.dependents_known", mode: "known", floor: "impact.dependents_lower_bound", dimension: "collection"}
     "impact.signals": {class: exact, dimension: "collection"}
     "peers": {class: flagged, companion: "exposure.peers_known", mode: "known", dimension: "collection"}
     "peers[*].score": {class: exact, dimension: "collection", proposed: true}
@@ -1059,7 +1068,7 @@ surfaces:
     "reasoning.confidence_score": {class: exact, dimension: "collection"}
     "reasoning.effective_n": {class: exact, dimension: "collection"}
     "reasoning.sample_count": {class: exact, dimension: "collection"}
-    "score": {class: exact, dimension: "collection", proposed: true}
+    "score": {class: flagged, companion: "enrichment_state", mode: "enum_known", known_values: ["enriched"], dimension: "advisory"}
     "skills": {class: exact, dimension: "collection"}
     "where.location.links": {class: exempt, dimension: "collection", reason: "navigation links for the where line's text; the line's state and text say whether it was measured"}
     "where.what.links": {class: exempt, dimension: "collection", reason: "navigation links for the where line's text; the line's state and text say whether it was measured"}
@@ -1205,9 +1214,9 @@ surfaces:
     "asset.own_finding_count": {class: exact, dimension: "collection"}
     "asset.risk_lower_bound_reasons": {class: exact, dimension: "collection"}
     "findings": {class: flagged, companion: "findings_known", mode: "known", dimension: "collection"}
-    "findings[*].dependents": {class: flagged, companion: "findings[*].dependents_known", mode: "known", dimension: "collection"}
-    "findings[*].score": {class: exact, dimension: "collection", proposed: true}
-    "findings_count": {class: flagged, companion: "findings_known", mode: "known", dimension: "collection"}
+    "findings[*].dependents": {class: flagged, companion: "findings[*].dependents_known", mode: "known", floor: "findings[*].dependents_lower_bound", dimension: "collection"}
+    "findings[*].score": {class: flagged, companion: "findings[*].enrichment_state", mode: "enum_known", known_values: ["enriched"], dimension: "advisory"}
+    "findings_count": {class: flagged, companion: "findings_known", mode: "known", floor: "findings_count_at_least", dimension: "collection"}
     "notes": {class: flagged, companion: "notes_known", mode: "known", dimension: "collection"}
     "package_findings.by_severity.critical": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.by_severity.medium": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
@@ -1226,9 +1235,9 @@ surfaces:
     "response_truncated.max_bytes": {class: exact, dimension: "collection"}
     "response_truncated.result_bytes": {class: exact, dimension: "collection"}
     "runtime_events": {class: flagged, companion: "runtime_events_known", mode: "known", dimension: "collection"}
-    "skills": {class: exact, dimension: "collection"}
+    "skills": {class: flagged, companion: "skills_known", mode: "known", dimension: "collection"}
   "mcp list_assets":
-    "items": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "scan_partial", mode: "lower_bound", dimension: "collection"}
     "items[*].finding_count": {class: flagged, companion: "items[*].risk_known", mode: "known", dimension: "collection"}
     "items[*].footprint.hosts": {class: flagged, companion: "items[*].footprint.unknown_reason", mode: "unknown_reason", dimension: "collection"}
     "items[*].footprint.images": {class: flagged, companion: "items[*].footprint.unknown_reason", mode: "unknown_reason", dimension: "collection"}
@@ -1256,7 +1265,7 @@ surfaces:
   "mcp list_decisions":
     "items": {class: exact, dimension: "decisions"}
   "mcp list_drift_analyses":
-    "analyses": {class: flagged, companion: "enabled", mode: "known", dimension: "collection"}
+    "analyses": {class: flagged, companion: "enabled", mode: "known", floor: "truncated", dimension: "collection"}
   "mcp list_drift_events":
     "events": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "events[*].findings_count": {class: flagged, companion: "events[*].findings_known", mode: "known", dimension: "collection"}
@@ -1275,7 +1284,7 @@ surfaces:
     "count": {class: exact, dimension: "collection"}
     "findings": {class: exact, dimension: "collection"}
     "findings[*].dependents": {class: flagged, companion: "findings[*].dependents_known", mode: "known", dimension: "collection"}
-    "findings[*].score": {class: exact, dimension: "collection", proposed: true}
+    "findings[*].score": {class: flagged, companion: "findings[*].enrichment_state", mode: "enum_known", known_values: ["enriched"], dimension: "advisory"}
   "mcp list_graph_examples":
     "count": {class: exact, dimension: "collection"}
     "examples": {class: exact, dimension: "collection"}
@@ -1322,7 +1331,7 @@ surfaces:
     "assets[*].graph_base_score": {class: exempt, dimension: "collection", reason: "graph_base_score is the graph's stored base input (Asset.RiskScore, 0 below high and before the first sweep), documented as not a risk measure; the asset's risk is max_score, flagged on risk_known"}
     "count": {class: exact, dimension: "collection"}
   "mcp search_knowledge":
-    "claims": {class: exact, dimension: "collection", proposed: true}
+    "claims": {class: flagged, companion: "known", mode: "known", floor: "truncated", dimension: "collection"}
   "mcp summarize_drift":
     "by_kind": {class: flagged, companion: "complete", mode: "complete", dimension: "collection"}
     "by_kind[*].count": {class: flagged, companion: "complete", mode: "complete", dimension: "collection"}

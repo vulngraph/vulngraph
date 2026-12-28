@@ -716,17 +716,17 @@ export function useFindingCodeFix(findingId: string) {
   });
 }
 
-export function useAgentProposals(status: string) {
+export function useAgentProposals(status: string, cursor = "") {
   return useQuery({
-    queryKey: ["agent-proposals", status],
-    queryFn: () => api.get<AgentProposal[]>(`/api/agent/proposals?status=${encodeURIComponent(status)}&limit=100`),
+    queryKey: ["agent-proposals", status, cursor],
+    queryFn: () => api.get<{ items: AgentProposal[]; truncated: boolean; next_cursor?: string }>(`/api/agent/proposals?status=${encodeURIComponent(status)}&limit=100&cursor=${encodeURIComponent(cursor)}`),
   });
 }
 
-export function useAgentWorkItems(status: string) {
+export function useAgentWorkItems(status: string, cursor = "") {
   return useQuery({
-    queryKey: ["agent-work", status],
-    queryFn: () => api.get<AgentWorkItem[]>(`/api/agent/work-items?status=${encodeURIComponent(status)}&limit=100`),
+    queryKey: ["agent-work", status, cursor],
+    queryFn: () => api.get<{ items: AgentWorkItem[]; truncated: boolean; next_cursor?: string }>(`/api/agent/work-items?status=${encodeURIComponent(status)}&limit=100&cursor=${encodeURIComponent(cursor)}`),
   });
 }
 
@@ -2200,4 +2200,3 @@ export function useGraphStats() {
     retry: false,
   });
 }
-

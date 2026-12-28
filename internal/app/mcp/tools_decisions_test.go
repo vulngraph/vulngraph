@@ -11,10 +11,36 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
+
+type fakeExecutionAudit struct {
+	cursor string
+}
+
+func (f *fakeExecutionAudit) PlanDecisionPage(_ context.Context, _, cursor string) (executor.DecisionPlan, error) {
+	f.cursor = cursor
+	return executor.DecisionPlan{AuditKnown: true, AuditTruncated: true, AuditNextCursor: "next", Audit: []executor.AuditEvent{{Actor: "user"}}}, nil
+}
+
+func TestDecisionExecutionAudit_AdminAndCursor(t *testing.T) {
+	r := &fakeExecutionAudit{}
+	h := newHandler().WithDecisionExecution(r)
+	call := toolCall(t, "get_decision_execution_audit", map[string]any{"decision_id": "d", "cursor": "previous"})
+	got := fencedBody(t, rpcCtx(t, adminCtx(), h, call))
+	require.Equal(t, true, got["audit_known"])
+	require.Equal(t, true, got["audit_truncated"])
+	require.Equal(t, "next", got["next_cursor"])
+	require.Equal(t, "previous", r.cursor)
+	require.NotNil(t, rpcCtx(t, viewerCtx(), h, call).Error)
+	scope, ok := estatescope.New([]string{"111"})
+	require.True(t, ok)
+	require.NotNil(t, rpcCtx(t, estatescope.With(adminCtx(), scope), h, call).Error)
+}
 
 // fakeTrail is the decision trail behind the real respond.Handler, so MCP and
 // REST are driven by one source.

@@ -38,6 +38,25 @@ const (
 	ModeLowerBound    = "lower_bound"    // a bool: true means the value is a floor
 	ModeComplete      = "complete"       // a bool: true means every input was read
 	ModeUnknownReason = "unknown_reason" // a string: non-empty means not measured
+	// ModeEnumKnown is a string: measured when it is one of KnownValues.
+	ModeEnumKnown = "enum_known"
+	// ModeInvertedBool is a bool: true means not measured (risk_unknown).
+	// Unlike lower_bound it never says the value is a floor.
+	ModeInvertedBool = "inverted_bool"
+	// ModeNonemptyMeansKnown is a string: measured when non-empty. An absent
+	// companion is an empty one, so it reads not measured.
+	ModeNonemptyMeansKnown = "nonempty_means_known"
+	// ModeCountZeroMeansKnown is a number: measured when 0 (findings_unknown
+	// counts the inputs that could not be read).
+	ModeCountZeroMeansKnown = "count_zero_means_known"
+)
+
+// Modes are the primary companion modes; FloorModes the ones a floor
+// companion may take.
+var (
+	Modes = []string{ModeKnown, ModeLowerBound, ModeComplete, ModeUnknownReason,
+		ModeEnumKnown, ModeInvertedBool, ModeNonemptyMeansKnown, ModeCountZeroMeansKnown}
+	FloorModes = []string{ModeLowerBound, ModeComplete}
 )
 
 // Class is how one value path reads when its inputs are degraded.
@@ -47,6 +66,18 @@ type Class struct {
 	// measured, relative to the response root, with [*] for array items.
 	Companion string `yaml:"companion,omitempty"`
 	Mode      string `yaml:"mode,omitempty"`
+	// KnownValues, with mode enum_known, are the companion's values that mean
+	// measured.
+	KnownValues []string `yaml:"known_values,omitempty"`
+	// Floor is a second companion that says the value is a floor, for a
+	// value with both a known flag (K1, K3) and a lower-bound one (K2).
+	// FloorMode is lower_bound (true means a floor, the default) or complete
+	// (false means a floor).
+	Floor     string `yaml:"floor,omitempty"`
+	FloorMode string `yaml:"floor_mode,omitempty"`
+	// NullIsUnknown: a null value is the surface saying "not measured", so
+	// K1 passes on it and K3 fails on it. Without it a null reads as zero.
+	NullIsUnknown bool `yaml:"null_is_unknown,omitempty"`
 	// Dimension is the degraded input the companion speaks for (inventory,
 	// advisory, graph, scan, decisions).
 	Dimension string `yaml:"dimension,omitempty"`
@@ -248,6 +279,9 @@ func ValidateClass(surface, path string, c Class) []string {
 	at := surface + " " + path
 	switch c.Class {
 	case ClassExact:
+		if c.Companion != "" || c.Floor != "" {
+			return []string{at + ": exact with a companion; classify it flagged"}
+		}
 		return nil
 	case ClassExempt:
 		if c.Reason == "" {
@@ -259,8 +293,17 @@ func ValidateClass(surface, path string, c Class) []string {
 		if c.Companion == "" || c.Dimension == "" {
 			errs = append(errs, at+": flagged without a companion and a dimension")
 		}
-		if !slices.Contains([]string{ModeKnown, ModeLowerBound, ModeComplete, ModeUnknownReason}, c.Mode) {
-			errs = append(errs, at+": flagged mode "+c.Mode+" is not known|lower_bound|complete|unknown_reason")
+		if !slices.Contains(Modes, c.Mode) {
+			errs = append(errs, at+": flagged mode "+c.Mode+" is not one of "+strings.Join(Modes, "|"))
+		}
+		if (c.Mode == ModeEnumKnown) != (len(c.KnownValues) > 0) {
+			errs = append(errs, at+": known_values goes with mode enum_known, and only with it")
+		}
+		if c.FloorMode != "" && (c.Floor == "" || !slices.Contains(FloorModes, c.FloorMode)) {
+			errs = append(errs, at+": floor_mode "+c.FloorMode+" needs a floor and is one of "+strings.Join(FloorModes, "|"))
+		}
+		if c.Floor != "" && c.Mode == ModeLowerBound {
+			errs = append(errs, at+": a lower_bound companion already says floor; a second floor is redundant")
 		}
 		return errs
 	}

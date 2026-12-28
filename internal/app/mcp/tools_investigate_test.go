@@ -89,6 +89,17 @@ func investigateText(t *testing.T, h *Handler, identifier string) string {
 	return resp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 }
 
+func TestInvestigateResource_FullFindingsWithoutCountAreLowerBound(t *testing.T) {
+	a := asset.Asset{ID: "seed", Type: "s3_bucket"}
+	rows := make([]finding.Finding, 100)
+	for i := range rows {
+		rows[i] = finding.Finding{ID: "finding", ResourceID: a.ID}
+	}
+	h := investigateHandler(fakeResolver{a: a, id: a.ID}, fixedAsset{a: a}, &filterAwareFindings{byKey: map[string][]finding.Finding{"seed|": rows}})
+	out := decodeFenced(t, callTool(t, viewerCtx(), h, "investigate_resource", map[string]any{"identifier": a.ID}))
+	require.Equal(t, true, out["findings_count_at_least"])
+}
+
 func TestInvestigateResource_ResolvesExactly(t *testing.T) {
 	a := asset.Asset{ID: "i-abc123", Name: "web", Type: "ec2_instance"}
 	h := investigateHandler(fakeResolver{a: a, id: "i-abc123"}, fixedAsset{a: a}, &filterAwareFindings{})

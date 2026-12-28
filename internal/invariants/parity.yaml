@@ -74,6 +74,9 @@ rows:
   - {id: "as_get:get_cost_security_anomalies:/api/cost/security-anomalies", generated: true, rel: eq, caller: all,
      a: {call: "mcp get_cost_security_anomalies", path: "$"}, b: {call: "GET /api/cost/security-anomalies", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_decision_execution_audit:/api/decisions/{id}/execution", generated: true, rel: eq, caller: session,
+     a: {call: "mcp get_decision_execution_audit", path: "audit"}, b: {call: "GET /api/decisions/{id}/execution", path: "audit"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
   - {id: "as_get:get_decisions_summary:/api/decisions/summary", generated: true, rel: eq, caller: all,
      a: {call: "mcp get_decisions_summary", path: "$"}, b: {call: "GET /api/decisions/summary", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}

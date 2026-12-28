@@ -113,7 +113,7 @@ func TestRPMPackages_MatchSSMInventory(t *testing.T) {
 	fromSSM.SourceName = SourceRPMName("openssl-1.0.2k-24.amzn2.0.22.src.rpm")
 
 	require.Equal(t, PURL(fromSSM), PURL(fromDB))
-	require.Equal(t, "pkg:rpm/amazon/openssl-libs@1:1.0.2k-24.amzn2.0.22", PURL(fromDB))
+	require.Equal(t, "pkg:rpm/amazon/openssl-libs@1:1.0.2k-24.amzn2.0.22?distro=amazon-2", PURL(fromDB))
 	require.Equal(t, fromSSM.Ecosystem, fromDB.Ecosystem)
 	require.Equal(t, fromSSM.SourceName, fromDB.SourceName)
 }

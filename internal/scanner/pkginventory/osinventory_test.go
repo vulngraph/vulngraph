@@ -84,7 +84,10 @@ func TestCVEGap(t *testing.T) {
 		{"CentOS:9", true, asset.CVEGapNoAdvisorySource},
 		{"Red Hat", false, asset.CVEGapUnknownRelease},
 		{"Ubuntu", true, asset.CVEGapUnknownRelease},
-		{"Debian", true, ""}, // unqualified Debian is a real, over-inclusive OSV ecosystem
+		// Unqualified Debian is every release's advisories at once: matched
+		// against nothing, so the release is a gap like any other family's.
+		{"Debian", true, asset.CVEGapUnknownRelease},
+		{"Wolfi", true, ""}, // rolling: no release to read
 		{"Gentoo:2", true, asset.CVEGapNoAdvisorySource},
 	}
 	all := distro.Sources{distro.SourceOSV: true, distro.SourceALAS: true, distro.SourceELSA: true}
@@ -164,7 +167,7 @@ func TestInventoryGraph(t *testing.T) {
 	dup := deb
 	assets, edges := InventoryGraph("i-1", "ec2_instance", []InstalledPackage{deb, dup}, now)
 	require.Len(t, assets, 1, "the same package twice is one node")
-	require.Equal(t, "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15", assets[0].ID)
+	require.Equal(t, "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15?distro=ubuntu-22.04-lts", assets[0].ID)
 	require.Equal(t, PURL(deb), assets[0].ID, "must be the image scanner's node id")
 	require.Equal(t, "Ubuntu:22.04:LTS", assets[0].Metadata["ecosystem"])
 	require.Equal(t, "ec2_instance", assets[0].Metadata["origin"])
@@ -178,7 +181,7 @@ func TestInventoryGraph(t *testing.T) {
 	rpm.SourceName = "openssl"
 	assets, edges = InventoryGraph("i-2", "ec2_instance", []InstalledPackage{rpm}, now)
 	require.Len(t, assets, 1)
-	require.Equal(t, "pkg:rpm/amazon/openssl-libs@1:1.0.2k-24.amzn2.0.4", assets[0].ID)
+	require.Equal(t, "pkg:rpm/amazon/openssl-libs@1:1.0.2k-24.amzn2.0.4?distro=amazon-2", assets[0].ID)
 	require.Equal(t, "Amazon Linux:2", assets[0].Metadata["ecosystem"],
 		"the coordinate is kept: the ALAS feed reads it and the OSV client excludes it per package")
 	require.Equal(t, "openssl", assets[0].Metadata[MetaSourcePackage])

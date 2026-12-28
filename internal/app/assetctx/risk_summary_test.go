@@ -60,6 +60,50 @@ func TestFindingRiskPart_AtLeastWhenTheReadWasCapped(t *testing.T) {
 	require.Equal(t, "worst finding score at least 70/100", findingRiskPart([]finding.Finding{{Score: 70}}, true))
 }
 
+type fakeAdvisoryChecks struct {
+	check asset.AdvisoryCheck
+	err   error
+}
+
+func (f fakeAdvisoryChecks) AdvisoryCheck(context.Context, asset.Asset) (asset.AdvisoryCheck, bool, error) {
+	return f.check, true, f.err
+}
+
+// A repository whose packages were not all checked against advisories has a
+// floor for a finding count, not an exact one, and the summary says why,
+// naming the unchecked packages.
+func TestInvestigate_UncheckedAdvisoriesMakeTheCountAFloor(t *testing.T) {
+	repo := asset.Asset{ID: "example-org/app", Name: "example-org/app", Type: "github_repo"}
+	src := &fakeFindings{byKey: map[string][]finding.Finding{repo.ID + "|": {{ID: "f1", Score: 40, EnrichedAt: time.Now()}}}}
+	cut := asset.SummarizeAdvisoryChecks(nil, []asset.AdvisoryCheck{{State: asset.AdvisoryChecked}}, true)
+	pkgs := []asset.Asset{{ID: "pkg:npm/left-pad@1.0.0", Metadata: map[string]string{"package": "left-pad", "version": "1.0.0"}}}
+	unchecked := asset.SummarizeAdvisoryChecks(pkgs, []asset.AdvisoryCheck{{State: asset.AdvisoryNotChecked}}, false)
+	for name, tc := range map[string]struct {
+		r    fakeAdvisoryChecks
+		want string
+	}{
+		"read stopped at its bound": {fakeAdvisoryChecks{check: cut}, "the read stopped at that bound"},
+		"a package not checked":     {fakeAdvisoryChecks{check: unchecked}, "(left-pad@1.0.0)"},
+		"check unreadable":          {fakeAdvisoryChecks{err: context.DeadlineExceeded}, "could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := NewService(fakeBlast{a: repo}, src).WithAdvisoryChecks(tc.r).Investigate(context.Background(), repo, match, 20)
+			summary := out["investigation_summary"].(string)
+			require.Contains(t, summary, "at least 1 findings")
+			require.Contains(t, summary, "not a clean count: ")
+			require.Contains(t, summary, tc.want)
+			require.Contains(t, summary, "worst finding score at least 40/100")
+			require.Equal(t, true, out["findings_count_at_least"])
+			require.Contains(t, out["findings_count_at_least_reason"], tc.want)
+		})
+	}
+
+	done := fakeAdvisoryChecks{check: asset.AdvisoryCheck{State: asset.AdvisoryChecked}}
+	out := NewService(fakeBlast{a: repo}, src).WithAdvisoryChecks(done).Investigate(context.Background(), repo, match, 20)
+	require.Contains(t, out["investigation_summary"].(string), "— 1 findings (")
+	require.NotContains(t, out, "findings_count_at_least")
+}
+
 type failingFindings struct{}
 
 func (failingFindings) List(context.Context, finding.Filter) ([]finding.Finding, error) {

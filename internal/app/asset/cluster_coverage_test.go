@@ -250,3 +250,39 @@ func TestHandler_KubernetesCoverage(t *testing.T) {
 	NewHandler(NewService(newFakeRepo()), nil).KubernetesCoverage(w, httptest.NewRequest(http.MethodGet, "/api/assets/kubernetes-coverage", nil))
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 }
+
+func TestClusterCoverageReport_CollectionGap(t *testing.T) {
+	no := ClusterCoverage{AccountID: "1", State: ClusterNoConnector, Reason: ReasonNoKubernetesConnector}
+	off := ClusterCoverage{AccountID: "2", State: ClusterConnectorDisabled, Reason: ReasonConnectorDisabled}
+	ok := ClusterCoverage{AccountID: "2", State: ClusterCovered}
+	cases := []struct {
+		name   string
+		report ClusterCoverageReport
+		keep   func(ClusterCoverage) bool
+		want   []string
+	}{
+		{"none known", ClusterCoverageReport{}, nil, nil},
+		{"all covered", ClusterCoverageReport{Clusters: []ClusterCoverage{ok}}, nil, nil},
+		{"all uncovered", ClusterCoverageReport{Clusters: []ClusterCoverage{no, off}}, nil,
+			[]string{"any of the 2 known managed clusters (1 no Kubernetes connector for this cluster, 1 connector disabled)", "is not a count"}},
+		{"some uncovered", ClusterCoverageReport{Clusters: []ClusterCoverage{no, ok}}, nil,
+			[]string{"1 of the 2 known managed clusters", "leaves them out"}},
+		{"kept accounts only", ClusterCoverageReport{Clusters: []ClusterCoverage{no, ok}}, func(c ClusterCoverage) bool { return c.AccountID == "2" }, nil},
+		{"cut read", ClusterCoverageReport{Clusters: []ClusterCoverage{ok}, Truncated: true}, nil,
+			[]string{"only some managed clusters", "more may be uncovered"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.report.CollectionGap(tc.keep)
+			if tc.want == nil {
+				require.Empty(t, got)
+				return
+			}
+			for _, w := range tc.want {
+				require.Contains(t, got, w)
+			}
+		})
+	}
+	require.True(t, IsKubernetesType("k8s_deployment"))
+	require.False(t, IsKubernetesType("eks_cluster"))
+}

@@ -107,6 +107,12 @@ type Response struct {
 	CodeLinksKnown bool           `json:"code_links_known"`
 	CodeLinks      []codeLinkResp `json:"code_links,omitempty"`
 
+	// Supersession: where a re-keyed finding went, and what it replaced.
+	// supersession_known=false means not read.
+	SupersessionKnown bool     `json:"supersession_known"`
+	SupersededBy      []string `json:"superseded_by,omitempty"`
+	Supersedes        []string `json:"supersedes,omitempty"`
+
 	// Where is the plain-words summary the finding page leads with: what is
 	// affected, where it is, whether it runs, what it exposes and reaches,
 	// where it came from, its owner, environment and fix (where.go).
@@ -516,18 +522,21 @@ func ToResponse(fc FindingContext) Response {
 		Narrative:  fc.Narrative,
 		Where:      whereResponse(fc.Where),
 		OwnerTeam:  f.OwnerTeam, OwnerSource: f.OwnerSource, OwnerConfidence: f.OwnerConfidence,
-		Environment:      f.Environment,
-		SuppressionKnown: fc.SuppressionKnown,
-		IsSuppressed:     fc.Suppression.Suppressed,
-		ExceptionExpired: fc.Suppression.Expired,
-		ReasoningKnown:   fc.ReasoningKnown,
-		ReasoningStatus:  fc.ReasoningStatus,
-		FactorsKnown:     fc.FactorsKnown,
-		NotesKnown:       fc.NotesKnown,
-		ScoreLogicKnown:  fc.ScoreLogicKnown,
-		Notes:            noteResponses(fc.Notes),
-		CodeLinksKnown:   fc.CodeLinksKnown,
-		CodeLinks:        codeLinkResponses(fc.CodeLinks),
+		Environment:       f.Environment,
+		SuppressionKnown:  fc.SuppressionKnown,
+		IsSuppressed:      fc.Suppression.Suppressed,
+		ExceptionExpired:  fc.Suppression.Expired,
+		ReasoningKnown:    fc.ReasoningKnown,
+		ReasoningStatus:   fc.ReasoningStatus,
+		FactorsKnown:      fc.FactorsKnown,
+		NotesKnown:        fc.NotesKnown,
+		ScoreLogicKnown:   fc.ScoreLogicKnown,
+		Notes:             noteResponses(fc.Notes),
+		CodeLinksKnown:    fc.CodeLinksKnown,
+		CodeLinks:         codeLinkResponses(fc.CodeLinks),
+		SupersessionKnown: fc.SupersessionKnown,
+		SupersededBy:      fc.Supersession.SupersededBy,
+		Supersedes:        fc.Supersession.Supersedes,
 		Exposure: exposureResp{
 			PeersKnown:         fc.Exposure.PeersKnown,
 			InternetFacing:     fc.Exposure.InternetFacing,

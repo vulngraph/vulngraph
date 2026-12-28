@@ -528,13 +528,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		now := time.Now()
 		// CIEM privesc findings come from the unified engine, not the
 		// check registry — scoped to the same changed-asset target set as CSPM.
-		var ciemTargets map[string]bool
-		if len(checkTargets) != len(res.Assets) {
-			ciemTargets = make(map[string]bool, len(checkTargets))
-			for _, a := range checkTargets {
-				ciemTargets[a.ID] = true
-			}
-		}
+		ciemTargets, retargeted := ciemRecordTargets(res.Assets, checkTargets, ciemResult)
 		// Check, provider-native and CIEM findings are recorded one after the
 		// other rather than as one concatenated slice, which would hold a second
 		// copy of the collector's findings.
@@ -564,6 +558,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// that was NOT re-emitted is fixed. Best-effort: a reconcile error
 			// must not fail a successful sync; the next sweep retries.
 			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, recorded.emitted, partial)
+			reconcileCIEMFindings(ctx, w.findings, w.checks, res.Assets, ciemTargets, retargeted, ciemResult, recorded.emitted, partial)
 			if len(checkTargets) == len(res.Assets) {
 				day = recheckedDay(stored.day, today, budgetCut) // the full registry, time-dependent checks included, just ran on every asset
 			}

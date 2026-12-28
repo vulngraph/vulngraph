@@ -12,7 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-type rdsInventory struct{}
+type rdsInventory struct{ coveredClusters }
 
 func (rdsInventory) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{"rds_instance": 51, "rds_cluster": 20}}, nil
@@ -33,7 +33,7 @@ func TestNL_CarriesTheCoverageCaveatGraphQueryGives(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	all := strings.Join(got.Warnings, "\n")
 	require.Contains(t, all, "the question names rds_cluster, but the query filters on rds_instance instead")
-	require.Contains(t, all, "the graph holds 0 of the inventory's 20 rds_cluster assets")
+	require.NotContains(t, all, "rds_cluster assets", "the asked type is not the query's, so no count of it is compared")
 	require.Equal(t, PrunedCoverage(context.Background(), rdsInventory{}, &noneLoaded{},
 		NLCoverage("how many rds clusters are there", tr.Cypher), assetsPageCount), got.Warnings, "the caveat MCP computes")
 

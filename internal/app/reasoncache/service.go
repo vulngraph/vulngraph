@@ -5,11 +5,18 @@ import "context"
 // Repo persists reasoning-cache entries. PGRepo implements it.
 type Repo interface {
 	Get(ctx context.Context, findingID string) (Entry, error)
-	// ListPending returns cached decisions awaiting a human governor, capped
-	// at limit, ranked by action class (containment first, observe last) and
-	// newest first within a class. actionClass narrows the scan to a single
-	// action class server side, ahead of the cap — "" means unfiltered.
-	ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error)
+	// ListPending returns one window of the cached decisions awaiting a
+	// human governor (PendingQuery), ranked by action class (containment
+	// first, observe last), then by queue priority (an unknown one first),
+	// then oldest first. The action class is filtered server side, ahead of
+	// the cap.
+	ListPending(ctx context.Context, q PendingQuery) ([]Entry, error)
+	// ListUnprioritized returns at most limit pending decisions' finding ids
+	// whose queue priority was never recorded.
+	ListUnprioritized(ctx context.Context, limit int) ([]string, error)
+	// SetQueuePriorities records the queue priority of the given findings'
+	// decisions where none is recorded yet.
+	SetQueuePriorities(ctx context.Context, priorities map[string]int) error
 	// CountPending counts the decisions awaiting a governor per action class.
 	CountPending(ctx context.Context) (map[string]int, error)
 	// PendingFor returns the pending decisions of the given findings, with no
@@ -55,11 +62,22 @@ func (s *Service) Put(ctx context.Context, e Entry) error {
 	return s.repo.Upsert(ctx, e)
 }
 
-// ListPending returns cached decisions awaiting a human governor, ranked by
-// action class and newest first within one. actionClass narrows the scan to a
-// single action class server-side, ahead of the cap — "" means unfiltered.
-func (s *Service) ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error) {
-	return s.repo.ListPending(ctx, limit, actionClass)
+// ListPending returns one window of the cached decisions awaiting a human
+// governor (Repo.ListPending).
+func (s *Service) ListPending(ctx context.Context, q PendingQuery) ([]Entry, error) {
+	return s.repo.ListPending(ctx, q)
+}
+
+// ListUnprioritized returns pending decisions' finding ids whose queue
+// priority was never recorded (Repo.ListUnprioritized).
+func (s *Service) ListUnprioritized(ctx context.Context, limit int) ([]string, error) {
+	return s.repo.ListUnprioritized(ctx, limit)
+}
+
+// SetQueuePriorities records the queue priority of decisions written before
+// it was recorded; a known one is left as it is.
+func (s *Service) SetQueuePriorities(ctx context.Context, priorities map[string]int) error {
+	return s.repo.SetQueuePriorities(ctx, priorities)
 }
 
 // CountPending counts the decisions awaiting a human governor, per action

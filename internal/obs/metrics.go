@@ -54,6 +54,7 @@ type Metrics struct {
 	correlateBufferLimit *prometheus.GaugeVec
 	baseImageRunning     *prometheus.GaugeVec
 	packageDepartures    *prometheus.GaugeVec
+	rekeyCarry           *prometheus.CounterVec
 	malFeedSkipped       *prometheus.CounterVec
 	truthCases           *prometheus.GaugeVec
 
@@ -200,6 +201,7 @@ func New() *Metrics {
 		reenrich:          newReenrichMetrics(),
 		baseImageRunning:  newBaseImageRunning(),
 		packageDepartures: newPackageDepartures(),
+		rekeyCarry:        newRekeyCarry(),
 		malFeedSkipped:    newMalFeedSkipped(),
 		truthCases:        newTruthCases(),
 		evalByConnector:   map[string]map[string]CheckEvaluability{},
@@ -217,7 +219,7 @@ func New() *Metrics {
 		m.correlateBufferUsed, m.correlateBufferLimit,
 		m.engineSync, m.graphTierEmpty, m.enginePhase,
 		m.costCollect, m.costLastSuccess, m.costSnapshotRows,
-		m.notifyDelivery, m.baseImageRunning, m.packageDepartures,
+		m.notifyDelivery, m.baseImageRunning, m.packageDepartures, m.rekeyCarry,
 		m.malFeedSkipped, m.truthCases,
 	)
 	return m

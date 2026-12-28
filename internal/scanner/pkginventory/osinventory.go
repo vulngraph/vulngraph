@@ -100,7 +100,9 @@ func CVEGap(ecosystem string, sourceNames bool, enabled distro.Sources, now time
 		return asset.CVEGapNoAdvisorySource
 	case !enabled[fam.Source]:
 		return asset.CVEGapAdvisorySourceDisabled
-	case distro.Release(ecosystem) == "" && fam.Name != "Debian" && !fam.Rolling:
+	case distro.ReleaseUnknown(ecosystem):
+		// Debian included: its release-less ecosystem is every release's
+		// advisories, which nothing matches against (distro.ReleaseUnknown).
 		return asset.CVEGapUnknownRelease
 	case fam.SourceKeyed && !sourceNames:
 		return asset.CVEGapNoSourceNames

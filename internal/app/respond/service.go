@@ -552,6 +552,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 			EscalationReason:      escalationReason,
 			SafetyBand:            safety,
 			DecidedAt:             decidedAt,
+			QueuePriority:         QueuePriority(f), QueuePriorityKnown: true,
 		})
 	}
 

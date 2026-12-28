@@ -188,6 +188,34 @@ func BlastUnwalkedSeedReason(assetType, id string) string {
 	return BlastUnwalkedReason(assetType)
 }
 
+// BlastSinkReason returns why a structural walk (the asset page's out and
+// both) from a seed of this type, or from an account's root, counts only a
+// floor, or "": a blast sink whose reach exceeds its recorded edges
+// (blastUnrecordedReach), what a secret or a bucket's contents unlock, what
+// an image's or a controller's workloads reach. A sink that only groups or
+// is held by others (a VPC, a DNS zone, a policy) has every structural edge
+// recorded, so its walk is complete.
+func BlastSinkReason(assetType, id string) string {
+	if why := AccountRootReason(id); why != "" {
+		return why
+	}
+	if !blastUnrecordedReach[assetType] {
+		return ""
+	}
+	return blastSinkTypes[assetType]
+}
+
+// blastUnrecordedReach are the blastSinkTypes whose outward reach is more
+// than the edges recorded from them. TestBlastUnrecordedReachAreSinks keeps
+// each one a sink.
+var blastUnrecordedReach = sliceToSet([]string{
+	"exposed_secret", "secretsmanager_secret", "ssm_parameter", "gcp_secret",
+	"s3_bucket", "gcs_bucket", "cloudsql_instance", "azure_sql_server", "azure_sql_database",
+	"azure_managed_identity", "azure_service_principal", "api_gateway", "eks_cluster", "ecs_cluster",
+	"rds_cluster", "docdb_cluster", "cloudfront_distribution", "cloud_account",
+	"container_image", "container", "k8s_deployment", "k8s_statefulset", "k8s_daemonset", "k8s_job",
+})
+
 // BlastUnwalkedReason returns why a blast-radius walk cannot measure the
 // reach of an asset of this type, or "" when it can.
 func BlastUnwalkedReason(assetType string) string {

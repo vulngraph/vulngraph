@@ -42,8 +42,9 @@ func (h *Handler) WithResourceResolver(r ResourceResolver, inv Investigator) *Ha
 			"findings_known / suppression_known / notes_known / runtime_events_known / blast_radius_known false means NOT MEASURED, " +
 			"never 'none' or 'not suppressed'. blast_radius_lower_bound true means blast_radius_count is a floor: the walk holds an AWS role or user whose " +
 			"data-plane and out-of-inventory assume grants are not modelled, or stopped at its 500-asset budget (blast_radius_lower_bound_reason). findings lists the worst 100 findings; findings_count and the summary count every finding but the runtime alerts, as get_alert_context's total does " +
-			"(read them all with list_findings resource_id=<asset.id>), and findings_count_at_least true means no count was read past the list, so " +
-			"it is a lower bound. A Kubernetes workload also gets a workload section: internet_exposure confirmed | " +
+			"(read them all with list_findings resource_id=<asset.id>), and findings_count_at_least true means it is a lower bound, " +
+			"findings_count_at_least_reason saying why: no count was read past the list, or not every package of a package or repository " +
+			"was checked against advisories (its unchecked packages named), or both. A Kubernetes workload also gets a workload section: internet_exposure confirmed | " +
 			"possible | none with routes (possible is not confirmed); exposure_known, pods_known and image_findings_known " +
 			"false mean NOT MEASURED, and pods_truncated or image_findings_count_at_least true mean a lower bound. Use this first when you receive a GuardDuty " +
 			"alert or any security alert. The result may carry skills: names of investigation skills that may fit " +

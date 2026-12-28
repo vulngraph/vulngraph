@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -75,4 +76,23 @@ func (h *Handler) addUncoveredClusters(ctx context.Context, out map[string]any) 
 	resp := asset.NewClusterCoverageResponse(r, func(c asset.ClusterCoverage) bool { return !c.Covered() })
 	out["uncovered_clusters_known"], out["uncovered_clusters"] = true, resp.Clusters
 	out["clusters_total"], out["clusters_uncovered"], out["clusters_truncated"] = resp.Total, resp.Uncovered, resp.Truncated
+}
+
+// kubernetesCollectionGap is list_assets' collection_gap: the managed
+// clusters, of the caller's accounts, whose Kubernetes assets no connector
+// collected (asset.ClusterCoverageReport.CollectionGap).
+func (h *Handler) kubernetesCollectionGap(ctx context.Context) string {
+	if h.clusterCoverage == nil {
+		return asset.ClusterCoverageUnreadGap
+	}
+	r, err := h.clusterCoverage.ClusterCoverage(ctx)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("mcp: list_assets cluster coverage unavailable")
+		return asset.ClusterCoverageUnreadGap
+	}
+	var keep func(asset.ClusterCoverage) bool
+	if accounts := scopeAccounts(ctx); accounts != nil {
+		keep = func(c asset.ClusterCoverage) bool { return slices.Contains(accounts, c.AccountID) }
+	}
+	return r.CollectionGap(keep)
 }

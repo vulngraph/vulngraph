@@ -141,6 +141,16 @@ type Provenance struct {
 	// the asset API and alert context serve. It is what the reasoner is shown
 	// and what the reason fingerprint (prov:env) hashes.
 	Environment string
+	// RoutedEnvironment is the finding's own environment (finding.Environment,
+	// which enrichment routes from where the resource is used: the hosts and
+	// workloads that run it) when it names one and differs from Environment,
+	// the classifier's verdict on the resource alone; "" otherwise. The
+	// prompt leads with it and says where it came from, so a rationale never
+	// calls a prod finding's environment unknown. It is prompt text only,
+	// never a fingerprint part: routing that could not read where the
+	// resource runs leaves it "" or unknown, and a part that drops out on a
+	// degraded read would re-reason the plan every time the read recovers.
+	RoutedEnvironment string
 	// Routed is the owner enrichment resolved for the finding (tag, CODEOWNERS
 	// or the declaring repository), the one the finding page shows. Owner is
 	// only the resource's own tag, so a resource without one still has an owner
@@ -451,6 +461,16 @@ func (s *Service) provenanceOf(seed asset.Asset) Provenance {
 		AgeBucket:   ageBucket(s.now(), seed),
 		Env:         env,
 	}
+}
+
+// routedEnvironment is the finding's routed environment when it names one
+// (not unstamped, not unknown) and differs from the resource's classified
+// one; "" otherwise (Provenance.RoutedEnvironment).
+func routedEnvironment(finding, classified string) string {
+	if finding == "" || finding == string(asset.EnvUnknown) || finding == classified {
+		return ""
+	}
+	return finding
 }
 
 // isWorkload reports whether an asset type is a compute workload — k8s workloads,

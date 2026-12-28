@@ -3196,9 +3196,9 @@ export interface components {
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
-            /** @description With risk_includes_packages: the package findings rolled in are a floor (risk_lower_bound_reasons), so finding_count and max_score are at least, and a finding on a package not judged may score higher. */
+            /** @description finding_count and max_score are at least (risk_lower_bound_reasons), and a finding on a package not judged may score higher. On a container image (with risk_includes_packages) the package findings rolled in are a floor; on a virtual machine its package CVEs are raised only from a known inventory matched in full, so a host with no package inventory or with a CVE gap may run a vulnerable package no finding names. */
             risk_lower_bound?: boolean;
-            /** @description Why the package rollup is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. */
+            /** @description Why the risk is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. A virtual machine gives inventory_unknown (no complete package inventory) or cve_not_matchable (its packages cannot all be matched; metadata package_cve_gap says why). */
             risk_lower_bound_reasons?: string[];
             /** @description On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships. */
             own_finding_count?: number;
@@ -3220,16 +3220,16 @@ export interface components {
             /** @description Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many of the repository's packages, have been checked against advisories (refresh_osv) yet. Only a checked package has a measured risk: any other state sets risk_known false (its finding_count of 0 is not a clean result), and a repository with any package that is not checked has risk_known false too. Absent for other types. */
             advisory_check?: {
                 /**
-                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
+                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). release_unknown: a distribution package whose release was not read (an image whose os-release was not read): its advisories are published per release, so it is matched against none. On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
                  * @enum {string}
                  */
-                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "unknown";
+                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "release_unknown" | "unknown";
                 /** Format: date-time */
                 checked_at?: string;
                 reason?: string;
                 /** @description On a repository, the packages its SBOM lists that were judged (at most 2000). */
                 packages?: number;
-                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed. */
+                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable, other_feed or release_unknown. */
                 not_checked?: number;
                 /** @description The repository lists more packages than were judged, so not_checked is a floor. */
                 not_checked_lower_bound?: boolean;
@@ -4875,6 +4875,12 @@ export interface components {
             code_links_known: boolean;
             /** @description The same check's finding across a Terraform state ownership (defined_in) edge: for a live finding, the IaC findings in the repository that declares the resource, matched by Terraform type and name; for an IaC finding, the live findings on the resources it declares. A declared finding never closes a live one. Absent when code_links_known is false or there are none. */
             code_links?: components["schemas"]["FindingCodeLink"][];
+            /** @description False when the finding's supersessions could not be read (or no reader is wired): superseded_by and supersedes are then absent, which is not the same as there being none. */
+            supersession_known: boolean;
+            /** @description The findings that replace this one: the same check raised again after its resource was re-keyed (a distribution package whose release joined its purl, so one node shared by two releases splits into two). Its suppression, verdict, notes, alert state, reasoning and code-fix links were copied to each. Absent when none. */
+            superseded_by?: string[];
+            /** @description The finding ids this finding replaced, the reverse of superseded_by. Absent when none. */
+            supersedes?: string[];
             where: components["schemas"]["FindingWhere"];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;
@@ -6207,12 +6213,14 @@ export interface components {
             next_cursor?: string;
             /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
             cursor_stale?: boolean;
-            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total): clusters of the lowest-ranked action classes may be missing, or short of some of their findings. action_class narrows the scan ahead of its cap. */
+            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total, or it resumed from scan_cursor): clusters of the lowest-ranked action classes and least urgent decisions may be missing, or short of some of their findings. The scan ranks by action class, then must-fix, score band and score, then oldest first, and drops decisions a verdict covers or whose finding closed before its cap. action_class narrows the scan ahead of its cap. */
             truncated: boolean;
             /** @description Pending decisions in the asked action class (all of them when none is asked), including any a standing verdict already covers. */
             decisions_total: number;
-            /** @description Pending decisions the scan read. */
+            /** @description Pending decisions the scan read, kept or dropped. */
             decisions_read: number;
+            /** @description Present when the scan stopped at its cap with decisions left. Passed as scan_cursor, it builds the queue from the decisions after the ones this scan read. */
+            next_scan_cursor?: string;
         };
         /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read, so when truncated is true both proposals and verdicts are floors (proposals_lower_bound, verdicts_lower_bound). */
         QueueSummary: {
@@ -11197,6 +11205,8 @@ export interface operations {
                 limit?: number;
                 /** @description next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true. */
                 cursor?: string;
+                /** @description next_scan_cursor of a previous response for the same action_class: the queue is built from the pending decisions after the ones that scan read, so decisions past the scan cap are readable. The cursor is a position in the scan order, not a snapshot: a decision re-decided between two reads (a new priority or decision time) can move across it and be read again, or not again, by the next page. One the queue did not issue, or issued for another action_class, 400s. */
+                scan_cursor?: string;
             };
             header?: never;
             path?: never;

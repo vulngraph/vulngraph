@@ -270,8 +270,8 @@ func (rdsSummary) Summary(context.Context) (asset.Summary, error) {
 }
 
 // A translation that answers with another type than the question names says
-// so, and compares the asked type with the inventory: 51 rds_instance nodes
-// are not the estate's rds clusters.
+// so: 51 rds_instance nodes are not the estate's rds clusters. The asked type
+// is not counted beside it, since the query never read it.
 func TestGraphQuery_SubstitutedTypeIsFlagged(t *testing.T) {
 	call := func(cypher string) map[string]any {
 		t.Helper()
@@ -282,9 +282,8 @@ func TestGraphQuery_SubstitutedTypeIsFlagged(t *testing.T) {
 	}
 	out := call("MATCH (a:Asset {type: 'rds_instance'}) RETURN count(a) AS rds_count")
 	w := out["warnings"].([]any)
-	require.Len(t, w, 2)
+	require.Len(t, w, 1)
 	require.Contains(t, w[0], "the question names rds_cluster, but the query filters on rds_instance instead")
-	require.Contains(t, w[1], "the graph holds 0 of the inventory's 20 rds_cluster assets")
 
 	out = call("MATCH (a:Asset {type: 'rds_cluster'}) RETURN count(a) AS c")
 	w = out["warnings"].([]any)

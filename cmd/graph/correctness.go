@@ -37,7 +37,7 @@ const (
 func probeFindingContext(findings *finding.Service, read *respond.Service, reasons *reasoncache.Service, signals *enrich.SignalCHRepo,
 	assets *asset.Service, suppressions *suppress.Service, notes *note.Service) *findingctx.Service {
 	return findingctx.NewService(findings, read, reasons, signals).
-		WithSuppressions(suppressions).WithNotes(notes).WithCodeLinks(assets, findings).WithInstalls(assets)
+		WithSuppressions(suppressions).WithNotes(notes).WithCodeLinks(assets, findings).WithInstalls(assets).WithInventory(assets)
 }
 
 // correctnessService builds the correctness service over one process's read

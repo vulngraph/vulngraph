@@ -27,6 +27,14 @@ func (e Entry) Shown() PlanShown {
 		BlastRadiusKnown: e.BlastRadiusKnown, BlastRadiusLowerBound: e.BlastRadiusLowerBound, Binding: e.Binding()}
 }
 
+// LegacyShown is Shown with the LegacyBinding: what an approval email sent
+// before ConcernDigest keyed concerns by their lead showed.
+func (e Entry) LegacyShown() PlanShown {
+	s := e.Shown()
+	s.Binding = e.LegacyBinding()
+	return s
+}
+
 // PlanDigest identifies exactly what a set of decisions showed, order-
 // independent: the plan text, the blast radius and whether it is a floor, and
 // the conclusion (Binding). An approval (an emailed link, a queue verdict)

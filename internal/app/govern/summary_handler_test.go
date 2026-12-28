@@ -16,7 +16,15 @@ import (
 
 type failingPending struct{}
 
-func (failingPending) ListPending(context.Context, int, string) ([]reasoncache.Entry, error) {
+func (failingPending) ListPending(context.Context, reasoncache.PendingQuery) ([]reasoncache.Entry, error) {
+	return nil, errors.New("clickhouse down")
+}
+
+func (failingPending) SetQueuePriorities(context.Context, map[string]int) error {
+	return errors.New("clickhouse down")
+}
+
+func (failingPending) ListUnprioritized(context.Context, int) ([]string, error) {
 	return nil, errors.New("clickhouse down")
 }
 

@@ -16,7 +16,7 @@ func TestInventoryGraph_EmitsPackageAssetsAndRunsPackageEdges(t *testing.T) {
 	}
 	assets, edges := InventoryGraph("i-123", "ec2_instance", InventoryPackages(context.Background(), root).Packages, time.Now())
 
-	const purl = "pkg:deb/debian/openssl@3.0.11-1"
+	const purl = "pkg:deb/debian/openssl@3.0.11-1?distro=debian-12"
 	if len(assets) != 1 || assets[0].ID != purl || assets[0].Type != "package" {
 		t.Fatalf("expected one package asset %q, got %+v", purl, assets)
 	}
@@ -52,11 +52,13 @@ func TestPURL(t *testing.T) {
 		pkg  InstalledPackage
 		want string
 	}{
-		// The purl drops OSV's release qualifier: the same package version on
-		// Debian 11 and Debian 12 is ONE node, not two.
-		{"debian keeps one node per version", InstalledPackage{Ecosystem: "Debian:12", Name: "OpenSSL", Version: "3.0.11-1"}, "pkg:deb/debian/openssl@3.0.11-1"},
-		{"ubuntu is its own namespace", InstalledPackage{Ecosystem: "Ubuntu:22.04", Name: "curl", Version: "7.81.0-1"}, "pkg:deb/ubuntu/curl@7.81.0-1"},
-		{"alpine", InstalledPackage{Ecosystem: "Alpine:v3.19", Name: "musl", Version: "1.2.4-r2"}, "pkg:apk/alpine/musl@1.2.4-r2"},
+		// The release is the distro qualifier: the same package version on
+		// Debian 11 and Debian 12 is two nodes, each matched against its own
+		// release's advisories.
+		{"debian keeps one node per release and version", InstalledPackage{Ecosystem: "Debian:12", Name: "OpenSSL", Version: "3.0.11-1"}, "pkg:deb/debian/openssl@3.0.11-1?distro=debian-12"},
+		{"debian 11 is another node", InstalledPackage{Ecosystem: "Debian:11", Name: "OpenSSL", Version: "3.0.11-1"}, "pkg:deb/debian/openssl@3.0.11-1?distro=debian-11"},
+		{"ubuntu is its own namespace", InstalledPackage{Ecosystem: "Ubuntu:22.04", Name: "curl", Version: "7.81.0-1"}, "pkg:deb/ubuntu/curl@7.81.0-1?distro=ubuntu-22.04"},
+		{"alpine", InstalledPackage{Ecosystem: "Alpine:v3.19", Name: "musl", Version: "1.2.4-r2"}, "pkg:apk/alpine/musl@1.2.4-r2?distro=alpine-v3.19"},
 		{"npm has no scope", InstalledPackage{Ecosystem: "npm", Name: "lodash", Version: "4.17.21"}, "pkg:npm/lodash@4.17.21"},
 		{"pypi", InstalledPackage{Ecosystem: "PyPI", Name: "requests", Version: "2.25.1"}, "pkg:pypi/requests@2.25.1"},
 		// An unmapped ecosystem is degraded coverage, never a dropped package.

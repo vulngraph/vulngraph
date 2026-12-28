@@ -637,6 +637,19 @@ type FindingAlertState struct {
 	AlertedAt    time.Time
 }
 
+type FindingSupersession struct {
+	OldID        string
+	NewID        string
+	Reason       string
+	OldFirstSeen time.Time
+	CarriedAt    time.Time
+}
+
+type FindingSupersessionCheck struct {
+	NewID     string
+	CheckedAt time.Time
+}
+
 type FindingSuppression struct {
 	FindingID        string
 	Reason           string
@@ -967,6 +980,8 @@ type ReasoningCache struct {
 	LogicVersion          string
 	EvidenceFingerprint   string
 	ReuseFingerprint      string
+	QueuePriority         pgtype.Int4
+	ScanClassRank         int16
 }
 
 type RuntimeAlertDelivery struct {

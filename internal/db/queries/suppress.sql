@@ -35,3 +35,14 @@ ORDER BY expires_at;
 -- name: MarkSuppressionExpiryNotified :exec
 UPDATE finding_suppressions SET expiry_notified_at = now()
 WHERE finding_id = ANY(sqlc.arg(finding_ids)::text[]);
+
+-- name: CarrySuppressionFrom :execrows
+-- Copies a re-keyed finding's suppression to the finding that supersedes it
+-- (internal/app/supersede). It arrives unreviewed (last_reviewed_at NULL): a
+-- person decided it for the old finding, which may have described another
+-- distribution release, so its next review is this finding's own. A
+-- suppression the new finding already has is kept.
+INSERT INTO finding_suppressions (finding_id, reason, suppressed_by, suppressed_at, expires_at, last_reviewed_at, reviewed_by, expiry_notified_at)
+SELECT @new_id::text, s.reason, s.suppressed_by, s.suppressed_at, s.expires_at, NULL, '', s.expiry_notified_at
+FROM finding_suppressions s WHERE s.finding_id = @old_id::text
+ON CONFLICT DO NOTHING;

@@ -227,6 +227,8 @@ type ImageVulnWorker struct {
 	// execs stores each scanned image's executable set for drift detection.
 	// Nil records none.
 	execs ImageExecutablesRecorder
+	// rekey carries a re-keyed finding's human state (rekey_carry.go).
+	rekey rekeyCarry
 }
 
 // ImageExecutablesRecorder persists one scanned image's executable set.
@@ -503,6 +505,7 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		}
 	}
 	if len(res.Findings) > 0 {
+		w.rekey.carry(ctx, res.Findings)
 		if err := w.findings.RecordObserved(ctx, res.Findings); err != nil {
 			return 0, false, fmt.Errorf("scanImage: record: %w", err)
 		}

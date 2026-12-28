@@ -66,6 +66,37 @@ func TestAssetResponse_PackageRollupFloorIsMarked(t *testing.T) {
 	assert.Empty(t, exact.RiskLowerBoundReasons)
 }
 
+// A host whose packages cannot all be CVE-matched read its finding count and
+// max score as exact, while an image with the same gap said at least.
+func TestAssetResponse_HostPackageGapIsAFloor(t *testing.T) {
+	ssm := map[string]string{MetaPackageInventory: PackageInventorySSM}
+	for _, tc := range []struct {
+		name string
+		a    Asset
+		want []string
+	}{
+		{"cve gap", Asset{ID: "i-0example", Type: "ec2_instance", Metadata: map[string]string{
+			MetaPackageInventory: PackageInventorySSM, MetaPackageCVEMatchable: "false", MetaPackageCVEGap: CVEGapNoSourceNames}},
+			[]string{RiskBoundCVENotMatchable}},
+		{"matchability never recorded", Asset{ID: "i-0example", Type: "ec2_instance", Metadata: ssm}, []string{RiskBoundCVENotMatchable}},
+		{"no inventory", Asset{ID: "i-0example", Type: "gce_instance", Metadata: map[string]string{MetaPackageInventory: PackageInventoryNone}},
+			[]string{RiskBoundInventoryUnknown}},
+		{"matched in full", Asset{ID: "i-0example", Type: "ec2_instance", Metadata: map[string]string{
+			MetaPackageInventory: PackageInventorySSM, MetaPackageCVEMatchable: "true"}}, nil},
+		{"not a host", Asset{ID: "bucket", Type: "s3_bucket"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toAssetResponse(tc.a, AssetRisk{Count: 25, MaxScore: 81, Band: "pipeline"}, true)
+			require.True(t, got.RiskKnown)
+			assert.Equal(t, tc.want != nil, got.RiskLowerBound)
+			assert.Equal(t, tc.want, got.RiskLowerBoundReasons)
+			assert.Equal(t, 25, got.FindingCount, "a floor keeps its counts")
+		})
+	}
+	unread := toAssetResponse(Asset{ID: "i-0example", Type: "ec2_instance"}, AssetRisk{}, false)
+	assert.False(t, unread.RiskLowerBound, "an unread rollup is unmeasured, not a floor")
+}
+
 // The fold carries both sides' unscored counts, so an image whose own and
 // package findings are all unscored stays unmeasured.
 func TestFoldPackageRisk_CarriesUnscored(t *testing.T) {

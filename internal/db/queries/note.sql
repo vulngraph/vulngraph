@@ -271,3 +271,12 @@ SELECT * FROM notes
 WHERE relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > @now::timestamptz
 ORDER BY subject_kind, subject_id, relation, created_at, id
 LIMIT @max_rows::int;
+
+-- name: CarryFindingNotesFrom :execrows
+-- Copies a re-keyed finding's unexpired notes and claims to the finding that
+-- supersedes it (internal/app/supersede). Each copy's id is derived from the
+-- note and the new finding, so a second run inserts nothing.
+INSERT INTO notes (id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at)
+SELECT md5(n.id::text || '/' || @new_id::text)::uuid, n.subject_kind, @new_id::text, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at, n.origin, n.origin_ref, n.origin_ref_id, n.origin_name, n.anchor, n.source_unread_at
+FROM notes n WHERE n.subject_kind = 'finding' AND n.subject_id = @old_id::text AND n.expires_at > now()
+ON CONFLICT DO NOTHING;

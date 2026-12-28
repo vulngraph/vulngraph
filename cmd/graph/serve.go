@@ -344,7 +344,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	findingRead := newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk)
 	findingCtxSvc := findingctx.NewService(findingSvc, findingRead, reasonCacheSvc, signalRepo).
 		WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
-	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithScoreLogic(enrichCache).
+	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithInventory(assetSvc).WithSupersessions(supersedeService(pool)).WithScoreLogic(enrichCache).
 		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
@@ -432,7 +432,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	governRepo := govern.NewPGRepo(pool)
 	memorySvc := memory.NewService(memory.NewPGRepo(pool))
 	governSvc := govern.NewService(governRepo, reasonCacheSvc, findingSvc, memorySvc, respond.NewCHRepo(ch)).
-		WithConfidence(memorySvc). // teaching-value queue ordering
+		WithConfidence(memorySvc).                 // teaching-value queue ordering
+		WithSupersessions(supersedeService(pool)). // a re-keyed successor carries the decision
 		// Pattern-level verdicts: the serve pod only WRITES these (via governor
 		// approve/deny actions below); the worker pod is what CONSULTS them,
 		// wiring its own respond.Service.WithPatternVerdicts over this same
@@ -588,8 +589,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch)).WithFindings(findingSvc)
 	// Whether a package, or a repository's SBOM packages, were checked against
-	// advisories yet: the same reader for the asset page and get_asset_context.
+	// advisories yet: the same reader for the asset page, get_asset_context and
+	// investigate_resource's summary.
 	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)
+	assetCtxSvc.WithAdvisoryChecks(advisoryChecks)
 	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool))
 	exploreHandler := func() *explore.Handler {
 		h := explore.NewHandler(exploreSvc, cypherRunner)

@@ -18,11 +18,32 @@ var DigestExampleIDs = []string{
 // full text is in the JSON schema and docs/graph-schema.md.
 const digestRelDocMax = 140
 
+// The rules besides an edge, a score and an always-kept type by which the
+// loader keeps an asset. LoadRule names each, and graphstore's
+// filterEngineAssets applies each by its own predicate (engineKeeps):
+// TestFilterEngineAssetsFollowsTheLoadRule holds the two to one set, so a
+// kept population the rule does not explain (137 zero-score target groups
+// with no edge) cannot reappear.
+const (
+	LoadKeepWorldOpenSG       = "is a world-open security group"
+	LoadKeepUnreadTargetGroup = "is a load balancer target group whose registrations were not read"
+	LoadKeepIPTargetGroup     = "is a load balancer target group that registers IP targets (target_type ip), whose addresses the reach overlay resolves"
+	LoadKeepUnreadClassicLB   = "is a Classic Load Balancer whose registered instances were not read"
+	LoadKeepReadCluster       = "is a k8s_cluster that names its OIDC issuer and whose connector listed every ServiceAccount"
+)
+
+// LoadKeeps are the LoadKeep rules, in the order LoadRule names them.
+func LoadKeeps() []string {
+	return []string{LoadKeepWorldOpenSG, LoadKeepUnreadTargetGroup, LoadKeepIPTargetGroup, LoadKeepUnreadClassicLB, LoadKeepReadCluster}
+}
+
 // LoadRule says which inventory assets the graph holds. graphstore's
 // filterEngineAssets applies it; TestFilterEngineAssetsFollowsTheLoadRule
 // keeps the two together.
-const LoadRule = "The graph loads an asset only when it is an endpoint of a query-traversed edge, has a graph base score above 0, " +
-	"is a world-open security group, is a load balancer target group whose registrations were not read, or is of an always-kept type: " +
+func LoadRule() string { return loadRule }
+
+var loadRule = "The graph loads an asset only when it is an endpoint of a query-traversed edge, has a graph base score above 0, " +
+	strings.Join(LoadKeeps(), ", ") + ", or is of an always-kept type: " +
 	"iam_role, iam_user, iam_group, gcp_service_account, azure_service_principal, azure_managed_identity, s3_bucket, gcs_bucket, oci_bucket, " +
 	"rds_instance, cloud_sql_instance, cloudsql_instance, acm_certificate, k8s_certificate, gcp_ssl_certificate, gcp_secret, github_repo and container_image. " +
 	"No other database or secret type is always kept (rds_cluster, docdb_cluster, secretsmanager_secret and kms_key are loaded only by an edge or a score). " +

@@ -8,6 +8,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -158,6 +159,31 @@ func (w *ImageVulnWorker) observedImages(ctx context.Context, ids []string) ([]s
 	return out, nil
 }
 
+// withoutRekeyedEdges drops an image's edge to a package keyed before its
+// release joined the purl when the same image also has an edge to that
+// package's release-scoped purl: a scan since wrote the new one, so the old
+// edge is not the last scan's view, and re-stamping it would keep the old node
+// (and its findings) alive beside the new one for as long as the image stays
+// partly read.
+func withoutRekeyedEdges(edges []asset.Edge) []asset.Edge {
+	successors := map[string]bool{}
+	for _, e := range edges {
+		if legacy, ok := purlpkg.WithoutDistro(e.DstID); ok {
+			successors[e.SrcID+"\x00"+legacy] = true
+		}
+	}
+	if len(successors) == 0 {
+		return edges
+	}
+	out := edges[:0:0]
+	for _, e := range edges {
+		if !successors[e.SrcID+"\x00"+e.DstID] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // restampPackageEdges re-writes the images' fresh runs_package edges unchanged,
 // returning how many. Only edges still inside the freshness window are read, so
 // this keeps the last scan's view alive; it never resurrects one already gone.
@@ -169,6 +195,7 @@ func (w *ImageVulnWorker) restampPackageEdges(ctx context.Context, ids []string)
 	if err != nil {
 		return 0, fmt.Errorf("restampPackageEdges: %w", err)
 	}
+	edges = withoutRekeyedEdges(edges)
 	if len(edges) == 0 {
 		return 0, nil
 	}

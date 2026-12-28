@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -83,9 +84,11 @@ type Service struct {
 	// links unknown.
 	ownership        OwnershipEdges
 	resourceFindings ResourceFindings
-	installs         Installs // nil => install locations unknown
-	requeue          Requeuer // nil => a stale plan is shown stale, not requeued
-	reasoning        bool     // an LLM is configured, so a decision can be made again
+	installs         Installs      // nil => install locations unknown
+	inventory        Inventory     // nil => the resource is linked unread
+	supersessions    Supersessions // nil => supersessions unknown
+	requeue          Requeuer      // nil => a stale plan is shown stale, not requeued
+	reasoning        bool          // an LLM is configured, so a decision can be made again
 }
 
 func NewService(f Findings, c ContextBuilder, r Reasoner, fr FactorReader) *Service {
@@ -154,13 +157,18 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		scoreLogic      enrichcache.ScoreLogic
 		scoreLogicKnown bool
 
+		resourceGone bool
+
+		supersession      supersede.Links
+		supersessionKnown bool
+
 		wg sync.WaitGroup
 	)
 
 	logger := log.FromContext(ctx)
 
 	var ownerLink *OwnerLink
-	wg.Add(9)
+	wg.Add(11)
 	go func() {
 		defer wg.Done()
 		// Critical path: a panic here must fail the request, not crash the pod.
@@ -301,6 +309,34 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		}
 		scoreLogic, scoreLogicKnown = sl, true
 	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: resource read panicked; resource linked")
+			}
+		}()
+		gone, err := s.resourceMissing(ctx, f)
+		if err != nil {
+			// Unread, not missing: the resource keeps its link.
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: resource read failed; resource linked")
+		}
+		resourceGone = gone
+	}()
+	go func() {
+		defer wg.Done()
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Error().Any("panic", r).Str("finding_id", id).Msg("findingctx: supersession read panicked; supersessions unknown")
+			}
+		}()
+		l, known, err := s.readSupersession(ctx, id)
+		if err != nil {
+			// Unknown, not "never superseded": the response says so (supersession_known).
+			logger.Warn().Err(err).Str("finding_id", id).Msg("findingctx: supersession read failed; supersessions unknown")
+		}
+		supersession, supersessionKnown = l, known
+	}()
 	wg.Wait()
 
 	if packErr != nil {
@@ -316,6 +352,7 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 		RunnerExposure: runnerExposure, RunnerExposureKnown: runnerExposureKnown,
 		OwnerLink:  ownerLink,
 		ScoreLogic: scoreLogic, ScoreLogicKnown: scoreLogicKnown,
+		Supersession: supersession, SupersessionKnown: supersessionKnown,
 	}
 	out.FactorsKnown = factorsKnown
 	out.ReasoningStatus = reasoningStatus(reasonRead, reasonEntry)
@@ -348,6 +385,9 @@ func (s *Service) Context(ctx context.Context, id string) (FindingContext, error
 	}
 	_, scoped := estatescope.From(ctx)
 	out.Where = buildWhere(out, scoped)
+	if resourceGone {
+		out.Where = withoutResourceLinks(out.Where, f.ResourceID)
+	}
 	return out, nil
 }
 

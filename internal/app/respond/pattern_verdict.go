@@ -217,6 +217,7 @@ func (s *Service) decideSuppressedByVerdict(ctx context.Context, f finding.Findi
 			EscalationReason:    d.EscalationReason,
 			SafetyBand:          d.SafetyBand,
 			DecidedAt:           decidedAt,
+			QueuePriority:       QueuePriority(f), QueuePriorityKnown: true,
 		})
 	}
 

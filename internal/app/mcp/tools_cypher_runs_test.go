@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
@@ -31,5 +32,7 @@ func TestRunCypher_RunsImageQueryCarriesUnconfirmedNote(t *testing.T) {
 	require.Nil(t, out["warnings"])
 	out = toolResult(t, cypherHandler(runsCountCypher{}), "run_cypher",
 		map[string]any{"query": "MATCH (w:K8sWorkload)-[r:RunsImage]->(i:Asset) RETURN w, r, i LIMIT 5"})
-	require.Nil(t, out["warnings"])
+	// No runs note; this handler reads no cluster coverage, so the Kubernetes
+	// answer says that is unknown.
+	require.Equal(t, []any{asset.ClusterCoverageUnreadGap}, out["warnings"])
 }

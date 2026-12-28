@@ -21,7 +21,9 @@ type resolveTargets struct {
 	// (reasoncache.Entry.Binding: the evidence and the conclusion), what a
 	// verdict is stored with and a link is signed over.
 	fingerprints map[string]string
-	entries      []reasoncache.Entry
+	// legacy is each finding's LegacyBinding, what an older email link signed.
+	legacy  map[string]string
+	entries []reasoncache.Entry
 }
 
 // pendingTargets validates the requested finding ids against the decisions
@@ -43,7 +45,7 @@ func (s *Service) pendingTargets(ctx context.Context, findingIDs []string) (reso
 		byID[e.FindingID] = e
 	}
 
-	t := resolveTargets{fingerprints: map[string]string{}}
+	t := resolveTargets{fingerprints: map[string]string{}, legacy: map[string]string{}}
 	for _, id := range findingIDs {
 		if _, dup := t.fingerprints[id]; dup {
 			continue
@@ -64,6 +66,7 @@ func (s *Service) pendingTargets(ctx context.Context, findingIDs []string) (reso
 		}
 		t.ids = append(t.ids, id)
 		t.fingerprints[id] = e.Binding()
+		t.legacy[id] = e.LegacyBinding()
 		t.entries = append(t.entries, e)
 	}
 	if len(t.ids) == 0 {
@@ -82,13 +85,37 @@ func (t resolveTargets) planDigest() string {
 	return reasoncache.PlanDigest(shown)
 }
 
+// showsPlan reports whether digest names the plan the targets show now, or
+// the same plan as an approval signed before ConcernDigest keyed concerns by
+// their lead saw it (reasoncache.Entry.LegacyShown).
+func (t resolveTargets) showsPlan(digest string) bool {
+	if digest == t.planDigest() {
+		return true
+	}
+	shown := make([]reasoncache.PlanShown, len(t.entries))
+	for i, e := range t.entries {
+		shown[i] = e.LegacyShown()
+	}
+	return digest == reasoncache.PlanDigest(shown)
+}
+
+// signsSet reports whether setHash names these decisions, by their binding
+// now or by the legacy one an older email link signed.
+func (t resolveTargets) signsSet(setHash string) bool {
+	return setHash == decisionSetHash(t.ids, t.fingerprints) || setHash == decisionSetHash(t.ids, t.legacy)
+}
+
 // boundTo reports whether a verdict stored with fp still holds for the
 // decision in e: fp is its binding (the evidence and the conclusion), so a
 // rescheduled pod keeps the verdict while new evidence or a new conclusion
 // re-surfaces the finding. A verdict stored before the binding existed holds
 // while the full fingerprint it was stored with is unchanged.
+//
+// A verdict stored before ConcernDigest keyed concerns by their lead carries
+// the LegacyBinding, and still holds: the change reworded a concern, not the
+// decision.
 func boundTo(fp string, e reasoncache.Entry) bool {
-	return fp != "" && (fp == e.Binding() || fp == e.Fingerprint)
+	return fp != "" && (fp == e.Binding() || fp == e.LegacyBinding() || fp == e.Fingerprint)
 }
 
 // decisionSetHash identifies an exact set of decisions: each finding id with

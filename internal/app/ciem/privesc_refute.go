@@ -76,6 +76,64 @@ func refuteAssumeChains(d detectedPaths, idx *proofIndex) []PrivescResult {
 	return out
 }
 
+// EscalationPair is a principal and another principal one of its paths
+// names: a holder and its target (AnalysisResult.Refused), or a rule and the
+// principal it is raised on (AnalysisResult.RefusedByTrust: Source is the
+// principal, Target the rule id).
+type EscalationPair struct{ Source, Target string }
+
+// noteReach records what d's paths reach before any is refuted: every
+// principal they name as a target (SourcesReaching), the assume-chain targets
+// whose read trust policy refuses the holder (Refused), and the assume-chain
+// paths every target of which refuses it, with no grant left unresolved
+// (RefusedByTrust). A target role's trust policy changing changes what its
+// holders' paths conclude though the holders did not change. observed: the
+// holder is an EdgeSource (its own permissions were read in full).
+func (r *AnalysisResult) noteReach(d detectedPaths, observed bool) {
+	idx, src := r.proof, d.asset.ID
+	for _, p := range d.paths {
+		targets := slices.Clone(p.TargetPrincipals)
+		var open []string
+		if assumeChainRules[p.Rule.ID] != "" {
+			pp := idx.pending(0, p.Rule.ID, d.asset, idx.tiers[src], d.perms)
+			targets, open = slices.Concat(targets, pp.targets), pp.open
+		}
+		slices.Sort(targets)
+		targets = slices.Compact(targets)
+		r.reaches[src] = append(r.reaches[src], targets...)
+		// A refusal is a verdict only for a holder whose own permissions were
+		// read in full (EdgeSources): an unread group or inline policy may hold
+		// another grant into the same target, or into one that admits it.
+		if !needsTrust[p.Rule.ID] || !observed {
+			continue
+		}
+		refused := 0
+		for _, t := range targets {
+			if idx.trustRefuses(p.Rule.ID, t, src) {
+				r.Refused = append(r.Refused, EscalationPair{Source: src, Target: t})
+				refused++
+			}
+		}
+		if len(targets) > 0 && refused == len(targets) && len(open) == 0 {
+			r.RefusedByTrust = append(r.RefusedByTrust, EscalationPair{Source: src, Target: p.Rule.ID})
+		}
+	}
+}
+
+// SourcesReaching returns, sorted, the principals whose detected paths name
+// a principal in changed as a target, refuted or not: their findings and
+// escalation edges are evaluated again when only that target changed.
+func (r AnalysisResult) SourcesReaching(changed map[string]bool) []string {
+	var out []string
+	for src, targets := range r.reaches {
+		if slices.ContainsFunc(targets, func(t string) bool { return changed[t] }) {
+			out = append(out, src)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // trustRefuses reports a target of rule that source cannot become: the rule
 // needs the target's trust (needsTrust), and its trust policy was read, by
 // this sweep or by the connector that owns it (external), and admits source

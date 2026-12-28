@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+const carrySuppressionFrom = `-- name: CarrySuppressionFrom :execrows
+INSERT INTO finding_suppressions (finding_id, reason, suppressed_by, suppressed_at, expires_at, last_reviewed_at, reviewed_by, expiry_notified_at)
+SELECT $1::text, s.reason, s.suppressed_by, s.suppressed_at, s.expires_at, NULL, '', s.expiry_notified_at
+FROM finding_suppressions s WHERE s.finding_id = $2::text
+ON CONFLICT DO NOTHING
+`
+
+type CarrySuppressionFromParams struct {
+	NewID string
+	OldID string
+}
+
+// Copies a re-keyed finding's suppression to the finding that supersedes it
+// (internal/app/supersede). It arrives unreviewed (last_reviewed_at NULL): a
+// person decided it for the old finding, which may have described another
+// distribution release, so its next review is this finding's own. A
+// suppression the new finding already has is kept.
+func (q *Queries) CarrySuppressionFrom(ctx context.Context, arg CarrySuppressionFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, carrySuppressionFrom, arg.NewID, arg.OldID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSuppression = `-- name: DeleteSuppression :execrows
 DELETE FROM finding_suppressions WHERE finding_id = $1
 `

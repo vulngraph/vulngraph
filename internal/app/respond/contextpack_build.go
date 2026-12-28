@@ -187,6 +187,7 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 		pack.SeedRuntime = seedRuntimeOf(seed)
 	}
 	pack.Provenance.Routed = RoutedOwner{Team: f.OwnerTeam, Source: f.OwnerSource, Confidence: f.OwnerConfidence}
+	pack.Provenance.RoutedEnvironment = routedEnvironment(f.Environment, pack.Provenance.Environment)
 	pack.PrivilegeTier = privilegeTierOf(seed, f.ResourceType)
 
 	// ── Peers ──────────────────────────────────────────────────────────────────

@@ -2,10 +2,12 @@ package enrich
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // ExposureTierReader reads a resource's internet-exposure tier by the rule the
@@ -78,7 +80,11 @@ func exposureTierOf(ctx context.Context, r ExposureTierReader, resourceID string
 // exposureGatedReach reports a resource definitively unreachable (reachNone)
 // only when the resource's own exposure read agrees: a known none (a sweep
 // evaluated the current row and found no exposure), or a type the exposure
-// rules do not evaluate, whose reach the engine alone measures. The engine's
+// rules do not evaluate, whose reach the engine alone measures. A rule that
+// feeds exposure (graphschema.ExposureInputTypes: a security group, a
+// firewall) is neither: what it opens is reached through its members, so a
+// walk that reaches the group itself by no path, as for a group with no
+// members, says nothing about what it would expose, and stays unknown. The engine's
 // answer can be older than the row (rewritten after the last sweep), and the
 // finding page then says the exposure is unknown; a penalty or a contained
 // class resting on it would make two findings on one resource disagree by
@@ -95,7 +101,7 @@ func (g exposureGatedReach) InternetHops(ctx context.Context, resourceID string)
 		return hops, ok, err
 	}
 	m := exposureTierOf(ctx, g.exposure, resourceID)
-	if !confirmsUnreachable(m.tier, m.why, m.read) {
+	if !confirmsUnreachable(m.tier, m.why, m.read) || slices.Contains(graphschema.ExposureInputTypes, m.seed.Type) {
 		return 0, false, nil
 	}
 	return hops, true, nil

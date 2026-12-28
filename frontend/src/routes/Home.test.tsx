@@ -20,6 +20,14 @@ const clusterData = {
   ],
 };
 const assetSummaryData = { total: 4000, by_provider: { aws: 3000, gcp: 1000 }, by_type: {} };
+// exposedView is GET /api/drift/view?exposed=true: Drift's Exposure only filter.
+function exposedView(byKind: { value: string; count: number }[], complete = true) {
+  return {
+    since: "24h", complete, window_ceiling: 20000, scanned: 1, total: byKind.reduce((n, b) => n + b.count, 0), hidden: 0,
+    by_kind: byKind, facets: { providers: [], accounts: [], regions: [], asset_types: [] },
+    groups: [], groups_total: 0, events: [], events_total: 0, mute_hits: [],
+  };
+}
 const driftData = {
   events: [
     { kind: "new_exposure", asset_id: "arn:aws:ec2:::i-0abc", asset_name: "prod-api-gw",
@@ -39,6 +47,7 @@ function baseHandlers() {
     http.get("/api/findings/clusters", () => HttpResponse.json(clusterData)),
     http.get("/api/assets/summary", () => HttpResponse.json(assetSummaryData)),
     http.get("/api/drift/events", () => HttpResponse.json(driftData)),
+    http.get("/api/drift/view", () => HttpResponse.json(exposedView([{ value: "new_exposure", count: 1 }]))),
     http.get("/api/queue/summary", () => HttpResponse.json({ proposals: 0, verdicts: 0 })),
     // The must-fix worklist behind the "Fix now" action card.
     http.get("/api/findings", () =>
@@ -158,6 +167,28 @@ test("the verdict card reads 'at least' when the queue scan was cut", async () =
 
   expect(await screen.findByText("at least 528")).toBeInTheDocument();
   expect(screen.getByText(/Covering at least 548 agent proposals/)).toBeInTheDocument();
+});
+
+// A cut scan whose read decisions all closed counts zero among those read:
+// the card says verdicts may wait and how much was read, with no number (a
+// floor of 0 is none), never "No verdicts waiting".
+test.each([
+  { name: "truncated", body: { truncated: true } },
+  { name: "proposals_lower_bound", body: { proposals_lower_bound: true } },
+])("a zero count from a cut scan ($name) is not 'No verdicts waiting'", async ({ body }) => {
+  server.use(
+    http.get("/api/queue/summary", () => HttpResponse.json({
+      proposals: 0, verdicts: 0, decisions_total: 5000, decisions_read: 1000, ...body,
+    })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("Verdicts may await you")).toBeInTheDocument();
+  expect(screen.getByText(/only 1,000 of 5,000 pending decisions were read: open the queue/)).toBeInTheDocument();
+  expect(screen.queryByText(/at least 0/)).not.toBeInTheDocument();
+  expect(screen.queryByText("No verdicts waiting")).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Verdicts may await you/ })).toHaveAttribute("href", "/decisions");
 });
 
 test("shows connectors with pending count", async () => {
@@ -446,6 +477,31 @@ test("Home counts new exposures from their own read, not the capped feed", async
   renderApp("/");
   expect(await screen.findByText("1 newly exposed")).toBeInTheDocument();
   expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
+});
+
+// Drift's Exposure only filter lists a first-seen asset with a public address
+// (a new Elastic IP); Home counts it too, from the same read, so the two
+// pages and MCP summarize_drift exposed=true agree.
+test("Home counts first-seen assets with a public IP as Drift's exposure filter does", async () => {
+  let asked: URLSearchParams | undefined;
+  server.use(
+    http.get("/api/drift/view", ({ request }) => {
+      asked = new URL(request.url).searchParams;
+      return HttpResponse.json(exposedView([{ value: "new_asset", count: 7 }], false));
+    }),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+  expect(await screen.findByText("7+ first seen with a public IP")).toBeInTheDocument();
+  expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
+  expect(asked?.get("exposed")).toBe("true");
+  expect(asked?.get("since")).toBe("24h");
+});
+
+test("Home says newly exposed is unknown when the exposure read fails", async () => {
+  server.use(http.get("/api/drift/view", () => new HttpResponse(null, { status: 500 })), ...baseHandlers());
+  renderApp("/");
+  expect(await screen.findByText("newly exposed: unknown")).toBeInTheDocument();
 });
 
 // A capped feed of first sightings holds none of the changes; Recent changes

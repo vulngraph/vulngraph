@@ -262,6 +262,7 @@ func (s *Service) pinFirstDiscoveredAtChunks(ctx context.Context, assets []Asset
 				Msg("asset: FirstDiscoveredAt carry-forward lookup failed — assets fall back to DiscoveredAt")
 			continue
 		}
+		s.inheritRekeyedDiscovery(ctx, chunk, byID)
 		for i, a := range chunk {
 			prev, ok := byID[a.ID]
 			if !ok {

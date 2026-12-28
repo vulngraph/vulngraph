@@ -505,22 +505,34 @@ func (f fakeScores) PropagatedRiskScores(_ context.Context, ids []string) (map[s
 	return out, nil
 }
 
+// The summary leads with the worst open finding score, then the propagated
+// score, which reads unmeasured, never 0, when the engine serves none or one
+// below the asset's own worst finding (propagation only raises a score).
 func TestContext_RiskScoreSource(t *testing.T) {
+	const unserved = "propagated risk score unmeasured (the graph engine does not serve this asset; its stored score is 71/100)"
+	scored := []finding.Finding{
+		{ID: "f1", ResourceID: instance.ID, Score: 50, Severity: finding.SeverityHigh},
+		{ID: "f2", ResourceID: instance.ID, Score: 20, Severity: finding.SeverityLow},
+	}
 	cases := map[string]struct {
 		scores     PropagatedScores
+		findings   []finding.Finding
 		wantScore  uint8
 		wantSource RiskScoreSource
 		wantText   string
 	}{
-		"no engine wired":        {nil, 71, RiskSourceStored, "stored risk score 71/100 (not graph-propagated)"},
-		"engine holds the asset": {fakeScores{scores: map[string]uint8{instance.ID: 88}}, 88, RiskSourceEngine, "propagated risk score 88/100"},
-		"engine lacks the asset": {fakeScores{scores: map[string]uint8{"other": 99}}, 71, RiskSourceStored, "stored risk score 71/100"},
-		"engine read fails":      {fakeScores{err: errors.New("graph engine down")}, 71, RiskSourceStored, "stored risk score 71/100"},
-		"propagated zero":        {fakeScores{scores: map[string]uint8{instance.ID: 0}}, 0, RiskSourceEngine, "propagated risk score 0/100"},
+		"no engine wired":        {nil, nil, 71, RiskSourceStored, "no open finding scored; " + unserved},
+		"engine holds the asset": {fakeScores{scores: map[string]uint8{instance.ID: 88}}, scored, 88, RiskSourceEngine, "worst open finding score 50/100; propagated risk score 88/100;"},
+		"engine lacks the asset": {fakeScores{scores: map[string]uint8{"other": 99}}, scored, 71, RiskSourceStored, "worst open finding score 50/100; " + unserved},
+		"engine read fails":      {fakeScores{err: errors.New("graph engine down")}, nil, 71, RiskSourceStored, unserved},
+		"propagated zero, nothing open": {fakeScores{scores: map[string]uint8{instance.ID: 0}}, nil, 0, RiskSourceEngine,
+			"no open finding scored; propagated risk score 0/100;"},
+		"propagated zero below a scored finding": {fakeScores{scores: map[string]uint8{instance.ID: 0}}, scored, 0, RiskSourceEngine,
+			"worst open finding score 50/100; propagated risk score unmeasured (the graph engine's 0/100 does not count this asset's own findings)"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			svc := newSvc(standardStore(), standardBlast(), fakeFindings{})
+			svc := newSvc(standardStore(), standardBlast(), fakeFindings{byResource: map[string][]finding.Finding{instance.ID: tc.findings}})
 			if tc.scores != nil {
 				svc = svc.WithPropagatedScores(tc.scores)
 			}

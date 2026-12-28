@@ -2,9 +2,12 @@ package pkginventory
 
 import (
 	"runtime/debug"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 )
 
 // TestPURLMatchesTheSBOMUniverse pins the package node id against REAL ids that
@@ -72,17 +75,48 @@ func TestPURLMatchesTheSBOMUniverse(t *testing.T) {
 			// re-key every one of them and orphan their findings.
 			name: "deb versions keep their literal plus",
 			pkg:  InstalledPackage{Ecosystem: "Debian:11", Name: "adduser", Version: "3.118+deb11u1"},
-			want: "pkg:deb/debian/adduser@3.118+deb11u1",
+			want: "pkg:deb/debian/adduser@3.118+deb11u1?distro=debian-11",
 		},
 		{
-			name: "alpine keeps its distro scope and drops the release qualifier",
+			name: "alpine keeps its distro scope and carries its release as the distro qualifier",
 			pkg:  InstalledPackage{Ecosystem: "Alpine:v3.19", Name: "openssl", Version: "3.1.4-r5"},
-			want: "pkg:apk/alpine/openssl@3.1.4-r5",
+			want: "pkg:apk/alpine/openssl@3.1.4-r5?distro=alpine-v3.19",
 		},
 		{
 			name: "ubuntu is its own scope",
 			pkg:  InstalledPackage{Ecosystem: "Ubuntu:22.04", Name: "openssl", Version: "3.0.2-0ubuntu1.15"},
-			want: "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15",
+			want: "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15?distro=ubuntu-22.04",
+		},
+		{
+			// Everything after the family is kept, so two OSV ecosystems for
+			// one release number never share a node.
+			name: "an LTS release keeps its LTS marker",
+			pkg:  InstalledPackage{Ecosystem: "Ubuntu:22.04:LTS", Name: "openssl", Version: "3.0.2-0ubuntu1.15"},
+			want: "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15?distro=ubuntu-22.04-lts",
+		},
+		{
+			name: "a release with a space is one qualifier token",
+			pkg:  InstalledPackage{Ecosystem: "openSUSE:Leap 15.6", Name: "openssl-3", Version: "3.1.4-150600.5.7.1"},
+			want: "pkg:rpm/opensuse/openssl-3@3.1.4-150600.5.7.1?distro=opensuse-leap-15.6",
+		},
+		{
+			// The audit's case: the same version string ships under the
+			// release that fixed it and is matched under no other.
+			name: "two releases of one version are two nodes",
+			pkg:  InstalledPackage{Ecosystem: "Debian:12", Name: "libbrotli1", Version: "1.0.9-2+deb12u1"},
+			want: "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?distro=debian-12",
+		},
+		{
+			// Its release was not read: the unqualified id, which nothing is
+			// matched against (distro.ReleaseUnknown).
+			name: "a release not read keeps the unqualified id",
+			pkg:  InstalledPackage{Ecosystem: "Debian", Name: "libbrotli1", Version: "1.0.9-2+deb12u1"},
+			want: "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1",
+		},
+		{
+			name: "a rolling distribution has no release to carry",
+			pkg:  InstalledPackage{Ecosystem: "Wolfi", Name: "openssl", Version: "3.3.0-r0"},
+			want: "pkg:apk/wolfi/openssl@3.3.0-r0",
 		},
 		{
 			name: "an unmapped ecosystem still gets a stable id",
@@ -115,4 +149,18 @@ func TestLanguageEcosystemsAreTheOSVNames(t *testing.T) {
 		gemSpecPackages("specifications/x-1.gemspec")[0].Ecosystem)
 	require.Equal(t, "Go",
 		goModulePackages("bin/app", []*debug.Module{{Path: "x", Version: "v1"}})[0].Ecosystem)
+}
+
+// Stripping the distro qualifier gives back the id a package carried before
+// its release joined it, which is how the reconciles recognise a node
+// re-keyed rather than gone.
+func TestPURLWithoutDistroIsThePreReleaseID(t *testing.T) {
+	for _, eco := range []string{"Debian:12", "Ubuntu:22.04:LTS", "Alpine:v3.19", "Red Hat:9", "Amazon Linux:2023"} {
+		qualified := PURL(InstalledPackage{Ecosystem: eco, Name: "openssl", Version: "3.0.0"})
+		family, _, _ := strings.Cut(eco, ":")
+		legacy, had := purlpkg.WithoutDistro(qualified)
+		require.True(t, had, eco)
+		require.Equal(t, PURL(InstalledPackage{Ecosystem: family, Name: "openssl", Version: "3.0.0"}), legacy,
+			"%s: stripping the qualifier gives the id the node had before", eco)
+	}
 }

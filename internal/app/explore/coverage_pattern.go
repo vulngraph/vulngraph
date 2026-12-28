@@ -22,6 +22,14 @@ type TypeFilter struct {
 	// the asked ones the inventory holds, the answer is flagged as a
 	// substitution and the asked types compared too.
 	Asked []string
+	// Mentioned are the types the question mentions by a single word or a
+	// synonym (QuestionMentions): they say what the answer is about
+	// (packages, Kubernetes), never that it substituted a type.
+	Mentioned []string
+	// Structured: the answer is a structured traversal spec's, not Cypher's,
+	// and a spec serves the package inventory on demand, so naming packages
+	// is no gap there.
+	Structured bool
 	// whole are the types the query's own filter keeps whole in the graph,
 	// left out when a pattern resolves to them.
 	whole []string

@@ -123,6 +123,18 @@ func Families() []Family {
 	return out
 }
 
+// ReleaseUnknown reports whether an ecosystem names a distribution whose
+// advisories are published per release, but no release: "Debian" read from a
+// dpkg database with no os-release. Such a package must not be matched at
+// all. The release-less ecosystem is the union of every release (OSV's bare
+// "Debian" holds every release's advisories), so matching against it holds a
+// package against other releases' fixed versions and raises their CVEs on it.
+// A rolling distribution (Wolfi) has no releases and is not one.
+func ReleaseUnknown(ecosystem string) bool {
+	f, ok := FamilyOf(ecosystem)
+	return ok && !f.Rolling && Release(ecosystem) == ""
+}
+
 // Release returns the release an ecosystem coordinate names: "Ubuntu:22.04:LTS"
 // → "22.04", "openSUSE:Leap 15.5" → "15.5", "Debian" → "".
 func Release(ecosystem string) string {

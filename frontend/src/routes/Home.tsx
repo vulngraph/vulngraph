@@ -11,6 +11,7 @@ import {
   useConnectors,
   useDecisionsSummary,
   useDriftEvents,
+  useDriftView,
   useFindingClusters,
   useFindingSummary,
   useGraphStats,
@@ -76,6 +77,10 @@ export function Home() {
   const exposures = useDriftEvents("24h", "new_exposure");
   // Changes are read on their own only when the feed was capped (Recent changes).
   const changes = useDriftEvents("24h", "changed", Boolean(drift.data?.truncated) || (drift.data?.events.length ?? 0) >= 200);
+  // The "newly exposed" count is what Drift's Exposure only filter lists as
+  // new (GET /api/drift/view exposed=true, as MCP summarize_drift exposed
+  // true): exposure changes, and first sightings with a public address.
+  const exposedView = useDriftView({ since: "24h", exposed: true, view: "flat", limit: 1 });
 
   const bands = summary.data?.by_band ?? {};
   // The page band IS the "fix now" number. The high band is fix-soon, so
@@ -161,6 +166,17 @@ export function Home() {
   // server counts them as queueVerdicts does.
   const patternCount = queue.data?.verdicts ?? 0;
   const proposalCount = queue.data?.proposals ?? 0;
+  // A cut scan counted only the decisions it read: its counts are floors, so
+  // zero there is "none among those read", never "no verdicts waiting".
+  const queuePartial = Boolean(
+    queue.data?.truncated || queue.data?.proposals_lower_bound || queue.data?.verdicts_lower_bound,
+  );
+  // A floor of zero is no number at all: the card says verdicts may wait and
+  // how much was read, never "at least 0".
+  const queueUnknown = queuePartial && patternCount === 0;
+  const queueRead = queuePartial
+    ? `only ${fmt(queue.data?.decisions_read ?? 0)} of ${fmt(queue.data?.decisions_total ?? 0)} pending decisions were read`
+    : "";
 
   const assetTotal = assetSummary.data?.total;
 
@@ -186,11 +202,18 @@ export function Home() {
       (b.detected_at > a.detected_at ? 1 : -1)
     )
     .slice(0, 6);
-  const newExposures = exposures.data?.events.length ?? 0;
-  const exposuresLabel = !exposures.data
-    ? exposures.isError ? "newly exposed: unknown" : undefined
+  const exposedKind = (k: string) => exposedView.data?.by_kind.find((b) => b.value === k)?.count ?? 0;
+  const newlyExposed = exposedKind("new_exposure");
+  const firstSeenExposed = exposedKind("new_asset");
+  const newExposures = newlyExposed + firstSeenExposed;
+  const exposedFloor = exposedView.data && !exposedView.data.complete ? "+" : "";
+  const exposuresLabel = !exposedView.data
+    ? exposedView.isError ? "newly exposed: unknown" : undefined
     : newExposures > 0
-      ? `${fmt(newExposures)}${exposures.data.truncated ? "+" : ""} newly exposed`
+      ? [
+          newlyExposed > 0 && `${fmt(newlyExposed)}${exposedFloor} newly exposed`,
+          firstSeenExposed > 0 && `${fmt(firstSeenExposed)}${exposedFloor} first seen with a public IP`,
+        ].filter(Boolean).join(" · ")
       : "nothing newly exposed";
 
   // Graph size — feeds the footer's Correlate segment. Counts from a graph
@@ -269,16 +292,24 @@ export function Home() {
           icon={ShieldAlert}
         />
         <ActionCard
-          value={queue.data?.verdicts_lower_bound ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
-          headline={patternCount === 1 ? "verdict awaits you" : "verdicts await you"}
+          value={queueUnknown ? "" : queuePartial ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
+          headline={
+            queueUnknown
+              ? "Verdicts may await you"
+              : patternCount === 1
+                ? "verdict awaits you"
+                : "verdicts await you"
+          }
           state={queue.isError ? "error" : queue.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load the verdict queue"
-          zero={queue.isSuccess && proposalCount === 0}
+          zero={queue.isSuccess && !queuePartial && proposalCount === 0}
           zeroHeadline="No verdicts waiting"
           sub={
-            queue.data?.truncated
-              ? `Covering at least ${fmt(proposalCount)} agent proposals: only ${fmt(queue.data.decisions_read)} of ${fmt(queue.data.decisions_total)} pending decisions were read.`
-              : `Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`
+            queueUnknown
+              ? `None of the decisions read still needs a verdict, but ${queueRead}: open the queue to read the rest.`
+              : queuePartial
+                ? `Covering at least ${fmt(proposalCount)} agent proposals: ${queueRead}.`
+                : `Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`
           }
           zeroSub="The agent has nothing parked for you."
           cta="Give verdicts"
@@ -718,7 +749,7 @@ function ActionCard({
       <Icon className={`h-5 w-5 shrink-0 ${valueColor}`} />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-baseline gap-x-2">
-          {!zero && (
+          {!zero && value !== "" && (
             <span className={`font-display text-3xl font-semibold leading-none tabular-nums ${valueColor}`}>{value}</span>
           )}
           <span className={`text-[15px] font-medium ${calm ? "text-emerald" : zero ? "text-amber" : "text-text"}`}>

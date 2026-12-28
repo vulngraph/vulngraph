@@ -21,6 +21,31 @@ var packageHostTypes = map[string]bool{
 // list is its OS inventory.
 func IsPackageHost(assetType string) bool { return packageHostTypes[assetType] }
 
+// Why a virtual machine's risk is a floor of its package CVEs: the same words
+// the package rollup uses (finding.BoundInventoryUnknown and
+// finding.BoundCVENotMatchable; TestHostRiskBoundsMatchTheRollup pins them).
+const (
+	RiskBoundInventoryUnknown = "inventory_unknown"
+	RiskBoundCVENotMatchable  = "cve_not_matchable"
+)
+
+// HostRiskLowerBounds says why a virtual machine's finding rollup is only a
+// floor: its package CVEs are raised on the host (refresh_vm_vuln) only from a
+// known inventory whose packages an advisory source matches in full, so a host
+// with no inventory, or one with a CVE gap, can run a vulnerable package no
+// finding names. nil for any other asset, and for a host matched in full.
+func HostRiskLowerBounds(a Asset) []string {
+	switch {
+	case !packageHostTypes[a.Type]:
+		return nil
+	case !PackageInventoryKnown(a.Metadata):
+		return []string{RiskBoundInventoryUnknown}
+	case a.Metadata[MetaPackageCVEMatchable] != "true":
+		return []string{RiskBoundCVENotMatchable}
+	}
+	return nil
+}
+
 // HasPackageList reports whether assets of the type have a package list: a
 // container image or a virtual machine.
 func HasPackageList(assetType string) bool {

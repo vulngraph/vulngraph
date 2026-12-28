@@ -13,6 +13,24 @@ import (
 	"github.com/vulngraph/vulngraph/internal/policy"
 )
 
+// The review queue's scan order within a class: must-fix ahead of everything,
+// then the score band, then the score, so a must-fix decision on a modest
+// score is never cut behind a routine high-scored one.
+func TestQueuePriority_MustFixThenBandThenScore(t *testing.T) {
+	ordered := []finding.Finding{
+		{MustFixClass: enrich.MustFix, ScoreBand: string(enrich.BandPipeline), Score: 45},
+		{MustFixClass: "routine", ScoreBand: string(enrich.BandPage), Score: 95},
+		{ScoreBand: string(enrich.BandHigh), Score: 79},
+		{ScoreBand: string(enrich.BandHigh), Score: 61},
+		{ScoreBand: string(enrich.BandMonitor), Score: 99},
+		{Score: 0},
+	}
+	for i := 1; i < len(ordered); i++ {
+		require.Greater(t, QueuePriority(ordered[i-1]), QueuePriority(ordered[i]), "rank %d", i)
+	}
+	require.Equal(t, 13061, QueuePriority(finding.Finding{MustFixClass: enrich.MustFix, ScoreBand: string(enrich.BandHigh), Score: 61}))
+}
+
 // The pattern key holds the LLM-chosen class, so an injection can steer an
 // urgent finding onto a pattern a human once denied. That must escalate it
 // (with the denial on record), never suppress it for 90 days.

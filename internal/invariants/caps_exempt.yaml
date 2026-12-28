@@ -1,0 +1,227 @@
+# Cap discovery (C0, ADR 118, docs/invariants.md). Every bound
+# DiscoverCapSites finds (a const named *Limit, *Max or *Cap, a LIMIT ? read
+# with a +1 probe, a [:n] cut after a len check) is either seeded in caps.yaml,
+# where C1 and C2 check that every surface says when it was reached, or listed
+# here with the reason it needs no seeding. An entry with proposed: true was
+# written by the heuristic (go test ./internal/invariants -run TestC0 -update)
+# and is checked like a reviewed one until a reviewer confirms or moves it.
+version: 1
+reasons:
+  probe: "A LIMIT n+1 read whose extra row only says there is more: the surface reports the page cut (a cursor, has_more or truncated), so the bound is a page, not a silent cut."
+  unreviewed: "Not reviewed yet: it may cut a list or a count a surface reports as whole. Review it, then seed it in caps.yaml or give it another reason."
+  work: "Bounds the work one call does (a batch, a page size, a concurrency, a retry, a byte or time budget), not the size of an answer a surface reports."
+sites:
+  "cmd/graph/diskscan_cloud.go const envelopeLifetimeCap": {reason: unreviewed, proposed: true}
+  "internal/app/agentidentity/service.go slice Service.refuse issuer[:maxAuditIssuerLen]": {reason: unreviewed, proposed: true}
+  "internal/app/agentwork/domain.go const MaxListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/domain.go const candidateIDLimit": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/domain.go const findingsFetchLimit": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/repo.go slice CHRepo.IDsByAttribute out[:candidateIDLimit]": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/sections.go slice clean r[:maxFieldLen]": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/sections.go slice summarizeBlast reach[:MaxTop]": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/sections.go slice summarizePrivileges techniques[:MaxTop*2]": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/service.go slice Service.Context order[:MaxAssets]": {reason: unreviewed, proposed: true}
+  "internal/app/alertctx/service.go slice matchPlan r.Matches[:MaxMatchesPerID]": {reason: unreviewed, proposed: true}
+  "internal/app/asset/account_iac.go slice capSamples ids[:rollupSamples]": {reason: unreviewed, proposed: true}
+  "internal/app/asset/change.go const changeValueCap": {reason: unreviewed, proposed: true}
+  "internal/app/asset/deploy_state.go const inventoryLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/drift_view.go const DefaultDriftViewLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/drift_view.go const MaxDriftViewLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/fix_location.go slice fixCandidateEdges kept[:MaxFixRepoCandidates]": {reason: unreviewed, proposed: true}
+  "internal/app/asset/idle.go const IdleCandidateLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/idle_dns.go slice Service.linkIdleDNS ptrs[:DNSPointersPerResource]": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo.go const TypeListingLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo.go const assetPageLimit": {reason: work, proposed: true}
+  "internal/app/asset/repo.go const defaultExternalLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo.go const defaultTypeLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo.go const syncAssetLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo.go const syncBulkEdgeLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo.go const syncBulkPerTypeLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo_facets.go const accountNameLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo_facets.go const facetLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/repo_lineage.go probe CHRepo.lineageEndpoints": {reason: probe, proposed: true}
+  "internal/app/asset/repo_locations.go probe CHRepo.ImagesOfPackage": {reason: probe, proposed: true}
+  "internal/app/asset/repo_locations.go probe CHRepo.OtherRunnersOfPackage": {reason: probe, proposed: true}
+  "internal/app/asset/repo_locations.go probe CHRepo.RunnersOfImages": {reason: probe, proposed: true}
+  "internal/app/asset/repo_packages_of.go probe CHRepo.PackagesOfRunner": {reason: probe, proposed: true}
+  "internal/app/asset/search_match.go slice shortDigest d[:len(\"sha256:\")+12]": {reason: unreviewed, proposed: true}
+  "internal/app/asset/service_advisory.go slice Service.DependencyPackages ids[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/asset/service_cluster_coverage.go const clusterCoverageLimit": {reason: unreviewed, proposed: true}
+  "internal/app/asset/service_exposure.go const ExposureRetractionLimit": {reason: work, proposed: true}
+  "internal/app/asset/service_locations.go slice Service.Locations out.Images[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/assetctx/findings.go const findingsReadLimit": {reason: unreviewed, proposed: true}
+  "internal/app/assetctx/service.go slice Service.addRuntimeEvents sums[:maxBundleRuntimeRules]": {reason: unreviewed, proposed: true}
+  "internal/app/assetctx/workload.go slice Service.imageFindings shown[:maxImageFindingsShown]": {reason: unreviewed, proposed: true}
+  "internal/app/assetctx/workload_pods.go slice workloadReader.pods owned[:maxWorkloadPods]": {reason: unreviewed, proposed: true}
+  "internal/app/chat/live_gate.go const defaultTrailLimit": {reason: unreviewed, proposed: true}
+  "internal/app/chat/live_gate.go const maxTrailLimit": {reason: unreviewed, proposed: true}
+  "internal/app/chat/live_gate.go slice Service.liveGate inputJSON[:maxAuditedInput]": {reason: unreviewed, proposed: true}
+  "internal/app/chat/tools_assetctx.go slice compactInvestigation ranked[:maxInvestigateFindings]": {reason: unreviewed, proposed: true}
+  "internal/app/ciem/granted_by.go slice grantingSources out[:maxGrantedBy]": {reason: unreviewed, proposed: true}
+  "internal/app/ciem/privesc_refute.go slice pendingProof.gaps out[:maxGapsNamed]": {reason: unreviewed, proposed: true}
+  "internal/app/ciem/unproven_score.go const unprovenScoreCap": {reason: unreviewed, proposed: true}
+  "internal/app/codefix/discover.go slice hasTrailer body[:maxBodyScan]": {reason: unreviewed, proposed: true}
+  "internal/app/codefix/track.go slice truncate r[:n]": {reason: unreviewed, proposed: true}
+  "internal/app/compliance/service.go slice Service.missingEvidence out.ids[:MaxUnassessedAssetIDs]": {reason: unreviewed, proposed: true}
+  "internal/app/compliance/service.go slice Service.unreadAssets out.ids[:MaxUnassessedAssetIDs]": {reason: unreviewed, proposed: true}
+  "internal/app/compliance/service_drilldown.go slice evidenceValue v[:maxEvidenceValue]": {reason: unreviewed, proposed: true}
+  "internal/app/correctness/domain.go const DefaultListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/correctness/domain.go const MaxListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/correctness/predicate.go slice observedText b[:MaxObservedBytes]": {reason: unreviewed, proposed: true}
+  "internal/app/correctness/service.go slice Service.Cases cs[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/correctness/service.go slice Service.List rs[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/correlate/lb_routing.go slice unqualifiedLambdaARN parts[:7]": {reason: unreviewed, proposed: true}
+  "internal/app/correlate/repo.go const correlationLimit": {reason: unreviewed, proposed: true}
+  "internal/app/correlate/rules.go slice DNSPointsTo.Edges targets[:maxDNSTargetsPerValue]": {reason: unreviewed, proposed: true}
+  "internal/app/coverage/evidencekeys.go const otherKeyCombinationCap": {reason: unreviewed, proposed: true}
+  "internal/app/coverage/service.go const unreadKeysCap": {reason: unreviewed, proposed: true}
+  "internal/app/coverage/service.go slice index.unreadKeys out[:unreadKeysCap]": {reason: unreviewed, proposed: true}
+  "internal/app/coverage/service.go slice join v[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/diskscan/domain.go const GapOverCap": {reason: unreviewed, proposed: true}
+  "internal/app/diskscan/handler.go const defaultRunLimit": {reason: unreviewed, proposed: true}
+  "internal/app/diskscan/handler.go const maxRunLimit": {reason: unreviewed, proposed: true}
+  "internal/app/driftanalysis/service.go const defaultListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/driftanalysis/service.go const maxListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/driftanalysis/service.go const requeueLimit": {reason: unreviewed, proposed: true}
+  "internal/app/driftanalysis/service.go slice Service.discoverConnector changed[:MaxBatchAssets]": {reason: unreviewed, proposed: true}
+  "internal/app/enrich/sources.go const blastAccountCap": {reason: unreviewed, proposed: true}
+  "internal/app/enrich/sources_sso.go const ssoPermSetListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/executor/jit.go slice awsSessionName name[:64]": {reason: unreviewed, proposed: true}
+  "internal/app/executor/service_decision.go const DecisionRunEventsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/explore/coverage.go slice PrunedCoverage types[:maxCoverageTypes]": {reason: unreviewed, proposed: true}
+  "internal/app/explore/coverage_pattern.go slice typeTypes s[:80]": {reason: unreviewed, proposed: true}
+  "internal/app/explore/dspm.go const dspmStoreLimit": {reason: unreviewed, proposed: true}
+  "internal/app/explore/service.go const expandNodeMax": {reason: unreviewed, proposed: true}
+  "internal/app/explore/service.go slice Service.ExpandNode edges[:expandNodeMax]": {reason: unreviewed, proposed: true}
+  "internal/app/explore/service.go slice Service.ExpandNode nodes[:expandNodeMax]": {reason: unreviewed, proposed: true}
+  "internal/app/finding/clusters.go const clusterLimit": {reason: unreviewed, proposed: true}
+  "internal/app/finding/domain.go const EnrichmentCheckLimit": {reason: unreviewed, proposed: true}
+  "internal/app/finding/quality.go const CheckQualityLimit": {reason: unreviewed, proposed: true}
+  "internal/app/finding/quality.go slice CHRepo.CheckQuality out[:CheckQualityLimit]": {reason: unreviewed, proposed: true}
+  "internal/app/finding/repo.go const DefaultLimit": {reason: unreviewed, proposed: true}
+  "internal/app/finding/repo_read.go const selectFindingsArgMax": {reason: unreviewed, proposed: true}
+  "internal/app/finding/repo_read.go probe CHRepo.OpenKeysByConnector": {reason: probe, proposed: true}
+  "internal/app/finding/risk.go const CostAtRiskDefaultLimit": {reason: unreviewed, proposed: true}
+  "internal/app/finding/risk.go const costAtRiskMaxLimit": {reason: unreviewed, proposed: true}
+  "internal/app/findingctx/where.go slice line links[:maxWhereLinks]": {reason: unreviewed, proposed: true}
+  "internal/app/forget/domain.go const RefusalAbsoluteCap": {reason: unreviewed, proposed: true}
+  "internal/app/forget/domain.go const RefusalRelativeCap": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/repo.go slice matchSeed types[:maxQueryItems]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/repo.go slice neighbors ids[:maxQueryItems]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/repo_cypher.go const blastRadiusCountCap": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/repo_cypher.go slice blastRadiusEdges ids[:maxQueryItems]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/repo_cypher.go slice blastRadiusGraph frontier[:maxQueryItems]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/service_package_queries.go const inventorySeedLimit": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/service_package_queries.go slice Service.exposedPackageHosts hosts[:inventorySeedLimit]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/service_package_queries.go slice kevPackageSeeds seeds[:inventorySeedLimit]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/service_query.go slice Service.DeployedWorkloadExposed ids[:maxQueryItems]": {reason: unreviewed, proposed: true}
+  "internal/app/graphstore/service_signal_changes.go const signalDeltaMax": {reason: unreviewed, proposed: true}
+  "internal/app/identity/admins.go slice buildAdmins unconfirmed[:maxAdminPrincipals]": {reason: unreviewed, proposed: true}
+  "internal/app/identity/census.go slice buildCensus accounts[:maxStaleAccounts]": {reason: unreviewed, proposed: true}
+  "internal/app/intel/triage.go slice parseTriageReply preview[:200]": {reason: unreviewed, proposed: true}
+  "internal/app/kevwatch/domain.go const DefaultListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/kevwatch/domain.go const MaxListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/live_aws.go const cloudTrailPageMax": {reason: work, proposed: true}
+  "internal/app/mcp/tools_cloud.go const defaultTrailLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_cloud.go const maxTrailLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_decisions.go const defaultDecisionsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_decisions.go const defaultQueueLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_finding_context.go slice boundBlastGraph b.GraphAssets[:maxContextGraphAssets]": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_finding_context.go slice newFindingContextResult out.CodeLinks[:maxContextCodeLinks]": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_finding_context.go slice newFindingContextResult out.Notes[:maxContextNotes]": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_findings.go const defaultFindingsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_findings.go const maxFindingsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_list_args.go const defaultRowLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_list_args.go const maxRowLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_ops.go const defaultDriftEventsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_ops.go const maxDriftEventsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_summaries.go const defaultDSPMStoreLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_summaries.go const defaultSavingsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_summaries.go const maxDSPMStoreLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_summaries.go const maxSavingsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/memory/service.go const recentLimit": {reason: unreviewed, proposed: true}
+  "internal/app/note/handler.go const DefaultListLimit": {reason: unreviewed, proposed: true}
+  "internal/app/note/service.go slice Service.ListClaims rows[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/note/suggest.go slice Service.Suggestions accounts[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/overview/service.go slice Service.changes sorted[:MaxChangeEvents]": {reason: unreviewed, proposed: true}
+  "internal/app/overview/service.go slice topCounts out[:n]": {reason: unreviewed, proposed: true}
+  "internal/app/overview/text.go slice ChangesSection.line events[:MaxChangeEvents]": {reason: unreviewed, proposed: true}
+  "internal/app/overview/text.go slice counts names[:maxListed]": {reason: unreviewed, proposed: true}
+  "internal/app/overview/text.go slice nameCounts list[:maxListed]": {reason: unreviewed, proposed: true}
+  "internal/app/respond/blast_graph.go slice topReachable candidates[:n]": {reason: unreviewed, proposed: true}
+  "internal/app/respond/repo.go const DecisionsPageLimit": {reason: work, proposed: true}
+  "internal/app/respond/repo.go const defaultAuditLimit": {reason: unreviewed, proposed: true}
+  "internal/app/respond/repo.go const hotspotLimit": {reason: unreviewed, proposed: true}
+  "internal/app/respond/repository_lineage.go slice Service.buildSupplyChainPath path.Workloads[:maxWorkloads]": {reason: unreviewed, proposed: true}
+  "internal/checks/checks.go const probeCombinationCap": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/ecr_images.go const ecrCoverageRegionCap": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/ecr_images.go const ecrCoverageWindowCap": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/ecr_images.go slice newestImages all[:limit]": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/iam_roles.go slice roleUsage usedSvcs[:40]": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/iam_roles.go slice stampTrust principals[:5]": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/org.go slice testSample out[:maxTestSample]": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/partial_notes.go slice errorClass msg[:maxErrorText]": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/vminventory.go const gapOverPackageCap": {reason: unreviewed, proposed: true}
+  "internal/collect/aws/waf_classic.go const classicLimit": {reason: unreviewed, proposed: true}
+  "internal/collect/azure/entra.go slice sample s[:mfaSampleSize]": {reason: unreviewed, proposed: true}
+  "internal/collect/gcp/artifactregistry_images.go slice collectRegistryImages images[:gcpImagesPerRepo]": {reason: unreviewed, proposed: true}
+  "internal/collect/gcp/bigquery.go const bigQueryTableLimit": {reason: unreviewed, proposed: true}
+  "internal/collect/gcp/fanout.go const fanOutLimit": {reason: unreviewed, proposed: true}
+  "internal/collect/gcp/kms.go const rotationLimit": {reason: unreviewed, proposed: true}
+  "internal/collect/gcp/osconfig.go const gapOverPackageCap": {reason: unreviewed, proposed: true}
+  "internal/collect/github/ghas.go const skipRateLimit": {reason: work, proposed: true}
+  "internal/collect/github/image_harvest.go slice projectDeclaredImageBuilds images[:harvestMaxImagesPerRepo]": {reason: unreviewed, proposed: true}
+  "internal/collect/github/orgposture.go slice cappedNames out[:maxSecretNames]": {reason: unreviewed, proposed: true}
+  "internal/collect/github/pullrequest.go slice PullRequestReader.OpenPullRequests c.Body[:maxBodyRead]": {reason: unreviewed, proposed: true}
+  "internal/collect/github/sbom_budget.go const sbomReserveMax": {reason: unreviewed, proposed: true}
+  "internal/collect/github/tfstate_ingest.go slice parseTFStateInputs calls[:room]": {reason: unreviewed, proposed: true}
+  "internal/collect/github/tfstate_ingest.go slice tfStateFromInputs backends[:maxTFBackendsPerRepo]": {reason: unreviewed, proposed: true}
+  "internal/collect/okta/okta.go const pageLimit": {reason: work, proposed: true}
+  "internal/collect/okta/policies.go const policyRuleFetchLimit": {reason: unreviewed, proposed: true}
+  "internal/db/clickhouse_coalesce.go const singleBatchLimit": {reason: work, proposed: true}
+  "internal/graphnative/errors.go const ClassResourceLimit": {reason: unreviewed, proposed: true}
+  "internal/graphschema/digest.go const digestRelDocMax": {reason: unreviewed, proposed: true}
+  "internal/intel/osv/malfeed.go slice MalFeedClient.FetchSince commits[:malFeedMaxCommitsPerRun]": {reason: unreviewed, proposed: true}
+  "internal/intel/osv/shipped.go slice upstreamSeries parts[:2]": {reason: unreviewed, proposed: true}
+  "internal/invariants/args.go const defaultIntMax": {reason: unreviewed, proposed: true}
+  "internal/invariants/compare.go slice short b[:120]": {reason: unreviewed, proposed: true}
+  "internal/jobs/adjudicate.go const adjudicateSweepMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/baseimage.go const baseImagePageLimit": {reason: work, proposed: true}
+  "internal/jobs/cost_security.go const guardDutyPageLimit": {reason: work, proposed: true}
+  "internal/jobs/dangling.go const danglingResolveMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/dangling.go const danglingScanMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/dangling.go slice DanglingSweepWorker.sweepSource orphans[:remaining]": {reason: unreviewed, proposed: true}
+  "internal/jobs/dangling.go slice DanglingSweepWorker.sweepStaleState moot[:remaining]": {reason: unreviewed, proposed: true}
+  "internal/jobs/dangling_ephemeral.go slice DanglingSweepWorker.sweepEphemeralLiveness orphans[:remaining]": {reason: unreviewed, proposed: true}
+  "internal/jobs/dangling_lifecycle.go slice DanglingSweepWorker.sweepResourceLifecycle orphans[:remaining]": {reason: unreviewed, proposed: true}
+  "internal/jobs/diskscan.go slice DiskScanPlanWorker.targets cands[:w.limits.MaxVolumesPerRun]": {reason: unreviewed, proposed: true}
+  "internal/jobs/diskscan_volume.go const dailyCountRunLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/engine_refresh.go const engineRetryMax": {reason: work, proposed: true}
+  "internal/jobs/engine_refresh.go const partialStaggerMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/enrich.go const enrichQueueMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/enrich.go const enrichSweepLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/enrich.go const enrichSweepMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/enrich.go const respondQueueMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/guardduty_pods.go const k8sClusterListLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/imagevuln.go const imageRetryBackoffCap": {reason: work, proposed: true}
+  "internal/jobs/imagevuln.go const listImageLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/imagevuln.go slice ImageVulnWorker.selectTargets targets[:imagesPerSweep]": {reason: unreviewed, proposed: true}
+  "internal/jobs/kev.go const kevListPageLimit": {reason: work, proposed: true}
+  "internal/jobs/note_claim_recheck.go const defaultClaimRecheckMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/note_context_sync.go const contextRepoListLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/osv.go const osvReconcilePageLimit": {reason: work, proposed: true}
+  "internal/jobs/osv_malfeed.go const malFeedSnoozeMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/package_departure.go const departureListLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/scc.go const gceInstanceListLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/sync_budget.go slice stuckNote named[:maxStuckNamed]": {reason: unreviewed, proposed: true}
+  "internal/jobs/sync_changelog.go slice SyncWorker.writeAssetChangeLog diffed[:maxChangeLogAssets]": {reason: unreviewed, proposed: true}
+  "internal/jobs/sync_correlate.go const correlateQueueMax": {reason: unreviewed, proposed: true}
+  "internal/jobs/sync_deletion_scope.go const confirmedDeletionLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/sync_deletion_scope.go const deletionCap": {reason: unreviewed, proposed: true}
+  "internal/jobs/sync_scope_run.go slice noteText err[:maxUnitErrorText]": {reason: unreviewed, proposed: true}
+  "internal/jobs/vmvuln.go const listVMLimit": {reason: unreviewed, proposed: true}
+  "internal/jobs/vmvuln.go const vmVulnPageLimit": {reason: work, proposed: true}
+  "internal/nodeposture/nodeposture.go slice readCapped b[:MaxContent]": {reason: unreviewed, proposed: true}
+  "internal/scanner/diskscan/contracts.go const GapOverCap": {reason: unreviewed, proposed: true}
+  "internal/scanner/iac/translate_gcp_data.go const kmsRotationLimit": {reason: unreviewed, proposed: true}
+  "internal/worklimit/controller.go const drainMax": {reason: unreviewed, proposed: true}

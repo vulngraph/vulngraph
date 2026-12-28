@@ -11,10 +11,10 @@
 version: 1
 surfaces:
   "GET /api/agent-identities":
-    "items": {class: exact, dimension: "collection", proposed: true}
-    "items[*].allowed_accounts": {class: exact, dimension: "collection", proposed: true}
-    "items[*].allowed_tools": {class: exact, dimension: "collection", proposed: true}
-    "items[*].max_ttl_seconds": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: exact, dimension: "collection"}
+    "items[*].allowed_accounts": {class: exact, dimension: "collection"}
+    "items[*].allowed_tools": {class: exact, dimension: "collection"}
+    "items[*].max_ttl_seconds": {class: exact, dimension: "collection"}
   "GET /api/agent/proposals":
     "$": {class: exact, dimension: "collection", proposed: true}
     "[*].reviews": {class: exact, dimension: "collection", proposed: true}
@@ -25,14 +25,14 @@ surfaces:
   "GET /api/agent/work-items":
     "$": {class: exact, dimension: "collection", proposed: true}
   "GET /api/alerts/channels":
-    "channels": {class: exact, dimension: "collection", proposed: true}
-    "channels[*].environments": {class: exact, dimension: "collection", proposed: true}
-    "channels[*].event_types": {class: exact, dimension: "collection", proposed: true}
-    "channels[*].min_score": {class: exact, dimension: "collection", proposed: true}
-    "channels[*].owner_teams": {class: exact, dimension: "collection", proposed: true}
-    "channels[*].severities": {class: exact, dimension: "collection", proposed: true}
-    "channels[*].unwired_event_types": {class: exact, dimension: "collection", proposed: true}
-    "unwired_event_types": {class: exact, dimension: "collection", proposed: true}
+    "channels": {class: exact, dimension: "collection"}
+    "channels[*].environments": {class: exact, dimension: "collection"}
+    "channels[*].event_types": {class: exact, dimension: "collection"}
+    "channels[*].min_score": {class: exact, dimension: "collection"}
+    "channels[*].owner_teams": {class: exact, dimension: "collection"}
+    "channels[*].severities": {class: exact, dimension: "collection"}
+    "channels[*].unwired_event_types": {class: exact, dimension: "collection"}
+    "unwired_event_types": {class: exact, dimension: "collection"}
   "GET /api/assets":
     "items": {class: exact, dimension: "collection", proposed: true}
     "items[*].advisory_check.not_checked": {class: flagged, companion: "items[*].advisory_check.not_checked_lower_bound", mode: "lower_bound", dimension: "advisory", proposed: true}
@@ -147,7 +147,7 @@ surfaces:
     "impact.unresolved_containers": {class: exact, dimension: "collection", proposed: true}
     "window_days": {class: exact, dimension: "collection", proposed: true}
   "GET /api/auth/providers":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
   "GET /api/beliefs/{finding_id}":
     "evidence": {class: exact, dimension: "collection", proposed: true}
   "GET /api/compliance":
@@ -228,35 +228,35 @@ surfaces:
     "total": {class: exact, dimension: "collection"}
     "unknown": {class: exact, dimension: "collection"}
   "GET /api/connectors":
-    "$": {class: exact, dimension: "collection", proposed: true}
-    "[*].excluded_regions": {class: exact, dimension: "collection", proposed: true}
-    "[*].not_offered": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
+    "[*].excluded_regions": {class: exact, dimension: "collection"}
+    "[*].not_offered": {class: exact, dimension: "collection"}
     "[*].scope_reads": {class: exact, dimension: "collection", proposed: true}
     "[*].scope_reads_total": {class: exact, dimension: "collection", proposed: true}
-    "[*].unreachable_regions": {class: exact, dimension: "graph", proposed: true}
+    "[*].unreachable_regions": {class: exact, dimension: "collection"}
   "GET /api/connectors/{id}/disk-scan":
-    "last_run.counts.gaps": {class: exact, dimension: "collection", proposed: true}
-    "last_run.counts.not_enabled": {class: exact, dimension: "collection", proposed: true}
-    "last_run.counts.scanned": {class: exact, dimension: "scan", proposed: true}
-    "last_run.counts.volumes": {class: exact, dimension: "collection", proposed: true}
-    "modes": {class: exact, dimension: "collection", proposed: true}
+    "last_run.counts.gaps": {class: exact, dimension: "collection"}
+    "last_run.counts.not_enabled": {class: exact, dimension: "collection"}
+    "last_run.counts.scanned": {class: exact, dimension: "scan"}
+    "last_run.counts.volumes": {class: exact, dimension: "collection"}
+    "modes": {class: exact, dimension: "collection"}
   "GET /api/connectors/{id}/org-accounts":
     "$": {class: exact, dimension: "collection", proposed: true}
   "GET /api/correctness/reports":
-    "reports": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "reports[*].links": {class: exact, dimension: "collection", proposed: true}
-    "reports[*].regressions": {class: exact, dimension: "collection", proposed: true}
-    "reports[*].truth_case.expected": {class: exact, dimension: "collection", proposed: true}
-    "reports[*].truth_case.history": {class: exact, dimension: "collection", proposed: true}
+    "reports": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "reports[*].links": {class: exact, dimension: "collection"}
+    "reports[*].regressions": {class: exact, dimension: "collection"}
+    "reports[*].truth_case.expected": {class: exact, dimension: "collection"}
+    "reports[*].truth_case.history": {class: exact, dimension: "collection"}
   "GET /api/correctness/reports/{id}":
-    "links": {class: exact, dimension: "collection", proposed: true}
-    "regressions": {class: exact, dimension: "collection", proposed: true}
-    "truth_case.expected": {class: exact, dimension: "collection", proposed: true}
-    "truth_case.history": {class: exact, dimension: "collection", proposed: true}
+    "links": {class: exact, dimension: "collection"}
+    "regressions": {class: exact, dimension: "collection"}
+    "truth_case.expected": {class: exact, dimension: "collection"}
+    "truth_case.history": {class: exact, dimension: "collection"}
   "GET /api/correctness/truth-cases":
-    "truth_cases": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "truth_cases[*].expected": {class: exact, dimension: "collection", proposed: true}
-    "truth_cases[*].history": {class: exact, dimension: "collection", proposed: true}
+    "truth_cases": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "truth_cases[*].expected": {class: exact, dimension: "collection"}
+    "truth_cases[*].history": {class: exact, dimension: "collection"}
   "GET /api/cost/anomalies":
     "items": {class: exact, dimension: "collection", proposed: true}
     "items[*].delta_usd": {class: exact, dimension: "collection"}
@@ -350,11 +350,11 @@ surfaces:
     "audit": {class: flagged, companion: "audit_known", mode: "known", dimension: "collection", proposed: true}
     "inputs": {class: exact, dimension: "collection", proposed: true}
   "GET /api/disk-scans":
-    "runs": {class: exact, dimension: "collection", proposed: true}
-    "runs[*].counts.gaps": {class: exact, dimension: "collection", proposed: true}
-    "runs[*].counts.not_enabled": {class: exact, dimension: "collection", proposed: true}
-    "runs[*].counts.scanned": {class: exact, dimension: "scan", proposed: true}
-    "runs[*].counts.volumes": {class: exact, dimension: "collection", proposed: true}
+    "runs": {class: exact, dimension: "collection"}
+    "runs[*].counts.gaps": {class: exact, dimension: "collection"}
+    "runs[*].counts.not_enabled": {class: exact, dimension: "collection"}
+    "runs[*].counts.scanned": {class: exact, dimension: "scan"}
+    "runs[*].counts.volumes": {class: exact, dimension: "collection"}
   "GET /api/drift/analyses":
     "analyses": {class: exact, dimension: "collection", proposed: true}
     "analyses[*].changes": {class: flagged, companion: "analyses[*].truncated", mode: "lower_bound", dimension: "collection", proposed: true}
@@ -602,20 +602,20 @@ surfaces:
     "workloads.total": {class: exact, dimension: "collection", proposed: true}
     "workloads.trust_only_roles": {class: exact, dimension: "collection"}
   "GET /api/intel/domains":
-    "domains": {class: exact, dimension: "collection", proposed: true}
+    "domains": {class: exact, dimension: "collection"}
   "GET /api/intel/phishing":
     "candidates": {class: exact, dimension: "collection", proposed: true}
     "candidates[*].ai_confidence": {class: exact, dimension: "collection", proposed: true}
-    "candidates[*].similarity_score": {class: exact, dimension: "collection", proposed: true}
+    "candidates[*].similarity_score": {class: exact, dimension: "collection"}
     "total": {class: exact, dimension: "collection", proposed: true}
   "GET /api/kev/additions":
     "additions": {class: exact, dimension: "collection", proposed: true}
-    "additions[*].open_findings_at_detection": {class: exact, dimension: "collection", proposed: true}
+    "additions[*].open_findings_at_detection": {class: exact, dimension: "collection"}
   "GET /api/keys":
-    "$": {class: exact, dimension: "collection", proposed: true}
-    "[*].allowed_accounts": {class: exact, dimension: "collection", proposed: true}
-    "[*].allowed_skills": {class: exact, dimension: "collection", proposed: true}
-    "[*].allowed_tools": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
+    "[*].allowed_accounts": {class: exact, dimension: "collection"}
+    "[*].allowed_skills": {class: exact, dimension: "collection"}
+    "[*].allowed_tools": {class: exact, dimension: "collection"}
   "GET /api/llm/usage":
     "background_spent_usd": {class: exact, dimension: "collection", proposed: true}
     "default_price_used_for_models": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
@@ -644,39 +644,39 @@ surfaces:
     "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "GET /api/notes":
     "$": {class: exact, dimension: "collection", proposed: true}
-    "[*].audience": {class: exact, dimension: "collection", proposed: true}
-    "[*].cited_by_count": {class: exact, dimension: "collection", proposed: true}
-    "[*].conflicts": {class: exact, dimension: "collection", proposed: true}
-    "[*].evidence": {class: exact, dimension: "collection", proposed: true}
+    "[*].audience": {class: exact, dimension: "collection"}
+    "[*].cited_by_count": {class: exact, dimension: "collection"}
+    "[*].conflicts": {class: exact, dimension: "collection"}
+    "[*].evidence": {class: exact, dimension: "collection"}
   "GET /api/notes/context-repos":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
   "GET /api/notes/gaps":
     "gaps": {class: exact, dimension: "collection", proposed: true}
     "gaps[*].credentials": {class: exact, dimension: "collection", proposed: true}
-    "gaps[*].lookups": {class: exact, dimension: "collection", proposed: true}
-    "gaps[*].suggestion.exceptions": {class: exact, dimension: "collection", proposed: true}
-    "gaps[*].suggestion.matching": {class: exact, dimension: "collection", proposed: true}
-    "gaps[*].suggestion.total": {class: exact, dimension: "collection", proposed: true}
-    "min_credentials": {class: exact, dimension: "collection", proposed: true}
-    "window_days": {class: exact, dimension: "collection", proposed: true}
+    "gaps[*].lookups": {class: exact, dimension: "collection"}
+    "gaps[*].suggestion.exceptions": {class: exact, dimension: "collection"}
+    "gaps[*].suggestion.matching": {class: exact, dimension: "collection"}
+    "gaps[*].suggestion.total": {class: exact, dimension: "collection"}
+    "min_credentials": {class: exact, dimension: "collection"}
+    "window_days": {class: exact, dimension: "collection"}
   "GET /api/notes/suggestions":
     "suggestions": {class: exact, dimension: "collection", proposed: true}
-    "suggestions[*].exceptions": {class: exact, dimension: "collection", proposed: true}
-    "suggestions[*].matching": {class: exact, dimension: "collection", proposed: true}
-    "suggestions[*].total": {class: exact, dimension: "collection", proposed: true}
-    "unread_accounts": {class: exact, dimension: "collection", proposed: true}
+    "suggestions[*].exceptions": {class: exact, dimension: "collection"}
+    "suggestions[*].matching": {class: exact, dimension: "collection"}
+    "suggestions[*].total": {class: exact, dimension: "collection"}
+    "unread_accounts": {class: exact, dimension: "collection"}
   "GET /api/oauth/clients":
-    "items": {class: exact, dimension: "collection", proposed: true}
-    "items[*].live_grants": {class: exact, dimension: "collection", proposed: true}
-    "items[*].pending_requests": {class: exact, dimension: "collection", proposed: true}
-    "items[*].redirect_uris": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: exact, dimension: "collection"}
+    "items[*].live_grants": {class: exact, dimension: "collection"}
+    "items[*].pending_requests": {class: exact, dimension: "collection"}
+    "items[*].redirect_uris": {class: exact, dimension: "collection"}
   "GET /api/oauth/grants":
-    "items": {class: exact, dimension: "collection", proposed: true}
-    "items[*].allowed_accounts": {class: exact, dimension: "collection", proposed: true}
-    "items[*].allowed_tools": {class: exact, dimension: "collection", proposed: true}
-    "items[*].redirect_uris": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: exact, dimension: "collection"}
+    "items[*].allowed_accounts": {class: exact, dimension: "collection"}
+    "items[*].allowed_tools": {class: exact, dimension: "collection"}
+    "items[*].redirect_uris": {class: exact, dimension: "collection"}
   "GET /api/policy":
-    "suggest_threshold": {class: exact, dimension: "collection", proposed: true}
+    "suggest_threshold": {class: exact, dimension: "collection"}
   "GET /api/queue":
     "decisions_read": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "decisions", proposed: true}
     "decisions_total": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "decisions", proposed: true}
@@ -700,47 +700,47 @@ surfaces:
     "proposals": {class: flagged, companion: "proposals_lower_bound", mode: "lower_bound", dimension: "collection", proposed: true}
     "verdicts": {class: flagged, companion: "verdicts_lower_bound", mode: "lower_bound", dimension: "decisions", proposed: true}
   "GET /api/runtime-events/unmatched":
-    "events": {class: exact, dimension: "collection", proposed: true}
-    "events[*].active_days": {class: exact, dimension: "collection", proposed: true}
-    "events[*].active_hour_starts": {class: exact, dimension: "collection", proposed: true}
-    "events[*].active_hours": {class: exact, dimension: "collection", proposed: true}
-    "events[*].latest.dest_port": {class: exact, dimension: "collection", proposed: true}
-    "window_days": {class: exact, dimension: "collection", proposed: true}
+    "events": {class: flagged, companion: "has_more", mode: "lower_bound", dimension: "collection"}
+    "events[*].active_days": {class: exact, dimension: "collection"}
+    "events[*].active_hour_starts": {class: exact, dimension: "collection"}
+    "events[*].active_hours": {class: exact, dimension: "collection"}
+    "events[*].latest.dest_port": {class: exact, dimension: "collection"}
+    "window_days": {class: exact, dimension: "collection"}
   "GET /api/saved-queries":
-    "queries": {class: exact, dimension: "collection", proposed: true}
-    "queries[*].alert_channel_ids": {class: exact, dimension: "collection", proposed: true}
-    "queries[*].last_result_count": {class: exact, dimension: "collection", proposed: true}
+    "queries": {class: exact, dimension: "collection"}
+    "queries[*].alert_channel_ids": {class: exact, dimension: "collection"}
+    "queries[*].last_result_count": {class: exact, dimension: "collection"}
   "GET /api/saved-queries/{id}/runs":
-    "runs": {class: exact, dimension: "collection", proposed: true}
-    "runs[*].edge_count": {class: exact, dimension: "collection", proposed: true}
-    "runs[*].node_count": {class: exact, dimension: "collection", proposed: true}
+    "runs": {class: exact, dimension: "collection"}
+    "runs[*].edge_count": {class: flagged, companion: "runs[*].error", mode: "unknown_reason", dimension: "graph"}
+    "runs[*].node_count": {class: flagged, companion: "runs[*].error", mode: "unknown_reason", dimension: "graph"}
   "GET /api/settings/ownership":
-    "aliases": {class: exact, dimension: "collection", proposed: true}
-    "aliases[*].aliases": {class: exact, dimension: "collection", proposed: true}
-    "env_tag_keys": {class: exact, dimension: "collection", proposed: true}
-    "tag_keys": {class: exact, dimension: "collection", proposed: true}
+    "aliases": {class: exact, dimension: "collection"}
+    "aliases[*].aliases": {class: exact, dimension: "collection"}
+    "env_tag_keys": {class: exact, dimension: "collection"}
+    "tag_keys": {class: exact, dimension: "collection"}
   "GET /api/settings/ownership/suggestions":
-    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "items[*].assets": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "items[*].assets": {class: exact, dimension: "collection"}
   "GET /api/skills":
-    "$": {class: exact, dimension: "collection", proposed: true}
-    "[*].applies_to.asset_types": {class: exact, dimension: "collection", proposed: true}
-    "[*].applies_to.check_ids": {class: exact, dimension: "collection", proposed: true}
-    "[*].applies_to.relations": {class: exact, dimension: "collection", proposed: true}
-    "[*].requires_tools": {class: exact, dimension: "collection", proposed: true}
-    "[*].revision": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
+    "[*].applies_to.asset_types": {class: exact, dimension: "collection"}
+    "[*].applies_to.check_ids": {class: exact, dimension: "collection"}
+    "[*].applies_to.relations": {class: exact, dimension: "collection"}
+    "[*].requires_tools": {class: exact, dimension: "collection"}
+    "[*].revision": {class: exact, dimension: "collection"}
   "GET /api/skills/{name}":
-    "applies_to.asset_types": {class: exact, dimension: "collection", proposed: true}
-    "applies_to.check_ids": {class: exact, dimension: "collection", proposed: true}
-    "applies_to.relations": {class: exact, dimension: "collection", proposed: true}
-    "requires_tools": {class: exact, dimension: "collection", proposed: true}
-    "revision": {class: exact, dimension: "collection", proposed: true}
-    "versions": {class: exact, dimension: "collection", proposed: true}
-    "versions[*].revision": {class: exact, dimension: "collection", proposed: true}
+    "applies_to.asset_types": {class: exact, dimension: "collection"}
+    "applies_to.check_ids": {class: exact, dimension: "collection"}
+    "applies_to.relations": {class: exact, dimension: "collection"}
+    "requires_tools": {class: exact, dimension: "collection"}
+    "revision": {class: exact, dimension: "collection"}
+    "versions": {class: exact, dimension: "collection"}
+    "versions[*].revision": {class: exact, dimension: "collection"}
   "GET /api/suppressions":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
   "GET /api/users":
-    "items": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: exact, dimension: "collection"}
   "mcp get_agent_queue":
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
@@ -951,8 +951,8 @@ surfaces:
     "total": {class: exact, dimension: "collection", proposed: true}
     "unique_resources": {class: exact, dimension: "collection", proposed: true}
   "mcp get_disk_scan_status":
-    "runs": {class: exact, dimension: "collection", proposed: true}
-    "volumes": {class: exact, dimension: "collection", proposed: true}
+    "runs": {class: exact, dimension: "collection"}
+    "volumes": {class: flagged, companion: "reason", mode: "unknown_reason", dimension: "scan"}
   "mcp get_dspm_summary":
     "classes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "classes[*].asserted": {class: exact, dimension: "collection"}
@@ -1165,15 +1165,15 @@ surfaces:
     "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "mcp get_note_gaps":
     "gaps": {class: exact, dimension: "collection", proposed: true}
-    "min_credentials": {class: exact, dimension: "collection", proposed: true}
-    "window_days": {class: exact, dimension: "collection", proposed: true}
+    "min_credentials": {class: exact, dimension: "collection"}
+    "window_days": {class: exact, dimension: "collection"}
   "mcp get_ownership_settings":
-    "aliases": {class: exact, dimension: "collection", proposed: true}
-    "env_tag_keys": {class: exact, dimension: "collection", proposed: true}
-    "suggestions.items": {class: flagged, companion: "suggestions.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "tag_keys": {class: exact, dimension: "collection", proposed: true}
+    "aliases": {class: exact, dimension: "collection"}
+    "env_tag_keys": {class: exact, dimension: "collection"}
+    "suggestions.items": {class: flagged, companion: "suggestions.truncated", mode: "lower_bound", dimension: "collection"}
+    "tag_keys": {class: exact, dimension: "collection"}
   "mcp get_policy":
-    "suggest_threshold": {class: exact, dimension: "collection", proposed: true}
+    "suggest_threshold": {class: exact, dimension: "collection"}
   "mcp get_review_queue":
     "decisions_read": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "decisions", proposed: true}
     "decisions_total": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "decisions", proposed: true}
@@ -1245,14 +1245,14 @@ surfaces:
     "rank_unranked_types": {class: exact, dimension: "collection", proposed: true}
     "rank_window": {class: exact, dimension: "collection", proposed: true}
   "mcp list_connectors":
-    "clusters_total": {class: exact, dimension: "collection", proposed: true}
-    "clusters_uncovered": {class: exact, dimension: "collection", proposed: true}
-    "connectors": {class: exact, dimension: "collection", proposed: true}
-    "count": {class: exact, dimension: "collection", proposed: true}
-    "uncovered_clusters": {class: flagged, companion: "uncovered_clusters_known", mode: "known", dimension: "collection", proposed: true}
+    "clusters_total": {class: flagged, companion: "clusters_truncated", mode: "lower_bound", dimension: "collection"}
+    "clusters_uncovered": {class: flagged, companion: "clusters_truncated", mode: "lower_bound", dimension: "collection"}
+    "connectors": {class: exact, dimension: "collection"}
+    "count": {class: exact, dimension: "collection"}
+    "uncovered_clusters": {class: flagged, companion: "uncovered_clusters_known", mode: "known", dimension: "collection"}
   "mcp list_correctness_reports":
-    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "mcp list_decisions":
     "items": {class: exact, dimension: "collection", proposed: true}
   "mcp list_drift_analyses":
@@ -1281,7 +1281,7 @@ surfaces:
     "examples": {class: exact, dimension: "collection"}
     "examples[*].params": {class: exact, dimension: "collection"}
   "mcp list_intel_domains":
-    "domains": {class: exact, dimension: "collection", proposed: true}
+    "domains": {class: exact, dimension: "collection"}
   "mcp list_kev_additions":
     "additions": {class: exact, dimension: "collection", proposed: true}
   "mcp list_my_proposals":
@@ -1289,29 +1289,29 @@ surfaces:
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
   "mcp list_note_suggestions":
     "suggestions": {class: exact, dimension: "collection", proposed: true}
-    "unread_accounts": {class: exact, dimension: "collection", proposed: true}
+    "unread_accounts": {class: exact, dimension: "collection"}
   "mcp list_notes":
     "count": {class: exact, dimension: "collection", proposed: true}
     "notes": {class: exact, dimension: "collection", proposed: true}
   "mcp list_phishing_candidates":
-    "candidates": {class: exact, dimension: "collection", proposed: true}
-    "total": {class: exact, dimension: "collection", proposed: true}
+    "candidates": {class: flagged, companion: "monitoring", mode: "known", dimension: "collection"}
+    "total": {class: flagged, companion: "monitoring", mode: "known", dimension: "collection"}
   "mcp list_saved_queries":
-    "queries": {class: exact, dimension: "collection", proposed: true}
+    "queries": {class: exact, dimension: "collection"}
   "mcp list_skills":
-    "count": {class: exact, dimension: "collection", proposed: true}
-    "skills": {class: exact, dimension: "collection", proposed: true}
-    "skills[*].applies_to.asset_types": {class: exact, dimension: "collection", proposed: true}
-    "skills[*].applies_to.check_ids": {class: exact, dimension: "collection", proposed: true}
-    "skills[*].applies_to.relations": {class: exact, dimension: "collection", proposed: true}
-    "skills[*].missing_tools": {class: exact, dimension: "collection", proposed: true}
-    "skills[*].requires_tools": {class: exact, dimension: "collection", proposed: true}
+    "count": {class: exact, dimension: "collection"}
+    "skills": {class: exact, dimension: "collection"}
+    "skills[*].applies_to.asset_types": {class: exact, dimension: "collection"}
+    "skills[*].applies_to.check_ids": {class: exact, dimension: "collection"}
+    "skills[*].applies_to.relations": {class: exact, dimension: "collection"}
+    "skills[*].missing_tools": {class: exact, dimension: "collection"}
+    "skills[*].requires_tools": {class: exact, dimension: "collection"}
   "mcp list_suppressions":
-    "count": {class: exact, dimension: "collection", proposed: true}
-    "suppressions": {class: exact, dimension: "collection", proposed: true}
+    "count": {class: exact, dimension: "collection"}
+    "suppressions": {class: exact, dimension: "collection"}
   "mcp list_truth_cases":
-    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "mcp recheck_truth_cases":
     "fail": {class: exact, dimension: "collection", proposed: true}
     "outcomes": {class: exact, dimension: "collection", proposed: true}

@@ -151,82 +151,82 @@ surfaces:
   "GET /api/beliefs/{finding_id}":
     "evidence": {class: exact, dimension: "collection", proposed: true}
   "GET /api/compliance":
-    "clouds": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].connectors": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].excluded_regions": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].stale_connectors": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].stale_connectors[*].partial_streak": {class: exact, dimension: "collection", proposed: true}
-    "controls": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].control.check_ids": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].control.frameworks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].declared_checks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].exceptions": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.by_score_band.*": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.by_severity.*": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.findings": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.unscored": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].intended": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].resources": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_resources": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].intended_resources": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].stale_clouds": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].asset_ids": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].assets": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].evidence_keys": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].regions": {class: exact, dimension: "collection", proposed: true}
-    "failing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].failing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].not_assessed": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].out_of_scope": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].partial": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].passing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].total": {class: exact, dimension: "collection", proposed: true}
-    "not_assessed": {class: exact, dimension: "collection", proposed: true}
-    "out_of_scope": {class: exact, dimension: "collection", proposed: true}
-    "partial": {class: exact, dimension: "collection", proposed: true}
-    "passing": {class: exact, dimension: "collection", proposed: true}
-    "total": {class: exact, dimension: "collection", proposed: true}
+    "clouds": {class: exact, dimension: "collection"}
+    "clouds[*].connectors": {class: exact, dimension: "collection"}
+    "clouds[*].excluded_regions": {class: exact, dimension: "collection"}
+    "clouds[*].stale_connectors": {class: exact, dimension: "collection"}
+    "clouds[*].stale_connectors[*].partial_streak": {class: exact, dimension: "collection"}
+    "controls": {class: exact, dimension: "collection"}
+    "controls[*].control.check_ids": {class: exact, dimension: "collection"}
+    "controls[*].control.frameworks": {class: exact, dimension: "collection"}
+    "controls[*].declared_checks": {class: exact, dimension: "collection"}
+    "controls[*].exceptions": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.by_score_band.*": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.by_severity.*": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.findings": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.unscored": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].intended": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].resources": {class: exact, dimension: "collection"}
+    "controls[*].failing_resources": {class: exact, dimension: "collection"}
+    "controls[*].intended_resources": {class: exact, dimension: "collection"}
+    "controls[*].stale_clouds": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks[*].asset_ids": {class: exempt, dimension: "collection", reason: "a sample by contract: up to MaxUnassessedAssetIDs (10) ids, sorted; the count is unassessed_checks[*].assets"}
+    "controls[*].unassessed_checks[*].assets": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks[*].evidence_keys": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks[*].regions": {class: exact, dimension: "collection"}
+    "failing": {class: exact, dimension: "collection"}
+    "frameworks": {class: exact, dimension: "collection"}
+    "frameworks[*].failing": {class: exact, dimension: "collection"}
+    "frameworks[*].not_assessed": {class: exact, dimension: "collection"}
+    "frameworks[*].out_of_scope": {class: exact, dimension: "collection"}
+    "frameworks[*].partial": {class: exact, dimension: "collection"}
+    "frameworks[*].passing": {class: exact, dimension: "collection"}
+    "frameworks[*].total": {class: exact, dimension: "collection"}
+    "not_assessed": {class: exact, dimension: "collection"}
+    "out_of_scope": {class: exact, dimension: "collection"}
+    "partial": {class: exact, dimension: "collection"}
+    "passing": {class: exact, dimension: "collection"}
+    "total": {class: exact, dimension: "collection"}
   "GET /api/compliance/controls/{id}/resources":
-    "check.graded.by_score_band.*": {class: exact, dimension: "collection", proposed: true}
-    "check.graded.by_severity.*": {class: exact, dimension: "collection", proposed: true}
-    "check.graded.findings": {class: exact, dimension: "collection", proposed: true}
-    "check.graded.unscored": {class: exact, dimension: "collection", proposed: true}
-    "check.intended": {class: exact, dimension: "collection", proposed: true}
-    "check.resources": {class: exact, dimension: "collection", proposed: true}
-    "items": {class: exact, dimension: "collection", proposed: true}
-    "items[*].evidence": {class: exact, dimension: "collection", proposed: true}
+    "check.graded.by_score_band.*": {class: exact, dimension: "collection"}
+    "check.graded.by_severity.*": {class: exact, dimension: "collection"}
+    "check.graded.findings": {class: exact, dimension: "collection"}
+    "check.graded.unscored": {class: exact, dimension: "collection"}
+    "check.intended": {class: exact, dimension: "collection"}
+    "check.resources": {class: exact, dimension: "collection"}
+    "items": {class: exact, dimension: "collection"}
+    "items[*].evidence": {class: flagged, companion: "items[*].asset_known", mode: "known", dimension: "inventory"}
     "items[*].score": {class: exact, dimension: "collection", proposed: true}
   "GET /api/compliance/frameworks":
-    "frameworks": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].failing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].manual": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].passing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].total": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].unknown": {class: exact, dimension: "collection", proposed: true}
+    "frameworks": {class: exact, dimension: "collection"}
+    "frameworks[*].failing": {class: exact, dimension: "collection"}
+    "frameworks[*].manual": {class: exact, dimension: "collection"}
+    "frameworks[*].passing": {class: exact, dimension: "collection"}
+    "frameworks[*].total": {class: exact, dimension: "collection"}
+    "frameworks[*].unknown": {class: exact, dimension: "collection"}
   "GET /api/compliance/frameworks/{id}":
-    "clouds": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].connectors": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].excluded_regions": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].stale_connectors": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].stale_connectors[*].partial_streak": {class: exact, dimension: "collection", proposed: true}
-    "failing": {class: exact, dimension: "collection", proposed: true}
-    "manual": {class: exact, dimension: "collection", proposed: true}
-    "passing": {class: exact, dimension: "collection", proposed: true}
-    "requirements": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].check_ids": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].controls": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].declared_checks": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].evidence_gaps": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].failing_checks": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].gaps": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].out_of_scope": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].unevaluated_checks": {class: exact, dimension: "collection", proposed: true}
-    "requirements[*].unjoined_source_checks": {class: exact, dimension: "collection", proposed: true}
-    "total": {class: exact, dimension: "collection", proposed: true}
-    "unknown": {class: exact, dimension: "collection", proposed: true}
+    "clouds": {class: exact, dimension: "collection"}
+    "clouds[*].connectors": {class: exact, dimension: "collection"}
+    "clouds[*].excluded_regions": {class: exact, dimension: "collection"}
+    "clouds[*].stale_connectors": {class: exact, dimension: "collection"}
+    "clouds[*].stale_connectors[*].partial_streak": {class: exact, dimension: "collection"}
+    "failing": {class: exact, dimension: "collection"}
+    "manual": {class: exact, dimension: "collection"}
+    "passing": {class: exact, dimension: "collection"}
+    "requirements": {class: exact, dimension: "collection"}
+    "requirements[*].check_ids": {class: exact, dimension: "collection"}
+    "requirements[*].controls": {class: exact, dimension: "collection"}
+    "requirements[*].declared_checks": {class: exact, dimension: "collection"}
+    "requirements[*].evidence_gaps": {class: exact, dimension: "collection"}
+    "requirements[*].failing_checks": {class: exact, dimension: "collection"}
+    "requirements[*].gaps": {class: exact, dimension: "collection"}
+    "requirements[*].out_of_scope": {class: exact, dimension: "collection"}
+    "requirements[*].unevaluated_checks": {class: exact, dimension: "collection"}
+    "requirements[*].unjoined_source_checks": {class: exact, dimension: "collection"}
+    "total": {class: exact, dimension: "collection"}
+    "unknown": {class: exact, dimension: "collection"}
   "GET /api/connectors":
     "$": {class: exact, dimension: "collection", proposed: true}
     "[*].excluded_regions": {class: exact, dimension: "collection", proposed: true}
@@ -855,43 +855,43 @@ surfaces:
     "summary.total": {class: exact, dimension: "collection", proposed: true}
     "total": {class: exact, dimension: "collection", proposed: true}
   "mcp get_compliance":
-    "clouds": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].connectors": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].excluded_regions": {class: exact, dimension: "collection", proposed: true}
-    "clouds[*].stale_connectors": {class: exact, dimension: "collection", proposed: true}
-    "controls": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].control.check_ids": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].control.frameworks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].declared_checks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].exceptions": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.by_score_band.monitor": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.by_severity.critical": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.findings": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].graded.unscored": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].intended": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_checks[*].resources": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].failing_resources": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].intended_resources": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].stale_clouds": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].asset_ids": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].assets": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].evidence_keys": {class: exact, dimension: "collection", proposed: true}
-    "controls[*].unassessed_checks[*].regions": {class: exact, dimension: "collection", proposed: true}
-    "failing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].failing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].not_assessed": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].out_of_scope": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].partial": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].passing": {class: exact, dimension: "collection", proposed: true}
-    "frameworks[*].total": {class: exact, dimension: "collection", proposed: true}
-    "not_assessed": {class: exact, dimension: "collection", proposed: true}
-    "out_of_scope": {class: exact, dimension: "collection", proposed: true}
-    "partial": {class: exact, dimension: "collection", proposed: true}
-    "passing": {class: exact, dimension: "collection", proposed: true}
-    "total": {class: exact, dimension: "collection", proposed: true}
+    "clouds": {class: exact, dimension: "collection"}
+    "clouds[*].connectors": {class: exact, dimension: "collection"}
+    "clouds[*].excluded_regions": {class: exact, dimension: "collection"}
+    "clouds[*].stale_connectors": {class: exact, dimension: "collection"}
+    "controls": {class: exact, dimension: "collection"}
+    "controls[*].control.check_ids": {class: exact, dimension: "collection"}
+    "controls[*].control.frameworks": {class: exact, dimension: "collection"}
+    "controls[*].declared_checks": {class: exact, dimension: "collection"}
+    "controls[*].exceptions": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.by_score_band.monitor": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.by_severity.critical": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.findings": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].graded.unscored": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].intended": {class: exact, dimension: "collection"}
+    "controls[*].failing_checks[*].resources": {class: exact, dimension: "collection"}
+    "controls[*].failing_resources": {class: exact, dimension: "collection"}
+    "controls[*].intended_resources": {class: exact, dimension: "collection"}
+    "controls[*].stale_clouds": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks[*].asset_ids": {class: exempt, dimension: "collection", reason: "a sample by contract: up to MaxUnassessedAssetIDs (10) ids, sorted; the count is unassessed_checks[*].assets"}
+    "controls[*].unassessed_checks[*].assets": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks[*].evidence_keys": {class: exact, dimension: "collection"}
+    "controls[*].unassessed_checks[*].regions": {class: exact, dimension: "collection"}
+    "failing": {class: exact, dimension: "collection"}
+    "frameworks": {class: exact, dimension: "collection"}
+    "frameworks[*].failing": {class: exact, dimension: "collection"}
+    "frameworks[*].not_assessed": {class: exact, dimension: "collection"}
+    "frameworks[*].out_of_scope": {class: exact, dimension: "collection"}
+    "frameworks[*].partial": {class: exact, dimension: "collection"}
+    "frameworks[*].passing": {class: exact, dimension: "collection"}
+    "frameworks[*].total": {class: exact, dimension: "collection"}
+    "not_assessed": {class: exact, dimension: "collection"}
+    "out_of_scope": {class: exact, dimension: "collection"}
+    "partial": {class: exact, dimension: "collection"}
+    "passing": {class: exact, dimension: "collection"}
+    "total": {class: exact, dimension: "collection"}
   "mcp get_cost_security_anomalies":
     "accounts": {class: exact, dimension: "collection", proposed: true}
     "accounts_evaluated": {class: exact, dimension: "collection", proposed: true}

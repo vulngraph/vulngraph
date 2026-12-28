@@ -147,3 +147,8 @@ subjects:
     degraded: [graph]
     twin_reason: A sink has no clean twin; the walk out of any sink stops at it.
     oracle: [sink_out_edges_unmeasured]
+  - id: rhel9_host
+    asset: i-0acme0000000rhel9
+    kind: ec2_instance
+    twin: kernel_host_twin
+    oracle: [recorded_advisories]

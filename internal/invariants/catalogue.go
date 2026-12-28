@@ -81,8 +81,11 @@ const (
 	CallerSession         = "session"
 	CallerKey             = "api_key"
 	CallerAccountKey      = "account_key"
-	SurfaceMCPPrefix      = "mcp "
-	SurfaceGETPrefix      = "GET "
+	// CallerUnlimited is the session and the unlimited key: the callers that
+	// see the whole estate, so must agree with REST exactly.
+	CallerUnlimited  = "unlimited"
+	SurfaceMCPPrefix = "mcp "
+	SurfaceGETPrefix = "GET "
 )
 
 // DefaultParityIgnore are left out of every generated row's comparison: they

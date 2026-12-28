@@ -61,8 +61,11 @@ arrives without saying how it reads when its input is missing.
    admits itself, an ECS service whose execution role is not collected, and an all-ports-open
    group with no members. `manifest.yaml` names each subject's degraded dimensions, the fields
    that must not read as measured, its twin and its named facts. Pending decisions are seeded
-   through the reasoning cache's write API, never raw SQL. Advisory records are synthetic and
-   labelled so (`DEBIAN-CVE-2099-*`).
+   through the reasoning cache's write API, never raw SQL. The kernel's advisory records are
+   synthetic and labelled so (`DEBIAN-CVE-2099-*`); every other package version the estate runs
+   (the Debian 12 and 11 images, a RHEL 9 host) is answered from the recorded OSV corpus
+   (`internal/invariants/corpus`, real Debian and Red Hat advisories), and a version neither
+   holds is answered as having none and counted.
 
 5. **Sweeps are real and quiescence is a condition.** Connectors are created and synced through
    `POST /api/connectors` and `POST /api/connectors/{id}/sync`, with `SYNC_INTERVAL` far out.

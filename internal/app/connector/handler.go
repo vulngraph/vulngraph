@@ -76,7 +76,12 @@ type ConnectorResponse struct {
 	ScopeReads        []ScopeReadResponse `json:"scope_reads,omitempty"`
 	ScopeReadsTotal   int                 `json:"scope_reads_total,omitempty"`
 	ScopeReadsUnknown bool                `json:"scope_reads_unknown,omitempty"`
-	Mode              string              `json:"mode"` // "read_only" | "read_write"
+	// AccountID is the AWS account an enabled AWS connector reads, on the
+	// list; AccountUnknown says it could not be resolved, which is not the
+	// same as none.
+	AccountID      string `json:"account_id,omitempty"`
+	AccountUnknown bool   `json:"account_unknown,omitempty"`
+	Mode           string `json:"mode"` // "read_only" | "read_write"
 	// DiskScanMode is the agentless disk-scan opt-in: "off" (the default),
 	// "existing_snapshots" or "create_snapshots".
 	DiskScanMode string `json:"disk_scan_mode"`
@@ -144,13 +149,19 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if readsErr != nil {
 		log.FromContext(r.Context()).Warn().Err(readsErr).Msg("list connectors: scope reads unreadable")
 	}
-	writeJSON(r.Context(), w, http.StatusOK, ListResponses(cs, reads, readsErr))
+	accounts, accErr := h.svc.AccountsByConnector(r.Context())
+	if accErr != nil {
+		log.FromContext(r.Context()).Warn().Err(accErr).Msg("list connectors: accounts unreadable")
+	}
+	writeJSON(r.Context(), w, http.StatusOK, ListResponses(cs, reads, readsErr, accounts, accErr))
 }
 
 // ListResponses shapes the connector list as GET /api/connectors returns it,
-// each connector with its oldest scope reads; readsErr marks them unknown.
-// MCP list_connectors returns the same rows.
-func ListResponses(cs []Connector, reads map[string]ScopeReads, readsErr error) []ConnectorResponse {
+// each connector with its oldest scope reads (readsErr marks them unknown)
+// and, for an enabled AWS connector, the account it reads (accountsErr, or
+// no account resolved, marks it unknown). MCP list_connectors returns the
+// same rows.
+func ListResponses(cs []Connector, reads map[string]ScopeReads, readsErr error, accounts map[string]string, accountsErr error) []ConnectorResponse {
 	out := make([]ConnectorResponse, len(cs))
 	for i, c := range cs {
 		out[i] = ToResponse(c)
@@ -159,6 +170,12 @@ func ListResponses(cs []Connector, reads map[string]ScopeReads, readsErr error) 
 		for _, sr := range reads[c.ID].Oldest {
 			out[i].ScopeReads = append(out[i].ScopeReads, ScopeReadResponse(sr))
 		}
+		if accountsErr == nil {
+			out[i].AccountID = accounts[c.ID]
+		}
+		// An enabled AWS connector reads one account: none resolved, whether
+		// the lookup failed or its config names none, is unknown, not absent.
+		out[i].AccountUnknown = c.Type == TypeAWS && c.Enabled && out[i].AccountID == ""
 	}
 	return out
 }

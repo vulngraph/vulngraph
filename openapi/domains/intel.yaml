@@ -76,12 +76,14 @@ components:
               application/json:
                 schema:
                   type: object
-                  required: [candidates, total]
+                  required: [monitoring, candidates, total]
                   properties:
                     candidates:
                       type: array
                       items: { $ref: '#/components/schemas/PhishingCandidate' }
                     total: { type: integer, minimum: 0 }
+                    monitoring: { type: boolean, description: 'Whether phishing monitoring runs: false when no domain is monitored, so the CT-log scan has nothing to match and total 0 is not "no phishing domains".' }
+                    monitoring_reason: { type: string, description: 'Present when monitoring is false: why it is not running.' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
 

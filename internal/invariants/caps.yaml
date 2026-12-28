@@ -34,6 +34,17 @@ caps:
         over: unknown
         reason: advisory_check.reason
         count: advisory_check.packages
+        lower_bound: advisory_check.packages_lower_bound
+      - call: {call: "mcp get_asset_context", args: {asset_id: "{id}"}, path: "asset"}
+        flag: advisory_check.state
+        over: unknown
+        count: advisory_check.packages
+        lower_bound: advisory_check.packages_lower_bound
+      - call: {call: "mcp investigate_resource", args: {identifier: "{id}"}, path: "asset"}
+        flag: advisory_check.state
+        over: unknown
+        count: advisory_check.packages
+        lower_bound: advisory_check.packages_lower_bound
       - call: {call: "GET /api/assets/{id}", path: "$"}
         flag: risk_known
         over: "false"

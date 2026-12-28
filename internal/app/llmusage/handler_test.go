@@ -62,3 +62,10 @@ func TestHandlerSummary_BadMonthIs400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
 }
+
+// GET /api/llm/usage states whether a monthly budget is set, as get_llm_usage
+// does: monthly_budget_usd 0 is unlimited, never nothing left.
+func TestNewSummaryResponse_StatesWhetherABudgetIsSet(t *testing.T) {
+	require.False(t, NewSummaryResponse(Summary{}).MonthlyBudgetConfigured)
+	require.True(t, NewSummaryResponse(Summary{Budget: Budget{MonthlyMicroUSD: 1}}).MonthlyBudgetConfigured)
+}

@@ -345,6 +345,10 @@
    "Type": "number"
   },
   {
+   "Path": "asset.advisory_check.packages_lower_bound",
+   "Type": "boolean"
+  },
+  {
    "Path": "asset.advisory_check.reason",
    "Type": "string"
   },
@@ -950,6 +954,14 @@
   },
   {
    "Path": "package_findings.by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.high",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.low",
    "Type": "number"
   },
   {
@@ -3285,6 +3297,10 @@
    "Type": "string"
   },
   {
+   "Path": "supersession_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "suppression_known",
    "Type": "boolean"
   },
@@ -4427,6 +4443,10 @@
    "Type": "string"
   },
   {
+   "Path": "next_scan_cursor",
+   "Type": "string"
+  },
+  {
    "Path": "response_truncated",
    "Type": "object"
   },
@@ -4503,6 +4523,10 @@
   {
    "Path": "asset.advisory_check.packages",
    "Type": "number"
+  },
+  {
+   "Path": "asset.advisory_check.packages_lower_bound",
+   "Type": "boolean"
   },
   {
    "Path": "asset.advisory_check.reason",
@@ -5097,6 +5121,14 @@
    "Type": "number"
   },
   {
+   "Path": "findings_count_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings_count_at_least_reason",
+   "Type": "string"
+  },
+  {
    "Path": "findings_known",
    "Type": "boolean"
   },
@@ -5130,6 +5162,14 @@
   },
   {
    "Path": "package_findings.by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.high",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.low",
    "Type": "number"
   },
   {
@@ -5687,6 +5727,18 @@
    "Type": "boolean"
   },
   {
+   "Path": "items[*].risk_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].risk_lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*].risk_lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
    "Path": "items[*].risk_unknown_reason",
    "Type": "string"
   },
@@ -6027,6 +6079,10 @@
   {
    "Path": "truncated",
    "Type": "boolean"
+  },
+  {
+   "Path": "unknown_account",
+   "Type": "number"
   }
  ],
  "list_drift_mutes": [

@@ -35,7 +35,7 @@ func TestParityCoversEveryAsGETTool(t *testing.T) {
 		require.NotContainsf(t, rows, r.ID, "duplicate parity row %s", r.ID)
 		rows[r.ID] = r
 		require.Containsf(t, []string{RelEq, RelSetEq, RelSubset, RelEqUnlessLowerBound, RelRelational}, r.Rel, "row %s", r.ID)
-		require.Containsf(t, []string{CallerAll, CallerSession, CallerKey, CallerAccountKey}, r.Caller, "row %s", r.ID)
+		require.Containsf(t, []string{CallerAll, CallerUnlimited, CallerSession, CallerKey, CallerAccountKey}, r.Caller, "row %s", r.ID)
 		if r.Rel == RelRelational {
 			require.NotEmptyf(t, r.Check, "relational row %s names no check", r.ID)
 		} else {
@@ -70,7 +70,7 @@ func TestParityCoversEveryAsGETTool(t *testing.T) {
 			if ok {
 				// A reviewer may give a generated row the arguments both sides
 				// need (a required id, the same filter); -update keeps them.
-				row.A, row.B, row.Ignore = got.A, got.B, got.Ignore
+				row.A, row.B, row.Ignore, row.Note = got.A, got.B, got.Ignore, got.Note
 			}
 			generated = append(generated, row)
 			switch {
@@ -129,7 +129,11 @@ func generatedRows(rows []ParityRow) string {
 		for i, k := range r.ArgGaps {
 			gaps[i] = q(k)
 		}
-		fmt.Fprintf(&b, "     ignore: [%s], arg_gaps: [%s]}\n", strings.Join(ignore, ", "), strings.Join(gaps, ", "))
+		note := ""
+		if r.Note != "" {
+			note = ",\n     note: " + q(r.Note)
+		}
+		fmt.Fprintf(&b, "     ignore: [%s], arg_gaps: [%s]%s}\n", strings.Join(ignore, ", "), strings.Join(gaps, ", "), note)
 	}
 	return b.String()
 }

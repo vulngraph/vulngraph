@@ -36,7 +36,7 @@ surfaces:
   "GET /api/assets":
     "items": {class: exact, dimension: "collection", proposed: true}
     "items[*].advisory_check.not_checked": {class: flagged, companion: "items[*].advisory_check.not_checked_lower_bound", mode: "lower_bound", dimension: "advisory", proposed: true}
-    "items[*].advisory_check.packages": {class: exact, dimension: "inventory", proposed: true}
+    "items[*].advisory_check.packages": {class: flagged, companion: "items[*].advisory_check.packages_lower_bound", mode: "lower_bound", dimension: "inventory"}
     "items[*].finding_count": {class: exact, dimension: "collection", proposed: true}
     "items[*].footprint.hosts": {class: flagged, companion: "items[*].footprint.unknown_reason", mode: "unknown_reason", dimension: "collection", proposed: true}
     "items[*].footprint.images": {class: flagged, companion: "items[*].footprint.unknown_reason", mode: "unknown_reason", dimension: "collection", proposed: true}
@@ -84,7 +84,7 @@ surfaces:
     "values[*].count": {class: exact, dimension: "collection", proposed: true}
   "GET /api/assets/{id}":
     "advisory_check.not_checked": {class: flagged, companion: "advisory_check.not_checked_lower_bound", mode: "lower_bound", dimension: "advisory", proposed: true}
-    "advisory_check.packages": {class: exact, dimension: "inventory", proposed: true}
+    "advisory_check.packages": {class: flagged, companion: "advisory_check.packages_lower_bound", mode: "lower_bound", dimension: "inventory"}
     "finding_count": {class: exact, dimension: "collection", proposed: true}
     "graph_base_score": {class: exact, dimension: "collection", proposed: true}
     "internet_reach.hops": {class: exact, dimension: "graph", proposed: true}
@@ -94,7 +94,7 @@ surfaces:
   "GET /api/assets/{id}/blast-radius":
     "assets": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
     "assets[*].advisory_check.not_checked": {class: flagged, companion: "assets[*].advisory_check.not_checked_lower_bound", mode: "lower_bound", dimension: "advisory", proposed: true}
-    "assets[*].advisory_check.packages": {class: exact, dimension: "inventory", proposed: true}
+    "assets[*].advisory_check.packages": {class: flagged, companion: "assets[*].advisory_check.packages_lower_bound", mode: "lower_bound", dimension: "inventory"}
     "assets[*].finding_count": {class: exact, dimension: "collection", proposed: true}
     "assets[*].graph_base_score": {class: exact, dimension: "collection", proposed: true}
     "assets[*].internet_reach.hops": {class: exact, dimension: "graph", proposed: true}
@@ -103,7 +103,7 @@ surfaces:
     "assets[*].risk_lower_bound_reasons": {class: exact, dimension: "collection", proposed: true}
     "edges": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
     "max_depth": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "reachable": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "graph", proposed: true}
+    "reachable": {class: flagged, companion: "lower_bound", mode: "lower_bound", dimension: "graph"}
     "sentinels": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
     "via_pods": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
   "GET /api/assets/{id}/changes":
@@ -504,6 +504,8 @@ surfaces:
     "repository_lineage.workloads_observed": {class: exact, dimension: "collection", proposed: true}
     "repository_lineage.workloads_running": {class: exact, dimension: "collection", proposed: true}
     "score": {class: exact, dimension: "collection", proposed: true}
+    "superseded_by": {class: exact, dimension: "collection", proposed: true}
+    "supersedes": {class: exact, dimension: "collection", proposed: true}
     "where.blast.links": {class: exact, dimension: "graph", proposed: true}
     "where.environment.links": {class: exact, dimension: "collection", proposed: true}
     "where.exposure.links": {class: exact, dimension: "collection", proposed: true}
@@ -764,7 +766,7 @@ surfaces:
     "identifiers[*].matches": {class: exact, dimension: "collection", proposed: true}
     "omitted_assets": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
   "mcp get_asset_context":
-    "asset.advisory_check.packages": {class: exact, dimension: "inventory", proposed: true}
+    "asset.advisory_check.packages": {class: flagged, companion: "asset.advisory_check.packages_lower_bound", mode: "lower_bound", dimension: "inventory"}
     "asset.finding_count": {class: exact, dimension: "collection", proposed: true}
     "asset.graph_base_score": {class: exact, dimension: "collection", proposed: true}
     "asset.internet_reach.hops": {class: exact, dimension: "graph", proposed: true}
@@ -789,6 +791,8 @@ surfaces:
     "locations.other_runner_count": {class: flagged, companion: "locations.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
     "locations.running_image_count": {class: flagged, companion: "locations.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
     "package_findings.by_severity.critical": {class: exact, dimension: "inventory", proposed: true}
+    "package_findings.by_severity.high": {class: exact, dimension: "inventory", proposed: true}
+    "package_findings.by_severity.low": {class: exact, dimension: "inventory", proposed: true}
     "package_findings.by_severity.medium": {class: exact, dimension: "inventory", proposed: true}
     "package_findings.known_exploited_count": {class: exact, dimension: "inventory", proposed: true}
     "package_findings.lower_bound_reasons": {class: exact, dimension: "inventory", proposed: true}
@@ -1197,7 +1201,7 @@ surfaces:
     "total": {class: flagged, companion: "total_lower_bound", mode: "lower_bound", dimension: "collection", proposed: true}
     "verdicts": {class: flagged, companion: "verdicts_lower_bound", mode: "lower_bound", dimension: "decisions", proposed: true}
   "mcp investigate_resource":
-    "asset.advisory_check.packages": {class: exact, dimension: "inventory", proposed: true}
+    "asset.advisory_check.packages": {class: flagged, companion: "asset.advisory_check.packages_lower_bound", mode: "lower_bound", dimension: "inventory"}
     "asset.finding_count": {class: exact, dimension: "collection", proposed: true}
     "asset.graph_base_score": {class: exact, dimension: "collection", proposed: true}
     "asset.internet_reach.hops": {class: exact, dimension: "graph", proposed: true}
@@ -1210,6 +1214,8 @@ surfaces:
     "findings_count": {class: exact, dimension: "collection", proposed: true}
     "notes": {class: flagged, companion: "notes_known", mode: "known", dimension: "collection", proposed: true}
     "package_findings.by_severity.critical": {class: exact, dimension: "inventory", proposed: true}
+    "package_findings.by_severity.high": {class: exact, dimension: "inventory", proposed: true}
+    "package_findings.by_severity.low": {class: exact, dimension: "inventory", proposed: true}
     "package_findings.by_severity.medium": {class: exact, dimension: "inventory", proposed: true}
     "package_findings.known_exploited_count": {class: exact, dimension: "inventory", proposed: true}
     "package_findings.lower_bound_reasons": {class: exact, dimension: "inventory", proposed: true}
@@ -1239,6 +1245,7 @@ surfaces:
     "items[*].graph_base_score": {class: exact, dimension: "collection", proposed: true}
     "items[*].max_score": {class: exact, dimension: "collection", proposed: true}
     "items[*].own_finding_count": {class: exact, dimension: "collection", proposed: true}
+    "items[*].risk_lower_bound_reasons": {class: exact, dimension: "collection", proposed: true}
     "items[*].why.issues": {class: exact, dimension: "collection", proposed: true}
     "items[*].why.must_fix_count": {class: exact, dimension: "collection", proposed: true}
     "items[*].why.score": {class: exact, dimension: "collection", proposed: true}
@@ -1262,6 +1269,7 @@ surfaces:
     "events[*].findings_count": {class: exact, dimension: "collection", proposed: true}
     "events[*].max_score": {class: exact, dimension: "collection", proposed: true}
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
+    "unknown_account": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
   "mcp list_drift_mutes":
     "mutes": {class: exact, dimension: "collection", proposed: true}
   "mcp list_finding_clusters":

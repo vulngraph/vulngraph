@@ -13634,8 +13634,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestListConnectors_ScopeReadsAndAccounts", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_cloud.go",
-		Old:  "\tresp := connector.ListResponses(all, reads, readsErr)\n",
-		New:  "\tresp := connector.ListResponses(all, reads, readsErr)[:0:0]\n\tresp = append(resp, connector.ListResponses(all, nil, nil)...)\n",
+		Old:  "\trows := connector.ListResponses(all, reads, readsErr, byConnector, accErr)\n",
+		New:  "\t_, _ = reads, readsErr\n\trows := connector.ListResponses(all, nil, nil, byConnector, accErr)\n",
 		Why:  "list_connectors leaves out the scope reads GET /api/connectors carries, so an agent cannot see which region or repository a partial connector last read",
 	},
 	{
@@ -13689,9 +13689,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestListConnectors_ScopeReadsAndAccounts", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/tools_cloud.go",
-		Old:  "all[i].Enabled && rows[i].AccountID == \"\"\n",
-		New:  "all[i].Enabled && accErr != nil\n",
+		File: "internal/app/connector/handler.go",
+		Old:  "c.Enabled && out[i].AccountID == \"\"\n",
+		New:  "c.Enabled && accountsErr != nil\n",
 		Why:  "an enabled AWS connector with no resolved account reads as having none instead of unknown",
 	},
 	{

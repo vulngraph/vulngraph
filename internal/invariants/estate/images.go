@@ -21,8 +21,9 @@ const (
 	DigestPartial  = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 )
 
-// SharedZlib is the zlib version both Debian images install. Its advisory
-// affects Debian 12 only, so a match across releases is a cross-image leak.
+// SharedZlib is the zlib version both Debian images install. The corpus
+// records its Debian 12 advisories; Debian 11 has none at it, so a match
+// across releases is a cross-image leak.
 const SharedZlib = "1:1.2.13.dfsg-1"
 
 func dpkg(pkgs ...[3]string) string {

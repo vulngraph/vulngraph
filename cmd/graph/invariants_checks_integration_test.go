@@ -78,9 +78,9 @@ func (h *harness) checkParity(t *testing.T, ctx context.Context) {
 			continue
 		}
 		callers := []string{row.Caller}
-		if row.Caller == invariants.CallerAll {
+		if row.Caller == invariants.CallerAll || row.Caller == invariants.CallerUnlimited {
 			callers = []string{invariants.CallerSession, invariants.CallerKey}
-			if !row.Generated {
+			if !row.Generated && row.Caller == invariants.CallerAll {
 				callers = append(callers, invariants.CallerAccountKey)
 			}
 		}
@@ -210,14 +210,14 @@ func (h *harness) relational() map[string]func(context.Context) string {
 					details = append(details, id+": "+err.Error())
 					continue
 				}
-				for _, k := range []string{"own_finding_count", "finding_count"} {
-					// A count only one side carries has nothing to agree with.
-					if item[k] == nil || at(page, k) == nil {
-						continue
-					}
-					if fmt.Sprint(item[k]) != fmt.Sprint(at(page, k)) {
-						details = append(details, fmt.Sprintf("%s %s: list %v, page %v", id, k, item[k], at(page, k)))
-					}
+				// The image's own findings are on both. finding_count is
+				// compared only where both sides say it is measured: a list row
+				// does not roll an image's packages in (risk_known false).
+				if fmt.Sprint(item["own_finding_count"]) != fmt.Sprint(at(page, "own_finding_count")) {
+					details = append(details, fmt.Sprintf("%s own_finding_count: list %v, page %v", id, item["own_finding_count"], at(page, "own_finding_count")))
+				}
+				if item["risk_known"] == true && at(page, "risk_known") == true && fmt.Sprint(item["finding_count"]) != fmt.Sprint(at(page, "finding_count")) {
+					details = append(details, fmt.Sprintf("%s finding_count: list %v, page %v", id, item["finding_count"], at(page, "finding_count")))
 				}
 			}
 			return strings.Join(details, "; ")
@@ -256,8 +256,75 @@ func (h *harness) relational() map[string]func(context.Context) string {
 			}
 			return strings.Join(details, "; ")
 		},
-		"limit_bounds_list": func(ctx context.Context) string { return h.limitsBound(ctx) },
+		"limit_bounds_list":            func(ctx context.Context) string { return h.limitsBound(ctx) },
+		"scoped_drift_unknown_account": h.scopedDriftUnknownAccount,
+		"queue_verdicts_match_summary": func(ctx context.Context) string {
+			doc, err := h.mcp(ctx, h.callers[invariants.CallerKey], "get_review_queue", map[string]any{"limit": 200})
+			if err != nil {
+				return err.Error()
+			}
+			sum, err := h.read(ctx, s, invariants.Call{Call: "GET /api/queue/summary"})
+			if err != nil {
+				return err.Error()
+			}
+			var details []string
+			for _, k := range []string{"verdicts", "verdicts_lower_bound"} {
+				if at(doc, k) == nil || fmt.Sprint(at(doc, k)) != fmt.Sprint(at(sum, k)) {
+					details = append(details, fmt.Sprintf("%s: get_review_queue %v, GET /api/queue/summary %v", k, at(doc, k), at(sum, k)))
+				}
+			}
+			return strings.Join(details, "; ")
+		},
 	}
+}
+
+// scopedDriftUnknownAccount: the changes with no account (GitHub's), which a
+// key limited to one account is not shown, are counted in unknown_account on
+// every drift surface it reads, as many as REST holds.
+func (h *harness) scopedDriftUnknownAccount(ctx context.Context) string {
+	s, scoped := h.callers[invariants.CallerSession], h.callers[invariants.CallerAccountKey]
+	view, err := h.read(ctx, s, invariants.Call{Call: "GET /api/drift/view?since=24h"})
+	if err != nil {
+		return err.Error()
+	}
+	accountless := -1.0
+	for _, m := range invariants.Resolve(view, "facets.accounts[*]") {
+		if f, _ := m.Value.(map[string]any); f["value"] == "" {
+			accountless, _ = f["count"].(float64)
+		}
+	}
+	events, err := h.read(ctx, s, invariants.Call{Call: "GET /api/drift/events?since=24h&limit=500"})
+	if err != nil {
+		return err.Error()
+	}
+	listedAccountless := 0.0
+	for _, m := range invariants.Resolve(events, "events[*]") {
+		if e, _ := m.Value.(map[string]any); e["account_id"] == nil || e["account_id"] == "" {
+			listedAccountless++
+		}
+	}
+	if accountless <= 0 || listedAccountless == 0 {
+		return fmt.Sprintf("the estate's GitHub drift has no account-less change on REST (view %v, events %v): the check has nothing to read", accountless, listedAccountless)
+	}
+	var details []string
+	for _, c := range []struct {
+		tool string
+		want float64
+	}{{"summarize_drift", accountless}, {"list_drift_events", listedAccountless}} {
+		args := map[string]any{"since": "24h"}
+		if c.tool == "list_drift_events" {
+			args["limit"] = 500
+		}
+		doc, err := h.mcp(ctx, scoped, c.tool, args)
+		if err != nil {
+			details = append(details, c.tool+": "+err.Error())
+			continue
+		}
+		if got, _ := at(doc, "unknown_account").(float64); got != c.want {
+			details = append(details, fmt.Sprintf("%s for a key limited to %s: unknown_account %v, REST holds %v changes with no account", c.tool, estate.AccountA, at(doc, "unknown_account"), c.want))
+		}
+	}
+	return strings.Join(details, "; ")
 }
 
 // limitsBound calls every read tool that takes a limit or max_* argument

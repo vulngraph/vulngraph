@@ -21,17 +21,20 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // SummaryResponse is the wire shape of GET /api/llm/usage. Money is in USD;
 // a budget of 0 means unlimited.
 type SummaryResponse struct {
-	Month                string    `json:"month"`
-	Since                time.Time `json:"since"`
-	Until                time.Time `json:"until"`
-	MonthlyBudgetUSD     float64   `json:"monthly_budget_usd"`
-	InteractiveBudgetUSD float64   `json:"interactive_budget_usd"`
-	UserDailyBudgetUSD   float64   `json:"user_daily_budget_usd"`
-	UserMonthlyBudgetUSD float64   `json:"user_monthly_budget_usd"`
-	SpentUSD             float64   `json:"spent_usd"`
-	InteractiveSpentUSD  float64   `json:"interactive_spent_usd"`
-	BackgroundSpentUSD   float64   `json:"background_spent_usd"`
-	UnrecordedUSD        float64   `json:"unrecorded_usd"`
+	Month            string    `json:"month"`
+	Since            time.Time `json:"since"`
+	Until            time.Time `json:"until"`
+	MonthlyBudgetUSD float64   `json:"monthly_budget_usd"`
+	// MonthlyBudgetConfigured says whether a monthly budget is set: 0 is
+	// unlimited, never "nothing left".
+	MonthlyBudgetConfigured bool    `json:"monthly_budget_configured"`
+	InteractiveBudgetUSD    float64 `json:"interactive_budget_usd"`
+	UserDailyBudgetUSD      float64 `json:"user_daily_budget_usd"`
+	UserMonthlyBudgetUSD    float64 `json:"user_monthly_budget_usd"`
+	SpentUSD                float64 `json:"spent_usd"`
+	InteractiveSpentUSD     float64 `json:"interactive_spent_usd"`
+	BackgroundSpentUSD      float64 `json:"background_spent_usd"`
+	UnrecordedUSD           float64 `json:"unrecorded_usd"`
 	// DefaultPriceUsedForModels and DefaultPricedUSD are the recorded calls
 	// charged at the built-in default price, from what each call stored.
 	DefaultPriceUsedForModels []string `json:"default_price_used_for_models"`
@@ -96,6 +99,7 @@ func NewSummaryResponse(sum Summary) SummaryResponse {
 		Since:                       sum.Since,
 		Until:                       sum.Until,
 		MonthlyBudgetUSD:            usd(sum.Budget.MonthlyMicroUSD),
+		MonthlyBudgetConfigured:     sum.Budget.MonthlyMicroUSD > 0,
 		InteractiveBudgetUSD:        usd(sum.Budget.InteractiveMicroUSD),
 		UserDailyBudgetUSD:          usd(sum.Budget.UserDailyMicroUSD),
 		UserMonthlyBudgetUSD:        usd(sum.Budget.UserMonthlyMicroUSD),

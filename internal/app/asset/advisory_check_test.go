@@ -70,8 +70,25 @@ func TestApplyAdvisoryCheck_RepositoryCounts(t *testing.T) {
 	assert.True(t, got.AdvisoryCheck.NotCheckedLowerBound)
 	assert.False(t, got.RiskKnown, "a repository with unchecked packages has no measured risk")
 
+	assert.True(t, got.AdvisoryCheck.PackagesLowerBound)
+
 	all := SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}}, false)
-	assert.True(t, ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: all, ok: true}, repo, base).RiskKnown)
+	complete := ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: all, ok: true}, repo, base)
+	assert.True(t, complete.RiskKnown)
+	assert.False(t, complete.AdvisoryCheck.PackagesLowerBound)
+}
+
+// A repository read cut at its package bound with every judged package
+// checked still says its package count is a floor (the invariant suite's
+// 2,001-package repository): nothing else would mark it.
+func TestApplyAdvisoryCheck_PackagesPastTheBoundAreAFloor(t *testing.T) {
+	repo := Asset{ID: "example-org/repo", Type: "github_repo"}
+	check := SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryChecked}}, true)
+	got := ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: check, ok: true}, repo, toAssetResponse(repo, AssetRisk{}, true))
+	assert.Equal(t, 2, got.AdvisoryCheck.Packages)
+	assert.Zero(t, got.AdvisoryCheck.NotChecked)
+	assert.False(t, got.AdvisoryCheck.NotCheckedLowerBound)
+	assert.True(t, got.AdvisoryCheck.PackagesLowerBound)
 }
 
 // A repository's not-checked reason names its first unchecked packages, so a

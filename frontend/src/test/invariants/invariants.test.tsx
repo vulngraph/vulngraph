@@ -8,9 +8,9 @@ import { scenarioFixtures, scenarioHandlers } from "./fixtures";
 // returned. Each check renders real routes from one scenario's recorded GET
 // responses (fixtures/<scenario>/, see fixtures.ts).
 //
-// expected_fail marks a check that fails on main because of a known bug
-// whose fix is on another branch. it.fails passes while the check fails;
-// once the fix merges it starts failing, and it.fails becomes it.
+// A check that fails because of a known bug whose fix is on another branch
+// is written it.fails (expected_fail: <fix>); once the fix merges it starts
+// failing, and it.fails becomes it.
 
 function use(scenario: string, opts?: Parameters<typeof scenarioHandlers>[1]) {
   const s = scenarioHandlers(scenario, opts);
@@ -33,16 +33,12 @@ describe("a floor never reads as a count", () => {
     return pageText();
   }
 
-  // expected_fail: audit9-b — main shows the quiet zero state when the queue
-  // scan was cut. fix/audit9-b (c56b5887) passes this check.
-  it.fails("Home does not say 'No verdicts waiting' when the verdict queue is a lower bound", async () => {
+  // audit9-b: a cut queue scan no longer shows the quiet zero state.
+  it("Home does not say 'No verdicts waiting' when the verdict queue is a lower bound", async () => {
     expect(await renderQueueFloor()).not.toContain("No verdicts waiting");
   });
 
-  // Passes on main only because main shows the zero state instead (above).
-  // fix/audit9-b as of c56b5887 renders "at least 0 verdicts may await you":
-  // this check goes red with that merge until the card words a zero floor
-  // without the number.
+  // A zero floor is worded without the number: "at least 0" says nothing.
   it("Home does not say 'at least 0' when the verdict queue is a lower bound", async () => {
     expect(await renderQueueFloor()).not.toMatch(/at least 0\b/);
   });
@@ -56,19 +52,19 @@ describe("a floor never reads as a count", () => {
 });
 
 // sumExposed adds every count Home's drift line gives for newly exposed
-// assets (Now exposed, and first seen internet-facing).
+// assets (newly exposed, and first seen with a public IP).
 function sumExposed(text: string): number | undefined {
   if (/nothing newly exposed/.test(text)) return 0;
-  const counts = [...text.matchAll(/([\d,]+)\+? (?:newly exposed|first seen internet-facing)/g)];
+  const counts = [...text.matchAll(/([\d,]+)\+? (?:newly exposed|first seen with a public IP)/g)];
   if (counts.length === 0) return undefined;
   return counts.reduce((n, m) => n + Number(m[1].replace(/,/g, "")), 0);
 }
 
 describe("Home and Drift agree", () => {
-  // expected_fail: audit9-c — Home counts /api/drift/events?kind=new_exposure
-  // (3), while Drift's Exposure only view also lists first sightings with a
-  // public address (5). fix/audit9-c reads Home's count from the Drift view.
-  it.fails("Home's newly-exposed count equals Drift's exposed total for the same window", async () => {
+  // audit9-c: Home reads its newly-exposed count from the Drift view's
+  // Exposure only filter, which also lists first sightings with a public
+  // address (5), not from /api/drift/events?kind=new_exposure (3).
+  it("Home's newly-exposed count equals Drift's exposed total for the same window", async () => {
     use("exposure-24h");
     const home = renderApp("/");
     await waitFor(() => expect(sumExposed(pageText())).toBeDefined());
@@ -84,10 +80,9 @@ describe("Home and Drift agree", () => {
 });
 
 describe("a loading view never shows the previous view's numbers as current", () => {
-  // expected_fail: audit9-c — while a new Drift window loads, main keeps the
-  // previous window's counts on screen with nothing saying so
-  // (keepPreviousData). fix/audit9-c withholds them and shows "Updating…".
-  it.fails("a stale indicator shows while a Drift window switch is loading", async () => {
+  // audit9-c: while a new Drift window loads, the previous window's counts
+  // are withheld and the view says it is updating.
+  it("a stale indicator shows while a Drift window switch is loading", async () => {
     const s = use("drift-window", { hold: (f) => f.query.since === "72h" });
     renderApp("/investigate/drift");
     expect(await screen.findByRole("button", { name: /^All 48$/ })).toBeInTheDocument();

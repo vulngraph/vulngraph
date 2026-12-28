@@ -426,12 +426,12 @@ type LLMUsageReader interface {
 	Summary(ctx context.Context, month string) (llmusage.Summary, error)
 }
 
-// llmUsageResult is GET /api/llm/usage plus an explicit statement of which
-// budgets are set, since a budget of 0 means unlimited and reads as nothing left.
+// llmUsageResult is GET /api/llm/usage plus, with no monthly budget set, a
+// note for the agent that 0 means unlimited (monthly_budget_configured on the
+// response says so for every reader).
 type llmUsageResult struct {
 	llmusage.SummaryResponse
-	MonthlyBudgetConfigured bool   `json:"monthly_budget_configured"`
-	BudgetNote              string `json:"budget_note,omitempty"`
+	BudgetNote string `json:"budget_note,omitempty"`
 }
 
 const noLLMBudgetNote = "No monthly LLM budget is configured: monthly_budget_usd 0 means unlimited, not exhausted. Spend is still recorded."
@@ -456,7 +456,7 @@ func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("get_llm_usage: %w", err)
 			}
-			out := llmUsageResult{SummaryResponse: llmusage.NewSummaryResponse(sum), MonthlyBudgetConfigured: sum.Budget.MonthlyMicroUSD > 0}
+			out := llmUsageResult{SummaryResponse: llmusage.NewSummaryResponse(sum)}
 			if !out.MonthlyBudgetConfigured {
 				out.BudgetNote = noLLMBudgetNote
 			}

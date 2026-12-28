@@ -143,8 +143,9 @@ type AssetResponse struct {
 	// (HostRiskLowerBounds).
 	RiskLowerBound        bool     `json:"risk_lower_bound,omitempty"`
 	RiskLowerBoundReasons []string `json:"risk_lower_bound_reasons,omitempty"`
-	// OwnFindingCount is a container image's own open findings on a list
-	// row, where its package findings are not rolled in (risk_known false):
+	// OwnFindingCount is a container image's own open findings: on a list
+	// row, where its package findings are not rolled in (risk_known false),
+	// and beside the rolled-in risk on the single-asset read (WithOwnFindings):
 	// the count it is ranked by, which does not include its packages.
 	OwnFindingCount *int              `json:"own_finding_count,omitempty"`
 	FindingCount    int               `json:"finding_count"`
@@ -292,6 +293,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	risk, riskKnown := h.riskFor(r.Context(), []string{id})
 	own := FoldPackageRisk(r.Context(), h.packageRisk, a, risk[id], riskKnown)
 	resp := ApplyAdvisoryCheck(r.Context(), h.advisories, a, NewDetailResponse(a, own, riskKnown, owner, tier, why))
+	resp = WithOwnFindings(resp, a, risk[id], riskKnown)
 	resp.InternetReach = ReadInternetReach(r.Context(), h.reach, a.ID)
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }

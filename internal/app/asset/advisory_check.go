@@ -55,10 +55,13 @@ type AdvisoryCheckResponse struct {
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 	Reason    string     `json:"reason,omitempty"`
 	// Packages and NotChecked are a github_repo's counts over its SBOM
-	// packages; not_checked_lower_bound marks a floor.
+	// packages. packages_lower_bound says the repository lists more than were
+	// judged (the read stops at its bound), so packages is a floor;
+	// not_checked_lower_bound says the same of not_checked.
 	Packages             int  `json:"packages,omitempty"`
 	NotChecked           int  `json:"not_checked,omitempty"`
 	NotCheckedLowerBound bool `json:"not_checked_lower_bound,omitempty"`
+	PackagesLowerBound   bool `json:"packages_lower_bound,omitempty"`
 }
 
 // ApplyAdvisoryCheck adds advisory_check to a package's or repository's
@@ -81,7 +84,8 @@ func ApplyAdvisoryCheck(ctx context.Context, r AdvisoryCheckReader, a Asset, res
 		return resp
 	}
 	out := &AdvisoryCheckResponse{State: check.State, Reason: check.Reason,
-		Packages: check.Packages, NotChecked: check.NotChecked, NotCheckedLowerBound: check.Truncated && check.NotChecked > 0}
+		Packages: check.Packages, NotChecked: check.NotChecked, NotCheckedLowerBound: check.Truncated && check.NotChecked > 0,
+		PackagesLowerBound: check.Truncated}
 	if !check.CheckedAt.IsZero() {
 		at := check.CheckedAt
 		out.CheckedAt = &at

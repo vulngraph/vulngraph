@@ -146,7 +146,7 @@ func TestListPhishingCandidates_NotMonitoringSaysSo(t *testing.T) {
 	h := newHandler().WithIntel(fakeIntel{gotStatus: &status, log: &reads{}})
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_phishing_candidates", nil))
 	require.Equal(t, false, got["monitoring"])
-	require.Equal(t, notMonitoringReason, got["monitoring_reason"])
+	require.Equal(t, intel.NotMonitoringReason, got["monitoring_reason"])
 	require.EqualValues(t, 0, got["total"])
 
 	broken := newHandler().WithIntel(fakeIntel{domErr: errors.New("pg down"), gotStatus: &status, log: &reads{}})

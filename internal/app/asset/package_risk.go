@@ -62,6 +62,19 @@ type PackageRiskReader interface {
 	PackageRisk(ctx context.Context, a Asset) (AssetRisk, error)
 }
 
+// WithOwnFindings gives a container image's single-asset read its own open
+// findings (own, the rollup before FoldPackageRisk) beside the risk that
+// rolls in its packages, as own_finding_count: the count the Assets list
+// shows and ranks the image by, so the list and the page state the same
+// number. An unread own rollup, or any other type, leaves resp as it was.
+func WithOwnFindings(resp AssetResponse, a Asset, own AssetRisk, ownKnown bool) AssetResponse {
+	if ownKnown && RiskHeldByPackages(a.Type) && resp.OwnFindingCount == nil {
+		n := own.Count
+		resp.OwnFindingCount = &n
+	}
+	return resp
+}
+
 // FoldPackageRisk adds an image's package findings to its own rollup. Any
 // other asset, an unread own rollup, or no reader leaves it as it was, which
 // for an image the response marks unmeasured (RiskHeldByPackages); a failed

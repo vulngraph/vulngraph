@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 // ── list_drift_events ────────────────────────────────────────────────────────
@@ -58,6 +59,24 @@ func TestListDriftEvents_DefaultsReturnedAndTruncated(t *testing.T) {
 	require.Equal(t, false, got["truncated"])
 	require.Equal(t, false, got["count_at_least"])
 	require.Equal(t, []any{}, got["events"], "no events is an empty list, never null")
+}
+
+// A credential limited to some accounts is not shown a change with no
+// account (a GitHub repository's), and is told how many there were, as
+// summarize_drift tells it: an empty list then never reads as "no drift".
+// Another account's change is not counted. An unlimited caller sees them all.
+func TestListDriftEvents_ScopedCallerIsToldOfAccountlessChanges(t *testing.T) {
+	f := &fakeDrift{read: asset.DriftRead{Events: driftEvents()}}
+	h := newHandler().WithDriftEvents(f)
+	sc, ok := estatescope.New([]string{"111"})
+	require.True(t, ok)
+	got := fencedBody(t, callTool(t, estatescope.With(viewerCtx(), sc), h, "list_drift_events", nil))
+	require.EqualValues(t, 1, got["returned"])
+	require.EqualValues(t, 1, got["unknown_account"], "a3 has no account")
+
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_drift_events", nil))
+	require.EqualValues(t, 3, got["returned"])
+	require.EqualValues(t, 0, got["unknown_account"])
 }
 
 func TestListDriftEvents_PassesSinceAndLimit(t *testing.T) {

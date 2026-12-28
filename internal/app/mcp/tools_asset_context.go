@@ -289,8 +289,10 @@ func (h *Handler) assetDetail(ctx context.Context, a asset.Asset) assetDetail {
 	if !a.FirstDiscoveredAt.IsZero() && a.FirstDiscoveredAt.Year() > 2000 {
 		first = &a.FirstDiscoveredAt
 	}
+	ownRisk := risk
 	risk = asset.FoldPackageRisk(ctx, h.assetPackageRisk, a, risk, riskKnown)
 	resp := asset.ApplyAdvisoryCheck(ctx, h.assetAdvisories, a, asset.NewDetailResponse(a, risk, riskKnown, owner, tier, why))
+	resp = asset.WithOwnFindings(resp, a, ownRisk, riskKnown)
 	resp.InternetReach = asset.ReadInternetReach(ctx, h.assetReach, a.ID)
 	out := assetDetail{AssetResponse: resp, FirstDiscoveredAt: first}
 	out.Metadata, out.MetadataOmitted = trimMetadata(out.Metadata, detailMetadataBudget)

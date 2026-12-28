@@ -35,6 +35,7 @@ const (
 	EKSClusterB     = "arn:aws:eks:us-east-1:111111111111:cluster/acme-eks-b"
 	KernelHost      = "i-0acme0000000kern1"
 	KernelTwin      = "i-0acme0000000kern2"
+	RHELHost        = "i-0acme0000000rhel9"
 	GoneInstance    = "i-0acme0000000gone1"
 	StayInstance    = "i-0acme0000000stay1"
 	PublicRDS       = "arn:aws:rds:us-east-1:111111111111:db:acme-public-db"
@@ -191,6 +192,7 @@ func (b *builder) accountA(sweep int) {
 	// 10,050 advisories; its twin runs the same release with a clean kernel.
 	b.kernelHost(KernelHost, "acme-kernel", KernelVulnerable)
 	b.kernelHost(KernelTwin, "acme-kernel-twin", KernelFixed)
+	b.rhelHost()
 
 	// Open findings on an instance that is gone at sweep 2; its neighbour stays.
 	b.add(instance(StayInstance, "acme-stay", map[string]string{"http_tokens": "optional", "security_groups": WebSG}))
@@ -287,14 +289,27 @@ const (
 )
 
 func (b *builder) kernelHost(id, name, version string) {
+	b.vmHost(id, name, "Debian:12", []pkginventory.InstalledPackage{{Ecosystem: "Debian:12", Name: "linux", Version: version, SourceName: "linux"}})
+}
+
+// rhelHost is a RHEL 9 VM whose kernel and OpenSSL versions the corpus
+// recorded, so its advisories are Red Hat's own.
+func (b *builder) rhelHost() {
+	b.vmHost(RHELHost, "acme-rhel9", "Red Hat:9", []pkginventory.InstalledPackage{
+		{Ecosystem: "Red Hat:9", Name: "kernel", Version: "5.14.0-611.5.1.el9_7"},
+		{Ecosystem: "Red Hat:9", Name: "openssl-libs", Version: "1:3.0.7-27.el9"},
+	})
+}
+
+// vmHost is an instance with a known SSM package inventory.
+func (b *builder) vmHost(id, name, ecosystem string, pkgs []pkginventory.InstalledPackage) {
 	b.add(instance(id, name, map[string]string{
 		asset.MetaPackageInventory:           asset.PackageInventorySSM,
 		asset.MetaPackageInventoryGap:        "",
 		asset.MetaPackageInventoryObservedOn: b.now.Format(time.DateOnly),
-		asset.MetaPackageEcosystem:           "Debian:12",
+		asset.MetaPackageEcosystem:           ecosystem,
 		asset.MetaPackageCVEMatchable:        "true",
 	}))
-	pkgs := []pkginventory.InstalledPackage{{Ecosystem: "Debian:12", Name: "linux", Version: version, SourceName: "linux"}}
 	a, e := pkginventory.InventoryGraph(id, "ec2_instance", pkgs, b.now)
 	b.assets = append(b.assets, a...)
 	b.edges = append(b.edges, e...)

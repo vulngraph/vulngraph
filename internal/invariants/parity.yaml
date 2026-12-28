@@ -22,9 +22,17 @@ rows:
     a: {call: "mcp summarize_drift", args: {provider: github, since: 24h}, path: "$"}
     b: {call: "GET /api/drift/view?provider=github&since=24h", path: "$"}
     rel: eq
-    caller: all
+    caller: unlimited
     ignore: [response_truncated, next_cursor, listed, scanned, window_ceiling]
-    note: GitHub assets carry no account, so an account-scoped caller must get the same answer as REST or a refusal, never a silent empty.
+    note: The session and the unlimited key see GitHub drift exactly as REST does.
+  - id: scoped_drift_states_unknown_account
+    rel: relational
+    check: scoped_drift_unknown_account
+    caller: account_key
+    note: >-
+      GitHub changes carry no account, so a key limited to one account is not shown them. Every drift
+      surface it reads (summarize_drift, list_drift_events) must count them in unknown_account,
+      exactly as many as REST lists with no account, never a silent empty.
   - id: identity_roles_referenced_not_collected
     rel: relational
     check: roles_referenced_not_collected
@@ -64,6 +72,11 @@ rows:
     check: limit_bounds_list
     caller: api_key
     note: Every max_* or limit argument bounds the list it names.
+  - id: queue_verdicts_vs_queue_summary
+    rel: relational
+    check: queue_verdicts_match_summary
+    caller: unlimited
+    note: get_review_queue's verdicts and verdicts_lower_bound are GET /api/queue/summary's.
   # --- generated rows: go test ./internal/invariants -run TestParity -update; do not edit below ---
   - {id: "as_get:get_asset_summary:/api/assets/facets", generated: true, rel: eq, caller: all,
      a: {call: "mcp get_asset_summary", args: {facets: true}, path: "facets"}, b: {call: "GET /api/assets/facets", path: "$"},
@@ -100,7 +113,8 @@ rows:
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
   - {id: "as_get:get_review_queue:/api/queue", generated: true, rel: eq, caller: all,
      a: {call: "mcp get_review_queue", path: "$"}, b: {call: "GET /api/queue", path: "$"},
-     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+     ignore: ["response_truncated", "next_cursor", "listed", "verdicts", "verdicts_lower_bound"], arg_gaps: [],
+     note: "MCP-only by design: get_review_queue adds the verdict count of GET /api/queue/summary to the page, so an agent need not call both; queue_verdicts_vs_queue_summary holds the two equal."}
   - {id: "as_get:list_connectors:/api/connectors", generated: true, rel: eq, caller: all,
      a: {call: "mcp list_connectors", path: "connectors"}, b: {call: "GET /api/connectors", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
@@ -109,10 +123,12 @@ rows:
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
   - {id: "as_get:list_drift_events:/api/drift/events", generated: true, rel: eq, caller: all,
      a: {call: "mcp list_drift_events", path: "$"}, b: {call: "GET /api/drift/events", path: "$"},
-     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+     ignore: ["response_truncated", "next_cursor", "listed", "count_at_least", "returned", "unknown_account"], arg_gaps: [],
+     note: "MCP-only by design: returned is the length of events and count_at_least the same flag as truncated, both under the names every paged tool uses; unknown_account is for a key limited to accounts, which REST never serves (scoped_drift_states_unknown_account checks it)."}
   - {id: "as_get:list_finding_clusters:/api/findings/clusters", generated: true, rel: eq, caller: all,
      a: {call: "mcp list_finding_clusters", path: "$"}, b: {call: "GET /api/findings/clusters", path: "$"},
-     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+     ignore: ["response_truncated", "next_cursor", "listed", "total"], arg_gaps: [],
+     note: "MCP-only by design: total is total_checks under the name every paged tool uses; total_checks is on both sides and compared."}
   - {id: "as_get:list_intel_domains:/api/intel/domains", generated: true, rel: eq, caller: all,
      a: {call: "mcp list_intel_domains", path: "$"}, b: {call: "GET /api/intel/domains", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}

@@ -130,10 +130,28 @@ type CandidateResponse struct {
 
 // CandidatesResponse is GET /api/intel/phishing. Total is the true population
 // for the status: the list is capped at 500, so len(candidates) would silently
-// freeze once a bucket outgrows the cap.
+// freeze once a bucket outgrows the cap. Monitoring false means no domain is
+// monitored, so the CT-log scan has nothing to match: total 0 is then "not
+// running", never "no phishing" (MonitoringReason says so).
 type CandidatesResponse struct {
-	Candidates []CandidateResponse `json:"candidates"`
-	Total      int                 `json:"total"`
+	Monitoring       bool                `json:"monitoring"`
+	MonitoringReason string              `json:"monitoring_reason,omitempty"`
+	Total            int                 `json:"total"`
+	Candidates       []CandidateResponse `json:"candidates"`
+}
+
+// NotMonitoringReason is the Domains page's wording for no monitored domain.
+const NotMonitoringReason = "Phishing monitoring is not running: no domain is monitored, so there is nothing to compare certificates against."
+
+// WithMonitoring states whether phishing monitoring runs: it does when at
+// least one domain is monitored.
+func (r CandidatesResponse) WithMonitoring(domains int) CandidatesResponse {
+	r.Monitoring = domains > 0
+	r.MonitoringReason = ""
+	if !r.Monitoring {
+		r.MonitoringReason = NotMonitoringReason
+	}
+	return r
 }
 
 // NewCandidatesResponse shapes phishing candidates and the true population for the wire.
@@ -175,12 +193,17 @@ func (h *Handler) ListCandidates(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("unknown status (pending|confirmed|dismissed|auto_dismissed)"))
 		return
 	}
+	domains, err := h.svc.ListDomains(r.Context())
+	if err != nil {
+		errs.WriteHTTPError(w, errs.Internal("list monitored domains failed"))
+		return
+	}
 	candidates, total, err := h.svc.ListCandidates(r.Context(), status)
 	if err != nil {
 		errs.WriteHTTPError(w, errs.Internal("list candidates failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total))
+	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total).WithMonitoring(len(domains)))
 }
 
 // POST /api/intel/phishing/{id}/confirm

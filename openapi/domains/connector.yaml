@@ -382,6 +382,8 @@ components:
           items: { $ref: '#/components/schemas/ScopeRead' }
         scope_reads_total: { type: integer, description: 'How many scopes have been read in full; scope_reads lists the oldest of them.' }
         scope_reads_unknown: { type: boolean, description: 'The scope reads could not be read; not the same as none.' }
+        account_id: { type: string, description: 'On the list, the AWS account an enabled AWS connector reads. Absent for other connectors.' }
+        account_unknown: { type: boolean, description: 'On the list, an enabled AWS connector whose account could not be resolved (the lookup failed or its config names none): unknown, not none.' }
         excluded_regions:
           type: array
           description: 'AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control.'

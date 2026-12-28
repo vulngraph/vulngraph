@@ -661,7 +661,7 @@ components:
           type: array
           items: { type: string }
           description: "Why the risk is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. A virtual machine gives inventory_unknown (no complete package inventory) or cve_not_matchable (its packages cannot all be matched; metadata package_cve_gap says why)."
-        own_finding_count: { type: integer, description: "On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships." }
+        own_finding_count: { type: integer, description: "On a container image: its own open findings, not counting the findings on the packages it ships. A list row (risk_known false, its package findings not rolled in) ranks the image by it; the single-asset read gives it beside the finding_count that rolls the packages in, so the list and the page state the same number." }
         finding_count: { type: integer, description: Number of open findings on this asset. Meaningful only when risk_known is true. }
         max_score: { type: integer, minimum: 0, maximum: 100, description: 'The asset''s risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true.' }
         risk_band: { type: string, description: Score band of the worst finding on this asset. }
@@ -699,6 +699,7 @@ components:
             packages: { type: integer, description: 'On a repository, the packages its SBOM lists that were judged (at most 2000).' }
             not_checked: { type: integer, description: 'On a repository, how many of those are not checked against advisories: not_checked, not_checkable, other_feed or release_unknown.' }
             not_checked_lower_bound: { type: boolean, description: 'The repository lists more packages than were judged, so not_checked is a floor.' }
+            packages_lower_bound: { type: boolean, description: 'The repository lists more packages than its read judges (at most 2000), so packages is a floor: at least that many. Set whenever the read stopped at its bound, whether or not a judged package is unchecked.' }
         environment:
           type: string
           enum: [prod, staging, dev, unknown]

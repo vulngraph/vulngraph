@@ -20,20 +20,6 @@ type IntelReader interface {
 	ListCandidates(ctx context.Context, status intel.CandidateStatus) ([]intel.PhishingCandidate, int, error)
 }
 
-// candidatesResult is intel.CandidatesResponse with the count first, so a cut
-// of an oversize result never takes it.
-// Monitoring false means no domain is monitored, so the CT-log scan has
-// nothing to match: total 0 is then "not running", never "no phishing".
-type candidatesResult struct {
-	Monitoring       bool                      `json:"monitoring"`
-	MonitoringReason string                    `json:"monitoring_reason,omitempty"`
-	Total            int                       `json:"total"`
-	Candidates       []intel.CandidateResponse `json:"candidates"`
-}
-
-// notMonitoringReason is the Domains page's wording for the same state.
-const notMonitoringReason = "Phishing monitoring is not running: no domain is monitored, so there is nothing to compare certificates against."
-
 // WithIntel registers the read-only list_intel_domains and list_phishing_candidates tools.
 func (h *Handler) WithIntel(r IntelReader) *Handler {
 	h.register(tool{
@@ -87,13 +73,11 @@ func (h *Handler) WithIntel(r IntelReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_phishing_candidates: %w", err)
 			}
-			resp := intel.NewCandidatesResponse(candidates, total)
+			// The count comes first in the response, so a cut of an oversize
+			// result never takes it.
+			resp := intel.NewCandidatesResponse(candidates, total).WithMonitoring(len(domains))
 			resp.Candidates = resp.Candidates[:min(limit, len(resp.Candidates))]
-			out := candidatesResult{Monitoring: len(domains) > 0, Total: resp.Total, Candidates: resp.Candidates}
-			if !out.Monitoring {
-				out.MonitoringReason = notMonitoringReason
-			}
-			return out, nil
+			return resp, nil
 		},
 	})
 	return h

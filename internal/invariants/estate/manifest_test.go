@@ -1,7 +1,11 @@
 package estate
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"testing"
@@ -92,9 +96,44 @@ func TestSweepTwoChangesTheEstate(t *testing.T) {
 }
 
 func TestOSVPagesTheKernelAdvisories(t *testing.T) {
-	o := NewOSV()
+	o, err := NewOSV()
+	require.NoError(t, err)
 	list := o.byKey[advisoryKey{"Debian:12", "linux", KernelVulnerable}]
 	require.Len(t, list, KernelAdvisories)
 	require.Greater(t, KernelAdvisories, 10_000, "the kernel host must stay above the old 10-page bound")
-	require.Empty(t, o.byKey[advisoryKey{"Debian:11", "zlib", SharedZlib}], "the shared zlib version is affected on Debian 12 only")
+}
+
+// The fixture answers synthetic, recorded and unrecorded package versions
+// in one batch, in order, and pages a recorded answer through the corpus.
+func TestOSVServesTheCorpusBesideTheSyntheticKernel(t *testing.T) {
+	o, err := NewOSV()
+	require.NoError(t, err)
+	srv := httptest.NewServer(o)
+	defer srv.Close()
+	q := func(eco, name, version, token string) map[string]any {
+		return map[string]any{"package": map[string]string{"ecosystem": eco, "name": name}, "version": version, "page_token": token}
+	}
+	batch := func(queries ...map[string]any) []wireResult {
+		body, _ := json.Marshal(map[string]any{"queries": queries})
+		resp, err := http.Post(srv.URL+"/v1/querybatch", "application/json", bytes.NewReader(body))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var out struct{ Results []wireResult }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+		return out.Results
+	}
+	res := batch(q("Debian:12", "linux", KernelVulnerable, ""), q("Debian:12", "zlib", SharedZlib, ""),
+		q("Debian:11", "zlib", SharedZlib, ""), q("Red Hat", "kernel", "5.14.0-611.5.1.el9_7", ""))
+	require.Len(t, res, 4)
+	require.Len(t, res[0].Vulns, osvPage)
+	require.Equal(t, "1000", res[0].NextPageToken)
+	require.NotEmpty(t, res[1].Vulns, "the corpus records Debian 12 zlib advisories")
+	require.Empty(t, res[2].Vulns, "Debian 11 has no advisory at the shared version")
+	require.Len(t, res[3].Vulns, 287)
+	require.EqualValues(t, 1, o.Unrecorded.Load())
+	resp, err := http.Get(srv.URL + "/v1/vulns/" + res[1].Vulns[0].ID)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 }

@@ -86,8 +86,8 @@ func TestInvariantSuite(t *testing.T) {
 	h.createConnectors(t, ctx)
 	h.quiesce(t, ctx, "sweep 1", true)
 	report.Phase("sweep_1", time.Since(phase))
-	t.Logf("sweep 1 quiescent after %s (kernel advisories %d, OSV queries %d, details %d)",
-		time.Since(phase).Round(time.Second), estate.KernelAdvisories, h.osv.Queries.Load(), h.osv.Details.Load())
+	t.Logf("sweep 1 quiescent after %s (kernel advisories %d, OSV queries %d, details %d, versions the corpus did not record %d)",
+		time.Since(phase).Round(time.Second), estate.KernelAdvisories, h.osv.Queries.Load(), h.osv.Details.Load(), h.osv.Unrecorded.Load())
 
 	phase = time.Now()
 	h.survey(t, ctx, "sweep1")
@@ -187,7 +187,9 @@ type harness struct {
 // are switched off, OSV points at the fixture, and there is no LLM.
 func startInstance(t *testing.T, ctx context.Context, pgDSN, chDSN string) *harness {
 	t.Helper()
-	h := &harness{osv: estate.NewOSV(), recorded: map[string]any{}, recordedMCP: map[string]any{}}
+	fixture, err := estate.NewOSV()
+	require.NoError(t, err)
+	h := &harness{osv: fixture, recorded: map[string]any{}, recordedMCP: map[string]any{}}
 	sweeps := &estate.Sweeps{}
 	h.aws, h.github = &estate.AWS{Sweeps: sweeps}, &estate.GitHub{Sweeps: sweeps}
 	osvServer := httptest.NewServer(h.osv)

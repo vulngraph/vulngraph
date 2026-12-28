@@ -3200,7 +3200,7 @@ export interface components {
             risk_lower_bound?: boolean;
             /** @description Why the risk is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. A virtual machine gives inventory_unknown (no complete package inventory) or cve_not_matchable (its packages cannot all be matched; metadata package_cve_gap says why). */
             risk_lower_bound_reasons?: string[];
-            /** @description On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships. */
+            /** @description On a container image: its own open findings, not counting the findings on the packages it ships. A list row (risk_known false, its package findings not rolled in) ranks the image by it; the single-asset read gives it beside the finding_count that rolls the packages in, so the list and the page state the same number. */
             own_finding_count?: number;
             /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
             finding_count: number;
@@ -3233,6 +3233,8 @@ export interface components {
                 not_checked?: number;
                 /** @description The repository lists more packages than were judged, so not_checked is a floor. */
                 not_checked_lower_bound?: boolean;
+                /** @description The repository lists more packages than its read judges (at most 2000), so packages is a floor: at least that many. Set whenever the read stopped at its bound, whether or not a judged package is unchecked. */
+                packages_lower_bound?: boolean;
             };
             /**
              * @description Deployment environment, classified from env/environment/stage/tier tags (incl. namespaced keys), then metadata, then the Kubernetes namespace, then a named account/project id. "unknown" is a real state (nothing matched, or the evidence conflicted) and is treated as production wherever it guards a change.
@@ -6075,6 +6077,8 @@ export interface components {
             until: string;
             /** @description LLM_MONTHLY_BUDGET_USD — the cap on ALL spend this month, which gates background work (reasoning, adjudication, CT triage, agents). 0 means unlimited. */
             monthly_budget_usd: number;
+            /** @description Whether a monthly budget is set. False with monthly_budget_usd 0 means unlimited, never nothing left. */
+            monthly_budget_configured: boolean;
             /** @description LLM_INTERACTIVE_MONTHLY_BUDGET_USD — the cap on interactive spend only (chat, NL graph query, decision refine). Background spend never counts against it. 0 means unlimited. */
             interactive_budget_usd: number;
             /** @description LLM_USER_DAILY_BUDGET_USD — the cap on one user's interactive spend per UTC day. 0 means unlimited. */
@@ -6990,6 +6994,10 @@ export interface components {
             scope_reads_total?: number;
             /** @description The scope reads could not be read; not the same as none. */
             scope_reads_unknown?: boolean;
+            /** @description On the list, the AWS account an enabled AWS connector reads. Absent for other connectors. */
+            account_id?: string;
+            /** @description On the list, an enabled AWS connector whose account could not be resolved (the lookup failed or its config names none): unknown, not none. */
+            account_unknown?: boolean;
             /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
             excluded_regions?: string[];
             /** @description AWS regions excluded as unreachable: unreachable from the collector's network on every sync for more than 24 hours, and nothing collected from them, whether or not they were read in full before. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. Inventory read there before stays as last known and is not retired. An admin fixes the egress, or adds the region to excluded_regions to leave it out for good. */
@@ -12309,6 +12317,10 @@ export interface operations {
                     "application/json": {
                         candidates: components["schemas"]["PhishingCandidate"][];
                         total: number;
+                        /** @description Whether phishing monitoring runs: false when no domain is monitored, so the CT-log scan has nothing to match and total 0 is not "no phishing domains". */
+                        monitoring: boolean;
+                        /** @description Present when monitoring is false: why it is not running. */
+                        monitoring_reason?: string;
                     };
                 };
             };

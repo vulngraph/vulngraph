@@ -152,10 +152,10 @@ func Companion(doc any, companion string, m Match) (any, bool) {
 // was fully measured. An absent companion says nothing to the contrary, so
 // it reads as measured: a degraded subject's zero left without one fails K1,
 // and an omitted unknown_reason on a clean twin passes K3. The exception is
-// nonempty_means_known, whose empty value is the one omitempty drops.
+// nonempty_means_known and companions explicitly marked absent-unknown.
 func (c Class) SaysMeasured(v any, present bool) bool {
 	if !present {
-		return c.Mode != ModeNonemptyMeansKnown
+		return !c.CompanionAbsentUnknown && c.Mode != ModeNonemptyMeansKnown
 	}
 	switch c.Mode {
 	case ModeKnown, ModeComplete:
@@ -273,19 +273,31 @@ type Violation struct {
 // Subjects tells the checks which subject a value is about.
 type Subjects struct {
 	Manifest estate.Manifest
-	// twins are the subjects some other subject names as its twin.
-	twins map[string]bool
+	// twins maps a clean subject to the subjects it is a twin of.
+	twins map[string][]estate.Subject
 }
 
 // NewSubjects indexes the manifest.
 func NewSubjects(m estate.Manifest) Subjects {
-	s := Subjects{Manifest: m, twins: map[string]bool{}}
+	s := Subjects{Manifest: m, twins: map[string][]estate.Subject{}}
 	for _, sub := range m.Subjects {
 		if sub.Twin != "" {
-			s.twins[sub.Twin] = true
+			s.twins[sub.Twin] = append(s.twins[sub.Twin], sub)
 		}
 	}
 	return s
+}
+
+// A twin is clean only for the particular evidence the other subject names.
+// Unrelated inputs, such as a disabled KEV feed or disk scan, may still be
+// unknown on that same asset.
+func (s Subjects) checksTwin(id, leaf, dimension string) bool {
+	for _, sub := range s.twins[id] {
+		if slices.Contains(sub.UnknownFields, leaf) || (dimension != "" && sub.IsLowerBound(dimension)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s Subjects) about(target, owner string) []estate.Subject {
@@ -339,7 +351,7 @@ func CheckKnownness(surface, target string, doc any, classes map[string]Class, s
 						v.Detail = fmt.Sprintf("%v on a subject whose %s count is a floor does not say lower bound (%s)", m.Value, c.Dimension, r.detail)
 					}
 				}
-				if v.Check == "" && c.checksTwin() && sub.Clean() && subjects.twins[sub.ID] {
+				if v.Check == "" && c.checksTwin() && sub.Clean() && subjects.checksTwin(sub.ID, leaf, c.Dimension) {
 					evaluated = append(evaluated, id("K3"))
 					if !r.measured || r.floor {
 						v.Check = "K3"

@@ -27,6 +27,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 	"github.com/vulngraph/vulngraph/internal/db"
@@ -90,6 +91,14 @@ func TestInvariantSuite(t *testing.T) {
 	report.Phase("sweep_1", time.Since(phase))
 	t.Logf("sweep 1 quiescent after %s (kernel advisories %d, OSV queries %d, details %d, versions the corpus did not record %d)",
 		time.Since(phase).Round(time.Second), estate.KernelAdvisories, h.osv.Queries.Load(), h.osv.Details.Load(), h.osv.Unrecorded.Load())
+	ch, err := db.NewCH(ctx, chDSN, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ch.Close() })
+	require.NoError(t, respond.NewCHRepo(ch).Record(ctx, respond.AuditEvent{
+		ID: estate.DecisionAuditID, TS: time.Now(), Actor: "agent", Action: "decision",
+		TargetType: "finding", TargetID: estate.DecisionFindingID(0),
+		Details: `{"outcome":"parked_for_approval","action_class":"remediate"}`,
+	}))
 
 	phase = time.Now()
 	h.survey(t, ctx, "sweep1")

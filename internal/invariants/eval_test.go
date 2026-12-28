@@ -71,6 +71,9 @@ func TestSaysMeasured(t *testing.T) {
 		cl := Class{Class: ClassFlagged, Mode: c.mode, KnownValues: c.known}
 		require.Equalf(t, c.want, cl.SaysMeasured(c.v, c.present), "%+v", c)
 	}
+	missingMeansUnknown := Class{Class: ClassFlagged, Mode: ModeKnown, CompanionAbsentUnknown: true}
+	require.False(t, missingMeansUnknown.SaysMeasured(nil, false))
+	require.True(t, missingMeansUnknown.SaysMeasured(true, true))
 }
 
 func TestSaysFloor(t *testing.T) {
@@ -117,7 +120,7 @@ func TestValidateClassNewModes(t *testing.T) {
 
 func subjects() Subjects {
 	return NewSubjects(estate.Manifest{Subjects: []estate.Subject{
-		{ID: "degraded", Asset: "a", Degraded: []string{"graph"}, UnknownFields: []string{"workloads"}, Twin: "clean"},
+		{ID: "degraded", Asset: "a", Degraded: []string{"graph"}, UnknownFields: []string{"workloads", "blast"}, Twin: "clean"},
 		{ID: "floor", Asset: "f", LowerBound: []string{"inventory"}, Twin: "clean"},
 		{ID: "clean", Asset: "b", Twin: "degraded"},
 	}})
@@ -146,6 +149,10 @@ func TestCheckKnowness(t *testing.T) {
 			map[string]Class{"items[*].workloads": {Class: ClassExact}}, []string{"K1"}},
 		{"clean twin says measured", `{"items":[{"id":"b","blast":0,"blast_known":true}]}`, flagged, nil},
 		{"clean twin reads unmeasured", `{"items":[{"id":"b","blast":2,"blast_known":false}]}`, flagged, []string{"K3"}},
+		{"unrelated input on a clean twin may be unknown", `{"items":[{"id":"b","disk":0,"disk_known":false}]}`,
+			map[string]Class{"items[*].disk": {Class: ClassFlagged, Companion: "items[*].disk_known", Mode: ModeKnown, Dimension: "scan"}}, nil},
+		{"a lower-bound twin must be complete", `{"items":[{"id":"b","packages":2,"packages_lower_bound":true}]}`,
+			map[string]Class{"items[*].packages": {Class: ClassFlagged, Companion: "items[*].packages_lower_bound", Mode: ModeLowerBound, Dimension: "inventory"}}, []string{"K3"}},
 		{"floor count without a lower bound", `{"items":[{"id":"f","packages":2001}]}`,
 			map[string]Class{"items[*].packages": {Class: ClassExact, Dimension: "inventory"}}, []string{"K2"}},
 		{"floor count saying lower bound", `{"items":[{"id":"f","packages":2001,"packages_lower_bound":true}]}`,

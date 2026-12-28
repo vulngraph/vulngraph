@@ -12,6 +12,7 @@
 #            lower_bound, the default, or complete). dimension names the input.
 #   exempt   not checked, with a reason.
 # null_is_unknown: true says a null value is the surface's "not measured".
+# companion_absent_unknown: true says an omitted companion means unmeasured.
 # proposed: true marks the heuristic's guess; a reviewer deletes it to confirm.
 # Regenerate proposals with: go test ./internal/invariants -run TestK4 -update
 version: 1
@@ -967,7 +968,9 @@ surfaces:
   "mcp get_decision_execution_audit":
     "audit": {class: flagged, companion: "audit_known", mode: "known", floor: "audit_truncated", dimension: "collection"}
   "mcp get_decisions_summary":
+    "action_classes.remediate": {class: exact, dimension: "decisions"}
     "cold_start_escalations": {class: exact, dimension: "decisions"}
+    "confidence_reasons.unknown": {class: exact, dimension: "decisions"}
     "escalated": {class: exact, dimension: "decisions"}
     "hotspots": {class: exact, dimension: "decisions"}
     "observed": {class: exact, dimension: "decisions"}
@@ -1008,6 +1011,7 @@ surfaces:
     "stores.total": {class: exact, dimension: "collection"}
     "stores[*].internet_hops": {class: exact, dimension: "collection"}
     "stores[*].max_score": {class: flagged, companion: "stores[*].max_score_known", mode: "known", dimension: "collection"}
+    "stores[*].score": {class: flagged, companion: "stores[*].score_known", mode: "known", companion_absent_unknown: true, dimension: "collection"}
     "stores[*].public_tier": {class: exact, dimension: "collection"}
     "summary.classes": {class: exact, dimension: "collection"}
     "summary.classes[*].asserted": {class: exact, dimension: "collection"}
@@ -1280,6 +1284,8 @@ surfaces:
     "clusters_total": {class: flagged, companion: "clusters_truncated", mode: "lower_bound", dimension: "collection"}
     "clusters_uncovered": {class: flagged, companion: "clusters_truncated", mode: "lower_bound", dimension: "collection"}
     "connectors": {class: exact, dimension: "collection"}
+    "connectors[*].scope_reads": {class: flagged, companion: "connectors[*].scope_reads_unknown", mode: "inverted_bool", dimension: "collection"}
+    "connectors[*].scope_reads_total": {class: flagged, companion: "connectors[*].scope_reads_unknown", mode: "inverted_bool", dimension: "collection"}
     "count": {class: exact, dimension: "collection"}
     "uncovered_clusters": {class: flagged, companion: "uncovered_clusters_known", mode: "known", dimension: "collection"}
   "mcp list_correctness_reports":

@@ -219,6 +219,18 @@ var mutations = []Mutation{
 		Why: "a degraded zero explicitly marked as a floor is incorrectly treated as exact",
 	},
 	{
+		Guard: "TestCheckKnowness", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "if v.Check == \"\" && c.checksTwin() && sub.Clean() && subjects.checksTwin(sub.ID, leaf, c.Dimension) {",
+		New: "if false && v.Check == \"\" && c.checksTwin() && sub.Clean() && subjects.checksTwin(sub.ID, leaf, c.Dimension) {",
+		Why: "a clean twin's explicitly named field is never checked",
+	},
+	{
+		Guard: "TestCheckKnowness", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
+		Old: "if slices.Contains(sub.UnknownFields, leaf) || (dimension != \"\" && sub.IsLowerBound(dimension)) {",
+		New: "if sub.ID != \"\" {",
+		Why: "a twin is judged clean for unrelated inputs its fixture does not measure",
+	},
+	{
 		Guard: "TestListProposals_CarriesReviews", Pkg: "./internal/app/agentwork",
 		File: "internal/app/agentwork/handler.go",
 		Old:  "reviews := make([]reviewResponse, len(p.Reviews))", New: "reviews := make([]reviewResponse, 0)\n\tp.Reviews = nil",
@@ -236,7 +248,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestSaysMeasured", Pkg: "./internal/invariants", File: "internal/invariants/eval.go",
-		Old: "return c.Mode != ModeNonemptyMeansKnown", New: "return true",
+		Old: "return !c.CompanionAbsentUnknown && c.Mode != ModeNonemptyMeansKnown", New: "return true",
 		Why: "an omitted empty source reads as measured",
 	},
 	{

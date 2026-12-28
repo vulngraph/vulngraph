@@ -997,6 +997,10 @@
    "Type": "boolean"
   },
   {
+   "Path": "package_findings.kev_unknown_reason",
+   "Type": "string"
+  },
+  {
    "Path": "package_findings.known",
    "Type": "boolean"
   },
@@ -2173,6 +2177,10 @@
    "Type": "object"
   },
   {
+   "Path": "action_classes.remediate",
+   "Type": "number"
+  },
+  {
    "Path": "cold_start_escalations",
    "Type": "number"
   },
@@ -2183,6 +2191,10 @@
   {
    "Path": "confidence_reasons",
    "Type": "object"
+  },
+  {
+   "Path": "confidence_reasons.unknown",
+   "Type": "number"
   },
   {
    "Path": "escalated",
@@ -2477,6 +2489,10 @@
    "Type": "string"
   },
   {
+   "Path": "stores[*].score",
+   "Type": "number"
+  },
+  {
    "Path": "stores[*].score_known",
    "Type": "boolean"
   },
@@ -2759,10 +2775,6 @@
    "Type": "boolean"
   },
   {
-   "Path": "findings.unbanded",
-   "Type": "number"
-  },
-  {
    "Path": "findings.by_severity",
    "Type": "object"
   },
@@ -2825,6 +2837,10 @@
   {
    "Path": "findings.top_owners[*].name",
    "Type": "string"
+  },
+  {
+   "Path": "findings.unbanded",
+   "Type": "number"
   },
   {
    "Path": "generated_at",
@@ -4365,7 +4381,7 @@
    "Type": "number"
   }
  ],
-  "get_note_gaps": [
+ "get_note_gaps": [
   {
    "Path": "gaps",
    "Type": "array"
@@ -5327,6 +5343,10 @@
    "Type": "boolean"
   },
   {
+   "Path": "package_findings.kev_unknown_reason",
+   "Type": "string"
+  },
+  {
    "Path": "package_findings.known",
    "Type": "boolean"
   },
@@ -6047,6 +6067,30 @@
    "Type": "boolean"
   },
   {
+   "Path": "connectors[*].scope_reads",
+   "Type": "array"
+  },
+  {
+   "Path": "connectors[*].scope_reads[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors[*].scope_reads[*].read_at",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].scope_reads[*].scope",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].scope_reads_total",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors[*].scope_reads_unknown",
+   "Type": "boolean"
+  },
+  {
    "Path": "connectors[*].stale",
    "Type": "boolean"
   },
@@ -6133,6 +6177,66 @@
   {
    "Path": "items",
    "Type": "array"
+  },
+  {
+   "Path": "items[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].action",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].actor",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].confidence_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].details",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].details.action_class",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].details.outcome",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_resource",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_title",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].ts",
+   "Type": "string"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
   }
  ],
  "list_drift_analyses": [
@@ -6445,6 +6549,10 @@
    "Type": "string"
   },
   {
+   "Path": "findings[*].score_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "findings[*].severity",
    "Type": "string"
   },
@@ -6525,7 +6633,7 @@
    "Type": "array"
   }
  ],
-  "list_kev_additions": [
+ "list_kev_additions": [
   {
    "Path": "additions",
    "Type": "array"
@@ -6533,6 +6641,10 @@
   {
    "Path": "kev_known",
    "Type": "boolean"
+  },
+  {
+   "Path": "kev_unknown_reason",
+   "Type": "string"
   }
  ],
  "list_my_proposals": [
@@ -6549,7 +6661,7 @@
    "Type": "boolean"
   }
  ],
-  "list_note_suggestions": [
+ "list_note_suggestions": [
   {
    "Path": "suggestions",
    "Type": "array"
@@ -6563,7 +6675,7 @@
    "Type": "array"
   }
  ],
-  "list_notes": [
+ "list_notes": [
   {
    "Path": "count",
    "Type": "number"
@@ -6593,6 +6705,10 @@
   {
    "Path": "scan_known",
    "Type": "boolean"
+  },
+  {
+   "Path": "scan_unknown_reason",
+   "Type": "string"
   },
   {
    "Path": "total",
@@ -6703,7 +6819,7 @@
    "Type": "boolean"
   }
  ],
-  "recheck_truth_cases": [
+ "recheck_truth_cases": [
   {
    "Path": "fail",
    "Type": "number"

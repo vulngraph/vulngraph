@@ -88,7 +88,7 @@ rows:
      a: {call: "mcp get_cost_security_anomalies", path: "$"}, b: {call: "GET /api/cost/security-anomalies", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
   - {id: "as_get:get_decision_execution_audit:/api/decisions/{id}/execution", generated: true, rel: eq, caller: session,
-     a: {call: "mcp get_decision_execution_audit", path: "audit"}, b: {call: "GET /api/decisions/{id}/execution", path: "audit"},
+     a: {call: "mcp get_decision_execution_audit", args: {decision_id: "{decision_id}"}, path: "audit"}, b: {call: "GET /api/decisions/{id}/execution", path: "audit"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
   - {id: "as_get:get_decisions_summary:/api/decisions/summary", generated: true, rel: eq, caller: all,
      a: {call: "mcp get_decisions_summary", path: "$"}, b: {call: "GET /api/decisions/summary", path: "$"},
@@ -122,8 +122,9 @@ rows:
      a: {call: "mcp list_connectors", path: "connectors"}, b: {call: "GET /api/connectors", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
   - {id: "as_get:list_decisions:/api/decisions", generated: true, rel: eq, caller: all,
-     a: {call: "mcp list_decisions", path: "$"}, b: {call: "GET /api/decisions", path: "$"},
-     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+     a: {call: "mcp list_decisions", args: {include_details: true}, path: "$"}, b: {call: "GET /api/decisions", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: [],
+     note: "MCP decodes JSON details; compare the decoded REST record with it."}
   - {id: "as_get:list_drift_events:/api/drift/events", generated: true, rel: eq, caller: all,
      a: {call: "mcp list_drift_events", path: "$"}, b: {call: "GET /api/drift/events", path: "$"},
      ignore: ["response_truncated", "next_cursor", "listed", "count_at_least", "returned", "unknown_account"], arg_gaps: [],

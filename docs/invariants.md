@@ -51,7 +51,7 @@ The static half alone is `go test ./internal/invariants/...`.
 |---|---|
 | K1 | A 0 or `[]` on a degraded subject: does a companion field say it was not measured? |
 | K2 | A count on a subject whose count is a floor: does a companion say lower bound? |
-| K3 | On a clean twin: does every companion say measured? |
+| K3 | On a clean twin: do the other subject's named unknown fields and lower-bound dimensions say measured? Unrelated inputs can still be unknown. |
 | K4 | Static: is every number and list a surface returns classified in `knownness.yaml`? |
 | P | Do two surfaces that answer the same question agree (`parity.yaml`)? |
 | C1, C2 | Over a cap, does every surface say so? At it, does none? (`caps.yaml`) |

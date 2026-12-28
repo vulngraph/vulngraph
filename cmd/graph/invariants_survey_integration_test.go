@@ -85,6 +85,7 @@ func (h *harness) survey(t *testing.T, ctx context.Context, label string) {
 func knownArgs(tool string) map[string][]any {
 	known := map[string][]any{
 		"finding_id":  {estate.DecisionFindingID(0)},
+		"decision_id": {estate.DecisionAuditID},
 		"identifiers": {[]any{estate.BlastHub, estate.PublicRDS}},
 		"question":    {"how many EC2 instances are there"},
 		"claims":      {"all"},

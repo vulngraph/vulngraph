@@ -8,6 +8,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 )
 
+const DecisionAuditID = "acme-decision-audit"
+
 // DecisionStore is the reasoning cache's write API: the only way the suite
 // seeds pending decisions (never raw SQL).
 type DecisionStore interface {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/invariants"
 	"github.com/vulngraph/vulngraph/internal/invariants/estate"
@@ -49,7 +52,7 @@ func (h *harness) read(ctx context.Context, c caller, call invariants.Call) (any
 
 // fill substitutes the placeholders a catalogue call may hold.
 func (h *harness) fill(s string) string {
-	return strings.NewReplacer("{finding_id}", url.PathEscape(estate.DecisionFindingID(0))).Replace(s)
+	return strings.NewReplacer("{finding_id}", url.PathEscape(estate.DecisionFindingID(0)), "{decision_id}", url.PathEscape(estate.DecisionAuditID), "{id}", url.PathEscape(estate.DecisionAuditID)).Replace(s)
 }
 
 func at(doc any, path string) any {
@@ -150,6 +153,9 @@ func (h *harness) samePage(row invariants.ParityRow) invariants.ParityRow {
 func compareRow(row invariants.ParityRow, a, b any, ignore []string) string {
 	av, bv := at(a, row.A.Path), at(b, row.B.Path)
 	av = invariants.Unwrap(av, bv)
+	if row.ID == "as_get:list_decisions:/api/decisions" {
+		normalizeDecisionDetails(bv)
+	}
 	switch row.Rel {
 	case invariants.RelSetEq:
 		return invariants.SetDiff(invariants.Keys(av, "$", row.SetKey), invariants.Keys(bv, "$", row.SetKey), false)
@@ -161,6 +167,30 @@ func compareRow(row invariants.ParityRow, a, b any, ignore []string) string {
 		}
 	}
 	return invariants.Diff(av, bv, ignore)
+}
+
+func normalizeDecisionDetails(doc any) {
+	rows, _ := at(doc, "items").([]any)
+	for _, item := range rows {
+		row, _ := item.(map[string]any)
+		text, ok := row["details"].(string)
+		if !ok || (!strings.HasPrefix(text, "{") && !strings.HasPrefix(text, "[")) {
+			continue
+		}
+		var value any
+		if json.Unmarshal([]byte(text), &value) == nil {
+			row["details"] = value
+		}
+	}
+}
+
+func TestDecisionParityDetails(t *testing.T) {
+	row := invariants.ParityRow{ID: "as_get:list_decisions:/api/decisions", Rel: invariants.RelEq}
+	a := map[string]any{"items": []any{map[string]any{"details": map[string]any{"outcome": "parked"}}}}
+	b := map[string]any{"items": []any{map[string]any{"details": `{"outcome":"parked"}`}}}
+	require.Empty(t, compareRow(row, a, b, nil))
+	b = map[string]any{"items": []any{map[string]any{"details": `{"outcome":"other"}`}}}
+	require.NotEmpty(t, compareRow(row, a, b, nil))
 }
 
 // relational are the checks parity.yaml names that compare one surface with

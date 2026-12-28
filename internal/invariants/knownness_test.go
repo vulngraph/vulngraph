@@ -56,6 +56,13 @@ func TestCollectionKnownnessCompanions(t *testing.T) {
 	}
 }
 
+func TestKnownnessDocRetainsAbsentUnknown(t *testing.T) {
+	k := Knownness{Surfaces: map[string]map[string]Class{
+		"mcp example": {"score": {Class: ClassFlagged, Companion: "score_known", Mode: ModeKnown, CompanionAbsentUnknown: true, Dimension: "collection"}},
+	}}
+	require.Contains(t, knownnessDoc(k), "companion_absent_unknown: true")
+}
+
 // K4: every numeric or array property of a 2xx GET schema, and every MCP key
 // path in the snapshot, has a knownness class; no class names a path that no
 // longer exists.
@@ -232,6 +239,9 @@ func knownnessDoc(k Knownness) string {
 			if c.NullIsUnknown {
 				parts = append(parts, "null_is_unknown: true")
 			}
+			if c.CompanionAbsentUnknown {
+				parts = append(parts, "companion_absent_unknown: true")
+			}
 			if c.Proposed {
 				parts = append(parts, "proposed: true")
 			}
@@ -255,6 +265,7 @@ const knownnessHeader = `# Knownness catalogue (ADR 118, docs/invariants.md). Ev
 #            lower_bound, the default, or complete). dimension names the input.
 #   exempt   not checked, with a reason.
 # null_is_unknown: true says a null value is the surface's "not measured".
+# companion_absent_unknown: true says an omitted companion means unmeasured.
 # proposed: true marks the heuristic's guess; a reviewer deletes it to confirm.
 # Regenerate proposals with: go test ./internal/invariants -run TestK4 -update
 `

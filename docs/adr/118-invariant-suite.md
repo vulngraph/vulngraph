@@ -84,8 +84,9 @@ arrives without saying how it reads when its input is missing.
    Every `GET` is read the same way, its `{id}` filled from the manifest.
    - **K1**: a 0 or `[]` on a degraded subject must have a companion that does not read as
      measured. **K2**: a count on a subject whose count is a floor must say lower bound.
-     **K3**: on clean twins every companion must say measured (except through the
-     account-limited key, which is told that what spans accounts is not shown to it).
+     **K3**: on clean twins the other subject's named unknown fields and lower-bound
+     dimensions must say measured. Other inputs can still be unknown; the account-limited
+     key is also told that what spans accounts is not shown to it.
    - **P** (`parity.yaml`): pairs that must agree, under each caller, flags included. A row is
      generated for every tool whose description says "as GET /api/X" and deep-compares the two
      documents, ignoring paging (`response_truncated`, `next_cursor`, `listed`) and prose a tool

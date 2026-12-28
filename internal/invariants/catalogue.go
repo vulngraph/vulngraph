@@ -69,6 +69,8 @@ type Class struct {
 	// KnownValues, with mode enum_known, are the companion's values that mean
 	// measured.
 	KnownValues []string `yaml:"known_values,omitempty"`
+	// CompanionAbsentUnknown is for omitempty known flags whose absent value is false.
+	CompanionAbsentUnknown bool `yaml:"companion_absent_unknown,omitempty"`
 	// Floor is a second companion that says the value is a floor, for a
 	// value with both a known flag (K1, K3) and a lower-bound one (K2).
 	// FloorMode is lower_bound (true means a floor, the default) or complete
@@ -290,7 +292,7 @@ func ValidateClass(surface, path string, c Class) []string {
 	at := surface + " " + path
 	switch c.Class {
 	case ClassExact:
-		if c.Companion != "" || c.Floor != "" {
+		if c.Companion != "" || c.Floor != "" || c.CompanionAbsentUnknown {
 			return []string{at + ": exact with a companion; classify it flagged"}
 		}
 		return nil

@@ -97,7 +97,7 @@ func (r *Report) Finish() {
 		ids[id] = true
 	}
 	for _, e := range r.catalogue.Exempt.Exemptions {
-		if e.ExpectedFail != "" {
+		if e.ExpectedFail != "" && !StaticCheck(e.ID) {
 			ids[e.ID] = true
 		}
 	}

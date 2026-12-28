@@ -212,6 +212,14 @@ func (c Catalogue) Exemption(id string) (Exemption, bool) {
 	return Exemption{}, false
 }
 
+// StaticCheck reports whether a check id belongs to a check go test ./...
+// runs (the conformance kit, the Cypher coverage sweep, cap discovery)
+// rather than the integration suite, which then does not expect to run it.
+func StaticCheck(id string) bool {
+	kind, _, _ := strings.Cut(id, ":")
+	return kind == "CK" || kind == "Q" || kind == "C0"
+}
+
 // expectedFailName is the fix an expected failure waits for: an audit item
 // (audit9-b) or, for a failure the suite found that no fix covers yet, a
 // new-<slug> naming it until it is filed.

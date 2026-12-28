@@ -28,9 +28,11 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
 	"github.com/vulngraph/vulngraph/internal/invariants"
+	"github.com/vulngraph/vulngraph/internal/invariants/conformance"
 	"github.com/vulngraph/vulngraph/internal/invariants/estate"
 	"github.com/vulngraph/vulngraph/internal/migrate"
 )
@@ -115,6 +117,11 @@ func TestInvariantSuite(t *testing.T) {
 	h.checkD4(t, ctx)
 	report.Phase("checks_2", time.Since(phase))
 
+	// Sweeps 3 to 9: deletion under faults and sweep stability (D1-D5).
+	phase = time.Now()
+	h.checkDeletion(t, ctx, chDSN)
+	report.Phase("deletion", time.Since(phase))
+
 	report.Finish()
 	for _, f := range report.Failed() {
 		t.Errorf("%s: %s %s", f.ID, f.Status, f.Detail)
@@ -179,6 +186,14 @@ type harness struct {
 	surfaces    invariants.Surfaces
 	advanced    []int64 // the scheduled follow-ups quiesce brought forward
 	logf        func(format string, args ...any)
+	// The deletion phase (invariants_deletion_integration_test.go): the
+	// real GitHub collector's fixture and its faults, the router that sends
+	// installation 2 to it, its connector, and the worker's /metrics.
+	ghFixture  *conformance.GitHub
+	ghFaulty   *conformance.Faulty
+	ghRouter   *estate.GitHubRouter
+	ghRealID   string
+	metricsURL string
 }
 
 // startInstance swaps the external boundaries, then starts worker() and
@@ -189,12 +204,28 @@ func startInstance(t *testing.T, ctx context.Context, pgDSN, chDSN string) *harn
 	t.Helper()
 	h := &harness{osv: estate.NewOSV(), recorded: map[string]any{}, recordedMCP: map[string]any{}}
 	sweeps := &estate.Sweeps{}
-	h.aws, h.github = &estate.AWS{Sweeps: sweeps}, &estate.GitHub{Sweeps: sweeps}
+	h.aws, h.github = &estate.AWS{Sweeps: sweeps, Script: &estate.Script{}}, &estate.GitHub{Sweeps: sweeps}
 	osvServer := httptest.NewServer(h.osv)
 	t.Cleanup(osvServer.Close)
 	h.osvServer = osvServer
+	h.ghFixture = &conformance.GitHub{}
+	h.ghFixture.SetRepos(realRepos(estate.RealRepos)...)
+	h.ghFaulty = &conformance.Faulty{Next: h.ghFixture, Proto: conformance.GitHubProtocol{}}
+	ghServer := httptest.NewTLSServer(h.ghFaulty)
+	t.Cleanup(ghServer.Close)
+	h.ghRouter = &estate.GitHubRouter{Scripted: h.github}
 
-	overrideCollectors = func(r *collect.Registry) { estate.Register(r, h.aws, h.github) }
+	// The production GitHub collector, wired by the worker, reads
+	// installation 2 from the fixture; installation 1 stays scripted.
+	overrideCollectors = func(r *collect.Registry) {
+		if prod, err := r.For(connector.TypeGitHub); err == nil {
+			if gh, ok := prod.(*collectgithub.Collector); ok {
+				gh.UseFixture(ghServer)
+				h.ghRouter.SetReal(gh)
+			}
+		}
+		estate.Register(r, h.aws, h.ghRouter)
+	}
 	newOSVClient = func() *osv.Client { return osv.NewFixtureClient(osvServer) }
 	newOrgDiscoverer = func() connector.OrgDiscoverer { return estate.Org{} }
 	imageSourceOverride = estate.ImageSource{}
@@ -238,9 +269,19 @@ func startInstance(t *testing.T, ctx context.Context, pgDSN, chDSN string) *harn
 		env[k] = v
 	}
 	getenv := func(k string) string { return env[k] }
+	// The worker alone serves /metrics, for the deletion phase's
+	// delivery-mismatch count.
+	metricsPort := freePort(t)
+	h.metricsURL = "http://127.0.0.1:" + metricsPort + "/metrics"
+	workerEnv := func(k string) string {
+		if k == "METRICS_PORT" {
+			return metricsPort
+		}
+		return env[k]
+	}
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 2)
-	go func() { done <- worker(runCtx, getenv) }()
+	go func() { done <- worker(runCtx, workerEnv) }()
 	go func() { done <- serve(runCtx, getenv) }()
 	t.Cleanup(func() {
 		stop()

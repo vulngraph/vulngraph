@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -205,8 +206,10 @@ func UnitFailed(whole, joined collect.Result, failed Unit, claimPrefix func(scop
 		}
 		for _, t := range se.Types {
 			key := se.Scope + " " + t + " " + se.Account
-			if _, ok := got[key]; !ok {
+			if count, ok := got[key]; !ok {
 				out = append(out, Violation{RuleUnitScope, fmt.Sprintf("%s, another unit's claim, is lost with unit %v", key, failed)})
+			} else if count != se.Count {
+				out = append(out, Violation{RuleUnitScope, fmt.Sprintf("%s, another unit's claim, counts %d instead of %d", key, count, se.Count)})
 			}
 		}
 	}
@@ -293,8 +296,8 @@ func Retried(clean, retried collect.Result) []Violation {
 	if len(retried.CompletedEnumerations) != len(clean.CompletedEnumerations) {
 		out = append(out, Violation{RuleRetry, fmt.Sprintf("%d claims after a retry, %d read once", len(retried.CompletedEnumerations), len(clean.CompletedEnumerations))})
 	}
-	if a, b := rowSet(clean), rowSet(retried); len(a) != len(b) {
-		out = append(out, Violation{RuleRetry, fmt.Sprintf("%d distinct rows after a retry, %d read once", len(b), len(a))})
+	if a, b := rowSet(clean), rowSet(retried); !maps.Equal(a, b) {
+		out = append(out, Violation{RuleRetry, "the distinct rows after a retry differ from those read once"})
 	}
 	if len(retried.Assets) != len(clean.Assets) {
 		out = append(out, Violation{RuleRetry, fmt.Sprintf("%d rows after a retry, %d read once", len(retried.Assets), len(clean.Assets))})

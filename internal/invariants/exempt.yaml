@@ -195,6 +195,41 @@ exemptions:
     expected_fail: new-cypher-label-filter-no-caveat
     reason: The same label-only read of sso_permission_set with no coverage caveat, through =~.
     expires_at: "2027-02-28"
+  - id: "D1:sweep8 undelivered GuardDuty findings"
+    expected_fail: new-guardduty-undelivered-findings-close
+    reason: A GuardDuty completeness claim survives a lost findings payload and closes the previously open findings as provider_closed.
+    expires_at: "2027-02-28"
+  - id: "D3:batch_dropped_repo github unread note"
+    expected_fail: new-github-unlisted-repo-note
+    reason: A repository missing from a planned batch is unread, but the partial note gives only a count and does not name it.
+    expires_at: "2027-02-28"
+  # ── providers the conformance kit does not cover yet ────────────────────
+  # These predate the kit; each needs a protocol fixture and a
+  # conformance_test.go (docs/invariants.md, "Add a provider to the conformance kit").
+  - id: "CK:gcp kit"
+    reason: GCP predates the kit and is the next provider to get a fixture (ADR 118, the conformance kit).
+    expires_at: "2027-06-30"
+  - id: "CK:azure kit"
+    reason: Azure predates the kit; it follows GCP.
+    expires_at: "2027-06-30"
+  - id: "CK:kubernetes kit"
+    reason: The Kubernetes collector predates the kit; its fixture is an API server listing with continue tokens.
+    expires_at: "2027-06-30"
+  - id: "CK:oci kit"
+    reason: OCI predates the kit; it retires by terminal-state proof, which the kit's D1 rule already allows.
+    expires_at: "2027-06-30"
+  - id: "CK:cloudflare kit"
+    reason: Cloudflare predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:okta kit"
+    reason: Okta predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:google kit"
+    reason: Google Workspace predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:demo kit"
+    reason: The demo collector returns a fixed synthetic estate and calls no API, so there is nothing to fault.
+    expires_at: "2027-12-31"
   # ── not checkable in this estate ────────────────────────────────────────
   - id: "E:mcp graph_query"
     reason: graph_query writes its Cypher with an LLM, and the suite runs none; without one the tool fails by design.

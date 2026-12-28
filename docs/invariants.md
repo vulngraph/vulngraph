@@ -25,6 +25,7 @@ the container registries are all scripted (`cmd/graph/seams.go`).
 ```sh
 docker compose up -d --wait
 go run ./cmd/graph migrate
+mkdir -p /tmp/invariants
 INVARIANT_SUITE=1 \
 TEST_DATABASE_URL='postgres://graph:graph@localhost:5432/graph?sslmode=disable' \
 TEST_CLICKHOUSE_URL='clickhouse://graph:graph@localhost:9000/graph' \
@@ -54,9 +55,16 @@ The static half alone is `go test ./internal/invariants/...`.
 | K4 | Static: is every number and list a surface returns classified in `knownness.yaml`? |
 | P | Do two surfaces that answer the same question agree (`parity.yaml`)? |
 | C1, C2 | Over a cap, does every surface say so? At it, does none? (`caps.yaml`) |
+| D1 | After a sweep that faults in scope S, is nothing in S retired, and is everything retired absent from a listing the sweep claimed complete, or proved gone? |
+| D2 | When a resource really is gone, does a later full sweep retire it? |
+| D3 | Does each fault class read on the connector as the contract says, on REST and MCP alike? |
 | D4 | Does every open finding's resource page open? |
+| D5 | Do two identical full sweeps leave findings, assets, drift, claims, fingerprints and decisions as they were? |
 | O | The estate's named facts, such as no internet edge through a group that admits only itself. |
 | E | Did a read fail with a server error? |
+| CK | Static: does each provider's collector keep the collector contract under every fault class (the conformance kit)? |
+| C0 | Static: is every bound in the code (`*Limit`, `*Max`, `*Cap`, a `LIMIT ?` read with a +1 probe, a `[:n]` after a length check) seeded or exempt? |
+| Q | Static: does a Cypher read of a type the graph holds none of carry the coverage caveat, on every label and comparison? |
 
 Each check reads `GET /api/graph/status` before and after. If the graph was
 rebuilt in between, the check runs once more, and a second rebuild fails it.
@@ -132,3 +140,120 @@ stays excused by default.
   check passes, the suite reports `unexpected_pass` and fails, and you delete the
   entry in the same change as the fix. An expected failure never hides a
   regression in a check that was passing.
+
+## Deletion and sweep stability
+
+After the phase 1 checks the suite runs sweeps 3 to 9. A second GitHub
+connector (installation 2) is read by the production GitHub collector from
+the conformance kit's GitHub fixture, with 55 repositories, so its syncs split
+into an installation unit and two repository batches (ADR 117). Installation 1
+stays scripted.
+
+| Sweep | What changes |
+|---|---|
+| 3 | Installation 2 joins. |
+| 4, 5 | Nothing: the D5 pair. |
+| 6 | Account A's instance listing is refused (403) while a group it lists in full is deleted. Account B's database listing is throttled. One of installation 2's SBOM reads fails with a 5xx. |
+| 7 | Account A's instance listing is cut a page in. Account B's sweep runs out of time. One batch of installation 2 lists one repository fewer than the plan did. |
+| 8 | Account A's payload is lost after its claims were made. Account B delivers, and one of its instances is really gone. Installation 2 is throttled. |
+| 9 | The faulted instance and the dropped repository are really gone, and every listing reads whole. |
+
+The budget scenarios include a completed scope: a budget-only sweep that made no
+progress correctly remains partial, rather than reading as in progress.
+
+The scripted AWS collector takes its faults from `estate.Script`
+(`internal/invariants/estate/faults.go`): `Fail(account, Fault)` fails the
+account's next sweep, and `Remove(ids...)` makes resources really gone. Each
+faulted Result reads as the collector contract says a real collector's does,
+and the conformance kit checks the real collectors against that same contract.
+Installation 2's faults are HTTP faults in the fixture.
+
+Retirement is read from Postgres (`asset_deletions`, `connector_asset_hashes`)
+and ClickHouse (the findings' state, fresh `graph_edges`) after each sweep.
+The delivery-mismatch count is read from the worker's `/metrics`.
+
+## The conformance kit
+
+`internal/invariants/conformance` holds a fault DSL over httptest protocol
+fixtures, and the contract every collector is held to. Each provider runs it
+in its own package (`internal/collect/<provider>/conformance_test.go`) on every
+pull request, with no database and no network:
+
+```sh
+go test ./internal/collect/aws ./internal/collect/github -run Conformance
+```
+
+- **The fixtures.** `conformance.AWS` answers every AWS service in its own
+  wire protocol (EC2 and query XML, JSON, REST-JSON, REST-XML), with empty
+  results except for four paged listings: EC2 instances, GuardDuty findings,
+  RDS instances and IAM roles. The whole production AWS collector runs against
+  it through `AWS_ENDPOINT_URL`. `conformance.GitHub` serves a GitHub App's
+  token exchange, its paged repository listing and each repository's SBOM.
+- **The faults.** A `conformance.Faulty` wraps a fixture and fails the
+  requests its `Fault`s name (an operation, optionally a scope and a page) as
+  `forbidden` (403), `throttle` (429), `server_error` (5xx), `cut_page` (a body
+  cut off halfway) or `timeout` (no answer before the caller's deadline).
+  `unreachable` is not an HTTP answer, so the provider's adapter applies it
+  at its probe seam (AWS: a region whose EC2 and Lambda endpoints refuse
+  connections).
+- **The contract.** `conformance.Faulted` checks a faulted sweep against the
+  same sweep read clean: the sweep is partial, nothing claims the faulted
+  listing complete and nothing covers the rows it lost, so they read as
+  unknown, never as deleted. A throttle or a deadline is BudgetOnly; a refusal
+  is not, and its note names the permission. `conformance.Claims` checks
+  asset-retirement claims recognised by `forget`: each names one type and its
+  account and is met by the rows delivered. It does not check provider-finding
+  claim counts; the lost GuardDuty payload scenario is checked by D1.
+  `conformance.UnitFailed`, `RunNote` and `Retried` check the ADR 117 unit
+  contract: a failed unit leaves only its own scopes unread, the run's note
+  sums the units' notes, and a retried unit counts once.
+- **Expected failures.** `conformance.Expect` reports each check under its id
+  (`CK:<provider> <check>`) against `exempt.yaml`, so a violation found today is
+  an `expected_fail: new-<slug>` with an expiry, and must keep failing until its
+  fix removes the entry.
+
+## Add a provider to the conformance kit
+
+`TestEveryProviderRunsTheConformanceKit` fails for a provider whose collector
+the worker registers (`cmd/graph/collect_registry.go`) and whose package runs
+no kit, unless `exempt.yaml` lists it as `CK:<provider> kit`. It checks the
+provider package, not individual connector configurations. For GCP, the next
+provider:
+
+1. **Write the fixture** in `internal/invariants/conformance/gcp.go`: an
+   `http.Handler` that answers the collector's calls in the provider's own
+   protocol, empty by default, with a few listings scripted across at least
+   two pages (Compute instances through `aggregatedList`, IAM service accounts,
+   Security Command Center findings). Placeholders only: project `acme-prod`,
+   `example.com`.
+2. **Write its Protocol**: `Parse` names a request's operation (`compute:
+   instances.aggregatedList`), its scope (the project or region) and its page
+   (the page token), and `WriteError` renders the provider's own 403, 429 and
+   5xx bodies, a 403 naming the permission the way GCP does
+   (`compute.instances.list`).
+3. **Point the production collector at it** in
+   `internal/collect/gcp/conformance_test.go`: the provider's endpoint
+   override (an environment variable, or the collector's existing test seam),
+   never a second collector. Read one clean sweep first and require it whole.
+4. **Run every class on every listing**: for each scripted listing (its
+   operation, scope, claim family, types and permission) and each class,
+   `conformance.Expect(t, "CK:gcp <class> <family>", conformance.Faulted(clean,
+   faulted, target, class))` and `conformance.Claims`. Apply `unreachable` at
+   the collector's probe seam. Once GCP implements `collect.ScopedCollector`
+   (per project), add the unit checks as `internal/collect/aws` does.
+5. **Record what it finds**: a violation is a new bug. Give it an
+   `expected_fail: new-<slug>` entry with an expiry in `exempt.yaml` and file
+   it; do not loosen the check. Then delete the `CK:gcp kit` exemption.
+
+## Cap discovery and the Cypher sweep
+
+`TestC0_EveryCapIsCatalogued` finds every bound by its shape and requires it in
+`caps.yaml` (seeded, so C1 and C2 check it) or in
+`internal/invariants/caps_exempt.yaml` with a reason. Run `go test
+./internal/invariants -run TestC0 -update` to propose entries for new bounds;
+they arrive `proposed: true` until a reviewer confirms them or seeds the bound.
+
+`TestQ_CypherCoverageWarnsOnEveryLabelAndComparison` reads, on every queryable
+label, each asset type the load rule can leave out of the graph with `=`,
+`CONTAINS`, `STARTS WITH` and `=~`, against an inventory that holds five and a
+graph that holds none. Each answer must carry the coverage caveat.

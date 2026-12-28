@@ -114,6 +114,34 @@ arrives without saying how it reads when its input is missing.
    uploads INVARIANT_REPORT and the recorded REST and MCP responses. It is in `CI required`. A
    pull request, a fork's included, gets the static half in `unit`.
 
+9. **Deletion and sweep stability (D1, D2, D3, D5).** After the phase 1 checks the suite runs
+   sweeps 3 to 9 with faults in the scripted AWS collector's Result (`estate.Script`: a
+   refusal, a throttle, a deadline, a 5xx, a cut page, a payload lost after its claims) and HTTP
+   faults in the fixture the production GitHub collector reads a second installation from, which
+   is large enough to split into an installation unit and two batches. **D1**: a sweep that
+   faults in scope S retires nothing in S (no asset deleted or hash pruned, no finding resolved,
+   no fresh edge lost), and whatever it retires is absent from a listing it claimed complete for
+   that account, region and type, or is proved gone (Superseded, OCI terminal). **D2**, the twin
+   that keeps D1 from passing by retiring nothing: a resource really gone is retired by a later
+   full sweep, and one deleted in a listing read in full is retired in the faulted sweep itself.
+   **D3**: a budget-only throttle or deadline with progress reads `in_progress` with cause `budget`, a refusal `partial`
+   with a note naming the permission, a 5xx, a cut page or a dropped repository `partial`, and
+   `GET /api/connectors` and MCP `list_connectors` agree. **D5**: two identical full sweeps change
+   no finding's state, churn no asset hash, emit no drift, count no delivery mismatch, and leave
+   every sync fingerprint, reasoning-cache fingerprint and decision record as it was.
+
+10. **The provider conformance kit (CK, C0, Q), static.** `internal/invariants/conformance` is a
+    fault DSL over httptest protocol fixtures (AWS in every wire protocol, with EC2, GuardDuty,
+    RDS and IAM scripted; a GitHub App installation) and the collector contract: a partial read
+    is unknown, never deleted; asset-retirement claims are per type and per account and met by what was
+    delivered; a throttle or a deadline is BudgetOnly and a refusal names its permission; a
+    failed unit leaves only its own scopes unread, the run's note sums its units', a retried unit
+    counts once. Each provider runs it against its production collector in its own package on
+    every pull request, and a provider whose package runs no kit needs an exemption. **C0** finds every bound by its shape and requires it
+    seeded in `caps.yaml` or exempt with a reason in `caps_exempt.yaml`. **Q** reads every
+    queryable label with each Cypher comparison on a type the graph holds none of, and requires
+    the coverage caveat.
+
 ## Consequences
 
 - A new number on a read surface cannot ship unclassified, and its class is then checked against
@@ -128,3 +156,8 @@ arrives without saying how it reads when its input is missing.
   in `unknown_fields`.
 - The suite does not yet cover a Kubernetes connector (both EKS clusters are the degraded case)
   or real advisory recordings; both are later phases.
+- The conformance kit covers AWS and GitHub. GCP, Azure, Kubernetes, OCI and the identity
+  providers predate it and are exempt until each has a fixture; GCP is next.
+- C0's first catalogue is the heuristic's, `proposed: true` throughout: every bound is listed,
+  but until a reviewer sorts them, an unseeded bound that cuts an answer is caught only as a
+  proposal awaiting review.

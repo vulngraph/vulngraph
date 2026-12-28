@@ -2453,6 +2453,7 @@
         "collection:internal/collect/github:collectWorkflowVisibilityIndexed",
         "module:internal/collect/github/app_inventory.go",
         "module:internal/collect/github/app_jwt.go",
+        "module:internal/collect/github/fixture_integration.go",
         "module:internal/collect/github/rate_budget.go",
         "module:internal/collect/github/scoped.go",
         "module:internal/collect/github/github.go",

@@ -147,6 +147,9 @@ func TestReportResolvesExpectedFailures(t *testing.T) {
 		{ID: "P:fixed", ExpectedFail: "audit9-b", Reason: "r", ExpiresAt: "2099-01-01"},
 		{ID: "P:never", ExpectedFail: "audit9-c", Reason: "r", ExpiresAt: "2099-01-01"},
 		{ID: "P:excused", Reason: "r", ExpiresAt: "2099-01-01"},
+		{ID: "CK:aws static", ExpectedFail: "new-static", Reason: "r", ExpiresAt: "2099-01-01"},
+		{ID: "Q:static", ExpectedFail: "new-static", Reason: "r", ExpiresAt: "2099-01-01"},
+		{ID: "C0:static", ExpectedFail: "new-static", Reason: "r", ExpiresAt: "2099-01-01"},
 	}}}
 	r := NewReport(cat)
 	r.Fail("P:waits", "still broken")

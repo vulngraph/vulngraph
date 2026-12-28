@@ -92,6 +92,8 @@ func (s *Sweeps) Count(key string) int {
 // names the account in its role ARN.
 type AWS struct {
 	Sweeps *Sweeps
+	// Script is what the suite changes between sweeps (faults.go).
+	Script *Script
 	// Calls counts Collect calls, for the quiescence check.
 	Calls atomic.Int64
 }
@@ -121,20 +123,14 @@ func (c *AWS) Collect(_ context.Context, cfg map[string]string) (collect.Result,
 	} else {
 		b.accountB()
 	}
-	res := collect.Result{Assets: b.assets, Edges: b.edges, Findings: b.findings}
-	types := map[string]bool{}
-	for _, a := range b.assets {
-		types[a.Type] = true
+	return c.script().sweep(account, b), nil
+}
+
+func (c *AWS) script() *Script {
+	if c.Script == nil {
+		c.Script = &Script{}
 	}
-	for _, t := range []string{"ec2_instance", "rds_instance", "security_group", "ecs_service", "eks_cluster", "iam_role", "container_image", "acm_certificate", "s3_bucket"} {
-		types[t] = true
-	}
-	listed := make([]string, 0, len(types))
-	for t := range types {
-		listed = append(listed, t)
-	}
-	res.MarkCompleteFor(account, Region, listed, len(b.assets))
-	return res, nil
+	return c.Script
 }
 
 type builder struct {
@@ -247,6 +243,12 @@ func (b *builder) accountA(sweep int) {
 	b.add(asset.Asset{ID: UngraphedAsset, Name: "acme-ungraphed", Type: "acm_certificate",
 		Metadata: map[string]string{"domain_name": "app.example.com", "status": "ISSUED"}})
 
+	// The deletion subjects (faults.go): an instance with an open finding
+	// in the listing a later sweep's fault loses, and a group deleted then.
+	b.add(instance(FaultedInstance, "acme-faulted", map[string]string{"http_tokens": "optional", "security_groups": WebSG}))
+	b.edge(FaultedInstance, "ec2_instance", WebSG, "security_group", "protected_by")
+	b.add(sg(RetiredSG, "acme-retired", `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["10.0.0.0/16"]}]`))
+
 	// The host the seeded decisions point at, with one open finding each.
 	b.add(instance(DecisionsHost, "acme-decisions", map[string]string{"security_groups": WebSG}))
 	b.edge(DecisionsHost, "ec2_instance", WebSG, "security_group", "protected_by")
@@ -278,6 +280,8 @@ func (b *builder) accountB() {
 		Metadata: map[string]string{"publicly_accessible": "false", "engine": "postgres", "port": "5432", "security_groups": "sg-0acme000000priv01",
 			"storage_encrypted": "true", "vpc_id": "vpc-0acme000000000002"}})
 	b.edge(PrivateRDS, "rds_instance", "sg-0acme000000priv01", "security_group", "protected_by")
+	b.add(instance(GoneInstanceB, "acme-data-gone", map[string]string{"http_tokens": "optional", "security_groups": "sg-0acme000000priv01"}))
+	b.edge(GoneInstanceB, "ec2_instance", "sg-0acme000000priv01", "security_group", "protected_by")
 }
 
 // The kernel package versions: one with every synthetic advisory, one fixed.
@@ -341,7 +345,7 @@ func (c *GitHub) Collect(_ context.Context, _ map[string]string) (collect.Result
 
 // Register puts the scripted collectors in the registry, over the
 // production ones.
-func Register(r *collect.Registry, aws *AWS, gh *GitHub) {
+func Register(r *collect.Registry, aws *AWS, gh collect.Collector) {
 	r.Register(connector.TypeAWS, aws)
 	r.Register(connector.TypeGitHub, gh)
 }

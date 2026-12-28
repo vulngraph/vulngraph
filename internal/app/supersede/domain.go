@@ -6,11 +6,19 @@
 // raises the same check again under a new finding id. Without a carry-over,
 // every suppression, verdict, note and code-fix link a person attached to the
 // old finding would be lost, and the new finding would alert as if nobody had
-// looked. The copy and its record are one Postgres transaction per pair, so a
-// pair is carried exactly once however often a producer re-observes it.
+// looked.
+//
+// Each owning domain copies its own rows (an idempotent CarryFrom on its
+// repo: suppress, govern, note, enrichcache, reasoncache, codefix); this
+// package orchestrates them and records the pair last, so a recorded pair is
+// one whose state was carried in full, and a pair that failed part-way is
+// simply carried again.
 package supersede
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // ErrInvalidPair is a pair with an empty id, or the same id on both sides.
 var ErrInvalidPair = errors.New("supersede: invalid pair")
@@ -25,19 +33,23 @@ type Pair struct {
 
 func (p Pair) valid() bool { return p.OldID != "" && p.NewID != "" && p.OldID != p.NewID }
 
-// Carried counts what one carry-over copied, for the job's log.
-type Carried struct {
-	Pairs, Suppressions, Verdicts, Notes, AlertStates, Reasoning, CodeFixLinks int64
+// Recorded is a carried pair and the old finding's first detection.
+type Recorded struct {
+	Pair
+	OldFirstSeen time.Time
 }
 
-func (c *Carried) add(o Carried) {
-	c.Pairs += o.Pairs
-	c.Suppressions += o.Suppressions
-	c.Verdicts += o.Verdicts
-	c.Notes += o.Notes
-	c.AlertStates += o.AlertStates
-	c.Reasoning += o.Reasoning
-	c.CodeFixLinks += o.CodeFixLinks
+// Carried counts what one carry-over copied, per carrier, for the job's log.
+type Carried struct {
+	Pairs int
+	Rows  map[string]int64
+}
+
+// Failure is a pair whose carry failed: it stays unrecorded, so the next
+// carry tries it again.
+type Failure struct {
+	Pair Pair
+	Err  error
 }
 
 // Links is where a finding went and where it came from.

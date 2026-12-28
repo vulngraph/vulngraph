@@ -7,161 +7,57 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 )
-
-const copyAlertStateTo = `-- name: CopyAlertStateTo :execrows
-INSERT INTO finding_alert_state
-SELECT (jsonb_populate_record(NULL::finding_alert_state,
-        to_jsonb(a) || jsonb_build_object('finding_id', $1::text))).*
-FROM finding_alert_state a WHERE a.finding_id = $2::text
-ON CONFLICT (finding_id) DO NOTHING
-`
-
-type CopyAlertStateToParams struct {
-	NewID string
-	OldID string
-}
-
-func (q *Queries) CopyAlertStateTo(ctx context.Context, arg CopyAlertStateToParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyAlertStateTo, arg.NewID, arg.OldID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const copyCodeFixLinksTo = `-- name: CopyCodeFixLinksTo :execrows
-INSERT INTO code_fix_links
-SELECT (jsonb_populate_record(NULL::code_fix_links,
-        to_jsonb(l) || jsonb_build_object('id', gen_random_uuid(), 'finding_id', $1::text))).*
-FROM code_fix_links l WHERE l.finding_id = $2::text
-ON CONFLICT DO NOTHING
-`
-
-type CopyCodeFixLinksToParams struct {
-	NewID string
-	OldID string
-}
-
-// Bare DO NOTHING: a link approved through a code_fix proposal is unique on
-// that proposal, so it stays with the finding it was approved for.
-func (q *Queries) CopyCodeFixLinksTo(ctx context.Context, arg CopyCodeFixLinksToParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyCodeFixLinksTo, arg.NewID, arg.OldID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const copyDecisionVerdictTo = `-- name: CopyDecisionVerdictTo :execrows
-INSERT INTO decision_verdicts
-SELECT (jsonb_populate_record(NULL::decision_verdicts,
-        to_jsonb(v) || jsonb_build_object('finding_id', $1::text))).*
-FROM decision_verdicts v WHERE v.finding_id = $2::text
-ON CONFLICT (finding_id) DO NOTHING
-`
-
-type CopyDecisionVerdictToParams struct {
-	NewID string
-	OldID string
-}
-
-func (q *Queries) CopyDecisionVerdictTo(ctx context.Context, arg CopyDecisionVerdictToParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyDecisionVerdictTo, arg.NewID, arg.OldID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const copyFindingNotesTo = `-- name: CopyFindingNotesTo :execrows
-INSERT INTO notes
-SELECT (jsonb_populate_record(NULL::notes,
-        to_jsonb(n) || jsonb_build_object('id', gen_random_uuid(), 'subject_id', $1::text))).*
-FROM notes n WHERE n.subject_kind = 'finding' AND n.subject_id = $2::text AND n.expires_at > now()
-`
-
-type CopyFindingNotesToParams struct {
-	NewID string
-	OldID string
-}
-
-func (q *Queries) CopyFindingNotesTo(ctx context.Context, arg CopyFindingNotesToParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyFindingNotesTo, arg.NewID, arg.OldID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const copyReasoningTo = `-- name: CopyReasoningTo :execrows
-INSERT INTO reasoning_cache (finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint, queue_priority)
-SELECT $1::text, r.fingerprint, r.plan_action_class, r.plan_summary, r.plan_rationale, r.outcome, r.decided_at, r.confidence_band, r.confidence_score, r.effective_n, r.sample_count, r.blast_radius, r.cove_concerns, r.safety_band, r.repeat_count, r.last_repeated_at, r.escalation_reason, r.blast_radius_known, r.context_fingerprint, r.blast_radius_lower_bound, r.logic_version, r.evidence_fingerprint, r.reuse_fingerprint, r.queue_priority
-FROM reasoning_cache r WHERE r.finding_id = $2::text
-ON CONFLICT (finding_id) DO NOTHING
-`
-
-type CopyReasoningToParams struct {
-	NewID string
-	OldID string
-}
-
-// reasoning_cache holds a generated column (scan_class_rank, 00076), which
-// Postgres refuses an explicit value for, so this copy names its columns
-// instead of the whole row. TestCarryCopiesEveryReasoningColumn fails when a
-// column is added without being listed here (or excluded as generated).
-func (q *Queries) CopyReasoningTo(ctx context.Context, arg CopyReasoningToParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyReasoningTo, arg.NewID, arg.OldID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const copySuppressionTo = `-- name: CopySuppressionTo :execrows
-INSERT INTO finding_suppressions
-SELECT (jsonb_populate_record(NULL::finding_suppressions,
-        to_jsonb(s) || jsonb_build_object('finding_id', $1::text))).*
-FROM finding_suppressions s WHERE s.finding_id = $2::text
-ON CONFLICT (finding_id) DO NOTHING
-`
-
-type CopySuppressionToParams struct {
-	NewID string
-	OldID string
-}
-
-func (q *Queries) CopySuppressionTo(ctx context.Context, arg CopySuppressionToParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copySuppressionTo, arg.NewID, arg.OldID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
 
 const insertSupersession = `-- name: InsertSupersession :execrows
 
-INSERT INTO finding_supersessions (old_id, new_id, reason)
-VALUES ($1, $2, 'rekeyed')
+INSERT INTO finding_supersessions (old_id, new_id, reason, old_first_seen)
+VALUES ($1, $2, 'rekeyed', $3)
 ON CONFLICT (old_id, new_id) DO NOTHING
 `
 
 type InsertSupersessionParams struct {
-	OldID string
-	NewID string
+	OldID        string
+	NewID        string
+	OldFirstSeen time.Time
 }
 
-// Finding supersession (internal/app/supersede): a re-keyed finding's human
-// state is copied to the finding that supersedes it, once per (old, new) pair.
-// Each copy is the whole row with the finding id (and a fresh row id where the
-// table has one) swapped, so a column added later is carried without a change
-// here. A row the new finding already has is kept: a person acted on it.
+// Finding supersession (internal/app/supersede): which re-keyed finding each
+// finding replaced. The copies of human state live with the tables they copy
+// (Carry*From in suppress.sql, decision_verdicts.sql, note.sql,
+// enrichcache.sql, reasoncache.sql and code_fix.sql); the pair is recorded
+// last, once every copy succeeded.
 func (q *Queries) InsertSupersession(ctx context.Context, arg InsertSupersessionParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertSupersession, arg.OldID, arg.NewID)
+	result, err := q.db.Exec(ctx, insertSupersession, arg.OldID, arg.NewID, arg.OldFirstSeen)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listPredecessorChecked = `-- name: ListPredecessorChecked :many
+SELECT new_id FROM finding_supersession_checks WHERE new_id = ANY($1::text[])
+`
+
+func (q *Queries) ListPredecessorChecked(ctx context.Context, newIds []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPredecessorChecked, newIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var new_id string
+		if err := rows.Scan(&new_id); err != nil {
+			return nil, err
+		}
+		items = append(items, new_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listSupersededBy = `-- name: ListSupersededBy :many
@@ -213,12 +109,13 @@ func (q *Queries) ListSupersedes(ctx context.Context, newID string) ([]string, e
 }
 
 const listSupersessionsByNewIDs = `-- name: ListSupersessionsByNewIDs :many
-SELECT old_id, new_id FROM finding_supersessions WHERE new_id = ANY($1::text[])
+SELECT old_id, new_id, old_first_seen FROM finding_supersessions WHERE new_id = ANY($1::text[])
 `
 
 type ListSupersessionsByNewIDsRow struct {
-	OldID string
-	NewID string
+	OldID        string
+	NewID        string
+	OldFirstSeen time.Time
 }
 
 func (q *Queries) ListSupersessionsByNewIDs(ctx context.Context, newIds []string) ([]ListSupersessionsByNewIDsRow, error) {
@@ -230,6 +127,35 @@ func (q *Queries) ListSupersessionsByNewIDs(ctx context.Context, newIds []string
 	var items []ListSupersessionsByNewIDsRow
 	for rows.Next() {
 		var i ListSupersessionsByNewIDsRow
+		if err := rows.Scan(&i.OldID, &i.NewID, &i.OldFirstSeen); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSupersessionsByOldIDs = `-- name: ListSupersessionsByOldIDs :many
+SELECT old_id, new_id FROM finding_supersessions WHERE old_id = ANY($1::text[])
+`
+
+type ListSupersessionsByOldIDsRow struct {
+	OldID string
+	NewID string
+}
+
+func (q *Queries) ListSupersessionsByOldIDs(ctx context.Context, oldIds []string) ([]ListSupersessionsByOldIDsRow, error) {
+	rows, err := q.db.Query(ctx, listSupersessionsByOldIDs, oldIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSupersessionsByOldIDsRow
+	for rows.Next() {
+		var i ListSupersessionsByOldIDsRow
 		if err := rows.Scan(&i.OldID, &i.NewID); err != nil {
 			return nil, err
 		}
@@ -239,4 +165,17 @@ func (q *Queries) ListSupersessionsByNewIDs(ctx context.Context, newIds []string
 		return nil, err
 	}
 	return items, nil
+}
+
+const markPredecessorChecked = `-- name: MarkPredecessorChecked :exec
+INSERT INTO finding_supersession_checks (new_id)
+SELECT unnest($1::text[])
+ON CONFLICT (new_id) DO NOTHING
+`
+
+// A re-keyed finding whose predecessor was looked for and never recorded:
+// nothing to carry, and nothing to look for again.
+func (q *Queries) MarkPredecessorChecked(ctx context.Context, newIds []string) error {
+	_, err := q.db.Exec(ctx, markPredecessorChecked, newIds)
+	return err
 }

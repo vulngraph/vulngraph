@@ -13,6 +13,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 const upgradedPurl = "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.12"
@@ -280,42 +281,62 @@ func TestVMVuln_RetiredFleetResolvesOnRecordedDeletion(t *testing.T) {
 
 // A fleet re-inventoried after its packages' release joined the purl runs the
 // same package under the release-scoped purl: its old fleet finding did not
-// leave and was not fixed. It is withdrawn, and the same CVE is raised again
-// on the new purl when the package finding there still stands. A release
-// change with a newer version is still no fix claimed across the re-key.
+// leave and was not fixed. The same CVE is raised on the new purl with the old
+// finding's state carried, and only then is the old one withdrawn. Without a
+// recorded carry it stays open. An upgrade across the re-key is a fix when the
+// newer version is cured, and resource_gone when it still carries the CVE.
 func TestVMVuln_RekeyedPurlIsWithdrawn(t *testing.T) {
 	qualified := testPurl + "?distro=ubuntu-22.04-lts"
+	newer := upgradedPurl + "?distro=ubuntu-22.04-lts"
 	for _, tc := range []struct {
-		name string
-		runs string
-		want finding.ResolutionReason
+		name       string
+		runs       string
+		vulnerable bool
+		carrier    bool
+		want       finding.ResolutionReason // "" = withheld
 	}{
-		{"same version, release-scoped", qualified, finding.ReasonWithdrawn},
-		{"newer version, release-scoped", upgradedPurl + "?distro=ubuntu-22.04-lts", finding.ReasonResourceGone},
+		{"same version, carried", qualified, true, true, finding.ReasonWithdrawn},
+		{"same version, no carrier", qualified, true, false, ""},
+		{"newer version still vulnerable", newer, true, true, finding.ReasonResourceGone},
+		{"newer version cured", newer, false, true, finding.ReasonFixed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := &fakeVMInventory{
 				byType: map[string][]asset.Asset{"ec2_instance": {ec2("i-a", "", "ami-1", asset.PackageInventorySSM)}},
 				edges:  []asset.Edge{{SrcID: "i-a", SrcType: "ec2_instance", DstID: tc.runs, DstType: "package", EdgeType: "runs_package"}},
 			}
-			still := pkgCVE()
-			still.ID, still.ResourceID = "pkg-qualified", tc.runs
-			fs := &fakeVMVulnFindings{byResource: map[string][]finding.Finding{tc.runs: {still}},
-				open: []finding.Finding{openFleet("f-legacy", "ami", "111122223333/ami-1")}}
-			require.NoError(t, (&VMVulnWorker{assets: inv, findings: fs}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
-			require.Equal(t, map[finding.ResolutionReason][]string{tc.want: {"f-legacy"}}, fs.resolved)
-			require.Len(t, fs.recorded, 1, "the CVE is raised on the purl the fleet runs now")
-			require.Equal(t, tc.runs, fs.recorded[0].Metadata["purl"])
+			legacy := openFleet(dbutil.DeterministicID("vm-fleet", "CVE-2023-0286", testPurl, "ami:111122223333/ami-1"), "ami", "111122223333/ami-1")
+			fs := &fakeVMVulnFindings{byResource: map[string][]finding.Finding{}, open: []finding.Finding{legacy}}
+			if tc.vulnerable {
+				still := pkgCVE()
+				still.ID, still.ResourceID = "pkg-qualified", tc.runs
+				fs.byResource[tc.runs] = []finding.Finding{still}
+			}
+			w := &VMVulnWorker{assets: inv, findings: fs}
+			carrier := newFakeSupersessionStore(map[string]map[string]string{legacy.ID: humanState()})
+			if tc.carrier {
+				w.rekey = rekeyCarry{carrier: carrier, findings: &fakeFindingStore{list: []finding.Finding{legacy}}}
+			}
+			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
+			if tc.want == "" {
+				require.Empty(t, fs.resolved)
+				return
+			}
+			require.Equal(t, map[finding.ResolutionReason][]string{tc.want: {legacy.ID}}, fs.resolved)
+			if tc.vulnerable && tc.runs == qualified {
+				require.Len(t, fs.recorded, 1, "the CVE is raised on the purl the fleet runs now")
+				require.Equal(t, humanState(), carrier.state[fs.recorded[0].ID], "with the old finding's state")
+			}
 		})
 	}
 }
 
 // A host that left the inventory kept its fleet findings open for good when
-// its fleet key was still listed: another instance launched from the same AMI
-// whose inventory is unknown withheld the fleet, and a quiet one kept it from
-// reading gone. The members the finding names are what it is about: their
-// confirmed deletion resolves it whatever the rest of the fleet is, and
-// nothing short of a confirmed deletion does.
+// its fleet key was still listed by a quiet sibling (stale, not proven gone).
+// The confirmed deletion of every member the finding names resolves it then.
+// A live sibling whose inventory is unknown still withholds it: that member
+// may run the package, and nothing has looked. Nothing short of a confirmed
+// deletion resolves it.
 func TestVMVuln_DeletedMembersResolveInAListedFleet(t *testing.T) {
 	at := time.Now().Add(-2 * time.Hour)
 	for _, tc := range []struct {
@@ -324,12 +345,12 @@ func TestVMVuln_DeletedMembersResolveInAListedFleet(t *testing.T) {
 		reader  DeletionRecords
 		want    bool
 	}{
-		{"sibling with an unknown inventory", ec2("i-dark", "", "ami-1", asset.PackageInventoryNone),
-			&fakeDepartures{deleted: map[string]time.Time{"i-gone": at}}, true},
 		{"quiet sibling", stale(ec2("i-quiet", "", "ami-1", asset.PackageInventorySSM)),
 			&fakeDepartures{deleted: map[string]time.Time{"i-gone": at}}, true},
-		{"no recorded deletion", ec2("i-dark", "", "ami-1", asset.PackageInventoryNone), &fakeDepartures{}, false},
-		{"failed deletion read", ec2("i-dark", "", "ami-1", asset.PackageInventoryNone), failingDeletions{}, false},
+		{"live sibling with an unknown inventory", ec2("i-dark", "", "ami-1", asset.PackageInventoryNone),
+			&fakeDepartures{deleted: map[string]time.Time{"i-gone": at}}, false},
+		{"no recorded deletion", stale(ec2("i-quiet", "", "ami-1", asset.PackageInventorySSM)), &fakeDepartures{}, false},
+		{"failed deletion read", stale(ec2("i-quiet", "", "ami-1", asset.PackageInventorySSM)), failingDeletions{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := &fakeVMInventory{byType: map[string][]asset.Asset{"ec2_instance": {tc.sibling}}}
@@ -346,7 +367,7 @@ func TestVMVuln_DeletedMembersResolveInAListedFleet(t *testing.T) {
 	// A named member still listed is not gone, even with a deletion record:
 	// the row outlived the proof, so the retirement has not run.
 	inv := &fakeVMInventory{byType: map[string][]asset.Asset{"ec2_instance": {
-		ec2("i-dark", "", "ami-1", asset.PackageInventoryNone), stale(ec2("i-gone", "", "ami-1", asset.PackageInventorySSM)),
+		stale(ec2("i-quiet", "", "ami-1", asset.PackageInventorySSM)), stale(ec2("i-gone", "", "ami-1", asset.PackageInventorySSM)),
 	}}}
 	fs := &fakeVMVulnFindings{open: []finding.Finding{fleetOn("f-host", "111122223333/ami-1", 1, "i-gone")}}
 	require.NoError(t, (&VMVulnWorker{assets: inv, findings: fs, deletions: &fakeDepartures{deleted: map[string]time.Time{"i-gone": at}}}).Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))

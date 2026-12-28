@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
-	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
+	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
 // openFleetFindings reads every open vm_vuln finding, by id.
@@ -37,26 +39,25 @@ func (w *VMVulnWorker) openFleetFindings(ctx context.Context) (map[string]findin
 // reconcile resolves open fleet findings this pass no longer produced. It never
 // acts on an incomplete pass, and never without evidence:
 //
-//   - every member the finding names confirmed deleted (membersDeleted: the
-//     sync recorded each deletion after the member's last sighting, and none
-//     is still listed): resource_gone, whatever the rest of the fleet is.
-//     The finding says the package runs on those members; the fleet's other
-//     VMs never contributed to it (a member with an unknown inventory raises
-//     nothing), so they cannot hold it open — they get their own finding if
-//     they run the package;
 //   - a fleet with a live member whose inventory is unknown: absence there
-//     means "not observed", not "patched" — withheld;
-//   - a fleet with no live member: resource_gone only when every member is
-//     gone (goneFleets), or when no listed VM maps to the fleet any more and
-//     either the sync recorded the deletion of every member the finding names,
-//     none still listed and each after its last sighting (membersDeleted:
-//     inventory retirement's proof, which outlives the retired asset rows),
-//     or the finding was last observed before the absence
-//     fallback; a fleet that merely stopped being collected is withheld;
+//     means "not observed", not "patched" — withheld, even when the members
+//     the finding names were deleted: the unknown member may run the package;
+//   - a fleet with no live member: resource_gone when every member is gone
+//     (goneFleets), when the sync recorded the deletion of every member the
+//     finding names, none still listed and each after its last sighting
+//     (membersDeleted: inventory retirement's proof, which outlives the
+//     retired asset rows — a quiet listed sibling does not hold it open), or
+//     when no listed VM maps to the fleet any more and the finding was last
+//     observed before the absence fallback; a fleet that merely stopped being
+//     collected is withheld;
+//   - a live, inventoried fleet that runs the package under its release-scoped
+//     purl (re-keyed, rekeyedTo): withdrawn once the finding the fleet raised
+//     there is carried (its supersession recorded); if it raised none there,
+//     it takes its package finding's reason like a fleet still running it;
 //   - a live, inventoried fleet that no longer runs the purl: fixed when its
-//     members run the same package at a NEWER version (versionNewer) that
-//     does not still carry the same CVE, else resource_gone (removed, or
-//     upgraded to a version still vulnerable);
+//     members run the same package at a NEWER version (versionNewer, the
+//     release qualifier aside) that does not still carry the same CVE, else
+//     resource_gone (removed, or upgraded to a version still vulnerable);
 //   - a live fleet still running the purl: the finding went unproduced because
 //     its package finding is no longer open, so it takes that finding's reason
 //     — except resource_gone, which contradicts a fleet running the package.
@@ -81,6 +82,8 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 	now := time.Now()
 	byReason := map[finding.ResolutionReason][]finding.Finding{}
 	var stillRun []finding.Finding
+	var rekeyed []supersede.Pair
+	rekeyedFinding := map[string]finding.Finding{}
 	for _, id := range ids {
 		f := open[id]
 		if current[id] {
@@ -88,12 +91,10 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 		}
 		fleet := f.Metadata["fleet_kind"] + ":" + f.Metadata["fleet_id"]
 		switch {
-		case membersDeleted(f, run):
-			byReason[finding.ReasonResourceGone] = append(byReason[finding.ReasonResourceGone], f)
 		case run.unknownFleets[fleet]:
 		case !run.liveFleets[fleet]:
 			unlisted := !run.listedFleets[fleet]
-			if run.goneFleets[fleet] || (unlisted && agedOut(f, now)) {
+			if run.goneFleets[fleet] || (unlisted && agedOut(f, now)) || membersDeleted(f, run) {
 				byReason[finding.ReasonResourceGone] = append(byReason[finding.ReasonResourceGone], f)
 			}
 		default:
@@ -106,15 +107,33 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 				stillRun = append(stillRun, f)
 				continue
 			}
+			if succ := rekeyedTo(purl, purls); len(succ) > 0 {
+				raised := false
+				for _, q := range succ {
+					if next := dbutil.DeterministicID("vm-fleet", f.CheckID, q, fleet); current[next] {
+						rekeyed = append(rekeyed, supersede.Pair{OldID: f.ID, NewID: next})
+						raised = true
+					}
+				}
+				rekeyedFinding[f.ID] = f
+				if !raised {
+					stillRun = append(stillRun, f)
+				}
+				continue
+			}
 			reason := finding.ReasonResourceGone
-			switch {
-			case rekeyedTo(purl, purls):
-				reason = finding.ReasonWithdrawn
-			case !stillVulnerable[fleet+"\x00"+f.CheckID] && upgradedTo(purl, purls):
+			if !stillVulnerable[fleet+"\x00"+f.CheckID] && upgradedTo(purl, purls) {
 				reason = finding.ReasonFixed
 			}
 			byReason[reason] = append(byReason[reason], f)
 		}
+	}
+	withdrawn, err := w.carriedRekeys(ctx, rekeyed)
+	if err != nil {
+		return 0, fmt.Errorf("reconcile: %w", err)
+	}
+	for id := range withdrawn {
+		byReason[finding.ReasonWithdrawn] = append(byReason[finding.ReasonWithdrawn], rekeyedFinding[id])
 	}
 	mirrored, err := w.packageReasons(ctx, stillRun)
 	if err != nil {
@@ -133,12 +152,40 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 	sort.Slice(reasons, func(i, j int) bool { return reasons[i] < reasons[j] })
 	resolved := 0
 	for _, r := range reasons {
+		sort.Slice(byReason[r], func(i, j int) bool { return byReason[r][i].ID < byReason[r][j].ID })
 		if err := w.findings.Resolve(ctx, byReason[r], r); err != nil {
 			return resolved, fmt.Errorf("reconcile: resolve %s: %w", r, err)
 		}
 		resolved += len(byReason[r])
 	}
 	return resolved, nil
+}
+
+// carriedRekeys returns the old fleet findings every pair of which is
+// recorded: their human state is on the findings that replaced them, so
+// they can be withdrawn. Without a carrier nothing is carried, so nothing is
+// withdrawn.
+func (w *VMVulnWorker) carriedRekeys(ctx context.Context, pairs []supersede.Pair) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(pairs) == 0 || w.rekey.carrier == nil {
+		return out, nil
+	}
+	recorded, err := w.rekey.carrier.Recorded(ctx, pairs)
+	if err != nil {
+		return nil, fmt.Errorf("carriedRekeys: %w", err)
+	}
+	missing := map[string]bool{}
+	for _, p := range pairs {
+		if recorded[p] {
+			out[p.OldID] = true
+		} else {
+			missing[p.OldID] = true
+		}
+	}
+	for id := range missing {
+		delete(out, id)
+	}
+	return out, nil
 }
 
 // findingMembers is the member instances a fleet finding names, and whether
@@ -209,11 +256,13 @@ func (w *VMVulnWorker) unlistedMemberDeletions(ctx context.Context, run vmVulnRu
 }
 
 // upgradedTo reports whether any of purls is the same package as purl at a
-// NEWER version under its ecosystem's comparator (versionNewer).
+// NEWER version under its ecosystem's comparator (versionNewer). The release
+// qualifier is set aside (upgradeKey): an upgrade that lands while the
+// package's release joins its purl is still the same package upgraded.
 func upgradedTo(purl string, purls map[string]bool) bool {
-	key, version := purlParts(purl)
+	key, version := upgradeKey(purl)
 	for p := range purls {
-		k, v := purlParts(p)
+		k, v := upgradeKey(p)
 		if k != key {
 			continue
 		}
@@ -224,20 +273,22 @@ func upgradedTo(purl string, purls map[string]bool) bool {
 	return false
 }
 
-// rekeyedTo reports whether purl is a distribution package keyed before its
-// release joined the purl, and the fleet runs it now under the release-scoped
-// purl: the package did not leave. Its findings are raised on that purl, so
-// the old finding is withdrawn — neither removed nor fixed.
-func rekeyedTo(purl string, purls map[string]bool) bool {
-	if _, qualified := pkginventory.WithoutDistro(purl); qualified {
-		return false
+// rekeyedTo returns the release-scoped purls the fleet runs purl under: purl
+// is a distribution package keyed before its release joined the purl, and the
+// package did not leave. nil when purl is release-scoped already or the fleet
+// runs no such purl.
+func rekeyedTo(purl string, purls map[string]bool) []string {
+	if _, qualified := purlpkg.WithoutDistro(purl); qualified {
+		return nil
 	}
+	var out []string
 	for p := range purls {
-		if legacy, ok := pkginventory.WithoutDistro(p); ok && legacy == purl {
-			return true
+		if legacy, ok := purlpkg.WithoutDistro(p); ok && legacy == purl {
+			out = append(out, p)
 		}
 	}
-	return false
+	sort.Strings(out)
+	return out
 }
 
 // packageReasons returns, by package finding id, the resolution reason of each

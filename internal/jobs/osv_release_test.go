@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
+	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -24,29 +25,53 @@ const (
 
 // The release-less node is never asked, and what an earlier run raised on it
 // by matching every Debian release at once is withdrawn — not fixed (nothing
-// changed on the package) and not resource_gone (it still runs). The
-// release-scoped node is asked under its own release.
+// changed on the package) and not resource_gone (it still runs) — once
+// nothing on a read release still runs the node. A Debian 12 host not yet
+// re-read onto its release-scoped node keeps the findings until it is.
 func TestOSVWorker_ReleaseLessPackageIsWithdrawnNotMatched(t *testing.T) {
-	store := &fakeFindingStore{list: []finding.Finding{
-		{ID: "false-kev", Source: "supply_chain", ResourceType: "package", ResourceID: legacyBrotli, CheckID: "CVE-2026-0001",
-			LastRecordedAt: time.Now().Add(-24 * time.Hour)},
-		{ID: "other", Source: "supply_chain", ResourceType: "package", ResourceID: qualifiedBrotli, CheckID: "CVE-2026-0002",
-			LastRecordedAt: time.Now().Add(-24 * time.Hour)},
-	}}
-	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
-	legacy := pkgAsset(legacyBrotli, "Debian", "libbrotli1", "1.0.9-2+deb12u1")
-	legacy.Metadata[pkginventory.MetaSourcePackage] = "brotli"
-	qualified := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
-	qualified.Metadata[pkginventory.MetaSourcePackage] = "brotli"
-	w := &OSVWorker{querier: q, assets: &fakePackageStore{assets: []asset.Asset{legacy, qualified}}, findings: store}
+	lostImage := "image/sha256:lost"
+	coverage := finding.Finding{ID: imagevuln.OSCoverageFindingID("sha256:lost"), Source: "supply_chain", Type: "coverage",
+		ResourceType: "container_image", ResourceID: lostImage, CheckID: "imagevuln-os-packages-unmatchable",
+		Metadata: map[string]string{asset.MetaPackageEcosystem: "Debian", asset.MetaPackageCVEGap: asset.CVEGapScanIncomplete}}
+	host := vm("i-0example", "", depNow)
+	host.Metadata[asset.MetaPackageEcosystem] = "Debian:12"
+	for _, tc := range []struct {
+		name    string
+		runners []asset.PackageRunner
+		want    map[string]finding.ResolutionReason
+	}{
+		{"only the lost-release image runs it", []asset.PackageRunner{
+			{PackageID: legacyBrotli, RunnerID: lostImage, RunnerType: "container_image", EdgeType: "runs_package", EdgeAt: depNow, InventoryAt: depNow},
+		}, map[string]finding.ResolutionReason{"false-kev": finding.ReasonWithdrawn, "other": finding.ReasonFixed}},
+		{"a Debian 12 host still runs it", []asset.PackageRunner{
+			{PackageID: legacyBrotli, RunnerID: lostImage, RunnerType: "container_image", EdgeType: "runs_package", EdgeAt: depNow, InventoryAt: depNow},
+			{PackageID: legacyBrotli, RunnerID: host.ID, RunnerType: "ec2_instance", EdgeType: "runs_package", EdgeAt: depNow, InventoryAt: depNow},
+		}, map[string]finding.ResolutionReason{"other": finding.ReasonFixed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeFindingStore{list: []finding.Finding{
+				{ID: "false-kev", Source: "supply_chain", ResourceType: "package", ResourceID: legacyBrotli, CheckID: "CVE-2026-0001",
+					LastRecordedAt: time.Now().Add(-24 * time.Hour)},
+				{ID: "other", Source: "supply_chain", ResourceType: "package", ResourceID: qualifiedBrotli, CheckID: "CVE-2026-0002",
+					LastRecordedAt: time.Now().Add(-24 * time.Hour)},
+				coverage,
+			}}
+			q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+			legacy := pkgAsset(legacyBrotli, "Debian", "libbrotli1", "1.0.9-2+deb12u1")
+			legacy.Metadata[pkginventory.MetaSourcePackage] = "brotli"
+			qualified := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
+			qualified.Metadata[pkginventory.MetaSourcePackage] = "brotli"
+			dep := &fakeDepartures{runners: tc.runners, assets: map[string]asset.Asset{
+				lostImage: {ID: lostImage, Type: "container_image", LastSeen: depNow}, host.ID: host}}
+			w := &OSVWorker{querier: q, assets: &fakePackageStore{assets: []asset.Asset{legacy, qualified}}, findings: store,
+				departures: dep.readers(), rekey: rekeyCarry{carrier: newFakeSupersessionStore(map[string]map[string]string{}), findings: store}}
 
-	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
-	require.Equal(t, []osv.Package{{Ecosystem: "Debian:12", Name: "brotli", Version: "1.0.9-2+deb12u1"}}, q.queried,
-		"the release-less ecosystem is never asked")
-	require.Equal(t, map[string]finding.ResolutionReason{
-		"false-kev": finding.ReasonWithdrawn,
-		"other":     finding.ReasonFixed, // asked under its release and no longer returned
-	}, store.reasons)
+			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+			require.Equal(t, []osv.Package{{Ecosystem: "Debian:12", Name: "brotli", Version: "1.0.9-2+deb12u1"}}, q.queried,
+				"the release-less ecosystem is never asked")
+			require.Equal(t, tc.want, store.reasons)
+		})
+	}
 }
 
 // The node a Debian 12 image wrote before its release joined the purl leaves

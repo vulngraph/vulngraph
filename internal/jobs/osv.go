@@ -468,9 +468,12 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	var (
 		toFix, toWithdraw, departed []finding.Finding
 		cursor                      string
-		// listed and successors find the re-keyed pairs (rekeyCarry.sweep).
-		listed     = map[string]bool{}
-		successors []supersede.Pair
+		// listed (open finding id → first detection) and successors find the
+		// re-keyed pairs (rekeyCarry.sweep); unknownRelease holds the findings
+		// on live packages whose release was not read.
+		listed         = map[string]time.Time{}
+		successors     []supersede.Pair
+		unknownRelease []finding.Finding
 	)
 	for {
 		batch, err := w.findings.List(ctx, finding.Filter{Source: "supply_chain", Limit: osvReconcilePageLimit, Cursor: cursor})
@@ -479,7 +482,7 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 		}
 		successors = append(successors, pairsOf(batch)...)
 		for _, f := range batch {
-			listed[f.ID] = true
+			listed[f.ID] = firstSeenOf(f)
 			switch {
 			case inv.gone(f):
 				departed = append(departed, f)
@@ -495,8 +498,10 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 				// Raised by matching the release-less ecosystem, or by a
 				// release-scoped producer before the release joined the id
 				// (which raises it again on its own node): either way no
-				// release's advisories stand behind it on this node.
-				toWithdraw = append(toWithdraw, f)
+				// release's advisories stand behind it on this node. Withdrawn
+				// only once nothing on a read release runs the node
+				// (rekeyWithdrawals).
+				unknownRelease = append(unknownRelease, f)
 			}
 		}
 		if len(batch) < osvReconcilePageLimit {
@@ -508,11 +513,14 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	upgraded, toGone := resolveDepartures(ctx, w.departures, "refresh_osv", departed, verified, time.Now())
 	toFix = append(toFix, upgraded...)
 	rekeyed, toGone := splitRekeyed(toGone, inv)
-	toWithdraw = append(toWithdraw, rekeyed...)
-	// Before any predecessor is withdrawn, its human state is on every open
-	// finding that supersedes it: the periodic half of the carry-over.
-	if err := w.rekey.sweep(ctx, successors, listed); err != nil {
-		return 0, 0, fmt.Errorf("reconcileSupplyChain: %w", err)
+	// Before any predecessor is withdrawn, its human state is carried to every
+	// open finding that supersedes it: the periodic half of the carry-over.
+	// A predecessor whose carry is not recorded stays open.
+	carried, err := w.rekey.sweep(ctx, successors, listed)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("osv: supersessions unreadable; no re-keyed finding withdrawn this run")
+	} else {
+		toWithdraw = append(toWithdraw, w.rekeyWithdrawals(ctx, inv, rekeyed, unknownRelease, listed, carried)...)
 	}
 	if err := w.findings.Resolve(ctx, toFix, finding.ReasonFixed); err != nil {
 		return 0, 0, fmt.Errorf("reconcileSupplyChain: resolve fixed: %w", err)

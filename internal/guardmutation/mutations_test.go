@@ -107,13 +107,13 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "\t\tcase membersDeleted(f, run):\n", New: "\t\tcase false && membersDeleted(f, run):\n",
+		Old:  " || membersDeleted(f, run) {\n", New: " || false {\n",
 		Why: "a fleet whose instances were deleted and retired keeps its vm_vuln findings open until the absence fallback",
 	},
 	{
 		Guard: "TestVMVuln_DeletedMembersResolveInAListedFleet", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "\t\tcase membersDeleted(f, run):\n", New: "\t\tcase false && membersDeleted(f, run):\n",
+		Old:  " || membersDeleted(f, run) {\n", New: " || false {\n",
 		Why: "a host confirmed deleted keeps its vm_vuln findings open for good while another instance of its AMI is listed",
 	},
 	{
@@ -7301,29 +7301,29 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOSVWorker_ReconcileCarriesBeforeWithdrawingSuperseded", Pkg: "./internal/jobs",
 		File: "internal/jobs/osv.go",
-		Old:  "\tif err := w.rekey.sweep(ctx, successors, listed); err != nil {\n",
-		New:  "\tif err := w.rekey.sweep(ctx, nil, listed); err != nil {\n",
+		Old:  "\tcarried, err := w.rekey.sweep(ctx, successors, listed)\n",
+		New:  "\tcarried, err := w.rekey.sweep(ctx, nil, listed)\n",
 		Why:  "a carry the record path lost is never re-found, and the predecessor is withdrawn with its suppression and verdict stranded on it",
 	},
 	{
 		Guard: "TestImageVulnWorker_CarriesHumanStateToTheRekeyedFinding", Pkg: "./internal/jobs",
 		File: "internal/jobs/imagevuln.go",
-		Old:  "\t\tif err := w.rekey.carry(ctx, res.Findings); err != nil {\n",
-		New:  "\t\tif err := w.rekey.carry(ctx, nil); err != nil {\n",
+		Old:  "\t\tw.rekey.carry(ctx, res.Findings)\n",
+		New:  "\t\tw.rekey.carry(ctx, nil)\n",
 		Why:  "an image's re-keyed finding is recorded without its predecessor's suppression, note and verdict, and alerts as if nobody had looked",
 	},
 	{
 		Guard: "TestRekeyCarry_SplitNodeAndUnknownPredecessor", Pkg: "./internal/jobs",
 		File: "internal/jobs/rekey_carry.go",
-		Old:  "\t\tif stored[p.OldID] {\n",
-		New:  "\t\tif true || stored[p.OldID] {\n",
+		Old:  "\t\told, ok := stored[p.OldID]\n",
+		New:  "\t\told, ok := stored[p.OldID], true\n",
 		Why:  "a supersession is recorded for a predecessor that never existed, inventing a lineage nobody attached",
 	},
 	{
 		Guard: "TestService_CarryOncePerPair", Pkg: "./internal/app/supersede",
 		File: "internal/app/supersede/service.go",
-		Old:  "\t\tif !done[p] {\n",
-		New:  "\t\tif true || !done[p] {\n",
+		Old:  "\t\tif !done[p] && !checked[p.NewID] {\n",
+		New:  "\t\tif true || !done[p] && !checked[p.NewID] {\n",
 		Why:  "every re-observation of a carried finding reads its predecessor again and asks to carry it again",
 	},
 	{
@@ -7332,6 +7332,62 @@ var mutations = []Mutation{
 		Old:  "\treturn l, true, nil\n",
 		New:  "\treturn l, false, nil\n",
 		Why:  "a re-keyed finding's page cannot say where it went",
+	},
+	{
+		Guard: "TestDecide_RekeyedFindingReusesTheCarriedPlan", Pkg: "./internal/app/respond",
+		File: "internal/app/respond/evidence.go",
+		Old:  "\treturn stableIdentity(f, in)\n",
+		New:  "\treturn in\n",
+		Why:  "a re-keyed finding fingerprints its new id, so the carried plan never matches: it is reasoned, recorded and sent again, and its verdict unbinds",
+	},
+	{
+		Guard: "TestPredecessor", Pkg: "./internal/app/finding",
+		File: "internal/app/finding/rekey.go",
+		Old:  "\t\tif !qualified || f.ID != dbutil.DeterministicID(f.CheckID, f.ResourceID) {\n",
+		New:  "\t\tif f.ID != dbutil.DeterministicID(f.CheckID, f.ResourceID) {\n",
+		Why:  "an unqualified finding names itself its own predecessor, and its fingerprint and carry point at the wrong id",
+	},
+	{
+		Guard: "TestRekeyCarry_FailureDoesNotBlockTheRecord", Pkg: "./internal/jobs",
+		File: "internal/jobs/rekey_carry.go",
+		Old:  "\tc.observe(obs.RekeyFailed, len(failed))\n",
+		New:  "\n",
+		Why:  "a failed carry is invisible: the state stays stranded on the old finding with nothing counting it",
+	},
+	{
+		Guard: "TestOSVWorker_PredecessorHeldUntilItsSuccessorStands", Pkg: "./internal/jobs",
+		File: "internal/jobs/rekey_withdraw.go",
+		Old:  "\t\t\tif _, open := listed[next]; open && !carried[supersede.Pair{OldID: f.ID, NewID: next}] {\n",
+		New:  "\t\t\tif false {\n",
+		Why:  "a predecessor is withdrawn before its successor carries its suppression and verdict",
+	},
+	{
+		Guard: "TestOSVWorker_PredecessorHeldUntilItsSuccessorStands", Pkg: "./internal/jobs",
+		File: "internal/jobs/rekey_withdraw.go",
+		Old:  "\t\t\tif !read(q) {\n",
+		New:  "\t\t\tif false && !read(q) {\n",
+		Why:  "a predecessor is withdrawn while the release-scoped node that replaced it has not been read",
+	},
+	{
+		Guard: "TestOSVWorker_ReleaseLessPackageIsWithdrawnNotMatched", Pkg: "./internal/jobs",
+		File: "internal/jobs/rekey_withdraw.go",
+		Old:  "\t\t\tall = all && unknown[r.RunnerID]\n",
+		New:  "\t\t\tall = all || unknown[r.RunnerID]\n",
+		Why:  "a node a lost-release image shares with a Debian 12 host loses the host's findings before the host is re-read",
+	},
+	{
+		Guard: "TestIngest_RekeyedPackageKeepsItsFirstDiscovery", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/service.go",
+		Old:  "\t\ts.inheritRekeyedDiscovery(ctx, chunk, byID)\n",
+		New:  "\n",
+		Why:  "every re-keyed package node reads as newly discovered and floods drift's new-asset feed",
+	},
+	{
+		Guard: "TestQueue_HidesASupersededDecision", Pkg: "./internal/app/govern",
+		File: "internal/app/govern/queue_scan.go",
+		Old:  "\t\tif !ok || !stillAsks(f) || superseded[e.FindingID] {\n",
+		New:  "\t\tif !ok || !stillAsks(f) {\n",
+		Why:  "the old and the re-keyed finding both ask the same question in the review queue",
 	},
 	{
 		Guard: "TestWithoutRekeyedEdges", Pkg: "./internal/jobs",
@@ -7343,8 +7399,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_RekeyedPurlIsWithdrawn", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "\t\t\tcase rekeyedTo(purl, purls):\n",
-		New:  "\t\t\tcase false && rekeyedTo(purl, purls):\n",
+		Old:  "\t\t\t\t\t\trekeyed = append(rekeyed, supersede.Pair{OldID: f.ID, NewID: next})\n",
+		New:  "\t\t\t\t\t\trekeyed = append(rekeyed, supersede.Pair{OldID: f.ID, NewID: next})\n\t\t\t\t\t\tbyReason[finding.ReasonWithdrawn] = append(byReason[finding.ReasonWithdrawn], f)\n",
 		Why:  "a fleet running its package under the release-scoped purl has the old fleet finding resolved as resource_gone",
 	},
 	{
@@ -8853,8 +8909,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_UpgradeMustBeNewerAndCured", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "			case !stillVulnerable[fleet+\"\\x00\"+f.CheckID] && upgradedTo(purl, purls):\n",
-		New:  "			case upgradedTo(purl, purls):\n",
+		Old:  "			if !stillVulnerable[fleet+\"\\x00\"+f.CheckID] && upgradedTo(purl, purls) {\n",
+		New:  "			if upgradedTo(purl, purls) {\n",
 		Why:  "a fleet upgraded to a version still carrying the CVE has its fleet finding resolved as fixed",
 	},
 	{
@@ -19253,6 +19309,7 @@ var mutations = []Mutation{
 // Keep it truthful. A harness claiming full coverage while actually testing
 // half is the same class of lie as the guards it audits.
 var exempt = map[string]string{
+	"TestCarryQueriesListEveryColumn":   "an integration test against a live Postgres schema (information_schema and pg_indexes); the harness runs no database",
 	"TestGoatCoverageMapsEveryScenario": "walks a scenario corpus checkout named by CNAPPGOAT_SCENARIOS_DIR and skips without it, not repository source; the mapping it guards is a declared coverage table, not a code path",
 	"TestNativeRiskPropagationCosts":    "reads process/cgroup telemetry through a shared native performance helper, not repository source; exact native readback has behavioral tests",
 	"TestNativeRiskRefreshCosts":        "reads process/cgroup telemetry through a shared native performance helper, not repository source; exact score refresh readback is behavioral",

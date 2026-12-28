@@ -6,6 +6,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
@@ -18,47 +19,66 @@ import (
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
-// fakeSupersessions is supersede.Service over an in-memory store of each finding's
-// human state (kind → value), copying a kind only where the new finding has
-// none, and recording each pair once — the PGRepo's contract.
+// fakeSupersessions is supersede.Service over an in-memory store of each
+// finding's human state (kind → value), copying a kind only where the new
+// finding has none and recording each pair once, last — the service's
+// contract over the owning domains' CarryFrom.
 type fakeSupersessions struct {
-	mu       sync.Mutex
-	state    map[string]map[string]string
-	recorded map[supersede.Pair]bool
-	carried  int
-	err      error
+	mu        sync.Mutex
+	state     map[string]map[string]string
+	recorded  map[supersede.Pair]time.Time
+	checked   map[string]bool
+	carried   int
+	failNew   map[string]bool // a carry to this new id fails
+	lookupErr error
 }
 
 func newFakeSupersessionStore(state map[string]map[string]string) *fakeSupersessions {
-	return &fakeSupersessions{state: state, recorded: map[supersede.Pair]bool{}}
+	return &fakeSupersessions{state: state, recorded: map[supersede.Pair]time.Time{}, checked: map[string]bool{}, failNew: map[string]bool{}}
 }
 
-func (c *fakeSupersessions) Unrecorded(_ context.Context, pairs []supersede.Pair) ([]supersede.Pair, error) {
+func (c *fakeSupersessions) Lookup(_ context.Context, pairs []supersede.Pair) ([]supersede.Pair, map[string]time.Time, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out []supersede.Pair
-	for _, p := range pairs {
-		if !c.recorded[p] {
-			out = append(out, p)
-		}
+	if c.lookupErr != nil {
+		return nil, nil, c.lookupErr
 	}
-	return out, nil
-}
-
-func (c *fakeSupersessions) Carry(_ context.Context, pairs []supersede.Pair) (supersede.Carried, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.err != nil {
-		return supersede.Carried{}, c.err
-	}
-	var got supersede.Carried
+	var pending []supersede.Pair
+	seen := map[string]time.Time{}
 	for _, p := range pairs {
-		if c.recorded[p] {
+		if at, ok := c.recorded[p]; ok {
+			seen[p.NewID] = at
 			continue
 		}
-		c.recorded[p] = true
-		c.carried++
-		got.Pairs++
+		if !c.checked[p.NewID] {
+			pending = append(pending, p)
+		}
+	}
+	return pending, seen, nil
+}
+
+func (c *fakeSupersessions) MarkNoPredecessor(_ context.Context, ids []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, id := range ids {
+		c.checked[id] = true
+	}
+	return nil
+}
+
+func (c *fakeSupersessions) Carry(_ context.Context, pairs []supersede.Pair, firstSeen map[string]time.Time) (supersede.Carried, []supersede.Failure) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var got supersede.Carried
+	var failed []supersede.Failure
+	for _, p := range pairs {
+		if _, ok := c.recorded[p]; ok {
+			continue
+		}
+		if c.failNew[p.NewID] {
+			failed = append(failed, supersede.Failure{Pair: p, Err: errors.New("postgres unavailable")})
+			continue
+		}
 		if c.state[p.NewID] == nil {
 			c.state[p.NewID] = map[string]string{}
 		}
@@ -67,8 +87,23 @@ func (c *fakeSupersessions) Carry(_ context.Context, pairs []supersede.Pair) (su
 				c.state[p.NewID][k] = v
 			}
 		}
+		c.recorded[p] = firstSeen[p.OldID]
+		c.carried++
+		got.Pairs++
 	}
-	return got, nil
+	return got, failed
+}
+
+func (c *fakeSupersessions) Recorded(_ context.Context, pairs []supersede.Pair) (map[supersede.Pair]bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[supersede.Pair]bool{}
+	for _, p := range pairs {
+		if _, ok := c.recorded[p]; ok {
+			out[p] = true
+		}
+	}
+	return out, nil
 }
 
 func (c *fakeSupersessions) supersededBy(old string) []string {
@@ -80,6 +115,18 @@ func (c *fakeSupersessions) supersededBy(old string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// countingByIDs counts its reads, so a test can see a marked new finding
+// costs none.
+type countingByIDs struct {
+	store *fakeFindingStore
+	calls int
+}
+
+func (c *countingByIDs) ByIDs(ctx context.Context, ids []string) ([]finding.Finding, error) {
+	c.calls++
+	return c.store.ByIDs(ctx, ids)
 }
 
 // humanState is what a person attached to the old finding.
@@ -96,10 +143,11 @@ const rekeyCheck = "CVE-2026-0001"
 
 // A Debian 12 image rescanned after the re-key records its finding on the
 // release-scoped purl. Before it is recorded (and can alert), the old
-// finding's suppression, note and verdict are on it; a second scan copies
-// nothing again.
+// finding's suppression, note and verdict are on it and its first detection
+// is the old one's; a second scan carries nothing again.
 func TestImageVulnWorker_CarriesHumanStateToTheRekeyedFinding(t *testing.T) {
 	old := pkgFinding(rekeyCheck, legacyBrotli)
+	old.FirstDetectedAt = time.Now().Add(-60 * 24 * time.Hour)
 	fresh := pkgFinding(rekeyCheck, qualifiedBrotli)
 	store := &fakeFindingStore{list: []finding.Finding{old}}
 	carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
@@ -114,51 +162,78 @@ func TestImageVulnWorker_CarriesHumanStateToTheRekeyedFinding(t *testing.T) {
 	require.Equal(t, humanState(), carrier.state[fresh.ID])
 	require.Equal(t, []string{fresh.ID}, carrier.supersededBy(old.ID))
 	require.Len(t, store.recorded, 1)
+	require.WithinDuration(t, old.FirstDetectedAt, store.recorded[0].FirstDetectedAt, time.Second,
+		"the new finding's age continues from the old one's")
 
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
 	require.Equal(t, 1, carrier.carried, "a recorded pair is never carried twice")
+	require.WithinDuration(t, old.FirstDetectedAt, store.recorded[1].FirstDetectedAt, time.Second,
+		"a re-observation keeps the seeded age")
 }
 
 // One node two releases shared splits into one finding per release, and each
 // inherits the state. A predecessor that was never recorded carries nothing:
-// no state is invented. A failed carry fails the record, so the new finding is
-// never written without the state it inherits.
+// no state is invented, and the new finding is marked so it is never looked
+// up again.
 func TestRekeyCarry_SplitNodeAndUnknownPredecessor(t *testing.T) {
 	old := pkgFinding(rekeyCheck, legacyBrotli)
 	deb12 := pkgFinding(rekeyCheck, qualifiedBrotli)
 	deb11 := pkgFinding(rekeyCheck, "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?distro=debian-11")
 	orphan := pkgFinding(rekeyCheck, "pkg:deb/debian/curl@7.88.1-10+deb12u5?distro=debian-12")
 	language := pkgFinding(rekeyCheck, "pkg:npm/lodash@4.17.21")
-	store := &fakeFindingStore{list: []finding.Finding{old}}
+	reads := &countingByIDs{store: &fakeFindingStore{list: []finding.Finding{old}}}
 	carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
-	c := rekeyCarry{carrier: carrier, findings: store}
+	c := rekeyCarry{carrier: carrier, findings: reads}
 
-	require.NoError(t, c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language}))
+	c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language})
 	require.Equal(t, humanState(), carrier.state[deb12.ID])
 	require.Equal(t, humanState(), carrier.state[deb11.ID])
 	require.Empty(t, carrier.state[orphan.ID], "no predecessor was recorded: nothing to carry")
 	require.ElementsMatch(t, []string{deb11.ID, deb12.ID}, carrier.supersededBy(old.ID))
-	require.Equal(t, 2, carrier.carried)
+	require.True(t, carrier.checked[orphan.ID])
+	require.Equal(t, 1, reads.calls)
 
-	failing := newFakeSupersessionStore(map[string]map[string]string{})
-	failing.err = errors.New("postgres unavailable")
-	require.Error(t, rekeyCarry{carrier: failing, findings: store}.carry(context.Background(), []finding.Finding{deb12}))
-	require.NoError(t, rekeyCarry{}.carry(context.Background(), []finding.Finding{deb12}), "unwired carries nothing")
+	c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language})
+	require.Equal(t, 1, reads.calls, "carried and marked findings cost no predecessor read")
 }
 
-// A fleet finding re-keyed under the release-scoped purl is the same fleet's
-// finding: its predecessor id keeps the fleet.
-func TestPredecessorID_FleetFinding(t *testing.T) {
-	fleet := "ami:111122223333/ami-1"
-	f := finding.Finding{Source: vmVulnSource, CheckID: rekeyCheck,
-		ID:       dbutil.DeterministicID("vm-fleet", rekeyCheck, qualifiedBrotli, fleet),
-		Metadata: map[string]string{"purl": qualifiedBrotli, "fleet_kind": "ami", "fleet_id": "111122223333/ami-1"}}
-	old, ok := predecessorID(f)
-	require.True(t, ok)
-	require.Equal(t, dbutil.DeterministicID("vm-fleet", rekeyCheck, legacyBrotli, fleet), old)
+// A failed carry never blocks the record: the finding is recorded without the
+// state, counted, and the pair stays unrecorded so the next record carries it.
+func TestRekeyCarry_FailureDoesNotBlockTheRecord(t *testing.T) {
+	old := pkgFinding(rekeyCheck, legacyBrotli)
+	fresh := pkgFinding(rekeyCheck, qualifiedBrotli)
+	store := &fakeFindingStore{list: []finding.Finding{old}}
+	carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
+	carrier.failNew[fresh.ID] = true
+	metrics := &fakeRekeyMetrics{}
+	images := &fakeImageStore{imgs: []asset.Asset{
+		{ID: "image/sha256:aaa", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:aaa", "image_ref": "registry.example/app:1"}},
+	}}
+	scanner := &fakeImageScanner{byDigest: map[string]imagevuln.Result{"sha256:aaa": {Findings: []finding.Finding{fresh}}}}
+	w := &ImageVulnWorker{scanner: scanner, images: images, assets: &fakeIngester{}, findings: store,
+		rekey: rekeyCarry{carrier: carrier, findings: store, metrics: metrics}}
 
-	_, ok = predecessorID(pkgFinding(rekeyCheck, legacyBrotli))
-	require.False(t, ok, "an unqualified finding supersedes nothing")
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
+	require.Len(t, store.recorded, 1, "the finding is recorded though its carry failed")
+	require.Equal(t, 1, metrics.counts["failed"])
+	require.Empty(t, carrier.supersededBy(old.ID))
+
+	delete(carrier.failNew, fresh.ID)
+	rekeyCarry{carrier: carrier, findings: store}.carry(context.Background(), []finding.Finding{fresh})
+	require.Equal(t, humanState(), carrier.state[fresh.ID], "the next record carries it")
+
+	carrier.lookupErr = errors.New("postgres unavailable")
+	rekeyCarry{carrier: carrier, findings: store}.carry(context.Background(), []finding.Finding{fresh})
+	require.NotPanics(t, func() { rekeyCarry{}.carry(context.Background(), []finding.Finding{fresh}) }, "unwired carries nothing")
+}
+
+type fakeRekeyMetrics struct{ counts map[string]int }
+
+func (m *fakeRekeyMetrics) ObserveRekeyCarry(outcome string, n int) {
+	if m.counts == nil {
+		m.counts = map[string]int{}
+	}
+	m.counts[outcome] += n
 }
 
 // The reconcile is the periodic half: a new finding recorded before the carry
@@ -175,7 +250,10 @@ func TestOSVWorker_ReconcileCarriesBeforeWithdrawingSuperseded(t *testing.T) {
 	live := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
 	live.Metadata["source_package"] = "brotli"
 	w := &OSVWorker{
-		querier:    &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}},
+		// The release-scoped finding is raised again this run.
+		querier: &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{
+			{Ecosystem: "Debian:12", Name: "brotli", Version: "1.0.9-2+deb12u1"}: {{ID: rekeyCheck, Severity: finding.SeverityHigh}},
+		}},
 		assets:     &fakePackageStore{assets: []asset.Asset{live}},
 		findings:   store,
 		departures: goneEvidence(legacyBrotli).readers(),
@@ -183,11 +261,6 @@ func TestOSVWorker_ReconcileCarriesBeforeWithdrawingSuperseded(t *testing.T) {
 		// reconcile sweep can carry the state.
 		rekey: rekeyCarry{carrier: carrier, findings: noFindings{}},
 	}
-	// The release-scoped finding was raised this run (stamped answered), so
-	// the reconcile does not close it as fixed.
-	w.querier = &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{
-		{Ecosystem: "Debian:12", Name: "brotli", Version: "1.0.9-2+deb12u1"}: {{ID: rekeyCheck, Severity: finding.SeverityHigh}},
-	}}
 
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
 	require.Equal(t, humanState(), carrier.state[fresh.ID])
@@ -197,6 +270,44 @@ func TestOSVWorker_ReconcileCarriesBeforeWithdrawingSuperseded(t *testing.T) {
 
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
 	require.Equal(t, 1, carrier.carried, "running it twice is a no-op")
+}
+
+// A predecessor is never withdrawn before its successor stands: not while the
+// open successor finding's carry is unrecorded, and not while the successor
+// node's advisories were not read in full this run. It stays open, neither
+// withdrawn nor resource_gone.
+func TestOSVWorker_PredecessorHeldUntilItsSuccessorStands(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		failCarry  bool
+		incomplete bool
+	}{
+		{"carry failed", true, false},
+		{"successor node not read in full", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := pkgFinding(rekeyCheck, legacyBrotli)
+			old.LastRecordedAt = lapsedAt
+			fresh := pkgFinding(rekeyCheck, qualifiedBrotli)
+			fresh.LastRecordedAt = lapsedAt
+			store := &fakeFindingStore{list: []finding.Finding{old, fresh}}
+			carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
+			if tc.failCarry {
+				carrier.failNew[fresh.ID] = true
+			}
+			live := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
+			live.Metadata["source_package"] = "brotli"
+			brotli := osv.Package{Ecosystem: "Debian:12", Name: "brotli", Version: "1.0.9-2+deb12u1"}
+			q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{brotli: {{ID: rekeyCheck, Severity: finding.SeverityHigh}}}}
+			if tc.incomplete {
+				q.incomplete = map[osv.Package]bool{brotli: true}
+			}
+			w := &OSVWorker{querier: q, assets: &fakePackageStore{assets: []asset.Asset{live}}, findings: store,
+				departures: goneEvidence(legacyBrotli).readers(), rekey: rekeyCarry{carrier: carrier, findings: store}}
+			require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+			require.NotContains(t, store.reasons, old.ID, "the predecessor stays open")
+		})
+	}
 }
 
 // noFindings is a by-id read that finds nothing.

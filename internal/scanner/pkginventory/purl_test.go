@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 )
 
 // TestPURLMatchesTheSBOMUniverse pins the package node id against REAL ids that
@@ -149,27 +151,14 @@ func TestLanguageEcosystemsAreTheOSVNames(t *testing.T) {
 		goModulePackages("bin/app", []*debug.Module{{Path: "x", Version: "v1"}})[0].Ecosystem)
 }
 
-// WithoutDistro gives back the id a package carried before its release joined
-// it, which is how the reconciles recognise a node re-keyed rather than gone.
-func TestWithoutDistro(t *testing.T) {
-	for _, tc := range []struct {
-		in, want string
-		had      bool
-	}{
-		{"pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?distro=debian-12", "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1", true},
-		{"pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1", "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1", false},
-		{"pkg:rpm/amazon/openssl@1:1.0.2k?arch=x86_64&distro=amazon-2", "pkg:rpm/amazon/openssl@1:1.0.2k?arch=x86_64", true},
-		{"pkg:rpm/amazon/openssl@1:1.0.2k?arch=x86_64", "pkg:rpm/amazon/openssl@1:1.0.2k?arch=x86_64", false},
-		{"pkg:npm/lodash@4.17.21", "pkg:npm/lodash@4.17.21", false},
-	} {
-		got, had := WithoutDistro(tc.in)
-		require.Equal(t, tc.want, got, tc.in)
-		require.Equal(t, tc.had, had, tc.in)
-	}
+// Stripping the distro qualifier gives back the id a package carried before
+// its release joined it, which is how the reconciles recognise a node
+// re-keyed rather than gone.
+func TestPURLWithoutDistroIsThePreReleaseID(t *testing.T) {
 	for _, eco := range []string{"Debian:12", "Ubuntu:22.04:LTS", "Alpine:v3.19", "Red Hat:9", "Amazon Linux:2023"} {
 		qualified := PURL(InstalledPackage{Ecosystem: eco, Name: "openssl", Version: "3.0.0"})
 		family, _, _ := strings.Cut(eco, ":")
-		legacy, had := WithoutDistro(qualified)
+		legacy, had := purlpkg.WithoutDistro(qualified)
 		require.True(t, had, eco)
 		require.Equal(t, PURL(InstalledPackage{Ecosystem: family, Name: "openssl", Version: "3.0.0"}), legacy,
 			"%s: stripping the qualifier gives the id the node had before", eco)

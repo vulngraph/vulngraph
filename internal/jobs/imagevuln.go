@@ -505,9 +505,7 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		}
 	}
 	if len(res.Findings) > 0 {
-		if err := w.rekey.carry(ctx, res.Findings); err != nil {
-			return 0, false, fmt.Errorf("scanImage: %w", err)
-		}
+		w.rekey.carry(ctx, res.Findings)
 		if err := w.findings.RecordObserved(ctx, res.Findings); err != nil {
 			return 0, false, fmt.Errorf("scanImage: record: %w", err)
 		}

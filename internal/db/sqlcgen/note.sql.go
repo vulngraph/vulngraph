@@ -33,6 +33,29 @@ func (q *Queries) AddNoteCitation(ctx context.Context, arg AddNoteCitationParams
 	return result.RowsAffected(), nil
 }
 
+const carryFindingNotesFrom = `-- name: CarryFindingNotesFrom :execrows
+INSERT INTO notes (id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at)
+SELECT md5(n.id::text || '/' || $1::text)::uuid, n.subject_kind, $1::text, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at, n.origin, n.origin_ref, n.origin_ref_id, n.origin_name, n.anchor, n.source_unread_at
+FROM notes n WHERE n.subject_kind = 'finding' AND n.subject_id = $2::text AND n.expires_at > now()
+ON CONFLICT DO NOTHING
+`
+
+type CarryFindingNotesFromParams struct {
+	NewID string
+	OldID string
+}
+
+// Copies a re-keyed finding's unexpired notes and claims to the finding that
+// supersedes it (internal/app/supersede). Each copy's id is derived from the
+// note and the new finding, so a second run inserts nothing.
+func (q *Queries) CarryFindingNotesFrom(ctx context.Context, arg CarryFindingNotesFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, carryFindingNotesFrom, arg.NewID, arg.OldID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const confirmNote = `-- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz,

@@ -96,3 +96,14 @@ FROM reasoning_cache
 WHERE logic_version <> $1
 ORDER BY pending DESC, decided_at
 LIMIT $2;
+
+-- name: CarryReasoningFrom :execrows
+-- Copies a re-keyed finding's decision to the finding that supersedes it
+-- (internal/app/supersede). Its fingerprints hash the finding's stable
+-- identity (finding.Predecessor), so the first decide after the carry reuses
+-- it. scan_class_rank is generated and not listed; the supersede schema test
+-- fails when a column is added without being listed here.
+INSERT INTO reasoning_cache (finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint, queue_priority)
+SELECT @new_id::text, r.fingerprint, r.plan_action_class, r.plan_summary, r.plan_rationale, r.outcome, r.decided_at, r.confidence_band, r.confidence_score, r.effective_n, r.sample_count, r.blast_radius, r.cove_concerns, r.safety_band, r.repeat_count, r.last_repeated_at, r.escalation_reason, r.blast_radius_known, r.context_fingerprint, r.blast_radius_lower_bound, r.logic_version, r.evidence_fingerprint, r.reuse_fingerprint, r.queue_priority
+FROM reasoning_cache r WHERE r.finding_id = @old_id::text
+ON CONFLICT DO NOTHING;

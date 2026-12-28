@@ -8,8 +8,8 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
-	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -168,7 +168,7 @@ func (w *ImageVulnWorker) observedImages(ctx context.Context, ids []string) ([]s
 func withoutRekeyedEdges(edges []asset.Edge) []asset.Edge {
 	successors := map[string]bool{}
 	for _, e := range edges {
-		if legacy, ok := pkginventory.WithoutDistro(e.DstID); ok {
+		if legacy, ok := purlpkg.WithoutDistro(e.DstID); ok {
 			successors[e.SrcID+"\x00"+legacy] = true
 		}
 	}

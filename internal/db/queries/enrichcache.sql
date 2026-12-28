@@ -157,3 +157,13 @@ FROM enrich_cache WHERE finding_id = @finding_id::text;
 UPDATE enrich_cache SET source = @source::text, check_id = @check_id::text, finding_type = @finding_type::text,
     field_versions = (CASE WHEN field_versions = '{}'::jsonb THEN @baseline::jsonb ELSE field_versions END) || @verdict::jsonb
 WHERE finding_id = @finding_id::text AND source = '' AND input_fp = @input_fp::text AND logic_version = @logic_version::text;
+
+-- name: CarryAlertStateFrom :execrows
+-- Copies a re-keyed finding's alert high-water mark to the finding that
+-- supersedes it (internal/app/supersede), so it does not page again at the
+-- urgency the old one already alerted at. A mark the new finding already has
+-- is kept.
+INSERT INTO finding_alert_state (finding_id, score_band, must_fix_class, alerted_at)
+SELECT @new_id::text, a.score_band, a.must_fix_class, a.alerted_at
+FROM finding_alert_state a WHERE a.finding_id = @old_id::text
+ON CONFLICT DO NOTHING;

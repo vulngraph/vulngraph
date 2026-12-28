@@ -638,10 +638,16 @@ type FindingAlertState struct {
 }
 
 type FindingSupersession struct {
-	OldID     string
+	OldID        string
+	NewID        string
+	Reason       string
+	OldFirstSeen time.Time
+	CarriedAt    time.Time
+}
+
+type FindingSupersessionCheck struct {
 	NewID     string
-	Reason    string
-	CarriedAt time.Time
+	CheckedAt time.Time
 }
 
 type FindingSuppression struct {

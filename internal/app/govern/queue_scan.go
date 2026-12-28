@@ -118,6 +118,7 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 	if err != nil {
 		return nil, fmt.Errorf("stillPending: %w", err)
 	}
+	superseded := s.supersededOf(ctx, ids)
 	found := make(map[string]finding.Finding, len(findings))
 	for _, f := range findings {
 		found[f.ID] = f
@@ -128,7 +129,7 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
 			continue
 		}
-		if !ok || !stillAsks(f) {
+		if !ok || !stillAsks(f) || superseded[e.FindingID] {
 			continue
 		}
 		keep[e.FindingID] = true

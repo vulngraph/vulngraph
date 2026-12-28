@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 )
 
 // purlEcosystemType maps an OSV ecosystem to its purl type. OS ecosystems
@@ -78,7 +79,7 @@ func PURL(p InstalledPackage) string {
 		if m.scope != "" {
 			purl := fmt.Sprintf("pkg:%s/%s/%s@%s", m.typ, m.scope, name, version)
 			if q := distroQualifier(m.scope, p.Ecosystem); q != "" {
-				purl += "?" + distroQualifierKey + "=" + q
+				purl += "?" + purlpkg.DistroKey + "=" + q
 			}
 			return purl
 		}
@@ -86,10 +87,6 @@ func PURL(p InstalledPackage) string {
 	}
 	return fmt.Sprintf("pkg:generic/%s/%s@%s", strings.ToLower(p.Ecosystem), strings.ToLower(p.Name), p.Version)
 }
-
-// distroQualifierKey is the purl spec's qualifier naming a distribution
-// package's release.
-const distroQualifierKey = "distro"
 
 // distroQualifier is the release an OS ecosystem names, as a purl qualifier
 // value: "Debian:12" → "debian-12", "Ubuntu:22.04:LTS" → "ubuntu-22.04-lts",
@@ -111,29 +108,6 @@ func distroQualifier(scope, ecosystem string) string {
 		return '-'
 	}, release)
 	return scope + "-" + slug
-}
-
-// WithoutDistro strips a distribution package's distro qualifier, returning
-// the id the package was keyed by before its release was part of it, and
-// whether purl carried one. Any other qualifier stays.
-func WithoutDistro(purl string) (string, bool) {
-	base, query, ok := strings.Cut(purl, "?")
-	if !ok {
-		return purl, false
-	}
-	var kept []string
-	had := false
-	for _, kv := range strings.Split(query, "&") {
-		if k, _, _ := strings.Cut(kv, "="); k == distroQualifierKey {
-			had = true
-			continue
-		}
-		kept = append(kept, kv)
-	}
-	if len(kept) > 0 {
-		base += "?" + strings.Join(kept, "&")
-	}
-	return base, had
 }
 
 // PURLName canonicalises a package name into the form the repo SBOM collector

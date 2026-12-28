@@ -14,7 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/intel/rpmver"
 	"github.com/vulngraph/vulngraph/internal/obs"
-	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -183,6 +183,16 @@ func purlParts(purl string) (key, version string) {
 		version = version[:q]
 	}
 	return key, version
+}
+
+// upgradeKey is purlParts over the purl without its distro qualifier: the
+// identity an upgrade is judged within. A package whose release joined its
+// purl in the same window it was upgraded (legacy 1.0 → 1.1?distro=debian-12)
+// is still the same package upgraded, and a host moved to another release at
+// a newer version is the package upgraded too.
+func upgradeKey(p string) (key, version string) {
+	unqualified, _ := purlpkg.WithoutDistro(p)
+	return purlParts(unqualified)
 }
 
 // versionNewer reports whether next is newer than prev under the purl type's
@@ -423,7 +433,7 @@ func upgradedPackages(ctx context.Context, d departureReaders, lineages *lineage
 	current, runnerFailed := currentPackages(ctx, d.assets, byEdgeType)
 	upgrades := map[string][]string{}
 	for _, p := range proven {
-		key, version := purlParts(p)
+		key, version := upgradeKey(p)
 		typ := purlType(p)
 		targets := map[string]bool{}
 		for id := range successors[p] {
@@ -431,7 +441,7 @@ func upgradedPackages(ctx context.Context, d departureReaders, lineages *lineage
 				failed[p] = true
 			}
 			for _, purl := range current[id] {
-				k, v := purlParts(purl)
+				k, v := upgradeKey(purl)
 				if k != key {
 					continue
 				}
@@ -592,34 +602,6 @@ func resolveDepartures(ctx context.Context, d departureReaders, job string, cand
 		d.metrics.ObservePackageDepartures(job, counts)
 	}
 	return fixed, gone
-}
-
-// splitRekeyed takes, from the departures about to resolve resource_gone,
-// those on a package that did not leave at all: a distribution package keyed
-// before its release joined the purl (pkginventory.PURL's distro qualifier),
-// whose release-scoped node is live in inv. Its producers now write that node
-// and raise its findings there, so the old node's findings are withdrawn —
-// not resource_gone, which would read as the package having been removed, and
-// never fixed. Only the outcome's name changes: the departure was still proven
-// (every runner accounted for) before a finding reaches this.
-func splitRekeyed(gone []finding.Finding, inv packageInventory) (rekeyed, rest []finding.Finding) {
-	if len(gone) == 0 {
-		return nil, nil
-	}
-	successors := map[string]bool{}
-	for id := range inv.ids {
-		if legacy, ok := pkginventory.WithoutDistro(id); ok {
-			successors[legacy] = true
-		}
-	}
-	for _, f := range gone {
-		if _, qualified := pkginventory.WithoutDistro(f.ResourceID); !qualified && successors[f.ResourceID] {
-			rekeyed = append(rekeyed, f)
-			continue
-		}
-		rest = append(rest, f)
-	}
-	return rekeyed, rest
 }
 
 // allRead reports whether every target's advisories were read in full; a nil

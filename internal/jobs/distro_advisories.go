@@ -12,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/intel/rpmver"
 	"github.com/vulngraph/vulngraph/internal/intel/updateinfo"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
@@ -114,9 +115,7 @@ func (w *DistroAdvisoryWorker) Work(ctx context.Context, _ *river.Job[RefreshDis
 
 	for start := 0; start < len(found); start += distroAdvisoryRecordBatch {
 		batch := found[start:min(start+distroAdvisoryRecordBatch, len(found))]
-		if err := w.rekey.carry(ctx, batch); err != nil {
-			return fmt.Errorf("Work: record findings: %w", err)
-		}
+		w.rekey.carry(ctx, batch)
 		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record findings: %w", err)
 		}
@@ -284,6 +283,8 @@ func (w *DistroAdvisoryWorker) reconcile(ctx context.Context, inv packageInvento
 	var (
 		stale, departed []finding.Finding
 		cursor          string
+		listed          = map[string]time.Time{}
+		successors      []supersede.Pair
 	)
 	for {
 		batch, err := w.findings.List(ctx, finding.Filter{Source: "supply_chain", Limit: osvReconcilePageLimit, Cursor: cursor})
@@ -294,6 +295,8 @@ func (w *DistroAdvisoryWorker) reconcile(ctx context.Context, inv packageInvento
 			if !feeds[f.Metadata["advisory_source"]] {
 				continue
 			}
+			listed[f.ID] = firstSeenOf(f)
+			successors = append(successors, pairsOf([]finding.Finding{f})...)
 			switch {
 			case inv.gone(f):
 				departed = append(departed, f)
@@ -310,6 +313,13 @@ func (w *DistroAdvisoryWorker) reconcile(ctx context.Context, inv packageInvento
 	upgraded, gone := resolveDepartures(ctx, w.departures, "refresh_distro_advisories", departed, verified, time.Now())
 	stale = append(stale, upgraded...)
 	rekeyed, gone := splitRekeyed(gone, inv)
+	carried, err := w.rekey.sweep(ctx, successors, listed)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("distro advisories: supersessions unreadable; no re-keyed finding withdrawn this run")
+		rekeyed = nil
+	} else {
+		rekeyed = withdrawableRekeys(rekeyed, successorsOf(inv.ids), verified, listed, carried)
+	}
 	if err := w.findings.Resolve(ctx, stale, finding.ReasonFixed); err != nil {
 		return 0, fmt.Errorf("reconcile: resolve fixed: %w", err)
 	}

@@ -120,7 +120,9 @@ type Service struct {
 	confidence ConfidenceReader // optional; enables teaching-value queue ordering
 	patterns   PatternVerdicts  // optional; enables pattern-level verdict persistence
 	nonces     LinkNonces       // optional; without it email approval links are refused
-	now        func() time.Time
+	// supersessions drops a decision a re-keyed successor carries (optional).
+	supersessions Supersessions
+	now           func() time.Time
 }
 
 func NewService(v Verdicts, p Pending, f Findings, o Outcomes, a Audit) *Service {

@@ -51,7 +51,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
 	"github.com/vulngraph/vulngraph/internal/app/skill"
-	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/app/webhook"
 	"github.com/vulngraph/vulngraph/internal/checks"
@@ -345,7 +344,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	findingRead := newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk)
 	findingCtxSvc := findingctx.NewService(findingSvc, findingRead, reasonCacheSvc, signalRepo).
 		WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
-	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithInventory(assetSvc).WithSupersessions(supersede.NewService(supersede.NewPGRepo(pool))).WithScoreLogic(enrichCache).
+	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithInventory(assetSvc).WithSupersessions(supersedeService(pool)).WithScoreLogic(enrichCache).
 		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
@@ -433,7 +432,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	governRepo := govern.NewPGRepo(pool)
 	memorySvc := memory.NewService(memory.NewPGRepo(pool))
 	governSvc := govern.NewService(governRepo, reasonCacheSvc, findingSvc, memorySvc, respond.NewCHRepo(ch)).
-		WithConfidence(memorySvc). // teaching-value queue ordering
+		WithConfidence(memorySvc).                 // teaching-value queue ordering
+		WithSupersessions(supersedeService(pool)). // a re-keyed successor carries the decision
 		// Pattern-level verdicts: the serve pod only WRITES these (via governor
 		// approve/deny actions below); the worker pod is what CONSULTS them,
 		// wiring its own respond.Service.WithPatternVerdicts over this same

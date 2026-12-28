@@ -67,9 +67,7 @@ func (w *OSVWorker) queryAndRecord(ctx context.Context, pkgs []osv.Package, read
 		if len(buf) == 0 {
 			return nil
 		}
-		if err := w.rekey.carry(ctx, buf); err != nil {
-			return fmt.Errorf("record findings: %w", err)
-		}
+		w.rekey.carry(ctx, buf)
 		if err := w.findings.RecordObserved(ctx, buf); err != nil {
 			return fmt.Errorf("record findings: %w", err)
 		}

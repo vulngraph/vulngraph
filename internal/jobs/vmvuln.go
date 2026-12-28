@@ -14,7 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
-	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -195,7 +195,7 @@ type fleetPackages map[string]map[string]bool
 // package's release joined the purl still meets the release-scoped purl its
 // fleet runs now (rekeyedTo).
 func fleetPurlKey(fleet, purl string) string {
-	unqualified, _ := pkginventory.WithoutDistro(purl)
+	unqualified, _ := purlpkg.WithoutDistro(purl)
 	key, _ := purlParts(unqualified)
 	return fleet + "\x00" + key
 }
@@ -240,9 +240,7 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 	}
 	for start := 0; start < len(found); start += vmVulnRecordBatch {
 		batch := found[start:min(start+vmVulnRecordBatch, len(found))]
-		if err := w.rekey.carry(ctx, batch); err != nil {
-			return fmt.Errorf("Work: %w", err)
-		}
+		w.rekey.carry(ctx, batch)
 		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record: %w", err)
 		}

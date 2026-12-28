@@ -27,7 +27,7 @@ func TestCHRepo_EnrichmentPassCutoffSurvivesMovingAndDeletedCursor(t *testing.T)
 	})
 	rows := make([]Finding, 3)
 	for i := range rows {
-		rows[i] = Finding{ID: fmt.Sprintf("%s-%d", prefix, i), Source: "cspm", ResourceID: prefix, Severity: SeverityHigh, Score: 30, ScoreBand: "low", EnrichedAt: second.Add(time.Duration(i+1) * 100 * time.Millisecond)}
+		rows[i] = Finding{ID: fmt.Sprintf("%s-%d", prefix, i), Source: "cspm", ResourceID: prefix, Severity: SeverityHigh, Score: 30, ScoreBand: "monitor", EnrichedAt: second.Add(time.Duration(i+1) * 100 * time.Millisecond)}
 	}
 	recordEnriched(t, ch, rows)
 	cutoff := second.Add(200 * time.Millisecond)

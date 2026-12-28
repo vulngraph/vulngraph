@@ -53,7 +53,7 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 		}
 	}
 	var out []collect.ScopeEnumeration
-	var unread []string
+	var mismatchedScopes []string
 	var mismatchedSources []string
 	for _, se := range res.CompletedEnumerations {
 		scope, family, ok := strings.Cut(se.Scope, "/")
@@ -89,7 +89,7 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 			if !slices.Contains(res.UnreadScopes, scope) {
 				res.UnreadScopes = append(res.UnreadScopes, scope)
 			}
-			unread = append(unread, scope)
+			mismatchedScopes = append(mismatchedScopes, se.Scope)
 			if !slices.Contains(mismatchedSources, src) {
 				mismatchedSources = append(mismatchedSources, src)
 			}
@@ -97,7 +97,11 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 		}
 		out = append(out, se)
 	}
-	res.DropCompleteIn(unread)
+	if len(mismatchedScopes) > 0 {
+		res.CompletedEnumerations = slices.DeleteFunc(res.CompletedEnumerations, func(e collect.ScopeEnumeration) bool {
+			return slices.Contains(mismatchedScopes, e.Scope)
+		})
+	}
 	if len(mismatchedSources) > 0 {
 		res.ClosedFindings = slices.DeleteFunc(res.ClosedFindings, func(c collect.FindingClosure) bool {
 			return slices.Contains(mismatchedSources, c.Source)

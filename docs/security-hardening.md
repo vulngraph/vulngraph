@@ -424,6 +424,9 @@ key and the route:
 - `PUT /api/connectors/{id}/mode`, `POST /api/connectors/{id}/purge` and
   `DELETE /api/connectors/{id}`: a key cannot make a connector `read_write`,
   or destroy a connector's assets, findings and edges.
+  `POST /api/connectors` itself is open to an admin key, so an agent can register a connector: it starts
+  `read_only`, the create is a `connector.create` audit row naming the key, and the worker can only assume roles
+  its own cloud identity is allowed to assume.
 - `PUT /api/connectors/{id}/disk-scan`: a key cannot opt a connector into reading, or creating
   snapshots of, VM disks.
 - `PUT /api/connectors/{id}/environment`: a key cannot declare a production account
@@ -444,11 +447,6 @@ key and the route:
 - `GET /api/notes/export` and `POST /api/notes/import`: a key cannot read every declared claim as one
   document, or queue a batch of claims for review. An import only proposes; each claim is accepted
   one by one by another admin ([Notes](notes.md#export-and-import)).
-
-`POST /api/connectors` is open to an admin key, so an agent can register a connector the way a person does.
-The platform bounds it: a connector starts `read_only`, an AWS role must match the deployment's
-`connector_role_patterns` allowlist, and each create is a `connector.create` audit row. Changing a
-connector's mode, environment or disk-scan setting, purging it and deleting it stay session-only.
 - `POST /api/skills/preview`, `POST /api/skills`, `PATCH /api/skills/{name}` and
   `DELETE /api/skills/{name}`: a key cannot install, update, enable or delete an investigation
   skill that agents then follow ([Agent skills](skills.md)).

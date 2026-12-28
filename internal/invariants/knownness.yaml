@@ -607,12 +607,12 @@ surfaces:
   "GET /api/intel/domains":
     "domains": {class: exact, dimension: "collection"}
   "GET /api/intel/phishing":
-    "candidates": {class: exact, dimension: "collection", proposed: true}
-    "candidates[*].ai_confidence": {class: exact, dimension: "collection", proposed: true}
+    "candidates": {class: flagged, companion: "scan_known", mode: "known", dimension: "collection"}
+    "candidates[*].ai_confidence": {class: exact, dimension: "collection"}
     "candidates[*].similarity_score": {class: exact, dimension: "collection"}
-    "total": {class: exact, dimension: "collection", proposed: true}
+    "total": {class: flagged, companion: "scan_known", mode: "known", dimension: "collection"}
   "GET /api/kev/additions":
-    "additions": {class: exact, dimension: "collection", proposed: true}
+    "additions": {class: flagged, companion: "kev_known", mode: "known", dimension: "collection"}
     "additions[*].open_findings_at_detection": {class: exact, dimension: "collection"}
   "GET /api/keys":
     "$": {class: exact, dimension: "collection"}
@@ -646,11 +646,17 @@ surfaces:
     "user_daily_budget_usd": {class: exact, dimension: "collection"}
     "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "GET /api/notes":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exempt, dimension: "collection", reason: "array variants are subject notes, proposals or claims=all; claims=all pages using X-Next-Cursor, while relation pages use the notes object"}
     "[*].audience": {class: exact, dimension: "collection"}
     "[*].cited_by_count": {class: exact, dimension: "collection"}
     "[*].conflicts": {class: exact, dimension: "collection"}
     "[*].evidence": {class: exact, dimension: "collection"}
+    "count": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "notes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "notes[*].audience": {class: exact, dimension: "collection"}
+    "notes[*].cited_by_count": {class: exact, dimension: "collection"}
+    "notes[*].conflicts": {class: exact, dimension: "collection"}
+    "notes[*].evidence": {class: exact, dimension: "collection"}
   "GET /api/notes/context-repos":
     "$": {class: exact, dimension: "collection"}
   "GET /api/notes/gaps":
@@ -1290,7 +1296,7 @@ surfaces:
   "mcp list_intel_domains":
     "domains": {class: exact, dimension: "collection"}
   "mcp list_kev_additions":
-    "additions": {class: exact, dimension: "collection", proposed: true}
+    "additions": {class: flagged, companion: "kev_known", mode: "known", dimension: "collection"}
   "mcp list_my_proposals":
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
@@ -1298,11 +1304,11 @@ surfaces:
     "suggestions": {class: flagged, companion: "suggestions_known", mode: "known", dimension: "collection"}
     "unread_accounts": {class: exact, dimension: "collection"}
   "mcp list_notes":
-    "count": {class: exact, dimension: "collection", proposed: true}
-    "notes": {class: exact, dimension: "collection", proposed: true}
+    "count": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "notes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "mcp list_phishing_candidates":
-    "candidates": {class: flagged, companion: "monitoring", mode: "known", dimension: "collection"}
-    "total": {class: flagged, companion: "monitoring", mode: "known", dimension: "collection"}
+    "candidates": {class: flagged, companion: "scan_known", mode: "known", dimension: "collection"}
+    "total": {class: flagged, companion: "scan_known", mode: "known", dimension: "collection"}
   "mcp list_saved_queries":
     "queries": {class: exact, dimension: "collection"}
   "mcp list_skills":

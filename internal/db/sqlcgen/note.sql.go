@@ -742,6 +742,85 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 	return items, nil
 }
 
+const listActiveRelationPage = `-- name: ListActiveRelationPage :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
+WHERE relation = $1::text
+  AND ($2::text = '' OR subject_kind = $2::text)
+  AND ($3::text = '' OR subject_id = $3::text)
+  AND expires_at > $4::timestamptz
+  AND (relation = 'note' OR status = 'confirmed')
+  AND ($5::timestamptz IS NULL OR (created_at, id) < ($5::timestamptz, $6::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $7::int
+`
+
+type ListActiveRelationPageParams struct {
+	Relation    string
+	SubjectKind string
+	SubjectID   string
+	Now         time.Time
+	CursorTs    pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	MaxRows     int32
+}
+
+func (q *Queries) ListActiveRelationPage(ctx context.Context, arg ListActiveRelationPageParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listActiveRelationPage,
+		arg.Relation,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.Now,
+		arg.CursorTs,
+		arg.CursorID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
+			&i.Origin,
+			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
+			&i.Anchor,
+			&i.SourceUnreadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAnchorChecks = `-- name: ListAnchorChecks :many
 SELECT note_id, state, reason, checked_at, changed_at FROM note_anchor_checks WHERE note_id = ANY($1::uuid[])
 `

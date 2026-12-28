@@ -12,12 +12,38 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/intel/kev"
 )
 
 type fakeKEVFetcher struct {
 	cat *kev.Catalog
 	err error
+}
+
+type fakeKEVStatus struct {
+	started bool
+	known   bool
+}
+
+func (f *fakeKEVStatus) Reconcile(context.Context, []kevwatch.Entry, map[string]int) ([]kevwatch.Addition, error) {
+	return nil, nil
+}
+func (f *fakeKEVStatus) BeginFeedRefresh(context.Context, time.Time) error {
+	f.started = true
+	return nil
+}
+func (f *fakeKEVStatus) FinishFeedRefresh(_ context.Context, _ time.Time, known bool) error {
+	f.known = known
+	return nil
+}
+
+func TestKEVWorker_FailedRefreshIsUnknown(t *testing.T) {
+	state := &fakeKEVStatus{known: true}
+	w := &KEVWorker{fetcher: fakeKEVFetcher{err: errors.New("fetch failed")}, additions: state}
+	require.Error(t, w.Work(context.Background(), nil))
+	require.True(t, state.started)
+	require.False(t, state.known)
 }
 
 func (f fakeKEVFetcher) Fetch(context.Context) (*kev.Catalog, error) {

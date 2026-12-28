@@ -584,13 +584,13 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)).
 		WithCurrentPlans(reasonCacheSvc) // a trail row offers an approval only while it is the pending plan
-	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
+	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).WithScanEnabled(feeds.DomainMonitor).
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch)).WithFindings(findingSvc)
 	// Whether a package, or a repository's SBOM packages, were checked against
 	// advisories yet: the same reader for the asset page and get_asset_context.
 	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)
-	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool))
+	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool)).WithFeedEnabled(feeds.KEV)
 	exploreHandler := func() *explore.Handler {
 		h := explore.NewHandler(exploreSvc, cypherRunner)
 		qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))

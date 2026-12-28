@@ -16,8 +16,9 @@ components:
           Four forms. Without relation or claims it lists one subject's plain
           notes: subject_kind (asset or finding, 400 for account or estate) and
           subject_id are both required. With relation it lists rows of that
-          relation across subjects (at most 200), optionally narrowed by
-          subject_kind and subject_id. With claims=all it lists every claim
+          relation across subjects, optionally narrowed by subject_kind and subject_id.
+          That form returns {notes, count, truncated, next_cursor}; pass next_cursor
+          as cursor for the next page. With claims=all it lists every claim
           relation (never plain notes), optionally narrowed by subject_kind and
           subject_id, newest first, at most limit rows (default 100); when more
           remain the response header X-Next-Cursor holds the cursor to pass as
@@ -60,12 +61,12 @@ components:
           - name: limit
             in: query
             required: false
-            description: Page size for claims=all, 1 to 200; default 100.
+            description: Page size for claims=all (default 100) or relation (default 200), 1 to 200.
             schema: { type: integer, minimum: 1, maximum: 200 }
           - name: cursor
             in: query
             required: false
-            description: The X-Next-Cursor of the previous page of a claims=all listing.
+            description: The previous page's cursor for claims=all or relation.
             schema: { type: string }
         responses:
           '200':
@@ -77,8 +78,10 @@ components:
             content:
               application/json:
                 schema:
-                  type: array
-                  items: { $ref: '#/components/schemas/Note' }
+                  oneOf:
+                    - type: array
+                      items: { $ref: '#/components/schemas/Note' }
+                    - $ref: '#/components/schemas/NoteRelationPage'
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
@@ -331,6 +334,16 @@ components:
           '409': { $ref: '../openapi.yaml#/components/responses/Conflict' }
 
   schemas:
+    NoteRelationPage:
+      type: object
+      required: [notes, count, truncated]
+      properties:
+        notes:
+          type: array
+          items: { $ref: '#/components/schemas/Note' }
+        count: { type: integer }
+        truncated: { type: boolean }
+        next_cursor: { type: string }
     NoteSubjectKind:
       type: string
       description: >

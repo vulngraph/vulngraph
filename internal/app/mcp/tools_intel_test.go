@@ -22,6 +22,10 @@ type fakeIntel struct {
 	log       *reads
 }
 
+func (f fakeIntel) ScanStatus(context.Context, []intel.MonitoredDomain) (bool, string) {
+	return false, "scan_failed"
+}
+
 func (f fakeIntel) ListDomains(context.Context) ([]intel.MonitoredDomain, error) {
 	f.log.add("ListDomains")
 	return f.domains, f.domErr
@@ -70,7 +74,7 @@ func TestListPhishingCandidates_MatchesRESTShapeAndKeepsTheTrueTotal(t *testing.
 	h := newHandler().WithIntel(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_phishing_candidates", map[string]any{"status": "confirmed"}))
-	want := asMap(t, intel.NewCandidatesResponse(f.cands, 120))
+	want := asMap(t, intel.NewCandidatesResponse(f.cands, 120).WithMonitoring(f.domains, false, "scan_failed"))
 	want["monitoring"] = true
 	require.Equal(t, want, got)
 	require.Equal(t, intel.StatusConfirmed, *f.gotStatus)

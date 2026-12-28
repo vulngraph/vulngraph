@@ -6397,6 +6397,8 @@
         "module:internal/app/intel/domain.go",
         "module:internal/app/intel/handler.go",
         "module:internal/app/intel/repo.go",
+        "module:internal/app/intel/scan_state.go",
+        "module:internal/app/intel/scan_state_repo.go",
         "module:internal/app/intel/service.go",
         "module:internal/app/intel/triage.go",
         "module:internal/app/intel/typosquat.go"
@@ -6620,6 +6622,8 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/kevwatch/domain.go",
+        "module:internal/app/kevwatch/feed_status_g1.go",
+        "module:internal/app/kevwatch/feed_status_repo_g1.go",
         "module:internal/app/kevwatch/handler.go",
         "module:internal/app/kevwatch/repo.go",
         "module:internal/app/kevwatch/service.go"
@@ -6959,7 +6963,9 @@
         "module:internal/db/sqlcgen/github_repo_derivations.sql.go",
         "module:internal/db/sqlcgen/graph_fidelity_refusal.sql.go",
         "module:internal/db/sqlcgen/graph_refresh_requests.sql.go",
+        "module:internal/db/sqlcgen/intel_scan.sql.go",
         "module:internal/db/sqlcgen/kev.sql.go",
+        "module:internal/db/sqlcgen/kev_refresh_status_g1.sql.go",
         "module:internal/db/sqlcgen/lane_lease.sql.go",
         "module:internal/db/sqlcgen/llm_usage.sql.go",
         "module:internal/db/sqlcgen/load_set.sql.go",
@@ -7086,7 +7092,8 @@
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go",
         "migration:migrations/postgres/00073_drift_mutes.sql",
-        "migration:migrations/postgres/00074_reasoning_cache_reuse_fingerprint.sql"
+        "migration:migrations/postgres/00074_reasoning_cache_reuse_fingerprint.sql",
+        "migration:migrations/postgres/00077_intel_feed_state.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

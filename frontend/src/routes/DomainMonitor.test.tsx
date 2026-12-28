@@ -25,7 +25,7 @@ test("a heuristic verdict is labelled Heuristic, never AI", async () => {
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
     http.get("/api/intel/phishing", ({ request }) => {
       if (new URL(request.url).searchParams.get("status") !== "pending") {
-        return HttpResponse.json({ candidates: [], total: 0 });
+        return HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true });
       }
       return HttpResponse.json({
         candidates: [
@@ -33,7 +33,7 @@ test("a heuristic verdict is labelled Heuristic, never AI", async () => {
             ai_reasoning: "heuristic: similarity score + free certificate issuer" },
           { ...BASE, id: "l", domain: "z3ta.test", triage_source: "llm", ai_reasoning: "homoglyph of zeta.test" },
         ],
-        total: 2,
+        total: 2, monitoring: true, scan_known: true,
       });
     }),
   );
@@ -52,7 +52,7 @@ test("an auto-dismissed row is labelled by why it was cleared", async () => {
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
     http.get("/api/intel/phishing", ({ request }) => {
       if (new URL(request.url).searchParams.get("status") !== "pending") {
-        return HttpResponse.json({ candidates: [], total: 0 });
+        return HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true });
       }
       // Served on the default tab so the badges render without a click; the
       // label must come from cleared_by, not from the status alone.
@@ -64,7 +64,7 @@ test("an auto-dismissed row is labelled by why it was cleared", async () => {
             cleared_by: "rescore",
             ai_reasoning: "heuristic: similarity score [auto: re-scored 0.40, below the 0.65 detection threshold]" },
         ],
-        total: 2,
+        total: 2, monitoring: true, scan_known: true,
       });
     }),
   );
@@ -81,7 +81,7 @@ test("an empty Cleared tab says no cleared candidates", async () => {
   server.use(
     meHandler("admin"),
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
-    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true })),
   );
   renderApp("/investigate/domains");
   fireEvent.click(await screen.findByRole("button", { name: /^Cleared/ }));
@@ -99,7 +99,7 @@ test("the attack surface counts every exposure tier, as the Assets filter does",
   server.use(
     meHandler("admin"),
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
-    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true })),
     http.post("/api/graph/cypher", async ({ request }) => {
       queries.push(((await request.json()) as { query: string }).query);
       const node = (id: string, type: string) => ({ id, name: id, type, provider: "aws" });
@@ -129,7 +129,7 @@ test("with no monitored domain the phishing tab says monitoring is not running",
   server.use(
     meHandler("admin"),
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
-    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true })),
   );
   renderApp("/investigate/domains");
   expect(await screen.findByText(/Phishing monitoring is not running: no domain is monitored/)).toBeInTheDocument();
@@ -140,17 +140,28 @@ test("with monitored domains an empty queue reads as none found", async () => {
   server.use(
     meHandler("admin"),
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [{ id: "d1", domain: "example.com", created_at: "2026-01-01T00:00:00Z" }] })),
-    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true })),
   );
   renderApp("/investigate/domains");
   expect(await screen.findByText(/^No pending phishing candidates\. Look-alike domains of the domains you monitor/)).toBeInTheDocument();
+});
+
+test("a failed CT scan does not make an empty queue look clean", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/intel/domains", () => HttpResponse.json({ domains: [{ id: "d1", domain: "example.com", created_at: "2026-01-01T00:00:00Z" }] })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: false, scan_unknown_reason: "scan_failed" })),
+  );
+  renderApp("/investigate/domains");
+  expect(await screen.findByText(/CT scan coverage is unknown \(scan_failed\)/)).toBeInTheDocument();
+  expect(screen.queryByText(/^No pending phishing candidates\. Look-alike/)).not.toBeInTheDocument();
 });
 
 test("an unreadable monitored-domain list is unknown, not clean", async () => {
   server.use(
     meHandler("admin"),
     http.get("/api/intel/domains", () => HttpResponse.json({ type: "/errors/internal", title: "Internal", status: 500 }, { status: 500 })),
-    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true })),
   );
   renderApp("/investigate/domains");
   expect(await screen.findByText(/whether any domain is being scanned is unknown/)).toBeInTheDocument();
@@ -162,7 +173,7 @@ test("the tab is kept in the URL and the phishing explainer stays off the attack
   server.use(
     meHandler("admin"),
     http.get("/api/intel/domains", () => HttpResponse.json({ domains: [] })),
-    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0 })),
+    http.get("/api/intel/phishing", () => HttpResponse.json({ candidates: [], total: 0, monitoring: true, scan_known: true })),
   );
   const { router } = renderApp("/investigate/domains?tab=surface");
   expect(await screen.findByText(/confirmed or possible/)).toBeInTheDocument();

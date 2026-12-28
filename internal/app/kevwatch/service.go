@@ -16,8 +16,10 @@ type Repo interface {
 
 // Service diffs each fetched catalog against the last one seen.
 type Service struct {
-	repo Repo
-	now  func() time.Time
+	repo           Repo
+	now            func() time.Time
+	feedConfigured bool
+	feedEnabled    bool
 }
 
 func NewService(repo Repo) *Service { return &Service{repo: repo, now: time.Now} }

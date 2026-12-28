@@ -24,6 +24,7 @@ const toolListKEVAdditions = "list_kev_additions"
 // KEVAdditionsReader reads the KEV additions feed. *kevwatch.Service implements it.
 type KEVAdditionsReader interface {
 	Recent(ctx context.Context, limit int) ([]kevwatch.Addition, error)
+	FeedStatus(ctx context.Context) kevwatch.RefreshStatus
 }
 
 // WithKEVAdditions registers the read-only list_kev_additions tool.
@@ -32,6 +33,7 @@ func (h *Handler) WithKEVAdditions(r KEVAdditionsReader) *Handler {
 		Name:        toolListKEVAdditions,
 		Annotations: annRead,
 		Description: "The CISA Known Exploited Vulnerabilities newly added to the catalogue, newest first, as GET /api/kev/additions (Home's KEV signal): " +
+			"kev_known false means the feed is disabled, unrecorded, stale or its refresh did not complete (kev_unknown_reason); kev_refreshed_at is the last successful refresh. " +
 			"each CVE with its name, the date CISA added it (null when CISA's value did not parse), when Vulngraph saw it, and how many open findings it had then " +
 			"(open_findings_at_detection, a count at that moment: list_findings check_id=<cve_id> reads them now).",
 		InputSchema: objSchema(map[string]any{
@@ -49,7 +51,7 @@ func (h *Handler) WithKEVAdditions(r KEVAdditionsReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolListKEVAdditions, err)
 			}
-			return kevwatch.NewAdditionsResponse(adds), nil
+			return kevwatch.NewAdditionsResponse(adds).WithStatus(r.FeedStatus(ctx)), nil
 		},
 	})
 	return h

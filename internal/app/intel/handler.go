@@ -132,8 +132,22 @@ type CandidateResponse struct {
 // for the status: the list is capped at 500, so len(candidates) would silently
 // freeze once a bucket outgrows the cap.
 type CandidatesResponse struct {
-	Candidates []CandidateResponse `json:"candidates"`
-	Total      int                 `json:"total"`
+	Candidates        []CandidateResponse `json:"candidates"`
+	Total             int                 `json:"total"`
+	Monitoring        bool                `json:"monitoring"`
+	MonitoringReason  string              `json:"monitoring_reason,omitempty"`
+	ScanKnown         bool                `json:"scan_known"`
+	ScanUnknownReason string              `json:"scan_unknown_reason,omitempty"`
+}
+
+// WithMonitoring adds configured-domain and CT-scan coverage to a response.
+func (r CandidatesResponse) WithMonitoring(domains []MonitoredDomain, known bool, reason string) CandidatesResponse {
+	r.Monitoring = len(domains) > 0
+	if !r.Monitoring {
+		r.MonitoringReason = "Phishing monitoring is not running: no domain is monitored, so there is nothing to compare certificates against."
+	}
+	r.ScanKnown, r.ScanUnknownReason = known, reason
+	return r
 }
 
 // NewCandidatesResponse shapes phishing candidates and the true population for the wire.
@@ -180,7 +194,13 @@ func (h *Handler) ListCandidates(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list candidates failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total))
+	domains, err := h.svc.ListDomains(r.Context())
+	if err != nil {
+		errs.WriteHTTPError(w, errs.Internal("list monitored domains failed"))
+		return
+	}
+	known, reason := h.svc.ScanStatus(r.Context(), domains)
+	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total).WithMonitoring(domains, known, reason))
 }
 
 // POST /api/intel/phishing/{id}/confirm

@@ -176,6 +176,22 @@ func (r *PGRepo) ListByRelation(ctx context.Context, relation, kind, subjectID s
 	return toNotes(rows), nil
 }
 
+// ListRelationPage reads one relation after an optional cursor.
+func (r *PGRepo) ListRelationPage(ctx context.Context, relation, kind, subjectID string, now time.Time, after *PageCursor, limit int) ([]Note, error) {
+	p := sqlcgen.ListActiveRelationPageParams{Relation: relation, SubjectKind: kind, SubjectID: subjectID, Now: now, MaxRows: int32(limit)}
+	if after != nil {
+		p.CursorTs = pgtype.Timestamptz{Time: after.CreatedAt, Valid: true}
+		if err := p.CursorID.Scan(after.ID); err != nil {
+			return nil, fmt.Errorf("ListRelationPage: %w", ErrInvalidCursor)
+		}
+	}
+	rows, err := r.q.ListActiveRelationPage(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("ListRelationPage: %w", err)
+	}
+	return toNotes(rows), nil
+}
+
 // ListClaims returns the unexpired claims (every relation but note) on the subjects.
 func (r *PGRepo) ListClaims(ctx context.Context, subjects []Subject, now time.Time, viewer string) ([]Note, error) {
 	kinds, ids := make([]string, len(subjects)), make([]string, len(subjects))

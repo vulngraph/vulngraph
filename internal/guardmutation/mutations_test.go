@@ -43,6 +43,27 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestScanStatus_FailedAndChangedDomainsAreUnknown", Pkg: "./internal/app/intel",
+		File: "internal/app/intel/service.go",
+		Old:  "state.Known = ctStats.Failed == 0 && ctStats.Queried == len(domains)",
+		New:  "state.Known = true",
+		Why:  "a CT scan with failed domains reads as complete",
+	},
+	{
+		Guard: "TestKEVWorker_FailedRefreshIsUnknown", Pkg: "./internal/jobs",
+		File: "internal/jobs/kev.go",
+		Old:  "status.FinishFeedRefresh(wctx, started, completed && runErr == nil)",
+		New:  "status.FinishFeedRefresh(wctx, started, completed || runErr != nil)",
+		Why:  "a failed KEV refresh is published as a complete feed",
+	},
+	{
+		Guard: "TestRelationPaging_ReportsAndResumesAfterCap", Pkg: "./internal/app/note",
+		File: "internal/app/note/service.go",
+		Old:  "s.repo.ListRelationPage(ctx, relation, kind, subjectID, s.now(), after, limit+1)",
+		New:  "s.repo.ListRelationPage(ctx, relation, kind, subjectID, s.now(), after, limit)",
+		Why:  "the relation listing silently stops at the page limit",
+	},
+	{
 		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
 		File: "internal/jobs/enrichwork/repo_lane.go",
 		Old:  "\treturn left == 0, nil\n", New: "\treturn left >= 0, nil\n",
@@ -13458,9 +13479,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_notes_read.go",
-		Old:  "\t\t\tif args[\"claims\"] == \"all\" {\n\t\t\t\treturn \"notes\"\n\t\t\t}\n\t\t\treturn \"\"\n",
-		New:  "\t\t\treturn \"notes\"\n",
-		Why:  "a truncated list_notes relation or subject call is told to page with limit and cursor, which that form refuses",
+		Old:  "\t\t\tif args[\"claims\"] == \"all\" || relation != \"\" {\n\t\t\t\treturn \"notes\"\n\t\t\t}\n\t\t\treturn \"\"\n",
+		New:  "\t\t\tif relation == \"\" || args[\"claims\"] == \"all\" { return \"notes\" }; return \"notes\"\n",
+		Why:  "a truncated subject-only list_notes call is told to page with limit and cursor, which that form refuses",
 	},
 	{
 		Guard: "TestCapResult_EntryOverCapOnlyWhenOneEntryIs", Pkg: "./internal/app/mcp",
@@ -13538,13 +13559,6 @@ var mutations = []Mutation{
 		Old:  "\tcase bool:\n\t\treturn v\n",
 		New:  "\tcase bool:\n\t\treturn true\n",
 		Why:  "a filter passed as false counts as set, so the advice stops offering it",
-	},
-	{
-		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/tools_notes_read.go",
-		Old:  "\t\tif relation != note.RelationNote && kind != note.SubjectFinding {\n",
-		New:  "\t\tif true {\n",
-		Why:  "list_notes advises claims=all for plain notes or a finding, a call that cannot return those rows",
 	},
 	{
 		Guard: "TestCapResult_StoppedListIsRetriedWhenAnotherCompletes", Pkg: "./internal/app/mcp",

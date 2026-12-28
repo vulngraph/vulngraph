@@ -978,7 +978,7 @@ export interface paths {
         };
         /**
          * List unexpired notes or claims, newest first
-         * @description Four forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects (at most 200), optionally narrowed by subject_kind and subject_id. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned. An agent's unaccepted proposal is in neither of those listings. With claims=proposed it lists those proposals for review, newest first, each with the declared claims on the same subject and relation that say something else (conflicts), the credential that proposed it (proposed_by) and the evidence it cited; that form is for an admin on a signed-in session only (403 for anyone else, an API key and a credential limited to some accounts included) and takes no limit, cursor or relation.
+         * @description Four forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects, optionally narrowed by subject_kind and subject_id. That form returns {notes, count, truncated, next_cursor}; pass next_cursor as cursor for the next page. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned. An agent's unaccepted proposal is in neither of those listings. With claims=proposed it lists those proposals for review, newest first, each with the declared claims on the same subject and relation that say something else (conflicts), the credential that proposed it (proposed_by) and the evidence it cited; that form is for an admin on a signed-in session only (403 for anyone else, an API key and a credential limited to some accounts included) and takes no limit, cursor or relation.
          */
         get: operations["listNotes"];
         put?: never;
@@ -5397,6 +5397,12 @@ export interface components {
             /** @description The blob SHA of the context file the claim was read from. */
             anchor?: string;
         };
+        NoteRelationPage: {
+            notes: components["schemas"]["Note"][];
+            count: number;
+            truncated: boolean;
+            next_cursor?: string;
+        };
         AddNoteRequest: {
             subject_kind: components["schemas"]["NoteSubjectKind"];
             subject_id: string;
@@ -6172,6 +6178,15 @@ export interface components {
             detected_at: string;
         };
         KEVAdditions: {
+            /** @description False if the most recent refresh did not complete. */
+            kev_known: boolean;
+            /** @enum {string} */
+            kev_unknown_reason?: "kev_feed_disabled" | "kev_catalog_not_fetched" | "kev_state_unread" | "kev_state_not_wired" | "kev_refresh_incomplete" | "kev_refresh_stale";
+            /**
+             * Format: date-time
+             * @description Last successful refresh, if any.
+             */
+            kev_refreshed_at: string | null;
             additions: components["schemas"]["KEVAddition"][];
         };
         /** @description One pending decision cluster (check + action class) awaiting a verdict. */
@@ -9719,9 +9734,9 @@ export interface operations {
                 claims?: "all" | "proposed";
                 /** @description With claims=proposed, agent (the default) lists the proposals of agents and imports; file lists the leads read from repos' context files, apart so they cannot push the others out of the page. */
                 origin?: "agent" | "file";
-                /** @description Page size for claims=all, 1 to 200; default 100. */
+                /** @description Page size for claims=all (default 100) or relation (default 200), 1 to 200. */
                 limit?: number;
-                /** @description The X-Next-Cursor of the previous page of a claims=all listing. */
+                /** @description The previous page's cursor for claims=all or relation. */
                 cursor?: string;
             };
             header?: never;
@@ -9738,7 +9753,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Note"][];
+                    "application/json": components["schemas"]["Note"][] | components["schemas"]["NoteRelationPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -12333,6 +12348,12 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Whether any domain is monitored. */
+                        monitoring: boolean;
+                        monitoring_reason?: string;
+                        /** @description False when the latest CT scan was not completed for all current monitored domains. */
+                        scan_known: boolean;
+                        scan_unknown_reason?: string;
                         candidates: components["schemas"]["PhishingCandidate"][];
                         total: number;
                     };

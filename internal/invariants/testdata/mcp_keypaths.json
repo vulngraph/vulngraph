@@ -6339,10 +6339,14 @@
    "Type": "array"
   }
  ],
- "list_kev_additions": [
+  "list_kev_additions": [
   {
    "Path": "additions",
    "Type": "array"
+  },
+  {
+   "Path": "kev_known",
+   "Type": "boolean"
   }
  ],
  "list_my_proposals": [
@@ -6373,7 +6377,7 @@
    "Type": "array"
   }
  ],
- "list_notes": [
+  "list_notes": [
   {
    "Path": "count",
    "Type": "number"
@@ -6381,6 +6385,10 @@
   {
    "Path": "notes",
    "Type": "array"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
   }
  ],
  "list_phishing_candidates": [
@@ -6395,6 +6403,10 @@
   {
    "Path": "monitoring_reason",
    "Type": "string"
+  },
+  {
+   "Path": "scan_known",
+   "Type": "boolean"
   },
   {
    "Path": "total",

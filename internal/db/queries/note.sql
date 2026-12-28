@@ -61,6 +61,17 @@ WHERE relation = @relation::text
 ORDER BY created_at DESC, id
 LIMIT @max_rows::int;
 
+-- name: ListActiveRelationPage :many
+SELECT * FROM notes
+WHERE relation = @relation::text
+  AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
+  AND (@subject_id::text = '' OR subject_id = @subject_id::text)
+  AND expires_at > @now::timestamptz
+  AND (relation = 'note' OR status = 'confirmed')
+  AND (sqlc.narg('cursor_ts')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_ts')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows::int;
+
 -- An agent's proposal is returned only to the credential that made it (@viewer; '' is nobody);
 -- a claim read from a repo's file (origin <> '') is a lead for everyone who may see it.
 -- name: ListActiveClaimsForSubjects :many

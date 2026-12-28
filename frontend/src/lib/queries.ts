@@ -1297,7 +1297,7 @@ export function usePhishingCandidates(status = "pending") {
   return useQuery({
     queryKey: ["phishing-candidates", status],
     queryFn: () =>
-      api.get<{ candidates: PhishingCandidate[]; total: number }>(
+      api.get<{ candidates: PhishingCandidate[]; total: number; monitoring: boolean; monitoring_reason?: string; scan_known: boolean; scan_unknown_reason?: string }>(
         `/api/intel/phishing?status=${encodeURIComponent(status)}`,
       ),
     staleTime: 2 * 60 * 1000,

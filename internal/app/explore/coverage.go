@@ -53,8 +53,18 @@ func QueryTypes(text string) []string {
 func CoverageTypes(text string) TypeFilter {
 	a := typeTypes(text)
 	f := TypeFilter{Types: slices.DeleteFunc(a.literals, graphschema.IsSentinelNodeType), Patterns: a.patterns, Opaque: a.opaque}
-	for _, m := range nodeLabel.FindAllStringSubmatch(text, -1) {
-		f.labels = append(f.labels, m[1])
+	f.labels = matchedNodeLabels(text)
+	queryable := graphschema.QueryableNodeLabels()
+	for _, name := range f.labels {
+		label, ok := graphschema.NodeLabelByName(name)
+		if !ok || !slices.Contains(queryable, name) || slices.ContainsFunc(label.Props, func(p graphschema.Prop) bool { return p.Name == "type" }) {
+			continue
+		}
+		for _, typ := range label.AssetTypes {
+			if !graphschema.IsSentinelNodeType(typ) && !slices.Contains(f.Types, typ) {
+				f.Types = append(f.Types, typ)
+			}
+		}
 	}
 	if worldOpenFilter.MatchString(text) {
 		f.whole = []string{"security_group"}

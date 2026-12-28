@@ -607,6 +607,13 @@ var mutations = []Mutation{
 		Why:  "a type filter nested in RETURN (a list comprehension, a count {} subquery) is exempt as a projection, so a pruned type's 0 carries no caveat",
 	},
 	{
+		Guard: "TestQ_CypherCoverageWarnsOnEveryLabelAndComparison", Pkg: "./internal/invariants",
+		File: "internal/app/explore/coverage.go",
+		Old:  "\tfor _, name := range f.labels {\n",
+		New:  "\tfor _, name := range []string(nil) {\n",
+		Why:  "a query on a fixed-type label carries no coverage caveat when the graph leaves its assets out",
+	},
+	{
 		Guard: "TestCypherHandler_CarriesGraphCoverage", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/handler.go",
 		Old:  "\t\t\tPrunedCoverage(r.Context(), h.inventory, h.cypher, CoverageTypes(req.Query), assetsPageCount)...),\n",

@@ -54,59 +54,6 @@ exemptions:
     expected_fail: new-github-join-ignores-unread
     reason: The same Join contract gap, for the last repository batch.
     expires_at: "2027-02-28"
-  # ── found by the Cypher coverage sweep (phase 3), no fix yet ────────────
-  - id: "Q:CloudAccount ="
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: >-
-      A label whose node table has no type property (CloudAccount, Group, PermissionSet) names its
-      type by the label alone, and the coverage caveat reads only type filters: MATCH
-      (n:CloudAccount) WHERE n.id = '...' with the inventory holding cloud_account assets the load
-      rule left out of the graph answers 0 with no caveat, which reads as none in the estate.
-    expires_at: "2027-02-28"
-  - id: "Q:CloudAccount CONTAINS"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of cloud_account with no coverage caveat, through CONTAINS.
-    expires_at: "2027-02-28"
-  - id: "Q:CloudAccount STARTS WITH"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of cloud_account with no coverage caveat, through STARTS WITH.
-    expires_at: "2027-02-28"
-  - id: "Q:CloudAccount =~"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of cloud_account with no coverage caveat, through =~.
-    expires_at: "2027-02-28"
-  - id: "Q:Group ="
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_group with no coverage caveat, through =.
-    expires_at: "2027-02-28"
-  - id: "Q:Group CONTAINS"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_group with no coverage caveat, through CONTAINS.
-    expires_at: "2027-02-28"
-  - id: "Q:Group STARTS WITH"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_group with no coverage caveat, through STARTS WITH.
-    expires_at: "2027-02-28"
-  - id: "Q:Group =~"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_group with no coverage caveat, through =~.
-    expires_at: "2027-02-28"
-  - id: "Q:PermissionSet ="
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_permission_set with no coverage caveat, through =.
-    expires_at: "2027-02-28"
-  - id: "Q:PermissionSet CONTAINS"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_permission_set with no coverage caveat, through CONTAINS.
-    expires_at: "2027-02-28"
-  - id: "Q:PermissionSet STARTS WITH"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_permission_set with no coverage caveat, through STARTS WITH.
-    expires_at: "2027-02-28"
-  - id: "Q:PermissionSet =~"
-    expected_fail: new-cypher-label-filter-no-caveat
-    reason: The same label-only read of sso_permission_set with no coverage caveat, through =~.
-    expires_at: "2027-02-28"
   - id: "D1:sweep8 undelivered GuardDuty findings"
     expected_fail: new-guardduty-undelivered-findings-close
     reason: A GuardDuty completeness claim survives a lost findings payload and closes the previously open findings as provider_closed.

@@ -102,8 +102,29 @@ var (
 	distinctWord  = regexp.MustCompile(`(?i)^\s*DISTINCT\b`)
 	bareTypeItem  = regexp.MustCompile(`(?i)^\s*[A-Za-z_]\w*\.type\s*(?:AS\s+\w+\s*)?(?:ASC|DESC|ASCENDING|DESCENDING)?\s*$`)
 	spaces        = regexp.MustCompile(`\s+`)
-	nodeLabel     = regexp.MustCompile(`:\s*([A-Za-z_]\w*)`)
+	nodePattern   = regexp.MustCompile(`\(\s*(?:[A-Za-z_]\w*\s*)?:\s*[A-Za-z_]\w*(?:\s*(?:\||:)\s*:?\s*[A-Za-z_]\w*)*`)
+	nodeLabel     = regexp.MustCompile(`[:|]\s*:?\s*([A-Za-z_]\w*)`)
 )
+
+// matchedNodeLabels reads node patterns, not relationship types or text in literals.
+func matchedNodeLabels(text string) []string {
+	masked, quoted := maskCypher(text)
+	for i, value := range quoted {
+		if strings.HasPrefix(value, "'") || strings.HasPrefix(value, `"`) {
+			quoted[i] = " "
+		}
+	}
+	text = unmaskCypher(masked, quoted)
+	var labels []string
+	for _, pattern := range nodePattern.FindAllString(text, -1) {
+		for _, m := range nodeLabel.FindAllStringSubmatch(pattern, -1) {
+			if !slices.Contains(labels, m[1]) {
+				labels = append(labels, m[1])
+			}
+		}
+	}
+	return labels
+}
 
 // typeAnalysis is what typeTypes reads from a query's text.
 type typeAnalysis struct {

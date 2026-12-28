@@ -25,7 +25,7 @@ func (h *Handler) registerGraphStats(stats GraphStats, cypher GraphCypher) {
 			"unknown when it cannot be read, including when the answering graph engine runs no sync or enrich work itself (measured_elsewhere true, unknown by design): its numbers are then zero and say nothing about those lanes, never that they keep up; null when not reported). " +
 			"While the worker is held at start-up for database migrations the call fails saying so (the operator must run the migrate job). " +
 			"by_type compares, per asset type, the nodes the graph loaded with the assets in the inventory (loaded null: that type's label is not counted); by_type_known false means it could not be read, with the reason. " +
-			"load_rule states which assets the graph holds: " + graphschema.LoadRule + ". " +
+			"load_rule states which assets the graph holds: " + graphschema.LoadRule() + ". " +
 			"Use to gauge graph coverage before running Cypher queries." + queryHealthDescription,
 		InputSchema: objSchema(map[string]any{
 			"query_health": boolProp("also probe the named queries (the Explore library's health)"),
@@ -54,7 +54,7 @@ func (h *Handler) registerGraphStats(stats GraphStats, cypher GraphCypher) {
 			st := explore.GraphStatusFromHealth(hl)
 			byType, known, reason := h.graphCoverage(ctx, cypher)
 			out := map[string]any{
-				"load_rule":      graphschema.LoadRule,
+				"load_rule":      graphschema.LoadRule(),
 				"by_type":        byType,
 				"by_type_known":  known,
 				"by_type_reason": reason,

@@ -480,7 +480,7 @@ test("Home counts new exposures from their own read, not the capped feed", async
 // Drift's Exposure only filter lists a first-seen asset with a public address
 // (a new Elastic IP); Home counts it too, from the same read, so the two
 // pages and MCP summarize_drift exposed=true agree.
-test("Home counts first-seen internet-facing assets as Drift's exposure filter does", async () => {
+test("Home counts first-seen assets with a public IP as Drift's exposure filter does", async () => {
   let asked: URLSearchParams | undefined;
   server.use(
     http.get("/api/drift/view", ({ request }) => {
@@ -490,7 +490,7 @@ test("Home counts first-seen internet-facing assets as Drift's exposure filter d
     ...baseHandlers(),
   );
   renderApp("/");
-  expect(await screen.findByText("7+ first seen internet-facing")).toBeInTheDocument();
+  expect(await screen.findByText("7+ first seen with a public IP")).toBeInTheDocument();
   expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
   expect(asked?.get("exposed")).toBe("true");
   expect(asked?.get("since")).toBe("24h");

@@ -33,13 +33,17 @@ const (
 )
 
 // LoadKeeps are the LoadKeep rules, in the order LoadRule names them.
-var LoadKeeps = []string{LoadKeepWorldOpenSG, LoadKeepUnreadTargetGroup, LoadKeepIPTargetGroup, LoadKeepUnreadClassicLB, LoadKeepReadCluster}
+func LoadKeeps() []string {
+	return []string{LoadKeepWorldOpenSG, LoadKeepUnreadTargetGroup, LoadKeepIPTargetGroup, LoadKeepUnreadClassicLB, LoadKeepReadCluster}
+}
 
 // LoadRule says which inventory assets the graph holds. graphstore's
 // filterEngineAssets applies it; TestFilterEngineAssetsFollowsTheLoadRule
 // keeps the two together.
-var LoadRule = "The graph loads an asset only when it is an endpoint of a query-traversed edge, has a graph base score above 0, " +
-	strings.Join(LoadKeeps, ", ") + ", or is of an always-kept type: " +
+func LoadRule() string { return loadRule }
+
+var loadRule = "The graph loads an asset only when it is an endpoint of a query-traversed edge, has a graph base score above 0, " +
+	strings.Join(LoadKeeps(), ", ") + ", or is of an always-kept type: " +
 	"iam_role, iam_user, iam_group, gcp_service_account, azure_service_principal, azure_managed_identity, s3_bucket, gcs_bucket, oci_bucket, " +
 	"rds_instance, cloud_sql_instance, cloudsql_instance, acm_certificate, k8s_certificate, gcp_ssl_certificate, gcp_secret, github_repo and container_image. " +
 	"No other database or secret type is always kept (rds_cluster, docdb_cluster, secretsmanager_secret and kms_key are loaded only by an edge or a score). " +

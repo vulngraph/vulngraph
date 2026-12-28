@@ -154,34 +154,45 @@ var (
 		HAVING max(last_seen) < now() - INTERVAL %d DAY`
 
 	// identityRolesReferencedNotCollected counts the IAM roles a workload runs
-	// as that have no inventory row: a workload running as an identity in an
-	// account we are not collecting. A coverage hole, reported rather than
-	// rounded away. Two sources name them: a live workload edge, and a live
-	// workload's own exec_role declaration (graphschema.ExecRoleKey on
-	// graphschema.ExecRoleTypes). correlate draws executes_as only to a role
-	// the inventory holds, so an uncollected role appears in the declaration
-	// alone, which is where the blast walk's floor reads it
-	// (graphschema.BlastExecRoleMissingReason); reading only edges counted 0.
+	// as that have no inventory row. That is a role in an account we are not
+	// collecting, or one that no longer exists or is misspelled in a collected
+	// account: either way what the workload can reach is not counted, a gap
+	// reported rather than rounded away. Two sources name them: a live
+	// workload edge, and a live workload's own exec_role declaration
+	// (graphschema.ExecRoleKey on graphschema.ExecRoleTypes). correlate draws
+	// executes_as only to a role the inventory holds, so an uncollected role
+	// appears in the declaration alone, which is where the blast walk's floor
+	// reads it (graphschema.BlastExecRoleMissingReason). The declarations are
+	// read by id at each row's newest version (argMax by synced_at), never a
+	// filtered FINAL.
 	identityRolesReferencedNotCollected = `SELECT uniqExact(role) FROM (
 			SELECT dst_id AS role
 			FROM graph_edges
 			WHERE ` + workloadRoleEdgeCond + `
 			  AND ` + graphschema.EdgeFreshnessCond + `
 			UNION ALL
-			SELECT JSONExtractString(metadata, '` + graphschema.ExecRoleKey + `') AS role
-			FROM assets FINAL
-			WHERE type IN ('` + strings.Join(graphschema.ExecRoleTypes, "', '") + `')
+			SELECT argMax(JSONExtractString(metadata, '` + graphschema.ExecRoleKey + `'), synced_at) AS role
+			FROM assets
+			WHERE id IN (SELECT id FROM assets WHERE type IN (` + execRoleTypes + `))
 			  AND ` + asset.InventoryReadCond + `
-			  AND match(role, '` + awsRoleARN + `')
+			GROUP BY id
+			HAVING argMax(type, synced_at) IN (` + execRoleTypes + `) AND match(role, '` + awsRoleARN + `')
 		)
 		WHERE role NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role' AND ` + asset.InventoryReadCond + `)`
 )
+
+// execRoleTypes is graphschema.ExecRoleTypes as a quoted SQL list.
+var execRoleTypes = "'" + strings.Join(graphschema.ExecRoleTypes, "', '") + "'"
 
 // awsRoleARN is the shape of an IAM role ARN, the exec_role declarations the
 // census counts: a GCP workload declares a service account instead, which is
 // no IAM role.
 const awsRoleARN = `^arn:[a-z-]+:iam::[0-9]{12}:role/`
 
+// censusQueryTimeout bounds the whole census. It is generous because the role
+// scan is the slowest read (thousands of rows out of a FINAL type filter) and a
+// half-computed census is useless — better a clean 500 than a partial number a
+// security dashboard presents as fact.
 const censusQueryTimeout = 30 * time.Second
 
 // directoryIdentity is one collected human from a directory source.

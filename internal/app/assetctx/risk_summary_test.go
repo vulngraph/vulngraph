@@ -94,6 +94,7 @@ func TestInvestigate_UncheckedAdvisoriesMakeTheCountAFloor(t *testing.T) {
 			require.Contains(t, summary, tc.want)
 			require.Contains(t, summary, "worst finding score at least 40/100")
 			require.Equal(t, true, out["findings_count_at_least"])
+			require.Contains(t, out["findings_count_at_least_reason"], tc.want)
 		})
 	}
 

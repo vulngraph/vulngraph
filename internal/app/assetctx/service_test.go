@@ -365,6 +365,7 @@ func TestInvestigate_FindingsCountIsALowerBoundWhenTheReadHitsItsLimit(t *testin
 		out := NewService(fakeBlast{a: testAsset}, assetFindingsByID(rows(findingsReadLimit+5)...)).
 			Investigate(context.Background(), testAsset, match, 20)
 		require.Equal(t, true, out["findings_count_at_least"])
+		require.Equal(t, countUnreadPastList, out["findings_count_at_least_reason"])
 		require.Contains(t, out["investigation_summary"], fmt.Sprintf("at least %d findings", findingsReadLimit))
 	})
 	t.Run("a short read is the whole list", func(t *testing.T) {

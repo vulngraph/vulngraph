@@ -3,6 +3,7 @@ package assetctx
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/alertctx"
@@ -248,8 +249,8 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		out["suppression_known"] = suppressionKnown
 		lowerBound := ""
 		advisory := s.advisoryFloor(ctx, a)
-		if !tally.complete || advisory != "" {
-			out["findings_count_at_least"] = true
+		if why := countFloorReason(tally.complete, advisory); why != "" {
+			out["findings_count_at_least"], out["findings_count_at_least_reason"] = true, why
 			lowerBound = "at least "
 		}
 		out["findings_count"] = tally.total
@@ -294,6 +295,24 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	out["investigation_summary"] = fmt.Sprintf("%s %s (%s) — %s, %s%s",
 		a.Type, a.Name, riskPart, findingsPart, blastPart, eventsPart)
 	return out
+}
+
+// countUnreadPastList is findings_count_at_least_reason when no count was
+// read past the listed findings.
+const countUnreadPastList = "no count was read past the listed findings"
+
+// countFloorReason is why the finding count is a floor, or "": the count was
+// not read past the list, and the advisory check (advisoryFloor) did not
+// reach every package. Both are named when both hold.
+func countFloorReason(complete bool, advisory string) string {
+	var why []string
+	if !complete {
+		why = append(why, countUnreadPastList)
+	}
+	if advisory != "" {
+		why = append(why, advisory)
+	}
+	return strings.Join(why, "; ")
 }
 
 // advisoryFloor says why a package's or a repository's finding count is a

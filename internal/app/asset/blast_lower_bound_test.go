@@ -144,6 +144,12 @@ func TestBlastRadiusDir_SinkSeedIsAFloorEveryWay(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, br.LowerBound, graphschema.BlastSinkReason("secretsmanager_secret", "secret"), dir)
 	}
+	// A VPC only contains what it holds: every structural edge is recorded,
+	// so its out walk is complete, never "at least".
+	repo.assets["vpc-1"] = Asset{ID: "vpc-1", Type: "vpc", Provider: "aws"}
+	br, err := svc.BlastRadiusDir(t.Context(), "vpc-1", 0, DirOut)
+	require.NoError(t, err)
+	assert.Empty(t, br.LowerBound)
 }
 
 // Nothing modelled reaching a cloud bucket is not "nobody reaches it": an

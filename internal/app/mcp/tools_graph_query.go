@@ -167,7 +167,7 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			default:
 				result, runErr := graph.Run(ctx, spec)
 				if runErr == nil {
-					warnings := append(specPathWarnings(q, spec), h.prunedCoverage(ctx, cypher, explore.TypeFilter{Types: spec.Seed.Types, Asked: explore.QuestionTypes(q), Structured: true})...)
+					warnings := append(specPathWarnings(q, spec), h.prunedCoverage(ctx, cypher, explore.TypeFilter{Types: spec.Seed.Types, Asked: explore.QuestionTypes(q), Mentioned: explore.QuestionMentions(q), Structured: true})...)
 					return graphQueryResponse{Result: result, TranslationPath: pathSpec, Spec: &spec, Warnings: warnings}, nil
 				}
 				if !errors.Is(runErr, explore.ErrNoSeed) {

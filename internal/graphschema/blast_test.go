@@ -222,3 +222,24 @@ func TestBlastLowerBoundReasonOf(t *testing.T) {
 	assert.Empty(t, BlastLowerBoundReasonOf("ec2_instance", nil))
 	assert.Contains(t, BlastLowerBoundMetadataKeys(), WorkflowSelfHostedJobsKey)
 }
+
+// Every type a structural walk is a floor from is a blast sink, so the floor
+// gives the sink's own reason.
+func TestBlastUnrecordedReachAreSinks(t *testing.T) {
+	for typ := range blastUnrecordedReach {
+		assert.NotEmpty(t, blastSinkTypes[typ], typ)
+	}
+}
+
+// A structural walk is a floor only from a sink whose reach exceeds its
+// recorded edges: a bucket, a secret, an image, a controller, an account
+// root. A VPC, a DNS zone or a policy has every structural edge recorded.
+func TestBlastSinkReason(t *testing.T) {
+	for _, typ := range []string{"s3_bucket", "exposed_secret", "secretsmanager_secret", "container_image", "k8s_deployment"} {
+		assert.Equal(t, blastSinkTypes[typ], BlastSinkReason(typ, "x"), typ)
+	}
+	for _, typ := range []string{"vpc", "dns_zone", "iam_policy", "package", "elastic_ip", "k8s_role", "ec2_instance"} {
+		assert.Empty(t, BlastSinkReason(typ, "x"), typ)
+	}
+	assert.Equal(t, RootUserReachReason, BlastSinkReason("iam_user", "arn:aws:iam::111111111111:root"))
+}

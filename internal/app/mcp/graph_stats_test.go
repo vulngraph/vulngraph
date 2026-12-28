@@ -148,7 +148,7 @@ func coverageOf(t *testing.T, cy *typeCountCypher, sum AssetSummarizer) map[stri
 func TestGetGraphStats_ComparesLoadedWithInventoryPerType(t *testing.T) {
 	cy := &typeCountCypher{}
 	got := coverageOf(t, cy, typeSummary{})
-	require.Equal(t, graphschema.LoadRule, got["load_rule"])
+	require.Equal(t, graphschema.LoadRule(), got["load_rule"])
 	require.Equal(t, true, got["by_type_known"])
 	byType := map[string]map[string]any{}
 	for _, row := range got["by_type"].([]any) {

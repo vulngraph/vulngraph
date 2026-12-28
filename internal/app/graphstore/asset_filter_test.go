@@ -188,7 +188,7 @@ func TestFilterEngineAssets_KeepsSSOSubgraph(t *testing.T) {
 	}, ids)
 }
 
-// graphschema.LoadRule tells agents which assets the graph holds, and
+// graphschema.LoadRule() tells agents which assets the graph holds, and
 // get_graph_stats states it. Each clause holds here: a zero-score asset with
 // no traversed edge is pruned, and an edge, a score, an always-kept type or a
 // world-open group keeps one.
@@ -210,12 +210,12 @@ func TestFilterEngineAssetsFollowsTheLoadRule(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"eip-scored", "eip-edged", "bucket", "role", "internet"}, ids)
 	for _, clause := range []string{"query-traversed edge", "graph base score above 0", "world-open security group", "always-kept type", "elastic_ip"} {
-		require.Contains(t, graphschema.LoadRule, clause)
+		require.Contains(t, graphschema.LoadRule(), clause)
 	}
 	// The rule names the always-kept types exactly: "databases" and "secrets"
 	// read as every database and secret, and an Aurora cluster count of 0 in
 	// Cypher then read as none in the estate.
-	_, rest, ok := strings.Cut(graphschema.LoadRule, "always-kept type: ")
+	_, rest, ok := strings.Cut(graphschema.LoadRule(), "always-kept type: ")
 	require.True(t, ok, "the rule lists the always-kept types")
 	listed, _, ok := strings.Cut(rest, ". ")
 	require.True(t, ok)
@@ -232,28 +232,46 @@ func TestFilterEngineAssetsFollowsTheLoadRule(t *testing.T) {
 	rules := make([]string, 0, len(engineKeeps))
 	for r := range engineKeeps {
 		rules = append(rules, r)
-		require.Contains(t, graphschema.LoadRule, r)
 	}
-	require.ElementsMatch(t, graphschema.LoadKeeps, rules, "filterEngineAssets keeps by exactly the rules LoadRule states")
+	require.ElementsMatch(t, graphschema.LoadKeeps(), rules, "filterEngineAssets keeps by exactly the rules LoadRule states")
 }
 
-// Each rule keeps the population it names, and only that: an IP target
-// group, an unread Classic Load Balancer and a read cluster are kept with no
-// edge and no score, as the load rule says.
+// Each rule LoadRule states keeps, through filterEngineAssets itself, the
+// population it names with no edge and no score, and a near miss of it is
+// pruned: an asset kept by a rule the text leaves out (137 IP target groups)
+// cannot reappear unexplained, nor a stated rule go unapplied.
 func TestFilterEngineAssets_KeepRulesKeepWhatTheyName(t *testing.T) {
-	assets := []asset.Asset{
-		{ID: "tg-ip", Type: "lb_target_group", Metadata: map[string]string{"target_type": "ip", "targets": "[]"}},
-		{ID: "tg-instance", Type: "lb_target_group", Metadata: map[string]string{"target_type": "instance", "targets": "[]"}},
-		{ID: "tg-unread", Type: "lb_target_group", Metadata: map[string]string{"target_type": "instance"}},
-		{ID: "clb-unread", Type: "load_balancer", Metadata: map[string]string{"type": "classic"}},
-		{ID: "clb-read", Type: "load_balancer", Metadata: map[string]string{"type": "classic", "instances": "[]"}},
-		{ID: "cluster-read", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.example.com/id/ABC", "service_accounts_complete": "true"}},
-		{ID: "cluster-partial", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.example.com/id/DEF"}},
+	sshOpen := `[{"protocol":"tcp","from_port":22,"to_port":22,"cidrs":["0.0.0.0/0"]}]`
+	httpsOnly := `[{"protocol":"tcp","from_port":443,"to_port":443,"cidrs":["0.0.0.0/0"]}]`
+	cases := map[string]struct{ kept, pruned asset.Asset }{
+		graphschema.LoadKeepWorldOpenSG: {
+			asset.Asset{ID: "sg-open", Type: "security_group", Provider: asset.ProviderAWS, Metadata: map[string]string{"ingress": sshOpen}},
+			asset.Asset{ID: "sg-https", Type: "security_group", Provider: asset.ProviderAWS, Metadata: map[string]string{"ingress": httpsOnly}},
+		},
+		graphschema.LoadKeepUnreadTargetGroup: {
+			asset.Asset{ID: "tg-unread", Type: "lb_target_group", Metadata: map[string]string{"target_type": "instance"}},
+			asset.Asset{ID: "tg-read", Type: "lb_target_group", Metadata: map[string]string{"target_type": "instance", "targets": "[]"}},
+		},
+		graphschema.LoadKeepIPTargetGroup: {
+			asset.Asset{ID: "tg-ip", Type: "lb_target_group", Metadata: map[string]string{"target_type": "ip", "targets": "[]"}},
+			asset.Asset{ID: "tg-lambda", Type: "lb_target_group", Metadata: map[string]string{"target_type": "lambda", "targets": "[]"}},
+		},
+		graphschema.LoadKeepUnreadClassicLB: {
+			asset.Asset{ID: "clb-unread", Type: "load_balancer", Metadata: map[string]string{"type": "classic"}},
+			asset.Asset{ID: "clb-read", Type: "load_balancer", Metadata: map[string]string{"type": "classic", "instances": "[]"}},
+		},
+		graphschema.LoadKeepReadCluster: {
+			asset.Asset{ID: "cluster-read", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.example.com/id/ABC", "service_accounts_complete": "true"}},
+			asset.Asset{ID: "cluster-partial", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.example.com/id/DEF"}},
+		},
 	}
-	got := filterEngineAssets(assets, nil)
-	ids := make([]string, len(got))
-	for i, a := range got {
-		ids[i] = a.ID
+	rules := make([]string, 0, len(cases))
+	for rule, tc := range cases {
+		rules = append(rules, rule)
+		require.Contains(t, graphschema.LoadRule(), rule)
+		got := filterEngineAssets([]asset.Asset{tc.kept, tc.pruned}, nil)
+		require.Len(t, got, 1, rule)
+		require.Equal(t, tc.kept.ID, got[0].ID, rule)
 	}
-	require.ElementsMatch(t, []string{"tg-ip", "tg-unread", "clb-unread", "cluster-read"}, ids)
+	require.ElementsMatch(t, graphschema.LoadKeeps(), rules, "every rule the load rule states has a case here")
 }

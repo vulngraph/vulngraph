@@ -15,7 +15,7 @@ import (
 
 // The graph-coverage caveat a Cypher answer carries on every surface (the
 // Explore page's POST /api/graph/cypher and MCP run_cypher / graph_query): the
-// load rule (graphschema.LoadRule) leaves some inventory assets out of the
+// load rule (graphschema.LoadRule()) leaves some inventory assets out of the
 // graph, so a count or list of a type it prunes is short of the estate, and
 // nothing in the result says so.
 
@@ -104,7 +104,7 @@ func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunn
 	if len(f.Opaque) > 0 {
 		out = append(out, fmt.Sprintf("the query filters the asset type in a form the coverage check cannot read (%s): "+
 			"the graph loads only some assets (%s), so a count or list here may be short of the inventory, and a 0 does not mean none in the estate",
-			strings.Join(f.Opaque, "; "), graphschema.LoadRule))
+			strings.Join(f.Opaque, "; "), graphschema.LoadRule()))
 	}
 	if len(f.Types) == 0 && len(f.Patterns) == 0 {
 		return out
@@ -116,7 +116,7 @@ func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunn
 	unknown := func(reason string) []string {
 		return append(out, fmt.Sprintf("whether the graph holds every %s asset could not be checked (%s): "+
 			"the graph loads only some assets (%s), so a count or list here may be short of the inventory",
-			strings.Join(names, ", "), reason, graphschema.LoadRule))
+			strings.Join(names, ", "), reason, graphschema.LoadRule()))
 	}
 	if _, scoped := estatescope.From(ctx); scoped {
 		// The inventory counts span every account, so a credential limited to
@@ -135,12 +135,11 @@ func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunn
 	for _, t := range f.substituted(types, sum.ByType) {
 		out = append(out, fmt.Sprintf("the question names %s, but the query filters on %s instead: its answer is not a count or list of %s",
 			t, strings.Join(names, ", "), t))
-		types = append(types, t)
 	}
 	if len(types) > maxCoverageTypes {
 		out = append(out, fmt.Sprintf("the query reads %d asset types and only %d were checked against the inventory (not %s): "+
 			"the graph loads only some assets (%s), so a count or list of them here may be short of the inventory",
-			len(types), maxCoverageTypes, strings.Join(types[maxCoverageTypes:], ", "), graphschema.LoadRule))
+			len(types), maxCoverageTypes, strings.Join(types[maxCoverageTypes:], ", "), graphschema.LoadRule()))
 		types = types[:maxCoverageTypes]
 	}
 	for _, t := range types {
@@ -192,10 +191,11 @@ func (f TypeFilter) readsOnDemand() bool {
 	if matched(onDemandType) {
 		return true
 	}
-	if !slices.ContainsFunc(f.Asked, isOnDemandType) {
+	named := append(slices.Clone(f.Asked), f.Mentioned...)
+	if !slices.ContainsFunc(named, isOnDemandType) {
 		return false
 	}
-	return !slices.ContainsFunc(f.Asked, func(t string) bool {
+	return !slices.ContainsFunc(named, func(t string) bool {
 		if isOnDemandType(t) {
 			return false
 		}
@@ -235,7 +235,8 @@ func kubernetesGap(ctx context.Context, inv InventoryCounter, f TypeFilter) []st
 // label, or a type the question names.
 func (f TypeFilter) readsKubernetes() bool {
 	if slices.Contains(f.labels, graphschema.NodeK8sWorkload) ||
-		slices.ContainsFunc(f.Types, asset.IsKubernetesType) || slices.ContainsFunc(f.Asked, asset.IsKubernetesType) {
+		slices.ContainsFunc(f.Types, asset.IsKubernetesType) || slices.ContainsFunc(f.Asked, asset.IsKubernetesType) ||
+		slices.ContainsFunc(f.Mentioned, asset.IsKubernetesType) {
 		return true
 	}
 	label, _ := graphschema.NodeLabelByName(graphschema.NodeK8sWorkload)

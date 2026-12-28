@@ -33,3 +33,8 @@ test("a name-inferred class is marked inferred, an asserted one is not", () => {
   expect(screen.getByText("Financial?")).toHaveAttribute("title", expect.stringMatching(/Inferred from the resource NAME only/));
   expect(screen.getByText("PII")).not.toHaveAttribute("title");
 });
+
+test("the internal floor class is marked as one, not as a finding", () => {
+  render(<ClassificationBadges row={{ encrypted: 1, classes: ["dataclass:internal"], floored: ["dataclass:internal"] }} />);
+  expect(screen.getByText(/\?$/)).toHaveAttribute("title", expect.stringMatching(/Default floor/));
+});

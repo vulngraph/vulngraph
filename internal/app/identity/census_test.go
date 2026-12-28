@@ -395,6 +395,9 @@ func TestRolesReferencedNotCollectedReadsExecRoleDeclarations(t *testing.T) {
 		require.Contains(t, q, "'"+typ+"'")
 	}
 	require.Contains(t, q, "UNION ALL", "the edges stay a source too")
+	require.Equal(t, 2, strings.Count(q, execRoleTypes), "every exec_role type is read and judged at its newest version")
+	require.Contains(t, q, "match(role, '"+awsRoleARN+"')", "only IAM role declarations are counted")
+	require.NotContains(t, q, "FROM assets FINAL\n\t\t\tWHERE type IN", "the declarations are read in the argMax form")
 	require.Contains(t, q, "WHERE role NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role'",
 		"both sources are compared with the collected roles")
 

@@ -206,7 +206,7 @@ export function Home() {
     : newExposures > 0
       ? [
           newlyExposed > 0 && `${fmt(newlyExposed)}${exposedFloor} newly exposed`,
-          firstSeenExposed > 0 && `${fmt(firstSeenExposed)}${exposedFloor} first seen internet-facing`,
+          firstSeenExposed > 0 && `${fmt(firstSeenExposed)}${exposedFloor} first seen with a public IP`,
         ].filter(Boolean).join(" · ")
       : "nothing newly exposed";
 

@@ -17,32 +17,49 @@ var questionWord = regexp.MustCompile(`[a-z0-9]+`)
 func NLCoverage(question, cypher string) TypeFilter {
 	f := CoverageTypes(cypher)
 	f.Asked = QuestionTypes(question)
+	f.Mentioned = QuestionMentions(question)
 	return f
 }
 
-// QuestionTypes are the asset type names a question could name: each word
-// and each run of two or three words joined by underscores, its last word
-// made singular ("packages" is package, "rds clusters" is rds_cluster), and
-// the types a common word stands for (questionSynonyms: "buckets" is
-// s3_bucket, gcs_bucket and oci_bucket). Only a name the inventory holds
-// counts, so the candidates need not all be types.
+// QuestionTypes are the asset type names a question names outright: each run
+// of two or three words joined by underscores, its last word made singular
+// ("rds clusters" is rds_cluster). Only these can flag a substitution: a
+// single word ("bucket" in "which roles can read the payments bucket") is too
+// often the object of the question, not what it counts. Only a name the
+// inventory holds counts, so the candidates need not all be types.
 func QuestionTypes(question string) []string {
-	words := questionWord.FindAllString(strings.ToLower(question), -1)
-	var out []string
-	add := func(t string) {
-		if !slices.Contains(out, t) {
-			out = append(out, t)
+	return questionRuns(question, 2)
+}
+
+// QuestionMentions are the asset types a question merely mentions: each word
+// made singular ("packages" is package) and the types a common word stands
+// for (questionSynonyms: "buckets" is s3_bucket, gcs_bucket and oci_bucket),
+// with the QuestionTypes runs. They say an answer is about packages or about
+// Kubernetes (readsOnDemand, readsKubernetes), never that it substituted a
+// type.
+func QuestionMentions(question string) []string {
+	out := questionRuns(question, 1)
+	for _, w := range questionWord.FindAllString(strings.ToLower(question), -1) {
+		for _, t := range questionSynonyms[singular(w)] {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
 		}
 	}
-	for n := 1; n <= 3; n++ {
+	return out
+}
+
+// questionRuns joins each run of minWords to three words with underscores,
+// its last word made singular.
+func questionRuns(question string, minWords int) []string {
+	words := questionWord.FindAllString(strings.ToLower(question), -1)
+	var out []string
+	for n := minWords; n <= 3; n++ {
 		for i := 0; i+n <= len(words); i++ {
 			run := slices.Clone(words[i : i+n])
 			run[n-1] = singular(run[n-1])
-			add(strings.Join(run, "_"))
-			if n == 1 {
-				for _, t := range questionSynonyms[run[0]] {
-					add(t)
-				}
+			if t := strings.Join(run, "_"); !slices.Contains(out, t) {
+				out = append(out, t)
 			}
 		}
 	}
@@ -50,8 +67,7 @@ func QuestionTypes(question string) []string {
 }
 
 // questionSynonyms are the asset types a common singular word in a question
-// stands for. A word standing for several types names them all, so a query
-// that reaches any one of them is no substitution (TypeFilter.substituted).
+// stands for, for QuestionMentions.
 var questionSynonyms = map[string][]string{
 	"image":      {"container_image"},
 	"bucket":     {"s3_bucket", "gcs_bucket", "oci_bucket"},
@@ -86,6 +102,11 @@ func singular(w string) string {
 // (label-only, id-seeded) is left alone.
 func (f TypeFilter) substituted(resolved []string, inventory map[string]int) []string {
 	if len(f.Types) == 0 && len(f.Patterns) == 0 {
+		return nil
+	}
+	// A question that names the type the query filters on was answered
+	// with it, whatever else it names.
+	if slices.ContainsFunc(resolved, func(t string) bool { return slices.Contains(f.Asked, t) || slices.Contains(f.Mentioned, t) }) {
 		return nil
 	}
 	var asked []string

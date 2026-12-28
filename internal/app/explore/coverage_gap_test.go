@@ -39,13 +39,47 @@ func eksClusters(account string, covered, uncovered int) []asset.ClusterCoverage
 	return out
 }
 
-func TestQuestionTypes_SingleWordsAndSynonyms(t *testing.T) {
-	got := QuestionTypes("How many packages, images and buckets are there?")
+func TestQuestionMentions_SingleWordsAndSynonyms(t *testing.T) {
+	got := QuestionMentions("How many packages, images and buckets are there?")
 	for _, want := range []string{"package", "container_image", "s3_bucket", "gcs_bucket"} {
 		require.Contains(t, got, want)
 	}
-	require.Contains(t, QuestionTypes("list the lambdas"), "lambda_function")
-	require.Contains(t, QuestionTypes("how many repos"), "github_repo")
+	require.Contains(t, QuestionMentions("list the lambdas"), "lambda_function")
+	require.Contains(t, QuestionMentions("how many repos"), "github_repo")
+	require.NotContains(t, QuestionTypes("how many packages"), "package", "a single word never names a type for substitution")
+	require.NotContains(t, QuestionTypes("which roles can read the payments bucket"), "s3_bucket")
+}
+
+// wideEstate holds every type the negative cases name, so a substitution
+// warning would fire if a single word or a synonym could raise one.
+type wideEstate struct{ coveredClusters }
+
+func (wideEstate) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"iam_role": 10, "s3_bucket": 4, "gcs_bucket": 2, "oci_bucket": 1,
+		"lambda_function": 3, "cloud_function": 2, "github_repo": 5, "container_image": 9, "ec2_instance": 6, "k8s_pod": 7,
+		"github_workflow": 2}}, nil
+}
+
+// A question whose object is another type ("the payments bucket") answered
+// with the type it asks about (roles) is a correct answer: no substitution
+// warning, and no count of a type the query never read.
+func TestPrunedCoverage_SingleWordsNeverFlagASubstitution(t *testing.T) {
+	cases := []struct{ question, cypher, typ string }{
+		{"which roles can read the payments bucket", "MATCH (r:IamRole {type: 'iam_role'})-[:CanAccess]->(b:Asset) RETURN r", "iam_role"},
+		{"which roles can invoke the billing function", "MATCH (r:IamRole {type: 'iam_role'}) RETURN r", "iam_role"},
+		{"which roles can a repo assume", "MATCH (r:IamRole {type: 'iam_role'}) RETURN r", "iam_role"},
+		{"which roles does the lambda named x assume", "MATCH (r:IamRole {type: 'iam_role'}) RETURN r", "iam_role"},
+		{"which instances run a vulnerable image", "MATCH (a:Asset {type: 'ec2_instance'}) RETURN a", "ec2_instance"},
+		{"are any pods running as root", "MATCH (p:K8sWorkload {type: 'k8s_pod'}) RETURN p", "k8s_pod"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.question, func(t *testing.T) {
+			cy := &noneLoaded{}
+			w := strings.Join(PrunedCoverage(context.Background(), wideEstate{}, cy, NLCoverage(tc.question, tc.cypher), assetsPageCount), "\n")
+			require.NotContains(t, w, "the question names")
+			require.Equal(t, []string{tc.typ}, cy.counted, "only the query's own type is compared")
+		})
+	}
 }
 
 // A question about packages answered with container images says so, and
@@ -81,7 +115,7 @@ func TestPrunedCoverage_PackageNamedBesideTheAnsweredType(t *testing.T) {
 	require.NotContains(t, strings.Join(w, "\n"), "not queryable through Cypher")
 	require.NotContains(t, strings.Join(w, "\n"), "the question names")
 
-	f := TypeFilter{Types: []string{"package"}, Asked: QuestionTypes("which packages are vulnerable"), Structured: true}
+	f := TypeFilter{Types: []string{"package"}, Mentioned: QuestionMentions("which packages are vulnerable"), Structured: true}
 	require.NotContains(t, strings.Join(PrunedCoverage(context.Background(), inv, &noneLoaded{}, f, assetsPageCount), "\n"), "not queryable through Cypher")
 
 	w = PrunedCoverage(context.Background(), inv, &noneLoaded{},

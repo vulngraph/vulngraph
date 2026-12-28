@@ -109,6 +109,34 @@ test("an admin creates an aws connector with provider-specific fields", async ()
   expect(captured.body?.config).toEqual({ role_arn: "arn:aws:iam::1:role/x", region: "eu-west-1" });
 });
 
+test("an aws connector can send the optional external_id its role's trust requires", async () => {
+  const captured: { body: CreateBody | null } = { body: null };
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([])),
+    http.post("/api/connectors", async ({ request }) => {
+      captured.body = (await request.json()) as CreateBody;
+      return HttpResponse.json({ ...conn, name: "prod" }, { status: 201 });
+    }),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "prod" } });
+  fireEvent.change(screen.getByLabelText("role_arn"), { target: { value: "arn:aws:iam::1:role/x" } });
+  fireEvent.change(screen.getByLabelText("region"), { target: { value: "us-east-1" } });
+  fireEvent.change(screen.getByLabelText("external_id (optional)"), { target: { value: "ext-123" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  await waitFor(() => expect(captured.body?.type).toBe("aws"));
+  expect(captured.body?.config).toEqual({
+    role_arn: "arn:aws:iam::1:role/x",
+    region: "us-east-1",
+    external_id: "ext-123",
+  });
+});
+
 test("okta's api_token renders masked, github's private_key_pem renders as a textarea", async () => {
   server.use(meHandler("admin"), http.get("/api/connectors", () => HttpResponse.json([])));
 

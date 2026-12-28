@@ -84,7 +84,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPackageRollupCountsStaleScores", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/repo_package_rollup.go",
-		Old:  "countIf(score_band = '' OR enr_at < now() - INTERVAL 48 HOUR)", New: "countIf(score_band = '' OR enr_at < toDateTime64('2000-01-01 00:00:00', 3))",
+		Old:  "countIf(score_band = '' OR enr_at < toDateTime64(now() - INTERVAL 48 HOUR, 3))", New: "countIf(score_band = '' OR enr_at < toDateTime64('2000-01-01 00:00:00', 3))",
 		Why: "stale package scores are omitted from the unscored count",
 	},
 	{

@@ -41,7 +41,7 @@ const openOnPackages = `SELECT f.id AS id, f.cur_severity AS severity, fe.score 
 
 const (
 	rollupCountsQuery = `SELECT severity, known_exploited, count(), max(score),
-		countIf(score_band = '' OR enr_at < now() - INTERVAL 48 HOUR)
+		countIf(score_band = '' OR enr_at < toDateTime64(now() - INTERVAL 48 HOUR, 3))
 		FROM (` + openOnPackages + `) GROUP BY severity, known_exploited`
 	rollupTopQuery = `SELECT id, score, known_exploited FROM (` + openOnPackages + `)
 		ORDER BY score DESC, known_exploited DESC, id ASC LIMIT ?`

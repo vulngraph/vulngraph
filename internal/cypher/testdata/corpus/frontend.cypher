@@ -144,7 +144,7 @@ LIMIT 50
 MATCH (n:Asset)-[r:ExposedToInternet]->(m) RETURN n, r, m LIMIT 50
 
 // vulngraph-corpus: frontend/src/components/DataClassification.tsx#useAssetClassification
-MATCH (a:Asset {id: '0'}) OPTIONAL MATCH (a)-[:ContainsData]->(dc:DataClass) RETURN a.encrypted AS encrypted, a.public AS public, a.public_tier AS public_tier, a.exposed AS exposed, collect(dc.id) AS classes
+MATCH (a:Asset {id: '0'}) OPTIONAL MATCH (a)-[r:ContainsData]->(dc:DataClass) RETURN a.encrypted AS encrypted, a.public AS public, a.public_tier AS public_tier, a.exposed AS exposed, collect(dc.id) AS classes, collect(CASE WHEN r.confidence = 'medium' THEN dc.id END) AS inferred, collect(CASE WHEN r.confidence = 'low' THEN dc.id END) AS floored
 
 // vulngraph-corpus: frontend/src/lib/queries.ts#useEscalationPaths
 MATCH (n:Asset {id: "0"})-[:ExecutesAs|HasRole]->(r:IamRole)-[:CanAssume]->(target:IamRole) WHERE target.score >= 70 RETURN DISTINCT target LIMIT 100

@@ -15,6 +15,6 @@ func TestClusterScoreKnown(t *testing.T) {
 	require.False(t, r.Items[1].MaxScoreKnown)
 	require.Equal(t, 2, r.Items[1].UnscoredCount)
 	for _, q := range []string{clustersByCheck, clustersLatestRows} {
-		require.True(t, strings.Contains(q, "countIf(score_band = '' OR enriched_at < now() - INTERVAL 48 HOUR)"))
+		require.True(t, strings.Contains(q, "countIf(score_band = '' OR enriched_at < toDateTime64(now() - INTERVAL 48 HOUR, 3))"))
 	}
 }

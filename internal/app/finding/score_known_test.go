@@ -28,7 +28,7 @@ func TestScoreKnown(t *testing.T) {
 
 func TestPackageRollupCountsStaleScores(t *testing.T) {
 	require.Equal(t, 48*time.Hour, StaleEnrichmentAfter)
-	require.Contains(t, rollupCountsQuery, "countIf(score_band = '' OR enr_at < now() - INTERVAL 48 HOUR)")
+	require.Contains(t, rollupCountsQuery, "countIf(score_band = '' OR enr_at < toDateTime64(now() - INTERVAL 48 HOUR, 3))")
 }
 
 func TestKEVOnlyWritesRemainInScoringBacklog(t *testing.T) {

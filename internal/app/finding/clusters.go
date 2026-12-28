@@ -87,7 +87,7 @@ const clustersByCheck = `SELECT
 		max(score)                 AS max_score,
 		argMin(score_band, ` + topInstanceKey + `) AS worst_band,
 		count()                    AS instances,
-		countIf(score_band = '' OR enriched_at < now() - INTERVAL 48 HOUR) AS unscored,
+		countIf(score_band = '' OR enriched_at < toDateTime64(now() - INTERVAL 48 HOUR, 3)) AS unscored,
 		uniqExact(resource_id)     AS resources,
 		max(known_exploited)       AS kev,
 		max(detected_at)           AS last_detected,

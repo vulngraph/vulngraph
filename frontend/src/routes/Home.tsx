@@ -171,6 +171,12 @@ export function Home() {
   const queuePartial = Boolean(
     queue.data?.truncated || queue.data?.proposals_lower_bound || queue.data?.verdicts_lower_bound,
   );
+  // A floor of zero is no number at all: the card says verdicts may wait and
+  // how much was read, never "at least 0".
+  const queueUnknown = queuePartial && patternCount === 0;
+  const queueRead = queuePartial
+    ? `only ${fmt(queue.data?.decisions_read ?? 0)} of ${fmt(queue.data?.decisions_total ?? 0)} pending decisions were read`
+    : "";
 
   const assetTotal = assetSummary.data?.total;
 
@@ -286,10 +292,10 @@ export function Home() {
           icon={ShieldAlert}
         />
         <ActionCard
-          value={queuePartial ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
+          value={queueUnknown ? "" : queuePartial ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
           headline={
-            queuePartial && patternCount === 0
-              ? "verdicts may await you"
+            queueUnknown
+              ? "Verdicts may await you"
               : patternCount === 1
                 ? "verdict awaits you"
                 : "verdicts await you"
@@ -299,9 +305,11 @@ export function Home() {
           zero={queue.isSuccess && !queuePartial && proposalCount === 0}
           zeroHeadline="No verdicts waiting"
           sub={
-            queuePartial && queue.data
-              ? `Covering at least ${fmt(proposalCount)} agent proposals: only ${fmt(queue.data.decisions_read)} of ${fmt(queue.data.decisions_total)} pending decisions were read.`
-              : `Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`
+            queueUnknown
+              ? `None of the decisions read still needs a verdict, but ${queueRead}: open the queue to read the rest.`
+              : queuePartial
+                ? `Covering at least ${fmt(proposalCount)} agent proposals: ${queueRead}.`
+                : `Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`
           }
           zeroSub="The agent has nothing parked for you."
           cta="Give verdicts"
@@ -741,7 +749,7 @@ function ActionCard({
       <Icon className={`h-5 w-5 shrink-0 ${valueColor}`} />
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-baseline gap-x-2">
-          {!zero && (
+          {!zero && value !== "" && (
             <span className={`font-display text-3xl font-semibold leading-none tabular-nums ${valueColor}`}>{value}</span>
           )}
           <span className={`text-[15px] font-medium ${calm ? "text-emerald" : zero ? "text-amber" : "text-text"}`}>

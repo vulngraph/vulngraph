@@ -132,13 +132,13 @@ func (s *Service) linkTargets(ctx context.Context, c LinkClaims) (resolveTargets
 		return resolveTargets{}, fmt.Errorf("%w: link is for %q, the decisions are now %q",
 			ErrTargetMismatch, c.ActionClass, targets.actionClass)
 	}
-	if decisionSetHash(targets.ids, targets.fingerprints) != c.SetHash {
+	if !targets.signsSet(c.SetHash) {
 		return resolveTargets{}, fmt.Errorf("%w: the decisions changed after the link was sent", ErrTargetMismatch)
 	}
 	// The link approves the plan the email showed. One sent before plans were
 	// digested carries none, so it is refused too: its reader is sent to
 	// review the plan in Vulngraph.
-	if c.PlanDigest != targets.planDigest() {
+	if !targets.showsPlan(c.PlanDigest) {
 		return resolveTargets{}, fmt.Errorf("%w: the plan changed since this email; review it in Vulngraph", ErrPlanChanged)
 	}
 	return targets, nil

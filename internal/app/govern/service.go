@@ -548,7 +548,7 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) error {
 	// An approval approves the plan its approver read: the summary and blast
 	// radius the card (or the email) showed, never one written since (ADR
 	// 087). A denial approves nothing and needs no digest.
-	if in.Verdict != VerdictDenied && in.PlanDigest != targets.planDigest() {
+	if in.Verdict != VerdictDenied && !targets.showsPlan(in.PlanDigest) {
 		return fmt.Errorf("Resolve: %w", ErrPlanChanged)
 	}
 	ids, actionClass, fps := targets.ids, targets.actionClass, targets.fingerprints

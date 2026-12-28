@@ -619,9 +619,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		Respond:       respondSvc,
 		// Plans decided under an older reasoning logic version are re-decided
 		// hourly, bounded, within the reasoning budget.
-		StaleReasoning: reasonCache,
-		LLMBudget:      llmUsage,
-		Reasoning:      llmClient != nil,
+		StaleReasoning:  reasonCache,
+		QueuePriorities: governSvc,
+		LLMBudget:       llmUsage,
+		Reasoning:       llmClient != nil,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),
 		KEVAdditions: kevwatch.NewService(kevwatch.NewPGRepo(pool)),

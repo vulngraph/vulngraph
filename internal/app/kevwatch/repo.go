@@ -34,6 +34,15 @@ func (r *PGRepo) KnownCVEs(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
+// HasCatalog reports whether any KEV catalog was ever recorded.
+func (r *PGRepo) HasCatalog(ctx context.Context) (bool, error) {
+	ok, err := r.q.HasKEVCatalog(ctx)
+	if err != nil {
+		return false, fmt.Errorf("HasCatalog: %w", err)
+	}
+	return ok, nil
+}
+
 // Commit upserts the catalog and inserts the additions in one transaction,
 // returning only the additions this call inserted (one already recorded is
 // skipped, never re-emitted).

@@ -107,7 +107,7 @@ surfaces:
     "sentinels": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "via_pods": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "GET /api/assets/{id}/changes":
-    "changes": {class: flagged, companion: "complete", mode: "complete", dimension: "collection"}
+    "changes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "GET /api/assets/{id}/disk-scan":
     "volumes": {class: flagged, companion: "reason", mode: "unknown_reason", dimension: "scan"}
     "volumes[*].package_count": {class: flagged, companion: "volumes[*].inventory_known", mode: "known", dimension: "inventory"}
@@ -122,13 +122,13 @@ surfaces:
     "running_image_count": {class: flagged, companion: "running_gap", mode: "unknown_reason", dimension: "kubernetes"}
   "GET /api/assets/{id}/package-findings":
     "by_severity.*": {class: flagged, companion: "count_at_least", mode: "lower_bound", dimension: "advisory"}
-    "known_exploited_count": {class: flagged, companion: "count_at_least", mode: "lower_bound", dimension: "advisory"}
+    "known_exploited_count": {class: flagged, companion: "kev_known", mode: "known", dimension: "advisory"}
     "lower_bound_reasons": {class: exact, dimension: "collection"}
     "max_score": {class: flagged, companion: "count_at_least", mode: "lower_bound", dimension: "advisory"}
     "packages_count": {class: flagged, companion: "inventory_known", mode: "known", dimension: "scan"}
     "top": {class: flagged, companion: "count_at_least", mode: "lower_bound", dimension: "advisory"}
-    "top[*].score": {class: exact, dimension: "collection", proposed: true}
-    "top_suppressed_count": {class: exact, dimension: "collection", proposed: true}
+    "top[*].score": {class: flagged, companion: "top[*].score_known", mode: "known", dimension: "collection"}
+    "top_suppressed_count": {class: flagged, companion: "suppressed_known", mode: "known", dimension: "collection"}
     "total": {class: flagged, companion: "count_at_least", mode: "lower_bound", dimension: "advisory"}
     "unscored_count": {class: flagged, companion: "count_at_least", mode: "lower_bound", dimension: "advisory"}
   "GET /api/assets/{id}/runtime-events":
@@ -198,7 +198,7 @@ surfaces:
     "check.resources": {class: exact, dimension: "collection"}
     "items": {class: exact, dimension: "collection"}
     "items[*].evidence": {class: flagged, companion: "items[*].asset_known", mode: "known", dimension: "inventory"}
-    "items[*].score": {class: exact, dimension: "collection", proposed: true}
+    "items[*].score": {class: flagged, companion: "items[*].score_known", mode: "known", dimension: "collection"}
   "GET /api/compliance/frameworks":
     "frameworks": {class: exact, dimension: "collection"}
     "frameworks[*].failing": {class: exact, dimension: "collection"}
@@ -440,11 +440,13 @@ surfaces:
     "items[*].dependents": {class: flagged, companion: "items[*].dependents_known", mode: "known", dimension: "collection"}
     "items[*].score": {class: exact, dimension: "collection", proposed: true}
   "GET /api/findings/clusters":
-    "items": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "items[*].escalation_proven": {class: exact, dimension: "collection"}
     "items[*].escalation_unknown": {class: exact, dimension: "collection"}
     "items[*].instances": {class: exact, dimension: "collection"}
-    "items[*].max_score": {class: exact, dimension: "collection", proposed: true}
+    "items[*].max_score": {class: flagged, companion: "items[*].max_score_known", mode: "known", dimension: "collection"}
+    "items[*].unscored_count": {class: exact, dimension: "collection"}
+    "total_checks": {class: exact, dimension: "collection"}
     "items[*].resources": {class: exact, dimension: "collection"}
   "GET /api/findings/cost-at-risk":
     "by_provider.*": {class: exact, dimension: "collection"}
@@ -460,7 +462,7 @@ surfaces:
     "by_band.*": {class: exact, dimension: "collection"}
     "by_environment.*": {class: exact, dimension: "collection"}
     "by_must_fix_class.*": {class: exact, dimension: "collection"}
-    "by_owner.*": {class: exact, dimension: "collection", proposed: true}
+    "by_owner.*": {class: flagged, companion: "owner_config_known", mode: "known", dimension: "collection"}
     "by_severity.*": {class: exact, dimension: "collection"}
     "quick_wins": {class: exact, dimension: "collection"}
     "runtime_alerts": {class: exact, dimension: "collection"}
@@ -490,8 +492,8 @@ surfaces:
     "impact.signals": {class: exact, dimension: "collection"}
     "notes": {class: flagged, companion: "notes_known", mode: "known", dimension: "collection"}
     "peers": {class: flagged, companion: "exposure.peers_known", mode: "known", dimension: "collection"}
-    "peers[*].score": {class: exact, dimension: "collection", proposed: true}
-    "provenance.source_candidates": {class: exact, dimension: "collection", proposed: true}
+    "peers[*].score": {class: flagged, companion: "peers[*].score_known", mode: "known", dimension: "collection"}
+    "provenance.source_candidates": {class: flagged, companion: "provenance.source_candidates_known", mode: "known", dimension: "collection"}
     "reasoning.blast_radius": {class: flagged, companion: "reasoning.blast_radius_known", mode: "known", dimension: "graph"}
     "reasoning.confidence_score": {class: exact, dimension: "collection"}
     "reasoning.cove_concerns": {class: exact, dimension: "collection"}
@@ -757,7 +759,7 @@ surfaces:
     "assets[*].findings.must_fix": {class: flagged, companion: "assets[*].findings.known", mode: "known", dimension: "collection"}
     "assets[*].findings.runtime_alerts": {class: flagged, companion: "assets[*].findings.known", mode: "known", dimension: "collection"}
     "assets[*].findings.top": {class: flagged, companion: "assets[*].findings.known", mode: "known", dimension: "collection"}
-    "assets[*].findings.top[*].score": {class: exact, dimension: "collection", proposed: true}
+    "assets[*].findings.top[*].score": {class: flagged, companion: "assets[*].findings.top[*].score_known", mode: "known", dimension: "collection"}
     "assets[*].findings.total": {class: flagged, companion: "assets[*].findings.known", mode: "known", dimension: "collection"}
     "assets[*].matched_by": {class: exact, dimension: "collection"}
     "identifiers": {class: exact, dimension: "collection"}
@@ -771,7 +773,7 @@ surfaces:
     "asset.max_score": {class: flagged, companion: "asset.risk_known", mode: "known", dimension: "collection"}
     "asset.own_finding_count": {class: exact, dimension: "collection"}
     "asset.risk_lower_bound_reasons": {class: exact, dimension: "collection"}
-    "code_fix_precedents.checks": {class: flagged, companion: "code_fix_precedents.known", mode: "known", dimension: "collection"}
+    "code_fix_precedents.checks": {class: flagged, companion: "code_fix_precedents.truncated", mode: "lower_bound", dimension: "collection"}
     "code_fix_precedents.checks[*].channels": {class: flagged, companion: "code_fix_precedents.checks[*].known", mode: "known", dimension: "collection"}
     "code_fix_precedents.checks[*].items": {class: flagged, companion: "code_fix_precedents.checks[*].known", mode: "known", dimension: "collection"}
     "installed_in.hosts": {class: flagged, companion: "installed_in.unknown_reason", mode: "unknown_reason", dimension: "collection"}
@@ -790,13 +792,13 @@ surfaces:
     "locations.running_image_count": {class: flagged, companion: "locations.truncated", mode: "lower_bound", dimension: "collection"}
     "package_findings.by_severity.critical": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.by_severity.medium": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
-    "package_findings.known_exploited_count": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
+    "package_findings.known_exploited_count": {class: flagged, companion: "package_findings.kev_known", mode: "known", dimension: "advisory"}
     "package_findings.lower_bound_reasons": {class: exact, dimension: "inventory"}
     "package_findings.max_score": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.packages_count": {class: flagged, companion: "package_findings.inventory_known", mode: "known", dimension: "scan"}
     "package_findings.top": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
-    "package_findings.top[*].score": {class: exact, dimension: "advisory", proposed: true}
-    "package_findings.top_suppressed_count": {class: exact, dimension: "collection", proposed: true}
+    "package_findings.top[*].score": {class: flagged, companion: "package_findings.top[*].score_known", mode: "known", dimension: "advisory"}
+    "package_findings.top_suppressed_count": {class: flagged, companion: "package_findings.suppressed_known", mode: "known", dimension: "collection"}
     "package_findings.total": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.unscored_count": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
   "mcp get_asset_summary":
@@ -1020,9 +1022,10 @@ surfaces:
     "connectors.stale": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
     "connectors.sync_ok": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
     "connectors.total": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
-    "findings.by_band.monitor": {class: exact, dimension: "collection", proposed: true}
-    "findings.by_band.page": {class: exact, dimension: "collection", proposed: true}
-    "findings.by_band.pipeline": {class: exact, dimension: "collection", proposed: true}
+    "findings.by_band.monitor": {class: flagged, companion: "findings.by_band_complete", mode: "complete", dimension: "collection"}
+    "findings.by_band.page": {class: flagged, companion: "findings.by_band_complete", mode: "complete", dimension: "collection"}
+    "findings.by_band.pipeline": {class: flagged, companion: "findings.by_band_complete", mode: "complete", dimension: "collection"}
+    "findings.unbanded": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
     "findings.by_severity.critical": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
     "findings.by_severity.high": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
     "findings.by_severity.low": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
@@ -1053,8 +1056,8 @@ surfaces:
     "impact.dependents": {class: flagged, companion: "impact.dependents_known", mode: "known", dimension: "collection"}
     "impact.signals": {class: exact, dimension: "collection"}
     "peers": {class: flagged, companion: "exposure.peers_known", mode: "known", dimension: "collection"}
-    "peers[*].score": {class: exact, dimension: "collection", proposed: true}
-    "provenance.source_candidates": {class: exact, dimension: "collection", proposed: true}
+    "peers[*].score": {class: flagged, companion: "peers[*].score_known", mode: "known", dimension: "collection"}
+    "provenance.source_candidates": {class: flagged, companion: "provenance.source_candidates_known", mode: "known", dimension: "collection"}
     "reasoning.blast_radius": {class: flagged, companion: "reasoning.blast_radius_known", mode: "known", dimension: "graph"}
     "reasoning.confidence_score": {class: exact, dimension: "collection"}
     "reasoning.effective_n": {class: exact, dimension: "collection"}
@@ -1206,18 +1209,18 @@ surfaces:
     "asset.risk_lower_bound_reasons": {class: exact, dimension: "collection"}
     "findings": {class: flagged, companion: "findings_known", mode: "known", dimension: "collection"}
     "findings[*].dependents": {class: flagged, companion: "findings[*].dependents_known", mode: "known", dimension: "collection"}
-    "findings[*].score": {class: exact, dimension: "collection", proposed: true}
+    "findings[*].score": {class: flagged, companion: "findings[*].score_known", mode: "known", dimension: "collection"}
     "findings_count": {class: flagged, companion: "findings_known", mode: "known", dimension: "collection"}
     "notes": {class: flagged, companion: "notes_known", mode: "known", dimension: "collection"}
     "package_findings.by_severity.critical": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.by_severity.medium": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
-    "package_findings.known_exploited_count": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
+    "package_findings.known_exploited_count": {class: flagged, companion: "package_findings.kev_known", mode: "known", dimension: "advisory"}
     "package_findings.lower_bound_reasons": {class: exact, dimension: "inventory"}
     "package_findings.max_score": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.packages_count": {class: flagged, companion: "package_findings.inventory_known", mode: "known", dimension: "scan"}
     "package_findings.top": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
-    "package_findings.top[*].score": {class: exact, dimension: "advisory", proposed: true}
-    "package_findings.top_suppressed_count": {class: exact, dimension: "collection", proposed: true}
+    "package_findings.top[*].score": {class: flagged, companion: "package_findings.top[*].score_known", mode: "known", dimension: "advisory"}
+    "package_findings.top_suppressed_count": {class: flagged, companion: "package_findings.suppressed_known", mode: "known", dimension: "collection"}
     "package_findings.total": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "package_findings.unscored_count": {class: flagged, companion: "package_findings.count_at_least", mode: "lower_bound", dimension: "advisory"}
     "response_truncated.lists": {class: exact, dimension: "collection"}
@@ -1267,7 +1270,8 @@ surfaces:
   "mcp list_finding_clusters":
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "items[*].instances": {class: exact, dimension: "collection"}
-    "items[*].max_score": {class: exact, dimension: "collection", proposed: true}
+    "items[*].max_score": {class: flagged, companion: "items[*].max_score_known", mode: "known", dimension: "collection"}
+    "items[*].unscored_count": {class: exact, dimension: "collection"}
     "items[*].resources": {class: exact, dimension: "collection"}
     "total": {class: exact, dimension: "collection"}
     "total_checks": {class: exact, dimension: "collection"}

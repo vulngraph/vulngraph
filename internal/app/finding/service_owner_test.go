@@ -62,10 +62,12 @@ func TestFoldOwners(t *testing.T) {
 	svc := NewService(&fakeRepo{}).WithOwnerConfig(securityGroup())
 	shared := map[string]int{"prodsec": 3, "security": 2, "payments": 4, OwnerUnowned: 9, "": 1}
 	got := svc.foldOwners(context.Background(), Summary{ByOwner: shared})
+	require.True(t, got.OwnerConfigKnown)
 	require.Equal(t, map[string]int{"product-security": 5, "payments": 4, OwnerUnowned: 9, "": 1}, got.ByOwner)
 	require.Equal(t, 3, shared["prodsec"], "the shared snapshot is not mutated")
 
 	failing := NewService(&fakeRepo{}).WithOwnerConfig(stubOwnerConfig{err: errors.New("down")})
+	require.False(t, failing.foldOwners(context.Background(), Summary{ByOwner: shared}).OwnerConfigKnown)
 	require.Equal(t, shared, failing.foldOwners(context.Background(), Summary{ByOwner: shared}).ByOwner)
 
 	// One owner in two forms is one owner, with or without alias groups, and

@@ -163,7 +163,8 @@ type Provenance struct {
 	SourceReason string
 	// SourceCandidates is how many repos hold the strongest link: 0 none, 1 the
 	// SourceRepo, more than 1 an unresolved tie.
-	SourceCandidates int
+	SourceCandidates      int
+	SourceCandidatesKnown bool
 }
 
 // BlastSummary summarizes the blast-radius walk (counts + types, not raw assets,
@@ -242,7 +243,9 @@ type PeerSummary struct {
 	Severity  finding.Severity
 	ScoreBand string
 	Score     uint8
-	Title     string
+	// ScoreKnown is false when the score is stale or was never measured.
+	ScoreKnown bool
+	Title      string
 }
 
 // CVEContext carries CVE-specific intel for findings whose CheckID is a CVE.
@@ -476,6 +479,7 @@ func (s *Service) addSourceRepo(ctx context.Context, f finding.Finding, p *Prove
 	if err != nil {
 		return
 	}
+	p.SourceCandidatesKnown = true
 	best, candidates := asset.StrongestEdge(edges, deployingRepo)
 	if candidates == 0 {
 		return

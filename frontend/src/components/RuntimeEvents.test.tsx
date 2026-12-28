@@ -195,6 +195,7 @@ test("an empty list says so without claiming the workload is quiet", async () =>
   renderEvents();
 
   expect(await screen.findByText(/No runtime events in the last 7 days/)).toBeInTheDocument();
+  expect(screen.getByText(/Sensor coverage is unknown/)).toBeInTheDocument();
   expect(screen.getByText(/does not show the workload was quiet/)).toBeInTheDocument();
 });
 

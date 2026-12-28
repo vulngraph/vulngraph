@@ -27,6 +27,19 @@ type PackageRollupService struct {
 	packages     PackageSource
 	repo         PackageRollupRepo
 	suppressions Suppressions // nil => suppression standing unknown
+	kev          KEVFeed      // nil => the KEV flags are unknown
+}
+
+// KEVFeed says whether the KEV flags' coverage is known.
+type KEVFeed interface {
+	KEVKnown(ctx context.Context) (known bool, reason string)
+}
+
+// WithKEVFeed wires the KEV feed state. Without it the rollup's KEV count and
+// flags are reported unknown.
+func (s *PackageRollupService) WithKEVFeed(k KEVFeed) *PackageRollupService {
+	s.kev = k
+	return s
 }
 
 // WithSuppressions wires the suppression standing of the top findings. Without
@@ -58,7 +71,11 @@ func (s *PackageRollupService) OnPackagesOf(ctx context.Context, assetID string,
 	out := PackageRollup{
 		AssetID: assetID, AssetType: pkgs.Type, PackagesRead: len(pkgs.PackageIDs),
 		PackagesTruncated: pkgs.Truncated, InventoryKnown: pkgs.InventoryKnown, CVEMatchable: pkgs.CVEMatchable, CVEGap: pkgs.CVEGap,
-		RollupCounts: RollupCounts{BySeverity: map[Severity]int{}},
+		RollupCounts:     RollupCounts{BySeverity: map[Severity]int{}},
+		KEVUnknownReason: KEVStateNotWired,
+	}
+	if s.kev != nil {
+		out.KEVKnown, out.KEVUnknownReason = s.kev.KEVKnown(ctx)
 	}
 	if pkgs.Type == "container_image" {
 		if out.CoverageGaps, err = s.coverageGaps(ctx, assetID); err != nil {

@@ -128,6 +128,11 @@ func TestListDriftEvents_FailureIsAnError(t *testing.T) {
 	requireToolError(t, callTool(t, viewerCtx(), h, "list_drift_events", nil))
 }
 
+func TestListDriftEvents_ContextFailureIsAnError(t *testing.T) {
+	h := newHandler().WithDriftEvents(&fakeDrift{read: asset.DriftRead{ContextFailed: true}})
+	requireToolError(t, callTool(t, viewerCtx(), h, "list_drift_events", nil))
+}
+
 func TestListDriftEvents_AccountLimitedCallersSeeOnlyTheirAccounts(t *testing.T) {
 	f := &fakeDrift{read: asset.DriftRead{Events: driftEvents(), Truncated: true}}
 	h := newHandler().WithDriftEvents(f)

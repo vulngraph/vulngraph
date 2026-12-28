@@ -26,8 +26,9 @@ type Summary struct {
 	// nobody and "" for findings whose owner has not been resolved yet — kept as
 	// its own bucket so the backlog is visible rather than folded into either.
 	// ByEnvironment is keyed by prod|staging|dev|unknown, "" likewise unstamped.
-	ByOwner       map[string]int
-	ByEnvironment map[string]int
+	ByOwner          map[string]int
+	OwnerConfigKnown bool
+	ByEnvironment    map[string]int
 	// ByMustFixClass counts open findings per must-fix class; "" is the
 	// findings with no class (never enriched, or the classifier failed open on
 	// missing evidence), kept so an empty must-fix list can say how much was

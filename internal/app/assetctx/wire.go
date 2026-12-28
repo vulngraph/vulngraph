@@ -32,6 +32,7 @@ type findingWire struct {
 	EnrichmentState finding.EnrichmentState `json:"enrichment_state"`
 	EnrichedAt      *time.Time              `json:"enriched_at"`
 	Score           uint8                   `json:"score"`
+	ScoreKnown      bool                    `json:"score_known"`
 	ScoreBand       string                  `json:"score_band"`
 	KnownExploited  bool                    `json:"known_exploited"`
 	// Dependents is served only beside DependentsKnown true
@@ -69,7 +70,7 @@ func (v FindingView) MarshalJSON() ([]byte, error) {
 		ResourceName: f.ResourceName, Region: f.Region, CheckID: f.CheckID, Remediation: f.Remediation,
 		DetectedAt: f.DetectedAt, FirstDetectedAt: setTime(f.FirstDetectedAt), Metadata: f.Metadata,
 		EnrichmentState: f.EnrichmentStateAt(time.Now()), EnrichedAt: setTime(f.EnrichedAt),
-		Score: f.Score, ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
+		Score: f.Score, ScoreKnown: finding.ScoreKnown(f), ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
 		Dependents: f.KnownDependents(), Unused: f.Unused, SafetyClass: f.SafetyClass, FixTarget: f.FixTarget,
 		DependentsKnown: f.DependentsKnown(), DependentsLowerBound: f.DependentsLowerBound(),
 		MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReasonShown(), PublicAccess: f.PublicAccessShown(),

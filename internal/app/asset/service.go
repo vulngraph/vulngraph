@@ -151,6 +151,22 @@ func (s *Service) ChangeLog(ctx context.Context, assetID string, limit int) ([]F
 	}), nil
 }
 
+// ChangeLogPage reports whether the raw history exceeded the requested page.
+func (s *Service) ChangeLogPage(ctx context.Context, assetID string, limit int) ([]FieldChange, bool, error) {
+	changes, err := s.repo.ChangeLog(ctx, assetID, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("ChangeLogPage: %w", err)
+	}
+	truncated := len(changes) > limit
+	if truncated {
+		changes = changes[:limit]
+	}
+	changes = slices.DeleteFunc(changes, func(c FieldChange) bool {
+		return NotAChange(c.Field, c.OldValue, c.NewValue)
+	})
+	return changes, truncated, nil
+}
+
 // Ingest stores a batch of assets and their edges.
 func (s *Service) Ingest(ctx context.Context, assets []Asset, edges []Edge) error {
 	_, err := s.IngestStamped(ctx, assets, edges)

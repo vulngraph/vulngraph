@@ -483,7 +483,7 @@ components:
         any_kev: { type: boolean, description: Any open finding on the asset is known-exploited. }
         must_fix_count: { type: integer }
         issues: { type: integer, description: Open findings deduplicated by check id (CVE). }
-        issues_at_least: { type: boolean }
+        issues_at_least: { type: boolean, description: 'False: issues is an exact distinct count even when the issue-key list is capped.' }
     AssetFootprint:
       type: object
       description: >-
@@ -936,7 +936,7 @@ components:
         oci_source: { type: string, enum: [agrees], description: 'agrees when the image''s own OCI source annotation (never a label, which a base image may have set) names the same repository and a revision that agrees with the commit; absent otherwise.' }
     AssetChangeList:
       type: object
-      required: [changes, complete]
+      required: [changes, complete, truncated]
       properties:
         changes:
           type: array
@@ -946,6 +946,7 @@ components:
           description: >-
             False when a sweep's changes to the asset were not recorded (a history_gap row among the changes): the
             rows older than it may no longer be current.
+        truncated: { type: boolean, description: 'True when the history exceeds the first 100 stored rows.' }
     AssetChange:
       type: object
       required: [field, old_value, new_value, changed_at, first_recorded]

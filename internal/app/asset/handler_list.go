@@ -215,7 +215,7 @@ func rowResponse(it ListedAsset, names map[string]string) AssetRowResponse {
 		out.Why = &whyResponse{
 			FindingID: t.FindingID, Title: t.Title, CheckID: t.CheckID, Score: t.Score, KEV: t.KEV,
 			MustFixClass: t.MustFixClass, MustFixReason: t.MustFixReason, AnyKEV: t.AnyKEV,
-			MustFixCount: t.MustFixCount, Issues: t.Issues, IssuesAtLeast: t.IssuesCapped,
+			MustFixCount: t.MustFixCount, Issues: t.Issues, IssuesAtLeast: false,
 		}
 	}
 	if hasFootprint(it.Type) {

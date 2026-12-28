@@ -479,8 +479,7 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
   // Signals is a handful of rows, each a primary link: warm the one pointed at.
   const prefetch = usePrefetchFinding();
 
-  // Score is zero but findings exist — enrichment still pending.
-  const enriching = c.max_score === 0 && c.instances > 0;
+  const enriching = !c.max_score_known;
 
   // Build the inline factors line: KEV, blast radius, resources count.
   type Factor = { kind: "kev" } | { kind: "count"; count: number; label: string };
@@ -505,7 +504,7 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
       <div className="flex items-center gap-3 px-4 py-3 hover:bg-surface/50">
         <div className="flex shrink-0 flex-col items-center gap-0.5">
           {enriching ? (
-            <span className="animate-pulse text-[12px] text-text-3">enriching…</span>
+            <span className="text-[12px] text-text-3">score unknown</span>
           ) : (
             <ScoreBadge score={c.max_score} band={c.worst_band} />
           )}
@@ -585,7 +584,8 @@ function ClusterRow({ cluster: c }: { cluster: import("../lib/api").FindingClust
               className="flex items-center gap-1 text-[12px] text-sky hover:underline"
               onClick={(e) => {
                 e.stopPropagation();
-                const facts = [`Check: ${c.check_id}`, `${c.instances} instance${c.instances !== 1 ? "s" : ""}`, `Score: ${c.max_score}`];
+                const facts = [`Check: ${c.check_id}`, `${c.instances} instance${c.instances !== 1 ? "s" : ""}`];
+                if (c.max_score_known) facts.push(`Score: ${c.max_score}`);
                 if (c.known_exploited) facts.push("KEV: yes");
                 if (fix) facts.push(`Remediation: ${fix.split(/\.\s/)[0]}`);
                 openAssistant({ subject: `Finding: ${c.title}`, facts, question: "What is the risk and blast radius?" });

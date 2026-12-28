@@ -37,3 +37,22 @@ func TestChanges_SaysIncompleteAndFirstRecorded(t *testing.T) {
 	require.True(t, body.Changes[1].FirstRecorded)
 	require.False(t, body.Changes[2].FirstRecorded)
 }
+
+func TestChanges_ReportsTruncatedHistory(t *testing.T) {
+	changes := make([]FieldChange, 101)
+	for i := range changes {
+		changes[i] = FieldChange{Field: "name", OldValue: "a", NewValue: "b"}
+	}
+	repo := changeLogRepo{fakeRepo: newFakeRepo(), changes: changes}
+	req := httptest.NewRequest(http.MethodGet, "/api/assets/role/changes", nil)
+	req.SetPathValue("id", "role")
+	rec := httptest.NewRecorder()
+	NewHandler(NewService(repo), nil).Changes(rec, req)
+	var body struct {
+		Truncated bool             `json:"truncated"`
+		Changes   []changeResponse `json:"changes"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.True(t, body.Truncated)
+	require.Len(t, body.Changes, 100)
+}

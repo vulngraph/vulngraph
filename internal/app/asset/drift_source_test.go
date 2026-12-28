@@ -3,6 +3,8 @@ package asset
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +14,11 @@ import (
 )
 
 type recordingDriftRepo struct {
-	viaPG, viaCH int
-	truncated    bool
-	withFindings []bool
-	err          error
+	viaPG, viaCH  int
+	truncated     bool
+	contextFailed bool
+	withFindings  []bool
+	err           error
 }
 
 func (r *recordingDriftRepo) ReadDrift(_ context.Context, q DriftQuery) (DriftRead, error) {
@@ -27,7 +30,14 @@ func (r *recordingDriftRepo) ReadDrift(_ context.Context, q DriftQuery) (DriftRe
 func (r *recordingDriftRepo) ReadPGDrift(_ context.Context, _ pgDriftPool, q DriftQuery) (DriftRead, error) {
 	r.viaPG++
 	r.withFindings = append(r.withFindings, q.WithFindings)
-	return DriftRead{Events: []DriftEvent{{AssetID: "pg"}}, Truncated: r.truncated}, r.err
+	return DriftRead{Events: []DriftEvent{{AssetID: "pg"}}, Truncated: r.truncated, ContextFailed: r.contextFailed}, r.err
+}
+
+func TestDriftEvents_ContextFailureIsAnError(t *testing.T) {
+	h := NewDriftHandler(&DriftSource{repo: &recordingDriftRepo{contextFailed: true}, pool: nopDriftPool{}}, nil)
+	rec := httptest.NewRecorder()
+	h.Events(rec, httptest.NewRequest(http.MethodGet, "/api/drift/events", nil))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 type nopDriftPool struct{}

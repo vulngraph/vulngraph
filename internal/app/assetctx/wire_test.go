@@ -43,6 +43,7 @@ func TestFindingView_WireShape(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := wireOf(t, FindingView{Finding: tc.f})
 			require.Equal(t, tc.state, got["enrichment_state"])
+			require.Equal(t, tc.state == string(finding.StateEnriched), got["score_known"])
 			if tc.enrichedAt {
 				require.NotNil(t, got["enriched_at"])
 			} else {

@@ -43,7 +43,13 @@ type PackageRollup struct {
 	// only when StandingKnown; the counts include suppressed findings.
 	Standing      map[string]Standing
 	StandingKnown bool
+	// KEVKnown is false when catalog or finding coverage is unknown.
+	KEVKnown         bool
+	KEVUnknownReason string
 }
+
+// KEVStateNotWired is the KEV unknown reason of a rollup with no feed state.
+const KEVStateNotWired = "kev_state_not_wired"
 
 // Standing is whether a finding is currently suppressed, or had a suppression
 // that expired.
@@ -98,8 +104,8 @@ type RollupCounts struct {
 	Total      int
 	BySeverity map[Severity]int
 	KEV        int
-	// Unscored counts open findings enrichment has not scored yet: MaxScore
-	// ignores them.
+	// Unscored counts open findings with missing or stale scores. MaxScore
+	// remains the highest stored score and is not a complete current maximum.
 	Unscored int
 	MaxScore uint8
 	// TopRefs are the best findings by rollupRefLess, at most the requested count.

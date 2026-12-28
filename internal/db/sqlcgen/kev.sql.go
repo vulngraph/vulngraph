@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+const hasKEVCatalog = `-- name: HasKEVCatalog :one
+SELECT EXISTS (SELECT 1 FROM kev_catalog)
+`
+
+// Whether any KEV catalog was ever recorded: an empty catalog means the KEV
+// flag on findings was never set from one.
+func (q *Queries) HasKEVCatalog(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasKEVCatalog)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertKEVAddedEvents = `-- name: InsertKEVAddedEvents :many
 INSERT INTO kev_added_events (cve_id, date_added, name, open_findings)
 SELECT unnest($1::text[]), NULLIF(unnest($2::timestamptz[]), '0001-01-01 00:00:00+00'), unnest($3::text[]), unnest($4::integer[])

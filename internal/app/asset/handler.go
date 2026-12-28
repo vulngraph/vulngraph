@@ -328,7 +328,7 @@ type changeResponse struct {
 // Route: GET /api/assets/{id}/changes.
 func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	changes, err := h.svc.ChangeLog(r.Context(), id, 100)
+	changes, truncated, err := h.svc.ChangeLogPage(r.Context(), id, 100)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("asset change log failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to load change history"))
@@ -343,7 +343,7 @@ func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) {
 	}
 	// complete is false when a sweep's changes were not recorded (a
 	// history_gap row): the rows older than it may not be current.
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"changes": out, "complete": HistoryComplete(changes)})
+	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"changes": out, "complete": HistoryComplete(changes), "truncated": truncated})
 }
 
 type blastRadiusResponse struct {

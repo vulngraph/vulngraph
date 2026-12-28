@@ -23,6 +23,7 @@ type ResourceFindingResponse struct {
 	Title           string                 `json:"title"`
 	Severity        string                 `json:"severity"`
 	Score           uint8                  `json:"score"`
+	ScoreKnown      bool                   `json:"score_known"`
 	ScoreBand       string                 `json:"score_band"`
 	MustFixClass    string                 `json:"must_fix_class"`
 	MustFixReason   string                 `json:"must_fix_reason"`
@@ -63,7 +64,7 @@ func NewResourcePageResponse(p ResourcePage, showCreators bool) ResourcePageResp
 			ev = append(ev, EvidenceItemResponse(e))
 		}
 		r := ResourceFindingResponse{
-			FindingID: rf.FindingID, Title: rf.Title, Severity: rf.Severity, Score: rf.Score, ScoreBand: rf.ScoreBand,
+			FindingID: rf.FindingID, Title: rf.Title, Severity: rf.Severity, Score: rf.Score, ScoreKnown: rf.ScoreKnown, ScoreBand: rf.ScoreBand,
 			MustFixClass: rf.MustFixClass, MustFixReason: rf.MustFixReason, KnownExploited: rf.KnownExploited,
 			ResourceID: rf.ResourceID, ResourceName: rf.ResourceName, ResourceType: rf.ResourceType,
 			AccountID: rf.AccountID, AssetKnown: rf.AssetKnown, Region: rf.Region, Environment: rf.Environment,

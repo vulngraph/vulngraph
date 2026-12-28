@@ -537,6 +537,11 @@ func (f Finding) EnrichmentStateAt(now time.Time) EnrichmentState {
 	return StateEnriched
 }
 
+// ScoreKnown reports whether the score comes from current enrichment.
+func ScoreKnown(f Finding) bool {
+	return f.EnrichmentStateAt(time.Now()) == StateEnriched
+}
+
 // Filter narrows a ListFindings query. Zero values mean "no filter".
 type Filter struct {
 	Source     string

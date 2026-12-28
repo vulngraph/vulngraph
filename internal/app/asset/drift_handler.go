@@ -93,6 +93,10 @@ func (h *DriftHandler) Events(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("drift query failed"))
 		return
 	}
+	if read.ContextFailed {
+		errs.WriteHTTPError(w, errs.Internal("drift context query failed"))
+		return
+	}
 	events := read.Events
 	if events == nil {
 		events = []DriftEvent{}

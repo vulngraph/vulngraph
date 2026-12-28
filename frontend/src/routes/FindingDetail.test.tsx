@@ -35,7 +35,7 @@ const context = {
     decided_at: "2026-06-14T01:00:00Z",
   },
   factors: [{ source: "kev", points: 30, detail: "CISA KEV" }],
-  peers: [{ type: "exposure", check_id: "aws-ec2-public-ip", severity: "high", score: 62, score_band: "pipeline" }],
+  peers: [{ type: "exposure", check_id: "aws-ec2-public-ip", severity: "high", score: 62, score_known: true, score_band: "pipeline" }],
 };
 
 const belief = {

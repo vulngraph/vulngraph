@@ -34,7 +34,7 @@ var imageAsset = asset.Asset{ID: "image/sha256:aaa", Name: "registry.example/app
 
 func keyedRollup() finding.PackageRollup {
 	return finding.PackageRollup{
-		AssetType: "container_image", PackagesRead: 300, InventoryKnown: true, CVEMatchable: true,
+		AssetType: "container_image", PackagesRead: 300, InventoryKnown: true, CVEMatchable: true, KEVKnown: true,
 		RollupCounts: finding.RollupCounts{Total: 14, KEV: 3, MaxScore: 92, BySeverity: map[finding.Severity]int{finding.SeverityCritical: 2}},
 		Top:          []finding.Finding{{ID: "f1", Title: "CVE-2026-0001", Severity: finding.SeverityCritical, Score: 92, KnownExploited: true}},
 	}
@@ -60,6 +60,19 @@ func TestInvestigate_ImageWithOwnFindingsKeepsThemAndAddsThePackages(t *testing.
 	summary := svc.Investigate(context.Background(), imageAsset, match, 20)["investigation_summary"].(string)
 	require.Contains(t, summary, "1 findings (0 critical, 0 KEV")
 	require.Contains(t, summary, "14 findings on its packages (3 KEV)")
+}
+
+// With no KEV catalog behind the flags, "0 KEV" would read as "none known
+// exploited": the summary says the flags were not checked.
+func TestInvestigate_PackageFindingsKEVUnknownIsNotZero(t *testing.T) {
+	r := keyedRollup()
+	r.KEV, r.KEVKnown, r.KEVUnknownReason = 0, false, "kev_feed_disabled"
+	out := NewService(fakeBlast{a: imageAsset}, &fakeFindings{}).WithPackageFindings(&fakePackageFindings{rollup: r}).
+		Investigate(context.Background(), imageAsset, match, 20)
+	require.Contains(t, out["investigation_summary"], "14 findings on its packages (KEV not checked)")
+	view := out["package_findings"].(PackageFindingsView)
+	require.False(t, view.KEVKnown)
+	require.Equal(t, "kev_feed_disabled", view.KEVUnknownReason)
 }
 
 func TestInvestigate_PackageFindingsLowerBounds(t *testing.T) {

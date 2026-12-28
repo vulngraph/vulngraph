@@ -154,6 +154,17 @@ func TestGet_AssemblesEverySection(t *testing.T) {
 	require.Equal(t, SuppressionsSection{Known: true, Active: 2, ExpiringSoon: 1, Expired: 1}, ov.Suppressions)
 }
 
+func TestFindings_UnbandedMakesBandBreakdownIncomplete(t *testing.T) {
+	for _, n := range []int{0, 2} {
+		s := NewService(Sources{Findings: &fakeFindings{sum: finding.Summary{Total: 3, Unenriched: n, ByBand: map[string]int{"page": 3 - n}}}})
+		section, err := s.findings(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, n, section.Unbanded)
+		require.Equal(t, n == 0, section.ByBandComplete)
+		require.Equal(t, 3, section.ByBand["page"]+section.Unbanded)
+	}
+}
+
 // Each section can fail alone: it reads as not known, its values stay zero,
 // the other sections are intact, and the text says "not measured" for it.
 func TestGet_EachSectionFailsIndependently(t *testing.T) {

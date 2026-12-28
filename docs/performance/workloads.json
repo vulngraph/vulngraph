@@ -6620,6 +6620,7 @@
       "status": "unmeasured",
       "entries": [
         "module:internal/app/kevwatch/domain.go",
+        "module:internal/app/kevwatch/feed_state.go",
         "module:internal/app/kevwatch/handler.go",
         "module:internal/app/kevwatch/repo.go",
         "module:internal/app/kevwatch/service.go"

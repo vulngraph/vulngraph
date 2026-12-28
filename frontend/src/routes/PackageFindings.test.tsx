@@ -33,9 +33,11 @@ const rollup: PackageFindingsRollup = {
   count_at_least: false,
   lower_bound_reasons: [],
   top_suppressed_count: 0,
+  suppressed_known: true,
   total: 14,
   by_severity: { critical: 2, high: 5, medium: 7 },
   known_exploited_count: 3,
+  kev_known: true,
   unscored_count: 0,
   max_score: 92,
   max_score_band: "page",
@@ -49,6 +51,7 @@ const rollup: PackageFindingsRollup = {
       fixed_version: "1.2.5",
       severity: "critical",
       score: 92,
+      score_known: true,
       score_band: "page",
       known_exploited: true,
       suppression_known: true,
@@ -113,7 +116,21 @@ test("a suppressed top finding is marked, and an unknown standing says so", asyn
   expect(screen.getByText("suppression unknown")).toBeInTheDocument();
 });
 
-const empty: PackageFindingsRollup = { ...rollup, total: 0, known_exploited_count: 0, by_severity: {}, max_score: 0, top: [] };
+test("an unscored top finding is marked unscored, not left to read as the lowest risk", async () => {
+  const top = rollup.top[0];
+  imagePage(() => HttpResponse.json({ ...rollup, top: [top, { ...top, id: "f-2", title: "CVE-2026-0002", score: 0, score_known: false }] }));
+  renderApp(`/investigate/assets/${encodeURIComponent(IMAGE)}`);
+
+  expect(await screen.findByText("score not current")).toBeInTheDocument();
+  expect(screen.getAllByText("score not current")).toHaveLength(1);
+});
+
+test("with no KEV catalog behind the flags, the KEV count reads not checked, never 0 KEV", () => {
+  const text = packageFindingsSummary({ ...rollup, known_exploited_count: 0, kev_known: false, kev_unknown_reason: "kev_feed_disabled" });
+  expect(text).toBe("14 findings on its packages (KEV not checked)");
+});
+
+const empty: PackageFindingsRollup ={ ...rollup, total: 0, known_exploited_count: 0, by_severity: {}, max_score: 0, top: [] };
 
 test("zero findings with any reason for a lower bound is unknown, never 0 findings", () => {
   for (const reason of ["inventory_unknown", "cve_not_matchable", "coverage_gap", "packages_truncated"] as const) {

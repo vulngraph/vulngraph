@@ -593,12 +593,13 @@ function PanelBody({ assetId, onClose }: { assetId: string; onClose: () => void 
                 <ErrorNote message="Change history not read: this asset's changes are unknown, not none." />
               </Disclosure>
             )}
-            {changeItems.length > 0 && (
+            {(changeItems.length > 0 || changes.data?.truncated) && (
               <Disclosure
                 label="Change history"
                 summary={changeCountLabel(changeItems)}
               >
                 <AssetChangeRows changes={changeItems} />
+                {changes.data?.truncated && <p>History is truncated to the first 100 records.</p>}
               </Disclosure>
             )}
           </>

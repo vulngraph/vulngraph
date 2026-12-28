@@ -254,11 +254,13 @@ func (s *Service) findings(ctx context.Context) (FindingsSection, error) {
 		return FindingsSection{}, fmt.Errorf("findings summary: %w", err)
 	}
 	sec := FindingsSection{
-		Known:         true,
-		Open:          sum.Total,
-		RuntimeAlerts: sum.RuntimeAlerts,
-		BySeverity:    make(map[string]int, len(sum.BySeverity)),
-		ByBand:        make(map[string]int, len(sum.ByBand)),
+		Known:          true,
+		Open:           sum.Total,
+		RuntimeAlerts:  sum.RuntimeAlerts,
+		BySeverity:     make(map[string]int, len(sum.BySeverity)),
+		ByBand:         make(map[string]int, len(sum.ByBand)),
+		Unbanded:       sum.Unenriched,
+		ByBandComplete: sum.Unenriched == 0,
 	}
 	for k, n := range sum.BySeverity {
 		sec.BySeverity[string(k)] = n

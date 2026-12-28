@@ -26,3 +26,8 @@ SELECT cve_id, date_added, name, open_findings, detected_at
 FROM kev_added_events
 ORDER BY detected_at DESC, cve_id
 LIMIT @row_limit;
+
+-- name: HasKEVCatalog :one
+-- Whether any KEV catalog was ever recorded: an empty catalog means the KEV
+-- flag on findings was never set from one.
+SELECT EXISTS (SELECT 1 FROM kev_catalog);

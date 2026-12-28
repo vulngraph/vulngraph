@@ -20,7 +20,16 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
 // AdditionsResponse is the wire shape of GET /api/kev/additions.
 type AdditionsResponse struct {
-	Additions []AdditionResponse `json:"additions"`
+	Additions        []AdditionResponse `json:"additions"`
+	KEVKnown         bool               `json:"kev_known"`
+	KEVUnknownReason string             `json:"kev_unknown_reason,omitempty"`
+	KEVRefreshedAt   *time.Time         `json:"kev_refreshed_at"`
+}
+
+// WithStatus attaches the most recent feed refresh status.
+func (r AdditionsResponse) WithStatus(status RefreshStatus) AdditionsResponse {
+	r.KEVKnown, r.KEVUnknownReason, r.KEVRefreshedAt = status.Known, status.Reason, status.RefreshedAt
+	return r
 }
 
 // AdditionResponse is one `kev.added` record. DateAdded is null when CISA's
@@ -50,7 +59,7 @@ func (h *Handler) Additions(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list KEV additions"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewAdditionsResponse(adds))
+	writeJSON(r.Context(), w, http.StatusOK, NewAdditionsResponse(adds).WithStatus(h.svc.FeedStatus(r.Context())))
 }
 
 // NewAdditionsResponse is GET /api/kev/additions for the additions read.

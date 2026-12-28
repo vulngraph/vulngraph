@@ -197,6 +197,7 @@ export function KnowledgeGaps({ onDeclare }: { onDeclare: (g: NoteGap) => void }
       {q.data && !q.data.suggestions_known && (
         <ErrorNote message="The suggested declarations could not be read; a gap without one says nothing about whether one exists." />
       )}
+      {q.data?.truncated && <ErrorNote message="Only the first 50 knowledge gaps are shown." />}
       {q.data && q.data.gaps.length === 0 && <p className="text-xs text-text-3">No gaps.</p>}
       {q.data?.gaps.map((g) => (
         <div key={g.subject_id} className="flex items-start justify-between gap-3 border-t border-border-subtle/40 py-2 text-xs first:border-0">
@@ -208,7 +209,7 @@ export function KnowledgeGaps({ onDeclare }: { onDeclare: (g: NoteGap) => void }
               {g.account && <span className="text-text-3"> · account {g.account}</span>}
             </div>
             <div className="text-[11px] text-text-3">
-              {g.lookups} lookups by {g.credentials} credentials
+              {g.lookups} lookups by {g.credentials_at_least ? "at least " : ""}{g.credentials} credentials
               {g.suggestion && (
                 <>
                   {" "}

@@ -134,23 +134,25 @@ type CandidateResponse struct {
 // monitored, so the CT-log scan has nothing to match: total 0 is then "not
 // running", never "no phishing" (MonitoringReason says so).
 type CandidatesResponse struct {
-	Monitoring       bool                `json:"monitoring"`
-	MonitoringReason string              `json:"monitoring_reason,omitempty"`
-	Total            int                 `json:"total"`
-	Candidates       []CandidateResponse `json:"candidates"`
+	Monitoring        bool                `json:"monitoring"`
+	MonitoringReason  string              `json:"monitoring_reason,omitempty"`
+	ScanKnown         bool                `json:"scan_known"`
+	ScanUnknownReason string              `json:"scan_unknown_reason,omitempty"`
+	Total             int                 `json:"total"`
+	Candidates        []CandidateResponse `json:"candidates"`
 }
 
 // NotMonitoringReason is the Domains page's wording for no monitored domain.
 const NotMonitoringReason = "Phishing monitoring is not running: no domain is monitored, so there is nothing to compare certificates against."
 
-// WithMonitoring states whether phishing monitoring runs: it does when at
-// least one domain is monitored.
-func (r CandidatesResponse) WithMonitoring(domains int) CandidatesResponse {
-	r.Monitoring = domains > 0
+// WithMonitoring adds configured-domain and CT-scan coverage to a response.
+func (r CandidatesResponse) WithMonitoring(domains []MonitoredDomain, known bool, reason string) CandidatesResponse {
+	r.Monitoring = len(domains) > 0
 	r.MonitoringReason = ""
 	if !r.Monitoring {
 		r.MonitoringReason = NotMonitoringReason
 	}
+	r.ScanKnown, r.ScanUnknownReason = known, reason
 	return r
 }
 
@@ -203,7 +205,8 @@ func (h *Handler) ListCandidates(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("list candidates failed"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total).WithMonitoring(len(domains)))
+	known, reason := h.svc.ScanStatus(r.Context(), domains)
+	writeJSON(r.Context(), w, http.StatusOK, NewCandidatesResponse(candidates, total).WithMonitoring(domains, known, reason))
 }
 
 // POST /api/intel/phishing/{id}/confirm

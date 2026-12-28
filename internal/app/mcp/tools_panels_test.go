@@ -19,6 +19,10 @@ import (
 
 type fakeKEV struct{ gotLimit *int }
 
+func (f fakeKEV) FeedStatus(context.Context) kevwatch.RefreshStatus {
+	return kevwatch.RefreshStatus{Reason: "kev_feed_disabled"}
+}
+
 func (f fakeKEV) Recent(_ context.Context, limit int) ([]kevwatch.Addition, error) {
 	*f.gotLimit = limit
 	return []kevwatch.Addition{{CVEID: "CVE-2026-0001", Name: "Example RCE", OpenFindings: 3,
@@ -30,6 +34,8 @@ func TestListKEVAdditions(t *testing.T) {
 	h := newHandler().WithKEVAdditions(fakeKEV{gotLimit: &limit})
 	got := fencedBody(t, callTool(t, viewerCtx(), h, toolListKEVAdditions, nil))
 	require.Equal(t, 0, limit, "no limit is the service default")
+	require.Equal(t, false, got["kev_known"])
+	require.Equal(t, "kev_feed_disabled", got["kev_unknown_reason"])
 	add := got["additions"].([]any)[0].(map[string]any)
 	require.Equal(t, "CVE-2026-0001", add["cve_id"])
 	require.EqualValues(t, 3, add["open_findings_at_detection"])

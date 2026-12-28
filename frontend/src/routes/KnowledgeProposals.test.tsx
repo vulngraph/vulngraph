@@ -174,6 +174,7 @@ const gap = {
   account: "111122223333",
   lookups: 12,
   credentials: 3,
+  credentials_at_least: false,
   suggestion: {
     account: "111122223333", relation: "deploys_from" as const, value: { repo: "acme/infra" }, coverage: "412 of 470 resources",
     matching: 412, total: 470, exceptions: [],
@@ -193,6 +194,16 @@ test("gaps list lookups and credentials, and Declare opens the form with the sug
   await waitFor(() => expect(screen.getByLabelText("Repo")).toHaveValue("acme/infra"));
   expect(screen.getByLabelText("Subject")).toHaveValue("account");
   expect(screen.getByLabelText("Account id")).toHaveValue("111122223333");
+});
+
+test("capped gap results and credential counts are labelled", async () => {
+  server.use(http.get("/api/notes/gaps", () => HttpResponse.json({
+    window_days: 7, min_credentials: 2, gaps: [{ ...gap, credentials: 8, credentials_at_least: true }],
+    suggestions_known: true, truncated: true,
+  })));
+  await openPage([]);
+  expect(await screen.findByText(/12 lookups by at least 8 credentials/)).toBeInTheDocument();
+  expect(screen.getByText(/Only the first 50 knowledge gaps are shown/)).toBeInTheDocument();
 });
 
 test("a gap with no suggestion opens the form on the asset", async () => {

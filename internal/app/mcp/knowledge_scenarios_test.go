@@ -161,6 +161,10 @@ func (r *claimRepo) ListByRelation(context.Context, string, string, string, time
 	return nil, nil
 }
 
+func (r *claimRepo) ListRelationPage(context.Context, string, string, string, time.Time, *note.PageCursor, int) ([]note.Note, error) {
+	return nil, nil
+}
+
 func (r *claimRepo) ListClaims(_ context.Context, subjects []note.Subject, now time.Time, _ string) ([]note.Note, error) {
 	var out []note.Note
 	for _, n := range r.rows {

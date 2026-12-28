@@ -146,30 +146,30 @@ func TestCapResult_ListNotesAdviceFollowsTheCall(t *testing.T) {
 		},
 		"a claim relation across subjects": {
 			args:    map[string]any{"relation": "runbook"},
-			want:    []string{"add subject_kind and subject_id", "drop relation and call with claims=all"},
-			wantNot: []string{"limit=", "same cursor", "keeping the subject"},
+			want:    []string{"limit=", "next_cursor"},
+			wantNot: []string{"claims=all"},
 		},
 		"a claim relation with only subject_kind": {
 			args:    map[string]any{"relation": "runbook", "subject_kind": "asset"},
-			want:    []string{"add subject_id ", "drop relation and call with claims=all, keeping the subject arguments"},
-			wantNot: []string{"add subject_kind", "limit="},
+			want:    []string{"limit=", "next_cursor"},
+			wantNot: []string{"claims=all"},
 		},
 		"a claim relation on one subject": {
 			args:    map[string]any{"relation": "runbook", "subject_kind": "asset", "subject_id": "a1"},
-			want:    []string{"drop relation and call with claims=all, keeping the subject arguments"},
-			wantNot: []string{"add subject", "limit="},
+			want:    []string{"limit=", "next_cursor"},
+			wantNot: []string{"claims=all"},
 		},
 		"plain notes as a relation": {
-			args: map[string]any{"relation": "note"}, want: []string{"add subject_kind and subject_id"},
-			wantNot: []string{"claims=all", "limit="},
+			args: map[string]any{"relation": "note"}, want: []string{"limit=", "next_cursor"},
+			wantNot: []string{"claims=all"},
 		},
 		"plain notes of one subject by relation": {
 			args: map[string]any{"relation": "note", "subject_kind": "finding", "subject_id": "f1"},
-			want: []string{"cannot return the rest", "GET /api/notes"}, wantNot: []string{"claims=all", "add subject", "limit="},
+			want: []string{"limit=", "next_cursor"}, wantNot: []string{"claims=all"},
 		},
 		"a claim relation on a finding": {
 			args: map[string]any{"relation": "runbook", "subject_kind": "finding", "subject_id": "f1"},
-			want: []string{"cannot return the rest"}, wantNot: []string{"claims=all", "limit="},
+			want: []string{"limit=", "next_cursor"}, wantNot: []string{"claims=all"},
 		},
 		"one subject's notes": {
 			args:    map[string]any{"subject_kind": "asset", "subject_id": "a1"},

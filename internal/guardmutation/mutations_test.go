@@ -43,6 +43,27 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestScanStatus_FailedAndChangedDomainsAreUnknown", Pkg: "./internal/app/intel",
+		File: "internal/app/intel/service.go",
+		Old:  "state.Known = ctStats.Failed == 0 && ctStats.Queried == len(domains)",
+		New:  "state.Known = true",
+		Why:  "a CT scan with failed domains reads as complete",
+	},
+	{
+		Guard: "TestKEVWorker_FailedRefreshIsUnknown", Pkg: "./internal/jobs",
+		File: "internal/jobs/kev.go",
+		Old:  "status.FinishFeedRefresh(wctx, started, completed && runErr == nil)",
+		New:  "status.FinishFeedRefresh(wctx, started, completed || runErr != nil)",
+		Why:  "a failed KEV refresh is published as a complete feed",
+	},
+	{
+		Guard: "TestRelationPaging_ReportsAndResumesAfterCap", Pkg: "./internal/app/note",
+		File: "internal/app/note/service.go",
+		Old:  "s.repo.ListRelationPage(ctx, relation, kind, subjectID, s.now(), after, limit+1)",
+		New:  "s.repo.ListRelationPage(ctx, relation, kind, subjectID, s.now(), after, limit)",
+		Why:  "the relation listing silently stops at the page limit",
+	},
+	{
 		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
 		File: "internal/jobs/enrichwork/repo_lane.go",
 		Old:  "\treturn left == 0, nil\n", New: "\treturn left >= 0, nil\n",
@@ -4408,8 +4429,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestK4EveryValueIsClassified", Pkg: "./internal/invariants",
 		File: "internal/invariants/knownness.yaml",
-		Old:  "    \"by_type.*\": {class: exact, dimension: \"collection\", proposed: true}\n    \"total\": {class: exact, dimension: \"collection\", proposed: true}\n  \"GET /api/assets/tag-values\":",
-		New:  "    \"by_type.*\": {class: exact, dimension: \"collection\", proposed: true}\n  \"GET /api/assets/tag-values\":",
+		Old:  "    \"by_type.*\": {class: exact, dimension: \"collection\"}\n    \"total\": {class: exact, dimension: \"collection\"}\n  \"GET /api/assets/tag-values\":",
+		New:  "    \"by_type.*\": {class: exact, dimension: \"collection\"}\n  \"GET /api/assets/tag-values\":",
 		Why:  "a number a GET returns has no knownness class, so no K check knows how it must read when its input is missing",
 	},
 	{
@@ -13837,9 +13858,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/tools_notes_read.go",
-		Old:  "\t\t\tif args[\"claims\"] == \"all\" {\n\t\t\t\treturn \"notes\"\n\t\t\t}\n\t\t\treturn \"\"\n",
-		New:  "\t\t\treturn \"notes\"\n",
-		Why:  "a truncated list_notes relation or subject call is told to page with limit and cursor, which that form refuses",
+		Old:  "\t\t\tif args[\"claims\"] == \"all\" || relation != \"\" {\n\t\t\t\treturn \"notes\"\n\t\t\t}\n\t\t\treturn \"\"\n",
+		New:  "\t\t\tif relation == \"\" || args[\"claims\"] == \"all\" { return \"notes\" }; return \"notes\"\n",
+		Why:  "a truncated subject-only list_notes call is told to page with limit and cursor, which that form refuses",
 	},
 	{
 		Guard: "TestCapResult_EntryOverCapOnlyWhenOneEntryIs", Pkg: "./internal/app/mcp",
@@ -13917,13 +13938,6 @@ var mutations = []Mutation{
 		Old:  "\tcase bool:\n\t\treturn v\n",
 		New:  "\tcase bool:\n\t\treturn true\n",
 		Why:  "a filter passed as false counts as set, so the advice stops offering it",
-	},
-	{
-		Guard: "TestCapResult_ListNotesAdviceFollowsTheCall", Pkg: "./internal/app/mcp",
-		File: "internal/app/mcp/tools_notes_read.go",
-		Old:  "\t\tif relation != note.RelationNote && kind != note.SubjectFinding {\n",
-		New:  "\t\tif true {\n",
-		Why:  "list_notes advises claims=all for plain notes or a finding, a call that cannot return those rows",
 	},
 	{
 		Guard: "TestCapResult_StoppedListIsRetriedWhenAnotherCompletes", Pkg: "./internal/app/mcp",
@@ -19347,6 +19361,69 @@ var mutations = []Mutation{
 		Old:  "LoadKeepUnreadTargetGroup, LoadKeepIPTargetGroup, LoadKeepUnreadClassicLB",
 		New:  "LoadKeepUnreadTargetGroup, LoadKeepUnreadClassicLB",
 		Why:  "the published load rule leaves out a keep rule the loader applies, so 137 kept target groups go unexplained",
+	},
+	{
+		Guard: "TestBuildCensus_StaleAccountsCapped", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/census.go",
+		Old:  "StaleAccountsTruncated: truncated,",
+		New:  "StaleAccountsTruncated: false,",
+		Why:  "the stale-account list is cut to 20 with nothing saying so, so a 21st dead account reads as collected",
+	},
+	{
+		Guard: "TestHandlerSummary_UnrecordedIsNotGloballyKnown", Pkg: "./internal/app/llmusage",
+		File: "internal/app/llmusage/handler.go",
+		Old:  "UnrecordedKnown:             false,",
+		New:  "UnrecordedKnown:             true,",
+		Why:  "process-local and lost failed-ledger spend is falsely presented as complete",
+	},
+	{
+		Guard: "TestRecheckNow_ReportsTotalAndTruncation", Pkg: "./internal/app/correctness",
+		File: "internal/app/correctness/service_recheck.go",
+		Old:  "Truncated: total > limit",
+		New:  "Truncated: false",
+		Why:  "a limited truth-case recheck appears to have run every matching case",
+	},
+	{
+		Guard: "TestSuggestions_ListsStaleAndTruncatedAccountsAsUnread", Pkg: "./internal/app/note",
+		File: "internal/app/note/suggest.go",
+		Old:  "if att.Truncated || att.NewestSeen.IsZero() || now.Sub(att.NewestSeen) > graphschema.EdgeFreshnessWindow {\n\t\t\tunread = append(unread, account)",
+		New:  "if att.Truncated || att.NewestSeen.IsZero() || now.Sub(att.NewestSeen) > graphschema.EdgeFreshnessWindow {\n\t\t\t_ = account",
+		Why:  "stale or truncated attribution silently disappears from the suggestions coverage",
+	},
+	{
+		Guard: "TestGaps_ReportsTruncationAndCredentialFloor", Pkg: "./internal/app/note",
+		File: "internal/app/note/gaps.go",
+		Old:  "Truncated: truncated",
+		New:  "Truncated: false",
+		Why:  "the first 50 gaps are presented as the complete set",
+	},
+	{
+		Guard: "TestGapCredentialCapInQuery", Pkg: "./internal/app/note",
+		File: "internal/db/sqlcgen/note.sql.go",
+		Old:  "bool_or(cardinality(credentials) >= $4::int)::boolean AS credentials_at_least",
+		New:  "false::boolean AS credentials_at_least",
+		Why:  "a capped daily list is misrepresented as an exact distinct-credential count",
+	},
+	{
+		Guard: "TestAnomalies_CollectionCoverage", Pkg: "./internal/app/costdata",
+		File: "internal/app/costdata/handler.go",
+		Old:  "s.Outcome == OutcomeOK && s.SnapshotsStored > 0",
+		New:  "s.SnapshotsStored > 0",
+		Why:  "old cost snapshots after a denied collection appear to give current anomaly coverage",
+	},
+	{
+		Guard: "TestOrgAccountsHandler_DiscoveryKnown", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/service_org.go",
+		Old:  "case org.SyncStatus != SyncOK || org.LastSuccessAt == nil:",
+		New:  "case org.LastSuccessAt == nil:",
+		Why:  "a failed discovery presents the retained accounts as a current complete listing",
+	},
+	{
+		Guard: "TestBuildCensus_RoleReadCoverage", Pkg: "./internal/app/identity",
+		File: "internal/app/identity/unlisted.go",
+		Old:  "if l, ok := listed[account]; !ok || l.Add(UnlistedGrace).Before(at) {",
+		New:  "if l, ok := listed[account]; ok && l.Add(UnlistedGrace).Before(at) {",
+		Why:  "an account whose IAM role read failed holds no roles and reads as 'no roles', not as unread",
 	},
 }
 

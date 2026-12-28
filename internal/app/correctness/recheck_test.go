@@ -252,8 +252,8 @@ func TestRecheckNow_RecordsNothingAndChargesPerCase(t *testing.T) {
 
 	out, err := svc.RecheckNow(session(auth.RoleViewer), nil, 0)
 	require.NoError(t, err)
-	require.Len(t, out, 2)
-	assert.Equal(t, ResultPass, out[0].Result)
+	require.Len(t, out.Outcomes, 2)
+	assert.Equal(t, ResultPass, out.Outcomes[0].Result)
 	assert.Zero(t, repo.runs, "re-checking now records nothing")
 	assert.Equal(t, CasePending, repo.cases[c.ID].State)
 
@@ -272,6 +272,32 @@ func TestRecheckNow_RecordsNothingAndChargesPerCase(t *testing.T) {
 	var rl *RateLimitError
 	require.ErrorAs(t, err, &rl)
 	assert.Equal(t, 3, rl.RetryAfter())
+}
+
+func TestRecheckNow_ReportsTotalAndTruncation(t *testing.T) {
+	repo := newMemRepo()
+	svc := newTestService(repo, Sources{Assets: estate()})
+	a := pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	b := pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	pinned(t, svc, NewTruthCase{Probe: "asset_present", Field: "present", Predicate: PredEquals, Expected: true})
+	for _, tc := range []struct {
+		name                   string
+		ids                    []string
+		limit, total, returned int
+		truncated              bool
+	}{
+		{"limited", nil, 1, 3, 1, true},
+		{"exact", nil, 3, 3, 3, false},
+		{"filtered", []string{a.ID, b.ID}, 1, 2, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := svc.RecheckNow(session(auth.RoleViewer), tc.ids, tc.limit)
+			require.NoError(t, err)
+			require.Equal(t, tc.total, result.TotalCases)
+			require.Equal(t, tc.truncated, result.Truncated)
+			require.Len(t, result.Outcomes, tc.returned)
+		})
+	}
 }
 
 // countingLimiter admits allow calls, then refuses.

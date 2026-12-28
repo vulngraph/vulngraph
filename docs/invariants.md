@@ -87,6 +87,15 @@ Then delete `proposed: true`. For an MCP tool, K4 reads the key paths from
 `internal/invariants/testdata/mcp_keypaths.json`. Regenerate it by running the
 integration suite with `INVARIANT_UPDATE_SNAPSHOT=1`.
 
+A field that can come from a degraded read but has no companion on the wire
+is a missing-flag bug, not an `exact` value. Leave it `class: exact` with
+`proposed: true` until the surface gains a flag, so the count the K4 test logs
+is the number of open gaps. Do the same when the only companion is one no mode
+reads: an enum (`enrichment_state`, `repo_read`), an inverted bool (true means
+not measured), a count (`findings_unknown > 0`), or an `omitempty` flag the
+MCP snapshot has never recorded. A class holds one companion; when a value has
+both a known flag and a floor flag, pick the one whose failure gives 0 or `[]`.
+
 ## Add a parity row
 
 A tool whose description says "as GET /api/X" gets a generated row. Run

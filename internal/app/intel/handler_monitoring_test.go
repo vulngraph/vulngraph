@@ -11,11 +11,11 @@ import (
 // list_phishing_candidates does: with no domain monitored, total 0 is "not
 // running", never "no phishing".
 func TestCandidatesResponse_StatesMonitoring(t *testing.T) {
-	off := NewCandidatesResponse(nil, 0).WithMonitoring(0)
+	off := NewCandidatesResponse(nil, 0).WithMonitoring(nil, false, "not monitored")
 	require.False(t, off.Monitoring)
 	require.Equal(t, NotMonitoringReason, off.MonitoringReason)
 
-	on := NewCandidatesResponse(nil, 0).WithMonitoring(2)
+	on := NewCandidatesResponse(nil, 0).WithMonitoring([]MonitoredDomain{{}, {}}, true, "")
 	require.True(t, on.Monitoring)
 	require.Empty(t, on.MonitoringReason)
 

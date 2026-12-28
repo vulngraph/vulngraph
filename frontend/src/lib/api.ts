@@ -288,6 +288,7 @@ export type DiskScanMode = Schemas["DiskScanMode"];
 export type DeclaredEnvironment = Schemas["DeclaredEnvironment"];
 // aws_org connectors (ADR 091): discovered accounts and the connection test.
 export type OrgAccount = Schemas["OrgAccount"];
+export type OrgAccountListing = Schemas["OrgAccountListing"];
 export type OrgTestReport = Schemas["OrgTestReport"];
 // The connection test of a kubernetes connector in eks mode.
 export type KubernetesTestReport = Schemas["KubernetesTestReport"];
@@ -328,6 +329,8 @@ export type CostAnomaly = Schemas["CostAnomaly"];
 export type CostSnapshot = Schemas["CostSnapshot"];
 export interface CostAnomalyPage {
   items: CostAnomaly[];
+  collection_known: boolean;
+  uncovered_connectors: string[];
 }
 export type CostSecurityAnomalies = Schemas["CostSecurityAnomalies"];
 export type CostSecurityAnomaly = Schemas["CostSecurityAnomaly"];

@@ -153,6 +153,13 @@ var (
 		GROUP BY account_id
 		HAVING max(last_seen) < now() - INTERVAL %d DAY`
 
+	// identityAccountSweeps is each AWS account's newest global-service sweep.
+	identityAccountSweeps = `SELECT account_id, max(last_seen)
+		FROM assets FINAL
+		WHERE type = 'aws_account_settings' AND account_id != ''
+		  AND ` + asset.InventoryReadCond + `
+		GROUP BY account_id`
+
 	// identityRolesReferencedNotCollected counts the IAM roles a workload runs
 	// as that have no inventory row. That is a role in an account we are not
 	// collecting, or one that no longer exists or is misspelled in a collected
@@ -227,6 +234,8 @@ type censusInput struct {
 	SSOUserAssignments          int
 	RolesReferencedNotCollected int
 	StaleAccounts               []StaleAccount
+	// AccountSweeps is each AWS account's newest sweep (identityAccountSweeps).
+	AccountSweeps map[string]time.Time
 	// StaleByType / TotalByType carry staleness for types buildCensus does not
 	// hold rows for (GCP/K8s/Azure workload identities, directory identities).
 	StaleByType map[string]int
@@ -385,6 +394,26 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 		return nil
 	}, fmt.Sprintf(identityStaleAccounts, staleDays)); err != nil {
 		return censusInput{}, fmt.Errorf("censusInput: stale accounts: %w", err)
+	}
+
+	in.AccountSweeps = map[string]time.Time{}
+	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var (
+				account string
+				at      time.Time
+			)
+			if err := rows.Scan(&account, &at); err != nil {
+				return fmt.Errorf("scan account sweep: %w", err)
+			}
+			in.AccountSweeps[account] = at
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read account sweeps: %w", err)
+		}
+		return nil
+	}, identityAccountSweeps); err != nil {
+		return censusInput{}, fmt.Errorf("censusInput: account sweeps: %w", err)
 	}
 
 	return in, nil

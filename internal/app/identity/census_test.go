@@ -450,6 +450,13 @@ func TestBuildCensus_StaleAccountsCapped(t *testing.T) {
 	c := buildCensus(in, censusNow)
 	assert.Len(t, c.Staleness.StaleAccounts, maxStaleAccounts)
 	assert.Equal(t, maxStaleAccounts+9, c.Staleness.StaleAccounts[0].Count, "ranked by size")
+	assert.Equal(t, maxStaleAccounts+10, c.Staleness.StaleAccountsTotal)
+	assert.True(t, c.Staleness.StaleAccountsTruncated, "a capped list says it is capped")
+
+	in.StaleAccounts = in.StaleAccounts[:maxStaleAccounts]
+	c = buildCensus(in, censusNow)
+	assert.Equal(t, maxStaleAccounts, c.Staleness.StaleAccountsTotal)
+	assert.False(t, c.Staleness.StaleAccountsTruncated, "a list that fits is whole")
 }
 
 // ── Service ──────────────────────────────────────────────────────────────────
@@ -512,6 +519,7 @@ func TestIdentityQueriesCountDistinctIDs(t *testing.T) {
 		"sso counts":       identitySSOCounts,
 		"stale accounts":   identityStaleAccounts,
 		"uncollected":      identityRolesReferencedNotCollected,
+		"account sweeps":   identityAccountSweeps,
 	}
 	for name, q := range assetReads {
 		t.Run(name, func(t *testing.T) {

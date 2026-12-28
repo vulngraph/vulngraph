@@ -454,6 +454,7 @@ func TestGetLLMUsage_AdminOnlyAndStatesWhenNoBudgetIsSet(t *testing.T) {
 	require.Equal(t, false, got["monthly_budget_configured"])
 	require.Contains(t, got["budget_note"], "unlimited")
 	require.EqualValues(t, 5, got["spent_usd"])
+	require.Equal(t, false, got["unrecorded_known"])
 	require.Equal(t, "", month, "the current month")
 
 	budgeted := fakeLLMUsage{sum: llmSummary(llmusage.Budget{MonthlyMicroUSD: 50_000_000}), gotMonth: &month, log: &reads{}}

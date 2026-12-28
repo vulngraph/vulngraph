@@ -51,7 +51,7 @@ import {
   type ConnectorDiskScan,
   type DeclaredEnvironment,
   type DiskScanMode,
-  type OrgAccount,
+  type OrgAccountListing,
   type OrgTestReport,
   type KubernetesTestReport,
   type CreateAPIKeyPayload,
@@ -1297,7 +1297,7 @@ export function usePhishingCandidates(status = "pending") {
   return useQuery({
     queryKey: ["phishing-candidates", status],
     queryFn: () =>
-      api.get<{ candidates: PhishingCandidate[]; total: number }>(
+      api.get<{ candidates: PhishingCandidate[]; total: number; monitoring: boolean; monitoring_reason?: string; scan_known: boolean; scan_unknown_reason?: string }>(
         `/api/intel/phishing?status=${encodeURIComponent(status)}`,
       ),
     staleTime: 2 * 60 * 1000,
@@ -1761,7 +1761,7 @@ export function useClearRuntimeExpected() {
 export function useOrgAccounts(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["connectors", id, "org-accounts"],
-    queryFn: () => api.get<OrgAccount[]>(`/api/connectors/${encodeURIComponent(id)}/org-accounts`),
+    queryFn: () => api.get<OrgAccountListing>(`/api/connectors/${encodeURIComponent(id)}/org-accounts`),
     enabled,
   });
 }
@@ -2200,4 +2200,3 @@ export function useGraphStats() {
     retry: false,
   });
 }
-

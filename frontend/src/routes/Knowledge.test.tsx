@@ -333,7 +333,7 @@ test("unread accounts and a failed read are said, never shown as nothing to sugg
   server.use(http.get("/api/notes/suggestions", () => HttpResponse.json({ suggestions: [], unread_accounts: ["999"] })));
   await openPage();
   fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
-  expect(await screen.findByText(/Could not read the resources of 999/)).toBeInTheDocument();
+  expect(await screen.findByText(/Attribution for 999 is missing, stale or incomplete/)).toBeInTheDocument();
   expect(screen.queryByText("Nothing to suggest.")).not.toBeInTheDocument();
 });
 

@@ -80,6 +80,42 @@ func TestCensus_RolesAbsentFromACompleteListing(t *testing.T) {
 	assert.Contains(t, c.Admins.Summary, "absent from the latest complete role listing")
 }
 
+// An account whose IAM read failed has no roles in the inventory: its zero is
+// unknown, never "no roles", so the census names it and the counts read as a
+// floor.
+func TestBuildCensus_RoleReadCoverage(t *testing.T) {
+	listed := func(acct string, at time.Time) Role {
+		r := role(acct, "r-"+acct, at)
+		r.ListedComplete = true
+		return r
+	}
+	for _, tc := range []struct {
+		name   string
+		roles  []Role
+		swept  map[string]time.Time
+		unread []string
+	}{
+		{"every swept account listed in full", []Role{listed("111", fresh()), listed("222", fresh())},
+			map[string]time.Time{"111": fresh(), "222": fresh()}, []string{}},
+		{"an account whose role read failed has no roles", []Role{listed("111", fresh())},
+			map[string]time.Time{"111": fresh(), "222": fresh()}, []string{"222"}},
+		{"a listing that trails the sweep is from an older read", []Role{listed("111", fresh().Add(-UnlistedGrace-time.Hour))},
+			map[string]time.Time{"111": fresh()}, []string{"111"}},
+		{"roles not from a complete listing prove nothing", []Role{role("111", "partial", fresh())},
+			map[string]time.Time{"111": fresh()}, []string{"111"}},
+		{"an account no longer swept is the staleness report's", nil,
+			map[string]time.Time{"111": stale()}, []string{}},
+		{"no AWS account swept", nil, nil, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := buildCensus(censusInput{WorkloadRoleIDs: map[string]bool{}, Roles: tc.roles, AccountSweeps: tc.swept}, censusNow)
+			assert.Equal(t, tc.unread, c.Roles.AccountsUnread)
+			assert.Equal(t, len(tc.unread) == 0, c.Roles.RolesKnown)
+			assert.Equal(t, len(tc.unread) > 0, c.Roles.RolesUnknownReason != "")
+		})
+	}
+}
+
 func sumMap(m map[string]int) int {
 	n := 0
 	for _, v := range m {

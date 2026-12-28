@@ -102,13 +102,30 @@ func (KEVWorker) Timeout(_ *river.Job[RefreshKEVArgs]) time.Duration {
 	return 5 * time.Minute
 }
 
-func (w *KEVWorker) Work(ctx context.Context, _ *river.Job[RefreshKEVArgs]) error {
+func (w *KEVWorker) Work(ctx context.Context, _ *river.Job[RefreshKEVArgs]) (runErr error) {
 	// Nil fetcher: the feed is switched off (INTEL_KEV_DISABLED / OFFLINE_MODE).
 	// The worker stays registered so a refresh the OSV and image-vuln workers
 	// still enqueue completes quietly instead of erroring on an unworkable kind.
 	if w.fetcher == nil {
 		log.FromContext(ctx).Debug().Msg("kev: feed disabled — skipping refresh")
 		return nil
+	}
+	completed := false
+	if status, ok := w.additions.(interface {
+		BeginFeedRefresh(context.Context, time.Time) error
+		FinishFeedRefresh(context.Context, time.Time, bool) error
+	}); ok {
+		started := time.Now().UTC()
+		if err := status.BeginFeedRefresh(ctx, started); err != nil {
+			return fmt.Errorf("Work: begin KEV status: %w", err)
+		}
+		defer func() {
+			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := status.FinishFeedRefresh(wctx, started, completed && runErr == nil); err != nil {
+				runErr = fmt.Errorf("Work: finish KEV status: %w", err)
+			}
+		}()
 	}
 	cat, err := w.fetcher.Fetch(ctx)
 	if err != nil {
@@ -149,6 +166,7 @@ func (w *KEVWorker) Work(ctx context.Context, _ *river.Job[RefreshKEVArgs]) erro
 		Int("kev_catalog", cat.Len()).Int("escalated", len(escalated)).Int("kev_added", len(added)).
 		Int("scanned", len(found)).Time("date_released", cat.Released()).
 		Msg("kev catalog refreshed")
+	completed = true
 	return nil
 }
 

@@ -44,8 +44,10 @@ type Service struct {
 	// the auto-dismiss gating can be tested against a fixed set of verdicts: the
 	// gate is the one place a candidate leaves human review, and it was
 	// unreachable for the whole life of the feature.
-	triage   func(ctx context.Context, hits []CTHit) ([]triageResult, error)
-	notifier alertDispatcher
+	triage         func(ctx context.Context, hits []CTHit) ([]triageResult, error)
+	notifier       alertDispatcher
+	scanEnabled    bool
+	scanConfigured bool
 }
 
 func NewService(pg *PGRepo, ch *CHRepo, client llm.Client) *Service {
@@ -135,21 +137,38 @@ func (s *Service) Dismiss(ctx context.Context, id string) error {
 
 // RunScan is the main scan pipeline: queries CT logs for all monitored domains,
 // runs AI triage on new hits, and stores the results. Called by the River job.
-func (s *Service) RunScan(ctx context.Context) (ScanResult, error) {
+func (s *Service) RunScan(ctx context.Context) (result ScanResult, runErr error) {
 	logger := log.FromContext(ctx)
+	store, hasStore := s.pg.(ctScanStore)
+	state := CTScanState{StartedAt: time.Now().UTC(), Reason: "scan_in_progress"}
+	completed := false
+	if hasStore {
+		if err := putScanState(ctx, store, state); err != nil {
+			return ScanResult{}, fmt.Errorf("RunScan: %w", err)
+		}
+		defer func() {
+			state.CompletedAt = time.Now().UTC()
+			if runErr != nil || !completed {
+				state.Known, state.Reason = false, "scan_failed"
+			}
+			if err := putScanState(ctx, store, state); err != nil {
+				runErr = fmt.Errorf("RunScan: persist scan state: %w", err)
+			}
+		}()
+	}
 
 	domains, err := s.pg.ListDomains(ctx)
 	if err != nil {
 		return ScanResult{}, fmt.Errorf("RunScan: list domains: %w", err)
 	}
 	if len(domains) == 0 {
+		state.Reason = "scan_no_domains"
+		completed = true
 		return ScanResult{}, nil
 	}
 
-	domainNames := make([]string, len(domains))
-	for i, d := range domains {
-		domainNames[i] = d.Domain
-	}
+	domainNames := domainNames(domains)
+	state.Domains = domainNames
 
 	// Re-score what is already in the queue before adding to it.
 	rescored, err := s.reconcileQueue(ctx)
@@ -170,6 +189,11 @@ func (s *Service) RunScan(ctx context.Context) (ScanResult, error) {
 	if err != nil {
 		return ScanResult{}, fmt.Errorf("RunScan: CT scan: %w", err)
 	}
+	state.Known = ctStats.Failed == 0 && ctStats.Queried == len(domains)
+	state.Reason = ""
+	if !state.Known {
+		state.Reason = "scan_incomplete"
+	}
 	logger.Info().Int("hits", len(hits)).Int("domains", len(domains)).
 		Int("ct_queried", ctStats.Queried).Int("ct_failed", ctStats.Failed).
 		Msg("intel: CT scan complete")
@@ -184,6 +208,7 @@ func (s *Service) RunScan(ctx context.Context) (ScanResult, error) {
 	}
 
 	if len(newHits) == 0 {
+		completed = true
 		return ScanResult{Domains: len(domains), Hits: len(hits)}, nil
 	}
 
@@ -254,6 +279,7 @@ func (s *Service) RunScan(ctx context.Context) (ScanResult, error) {
 		Int("untriaged_kept_pending", unTriaged).
 		Msg("intel: scan complete")
 
+	completed = true
 	return ScanResult{
 		Domains:          len(domains),
 		Hits:             len(hits),

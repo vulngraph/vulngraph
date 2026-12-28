@@ -1785,6 +1785,18 @@
  ],
  "get_cost_summary": [
   {
+   "Path": "anomalies",
+   "Type": "array"
+  },
+  {
+   "Path": "anomalies_collection_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "anomalies_uncovered_connectors",
+   "Type": "array"
+  },
+  {
    "Path": "collection",
    "Type": "object"
   },
@@ -4065,12 +4077,20 @@
    "Type": "object"
   },
   {
+   "Path": "roles.accounts_unread",
+   "Type": "array"
+  },
+  {
    "Path": "roles.by_class",
    "Type": "object"
   },
   {
    "Path": "roles.by_class.workload",
    "Type": "number"
+  },
+  {
+   "Path": "roles.roles_known",
+   "Type": "boolean"
   },
   {
    "Path": "roles.stale_by_class",
@@ -4091,6 +4111,14 @@
   {
    "Path": "staleness.stale_accounts",
    "Type": "array"
+  },
+  {
+   "Path": "staleness.stale_accounts_total",
+   "Type": "number"
+  },
+  {
+   "Path": "staleness.stale_accounts_truncated",
+   "Type": "boolean"
   },
   {
    "Path": "staleness.stale_by_type",
@@ -4223,6 +4251,10 @@
    "Type": "array"
   },
   {
+   "Path": "unrecorded_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "unrecorded_usd",
    "Type": "number"
   },
@@ -4239,7 +4271,7 @@
    "Type": "number"
   }
  ],
- "get_note_gaps": [
+  "get_note_gaps": [
   {
    "Path": "gaps",
    "Type": "array"
@@ -4250,6 +4282,10 @@
   },
   {
    "Path": "suggestions_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
    "Type": "boolean"
   },
   {
@@ -6359,10 +6395,14 @@
    "Type": "array"
   }
  ],
- "list_kev_additions": [
+  "list_kev_additions": [
   {
    "Path": "additions",
    "Type": "array"
+  },
+  {
+   "Path": "kev_known",
+   "Type": "boolean"
   }
  ],
  "list_my_proposals": [
@@ -6379,17 +6419,21 @@
    "Type": "boolean"
   }
  ],
- "list_note_suggestions": [
+  "list_note_suggestions": [
   {
    "Path": "suggestions",
    "Type": "array"
+  },
+  {
+   "Path": "suggestions_known",
+   "Type": "boolean"
   },
   {
    "Path": "unread_accounts",
    "Type": "array"
   }
  ],
- "list_notes": [
+  "list_notes": [
   {
    "Path": "count",
    "Type": "number"
@@ -6397,6 +6441,10 @@
   {
    "Path": "notes",
    "Type": "array"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
   }
  ],
  "list_phishing_candidates": [
@@ -6411,6 +6459,10 @@
   {
    "Path": "monitoring_reason",
    "Type": "string"
+  },
+  {
+   "Path": "scan_known",
+   "Type": "boolean"
   },
   {
    "Path": "total",
@@ -6521,7 +6573,7 @@
    "Type": "boolean"
   }
  ],
- "recheck_truth_cases": [
+  "recheck_truth_cases": [
   {
    "Path": "fail",
    "Type": "number"
@@ -6533,6 +6585,14 @@
   {
    "Path": "pass",
    "Type": "number"
+  },
+  {
+   "Path": "total_cases",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
   },
   {
    "Path": "unknown",

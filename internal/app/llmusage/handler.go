@@ -35,6 +35,7 @@ type SummaryResponse struct {
 	InteractiveSpentUSD     float64 `json:"interactive_spent_usd"`
 	BackgroundSpentUSD      float64 `json:"background_spent_usd"`
 	UnrecordedUSD           float64 `json:"unrecorded_usd"`
+	UnrecordedKnown         bool    `json:"unrecorded_known"`
 	// DefaultPriceUsedForModels and DefaultPricedUSD are the recorded calls
 	// charged at the built-in default price, from what each call stored.
 	DefaultPriceUsedForModels []string `json:"default_price_used_for_models"`
@@ -107,6 +108,7 @@ func NewSummaryResponse(sum Summary) SummaryResponse {
 		InteractiveSpentUSD:         usd(sum.InteractiveMicroUSD),
 		BackgroundSpentUSD:          usd(sum.TotalMicroUSD - sum.InteractiveMicroUSD),
 		UnrecordedUSD:               usd(sum.UnrecordedMicroUSD),
+		UnrecordedKnown:             false,
 		DefaultPriceUsedForModels:   append([]string{}, sum.DefaultPriceUsedForModels...),
 		DefaultPricedUSD:            usd(sum.DefaultPricedMicroUSD),
 		PriceSourceKnown:            sum.PriceSourceUnknownCalls == 0,

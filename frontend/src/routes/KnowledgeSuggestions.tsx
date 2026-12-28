@@ -36,7 +36,7 @@ export function ClaimSuggestions() {
       {requested && q.isLoading && <Loading />}
       {q.error && <ErrorNote message={`Could not load suggestions: ${(q.error as Error).message}`} />}
       {unread.length > 0 && (
-        <ErrorNote message={`Could not read the resources of ${unread.join(", ")}; nothing is known about them.`} />
+        <ErrorNote message={`Attribution for ${unread.join(", ")} is missing, stale or incomplete; suggestions for these accounts are unknown.`} />
       )}
       {rows && rows.length === 0 && !q.error && unread.length === 0 && !q.hasNextPage && (
         <p className="text-xs text-text-3">Nothing to suggest.</p>

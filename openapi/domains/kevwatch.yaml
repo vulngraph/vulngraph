@@ -28,8 +28,13 @@ components:
   schemas:
     KEVAdditions:
       type: object
-      required: [additions]
+      required: [additions, kev_known, kev_refreshed_at]
       properties:
+        kev_known: { type: boolean, description: 'False if the most recent refresh did not complete.' }
+        kev_unknown_reason:
+          type: string
+          enum: [kev_feed_disabled, kev_catalog_not_fetched, kev_state_unread, kev_state_not_wired, kev_refresh_incomplete, kev_refresh_stale]
+        kev_refreshed_at: { type: [string, 'null'], format: date-time, description: 'Last successful refresh, if any.' }
         additions:
           type: array
           items: { $ref: '#/components/schemas/KEVAddition' }

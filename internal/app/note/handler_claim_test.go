@@ -96,7 +96,15 @@ func TestListHandler_ByRelation(t *testing.T) {
 		h.List(rec, httptest.NewRequest(http.MethodGet, "/api/notes?"+query, nil))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var got []map[string]any
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		if strings.Contains(query, "relation=") {
+			var page struct {
+				Notes []map[string]any `json:"notes"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
+			got = page.Notes
+		} else {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		}
 		return got
 	}
 	require.Len(t, list("relation=ground_rule"), 2)
@@ -126,10 +134,12 @@ func TestListHandler_ClaimCarriesItsCheck(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	h.List(rec, httptest.NewRequest(http.MethodGet, "/api/notes?relation=deploys_from", nil))
-	var got []map[string]any
+	var got struct {
+		Notes []map[string]any `json:"notes"`
+	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Equal(t, "verify_first", got[0]["use"])
-	check, _ := got[0]["check"].(map[string]any)
+	require.Equal(t, "verify_first", got.Notes[0]["use"])
+	check, _ := got.Notes[0]["check"].(map[string]any)
 	require.Equal(t, "contradicted", check["state"])
 	require.Equal(t, "moved", check["reason"])
 }

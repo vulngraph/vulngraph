@@ -31,9 +31,10 @@ type ExceptionResponse struct {
 
 // SuggestionsResponse is GET /api/notes/suggestions.
 type SuggestionsResponse struct {
-	Suggestions    []SuggestionResponse `json:"suggestions"`
-	NextCursor     string               `json:"next_cursor,omitempty"`
-	UnreadAccounts []string             `json:"unread_accounts"`
+	Suggestions      []SuggestionResponse `json:"suggestions"`
+	NextCursor       string               `json:"next_cursor,omitempty"`
+	UnreadAccounts   []string             `json:"unread_accounts"`
+	SuggestionsKnown bool                 `json:"suggestions_known"`
 }
 
 // Suggestions proposes account claims the account's own IaC supports. Admin
@@ -78,7 +79,7 @@ func (h *Handler) Suggestions(w http.ResponseWriter, r *http.Request) {
 func NewSuggestionsResponse(page SuggestionPage) SuggestionsResponse {
 	out := SuggestionsResponse{
 		Suggestions: make([]SuggestionResponse, len(page.Items)), NextCursor: page.Next,
-		UnreadAccounts: append([]string{}, page.Unread...),
+		UnreadAccounts: append([]string{}, page.Unread...), SuggestionsKnown: len(page.Unread) == 0,
 	}
 	for i, s := range page.Items {
 		out.Suggestions[i] = toSuggestionResponse(s)

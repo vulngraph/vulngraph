@@ -76,8 +76,10 @@ components:
               application/json:
                 schema:
                   type: object
-                  required: [monitoring, candidates, total]
+                  required: [candidates, total, monitoring, scan_known]
                   properties:
+                    scan_known: { type: boolean, description: 'False when the latest CT scan was not completed for all current monitored domains.' }
+                    scan_unknown_reason: { type: string }
                     candidates:
                       type: array
                       items: { $ref: '#/components/schemas/PhishingCandidate' }

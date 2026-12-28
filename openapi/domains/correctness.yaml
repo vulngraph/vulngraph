@@ -319,8 +319,10 @@ components:
         created_at: { type: string, format: date-time }
     TruthRecheck:
       type: object
-      required: [pass, fail, unknown, outcomes]
+      required: [pass, fail, unknown, outcomes, total_cases, truncated]
       properties:
+        total_cases: { type: integer, minimum: 0, description: 'Number of matching cases before applying the limit.' }
+        truncated: { type: boolean, description: 'True when the limit excluded matching cases.' }
         pass: { type: integer, minimum: 0 }
         fail: { type: integer, minimum: 0 }
         unknown: { type: integer, minimum: 0 }

@@ -175,3 +175,24 @@ func TestScopeReads_RoundTrip(t *testing.T) {
 	require.Equal(t, map[string]time.Time{"b": time.Unix(0, 5)}, DecodeScopeReads("a,b=5,c=x"),
 		"a malformed pair is left out, so that scope reads as never read and goes first")
 }
+
+func TestDropCompleteIn_ExactAndPrefix(t *testing.T) {
+	var r Result
+	r.MarkComplete("us-east-1/ec2:instances", []string{"ec2_instance"}, 3)
+	r.MarkComplete("us-east-1/guardduty:findings", []string{"threat"}, 2)
+	r.MarkComplete("eu-west-1/ec2:instances", []string{"ec2_instance"}, 1)
+
+	// Exact "<scope>/<family>" drops only that family; sibling families in the
+	// same region stay intact.
+	r.DropCompleteIn([]string{"us-east-1/guardduty:findings"})
+	require.Equal(t, []ScopeEnumeration{
+		{Scope: "us-east-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 3},
+		{Scope: "eu-west-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 1},
+	}, r.CompletedEnumerations)
+
+	// Prefix "<scope>" still drops every family under "<scope>/".
+	r.DropCompleteIn([]string{"us-east-1"})
+	require.Equal(t, []ScopeEnumeration{
+		{Scope: "eu-west-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 1},
+	}, r.CompletedEnumerations)
+}

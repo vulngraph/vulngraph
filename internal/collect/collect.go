@@ -397,13 +397,14 @@ func (r *Result) MarkCompleteFor(account, scope string, types []string, n int) {
 	})
 }
 
-// DropCompleteIn removes every claim on one of scopes ("<scope>/<family>"):
-// a split sweep's scope that no part read proves nothing (ADR 117). It only
-// removes, so it cannot record an unvalidated claim; with MarkCompleteFor it
-// is the only writer of CompletedEnumerations.
+// DropCompleteIn removes every claim matching one of scopes — either an exact
+// "<scope>/<family>" claim or every claim under "<scope>/" when a split sweep's
+// scope went unread (ADR 117). It only removes, so it cannot record an
+// unvalidated claim; with MarkCompleteFor it is the only writer of
+// CompletedEnumerations.
 func (r *Result) DropCompleteIn(scopes []string) {
 	r.CompletedEnumerations = slices.DeleteFunc(r.CompletedEnumerations, func(se ScopeEnumeration) bool {
-		return slices.ContainsFunc(scopes, func(s string) bool { return strings.HasPrefix(se.Scope, s+"/") })
+		return slices.ContainsFunc(scopes, func(s string) bool { return se.Scope == s || strings.HasPrefix(se.Scope, s+"/") })
 	})
 }
 

@@ -98,9 +98,7 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 		out = append(out, se)
 	}
 	if len(mismatchedScopes) > 0 {
-		res.CompletedEnumerations = slices.DeleteFunc(res.CompletedEnumerations, func(e collect.ScopeEnumeration) bool {
-			return slices.Contains(mismatchedScopes, e.Scope)
-		})
+		res.DropCompleteIn(mismatchedScopes)
 	}
 	if len(mismatchedSources) > 0 {
 		res.ClosedFindings = slices.DeleteFunc(res.ClosedFindings, func(c collect.FindingClosure) bool {

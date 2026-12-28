@@ -13446,7 +13446,7 @@ var mutations = []Mutation{
 		Guard: "TestResolve_FindsTargetsBeyondTheScanWindow", Pkg: "./internal/app/govern",
 		File: "internal/app/govern/resolve_targets.go",
 		Old:  "pend, err := s.pending.PendingFor(ctx, findingIDs)",
-		New:  "pend, err := s.pending.ListPending(ctx, pendingScanLimit, \"\")",
+		New:  "pend, err := s.pending.ListPending(ctx, reasoncache.PendingQuery{Limit: pendingScanLimit})",
 		Why:  "a verdict on a cluster read through an action_class filter fails as not pending when its findings lie beyond the unfiltered scan window",
 	},
 	{

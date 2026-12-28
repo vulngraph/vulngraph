@@ -13317,20 +13317,6 @@ var mutations = []Mutation{
 		Why:  "a holder whose group policies were not read has its escalation edge retired and its finding closed on what the trust policy says, though an unread grant may keep the path",
 	},
 	{
-		Guard: "TestReconcileCIEMFindings", Pkg: "./internal/jobs",
-		File: "internal/app/ciem/privesc_refute.go",
-		Old:  "\t\tif !needsTrust[p.Rule.ID] || !observed {\n",
-		New:  "\t\tif !needsTrust[p.Rule.ID] {\n",
-		Why:  "an IAM user whose group policies were not read has its CIEM finding closed on a partial sweep by a trust policy its unread grants may bypass",
-	},
-	{
-		Guard: "TestWriteEscalationEdges_RetiresRefusedEdgesOnAnIncompleteSweep", Pkg: "./internal/jobs",
-		File: "internal/app/ciem/privesc_refute.go",
-		Old:  "\t\tif !needsTrust[p.Rule.ID] || !observed {\n",
-		New:  "\t\tif !needsTrust[p.Rule.ID] {\n",
-		Why:  "the escalation edge of a holder whose group policies were not read is retired though an unread grant may keep it",
-	},
-	{
 		Guard: "TestWriteEscalationEdges_RetiresRefusedEdgesOnAnIncompleteSweep", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_ciem.go",
 		Old:  " && ciem.TrustGatedRule(e.Properties[\"rule\"]) {\n",

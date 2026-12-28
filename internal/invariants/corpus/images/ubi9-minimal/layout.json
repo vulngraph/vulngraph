@@ -1,0 +1,46 @@
+{
+  "name": "ubi9-minimal",
+  "image": "registry.access.redhat.com/ubi9/ubi-minimal:latest",
+  "digest": "sha256:09568b994cc2a95c84ec65403f4456880b7d917b5c2f96d24648ab41bd445c3b",
+  "platform": "linux/amd64",
+  "recorded": "2026-12-28",
+  "license": "Red Hat Universal Base Image EULA: freely redistributable (https://www.redhat.com/licenses/EULA_Red_Hat_Universal_Base_Image_English_20190422.pdf)",
+  "origin": "https://catalog.redhat.com/software/containers/ubi9/ubi-minimal",
+  "layers": [
+    {
+      "digest": "sha256:616e3792f61a973b8b8212a3c802ef2ff0427973a75c0c8e9d916157b5188798",
+      "media_type": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+      "compressed_bytes": 40649542,
+      "uncompressed_bytes": 108542976,
+      "paths": [
+        "usr/lib/os-release",
+        "var/lib/rpm/rpmdb.sqlite"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "usr/lib/os-release",
+      "layer": 0,
+      "stored": "files/usr/lib/os-release"
+    },
+    {
+      "path": "var/lib/rpm/rpmdb.sqlite",
+      "layer": 0,
+      "stored": "files/var/lib/rpm/rpmdb.sqlite.gz",
+      "encoding": "gzip",
+      "trimmed": "index tables, and every header tag but NAME, VERSION, RELEASE, EPOCH, ARCH and SOURCERPM"
+    }
+  ],
+  "symlinks": [
+    {
+      "path": "etc/os-release",
+      "target": "../usr/lib/os-release",
+      "layer": 0
+    }
+  ],
+  "inventory": {
+    "ecosystem": "Red Hat:9",
+    "packages": 107
+  }
+}

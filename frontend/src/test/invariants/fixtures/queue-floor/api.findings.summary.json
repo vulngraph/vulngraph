@@ -1,0 +1,24 @@
+{
+  "total": 40,
+  "runtime_alerts": 0,
+  "computed_at": "2026-12-28T00:00:00Z",
+  "by_severity": {
+    "critical": 2,
+    "high": 10,
+    "medium": 28
+  },
+  "by_band": {
+    "page": 2,
+    "high": 8,
+    "pipeline": 20,
+    "monitor": 10
+  },
+  "unenriched": 0,
+  "by_owner": {},
+  "by_environment": {},
+  "by_must_fix_class": {
+    "must_fix": 1,
+    "elevated": 2
+  },
+  "quick_wins": 1
+}

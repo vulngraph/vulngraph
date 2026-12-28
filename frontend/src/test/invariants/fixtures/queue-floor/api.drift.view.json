@@ -1,0 +1,40 @@
+{
+  "since": "24h",
+  "complete": true,
+  "window_ceiling": 20000,
+  "scanned": 0,
+  "total": 0,
+  "hidden": 0,
+  "by_kind": [],
+  "facets": {
+    "providers": [
+      {
+        "value": "aws",
+        "count": 0
+      }
+    ],
+    "accounts": [
+      {
+        "value": "111111111111",
+        "count": 0
+      }
+    ],
+    "regions": [
+      {
+        "value": "us-east-1",
+        "count": 0
+      }
+    ],
+    "asset_types": [
+      {
+        "value": "ec2_instance",
+        "count": 0
+      }
+    ]
+  },
+  "groups": [],
+  "groups_total": 0,
+  "events": [],
+  "events_total": 0,
+  "mute_hits": []
+}

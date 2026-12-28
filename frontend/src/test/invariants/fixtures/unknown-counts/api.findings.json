@@ -1,0 +1,30 @@
+{
+  "items": [
+    {
+      "id": "f-libssl",
+      "source": "supply_chain",
+      "type": "vulnerable_dependency",
+      "severity": "high",
+      "score": 62,
+      "score_band": "high",
+      "title": "openssl: CVE-2026-0001",
+      "resource_type": "package",
+      "resource_id": "pkg:deb/debian/libssl3@3.0.11-1~deb12u2?distro=debian-12",
+      "detected_at": "2026-12-27T00:00:00Z"
+    },
+    {
+      "id": "f-openssl",
+      "source": "supply_chain",
+      "type": "vulnerable_dependency",
+      "severity": "high",
+      "score": 62,
+      "score_band": "high",
+      "title": "openssl: CVE-2026-0001",
+      "resource_type": "package",
+      "resource_id": "pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",
+      "detected_at": "2026-12-27T00:00:00Z"
+    }
+  ],
+  "next_cursor": "",
+  "source_groups_known": false
+}

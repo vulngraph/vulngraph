@@ -1,0 +1,10 @@
+[
+  {
+    "id": "c1",
+    "type": "aws",
+    "name": "acme-aws",
+    "sync_status": "ok",
+    "health": "ok",
+    "last_synced_at": "2026-12-28T00:00:00Z"
+  }
+]

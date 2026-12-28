@@ -518,47 +518,47 @@ surfaces:
     "links[*].outside_files": {class: exact, dimension: "collection", proposed: true}
     "links[*].pr_number": {class: exact, dimension: "collection", proposed: true}
   "GET /api/graph/expand":
-    "columns": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "edges": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "nodes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "nodes[*].internet_hops": {class: exact, dimension: "collection", proposed: true}
-    "nodes[*].max_score": {class: flagged, companion: "nodes[*].max_score_known", mode: "known", dimension: "collection", proposed: true}
-    "nodes[*].privesc_count": {class: exact, dimension: "collection", proposed: true}
-    "nodes[*].public_tier": {class: exact, dimension: "collection", proposed: true}
-    "nodes[*].score": {class: flagged, companion: "nodes[*].score_known", mode: "known", dimension: "collection", proposed: true}
-    "result_rows": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "rows": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
+    "columns": {class: exact, dimension: "collection"}
+    "edges": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "nodes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "nodes[*].internet_hops": {class: exact, dimension: "graph"}
+    "nodes[*].max_score": {class: flagged, companion: "nodes[*].max_score_known", mode: "known", dimension: "collection"}
+    "nodes[*].privesc_count": {class: exact, dimension: "collection"}
+    "nodes[*].public_tier": {class: exact, dimension: "collection"}
+    "nodes[*].score": {class: flagged, companion: "nodes[*].score_known", mode: "known", dimension: "collection"}
+    "result_rows": {class: exact, dimension: "collection"}
+    "rows": {class: exact, dimension: "collection"}
   "GET /api/graph/queries/health":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "$": {class: exact, dimension: "collection"}
   "GET /api/graph/schema":
-    "examples": {class: exact, dimension: "collection", proposed: true}
-    "examples[*].params": {class: exact, dimension: "collection", proposed: true}
-    "schema.edge_types": {class: exact, dimension: "collection", proposed: true}
-    "schema.nodes": {class: exact, dimension: "collection", proposed: true}
-    "schema.nodes[*].asset_types": {class: exact, dimension: "collection", proposed: true}
-    "schema.nodes[*].props": {class: exact, dimension: "collection", proposed: true}
-    "schema.nodes[*].props[*].values": {class: exact, dimension: "collection", proposed: true}
-    "schema.rels": {class: exact, dimension: "collection", proposed: true}
-    "schema.rels[*].props": {class: exact, dimension: "collection", proposed: true}
-    "schema.rels[*].props[*].values": {class: exact, dimension: "collection", proposed: true}
+    "examples": {class: exact, dimension: "collection"}
+    "examples[*].params": {class: exact, dimension: "collection"}
+    "schema.edge_types": {class: exact, dimension: "collection"}
+    "schema.nodes": {class: exact, dimension: "collection"}
+    "schema.nodes[*].asset_types": {class: exact, dimension: "collection"}
+    "schema.nodes[*].props": {class: exact, dimension: "collection"}
+    "schema.nodes[*].props[*].values": {class: exact, dimension: "collection"}
+    "schema.rels": {class: exact, dimension: "collection"}
+    "schema.rels[*].props": {class: exact, dimension: "collection"}
+    "schema.rels[*].props[*].values": {class: exact, dimension: "collection"}
   "GET /api/graph/stats":
-    "nodes.assets": {class: exact, dimension: "collection", proposed: true}
-    "nodes.repos": {class: exact, dimension: "collection", proposed: true}
-    "nodes.roles": {class: exact, dimension: "collection", proposed: true}
+    "nodes.assets": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "nodes.repos": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "nodes.roles": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
   "GET /api/graph/status":
-    "node_count": {class: exact, dimension: "collection", proposed: true}
-    "pending_migrations": {class: exact, dimension: "collection", proposed: true}
-    "refresh_interval_seconds": {class: exact, dimension: "collection", proposed: true}
-    "stale_seconds": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.cpu_quota": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.cpu_utilization": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.deferred": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.enrich_concurrency": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.memory_limit_bytes": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.memory_used_bytes": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.required_free_bytes": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.sync_concurrency": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.waiting": {class: exact, dimension: "collection", proposed: true}
+    "node_count": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "pending_migrations": {class: exact, dimension: "collection"}
+    "refresh_interval_seconds": {class: exact, dimension: "collection"}
+    "stale_seconds": {class: exact, dimension: "collection"}
+    "worker_capacity.cpu_quota": {class: flagged, companion: "worker_capacity.cpu_known", mode: "known", dimension: "collection"}
+    "worker_capacity.cpu_utilization": {class: flagged, companion: "worker_capacity.cpu_known", mode: "known", dimension: "collection"}
+    "worker_capacity.deferred": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.enrich_concurrency": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.memory_limit_bytes": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.memory_used_bytes": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.required_free_bytes": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.sync_concurrency": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.waiting": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
   "GET /api/identity/summary":
     "admins.confirmed": {class: flagged, companion: "admins.unknown_reason", mode: "unknown_reason", dimension: "collection", proposed: true}
     "admins.principals": {class: flagged, companion: "admins.principals_truncated", mode: "lower_bound", dimension: "collection", proposed: true}
@@ -1005,40 +1005,40 @@ surfaces:
     "summary.stores.sensitive": {class: exact, dimension: "collection", proposed: true}
     "summary.stores.total": {class: exact, dimension: "collection", proposed: true}
   "mcp get_estate_overview":
-    "changes.by_kind.new_asset": {class: exact, dimension: "collection", proposed: true}
-    "changes.events": {class: exact, dimension: "collection", proposed: true}
-    "connectors.by_type.aws": {class: exact, dimension: "collection", proposed: true}
-    "connectors.by_type.aws_org": {class: exact, dimension: "collection", proposed: true}
-    "connectors.by_type.github": {class: exact, dimension: "collection", proposed: true}
-    "connectors.enabled": {class: exact, dimension: "collection", proposed: true}
-    "connectors.error": {class: exact, dimension: "collection", proposed: true}
-    "connectors.in_progress": {class: exact, dimension: "collection", proposed: true}
-    "connectors.interrupted": {class: exact, dimension: "collection", proposed: true}
-    "connectors.never_succeeded": {class: exact, dimension: "collection", proposed: true}
-    "connectors.partial": {class: exact, dimension: "collection", proposed: true}
-    "connectors.pending": {class: exact, dimension: "collection", proposed: true}
-    "connectors.stale": {class: exact, dimension: "collection", proposed: true}
-    "connectors.sync_ok": {class: exact, dimension: "collection", proposed: true}
-    "connectors.total": {class: exact, dimension: "collection", proposed: true}
+    "changes.by_kind.new_asset": {class: flagged, companion: "changes.counts_at_least", mode: "lower_bound", dimension: "collection"}
+    "changes.events": {class: flagged, companion: "changes.known", mode: "known", dimension: "collection"}
+    "connectors.by_type.aws": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.by_type.aws_org": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.by_type.github": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.enabled": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.error": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.in_progress": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.interrupted": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.never_succeeded": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.partial": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.pending": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.stale": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.sync_ok": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
+    "connectors.total": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection"}
     "findings.by_band.monitor": {class: exact, dimension: "collection", proposed: true}
     "findings.by_band.page": {class: exact, dimension: "collection", proposed: true}
     "findings.by_band.pipeline": {class: exact, dimension: "collection", proposed: true}
-    "findings.by_severity.critical": {class: exact, dimension: "collection", proposed: true}
-    "findings.by_severity.high": {class: exact, dimension: "collection", proposed: true}
-    "findings.by_severity.low": {class: exact, dimension: "collection", proposed: true}
-    "findings.by_severity.medium": {class: exact, dimension: "collection", proposed: true}
-    "findings.open": {class: exact, dimension: "collection", proposed: true}
-    "findings.runtime_alerts": {class: exact, dimension: "collection", proposed: true}
-    "findings.top_environments": {class: exact, dimension: "collection", proposed: true}
-    "findings.top_environments[*].count": {class: exact, dimension: "collection", proposed: true}
-    "findings.top_owners": {class: exact, dimension: "collection", proposed: true}
-    "findings.top_owners[*].count": {class: exact, dimension: "collection", proposed: true}
-    "graph.assets": {class: exact, dimension: "collection", proposed: true}
-    "graph.repos": {class: exact, dimension: "collection", proposed: true}
-    "graph.roles": {class: exact, dimension: "collection", proposed: true}
-    "suppressions.active": {class: exact, dimension: "collection", proposed: true}
-    "suppressions.expired": {class: exact, dimension: "collection", proposed: true}
-    "suppressions.expiring_soon": {class: exact, dimension: "collection", proposed: true}
+    "findings.by_severity.critical": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.by_severity.high": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.by_severity.low": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.by_severity.medium": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.open": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.runtime_alerts": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.top_environments": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.top_environments[*].count": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.top_owners": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "findings.top_owners[*].count": {class: flagged, companion: "findings.known", mode: "known", dimension: "collection"}
+    "graph.assets": {class: flagged, companion: "graph.ready", mode: "known", dimension: "graph"}
+    "graph.repos": {class: flagged, companion: "graph.ready", mode: "known", dimension: "graph"}
+    "graph.roles": {class: flagged, companion: "graph.ready", mode: "known", dimension: "graph"}
+    "suppressions.active": {class: flagged, companion: "suppressions.known", mode: "known", dimension: "collection"}
+    "suppressions.expired": {class: flagged, companion: "suppressions.known", mode: "known", dimension: "collection"}
+    "suppressions.expiring_soon": {class: flagged, companion: "suppressions.known", mode: "known", dimension: "collection"}
   "mcp get_finding_belief":
     "evidence": {class: exact, dimension: "collection", proposed: true}
   "mcp get_finding_context":
@@ -1082,38 +1082,38 @@ surfaces:
     "total": {class: exact, dimension: "collection", proposed: true}
     "unenriched": {class: exact, dimension: "collection", proposed: true}
   "mcp get_graph_schema":
-    "edge_types": {class: exact, dimension: "collection", proposed: true}
-    "nodes": {class: exact, dimension: "collection", proposed: true}
-    "nodes[*].asset_types": {class: exact, dimension: "collection", proposed: true}
-    "nodes[*].props": {class: exact, dimension: "collection", proposed: true}
-    "nodes[*].props[*].values": {class: exact, dimension: "collection", proposed: true}
-    "rels": {class: exact, dimension: "collection", proposed: true}
-    "rels[*].props": {class: exact, dimension: "collection", proposed: true}
-    "rels[*].props[*].values": {class: exact, dimension: "collection", proposed: true}
-    "sentinels.id_prefixes": {class: exact, dimension: "collection", proposed: true}
-    "sentinels.ids": {class: exact, dimension: "collection", proposed: true}
-    "sentinels.types": {class: exact, dimension: "collection", proposed: true}
+    "edge_types": {class: exact, dimension: "collection"}
+    "nodes": {class: exact, dimension: "collection"}
+    "nodes[*].asset_types": {class: exact, dimension: "collection"}
+    "nodes[*].props": {class: exact, dimension: "collection"}
+    "nodes[*].props[*].values": {class: exact, dimension: "collection"}
+    "rels": {class: exact, dimension: "collection"}
+    "rels[*].props": {class: exact, dimension: "collection"}
+    "rels[*].props[*].values": {class: exact, dimension: "collection"}
+    "sentinels.id_prefixes": {class: exact, dimension: "collection"}
+    "sentinels.ids": {class: exact, dimension: "collection"}
+    "sentinels.types": {class: exact, dimension: "collection"}
   "mcp get_graph_stats":
-    "by_type": {class: flagged, companion: "by_type_known", mode: "known", dimension: "collection", proposed: true}
-    "by_type[*].inventory": {class: exact, dimension: "inventory", proposed: true}
-    "by_type[*].loaded": {class: exact, dimension: "collection", proposed: true}
-    "node_count": {class: exact, dimension: "collection", proposed: true}
-    "nodes.assets": {class: exact, dimension: "collection", proposed: true}
-    "nodes.repos": {class: exact, dimension: "collection", proposed: true}
-    "nodes.roles": {class: exact, dimension: "collection", proposed: true}
-    "query_health": {class: exact, dimension: "collection", proposed: true}
-    "query_health_omitted": {class: exact, dimension: "collection", proposed: true}
-    "refresh_interval_seconds": {class: exact, dimension: "collection", proposed: true}
-    "stale_seconds": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.cpu_quota": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.cpu_utilization": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.deferred": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.enrich_concurrency": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.memory_limit_bytes": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.memory_used_bytes": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.required_free_bytes": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.sync_concurrency": {class: exact, dimension: "collection", proposed: true}
-    "worker_capacity.waiting": {class: exact, dimension: "collection", proposed: true}
+    "by_type": {class: flagged, companion: "by_type_known", mode: "known", dimension: "collection"}
+    "by_type[*].inventory": {class: flagged, companion: "by_type_known", mode: "known", dimension: "inventory"}
+    "by_type[*].loaded": {class: flagged, companion: "by_type_known", mode: "known", dimension: "graph"}
+    "node_count": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "nodes.assets": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "nodes.repos": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "nodes.roles": {class: flagged, companion: "ready", mode: "known", dimension: "graph"}
+    "query_health": {class: exact, dimension: "collection"}
+    "query_health_omitted": {class: exact, dimension: "collection"}
+    "refresh_interval_seconds": {class: exact, dimension: "collection"}
+    "stale_seconds": {class: exact, dimension: "collection"}
+    "worker_capacity.cpu_quota": {class: flagged, companion: "worker_capacity.cpu_known", mode: "known", dimension: "collection"}
+    "worker_capacity.cpu_utilization": {class: flagged, companion: "worker_capacity.cpu_known", mode: "known", dimension: "collection"}
+    "worker_capacity.deferred": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.enrich_concurrency": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.memory_limit_bytes": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.memory_used_bytes": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.required_free_bytes": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.sync_concurrency": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
+    "worker_capacity.waiting": {class: exempt, dimension: "collection", reason: "process telemetry; zero and meaningless when worker_capacity.state is unknown, an enum no knownness mode expresses"}
   "mcp get_identity_summary":
     "admins.confirmed": {class: flagged, companion: "admins.unknown_reason", mode: "unknown_reason", dimension: "collection", proposed: true}
     "admins.principals": {class: flagged, companion: "admins.principals_truncated", mode: "lower_bound", dimension: "collection", proposed: true}
@@ -1277,9 +1277,9 @@ surfaces:
     "findings[*].dependents": {class: flagged, companion: "findings[*].dependents_known", mode: "known", dimension: "collection", proposed: true}
     "findings[*].score": {class: exact, dimension: "collection", proposed: true}
   "mcp list_graph_examples":
-    "count": {class: exact, dimension: "collection", proposed: true}
-    "examples": {class: exact, dimension: "collection", proposed: true}
-    "examples[*].params": {class: exact, dimension: "collection", proposed: true}
+    "count": {class: exact, dimension: "collection"}
+    "examples": {class: exact, dimension: "collection"}
+    "examples[*].params": {class: exact, dimension: "collection"}
   "mcp list_intel_domains":
     "domains": {class: exact, dimension: "collection", proposed: true}
   "mcp list_kev_additions":
@@ -1353,4 +1353,4 @@ surfaces:
     "unknown_account": {class: flagged, companion: "complete", mode: "complete", dimension: "collection", proposed: true}
     "window_ceiling": {class: flagged, companion: "complete", mode: "complete", dimension: "collection", proposed: true}
   "mcp validate_cypher":
-    "errors": {class: exact, dimension: "collection", proposed: true}
+    "errors": {class: exact, dimension: "collection"}

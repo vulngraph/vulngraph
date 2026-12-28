@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // The seams the invariant suite swaps default to the production wiring: no
@@ -20,6 +21,7 @@ func TestSeamsDefaultToProduction(t *testing.T) {
 	require.Nil(t, imageSourceOverride)
 	require.Equal(t, reflect.ValueOf(osv.NewClient).Pointer(), reflect.ValueOf(newOSVClient).Pointer())
 	require.Equal(t, reflect.ValueOf(defaultOrgDiscoverer).Pointer(), reflect.ValueOf(newOrgDiscoverer).Pointer())
+	require.Equal(t, reflect.ValueOf(worklimit.NewContainer).Pointer(), reflect.ValueOf(newWorkerCapacity).Pointer())
 	require.IsType(t, awsOrgDiscoverer{}, newOrgDiscoverer())
 }
 
@@ -34,7 +36,7 @@ func TestOnlyTheInvariantSuiteAssignsSeams(t *testing.T) {
 		}
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)
-		for _, seam := range []string{"overrideCollectors", "newOSVClient", "newOrgDiscoverer", "imageSourceOverride"} {
+		for _, seam := range []string{"overrideCollectors", "newOSVClient", "newOrgDiscoverer", "imageSourceOverride", "newWorkerCapacity"} {
 			require.NotRegexpf(t, `\b`+seam+`\s*=[^=]`, string(src), "%s assigns the seam %s", f, seam)
 		}
 	}

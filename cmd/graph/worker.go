@@ -128,7 +128,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("worker: tracing: %w", err)
 	}
 	defer func() { _ = shutdownTracing(context.Background()) }()
-	capacity := worklimit.NewContainer()
+	capacity := newWorkerCapacity()
 	capacity.Refresh()
 	metrics.RegisterWorkerCapacity(capacity.Status)
 	capacityCtx, stopCapacity := context.WithCancel(ctx)

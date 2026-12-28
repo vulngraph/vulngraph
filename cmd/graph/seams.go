@@ -5,6 +5,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
 	"github.com/vulngraph/vulngraph/internal/scanner/imagevuln"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // The external boundaries the invariant suite swaps (ADR 118). The suite runs
@@ -25,6 +26,8 @@ var (
 	// imageSourceOverride, when set, is where the image scanner reads images
 	// from instead of their registries.
 	imageSourceOverride imagevuln.ImageSource
+	// newWorkerCapacity builds the worker's cgroup/resource admission controller.
+	newWorkerCapacity = worklimit.NewContainer
 )
 
 func defaultOrgDiscoverer() connector.OrgDiscoverer { return newAWSOrgDiscoverer() }

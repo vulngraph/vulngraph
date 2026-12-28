@@ -36,6 +36,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/invariants/conformance"
 	"github.com/vulngraph/vulngraph/internal/invariants/estate"
 	"github.com/vulngraph/vulngraph/internal/migrate"
+	"github.com/vulngraph/vulngraph/internal/worklimit"
 )
 
 // TestInvariantSuite runs the production worker and serve in this process
@@ -240,8 +241,15 @@ func startInstance(t *testing.T, ctx context.Context, pgDSN, chDSN string) *harn
 	newOSVClient = func() *osv.Client { return osv.NewFixtureClient(osvServer) }
 	newOrgDiscoverer = func() connector.OrgDiscoverer { return estate.Org{} }
 	imageSourceOverride = estate.ImageSource{}
+	// GitHub Actions runners lack a container cgroup memory file under /sys/fs/cgroup;
+	// keep the suite unmanaged on Linux just as NewContainer is on non-Linux hosts.
+	newWorkerCapacity = func() *worklimit.Controller {
+		return worklimit.New(func() (worklimit.Sample, error) {
+			return worklimit.Sample{At: time.Now(), MemoryKnown: true}, nil
+		})
+	}
 	t.Cleanup(func() {
-		overrideCollectors, newOSVClient, newOrgDiscoverer, imageSourceOverride = nil, osv.NewClient, defaultOrgDiscoverer, nil
+		overrideCollectors, newOSVClient, newOrgDiscoverer, imageSourceOverride, newWorkerCapacity = nil, osv.NewClient, defaultOrgDiscoverer, nil, worklimit.NewContainer
 	})
 
 	key := make([]byte, 32)

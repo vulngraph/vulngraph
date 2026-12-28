@@ -12,33 +12,6 @@
 version: 1
 exemptions:
   # ── found by the conformance kit (phase 3), no fix yet ──────────────────
-  - id: "CK:aws throttle ec2:instances"
-    expected_fail: new-aws-throttle-not-budget
-    reason: >-
-      A throttled read (RequestLimitExceeded, ThrottlingException) while the sweep is live is
-      counted a gap, not a budget, so the sweep is not BudgetOnly and the connector reads partial
-      instead of in progress. collect.Result.BudgetOnly names the provider's rate limit a budget;
-      partial_notes.go notePartial sets other for any failure but the sweep's own deadline.
-    expires_at: "2027-02-28"
-  - id: "CK:aws throttle guardduty:findings"
-    expected_fail: new-aws-throttle-not-budget
-    reason: The same throttle-is-a-gap classification, on the GuardDuty findings listing.
-    expires_at: "2027-02-28"
-  - id: "CK:aws throttle rds:databases"
-    expected_fail: new-aws-throttle-not-budget
-    reason: The same throttle-is-a-gap classification, on the RDS listing.
-    expires_at: "2027-02-28"
-  - id: "CK:aws throttle iam:roles"
-    expected_fail: new-aws-throttle-not-budget
-    reason: The same throttle-is-a-gap classification, on the IAM roles listing.
-    expires_at: "2027-02-28"
-  - id: "CK:aws timeout iam:roles"
-    expected_fail: new-aws-global-share-not-budget
-    reason: >-
-      An IAM read held until global services' share of the budget ran out is noted "timed out", a
-      gap, beside the budget note that explains it: budgetCut reads context.Cause of the read's own
-      context, which the SDK's per-call context does not carry, so the sweep is not BudgetOnly.
-    expires_at: "2027-02-28"
   - id: "CK:github unit failed 0"
     expected_fail: new-github-join-ignores-unread
     reason: >-

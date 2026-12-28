@@ -194,7 +194,7 @@ func (c *Collector) collectPart(ctx context.Context, cfg map[string]string, only
 	// partial: an incomplete sweep means an absent asset may just be
 	// un-fetched, so the sync worker must not treat it as deleted (deletion
 	// reconciliation).
-	markSkipped := func(err error, region, what string) {
+	markSkipped := func(ctx context.Context, err error, region, what string) {
 		ev := log.FromContext(ctx).Warn().Err(err)
 		if accountID != "" {
 			ev = ev.Str("account_id", accountID)
@@ -211,7 +211,7 @@ func (c *Collector) collectPart(ctx context.Context, cfg map[string]string, only
 	// skip is the failure path for every non-regional task.
 	skip := func(err error, region, what string) {
 		tally.failed(err)
-		markSkipped(err, region, what)
+		markSkipped(ctx, err, region, what)
 	}
 
 	// complete is skip's counterpart and lives beside it because the claim
@@ -288,7 +288,11 @@ func (c *Collector) collectPart(ctx context.Context, cfg map[string]string, only
 		}
 		if scope == globalServicesScope {
 			took, cut := runGlobalScope(ctx, now, leads, &result, func(ctx context.Context) []string {
-				return c.readGlobalServices()(ctx, cfg, accountID, now, skip, tally, &resultMu, &result)
+				globalSkip := func(err error, region, what string) {
+					tally.failed(err)
+					markSkipped(ctx, err, region, what)
+				}
+				return c.readGlobalServices()(ctx, cfg, accountID, now, globalSkip, tally, &resultMu, &result)
 			})
 			scopeDurations[globalServicesScope] = took
 			swept.finish(globalServicesScope, cut, leads)
@@ -709,7 +713,7 @@ func (c *Collector) collectPart(ctx context.Context, cfg map[string]string, only
 				Msg("region denied to the connector (every call refused, typically a region-deny SCP); excluded from coverage — nothing in it is marked complete, so its stored inventory is left alone")
 		} else {
 			for _, f := range failures {
-				markSkipped(f.err, region, f.what)
+				markSkipped(ctx, f.err, region, f.what)
 			}
 		}
 

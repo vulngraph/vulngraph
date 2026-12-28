@@ -340,6 +340,12 @@ var mutations = []Mutation{
 		Why: "a cut work list is presented as complete",
 	},
 	{
+		Guard: "TestEveryProviderRunsTheConformanceKit", Pkg: "./internal/invariants",
+		File: "internal/invariants/exempt.yaml",
+		Old:  `id: "CK:azure kit"`, New: `id: "CK:azure pending"`,
+		Why: "a registered provider has neither a conformance kit nor its explicit exemption",
+	},
+	{
 		Guard: "TestLaneDecisionsReadOnlyTheirLane", Pkg: "./internal/jobs/enrichwork",
 		File: "internal/jobs/enrichwork/repo_lane.go",
 		Old:  "\treturn left == 0, nil\n", New: "\treturn left >= 0, nil\n",

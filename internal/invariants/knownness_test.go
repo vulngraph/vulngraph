@@ -159,7 +159,7 @@ func TestExemptionsHaveReasonsAndExpiry(t *testing.T) {
 			require.Truef(t, rows[rest], "exemption %s names no parity row", e.ID)
 		case "C1", "C2":
 			require.Truef(t, caps[rest], "exemption %s names no cap", e.ID)
-		case "K1", "K2", "K3", "K4", "D4", "O", "E":
+		case "K1", "K2", "K3", "K4", "D1", "D2", "D3", "D4", "D5", "O", "E", "CK", "C0", "Q":
 		default:
 			t.Errorf("exemption %s: unknown check %s", e.ID, kind)
 		}

@@ -6,9 +6,142 @@
 # fails if it unexpectedly PASSES, so the entry goes in the same change as the
 # fix.
 # Ids: K1..K4:<surface> <path>, P:<parity row>, C1/C2:<cap>, D4:<asset type>,
-# O:<oracle fact>, E:<surface>.
+# O:<oracle fact>, E:<surface>; D1..D5:<subject> (deletion and sweep stability),
+# CK:<provider> <check> (the conformance kit), C0:<site> (cap discovery),
+# Q:<label> <op> (Cypher coverage).
 version: 1
 exemptions:
+  # ── found by the conformance kit (phase 3), no fix yet ──────────────────
+  - id: "CK:aws throttle ec2:instances"
+    expected_fail: new-aws-throttle-not-budget
+    reason: >-
+      A throttled read (RequestLimitExceeded, ThrottlingException) while the sweep is live is
+      counted a gap, not a budget, so the sweep is not BudgetOnly and the connector reads partial
+      instead of in progress. collect.Result.BudgetOnly names the provider's rate limit a budget;
+      partial_notes.go notePartial sets other for any failure but the sweep's own deadline.
+    expires_at: "2027-02-28"
+  - id: "CK:aws throttle guardduty:findings"
+    expected_fail: new-aws-throttle-not-budget
+    reason: The same throttle-is-a-gap classification, on the GuardDuty findings listing.
+    expires_at: "2027-02-28"
+  - id: "CK:aws throttle rds:databases"
+    expected_fail: new-aws-throttle-not-budget
+    reason: The same throttle-is-a-gap classification, on the RDS listing.
+    expires_at: "2027-02-28"
+  - id: "CK:aws throttle iam:roles"
+    expected_fail: new-aws-throttle-not-budget
+    reason: The same throttle-is-a-gap classification, on the IAM roles listing.
+    expires_at: "2027-02-28"
+  - id: "CK:aws timeout iam:roles"
+    expected_fail: new-aws-global-share-not-budget
+    reason: >-
+      An IAM read held until global services' share of the budget ran out is noted "timed out", a
+      gap, beside the budget note that explains it: budgetCut reads context.Cause of the read's own
+      context, which the SDK's per-call context does not carry, so the sweep is not BudgetOnly.
+    expires_at: "2027-02-28"
+  - id: "CK:github unit failed 0"
+    expected_fail: new-github-join-ignores-unread
+    reason: >-
+      GitHub's Join leaves the unread units' scopes out of UnreadScopes and the sweep whole, where
+      the ScopedCollector contract says Join reads them as read nowhere. The sync's holdUnread adds
+      them after Join, so no sync retires on it today; a caller of Join without holdUnread would.
+    expires_at: "2027-02-28"
+  - id: "CK:github unit failed 1"
+    expected_fail: new-github-join-ignores-unread
+    reason: The same Join contract gap, for a repository batch.
+    expires_at: "2027-02-28"
+  - id: "CK:github unit failed 2"
+    expected_fail: new-github-join-ignores-unread
+    reason: The same Join contract gap, for the last repository batch.
+    expires_at: "2027-02-28"
+  # ── found by the Cypher coverage sweep (phase 3), no fix yet ────────────
+  - id: "Q:CloudAccount ="
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: >-
+      A label whose node table has no type property (CloudAccount, Group, PermissionSet) names its
+      type by the label alone, and the coverage caveat reads only type filters: MATCH
+      (n:CloudAccount) WHERE n.id = '...' with the inventory holding cloud_account assets the load
+      rule left out of the graph answers 0 with no caveat, which reads as none in the estate.
+    expires_at: "2027-02-28"
+  - id: "Q:CloudAccount CONTAINS"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of cloud_account with no coverage caveat, through CONTAINS.
+    expires_at: "2027-02-28"
+  - id: "Q:CloudAccount STARTS WITH"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of cloud_account with no coverage caveat, through STARTS WITH.
+    expires_at: "2027-02-28"
+  - id: "Q:CloudAccount =~"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of cloud_account with no coverage caveat, through =~.
+    expires_at: "2027-02-28"
+  - id: "Q:Group ="
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_group with no coverage caveat, through =.
+    expires_at: "2027-02-28"
+  - id: "Q:Group CONTAINS"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_group with no coverage caveat, through CONTAINS.
+    expires_at: "2027-02-28"
+  - id: "Q:Group STARTS WITH"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_group with no coverage caveat, through STARTS WITH.
+    expires_at: "2027-02-28"
+  - id: "Q:Group =~"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_group with no coverage caveat, through =~.
+    expires_at: "2027-02-28"
+  - id: "Q:PermissionSet ="
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_permission_set with no coverage caveat, through =.
+    expires_at: "2027-02-28"
+  - id: "Q:PermissionSet CONTAINS"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_permission_set with no coverage caveat, through CONTAINS.
+    expires_at: "2027-02-28"
+  - id: "Q:PermissionSet STARTS WITH"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_permission_set with no coverage caveat, through STARTS WITH.
+    expires_at: "2027-02-28"
+  - id: "Q:PermissionSet =~"
+    expected_fail: new-cypher-label-filter-no-caveat
+    reason: The same label-only read of sso_permission_set with no coverage caveat, through =~.
+    expires_at: "2027-02-28"
+  - id: "D1:sweep8 undelivered GuardDuty findings"
+    expected_fail: new-guardduty-undelivered-findings-close
+    reason: A GuardDuty completeness claim survives a lost findings payload and closes the previously open findings as provider_closed.
+    expires_at: "2027-02-28"
+  - id: "D3:batch_dropped_repo github unread note"
+    expected_fail: new-github-unlisted-repo-note
+    reason: A repository missing from a planned batch is unread, but the partial note gives only a count and does not name it.
+    expires_at: "2027-02-28"
+  # ── providers the conformance kit does not cover yet ────────────────────
+  # These predate the kit; each needs a protocol fixture and a
+  # conformance_test.go (docs/invariants.md, "Add a provider to the conformance kit").
+  - id: "CK:gcp kit"
+    reason: GCP predates the kit and is the next provider to get a fixture (ADR 118, the conformance kit).
+    expires_at: "2027-06-30"
+  - id: "CK:azure kit"
+    reason: Azure predates the kit; it follows GCP.
+    expires_at: "2027-06-30"
+  - id: "CK:kubernetes kit"
+    reason: The Kubernetes collector predates the kit; its fixture is an API server listing with continue tokens.
+    expires_at: "2027-06-30"
+  - id: "CK:oci kit"
+    reason: OCI predates the kit; it retires by terminal-state proof, which the kit's D1 rule already allows.
+    expires_at: "2027-06-30"
+  - id: "CK:cloudflare kit"
+    reason: Cloudflare predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:okta kit"
+    reason: Okta predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:google kit"
+    reason: Google Workspace predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:demo kit"
+    reason: The demo collector returns a fixed synthetic estate and calls no API, so there is nothing to fault.
+    expires_at: "2027-12-31"
   # ── not checkable in this estate ────────────────────────────────────────
   - id: "E:mcp graph_query"
     reason: graph_query writes its Cypher with an LLM, and the suite runs none; without one the tool fails by design.

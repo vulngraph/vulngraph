@@ -742,7 +742,9 @@ jobs:
       - name: Invariant suite
         # The suite creates, migrates and drops a Postgres and a ClickHouse
         # database of its own; the compose graph users are admins.
-        run: go test -tags=integration ./cmd/graph -run '^TestInvariantSuite$' -count=1 -timeout=25m
+        run: |
+          mkdir -p "$INVARIANT_REPORT_DIR"
+          go test -tags=integration ./cmd/graph -run '^TestInvariantSuite$' -count=1 -timeout=25m
         env:
           TEST_DATABASE_URL: postgres://graph:graph@localhost:5432/graph?sslmode=disable
           TEST_CLICKHOUSE_URL: clickhouse://graph:graph@localhost:9000/graph

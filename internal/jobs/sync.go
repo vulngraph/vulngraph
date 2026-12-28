@@ -257,6 +257,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// What was read is written in a window of its own (sync_window.go).
 	ctx, window := openWriteWindow(ctx, time.Now())
 	defer window.close()
+	// Tell admission the peak held by a successful collection.
+	var providerScopes []collect.ScopeEnumeration
+	if runErr == nil {
+		worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
+		providerScopes = deliveredProviderScopes(ctx, w.metrics, c.ID, &res)
+	}
 	// A sync a probe asked for measures from the change only once it has read
 	// every changed scope; one that did not cannot say the change reached its
 	// findings, and measures from its own start like any other sync. Its
@@ -270,16 +276,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	run.Origin, run.OriginMs = syncChangeOrigin(job, measured, start)
 	recordChangeRun(ctx, w.runs, run)
 	ctx = withChangeOrigin(ctx, run)
-	// What the collector returned is in memory from here: its findings until
-	// they are recorded (sync_findings.go), the rest until this job returns.
-	// Tell admission the peak, so it does not start more large syncs than the
-	// worker can hold. A failed collection returns little or nothing, which
-	// says nothing about what the connector holds when it succeeds.
-	var providerScopes []collect.ScopeEnumeration
-	if runErr == nil {
-		worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
-		providerScopes = deliveredProviderScopes(ctx, w.metrics, c.ID, res)
-	}
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
 	// a collector can prove a capability in one region/scope and still fail

@@ -105,7 +105,7 @@ func (h *Handler) addQueryHealth(ctx context.Context, out map[string]any) error 
 // connectors page's Organizations panel shows them. *connector.Service
 // implements it.
 type ConnectorDetailReader interface {
-	OrgAccounts(ctx context.Context, orgID string) ([]connector.OrgAccount, error)
+	OrgAccountsListing(ctx context.Context, orgID string) (connector.OrgAccountListing, error)
 }
 
 // WithConnectorDetails sets the reader of list_connectors' org_connector_id.
@@ -116,15 +116,15 @@ func (h *Handler) WithConnectorDetails(r ConnectorDetailReader) *Handler {
 }
 
 // connectorDetailDescription is what list_connectors' org_connector_id adds.
-const connectorDetailDescription = " org_connector_id (an aws_org connector's id) adds org_accounts, GET /api/connectors/{id}/org-accounts: each member account's " +
+const connectorDetailDescription = " org_connector_id (an aws_org connector's id) adds org_accounts and org_accounts_known, org_accounts_discovered_at and org_accounts_reason, GET /api/connectors/{id}/org-accounts: each member account's " +
 	"name, OU path, status and the health of its child connector, as the AWS Organizations panel shows (account emails are left out)."
 
 // orgAccounts reads an aws_org connector's accounts, without their emails.
-func (h *Handler) orgAccounts(ctx context.Context, orgID string) ([]connector.OrgAccountResponse, error) {
+func (h *Handler) orgAccounts(ctx context.Context, orgID string) (map[string]any, error) {
 	if h.connDetails == nil {
 		return nil, fmt.Errorf("%w: org_connector_id is not served here", errInvalidParams)
 	}
-	accts, err := h.connDetails.OrgAccounts(ctx, orgID)
+	listing, err := h.connDetails.OrgAccountsListing(ctx, orgID)
 	switch {
 	case errors.Is(err, connector.ErrNotFound):
 		return nil, errNotFound("connector", orgID)
@@ -133,9 +133,10 @@ func (h *Handler) orgAccounts(ctx context.Context, orgID string) ([]connector.Or
 	case err != nil:
 		return nil, fmt.Errorf("org accounts: %w", err)
 	}
-	out := connector.NewOrgAccountsResponse(accts, time.Now())
+	out := connector.NewOrgAccountsResponse(listing.Accounts, time.Now())
 	for i := range out {
 		out[i].Email = ""
 	}
-	return out, nil
+	return map[string]any{"org_accounts": out, "org_accounts_known": listing.DiscoveryKnown,
+		"org_accounts_discovered_at": listing.DiscoveredAt, "org_accounts_reason": listing.Reason}, nil
 }

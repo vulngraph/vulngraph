@@ -37,6 +37,21 @@ func (f *partedOSVQuerier) QueryEach(_ context.Context, pkgs []osv.Package, _ ti
 	return nil
 }
 
+func TestOSVWorker_RecordFailureDoesNotSupersede(t *testing.T) {
+	p := osv.Package{Ecosystem: "Debian:12", Name: "libbrotli1", Version: "1.0.9-2+deb12u1"}
+	old := pkgFinding(rekeyCheck, legacyBrotli)
+	store := &fakeFindingStore{list: []finding.Finding{old}, recordErr: errors.New("clickhouse unavailable")}
+	carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
+	reads := &countingByIDs{store: store}
+	w := &OSVWorker{querier: &partedOSVQuerier{fakeOSVQuerier: fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{
+		p: {{ID: "GHSA-test", Aliases: []string{rekeyCheck}}},
+	}}}, findings: store, rekey: rekeyCarry{carrier: carrier, findings: reads}}
+	_, err := w.queryAndRecord(t.Context(), []osv.Package{p}, time.Time{}, map[osv.Package][]string{p: {qualifiedBrotli}}, nil, nil)
+	require.ErrorContains(t, err, "clickhouse unavailable")
+	require.Equal(t, 1, reads.calls)
+	require.Empty(t, carrier.recorded)
+}
+
 // A pass answered package by package reconciles and stamps on the whole pass:
 // a finding recorded for an earlier package stays open, an incomplete package
 // is neither reconciled nor stamped, and a fully-read package that lost its

@@ -116,6 +116,10 @@ type Result struct {
 	// budget note, which explains a deadline, leaves them out.
 	UnreachableScopes []string
 
+	// UnreachableReasons identifies the PartialReasons attributable solely to
+	// the unreachable scopes, so other budget failures cannot be hidden by a gap.
+	UnreachableReasons []string
+
 	// ReadScopes names the scopes this sweep read: the collection deadline did
 	// not cut them off (a scope whose calls failed for any other reason still
 	// counts), plus a scope it cut that led the sweep, which had the whole

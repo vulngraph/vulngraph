@@ -212,11 +212,12 @@ func (c *Collector) Join(ctx context.Context, _ map[string]string, parts []colle
 // reported, no part was cut and the repository listing was whole: each claim
 // retires whatever stored row its listing no longer returns, so it may only
 // rest on every repository's part.
-func (c *Collector) join(_ context.Context, parts []collect.Part, unread []string) (collect.Result, error) {
+func (c *Collector) join(ctx context.Context, parts []collect.Part, unread []string) (collect.Result, error) {
 	res := collect.MergeParts(parts)
 	res.Assets = dedupeAssets(res.Assets)
 	if len(unread) > 0 {
-		res.Partial, res.BudgetOnly = true, false
+		budgetOnly := collect.BudgetCutUnits(ctx) && (!res.Partial || res.BudgetOnly)
+		res.Partial, res.BudgetOnly = true, budgetOnly
 		res.PartialReasons = append(res.PartialReasons, fmt.Sprintf("scope units did not report; unread: %s", scopeNames(unread)))
 		res.UnreadScopes = append(res.UnreadScopes, unread...)
 		res.ReadScopes = slices.DeleteFunc(res.ReadScopes, func(s string) bool { return slices.Contains(unread, s) })

@@ -315,7 +315,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories)
+	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories).WithAWSAccounts(connectorSvc)
 	// An admin answer names what it leaves out with the identity census's numbers.
 	exploreOpts := []explore.Option{explore.WithAddressReader(chRepo), explore.WithAdminCensus(identityAdminCensus{identitySvc})}
 	if llmClient != nil {

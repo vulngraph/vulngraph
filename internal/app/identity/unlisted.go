@@ -36,7 +36,7 @@ func markUnlisted(roles []Role) {
 // unreadRoleAccounts lists, sorted, the AWS accounts swept within StaleAfter
 // whose role listing their recent sweeps did not read in full: no role of the
 // account came from a complete listing, or the newest one trails the
-// account's newest sweep (swept, its aws_account_settings sighting) by more
+// account's newest sweep (swept, its account or region settings sighting) by more
 // than UnlistedGrace. Such an account's roles are missing or from an older
 // listing, so a role count over it is a floor. An account no longer swept is
 // left to the staleness report.

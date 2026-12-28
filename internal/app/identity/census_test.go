@@ -467,6 +467,20 @@ type fakeRepo struct {
 	calls int
 }
 
+type censusAWSAccounts map[string]string
+
+func (a censusAWSAccounts) AccountsByConnector(context.Context) (map[string]string, error) {
+	return a, nil
+}
+
+func TestCensus_FirstSweepWithoutGlobalServices(t *testing.T) {
+	svc := NewService(&fakeRepo{}).WithAWSAccounts(censusAWSAccounts{"connector": "123456789012"})
+	c, err := svc.Census(context.Background())
+	require.NoError(t, err)
+	require.False(t, c.Roles.RolesKnown)
+	require.Equal(t, []string{"123456789012"}, c.Roles.AccountsUnread)
+}
+
 func (f *fakeRepo) censusInput(context.Context, time.Time) (censusInput, error) {
 	f.calls++
 	if f.err != nil {

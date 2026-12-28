@@ -140,6 +140,7 @@ func TestDeliveredProviderScopes_GuardDutyAndDefender(t *testing.T) {
 	gdWhole.Count = 1
 	defender := collect.ScopeEnumeration{Scope: "sub-1/" + collect.DefenderAlertsFamily, Types: []string{collect.DefenderAlertType}, Count: 2}
 	res := collect.Result{
+		ReadScopes:            []string{"eu-west-1", "us-east-1", "sub-1"},
 		CompletedEnumerations: []collect.ScopeEnumeration{gdShort, gdWhole, defender},
 		Findings: []finding.Finding{
 			gdStored("delivered", "eu-west-1", "threat", "conn-a"),
@@ -151,8 +152,13 @@ func TestDeliveredProviderScopes_GuardDutyAndDefender(t *testing.T) {
 		},
 	}
 	metrics := obs.New()
-	scopes := deliveredProviderScopes(context.Background(), metrics, "conn-a", res)
+	scopes := deliveredProviderScopes(context.Background(), metrics, "conn-a", &res)
 	require.Equal(t, []collect.ScopeEnumeration{gdWhole}, scopes)
+	require.True(t, res.Partial)
+	require.False(t, res.BudgetOnly)
+	require.Equal(t, []string{"us-east-1"}, res.ReadScopes)
+	require.ElementsMatch(t, []string{"eu-west-1", "sub-1"}, res.UnreadScopes)
+	require.Len(t, res.PartialReasons, 2)
 	families, err := metrics.Registry().Gather()
 	require.NoError(t, err)
 	var mismatches float64
@@ -178,7 +184,7 @@ func TestDeliveredProviderScopes_GuardDutyAndDefender(t *testing.T) {
 	gdShort.Count, defender.Count = 0, 0
 	res.CompletedEnumerations = []collect.ScopeEnumeration{gdShort, defender}
 	res.Findings = nil
-	scopes = deliveredProviderScopes(context.Background(), nil, "conn-a", res)
+	scopes = deliveredProviderScopes(context.Background(), nil, "conn-a", &res)
 	require.Len(t, scopes, 2)
 	clean := &fakeProviderReconciler{stored: svc.stored}
 	reconcileGuardDutyFindings(context.Background(), clean, "conn-a", scopes, nil)

@@ -142,8 +142,8 @@ func pkgFinding(check, purl string) finding.Finding {
 const rekeyCheck = "CVE-2026-0001"
 
 // A Debian 12 image rescanned after the re-key records its finding on the
-// release-scoped purl. Before it is recorded (and can alert), the old
-// finding's suppression, note and verdict are on it and its first detection
+// release-scoped purl. Before it can alert, the old finding's suppression,
+// note and verdict are on it and its first detection
 // is the old one's; a second scan carries nothing again.
 func TestImageVulnWorker_CarriesHumanStateToTheRekeyedFinding(t *testing.T) {
 	old := pkgFinding(rekeyCheck, legacyBrotli)
@@ -171,6 +171,20 @@ func TestImageVulnWorker_CarriesHumanStateToTheRekeyedFinding(t *testing.T) {
 		"a re-observation keeps the seeded age")
 }
 
+func TestImageVulnWorker_FailedRecordDoesNotSupersede(t *testing.T) {
+	old := pkgFinding(rekeyCheck, legacyBrotli)
+	fresh := pkgFinding(rekeyCheck, qualifiedBrotli)
+	store := &fakeFindingStore{list: []finding.Finding{old}, recordErr: errors.New("clickhouse unavailable")}
+	carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
+	images := &fakeImageStore{imgs: []asset.Asset{{ID: "image/sha256:aaa", Type: "container_image", Metadata: map[string]string{"image_id": "sha256:aaa", "image_ref": "registry.example/app:1"}}}}
+	scanner := &fakeImageScanner{byDigest: map[string]imagevuln.Result{"sha256:aaa": {Findings: []finding.Finding{fresh}}}}
+	w := &ImageVulnWorker{scanner: scanner, images: images, assets: &fakeIngester{}, findings: store,
+		rekey: rekeyCarry{carrier: carrier, findings: store}}
+	_ = w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{})
+	require.Empty(t, carrier.recorded)
+	require.Empty(t, carrier.state[fresh.ID])
+}
+
 // One node two releases shared splits into one finding per release, and each
 // inherits the state. A predecessor that was never recorded carries nothing:
 // no state is invented, and the new finding is marked so it is never looked
@@ -185,7 +199,7 @@ func TestRekeyCarry_SplitNodeAndUnknownPredecessor(t *testing.T) {
 	carrier := newFakeSupersessionStore(map[string]map[string]string{old.ID: humanState()})
 	c := rekeyCarry{carrier: carrier, findings: reads}
 
-	c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language})
+	c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language})()
 	require.Equal(t, humanState(), carrier.state[deb12.ID])
 	require.Equal(t, humanState(), carrier.state[deb11.ID])
 	require.Empty(t, carrier.state[orphan.ID], "no predecessor was recorded: nothing to carry")
@@ -193,7 +207,7 @@ func TestRekeyCarry_SplitNodeAndUnknownPredecessor(t *testing.T) {
 	require.True(t, carrier.checked[orphan.ID])
 	require.Equal(t, 1, reads.calls)
 
-	c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language})
+	c.carry(context.Background(), []finding.Finding{deb12, deb11, orphan, language})()
 	require.Equal(t, 1, reads.calls, "carried and marked findings cost no predecessor read")
 }
 
@@ -219,12 +233,12 @@ func TestRekeyCarry_FailureDoesNotBlockTheRecord(t *testing.T) {
 	require.Empty(t, carrier.supersededBy(old.ID))
 
 	delete(carrier.failNew, fresh.ID)
-	rekeyCarry{carrier: carrier, findings: store}.carry(context.Background(), []finding.Finding{fresh})
+	rekeyCarry{carrier: carrier, findings: store}.carry(context.Background(), []finding.Finding{fresh})()
 	require.Equal(t, humanState(), carrier.state[fresh.ID], "the next record carries it")
 
 	carrier.lookupErr = errors.New("postgres unavailable")
-	rekeyCarry{carrier: carrier, findings: store}.carry(context.Background(), []finding.Finding{fresh})
-	require.NotPanics(t, func() { rekeyCarry{}.carry(context.Background(), []finding.Finding{fresh}) }, "unwired carries nothing")
+	rekeyCarry{carrier: carrier, findings: store}.carry(context.Background(), []finding.Finding{fresh})()
+	require.NotPanics(t, func() { rekeyCarry{}.carry(context.Background(), []finding.Finding{fresh})() }, "unwired carries nothing")
 }
 
 type fakeRekeyMetrics struct{ counts map[string]int }

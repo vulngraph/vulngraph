@@ -58,6 +58,7 @@ type CostAnomaly struct {
 type SnapshotCount struct {
 	Rows            int
 	LastCollectedAt time.Time
+	LatestPeriod    time.Time
 }
 
 // SpendSummary is AWS spend as Cost Explorer reported it, on the collected

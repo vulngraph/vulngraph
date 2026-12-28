@@ -240,10 +240,11 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 	}
 	for start := 0; start < len(found); start += vmVulnRecordBatch {
 		batch := found[start:min(start+vmVulnRecordBatch, len(found))]
-		w.rekey.carry(ctx, batch)
+		carry := w.rekey.carry(ctx, batch)
 		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record: %w", err)
 		}
+		carry()
 	}
 	if len(found) > 0 {
 		enqueueEnrich(ctx, found)

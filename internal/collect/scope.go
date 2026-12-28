@@ -39,6 +39,18 @@ type ScopedCollector interface {
 	Join(ctx context.Context, cfg map[string]string, parts []Part, unread []string) (Result, error)
 }
 
+type budgetCutUnitsKey struct{}
+
+// WithBudgetCutUnits tells Join that every unreported unit was cut by the run's budget.
+func WithBudgetCutUnits(ctx context.Context) context.Context {
+	return context.WithValue(ctx, budgetCutUnitsKey{}, true)
+}
+
+func BudgetCutUnits(ctx context.Context) bool {
+	cut, _ := ctx.Value(budgetCutUnitsKey{}).(bool)
+	return cut
+}
+
 // Part is what one unit of a split sweep read: its scopes, the Result they
 // prove on their own, and the collector's own state for Join (Carry), which
 // only the collector reads. A Part is spooled between jobs as JSON, so every
@@ -92,6 +104,7 @@ func MergeParts(parts []Part) Result {
 		}
 		out.UnreadScopes = append(out.UnreadScopes, r.UnreadScopes...)
 		out.UnreachableScopes = append(out.UnreachableScopes, r.UnreachableScopes...)
+		out.UnreachableReasons = append(out.UnreachableReasons, r.UnreachableReasons...)
 		out.ReadScopes = append(out.ReadScopes, r.ReadScopes...)
 		for scope, d := range r.ScopeDurations {
 			if out.ScopeDurations == nil {

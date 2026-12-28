@@ -321,7 +321,9 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 					if err != nil {
 						return nil, fmt.Errorf("list_connectors: %w", err)
 					}
-					result["org_accounts"] = accts
+					for key, value := range accts {
+						result[key] = value
+					}
 				}
 				return result, nil
 			},

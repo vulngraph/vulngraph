@@ -115,10 +115,11 @@ func (w *DistroAdvisoryWorker) Work(ctx context.Context, _ *river.Job[RefreshDis
 
 	for start := 0; start < len(found); start += distroAdvisoryRecordBatch {
 		batch := found[start:min(start+distroAdvisoryRecordBatch, len(found))]
-		w.rekey.carry(ctx, batch)
+		carry := w.rekey.carry(ctx, batch)
 		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record findings: %w", err)
 		}
+		carry()
 	}
 	if len(found) > 0 {
 		enqueueEnrich(ctx, found)

@@ -1791,15 +1791,16 @@ export function useTestKubernetesConnector() {
 // useDecisionsInfinite's filter: it is part of queryKey, so switching it
 // mounts a fresh query instead of re-filtering whatever page happened to
 // already be loaded under the old key.
-// The key is the request: no class and an empty class send the same URL, so
-// they share one cache entry (Decisions asks for both and fetched it twice).
-export function useQueue(actionClass?: string) {
+// The key is the request: no class and an empty class share a cache entry;
+// each scan cursor has its own response.
+export function useQueue(actionClass?: string, scanCursor = "") {
   const cls = actionClass ?? "";
   return useQuery({
-    queryKey: ["queue", "list", cls],
+    queryKey: ["queue", "list", cls, scanCursor],
     queryFn: () => {
       const params = new URLSearchParams();
       if (cls) params.set("action_class", cls);
+      if (scanCursor) params.set("scan_cursor", scanCursor);
       const qs = params.toString();
       return api.get<Queue>(`/api/queue${qs ? `?${qs}` : ""}`);
     },

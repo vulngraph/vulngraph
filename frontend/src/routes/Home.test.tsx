@@ -504,6 +504,13 @@ test("Home says newly exposed is unknown when the exposure read fails", async ()
   expect(await screen.findByText("newly exposed: unknown")).toBeInTheDocument();
 });
 
+test.each([false, true])("Home distinguishes an incomplete exposure window from an empty complete window (complete=%s)", async (complete) => {
+  server.use(http.get("/api/drift/view", () => HttpResponse.json(exposedView([], complete))), ...baseHandlers());
+  renderApp("/");
+  expect(await screen.findByText(complete ? "nothing newly exposed" : "newly exposed: unknown (window incomplete)")).toBeInTheDocument();
+  if (!complete) expect(screen.queryByText("nothing newly exposed")).not.toBeInTheDocument();
+});
+
 // A capped feed of first sightings holds none of the changes; Recent changes
 // ranks the changes' own read, so the worst change still leads.
 test("Home's Recent changes show a change the capped feed left out", async () => {

@@ -214,7 +214,7 @@ export function Home() {
           newlyExposed > 0 && `${fmt(newlyExposed)}${exposedFloor} newly exposed`,
           firstSeenExposed > 0 && `${fmt(firstSeenExposed)}${exposedFloor} first seen with a public IP`,
         ].filter(Boolean).join(" · ")
-      : "nothing newly exposed";
+      : exposedView.data.complete ? "nothing newly exposed" : "newly exposed: unknown (window incomplete)";
 
   // Graph size — feeds the footer's Correlate segment. Counts from a graph
   // that is not ready (never built, rebuilding) are not its size.

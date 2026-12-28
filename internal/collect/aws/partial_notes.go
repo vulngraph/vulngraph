@@ -31,7 +31,7 @@ type partialCause struct{ what, class string }
 //
 // It also decides collect.Result.BudgetOnly: budget holds the reasons a budget
 // alone explains (budgetReason), and other is set by a read that failed for
-// anything but a budget (budgetCut).
+// anything but a budget or throttle.
 //
 // notOffered holds the reads the sweep left out as not offered where it looked
 // (noteNotOffered), for collect.Result.NotOffered.
@@ -73,18 +73,25 @@ func notePartial(ctx context.Context, scope, what, class string) {
 	c := partialCause{what: what, class: class}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.other = n.other || !n.budgetCut(ctx)
+	n.other = n.other || !n.budgetCut(ctx, class)
 	if !slices.Contains(n.scopes[c], scope) {
 		n.scopes[c] = append(n.scopes[c], scope)
 	}
 }
 
-// budgetCut reports whether a read that failed under ctx was cut by a budget:
-// the sweep's own context ended (the collection deadline, or a cancellation,
-// which fails the sync anyway), or ctx is global services' share of the
-// budget and that share ran out (errGlobalServicesShare). A read that failed
-// with the sweep still live, on its own timeout among others, is a gap.
-func (n *partialNotes) budgetCut(ctx context.Context) bool {
+// budgetCut distinguishes rate limits and budget cancellations from other
+// failures, even when those failures are reported after the budget ended.
+func (n *partialNotes) budgetCut(ctx context.Context, class string) bool {
+	// Some callers prefix errorClass with the AWS operation.
+	if op, rest, ok := strings.Cut(class, " "); ok && strings.Contains(op, ":") && op != "throttled:" {
+		class = rest
+	}
+	if strings.HasPrefix(class, "throttled by AWS (") || strings.HasPrefix(class, "throttled: ") {
+		return true
+	}
+	if class != "timed out" && class != "cancelled" {
+		return false
+	}
 	return n.sweep.Err() != nil || errors.Is(context.Cause(ctx), errGlobalServicesShare)
 }
 
@@ -102,8 +109,8 @@ func budgetReason(ctx context.Context, result *collect.Result, reason string) {
 
 // apply puts the noted causes in result's PartialReasons, one per cause with
 // the scopes it hit, and sets BudgetOnly when every cause is a budget: no read
-// failed while the sweep was live, and every reason already in result came
-// from budgetReason. Only a partial result carries reasons.
+// failed for anything else, and every reason already in result came from
+// budgetReason. Only a partial result carries reasons.
 func (n *partialNotes) apply(result *collect.Result) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

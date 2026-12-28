@@ -13493,7 +13493,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestPartialNotes_BudgetOnly", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/partial_notes.go",
-		Old:  "\tn.other = n.other || !n.budgetCut(ctx)\n",
+		Old:  "\tn.other = n.other || !n.budgetCut(ctx, class)\n",
 		New:  "",
 		Why:  "an AWS read denied while the sweep was live counts as the budget, so a permission gap shows amber in progress",
 	},

@@ -99,10 +99,7 @@ func TestPartialNotes_Apply(t *testing.T) {
 	})
 }
 
-// BudgetOnly: a sweep is a budget only when every cause is one. A read that
-// failed while the sweep was live, or a reason no budget helper added, is a
-// gap; one that failed after the sweep's deadline, or at global services'
-// share, is the budget.
+// BudgetOnly: every cause must be a throttle or a budget cut.
 func TestPartialNotes_BudgetOnly(t *testing.T) {
 	sweep := func(t *testing.T, fn func(sweepCtx context.Context, cutSweep func(), result *collect.Result)) collect.Result {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -132,6 +129,33 @@ func TestPartialNotes_BudgetOnly(t *testing.T) {
 			cancel(errGlobalServicesShare)
 			notePartial(share, "", "iam", "timed out")
 		}, true},
+		{"AWS throttles and SDK quotas", func(ctx context.Context, _ func(), _ *collect.Result) {
+			for _, err := range []error{
+				&smithy.GenericAPIError{Code: "RequestLimitExceeded"},
+				&smithy.GenericAPIError{Code: "ThrottlingException"},
+				&smithy.GenericAPIError{Code: "TooManyRequestsException"},
+				ratelimit.QuotaExceededError{Available: 0, Requested: 5},
+				collect.ErrRateBudget,
+			} {
+				notePartial(ctx, "r", "service", errorClass(err))
+			}
+			notePartial(ctx, "r", "eks node groups", "eks:ListNodegroups "+errorClass(&smithy.GenericAPIError{Code: "Throttling"}))
+		}, true},
+		{"a throttle beside a permission gap", func(ctx context.Context, _ func(), _ *collect.Result) {
+			notePartial(ctx, "r", "lambda", errorClass(&smithy.GenericAPIError{Code: "ThrottlingException"}))
+			notePartial(ctx, "r", "iam", errorClass(&smithy.GenericAPIError{Code: "AccessDeniedException"}))
+		}, false},
+		{"a throttle beside another failure", func(ctx context.Context, _ func(), _ *collect.Result) {
+			notePartial(ctx, "r", "lambda", errorClass(&smithy.GenericAPIError{Code: "RequestLimitExceeded"}))
+			notePartial(ctx, "r", "iam", errorClass(errors.New("boom")))
+		}, false},
+		{"a permission gap reported after the budget ended", func(ctx context.Context, cutSweep func(), _ *collect.Result) {
+			cutSweep()
+			notePartial(ctx, "r", "iam", errorClass(&smithy.GenericAPIError{Code: "AccessDeniedException"}))
+		}, false},
+		{"a live sweep's own per-call timeout is a gap", func(ctx context.Context, _ func(), _ *collect.Result) {
+			notePartial(ctx, "r", "iam", errorClass(context.DeadlineExceeded))
+		}, false},
 		{"a read that failed while the sweep was live", func(ctx context.Context, _ func(), _ *collect.Result) {
 			notePartial(ctx, "eu-west-1", "lambda", "access denied")
 		}, false},

@@ -125,6 +125,18 @@ func TestConformance_AWSFaults(t *testing.T) {
 	k.faulty.Set()
 }
 
+func TestCollect_IAMGlobalShareTimeoutIsBudget(t *testing.T) {
+	k := newAWSConformance(t, "us-east-1")
+	k.faulty.Set(conformance.Fault{Class: conformance.Timeout, Op: conformance.OpIAMRoles})
+	res := k.collect(t, 2*time.Second)
+	require.Positive(t, k.faulty.Hits(conformance.Timeout))
+	require.True(t, res.Partial)
+	require.True(t, res.BudgetOnly, "%q", res.PartialReasons)
+	require.Contains(t, res.UnreadScopes, globalServicesScope)
+	require.Empty(t, claimed(res, "global/iam:roles"))
+	require.Contains(t, strings.Join(res.PartialReasons, "; "), "iam not fully read (global): timed out")
+}
+
 // A region the collector's network cannot reach is read nowhere: nothing in
 // it is claimed, and it is a budget, not a gap (collect.Result.BudgetOnly).
 func TestConformance_AWSUnreachableRegion(t *testing.T) {

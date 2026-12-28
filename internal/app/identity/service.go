@@ -74,7 +74,7 @@ func (s *Service) Census(ctx context.Context) (Census, error) {
 		}
 		for _, account := range accounts {
 			if account != "" {
-				if _, ok := in.AccountSweeps[account]; !ok {
+				if prev, ok := in.AccountSweeps[account]; !ok || IsStale(prev, now) {
 					in.AccountSweeps[account] = now
 				}
 			}

@@ -54,23 +54,27 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 	}
 	var out []collect.ScopeEnumeration
 	var unread []string
+	var mismatchedSources []string
 	for _, se := range res.CompletedEnumerations {
 		scope, family, ok := strings.Cut(se.Scope, "/")
 		if !ok || scope == "" {
 			continue
 		}
 		var delivered int
+		var src string
 		switch family {
 		case collect.GuardDutyFindingsFamily:
 			if !slices.Contains(se.Types, collect.GuardDutyFindingType) {
 				continue
 			}
 			delivered = len(guardDuty[scope])
+			src = guardDutySource
 		case collect.DefenderAlertsFamily:
 			if !slices.Contains(se.Types, collect.DefenderAlertType) {
 				continue
 			}
 			delivered = len(defender)
+			src = defenderSource
 		default:
 			continue
 		}
@@ -86,11 +90,19 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 				res.UnreadScopes = append(res.UnreadScopes, scope)
 			}
 			unread = append(unread, scope)
+			if !slices.Contains(mismatchedSources, src) {
+				mismatchedSources = append(mismatchedSources, src)
+			}
 			continue
 		}
 		out = append(out, se)
 	}
 	res.DropCompleteIn(unread)
+	if len(mismatchedSources) > 0 {
+		res.ClosedFindings = slices.DeleteFunc(res.ClosedFindings, func(c collect.FindingClosure) bool {
+			return slices.Contains(mismatchedSources, c.Source)
+		})
+	}
 	return out
 }
 

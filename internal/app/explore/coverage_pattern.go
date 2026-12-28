@@ -106,6 +106,30 @@ var (
 	nodeLabel     = regexp.MustCompile(`[:|]\s*:?\s*([A-Za-z_]\w*)`)
 )
 
+func skipWSAndComments(s string) string {
+	for len(s) > 0 {
+		switch {
+		case s[0] == ' ' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n':
+			s = s[1:]
+		case strings.HasPrefix(s, "//"):
+			end := strings.IndexByte(s, '\n')
+			if end < 0 {
+				return ""
+			}
+			s = s[end+1:]
+		case strings.HasPrefix(s, "/*"):
+			end := strings.Index(s[2:], "*/")
+			if end < 0 {
+				return ""
+			}
+			s = s[end+4:]
+		default:
+			return s
+		}
+	}
+	return ""
+}
+
 // Normalize only quoted variables in node patterns and property accesses.
 // Strings and quoted property names must retain their original meaning.
 func normalizeQuotedVariables(text string) string {
@@ -115,24 +139,24 @@ func normalizeQuotedVariables(text string) string {
 		case strings.HasPrefix(text[i:], "//"):
 			end := strings.IndexByte(text[i:], '\n')
 			if end < 0 {
-				b.WriteString(text[i:])
+				b.WriteByte(' ')
 				return b.String()
 			}
-			b.WriteString(text[i : i+end])
+			b.WriteByte(' ')
 			i += end
 		case strings.HasPrefix(text[i:], "/*"):
 			end := strings.Index(text[i+2:], "*/")
 			if end < 0 {
-				b.WriteString(text[i:])
+				b.WriteByte(' ')
 				return b.String()
 			}
 			end += i + 4
-			b.WriteString(text[i:end])
+			b.WriteByte(' ')
 			i = end
 		case text[i] == '\'' || text[i] == '"' || text[i] == '`':
 			end := i + quotedLen(text[i:])
-			before := strings.TrimRight(text[:i], " \t\r\n")
-			after := strings.TrimLeft(text[end:], " \t\r\n")
+			before := strings.TrimRight(b.String(), " \t\r\n")
+			after := skipWSAndComments(text[end:])
 			if text[i] == '`' && !strings.HasSuffix(before, ".") &&
 				(strings.HasPrefix(after, ".") || strings.HasPrefix(after, "[") || (strings.HasSuffix(before, "(") && strings.HasPrefix(after, ":"))) {
 				b.WriteString("coverage_var")

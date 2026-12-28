@@ -218,7 +218,7 @@ func (a *AWS) findings(w http.ResponseWriter, r *http.Request, req Request) {
 			return
 		}
 		parsed, err := strconv.ParseInt(id[4:], 16, 32)
-		if err != nil || parsed < 0 || parsed > 1_000_000 {
+		if err != nil || parsed < 0 {
 			http.Error(w, "invalid finding id", http.StatusBadRequest)
 			return
 		}

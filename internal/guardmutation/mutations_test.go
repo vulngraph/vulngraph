@@ -7658,8 +7658,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestImageVulnWorker_CarriesHumanStateToTheRekeyedFinding", Pkg: "./internal/jobs",
 		File: "internal/jobs/imagevuln.go",
-		Old:  "\t\tw.rekey.carry(ctx, res.Findings)\n",
-		New:  "\t\tw.rekey.carry(ctx, nil)\n",
+		Old:  "\t\tcarry := w.rekey.carry(ctx, res.Findings)\n",
+		New:  "\t\tcarry := w.rekey.carry(ctx, nil)\n",
 		Why:  "an image's re-keyed finding is recorded without its predecessor's suppression, note and verdict, and alerts as if nobody had looked",
 	},
 	{
@@ -11658,8 +11658,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestUnreachableRegionsApply", Pkg: "./internal/collect/aws",
 		File: "internal/collect/aws/region_reach.go",
-		Old:  "budgetReason(ctx, result, fmt.Sprintf(\n\t\t\"%d %s not fully read",
-		New:  "_ = append(result.PartialReasons, fmt.Sprintf(\n\t\t\"%d %s not fully read",
+		Old:  "\tbudgetReason(ctx, result, reason)\n",
+		New:  "\t_ = append(result.PartialReasons, reason)\n",
 		Why:  "an unreachable region flags the sweep partial without saying why, so the owner cannot tell an egress problem from a permission one",
 	},
 	{
@@ -19441,8 +19441,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScopeRun_RetryPendingAtTheDeadlineIsAFailure", Pkg: "./internal/jobs",
 		File: "internal/jobs/sync_scope_run.go",
-		Old:  "if u.State == unitFailed || u.Error != \"\" {",
-		New:  "if u.State == unitFailed {",
+		Old:  "if u.State == unitFailed || u.Error != \"\" || u.State == unitDone {",
+		New:  "if u.State == unitFailed || u.State == unitDone {",
 		Why:  "a unit whose read failed and was waiting on its retry at the deadline reads as a budget cut, hiding the real cause",
 	},
 	{

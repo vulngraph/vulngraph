@@ -230,7 +230,7 @@ func readLayer(layer v1.Layer) (corpus.Layer, map[string][]byte, map[string]stri
 		if err != nil {
 			return rec, nil, nil, err
 		}
-		if strings.Contains(hdr.Name, "..") || strings.ContainsRune(hdr.Name, '\\') {
+		if strings.ContainsRune(hdr.Name, '\\') || slices.Contains(strings.Split(hdr.Name, "/"), "..") {
 			continue
 		}
 		p := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")

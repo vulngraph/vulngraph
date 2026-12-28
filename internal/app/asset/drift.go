@@ -250,7 +250,7 @@ const findingsForAssets = `
 SELECT resource_id,
     count()          AS cnt,
     max(inner_score) AS max_score,
-    countIf(inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored
+    countIf(inner_score_band = '' OR inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored
 FROM (
     SELECT resource_id, id
     FROM findings
@@ -259,7 +259,7 @@ FROM (
     HAVING argMax(resolved_at, synced_at) < toDateTime('2000-01-01 00:00:00')
 ) legacy
 LEFT JOIN (
-    SELECT id, argMax(score, enriched_at) AS inner_score, max(enriched_at) AS inner_enriched_at
+    SELECT id, argMax(score, enriched_at) AS inner_score, argMax(score_band, enriched_at) AS inner_score_band, max(enriched_at) AS inner_enriched_at
     FROM finding_enrichment
     WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s))
     GROUP BY id

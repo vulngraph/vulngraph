@@ -57,6 +57,12 @@ var mutations = []Mutation{
 		Why:  "a failed KEV refresh is published as a complete feed",
 	},
 	{
+		Guard: "TestKEVWorker_FlagsEverySourceEnrichmentOnly", Pkg: "./internal/jobs",
+		File: "internal/jobs/kev.go",
+		Old:  "f.ScoreBand = \"\"", New: "f.ScoreBand = \"monitor\"",
+		Why: "a KEV-only timestamp makes an unscored or stale score appear current",
+	},
+	{
 		Guard: "TestRelationPaging_ReportsAndResumesAfterCap", Pkg: "./internal/app/note",
 		File: "internal/app/note/service.go",
 		Old:  "s.repo.ListRelationPage(ctx, relation, kind, subjectID, s.now(), after, limit+1)",
@@ -263,7 +269,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestInvestigateResource_FullFindingsWithoutCountAreLowerBound", Pkg: "./internal/app/mcp",
 		File: "internal/app/assetctx/service.go",
-		Old:  `out["findings_count_at_least"] = true`, New: `out["findings_count_at_least"] = false`,
+		Old:  `out["findings_count_at_least"], out["findings_count_at_least_reason"] = true, why`, New: `out["findings_count_at_least"], out["findings_count_at_least_reason"] = false, why`,
 		Why: "the findings count reads exact when only a page was read",
 	},
 	{

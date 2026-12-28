@@ -19,7 +19,7 @@ const sweepColdCandidatesQ = `WITH page AS (
 const sweepCandidateRowsQ = `
  SELECT f.id,argMax(f.severity,f.synced_at),argMax(f.resolved_at,f.synced_at),
  coalesce(fe.enr_at,toDateTime64(0,3)) FROM findings f
- LEFT JOIN (SELECT id,max(enriched_at) AS enr_at FROM finding_enrichment
+ LEFT JOIN (SELECT id,if(argMax(score_band,enriched_at)='',toDateTime64(0,3),max(enriched_at)) AS enr_at FROM finding_enrichment
  WHERE id IN (SELECT id FROM page) GROUP BY id) fe ON fe.id=f.id
  WHERE f.source=? AND f.id IN (SELECT id FROM page)
  GROUP BY f.id,fe.enr_at ORDER BY f.id`

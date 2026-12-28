@@ -30,3 +30,12 @@ func TestPackageRollupCountsStaleScores(t *testing.T) {
 	require.Equal(t, 48*time.Hour, StaleEnrichmentAfter)
 	require.Contains(t, rollupCountsQuery, "countIf(score_band = '' OR enr_at < now() - INTERVAL 48 HOUR)")
 }
+
+func TestKEVOnlyWritesRemainInScoringBacklog(t *testing.T) {
+	q, _, err := listKeysQuery(Filter{Unenriched: true})
+	require.NoError(t, err)
+	require.Contains(t, q, "score_band = '' OR enriched_at <")
+	for _, query := range []string{sweepEligibleKeys, sweepCandidateRowsQ} {
+		require.Contains(t, query, "if(argMax(score_band,enriched_at)='',toDateTime64(0,3),max(enriched_at)) AS enr_at")
+	}
+}

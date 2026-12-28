@@ -38,6 +38,7 @@ const rollup: PackageFindingsRollup = {
   by_severity: { critical: 2, high: 5, medium: 7 },
   known_exploited_count: 3,
   kev_known: true,
+  kev_refreshed_at: null,
   unscored_count: 0,
   max_score: 92,
   max_score_band: "page",

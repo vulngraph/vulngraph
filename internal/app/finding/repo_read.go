@@ -415,7 +415,7 @@ const summaryLatestRows = `SELECT sev,band,owner,env,mfc,safe,counted,count() FR
 // band filter on the joined enrichment (clusterBandCond), "" for none.
 const clustersLatestRows = `SELECT check_id,
  argMin(title,` + topInstanceKey + `),min(title),max(title),min(reverse(title)),max(reverse(title)),argMin(severity,` + topInstanceKey + `),source,argMin(remediation,` + topInstanceKey + `),uniqExact(remediation),` + topFindingIDExpr + `,max(score),
- argMin(score_band,` + topInstanceKey + `),count(),countIf(enriched_at < now() - INTERVAL 48 HOUR),uniqExact(resource_id),max(known_exploited),max(detected_at),
+ argMin(score_band,` + topInstanceKey + `),count(),countIf(score_band = '' OR enriched_at < now() - INTERVAL 48 HOUR),uniqExact(resource_id),max(known_exploited),max(detected_at),
  granted_by,countIf(escalation='` + EscalationProven + `'),countIf(escalation='` + EscalationUnknown + `'),count() OVER ()
  FROM (
  SELECT legacy.id AS id,legacy.check_id AS check_id,legacy.source AS source,legacy.resource_id AS resource_id,

@@ -5,7 +5,7 @@ import type { PackageFindingsRollup } from "./api";
 const rollup = (cve_gap?: string): PackageFindingsRollup => ({
   asset_id: "i-1", asset_type: "ec2_instance", packages_count: 10, packages_truncated: false, inventory_known: true,
   cve_matchable: false, cve_gap, count_at_least: true, lower_bound_reasons: ["cve_not_matchable"],
-  total: 5, by_severity: {}, known_exploited_count: 0, kev_known: true, top_suppressed_count: 0, suppressed_known: true, unscored_count: 0, max_score: 0, top: [],
+  total: 5, by_severity: {}, known_exploited_count: 0, kev_known: true, kev_refreshed_at: null, top_suppressed_count: 0, suppressed_known: true, unscored_count: 0, max_score: 0, top: [],
 });
 
 // Each package_cve_gap names its own gap: the fixes differ, so one sentence

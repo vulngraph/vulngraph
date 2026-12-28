@@ -259,7 +259,7 @@ func (r *CHRepo) SignalsByResource(ctx context.Context) (map[string]ResourceSign
 // max_score as the outer aggregate rather than the inner column.
 //
 // score/score_band come from finding_enrichment via a LEFT JOIN. The join
-// subquery aliases its own argMax outputs directly as inner_score/worst_band
+// subquery aliases its own argMax outputs as inner_score/inner_score_band
 // — the names the outer aggregation already expects — so there is no bare
 // `score`/`score_band` identifier left in this query for a future column
 // addition to collide with (the hazard mustFixCoverageBySource's comment
@@ -274,11 +274,10 @@ func (r *CHRepo) SignalsByResource(ctx context.Context) (map[string]ResourceSign
 // placeholder appears twice in the text, so the caller binds the same id
 // list twice.
 //
-// unscored counts the findings with no enrichment row (the LEFT JOIN's default
-// inner_enriched_at): never enriched, so their score 0 is no measurement.
+// unscored includes missing enrichment and scores awaiting a KEV rescore.
 const riskByResourceForIDs = `SELECT resource_id,
-		count() AS cnt, max(inner_score) AS max_score, argMax(worst_band, inner_score) AS worst_band,
-		countIf(inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored
+		count() AS cnt, max(inner_score) AS max_score, argMax(inner_score_band, inner_score) AS worst_band,
+		countIf(inner_score_band = '' OR inner_enriched_at < toDateTime64('2000-01-01 00:00:00', 3)) AS unscored
 	FROM (
 		SELECT id, resource_id
 		FROM findings
@@ -289,7 +288,7 @@ const riskByResourceForIDs = `SELECT resource_id,
 	LEFT JOIN (
 		SELECT id,
 			argMax(score, enriched_at)      AS inner_score,
-			argMax(score_band, enriched_at) AS worst_band,
+			argMax(score_band, enriched_at) AS inner_score_band,
 			max(enriched_at)                AS inner_enriched_at
 		FROM finding_enrichment
 		WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%s) AND ` + NotAlertOnlyCond + `)

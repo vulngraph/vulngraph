@@ -259,76 +259,76 @@ surfaces:
     "truth_cases[*].history": {class: exact, dimension: "collection", proposed: true}
   "GET /api/cost/anomalies":
     "items": {class: exact, dimension: "collection", proposed: true}
-    "items[*].delta_usd": {class: exact, dimension: "collection", proposed: true}
-    "items[*].latest_cost_usd": {class: exact, dimension: "collection", proposed: true}
-    "items[*].rolling_avg_usd": {class: exact, dimension: "collection", proposed: true}
+    "items[*].delta_usd": {class: exact, dimension: "collection"}
+    "items[*].latest_cost_usd": {class: exact, dimension: "collection"}
+    "items[*].rolling_avg_usd": {class: exact, dimension: "collection"}
   "GET /api/cost/opportunities":
-    "groups": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "groups[*].count": {class: exact, dimension: "collection", proposed: true}
-    "groups[*].monthly_usd": {class: exact, dimension: "collection", proposed: true}
-    "groups[*].not_priced": {class: exact, dimension: "collection", proposed: true}
-    "groups[*].priced": {class: exact, dimension: "collection", proposed: true}
-    "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "items[*].dns_records": {class: flagged, companion: "items[*].dns_records_truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "items[*].monthly_usd": {class: exact, dimension: "collection", proposed: true}
-    "items_total": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "matched_monthly_usd": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "monthly_usd": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "not_priced": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "priced": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "read_limit": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "stale": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "unassessed": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "unread_types": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection", proposed: true}
+    "groups": {class: flagged, companion: "matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "groups[*].count": {class: flagged, companion: "groups[*].monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "groups[*].monthly_usd": {class: flagged, companion: "groups[*].monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "groups[*].not_priced": {class: flagged, companion: "groups[*].monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "groups[*].priced": {class: flagged, companion: "groups[*].monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "items": {class: flagged, companion: "matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "items[*].dns_records": {class: flagged, companion: "items[*].dns_known", mode: "known", dimension: "collection"}
+    "items[*].monthly_usd": {class: exact, dimension: "collection"}
+    "items_total": {class: flagged, companion: "matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "matched_monthly_usd": {class: flagged, companion: "matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "monthly_usd": {class: flagged, companion: "monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "not_priced": {class: flagged, companion: "monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "priced": {class: flagged, companion: "monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "read_limit": {class: exact, dimension: "collection"}
+    "stale": {class: exact, dimension: "collection"}
+    "unassessed": {class: exact, dimension: "collection"}
+    "unread_types": {class: exact, dimension: "collection"}
   "GET /api/cost/security-anomalies":
-    "accounts": {class: exact, dimension: "collection", proposed: true}
-    "accounts[*].history_days": {class: exact, dimension: "collection", proposed: true}
-    "accounts_evaluated": {class: exact, dimension: "collection", proposed: true}
-    "anomalies": {class: exact, dimension: "collection", proposed: true}
-    "anomalies[*].amount_usd": {class: exact, dimension: "collection", proposed: true}
-    "anomalies[*].baseline_days": {class: exact, dimension: "collection", proposed: true}
-    "anomalies[*].baseline_usd": {class: exact, dimension: "collection", proposed: true}
-    "anomalies[*].usage_qty": {class: exact, dimension: "collection", proposed: true}
-    "anomalies[*].usage_types": {class: exact, dimension: "collection", proposed: true}
-    "connectors": {class: exact, dimension: "collection", proposed: true}
-    "not_covered": {class: exact, dimension: "collection", proposed: true}
-    "org_regions": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.allowed_regions": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.eval_days": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.instance_classes": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.min_baseline_days": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.min_daily_usd": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.spike_multiple": {class: exact, dimension: "collection", proposed: true}
+    "accounts": {class: exact, dimension: "collection"}
+    "accounts[*].history_days": {class: exact, dimension: "collection"}
+    "accounts_evaluated": {class: exact, dimension: "collection"}
+    "anomalies": {class: flagged, companion: "reason", mode: "unknown_reason", dimension: "collection"}
+    "anomalies[*].amount_usd": {class: flagged, companion: "anomalies[*].provisional", mode: "lower_bound", dimension: "collection"}
+    "anomalies[*].baseline_days": {class: exact, dimension: "collection"}
+    "anomalies[*].baseline_usd": {class: flagged, companion: "anomalies[*].baseline_known", mode: "known", dimension: "collection"}
+    "anomalies[*].usage_qty": {class: flagged, companion: "anomalies[*].provisional", mode: "lower_bound", dimension: "collection"}
+    "anomalies[*].usage_types": {class: exact, dimension: "collection"}
+    "connectors": {class: exact, dimension: "collection"}
+    "not_covered": {class: exact, dimension: "collection"}
+    "org_regions": {class: flagged, companion: "region_rules.reason", mode: "unknown_reason", dimension: "collection"}
+    "thresholds.allowed_regions": {class: exact, dimension: "collection"}
+    "thresholds.eval_days": {class: exact, dimension: "collection"}
+    "thresholds.instance_classes": {class: exact, dimension: "collection"}
+    "thresholds.min_baseline_days": {class: exact, dimension: "collection"}
+    "thresholds.min_daily_usd": {class: exact, dimension: "collection"}
+    "thresholds.spike_multiple": {class: exact, dimension: "collection"}
   "GET /api/cost/snapshots":
-    "items": {class: exact, dimension: "collection", proposed: true}
-    "items[*].cost_usd": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: exact, dimension: "collection"}
+    "items[*].cost_usd": {class: exact, dimension: "collection"}
   "GET /api/cost/status":
-    "connectors": {class: exact, dimension: "collection", proposed: true}
-    "connectors[*].snapshots_stored": {class: exact, dimension: "collection", proposed: true}
-    "snapshots_total": {class: exact, dimension: "collection", proposed: true}
+    "connectors": {class: exact, dimension: "collection"}
+    "connectors[*].snapshots_stored": {class: exact, dimension: "collection"}
+    "snapshots_total": {class: exact, dimension: "collection"}
   "GET /api/cost/summary":
-    "accounts": {class: exact, dimension: "collection", proposed: true}
-    "accounts[*].connector_ids": {class: exact, dimension: "collection", proposed: true}
-    "accounts[*].cost_usd": {class: exact, dimension: "collection", proposed: true}
-    "accounts[*].days_reported": {class: exact, dimension: "collection", proposed: true}
-    "accounts_billed": {class: exact, dimension: "collection", proposed: true}
-    "connectors": {class: exact, dimension: "collection", proposed: true}
-    "connectors[*].accounts": {class: exact, dimension: "collection", proposed: true}
-    "connectors_not_priced": {class: exact, dimension: "collection", proposed: true}
-    "connectors_reporting": {class: exact, dimension: "collection", proposed: true}
-    "connectors_stale": {class: exact, dimension: "collection", proposed: true}
-    "connectors_total": {class: exact, dimension: "collection", proposed: true}
-    "daily": {class: exact, dimension: "collection", proposed: true}
-    "daily[*].accounts_reporting": {class: exact, dimension: "collection", proposed: true}
-    "daily[*].cost_usd": {class: exact, dimension: "collection", proposed: true}
-    "services": {class: exact, dimension: "collection", proposed: true}
-    "services[*].cost_usd": {class: exact, dimension: "collection", proposed: true}
-    "services[*].last_7d_usd": {class: exact, dimension: "collection", proposed: true}
-    "services[*].prior_7d_usd": {class: exact, dimension: "collection", proposed: true}
-    "total_usd": {class: exact, dimension: "collection", proposed: true}
-    "week.last_7d_usd": {class: exact, dimension: "collection", proposed: true}
-    "week.prior_7d_usd": {class: exact, dimension: "collection", proposed: true}
-    "window_days": {class: exact, dimension: "collection", proposed: true}
+    "accounts": {class: flagged, companion: "collected", mode: "known", dimension: "collection"}
+    "accounts[*].connector_ids": {class: exact, dimension: "collection"}
+    "accounts[*].cost_usd": {class: exact, dimension: "collection"}
+    "accounts[*].days_reported": {class: exact, dimension: "collection"}
+    "accounts_billed": {class: flagged, companion: "collected", mode: "known", dimension: "collection"}
+    "connectors": {class: exact, dimension: "collection"}
+    "connectors[*].accounts": {class: flagged, companion: "connectors[*].priced", mode: "known", dimension: "collection"}
+    "connectors_not_priced": {class: exact, dimension: "collection"}
+    "connectors_reporting": {class: exact, dimension: "collection"}
+    "connectors_stale": {class: exact, dimension: "collection"}
+    "connectors_total": {class: exact, dimension: "collection"}
+    "daily": {class: flagged, companion: "collected", mode: "known", dimension: "collection"}
+    "daily[*].accounts_reporting": {class: exact, dimension: "collection"}
+    "daily[*].cost_usd": {class: flagged, companion: "daily[*].provisional", mode: "lower_bound", dimension: "collection"}
+    "services": {class: flagged, companion: "collected", mode: "known", dimension: "collection"}
+    "services[*].cost_usd": {class: exact, dimension: "collection"}
+    "services[*].last_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
+    "services[*].prior_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
+    "total_usd": {class: flagged, companion: "collected", mode: "known", dimension: "collection"}
+    "week.last_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
+    "week.prior_7d_usd": {class: flagged, companion: "week.known", mode: "known", dimension: "collection"}
+    "window_days": {class: exact, dimension: "collection"}
   "GET /api/decisions":
     "items": {class: exact, dimension: "collection", proposed: true}
   "GET /api/decisions/summary":
@@ -618,30 +618,30 @@ surfaces:
     "[*].allowed_tools": {class: exact, dimension: "collection", proposed: true}
   "GET /api/llm/usage":
     "background_spent_usd": {class: exact, dimension: "collection", proposed: true}
-    "default_price_used_for_models": {class: exact, dimension: "collection", proposed: true}
-    "default_priced_usd": {class: exact, dimension: "collection", proposed: true}
-    "interactive_budget_usd": {class: exact, dimension: "collection", proposed: true}
+    "default_price_used_for_models": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
+    "default_priced_usd": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
+    "interactive_budget_usd": {class: exact, dimension: "collection"}
     "interactive_spent_usd": {class: exact, dimension: "collection", proposed: true}
-    "lines": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].cache_read_tokens": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].cache_write_tokens": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].calls": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].cost_usd": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].default_priced_calls": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].failed_calls": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].input_tokens": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].output_tokens": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].price_source_unknown_calls": {class: exact, dimension: "collection", proposed: true}
-    "lines[*].unreported_calls": {class: exact, dimension: "collection", proposed: true}
-    "monthly_budget_usd": {class: exact, dimension: "collection", proposed: true}
-    "price_source_unknown_calls": {class: exact, dimension: "collection", proposed: true}
-    "price_source_unknown_for_models": {class: exact, dimension: "collection", proposed: true}
-    "price_source_unknown_usd": {class: exact, dimension: "collection", proposed: true}
+    "lines": {class: exact, dimension: "collection"}
+    "lines[*].cache_read_tokens": {class: exact, dimension: "collection"}
+    "lines[*].cache_write_tokens": {class: exact, dimension: "collection"}
+    "lines[*].calls": {class: exact, dimension: "collection"}
+    "lines[*].cost_usd": {class: exact, dimension: "collection"}
+    "lines[*].default_priced_calls": {class: exact, dimension: "collection"}
+    "lines[*].failed_calls": {class: exact, dimension: "collection"}
+    "lines[*].input_tokens": {class: exact, dimension: "collection"}
+    "lines[*].output_tokens": {class: exact, dimension: "collection"}
+    "lines[*].price_source_unknown_calls": {class: exact, dimension: "collection"}
+    "lines[*].unreported_calls": {class: exact, dimension: "collection"}
+    "monthly_budget_usd": {class: exact, dimension: "collection"}
+    "price_source_unknown_calls": {class: exact, dimension: "collection"}
+    "price_source_unknown_for_models": {class: exact, dimension: "collection"}
+    "price_source_unknown_usd": {class: exact, dimension: "collection"}
     "spent_usd": {class: exact, dimension: "collection", proposed: true}
-    "unpriced_models": {class: exact, dimension: "collection", proposed: true}
+    "unpriced_models": {class: exact, dimension: "collection"}
     "unrecorded_usd": {class: exact, dimension: "collection", proposed: true}
-    "user_daily_budget_usd": {class: exact, dimension: "collection", proposed: true}
-    "user_monthly_budget_usd": {class: exact, dimension: "collection", proposed: true}
+    "user_daily_budget_usd": {class: exact, dimension: "collection"}
+    "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "GET /api/notes":
     "$": {class: exact, dimension: "collection", proposed: true}
     "[*].audience": {class: exact, dimension: "collection", proposed: true}
@@ -893,53 +893,53 @@ surfaces:
     "passing": {class: exact, dimension: "collection"}
     "total": {class: exact, dimension: "collection"}
   "mcp get_cost_security_anomalies":
-    "accounts": {class: exact, dimension: "collection", proposed: true}
-    "accounts_evaluated": {class: exact, dimension: "collection", proposed: true}
-    "anomalies": {class: exact, dimension: "collection", proposed: true}
-    "connectors": {class: exact, dimension: "collection", proposed: true}
-    "not_covered": {class: exact, dimension: "collection", proposed: true}
-    "org_regions": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.allowed_regions": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.eval_days": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.instance_classes": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.min_baseline_days": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.min_daily_usd": {class: exact, dimension: "collection", proposed: true}
-    "thresholds.spike_multiple": {class: exact, dimension: "collection", proposed: true}
+    "accounts": {class: exact, dimension: "collection"}
+    "accounts_evaluated": {class: exact, dimension: "collection"}
+    "anomalies": {class: flagged, companion: "reason", mode: "unknown_reason", dimension: "collection"}
+    "connectors": {class: exact, dimension: "collection"}
+    "not_covered": {class: exact, dimension: "collection"}
+    "org_regions": {class: flagged, companion: "region_rules.reason", mode: "unknown_reason", dimension: "collection"}
+    "thresholds.allowed_regions": {class: exact, dimension: "collection"}
+    "thresholds.eval_days": {class: exact, dimension: "collection"}
+    "thresholds.instance_classes": {class: exact, dimension: "collection"}
+    "thresholds.min_baseline_days": {class: exact, dimension: "collection"}
+    "thresholds.min_daily_usd": {class: exact, dimension: "collection"}
+    "thresholds.spike_multiple": {class: exact, dimension: "collection"}
   "mcp get_cost_summary":
-    "collection.connectors": {class: exact, dimension: "collection", proposed: true}
-    "collection.snapshots_total": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.by_provider.aws": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.by_type.ec2_instance": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.cost_bearing_types": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.items": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.items[*].finding_count": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.items[*].max_score": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.min_score": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.returned": {class: exact, dimension: "collection", proposed: true}
-    "cost_at_risk.total": {class: exact, dimension: "collection", proposed: true}
-    "savings.items_total": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.matched_monthly_usd": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.monthly_usd": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.not_priced": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.priced": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.read_limit": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.stale": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.unassessed": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings.unread_types": {class: flagged, companion: "savings.truncated", mode: "lower_bound", dimension: "collection", proposed: true}
-    "savings_items": {class: exact, dimension: "collection", proposed: true}
-    "spend.accounts": {class: exact, dimension: "collection", proposed: true}
-    "spend.accounts_billed": {class: exact, dimension: "collection", proposed: true}
-    "spend.connectors": {class: exact, dimension: "collection", proposed: true}
-    "spend.connectors[*].accounts": {class: exact, dimension: "collection", proposed: true}
-    "spend.connectors_not_priced": {class: exact, dimension: "collection", proposed: true}
-    "spend.connectors_reporting": {class: exact, dimension: "collection", proposed: true}
-    "spend.connectors_stale": {class: exact, dimension: "collection", proposed: true}
-    "spend.connectors_total": {class: exact, dimension: "collection", proposed: true}
-    "spend.daily": {class: exact, dimension: "collection", proposed: true}
-    "spend.services": {class: exact, dimension: "collection", proposed: true}
-    "spend.week.last_7d_usd": {class: exact, dimension: "collection", proposed: true}
-    "spend.week.prior_7d_usd": {class: exact, dimension: "collection", proposed: true}
-    "spend.window_days": {class: exact, dimension: "collection", proposed: true}
+    "collection.connectors": {class: exact, dimension: "collection"}
+    "collection.snapshots_total": {class: exact, dimension: "collection"}
+    "cost_at_risk.by_provider.aws": {class: exact, dimension: "collection"}
+    "cost_at_risk.by_type.ec2_instance": {class: exact, dimension: "collection"}
+    "cost_at_risk.cost_bearing_types": {class: exact, dimension: "collection"}
+    "cost_at_risk.items": {class: exact, dimension: "collection"}
+    "cost_at_risk.items[*].finding_count": {class: exact, dimension: "collection"}
+    "cost_at_risk.items[*].max_score": {class: exact, dimension: "collection"}
+    "cost_at_risk.min_score": {class: exact, dimension: "collection"}
+    "cost_at_risk.returned": {class: exact, dimension: "collection"}
+    "cost_at_risk.total": {class: exact, dimension: "collection"}
+    "savings.items_total": {class: flagged, companion: "savings.matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "savings.matched_monthly_usd": {class: flagged, companion: "savings.matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "savings.monthly_usd": {class: flagged, companion: "savings.monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "savings.not_priced": {class: flagged, companion: "savings.monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "savings.priced": {class: flagged, companion: "savings.monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "savings.read_limit": {class: exact, dimension: "collection"}
+    "savings.stale": {class: exact, dimension: "collection"}
+    "savings.unassessed": {class: exact, dimension: "collection"}
+    "savings.unread_types": {class: exact, dimension: "collection"}
+    "savings_items": {class: flagged, companion: "savings.matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
+    "spend.accounts": {class: flagged, companion: "spend.collected", mode: "known", dimension: "collection"}
+    "spend.accounts_billed": {class: flagged, companion: "spend.collected", mode: "known", dimension: "collection"}
+    "spend.connectors": {class: exact, dimension: "collection"}
+    "spend.connectors[*].accounts": {class: flagged, companion: "spend.connectors[*].priced", mode: "known", dimension: "collection"}
+    "spend.connectors_not_priced": {class: exact, dimension: "collection"}
+    "spend.connectors_reporting": {class: exact, dimension: "collection"}
+    "spend.connectors_stale": {class: exact, dimension: "collection"}
+    "spend.connectors_total": {class: exact, dimension: "collection"}
+    "spend.daily": {class: flagged, companion: "spend.collected", mode: "known", dimension: "collection"}
+    "spend.services": {class: flagged, companion: "spend.collected", mode: "known", dimension: "collection"}
+    "spend.week.last_7d_usd": {class: flagged, companion: "spend.week.known", mode: "known", dimension: "collection"}
+    "spend.week.prior_7d_usd": {class: flagged, companion: "spend.week.known", mode: "known", dimension: "collection"}
+    "spend.window_days": {class: exact, dimension: "collection"}
   "mcp get_decisions_summary":
     "cold_start_escalations": {class: exact, dimension: "collection", proposed: true}
     "escalated": {class: exact, dimension: "collection", proposed: true}
@@ -1149,20 +1149,20 @@ surfaces:
     "workloads.trust_only_roles": {class: exact, dimension: "collection"}
   "mcp get_llm_usage":
     "background_spent_usd": {class: exact, dimension: "collection", proposed: true}
-    "default_price_used_for_models": {class: exact, dimension: "collection", proposed: true}
-    "default_priced_usd": {class: exact, dimension: "collection", proposed: true}
-    "interactive_budget_usd": {class: exact, dimension: "collection", proposed: true}
+    "default_price_used_for_models": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
+    "default_priced_usd": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
+    "interactive_budget_usd": {class: exact, dimension: "collection"}
     "interactive_spent_usd": {class: exact, dimension: "collection", proposed: true}
-    "lines": {class: exact, dimension: "collection", proposed: true}
-    "monthly_budget_usd": {class: exact, dimension: "collection", proposed: true}
-    "price_source_unknown_calls": {class: exact, dimension: "collection", proposed: true}
-    "price_source_unknown_for_models": {class: exact, dimension: "collection", proposed: true}
-    "price_source_unknown_usd": {class: exact, dimension: "collection", proposed: true}
+    "lines": {class: exact, dimension: "collection"}
+    "monthly_budget_usd": {class: exact, dimension: "collection"}
+    "price_source_unknown_calls": {class: exact, dimension: "collection"}
+    "price_source_unknown_for_models": {class: exact, dimension: "collection"}
+    "price_source_unknown_usd": {class: exact, dimension: "collection"}
     "spent_usd": {class: exact, dimension: "collection", proposed: true}
-    "unpriced_models": {class: exact, dimension: "collection", proposed: true}
+    "unpriced_models": {class: exact, dimension: "collection"}
     "unrecorded_usd": {class: exact, dimension: "collection", proposed: true}
-    "user_daily_budget_usd": {class: exact, dimension: "collection", proposed: true}
-    "user_monthly_budget_usd": {class: exact, dimension: "collection", proposed: true}
+    "user_daily_budget_usd": {class: exact, dimension: "collection"}
+    "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "mcp get_note_gaps":
     "gaps": {class: exact, dimension: "collection", proposed: true}
     "min_credentials": {class: exact, dimension: "collection", proposed: true}

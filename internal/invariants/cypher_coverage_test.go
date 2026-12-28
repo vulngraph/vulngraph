@@ -32,7 +32,7 @@ func TestQ_CypherCoverageWarnsOnEveryLabelAndComparison(t *testing.T) {
 		// A type the load rule always keeps, or a sentinel the graph seeds,
 		// is never short of the inventory.
 		types = slices.DeleteFunc(slices.Clone(types), func(t string) bool {
-			return strings.Contains(graphschema.LoadRule, t) || graphschema.IsSentinelNodeType(t)
+			return strings.Contains(graphschema.LoadRule(), t) || graphschema.IsSentinelNodeType(t)
 		})
 		if len(types) == 0 {
 			continue
@@ -78,6 +78,10 @@ type oneType struct{ typ string }
 
 func (o oneType) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{o.typ: 5}}, nil
+}
+
+func (oneType) ClusterCoverage(context.Context) (asset.ClusterCoverageReport, error) {
+	return asset.ClusterCoverageReport{}, nil
 }
 
 // zeroGraph holds no node of any type.

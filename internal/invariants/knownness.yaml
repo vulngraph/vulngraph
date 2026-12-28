@@ -237,7 +237,7 @@ surfaces:
     "$": {class: exact, dimension: "collection"}
     "[*].excluded_regions": {class: exact, dimension: "collection"}
     "[*].not_offered": {class: exact, dimension: "collection"}
-    "[*].scope_reads": {class: exact, dimension: "collection", proposed: true}
+    "[*].scope_reads": {class: flagged, companion: "[*].scope_reads_unknown", mode: "inverted_bool", dimension: "collection"}
     "[*].scope_reads_total": {class: flagged, companion: "[*].scope_reads_unknown", mode: "inverted_bool", dimension: "collection"}
     "[*].unreachable_regions": {class: exact, dimension: "collection"}
   "GET /api/connectors/{id}/disk-scan":
@@ -506,12 +506,12 @@ surfaces:
     "reasoning.cove_concerns": {class: exact, dimension: "collection"}
     "reasoning.effective_n": {class: exact, dimension: "collection"}
     "reasoning.sample_count": {class: exact, dimension: "collection"}
-    "repository_lineage.repositories_observed": {class: exact, dimension: "collection", proposed: true}
+    "repository_lineage.repositories_observed": {class: flagged, companion: "repository_lineage.repo_read", mode: "enum_known", known_values: ["complete"], dimension: "collection"}
     "repository_lineage.repositories_sbom_read": {class: exact, dimension: "collection"}
     "repository_lineage.repositories_sbom_unread": {class: exact, dimension: "collection"}
     "repository_lineage.repositories_without_sbom": {class: exact, dimension: "collection"}
-    "repository_lineage.workloads_observed": {class: exact, dimension: "collection", proposed: true}
-    "repository_lineage.workloads_running": {class: exact, dimension: "collection", proposed: true}
+    "repository_lineage.workloads_observed": {class: flagged, companion: "repository_lineage.workload_read", mode: "enum_known", known_values: ["complete"], dimension: "collection"}
+    "repository_lineage.workloads_running": {class: flagged, companion: "repository_lineage.workload_read", mode: "enum_known", known_values: ["complete"], dimension: "collection"}
     "score": {class: flagged, companion: "enrichment_state", mode: "enum_known", known_values: ["enriched"], dimension: "advisory"}
     "superseded_by": {class: flagged, companion: "supersession_known", mode: "known", dimension: "collection"}
     "supersedes": {class: flagged, companion: "supersession_known", mode: "known", dimension: "collection"}

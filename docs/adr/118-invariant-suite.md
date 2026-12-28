@@ -157,10 +157,10 @@ arrives without saying how it reads when its input is missing.
 - The heuristic's proposals start as `proposed: true`. Until a reviewer confirms them, a wrong
   `exact` proposal on a degraded value is caught only where a manifest subject names that field
   in `unknown_fields`.
-- The suite does not yet cover a Kubernetes connector (both EKS clusters are the degraded case)
-  or real advisory recordings; both are later phases.
+- The suite does not yet cover a Kubernetes connector; both EKS clusters are the degraded case.
+  Recorded real advisories and image layouts are replayed offline.
 - The conformance kit covers AWS and GitHub. GCP, Azure, Kubernetes, OCI and the identity
   providers predate it and are exempt until each has a fixture; GCP is next.
-- C0's first catalogue is the heuristic's, `proposed: true` throughout: every bound is listed,
+- Most of C0's catalogue is the heuristic's, `proposed: true`: every bound is listed,
   but until a reviewer sorts them, an unseeded bound that cuts an answer is caught only as a
   proposal awaiting review.

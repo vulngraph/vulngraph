@@ -104,7 +104,7 @@ const clustersByCheck = `SELECT
 			legacy.severity        AS severity,
 			legacy.remediation     AS fix,
 			fe.score                AS score,
-			fe.enriched_at          AS enriched_at,
+			fe.enr_at               AS enriched_at,
 			fe.score_band           AS score_band,
 			fe.known_exploited      AS known_exploited,
 			legacy.detected_at      AS detected_at,
@@ -129,7 +129,7 @@ const clustersByCheck = `SELECT
 				argMax(score, enriched_at)          AS score,
 				argMax(score_band, enriched_at)     AS score_band,
 				argMax(known_exploited, enriched_at) AS known_exploited,
-				max(enriched_at) AS enriched_at
+				max(enriched_at) AS enr_at
 			FROM finding_enrichment
 			GROUP BY id
 		) fe ON legacy.id = fe.id%s

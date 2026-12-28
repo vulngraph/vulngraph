@@ -88,6 +88,7 @@ sites:
   "internal/app/enrich/sources_sso.go const ssoPermSetListLimit": {reason: unreviewed, proposed: true}
   "internal/app/executor/jit.go slice awsSessionName name[:64]": {reason: unreviewed, proposed: true}
   "internal/app/executor/service_decision.go const DecisionRunEventsLimit": {reason: unreviewed, proposed: true}
+  "internal/app/executor/service_decision.go const decisionAuditLimit": {reason: probe}
   "internal/app/explore/coverage.go slice PrunedCoverage types[:maxCoverageTypes]": {reason: unreviewed, proposed: true}
   "internal/app/explore/coverage_pattern.go slice typeTypes s[:80]": {reason: unreviewed, proposed: true}
   "internal/app/explore/dspm.go const dspmStoreLimit": {reason: unreviewed, proposed: true}
@@ -117,7 +118,6 @@ sites:
   "internal/app/graphstore/service_query.go slice Service.DeployedWorkloadExposed ids[:maxQueryItems]": {reason: unreviewed, proposed: true}
   "internal/app/graphstore/service_signal_changes.go const signalDeltaMax": {reason: unreviewed, proposed: true}
   "internal/app/identity/admins.go slice buildAdmins unconfirmed[:maxAdminPrincipals]": {reason: unreviewed, proposed: true}
-  "internal/app/identity/census.go slice buildCensus accounts[:maxStaleAccounts]": {reason: unreviewed, proposed: true}
   "internal/app/intel/triage.go slice parseTriageReply preview[:200]": {reason: unreviewed, proposed: true}
   "internal/app/kevwatch/domain.go const DefaultListLimit": {reason: unreviewed, proposed: true}
   "internal/app/kevwatch/domain.go const MaxListLimit": {reason: unreviewed, proposed: true}
@@ -142,6 +142,7 @@ sites:
   "internal/app/memory/service.go const recentLimit": {reason: unreviewed, proposed: true}
   "internal/app/note/handler.go const DefaultListLimit": {reason: unreviewed, proposed: true}
   "internal/app/note/service.go slice Service.ListClaims rows[:limit]": {reason: unreviewed, proposed: true}
+  "internal/app/note/service.go slice Service.ListRelationPage rows[:limit]": {reason: probe}
   "internal/app/note/suggest.go slice Service.Suggestions accounts[:limit]": {reason: unreviewed, proposed: true}
   "internal/app/overview/service.go slice Service.changes sorted[:MaxChangeEvents]": {reason: unreviewed, proposed: true}
   "internal/app/overview/service.go slice topCounts out[:n]": {reason: unreviewed, proposed: true}

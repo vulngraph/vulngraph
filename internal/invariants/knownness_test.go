@@ -34,6 +34,28 @@ func loadMCPSnapshot(t *testing.T) mcpSnapshot {
 	return s
 }
 
+func TestCollectionKnownnessCompanions(t *testing.T) {
+	cat, err := Load()
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		surface, path  string
+		unknown, known any
+	}{
+		{"GET /api/connectors", "[*].scope_reads", true, false},
+		{"GET /api/findings/{id}", "repository_lineage.repositories_observed", "unknown", "complete"},
+		{"GET /api/findings/{id}", "repository_lineage.workloads_observed", "truncated", "complete"},
+		{"GET /api/findings/{id}", "repository_lineage.workloads_running", "unavailable", "complete"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			c, ok := cat.Knownness.Surfaces[tc.surface][tc.path]
+			require.True(t, ok)
+			require.Equal(t, ClassFlagged, c.Class)
+			require.False(t, c.SaysMeasured(tc.unknown, true))
+			require.True(t, c.SaysMeasured(tc.known, true))
+		})
+	}
+}
+
 // K4: every numeric or array property of a 2xx GET schema, and every MCP key
 // path in the snapshot, has a knownness class; no class names a path that no
 // longer exists.

@@ -11,30 +11,6 @@
 # Q:<label> <op> (Cypher coverage).
 version: 1
 exemptions:
-  # ── found by the conformance kit (phase 3), no fix yet ──────────────────
-  - id: "CK:github unit failed 0"
-    expected_fail: new-github-join-ignores-unread
-    reason: >-
-      GitHub's Join leaves the unread units' scopes out of UnreadScopes and the sweep whole, where
-      the ScopedCollector contract says Join reads them as read nowhere. The sync's holdUnread adds
-      them after Join, so no sync retires on it today; a caller of Join without holdUnread would.
-    expires_at: "2027-02-28"
-  - id: "CK:github unit failed 1"
-    expected_fail: new-github-join-ignores-unread
-    reason: The same Join contract gap, for a repository batch.
-    expires_at: "2027-02-28"
-  - id: "CK:github unit failed 2"
-    expected_fail: new-github-join-ignores-unread
-    reason: The same Join contract gap, for the last repository batch.
-    expires_at: "2027-02-28"
-  - id: "D1:sweep8 undelivered GuardDuty findings"
-    expected_fail: new-guardduty-undelivered-findings-close
-    reason: A GuardDuty completeness claim survives a lost findings payload and closes the previously open findings as provider_closed.
-    expires_at: "2027-02-28"
-  - id: "D3:batch_dropped_repo github unread note"
-    expected_fail: new-github-unlisted-repo-note
-    reason: A repository missing from a planned batch is unread, but the partial note gives only a count and does not name it.
-    expires_at: "2027-02-28"
   # ── providers the conformance kit does not cover yet ────────────────────
   # These predate the kit; each needs a protocol fixture and a
   # conformance_test.go (docs/invariants.md, "Add a provider to the conformance kit").

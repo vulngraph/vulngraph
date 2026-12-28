@@ -275,8 +275,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// Tell admission the peak, so it does not start more large syncs than the
 	// worker can hold. A failed collection returns little or nothing, which
 	// says nothing about what the connector holds when it succeeds.
+	var providerScopes []collect.ScopeEnumeration
 	if runErr == nil {
 		worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
+		providerScopes = deliveredProviderScopes(ctx, w.metrics, c.ID, res)
 	}
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
@@ -599,8 +601,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// returned must be stored as open before anything reasons about what the
 	// listing did not return. Best-effort, like the reconcile above.
 	if runErr == nil {
-		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
-		reconcileDefenderAlerts(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
+		reconcileGuardDutyFindings(ctx, w.findings, c.ID, providerScopes, recorded.emitted)
+		reconcileDefenderAlerts(ctx, w.findings, c.ID, providerScopes, recorded.emitted)
 		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
 		reconcileIaCFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted, res.UndecidedFindings)
 	}

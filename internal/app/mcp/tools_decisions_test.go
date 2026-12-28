@@ -79,12 +79,20 @@ type fakeQueue struct {
 	log      *reads
 	// pending is the decisions pending beyond those read; 0 is a complete scan.
 	pending int
+	gotScan *string
 }
 
-func (f fakeQueue) Queue(_ context.Context, class string) (govern.Queue, error) {
+func (f fakeQueue) QueueFrom(_ context.Context, class, scanCursor string) (govern.Queue, error) {
 	f.log.add("Queue")
 	*f.gotClass = class
-	return govern.Queue{Items: f.items, DecisionsTotal: len(f.items) + f.pending, DecisionsRead: len(f.items)}, f.err
+	if f.gotScan != nil {
+		*f.gotScan = scanCursor
+	}
+	q := govern.Queue{Items: f.items, DecisionsTotal: len(f.items) + f.pending, DecisionsRead: len(f.items)}
+	if f.pending > 0 {
+		q.NextScanCursor = "next-scan"
+	}
+	return q, f.err
 }
 
 type decisionFixture struct {
@@ -329,6 +337,19 @@ func TestGetReviewQueue_ACutScanCountsAreLowerBounds(t *testing.T) {
 	require.Equal(t, true, got["total_lower_bound"])
 	require.Equal(t, true, got["verdicts_lower_bound"])
 	require.EqualValues(t, govern.SummarizeQueue(queueItems()).Verdicts, got["verdicts"])
+	require.Equal(t, "next-scan", got["next_scan_cursor"], "a cut scan says where to read past its cap")
+}
+
+// scan_cursor reaches the service, so the decisions past the scan cap are
+// readable; one the queue did not issue is invalid params.
+func TestGetReviewQueue_ScanCursorReadsPastTheCap(t *testing.T) {
+	scan := ""
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems(), gotScan: &scan})
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"scan_cursor": "next-scan"}))
+	require.Equal(t, "next-scan", scan)
+
+	bad := newDecisionFixture(fakeTrail{}, fakeQueue{err: fmt.Errorf("Queue: %w", govern.ErrInvalidQueuePage)})
+	requireRPCError(t, callTool(t, viewerCtx(), bad.h, "get_review_queue", map[string]any{"scan_cursor": "garbled"}), codeInvalidParams)
 }
 
 // The queue pages: every cluster is read once across the pages, total counts

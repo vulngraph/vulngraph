@@ -70,6 +70,50 @@ type Entry struct {
 	// "" for an entry written before it was recorded. Upsert records the
 	// current one when it is left empty.
 	LogicVersion string
+	// QueuePriority is how urgent the finding was when it was decided
+	// (respond.QueuePriority), what the pending scan ranks by within an
+	// action class. QueuePriorityKnown false (an entry written before it was
+	// recorded) sorts ahead of every known priority, so the scan cap never
+	// drops a decision whose urgency it has not read.
+	QueuePriority      int
+	QueuePriorityKnown bool
+	// scanClassRank is the action class's place in the scan order, as the
+	// store derives it (reasoning_cache.scan_class_rank).
+	scanClassRank int
+}
+
+// ScanKey is a pending decision's place in the pending scan's order: its
+// action class rank, its queue priority (UnknownQueuePriority when not
+// known), when it was decided and its finding id. A key with no FindingID is
+// the start of the scan.
+type ScanKey struct {
+	ClassRank int       `json:"r"`
+	Priority  int       `json:"p"`
+	DecidedAt time.Time `json:"d"`
+	FindingID string    `json:"f"`
+}
+
+// UnknownQueuePriority is the sort value of an entry whose queue priority is
+// not known: above every priority respond.QueuePriority gives, so such an
+// entry is read first. ListPendingReasoning's COALESCE holds the same value.
+const UnknownQueuePriority = 1_000_000
+
+// ScanKey is e's place in the pending scan's order.
+func (e Entry) ScanKey() ScanKey {
+	p := UnknownQueuePriority
+	if e.QueuePriorityKnown {
+		p = e.QueuePriority
+	}
+	return ScanKey{ClassRank: e.scanClassRank, Priority: p, DecidedAt: e.DecidedAt, FindingID: e.FindingID}
+}
+
+// PendingQuery is one window of the pending scan: at most Limit decisions
+// awaiting a governor, after After (the zero key for the start), of
+// ActionClass alone when it is set.
+type PendingQuery struct {
+	Limit       int
+	ActionClass string
+	After       ScanKey
 }
 
 // Stale reports an entry decided under an older reasoning LogicVersion, or

@@ -101,6 +101,13 @@ func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack,
 	if f.MustFixClass != "" {
 		in.PlanInputs = append(in.PlanInputs, "mustfix:class="+f.MustFixClass)
 	}
+	// Derived by enrichment from evidence the parts above carry (where the
+	// resource runs), and present only when it differs from the classified
+	// environment, so a finding whose environment the prompt states as before
+	// keeps its fingerprint.
+	if env := pack.Provenance.RoutedEnvironment; env != "" {
+		in.PlanInputs = append(in.PlanInputs, "prov:env_routed="+env)
+	}
 	in.MemberNames = memberNames(br)
 	return in
 }

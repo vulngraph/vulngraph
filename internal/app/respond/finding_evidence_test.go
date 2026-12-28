@@ -100,6 +100,36 @@ func TestFingerprint_MustFixClassReasonsAgainNotRecorded(t *testing.T) {
 	require.Len(t, audit.events, 1, "the same conclusion is no new decision")
 }
 
+// The finding's routed environment reaches the prompt, and the reasoning
+// fingerprint, only where it differs from the resource's classified one: a
+// finding whose environment the prompt states as before keeps its
+// fingerprint (no global re-reason), while a prod finding on a resource the
+// classifier calls unknown is reasoned again, once, as no new decision.
+func TestFingerprint_RoutedEnvironmentReasonsAgainNotRecorded(t *testing.T) {
+	unstamped, unknown, prod := aFinding, aFinding, aFinding
+	unknown.Environment, prod.Environment = "unknown", "prod"
+	br := asset.BlastRadius{Assets: []asset.Asset{{ID: aFinding.ResourceID}}}
+	require.Equal(t, "prod", sweepPack(prod, br, nil, nil).Provenance.RoutedEnvironment)
+	require.Empty(t, routedEnvironment("prod", "prod"), "a routed environment the classifier agrees with is stated once")
+	require.Equal(t, "prod", routedEnvironment("prod", "unknown"))
+	require.Empty(t, sweepPack(unknown, br, nil, nil).Provenance.RoutedEnvironment, "an unknown routed environment adds nothing")
+
+	fullUnstamped, evUnstamped := evidenceAndFull(unstamped)
+	fullUnknown, _ := evidenceAndFull(unknown)
+	fullProd, evProd := evidenceAndFull(prod)
+	require.Equal(t, fullUnstamped, fullUnknown, "a routed environment that matches the classified one moves nothing")
+	require.NotEqual(t, fullUnstamped, fullProd)
+	require.Equal(t, evUnstamped, evProd, "routing derives from evidence the other parts carry")
+
+	cache, audit, rsn := newFakeCache(), &fakeAudit{}, &countingReasoner{}
+	for _, f := range []finding.Finding{unknown, prod, prod} {
+		_, err := escalatingSvc(rsn, cache, pods("pod-a"), audit, nil).Decide(context.Background(), f)
+		require.NoError(t, err)
+	}
+	require.Equal(t, 2, rsn.n, "the routed environment is reasoned once")
+	require.Len(t, audit.events, 1, "the same conclusion is no new decision")
+}
+
 // A host's high-band GuardDuty detection is kept among the peers however
 // many same-band CVEs sit on the host, and whatever order the store returns
 // them in.

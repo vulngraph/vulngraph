@@ -974,6 +974,8 @@ type ReasoningCache struct {
 	LogicVersion          string
 	EvidenceFingerprint   string
 	ReuseFingerprint      string
+	QueuePriority         pgtype.Int4
+	ScanClassRank         int16
 }
 
 type RuntimeAlertDelivery struct {

@@ -161,6 +161,11 @@ export function Home() {
   // server counts them as queueVerdicts does.
   const patternCount = queue.data?.verdicts ?? 0;
   const proposalCount = queue.data?.proposals ?? 0;
+  // A cut scan counted only the decisions it read: its counts are floors, so
+  // zero there is "none among those read", never "no verdicts waiting".
+  const queuePartial = Boolean(
+    queue.data?.truncated || queue.data?.proposals_lower_bound || queue.data?.verdicts_lower_bound,
+  );
 
   const assetTotal = assetSummary.data?.total;
 
@@ -269,14 +274,20 @@ export function Home() {
           icon={ShieldAlert}
         />
         <ActionCard
-          value={queue.data?.verdicts_lower_bound ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
-          headline={patternCount === 1 ? "verdict awaits you" : "verdicts await you"}
+          value={queuePartial ? `at least ${fmt(patternCount)}` : fmt(patternCount)}
+          headline={
+            queuePartial && patternCount === 0
+              ? "verdicts may await you"
+              : patternCount === 1
+                ? "verdict awaits you"
+                : "verdicts await you"
+          }
           state={queue.isError ? "error" : queue.isSuccess ? "ready" : "loading"}
           errorLabel="Could not load the verdict queue"
-          zero={queue.isSuccess && proposalCount === 0}
+          zero={queue.isSuccess && !queuePartial && proposalCount === 0}
           zeroHeadline="No verdicts waiting"
           sub={
-            queue.data?.truncated
+            queuePartial && queue.data
               ? `Covering at least ${fmt(proposalCount)} agent proposals: only ${fmt(queue.data.decisions_read)} of ${fmt(queue.data.decisions_total)} pending decisions were read.`
               : `Covering ${fmt(proposalCount)} agent proposal${proposalCount === 1 ? "" : "s"} — denials and the fixes you run teach it what to propose.`
           }

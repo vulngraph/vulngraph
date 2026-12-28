@@ -15,7 +15,7 @@ import (
 // resolveShown resolves as the queue card does: with the digest of the plan
 // its decisions show now (QueueItem.PlanDigest).
 func resolveShown(s *Service, in ResolveInput) error {
-	pend, _ := s.pending.ListPending(context.Background(), pendingScanLimit, "")
+	pend, _ := s.pending.ListPending(context.Background(), reasoncache.PendingQuery{Limit: pendingScanLimit})
 	var shown []reasoncache.PlanShown
 	for _, e := range pend {
 		if slices.Contains(in.FindingIDs, e.FindingID) {

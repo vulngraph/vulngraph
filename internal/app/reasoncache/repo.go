@@ -31,19 +31,23 @@ func (r *PGRepo) Get(ctx context.Context, findingID string) (Entry, error) {
 	return entryFromRow(row), nil
 }
 
-// ListPending returns the cached decisions awaiting a human governor
-// (parked-for-approval or escalated), ranked by action class and newest
-// first within one, capped at limit. actionClass narrows the scan to a single
-// action class server-side, ahead of the cap — "" means unfiltered.
-func (r *PGRepo) ListPending(ctx context.Context, limit int, actionClass string) ([]Entry, error) {
-	var ac pgtype.Text
-	if actionClass != "" {
-		ac = pgtype.Text{String: actionClass, Valid: true}
+// ListPending returns one window of the cached decisions awaiting a human
+// governor (parked-for-approval or escalated): at most q.Limit after q.After,
+// ranked by action class, then queue priority, then oldest first.
+// q.ActionClass narrows the scan to a single action class server-side, ahead
+// of the cap — "" means unfiltered.
+func (r *PGRepo) ListPending(ctx context.Context, q PendingQuery) ([]Entry, error) {
+	arg := sqlcgen.ListPendingReasoningParams{RowLimit: int32(q.Limit)}
+	if q.ActionClass != "" {
+		arg.ActionClass = pgtype.Text{String: q.ActionClass, Valid: true}
 	}
-	rows, err := r.q.ListPendingReasoning(ctx, sqlcgen.ListPendingReasoningParams{
-		Limit:       int32(limit),
-		ActionClass: ac,
-	})
+	if a := q.After; a.FindingID != "" {
+		arg.AfterFindingID = pgtype.Text{String: a.FindingID, Valid: true}
+		arg.AfterClassRank = pgtype.Int2{Int16: int16(a.ClassRank), Valid: true}
+		arg.AfterPriority = pgtype.Int4{Int32: int32(a.Priority), Valid: true}
+		arg.AfterDecidedAt = pgtype.Timestamptz{Time: a.DecidedAt, Valid: true}
+	}
+	rows, err := r.q.ListPendingReasoning(ctx, arg)
 	if err != nil {
 		return nil, fmt.Errorf("ListPending: %w", err)
 	}
@@ -52,6 +56,24 @@ func (r *PGRepo) ListPending(ctx context.Context, limit int, actionClass string)
 		out[i] = entryFromRow(row)
 	}
 	return out, nil
+}
+
+// SetQueuePriorities records the queue priority of the given findings'
+// decisions where none is recorded yet.
+func (r *PGRepo) SetQueuePriorities(ctx context.Context, priorities map[string]int) error {
+	if len(priorities) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(priorities))
+	values := make([]int32, 0, len(priorities))
+	for id, p := range priorities {
+		ids = append(ids, id)
+		values = append(values, int32(p))
+	}
+	if err := r.q.SetReasoningQueuePriorities(ctx, sqlcgen.SetReasoningQueuePrioritiesParams{FindingIds: ids, Priorities: values}); err != nil {
+		return fmt.Errorf("SetQueuePriorities: %w", err)
+	}
+	return nil
 }
 
 // CountPending counts the decisions awaiting a human governor, per action
@@ -112,6 +134,7 @@ func (r *PGRepo) Upsert(ctx context.Context, e Entry) error {
 		LogicVersion:          cmp.Or(e.LogicVersion, LogicVersion),
 		EvidenceFingerprint:   e.EvidenceFingerprint,
 		ReuseFingerprint:      e.ReuseFingerprint,
+		QueuePriority:         pgtype.Int4{Int32: int32(e.QueuePriority), Valid: e.QueuePriorityKnown},
 	})
 	if err != nil {
 		return fmt.Errorf("Upsert: %w", err)
@@ -186,5 +209,8 @@ func entryFromRow(row sqlcgen.ReasoningCache) Entry {
 		DecidedAt:             row.DecidedAt,
 		EscalationReason:      row.EscalationReason,
 		LogicVersion:          row.LogicVersion,
+		QueuePriority:         int(row.QueuePriority.Int32),
+		QueuePriorityKnown:    row.QueuePriority.Valid,
+		scanClassRank:         int(row.ScanClassRank),
 	}
 }

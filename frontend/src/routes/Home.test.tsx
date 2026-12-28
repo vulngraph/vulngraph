@@ -160,6 +160,26 @@ test("the verdict card reads 'at least' when the queue scan was cut", async () =
   expect(screen.getByText(/Covering at least 548 agent proposals/)).toBeInTheDocument();
 });
 
+// A cut scan whose read decisions all closed counts zero among those read:
+// the card says the count is a floor, never "No verdicts waiting".
+test.each([
+  { name: "truncated", body: { truncated: true } },
+  { name: "proposals_lower_bound", body: { proposals_lower_bound: true } },
+])("a zero count from a cut scan ($name) is not 'No verdicts waiting'", async ({ body }) => {
+  server.use(
+    http.get("/api/queue/summary", () => HttpResponse.json({
+      proposals: 0, verdicts: 0, decisions_total: 5000, decisions_read: 1000, ...body,
+    })),
+    ...baseHandlers(),
+  );
+  renderApp("/");
+
+  expect(await screen.findByText("at least 0")).toBeInTheDocument();
+  expect(screen.getByText("verdicts may await you")).toBeInTheDocument();
+  expect(screen.getByText(/only 1,000 of 5,000 pending decisions were read/)).toBeInTheDocument();
+  expect(screen.queryByText("No verdicts waiting")).not.toBeInTheDocument();
+});
+
 test("shows connectors with pending count", async () => {
   server.use(...baseHandlers());
   renderApp("/");

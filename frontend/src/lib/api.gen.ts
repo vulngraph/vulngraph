@@ -6213,12 +6213,14 @@ export interface components {
             next_cursor?: string;
             /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
             cursor_stale?: boolean;
-            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total): clusters of the lowest-ranked action classes may be missing, or short of some of their findings. action_class narrows the scan ahead of its cap. */
+            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total, or it resumed from scan_cursor): clusters of the lowest-ranked action classes and least urgent decisions may be missing, or short of some of their findings. The scan ranks by action class, then must-fix, score band and score, then oldest first, and drops decisions a verdict covers or whose finding closed before its cap. action_class narrows the scan ahead of its cap. */
             truncated: boolean;
             /** @description Pending decisions in the asked action class (all of them when none is asked), including any a standing verdict already covers. */
             decisions_total: number;
-            /** @description Pending decisions the scan read. */
+            /** @description Pending decisions the scan read, kept or dropped. */
             decisions_read: number;
+            /** @description Present when the scan stopped at its cap with decisions left. Passed as scan_cursor, it builds the queue from the decisions after the ones this scan read. */
+            next_scan_cursor?: string;
         };
         /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read, so when truncated is true both proposals and verdicts are floors (proposals_lower_bound, verdicts_lower_bound). */
         QueueSummary: {
@@ -11203,6 +11205,8 @@ export interface operations {
                 limit?: number;
                 /** @description next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true. */
                 cursor?: string;
+                /** @description next_scan_cursor of a previous response for the same action_class: the queue is built from the pending decisions after the ones that scan read, so decisions past the scan cap are readable. One the queue did not issue, or issued for another action_class, 400s. */
+                scan_cursor?: string;
             };
             header?: never;
             path?: never;

@@ -116,7 +116,14 @@ var claimNegatedAfter = regexp.MustCompile(`(?i)^\s*(?:is|are|was|were)\s+not\s+
 // a clause that says the dependents were not measured is no such claim: a
 // rationale advising "confirm that nothing relies on the HTTP listener"
 // beside dependents it called unreadable raised a false concern.
-func assertsNoDependents(text string) bool {
+func assertsNoDependents(text string) bool { return statesNoDependents(text, true) }
+
+// assertsNoDependentsDespite is assertsNoDependents for dependents that were
+// measured as some: calling them unmeasured beside the claim is a second
+// error, not a qualification, so only a hedge or a denial unmakes the claim.
+func assertsNoDependentsDespite(text string) bool { return statesNoDependents(text, false) }
+
+func statesNoDependents(text string, unmeasuredQualifies bool) bool {
 	for _, s := range claimSentence.Split(text, -1) {
 		for _, loc := range noDependentsClaim.FindAllStringIndex(s, -1) {
 			before, after := lastClause(s[:loc[0]]), s[loc[1]:]
@@ -125,7 +132,7 @@ func assertsNoDependents(text string) bool {
 			}
 			// The claim itself names dependents; only the rest of its
 			// clause, and what follows it, can say they were not measured.
-			if dependentsUnmeasured.MatchString(before + " … " + after) {
+			if unmeasuredQualifies && dependentsUnmeasured.MatchString(before+" … "+after) {
 				continue
 			}
 			return true
@@ -168,8 +175,8 @@ func unmeasuredClaims(text string, pack ContextPack) []string {
 	if pack.Blast.Known && pack.Blast.LowerBound != "" && (zeroBlastClaim.MatchString(text) || containedClaim.MatchString(text)) {
 		concerns = append(concerns, "rationale describes the blast radius as small or contained, but it is only a floor: "+pack.Blast.LowerBound)
 	}
-	if measuredNoDependents := pack.Impact.DependentsKnown && !pack.Impact.DependentsLowerBound && pack.Impact.Dependents == 0; !measuredNoDependents && assertsNoDependents(text) {
-		concerns = append(concerns, "rationale says nothing depends on the resource, but its dependents were not measured as zero: "+dependentsState(pack.Impact))
+	if c := noDependentsConcern(text, pack.Impact); c != "" {
+		concerns = append(concerns, c)
 	}
 	if pack.PrivilegeTier != "" && pack.PrivilegeTier != "standard" && unprivilegedClaim.MatchString(text) {
 		concerns = append(concerns, "rationale calls the identity unprivileged, but its privilege tier is "+pack.PrivilegeTier)
@@ -177,18 +184,34 @@ func unmeasuredClaims(text string, pack ContextPack) []string {
 	return concerns
 }
 
-// dependentsState says what the context measured about dependents, for a
-// concern that contradicts it.
-func dependentsState(imp ImpactAssessment) string {
+// noDependentsConcern is the concern a rationale that says nothing depends on
+// the resource raises against what the context read about its dependents,
+// or "" when there is none. Each state is named as what it is:
+//   - measured as some (8, no floor): the claim contradicts a measurement,
+//     whatever the rationale says about measuring, so a clause calling the
+//     dependents unmeasured does not excuse it;
+//   - a floor (at least N): more may depend on it than were read;
+//   - unknown: nothing was measured.
+//
+// Only a measured zero supports the claim.
+func noDependentsConcern(text string, imp ImpactAssessment) string {
+	const lead = "rationale says nothing depends on the resource, but "
 	switch {
-	case !imp.DependentsKnown && imp.DependentsUnknownReason != "":
-		return "unknown (" + imp.DependentsUnknownReason + ")"
-	case !imp.DependentsKnown:
-		return "unknown"
-	case imp.DependentsLowerBound:
-		return fmt.Sprintf("at least %d", imp.Dependents)
+	case imp.DependentsKnown && !imp.DependentsLowerBound && imp.Dependents == 0:
+		return ""
+	case imp.DependentsKnown && !imp.DependentsLowerBound:
+		if !assertsNoDependentsDespite(text) {
+			return ""
+		}
+		return lead + fmt.Sprintf("its dependents were measured: %d", imp.Dependents)
+	case !assertsNoDependents(text):
+		return ""
+	case imp.DependentsKnown:
+		return lead + fmt.Sprintf("its dependents are only a floor: at least %d, and more may depend on it than were read", imp.Dependents)
+	case imp.DependentsUnknownReason != "":
+		return lead + "its dependents were not measured (" + imp.DependentsUnknownReason + ")"
 	}
-	return fmt.Sprintf("%d", imp.Dependents)
+	return lead + "its dependents were not measured"
 }
 
 // groundingCorpus concatenates every identifier the pack surfaces to the prompt

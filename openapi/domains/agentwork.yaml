@@ -21,14 +21,26 @@ components:
           - name: limit
             in: query
             schema: { type: integer, minimum: 1, maximum: 200 }
+          - name: cursor
+            in: query
+            description: A previous page's next_cursor, to read the rows after it.
+            schema: { type: string, maxLength: 512 }
         responses:
           '200':
-            description: Proposals, newest first.
+            description: >
+              Proposals, newest first, each with its reviews. truncated true means more exist
+              past the page; pass next_cursor back as cursor to read them.
             content:
               application/json:
                 schema:
-                  type: array
-                  items: { $ref: '#/components/schemas/AgentProposal' }
+                  type: object
+                  required: [items, truncated]
+                  properties:
+                    items:
+                      type: array
+                      items: { $ref: '#/components/schemas/AgentProposal' }
+                    truncated: { type: boolean, description: More proposals exist past this page. }
+                    next_cursor: { type: string, description: 'Reads the next page; absent when nothing more exists.' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
@@ -128,14 +140,26 @@ components:
           - name: limit
             in: query
             schema: { type: integer, minimum: 1, maximum: 200 }
+          - name: cursor
+            in: query
+            description: A previous page's next_cursor, to read the rows after it.
+            schema: { type: string, maxLength: 512 }
         responses:
           '200':
-            description: Work items, newest first.
+            description: >
+              Work items, newest first. truncated true means more exist past the page; pass
+              next_cursor back as cursor to read them.
             content:
               application/json:
                 schema:
-                  type: array
-                  items: { $ref: '#/components/schemas/AgentWorkItem' }
+                  type: object
+                  required: [items, truncated]
+                  properties:
+                    items:
+                      type: array
+                      items: { $ref: '#/components/schemas/AgentWorkItem' }
+                    truncated: { type: boolean, description: More work items exist past this page. }
+                    next_cursor: { type: string, description: 'Reads the next page; absent when nothing more exists.' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }

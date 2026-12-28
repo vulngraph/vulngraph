@@ -10,10 +10,64 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
+	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
+
+type DecisionExecutionReader interface {
+	PlanDecisionPage(ctx context.Context, decisionID, cursor string) (executor.DecisionPlan, error)
+}
+
+// WithDecisionExecution registers the admin-only execution audit read.
+func (h *Handler) WithDecisionExecution(reader DecisionExecutionReader) *Handler {
+	h.register(tool{
+		Name:        "get_decision_execution_audit",
+		Annotations: annRead,
+		pages:       "audit",
+		Description: "Read one page of a decision's execution audit, as GET /api/decisions/{id}/execution. Admin only; unavailable to account-limited credentials. audit_known false means the trail could not be read; audit_truncated means more rows exist and next_cursor reads the next page.",
+		InputSchema: objSchema(map[string]any{
+			"decision_id": strProp("the decision id"),
+			"cursor":      strProp("next_cursor from the previous page"),
+		}, "decision_id"),
+		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			u, ok := auth.UserFromContext(ctx)
+			if !ok || u.Role != auth.RoleAdmin {
+				return nil, errForbidden
+			}
+			if _, scoped := estatescope.From(ctx); scoped {
+				return nil, errForbidden
+			}
+			id, _ := args["decision_id"].(string)
+			if strings.TrimSpace(id) == "" {
+				return nil, fmt.Errorf("%w: decision_id is required", errInvalidParams)
+			}
+			cursor, _ := args["cursor"].(string)
+			p, err := reader.PlanDecisionPage(ctx, id, cursor)
+			if errors.Is(err, executor.ErrBadParams) {
+				return nil, fmt.Errorf("%w: invalid audit cursor", errInvalidParams)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("get_decision_execution_audit: %w", err)
+			}
+			rows := make([]map[string]any, len(p.Audit))
+			for i, e := range p.Audit {
+				rows[i] = map[string]any{"ts": e.TS.UTC().Format(time.RFC3339), "actor": e.Actor, "action": e.Action, "details": e.Details}
+			}
+			out := map[string]any{"audit": rows, "audit_known": p.AuditKnown, "audit_truncated": p.AuditTruncated}
+			if p.AuditNextCursor != "" {
+				out["next_cursor"] = p.AuditNextCursor
+			}
+			return out, nil
+		},
+	})
+	return h
+}
 
 // DecisionReader reads the decision trail. *respond.Handler implements it.
 type DecisionReader interface {

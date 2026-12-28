@@ -108,8 +108,9 @@ type FactsSource interface {
 // Listing is the read envelope: Enabled false means no analysis runs, which
 // is not a verdict.
 type Listing struct {
-	Enabled  bool
-	Analyses []Batch
+	Enabled   bool
+	Analyses  []Batch
+	Truncated bool
 }
 
 // ListParams filters List. Zero Since means the last 30 days; Limit is
@@ -340,11 +341,15 @@ func (s *Service) List(ctx context.Context, p ListParams) (Listing, error) {
 	case p.Limit > maxListLimit:
 		p.Limit = maxListLimit
 	}
-	rows, err := s.repo.List(ctx, p.Since, p.Limit)
+	rows, err := s.repo.List(ctx, p.Since, p.Limit+1)
 	if err != nil {
 		return Listing{}, fmt.Errorf("List: %w", err)
 	}
-	return Listing{Enabled: s.Enabled(), Analyses: rows}, nil
+	truncated := len(rows) > p.Limit
+	if truncated {
+		rows = rows[:p.Limit]
+	}
+	return Listing{Enabled: s.Enabled(), Analyses: rows, Truncated: truncated}, nil
 }
 
 func (s *Service) Get(ctx context.Context, batchID string) (Batch, error) {

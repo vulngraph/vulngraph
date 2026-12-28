@@ -54,13 +54,12 @@ caps:
     kind: complete_above
     over_subject: kernel_host_10k
     surfaces:
-      - call: {call: "GET /api/findings?resource_id={id}&limit=1", path: "$"}
-        flag: total_lower_bound
-        count: total
+      - call: {call: "GET /api/findings?resource_id={id}&limit=200", path: "$"}
     note: >-
       The OSV query used to stop at 10 pages (about 10,000 advisories), which an
       Ubuntu kernel passes. The subject carries 10,050 advisories, past the old
-      bound and far below 100 pages: every one must be read and none flagged.
+      bound and far below 100 pages: the test follows next_cursor and counts
+      items across pages. This endpoint does not return a total or a total flag.
   - id: max_blast_radius
     source: internal/app/mcp/tools_investigate.go max_blast_radius
     value: 20

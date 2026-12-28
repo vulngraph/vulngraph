@@ -20,6 +20,7 @@ func everyToolHandler() *Handler {
 		WithAssetSummary(nil).
 		WithCodeFix(nil, &fakeProposer{}).
 		WithDecisions(nil, nil).
+		WithDecisionExecution(nil).
 		WithDiskScan(nil, nil).
 		WithDriftAnalysis(nil).
 		WithFindingSummary(nil).

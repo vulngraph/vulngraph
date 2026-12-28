@@ -61,9 +61,9 @@ type limitWork struct {
 	limit int
 }
 
-func (w *limitWork) List(_ context.Context, f agentwork.ProposalFilter, _ bool) ([]agentwork.Proposal, bool, error) {
+func (w *limitWork) List(_ context.Context, f agentwork.ProposalFilter, _ bool) (agentwork.ProposalPage, error) {
 	w.limit = f.Limit
-	return nil, false, nil
+	return agentwork.ProposalPage{}, nil
 }
 
 func (w *limitWork) Queue(_ context.Context, _ []string, limit int) ([]agentwork.WorkItem, bool, error) {

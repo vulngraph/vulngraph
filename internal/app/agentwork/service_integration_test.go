@@ -3,8 +3,11 @@
 package agentwork
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,9 +23,10 @@ import (
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
-const pgDSN = "postgres://graph:graph@localhost:5432/graph?sslmode=disable"
+var pgDSN = cmp.Or(os.Getenv("TEST_DATABASE_URL"), "postgres://graph:graph@localhost:5432/graph?sslmode=disable")
 
-// Requires `docker compose up` and applied migrations (graph migrate).
+// Requires `docker compose up` (or TEST_DATABASE_URL) and applied migrations
+// (graph migrate).
 func itService(t *testing.T) (*Service, *stubPlanner, context.Context) {
 	t.Helper()
 	ctx := context.Background()
@@ -421,6 +425,67 @@ func TestAgentWork_CodeFixNeverStartsExecution(t *testing.T) {
 		return executor.ExecutionResult{}, nil
 	})
 	require.ErrorIs(t, err, ErrWrongState)
+}
+
+// The list carries each proposal's reviews (it used to send [] for every
+// one) and pages: truncated with a cursor while more exist, and the cursor
+// reads the rest with nothing repeated.
+func TestAgentWork_ListCarriesReviewsAndPages(t *testing.T) {
+	svc, planner, ctx := itService(t)
+	agent := agentCtx(ctx, "u-it-owner", "key-it-list-"+uuid.NewString(), auth.RoleAdmin)
+	reviewer := agentCtx(ctx, "u-it-reviewer", "key-it-list-rv", auth.RoleAnalyst)
+	var ids []string
+	for i := range 3 {
+		p, err := svc.Propose(agent, NewProposal{ConnectorID: planner.connector, Action: "ec2_stop",
+			Params: map[string]string{"instance_id": fmt.Sprintf("i-%d", i)}, Rationale: "exposed"})
+		require.NoError(t, err)
+		ids = append(ids, p.ID)
+	}
+	_, err := svc.RequestReview(agent, ids[0], "safe?", "")
+	require.NoError(t, err)
+	queue, _, err := svc.Queue(reviewer, []string{KindReview}, 0)
+	require.NoError(t, err)
+	item := findFor(t, queue, ids[0])
+	_, err = svc.Claim(reviewer, item.ID)
+	require.NoError(t, err)
+	_, err = svc.SubmitReview(reviewer, item.ID, VerdictAgree, "looks right")
+	require.NoError(t, err)
+
+	first, err := svc.List(agent, ProposalFilter{Limit: 2}, true)
+	require.NoError(t, err)
+	require.Len(t, first.Items, 2)
+	require.True(t, first.Truncated)
+	after, err := DecodeCursor(first.NextCursor)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	rest, err := svc.List(agent, ProposalFilter{Limit: 2, After: after}, true)
+	require.NoError(t, err)
+	require.Len(t, rest.Items, 1)
+	require.False(t, rest.Truncated)
+	require.Empty(t, rest.NextCursor)
+
+	seen := map[string]Proposal{}
+	for _, p := range append(first.Items, rest.Items...) {
+		require.NotContains(t, seen, p.ID, "a cursor page repeats nothing")
+		seen[p.ID] = p
+	}
+	require.Len(t, seen, 3)
+	require.Len(t, seen[ids[0]].Reviews, 1, "the list carries the reviews GET /api/agent/proposals/{id} does")
+	require.Equal(t, "looks right", seen[ids[0]].Reviews[0].Notes)
+	require.Empty(t, seen[ids[1]].Reviews)
+
+	human := personCtx(ctx, "u-it-human", auth.RoleViewer)
+	work, err := svc.ListWork(human, []string{WorkDone}, nil, 1)
+	require.NoError(t, err)
+	require.Len(t, work.Items, 1)
+	require.True(t, work.Truncated == (work.NextCursor != ""))
+	if work.Truncated {
+		after, err := DecodeCursor(work.NextCursor)
+		require.NoError(t, err)
+		next, err := svc.ListWork(human, []string{WorkDone}, after, 1)
+		require.NoError(t, err)
+		require.NotEqual(t, work.Items[0].ID, next.Items[0].ID)
+	}
 }
 
 func svcPool(t *testing.T, ctx context.Context) *pgxpool.Pool {

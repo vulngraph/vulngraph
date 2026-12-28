@@ -4,13 +4,13 @@ import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp, renderWithClient } from "../test/render";
-import { AgentQueue } from "./AgentWork";
+import { AgentProposals, AgentQueue } from "./AgentWork";
 
 // The cards sit on the Decisions page; its other calls get empty answers.
 async function openDecisions(role: "admin" | "viewer", proposals: unknown[]) {
   server.use(
     meHandler(role),
-    http.get("/api/agent/proposals", () => HttpResponse.json(proposals)),
+    http.get("/api/agent/proposals", () => HttpResponse.json({ items: proposals, truncated: false })),
     http.get("/api/decisions", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/decisions/summary", () =>
       HttpResponse.json({
@@ -22,6 +22,30 @@ async function openDecisions(role: "admin" | "viewer", proposals: unknown[]) {
   renderApp("/decisions");
   fireEvent.change(await screen.findByLabelText("Show:"), { target: { value: "needs_action" } });
 }
+
+test("proposal pagination shows truncation and reads the next cursor", async () => {
+  server.use(http.get("/api/agent/proposals", ({ request }) => {
+    const cursor = new URL(request.url).searchParams.get("cursor");
+    return HttpResponse.json(cursor ? { items: [], truncated: false } : { items: [], truncated: true, next_cursor: "page-2" });
+  }));
+  renderWithClient(<AgentProposals />);
+  expect(await screen.findByText("More items are available.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByRole("button", { name: "Previous" })).toBeInTheDocument();
+  expect(screen.queryByText("More items are available.")).not.toBeInTheDocument();
+});
+
+test("work pagination shows truncation and reads the next cursor", async () => {
+  server.use(http.get("/api/agent/work-items", ({ request }) => {
+    const cursor = new URL(request.url).searchParams.get("cursor");
+    return HttpResponse.json(cursor ? { items: [], truncated: false } : { items: [], truncated: true, next_cursor: "page-2" });
+  }));
+  renderWithClient(<AgentQueue />);
+  expect(await screen.findByText("More items are available.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByRole("button", { name: "Previous" })).toBeInTheDocument();
+  expect(screen.queryByText("More items are available.")).not.toBeInTheDocument();
+});
 
 const pending = {
   id: "p1",

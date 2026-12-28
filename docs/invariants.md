@@ -79,22 +79,31 @@ of these classes:
   it depends on (`inventory`, `advisory`, `graph`, `scan`, `decisions`,
   `kubernetes`, `collection`). The modes are `known` (a bool, true means
   measured), `lower_bound` (a bool, true means a floor), `complete` (a bool, true
-  means every input was read) and `unknown_reason` (a string, non-empty means
-  not measured).
+  means every input was read), `unknown_reason` (a string, non-empty means
+  not measured), `enum_known` (one of `known_values` means measured),
+  `inverted_bool` (true means not measured), `nonempty_means_known` and
+  `count_zero_means_known`.
+  For a separate lower-bound flag, add `floor` and optionally `floor_mode`
+  (`lower_bound`, the default, or `complete`). Set `null_is_unknown: true`
+  when a null value itself means not measured.
 - `exempt`: not checked. Give a `reason`.
 
 Then delete `proposed: true`. For an MCP tool, K4 reads the key paths from
 `internal/invariants/testdata/mcp_keypaths.json`. Regenerate it by running the
 integration suite with `INVARIANT_UPDATE_SNAPSHOT=1`.
 
+Four optional MCP paths also have seeded unit cases: `TestListAssets_ScanPartialEmptyPageSaysKeepPaging`
+uses a bounded partial asset scan, `TestSearchKnowledge_TruncationIsOnTheWire` uses a truncated
+knowledge read, `TestInvestigateResource_FullFindingsWithoutCountAreLowerBound` fills the
+findings page without a counter, and `TestInvestigateResource_UnreadableSkillsAreNotNoSkills`
+fails the skills read. Run them with `go test ./internal/app/mcp -run
+'Test(ListAssets_ScanPartial|SearchKnowledge_Truncation|InvestigateResource_FullFindings|InvestigateResource_UnreadableSkills)'`.
+
 A field that can come from a degraded read but has no companion on the wire
 is a missing-flag bug, not an `exact` value. Leave it `class: exact` with
 `proposed: true` until the surface gains a flag, so the count the K4 test logs
-is the number of open gaps. Do the same when the only companion is one no mode
-reads: an enum (`enrichment_state`, `repo_read`), an inverted bool (true means
-not measured), a count (`findings_unknown > 0`), or an `omitempty` flag the
-MCP snapshot has never recorded. A class holds one companion; when a value has
-both a known flag and a floor flag, pick the one whose failure gives 0 or `[]`.
+is the number of open gaps. An `omitempty` companion must be present in the
+recorded MCP snapshot before K4 can check it.
 
 ## Add a parity row
 

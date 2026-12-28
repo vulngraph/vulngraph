@@ -34,24 +34,84 @@ func TestResolveAndCompanion(t *testing.T) {
 }
 
 func TestSaysMeasured(t *testing.T) {
+	enriched := []string{"enriched"}
 	for _, c := range []struct {
 		mode    string
+		known   []string
 		v       any
 		present bool
 		want    bool
 	}{
-		{ModeKnown, true, true, true},
-		{ModeKnown, false, true, false},
-		{ModeKnown, nil, false, true},
-		{ModeLowerBound, true, true, false},
-		{ModeLowerBound, false, true, true},
-		{ModeComplete, false, true, false},
-		{ModeUnknownReason, "no inventory", true, false},
-		{ModeUnknownReason, "", true, true},
-		{ModeUnknownReason, nil, false, true},
-		{ModeLowerBound, nil, false, true},
+		{ModeKnown, nil, true, true, true},
+		{ModeKnown, nil, false, true, false},
+		{ModeKnown, nil, nil, false, true},
+		{ModeLowerBound, nil, true, true, false},
+		{ModeLowerBound, nil, false, true, true},
+		{ModeComplete, nil, false, true, false},
+		{ModeUnknownReason, nil, "no inventory", true, false},
+		{ModeUnknownReason, nil, "", true, true},
+		{ModeUnknownReason, nil, nil, false, true},
+		{ModeLowerBound, nil, nil, false, true},
+		{ModeEnumKnown, enriched, "enriched", true, true},
+		{ModeEnumKnown, enriched, "stale", true, false},
+		{ModeEnumKnown, enriched, "never_enriched", true, false},
+		{ModeEnumKnown, enriched, true, true, false},
+		{ModeEnumKnown, enriched, nil, false, true},
+		{ModeInvertedBool, nil, true, true, false},
+		{ModeInvertedBool, nil, false, true, true},
+		{ModeInvertedBool, nil, nil, false, true},
+		{ModeNonemptyMeansKnown, nil, "ai", true, true},
+		{ModeNonemptyMeansKnown, nil, "", true, false},
+		{ModeNonemptyMeansKnown, nil, nil, false, false},
+		{ModeCountZeroMeansKnown, nil, float64(0), true, true},
+		{ModeCountZeroMeansKnown, nil, float64(3), true, false},
+		{ModeCountZeroMeansKnown, nil, "0", true, false},
+		{ModeCountZeroMeansKnown, nil, nil, false, true},
 	} {
-		require.Equalf(t, c.want, SaysMeasured(c.mode, c.v, c.present), "%+v", c)
+		cl := Class{Class: ClassFlagged, Mode: c.mode, KnownValues: c.known}
+		require.Equalf(t, c.want, cl.SaysMeasured(c.v, c.present), "%+v", c)
+	}
+}
+
+func TestSaysFloor(t *testing.T) {
+	lb := Class{Floor: "x_lower_bound"}
+	require.True(t, lb.SaysFloor(true, true))
+	require.False(t, lb.SaysFloor(false, true))
+	require.False(t, lb.SaysFloor(nil, false), "an absent floor companion is no floor")
+	complete := Class{Floor: "complete", FloorMode: ModeComplete}
+	require.True(t, complete.SaysFloor(false, true))
+	require.False(t, complete.SaysFloor(true, true))
+}
+
+func TestIsZeroReadsNullAsZero(t *testing.T) {
+	require.True(t, IsZero(nil))
+	require.True(t, IsZero(float64(0)))
+	require.True(t, IsZero([]any{}))
+	require.False(t, IsZero(float64(1)))
+	require.False(t, IsZero("x"))
+}
+
+func TestValidateClassNewModes(t *testing.T) {
+	ok := []Class{
+		{Class: ClassFlagged, Companion: "s", Mode: ModeEnumKnown, KnownValues: []string{"enriched"}, Dimension: "advisory"},
+		{Class: ClassFlagged, Companion: "k", Mode: ModeKnown, Floor: "lb", Dimension: "graph"},
+		{Class: ClassFlagged, Companion: "k", Mode: ModeCountZeroMeansKnown, Floor: "complete", FloorMode: ModeComplete, Dimension: "collection"},
+		{Class: ClassExact, NullIsUnknown: true},
+	}
+	for _, c := range ok {
+		require.Emptyf(t, ValidateClass("s", "p", c), "%+v", c)
+	}
+	bad := []Class{
+		{Class: ClassFlagged, Companion: "s", Mode: ModeEnumKnown, Dimension: "advisory"},
+		{Class: ClassFlagged, Companion: "s", Mode: ModeKnown, KnownValues: []string{"x"}, Dimension: "advisory"},
+		{Class: ClassFlagged, Companion: "k", Mode: ModeKnown, FloorMode: ModeComplete, Dimension: "graph"},
+		{Class: ClassFlagged, Companion: "k", Mode: ModeKnown, Floor: "f", FloorMode: ModeKnown, Dimension: "graph"},
+		{Class: ClassFlagged, Companion: "k", Mode: ModeLowerBound, Floor: "f", Dimension: "graph"},
+		{Class: ClassFlagged, Companion: "k", Mode: "sometimes", Dimension: "graph"},
+		{Class: ClassExact, Companion: "k"},
+	}
+	for _, c := range bad {
+		require.NotEmptyf(t, ValidateClass("s", "p", c), "%+v", c)
 	}
 }
 
@@ -65,6 +125,14 @@ func subjects() Subjects {
 
 func TestCheckKnowness(t *testing.T) {
 	flagged := map[string]Class{"items[*].blast": {Class: ClassFlagged, Companion: "items[*].blast_known", Mode: ModeKnown, Dimension: "graph"}}
+	one := func(c Class) map[string]Class { return map[string]Class{"items[*].blast": c} }
+	enumKnown := one(Class{Class: ClassFlagged, Companion: "items[*].state", Mode: ModeEnumKnown, KnownValues: []string{"enriched"}, Dimension: "graph"})
+	inverted := one(Class{Class: ClassFlagged, Companion: "items[*].blast_unknown", Mode: ModeInvertedBool, Dimension: "graph"})
+	nonempty := one(Class{Class: ClassFlagged, Companion: "items[*].source", Mode: ModeNonemptyMeansKnown, Dimension: "graph"})
+	countZero := one(Class{Class: ClassFlagged, Companion: "items[*].blast_unread", Mode: ModeCountZeroMeansKnown, Dimension: "graph"})
+	twoCompanions := one(Class{Class: ClassFlagged, Companion: "items[*].blast_known", Mode: ModeKnown, Floor: "items[*].blast_lb", Dimension: "graph"})
+	twoCompanionsInventory := one(Class{Class: ClassFlagged, Companion: "items[*].blast_known", Mode: ModeKnown, Floor: "items[*].blast_lb", Dimension: "inventory"})
+	nullUnknown := map[string]Class{"items[*].workloads": {Class: ClassExact, NullIsUnknown: true}}
 	for _, c := range []struct {
 		name    string
 		doc     string
@@ -84,6 +152,43 @@ func TestCheckKnowness(t *testing.T) {
 			map[string]Class{"items[*].packages": {Class: ClassFlagged, Companion: "items[*].packages_lower_bound", Mode: ModeLowerBound, Dimension: "inventory"}}, nil},
 		{"value about no subject", `{"items":[{"id":"z","blast":0,"blast_known":true}]}`, flagged, nil},
 		{"exempt", `{"items":[{"id":"a","blast":0}]}`, map[string]Class{"items[*].blast": {Class: ClassExempt, Reason: "x"}}, nil},
+
+		{"enum_known: a degraded zero beside an unmeasured state", `{"items":[{"id":"a","blast":0,"state":"stale"}]}`, enumKnown, nil},
+		{"enum_known: a degraded zero beside a measured state", `{"items":[{"id":"a","blast":0,"state":"enriched"}]}`, enumKnown, []string{"K1"}},
+		{"enum_known: a clean twin in an unmeasured state", `{"items":[{"id":"b","blast":4,"state":"never_enriched"}]}`, enumKnown, []string{"K3"}},
+		{"enum_known: a clean twin measured", `{"items":[{"id":"b","blast":4,"state":"enriched"}]}`, enumKnown, nil},
+
+		{"inverted_bool: degraded zero saying unknown", `{"items":[{"id":"a","blast":0,"blast_unknown":true}]}`, inverted, nil},
+		{"inverted_bool: degraded zero omitting the flag", `{"items":[{"id":"a","blast":0}]}`, inverted, []string{"K1"}},
+		{"inverted_bool: clean twin saying unknown", `{"items":[{"id":"b","blast":1,"blast_unknown":true}]}`, inverted, []string{"K3"}},
+		{"inverted_bool is no floor", `{"items":[{"id":"f","blast":7,"blast_unknown":true}]}`,
+			map[string]Class{"items[*].blast": {Class: ClassFlagged, Companion: "items[*].blast_unknown", Mode: ModeInvertedBool, Dimension: "inventory"}}, []string{"K2"}},
+
+		{"nonempty_means_known: degraded zero with no source", `{"items":[{"id":"a","blast":0}]}`, nonempty, nil},
+		{"nonempty_means_known: degraded zero with a source", `{"items":[{"id":"a","blast":0,"source":"ai"}]}`, nonempty, []string{"K1"}},
+		{"nonempty_means_known: clean twin with an empty source", `{"items":[{"id":"b","blast":0.4,"source":""}]}`, nonempty, []string{"K3"}},
+		{"nonempty_means_known: clean twin with a source", `{"items":[{"id":"b","blast":0.4,"source":"ai"}]}`, nonempty, nil},
+
+		{"count_zero_means_known: degraded zero beside unread inputs", `{"items":[{"id":"a","blast":0,"blast_unread":2}]}`, countZero, nil},
+		{"count_zero_means_known: degraded zero beside none unread", `{"items":[{"id":"a","blast":0,"blast_unread":0}]}`, countZero, []string{"K1"}},
+		{"count_zero_means_known: clean twin with unread inputs", `{"items":[{"id":"b","blast":3,"blast_unread":1}]}`, countZero, []string{"K3"}},
+		{"count_zero_means_known: absent count is zero", `{"items":[{"id":"b","blast":3}]}`, countZero, nil},
+
+		{"known + floor: degraded zero says unknown", `{"items":[{"id":"a","blast":0,"blast_known":false,"blast_lb":false}]}`, twoCompanions, nil},
+		{"known + floor: degraded zero says floor", `{"items":[{"id":"a","blast":0,"blast_known":true,"blast_lb":true}]}`, twoCompanions, nil},
+		{"known + floor: degraded zero reads measured", `{"items":[{"id":"a","blast":0,"blast_known":true,"blast_lb":false}]}`, twoCompanions, []string{"K1"}},
+		{"known + floor: floor count says floor", `{"items":[{"id":"f","blast":25,"blast_known":true,"blast_lb":true}]}`, twoCompanionsInventory, nil},
+		{"known + floor: floor count hides it", `{"items":[{"id":"f","blast":25,"blast_known":true,"blast_lb":false}]}`, twoCompanionsInventory, []string{"K2"}},
+		{"known + floor: clean twin says floor", `{"items":[{"id":"b","blast":3,"blast_known":true,"blast_lb":true}]}`, twoCompanions, []string{"K3"}},
+		{"known + floor: clean twin clean", `{"items":[{"id":"b","blast":3,"blast_known":true,"blast_lb":false}]}`, twoCompanions, nil},
+		{"floor_mode complete: incomplete read is a floor", `{"complete":false,"items":[{"id":"f","blast":25,"blast_unread":0}]}`,
+			map[string]Class{"items[*].blast": {Class: ClassFlagged, Companion: "items[*].blast_unread", Mode: ModeCountZeroMeansKnown, Floor: "complete", FloorMode: ModeComplete, Dimension: "inventory"}}, nil},
+
+		{"null_is_unknown: a degraded null passes", `{"items":[{"id":"a","workloads":null}]}`, nullUnknown, nil},
+		{"null_is_unknown: a degraded zero fails", `{"items":[{"id":"a","workloads":0}]}`, nullUnknown, []string{"K1"}},
+		{"null_is_unknown: a clean twin's null fails", `{"items":[{"id":"b","workloads":null}]}`, nullUnknown, []string{"K3"}},
+		{"without null_is_unknown a degraded null reads as zero", `{"items":[{"id":"a","workloads":null}]}`,
+			map[string]Class{"items[*].workloads": {Class: ClassExact}}, []string{"K1"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			v, _ := CheckKnownness("GET /x", "", doc(t, c.doc), c.classes, subjects())

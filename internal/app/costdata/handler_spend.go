@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/errs"
@@ -89,6 +90,8 @@ type SpendResponse struct {
 	Basis               string                      `json:"basis"`
 	Currency            string                      `json:"currency"`
 	Collected           bool                        `json:"collected"`
+	TotalsComplete      bool                        `json:"totals_complete"`
+	PartialReason       string                      `json:"partial_reason,omitempty"`
 	WindowDays          int                         `json:"window_days"`
 	WindowStart         string                      `json:"window_start,omitempty"`
 	WindowEnd           string                      `json:"window_end,omitempty"`
@@ -175,6 +178,18 @@ func NewSpendResponse(s SpendSummary) SpendResponse {
 			out.ConnectorsStale++
 		}
 	}
+	var reasons []string
+	if !s.Collected {
+		reasons = append(reasons, "no spend is stored")
+	}
+	if out.ConnectorsUnpriced > 0 {
+		reasons = append(reasons, "some connectors have no stored spend")
+	}
+	if out.ConnectorsStale > 0 {
+		reasons = append(reasons, "some connectors have stale spend")
+	}
+	out.TotalsComplete = len(reasons) == 0
+	out.PartialReason = strings.Join(reasons, "; ")
 	return out
 }
 

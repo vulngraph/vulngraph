@@ -29,7 +29,7 @@ function serve(analysis: object | null, role: "admin" | "viewer" = "viewer", ena
   server.use(
     meHandler(role),
     http.get("/api/drift/analyses", () =>
-      HttpResponse.json({ enabled, analyses: analysis ? [analysis] : [] }),
+      HttpResponse.json({ enabled, analyses: analysis ? [analysis] : [], truncated: false }),
     ),
   );
 }
@@ -107,6 +107,13 @@ test("a truncated batch says the rest was not analysed", async () => {
   renderPanel();
 
   expect(await screen.findByText(/Truncated: more assets changed/)).toBeInTheDocument();
+});
+
+test("a truncated list does not say there are no analysed changes in the window", async () => {
+  server.use(http.get("/api/drift/analyses", () => HttpResponse.json({ enabled: true, analyses: [], truncated: true })));
+  renderPanel();
+  expect(await screen.findByText(/more analyses are not shown/i)).toBeInTheDocument();
+  expect(screen.queryByText("No analysed changes in this window.")).not.toBeInTheDocument();
 });
 
 test("even an admin cannot start an external scan", async () => {

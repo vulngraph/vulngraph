@@ -34,8 +34,9 @@ func NewHandler(svc Reader) *Handler { return &Handler{svc: svc, now: time.Now} 
 // ListResponse is the wire shape of GET /api/drift/analyses. Enabled false
 // means no analysis runs, which is not a verdict.
 type ListResponse struct {
-	Enabled  bool               `json:"enabled"`
-	Analyses []AnalysisResponse `json:"analyses"`
+	Enabled   bool               `json:"enabled"`
+	Analyses  []AnalysisResponse `json:"analyses"`
+	Truncated bool               `json:"truncated"`
 }
 
 // AnalysisResponse is the wire shape of one batch. HTTP and MCP share it.
@@ -98,7 +99,7 @@ func ToResponse(b Batch) AnalysisResponse {
 
 // ToListResponse maps a listing to its wire shape.
 func ToListResponse(l Listing) ListResponse {
-	out := ListResponse{Enabled: l.Enabled, Analyses: make([]AnalysisResponse, len(l.Analyses))}
+	out := ListResponse{Enabled: l.Enabled, Analyses: make([]AnalysisResponse, len(l.Analyses)), Truncated: l.Truncated}
 	for i, b := range l.Analyses {
 		out.Analyses[i] = ToResponse(b)
 	}

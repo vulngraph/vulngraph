@@ -16,7 +16,8 @@ import {
 // fix needs two people — a second admin's confirmation. Nothing here runs
 // anything on its own; every step is a click, and the server re-checks each.
 export function ApproveAndRun({ decisionId }: { decisionId: string }) {
-  const plan = useDecisionExecution(decisionId, true);
+  const [cursors, setCursors] = useState<string[]>([""]);
+  const plan = useDecisionExecution(decisionId, true, cursors[cursors.length - 1]);
 
   return (
     <section aria-label="Run this fix">
@@ -30,6 +31,13 @@ export function ApproveAndRun({ decisionId }: { decisionId: string }) {
           <>
             <RunState decisionId={decisionId} plan={plan.data} />
             <AuditTrail plan={plan.data} />
+            {(plan.data.audit_truncated || cursors.length > 1) && (
+              <div className="flex items-center gap-2 text-[11px] text-amber">
+                {plan.data.audit_truncated && <span>More audit rows are available.</span>}
+                {cursors.length > 1 && <button onClick={() => setCursors(cursors.slice(0, -1))}>Previous</button>}
+                {plan.data.audit_truncated && plan.data.next_cursor && <button onClick={() => setCursors([...cursors, plan.data.next_cursor!])}>Next</button>}
+              </div>
+            )}
           </>
         )}
       </div>

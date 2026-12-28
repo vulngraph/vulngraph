@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -101,14 +102,47 @@ func (f *fakeDecisionOutcomes) RecordExecuted(ctx context.Context, t DecisionTar
 
 // DecisionAudit reads back what the service wrote, by the decision_id tag —
 // oldest first and capped at 100 rows of any action, like selectDecisionAudit.
-func (f *fakeAuditor) DecisionAudit(_ context.Context, decisionID string, _ time.Time) ([]AuditEvent, error) {
+func (f *fakeAuditor) DecisionAudit(_ context.Context, decisionID string, _ time.Time, after AuditCursor) ([]AuditEvent, error) {
 	var out []AuditEvent
 	for _, e := range f.tagged(decisionID) {
-		if len(out) < 100 {
+		if !after.Time.IsZero() && (e.TS.Before(after.Time) || (e.TS.Equal(after.Time) && e.ID <= after.ID)) {
+			continue
+		}
+		if len(out) < 101 {
 			out = append(out, e)
 		}
 	}
 	return out, nil
+}
+
+func TestPlanDecision_AuditPages(t *testing.T) {
+	f := newDecisionFixture(t, execConnector(), nil)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	f.runs.rows["d-s3"] = DecisionRun{DecisionID: "d-s3", CreatedAt: now}
+	for i := range 101 {
+		f.audit.events = append(f.audit.events, AuditEvent{ID: fmt.Sprintf("%03d", i), TS: now, Details: `{"decision_id":"d-s3"}`})
+	}
+	first, err := f.svc.PlanDecision(context.Background(), "d-s3")
+	require.NoError(t, err)
+	require.True(t, first.AuditKnown)
+	require.True(t, first.AuditTruncated)
+	require.Len(t, first.Audit, 100)
+	require.NotEmpty(t, first.AuditNextCursor)
+	last, err := f.svc.PlanDecisionPage(context.Background(), "d-s3", first.AuditNextCursor)
+	require.NoError(t, err)
+	require.False(t, last.AuditTruncated)
+	require.Empty(t, last.AuditNextCursor)
+	require.Len(t, last.Audit, 1)
+	require.Equal(t, "100", last.Audit[0].ID)
+	_, err = f.svc.PlanDecisionPage(context.Background(), "d-s3", "%%%")
+	require.ErrorIs(t, err, ErrBadParams)
+}
+
+func TestDecisionAuditQueryPages(t *testing.T) {
+	require.Contains(t, selectDecisionAudit, "SELECT id, ts, actor")
+	require.Contains(t, selectDecisionAudit, "AND (ts, id) > (?, ?)")
+	require.Contains(t, selectDecisionAudit, "ORDER BY ts, id")
+	require.Contains(t, selectDecisionAudit, "LIMIT 101")
 }
 
 func (f *fakeAuditor) tagged(decisionID string) []AuditEvent {

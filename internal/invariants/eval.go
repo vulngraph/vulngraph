@@ -151,26 +151,52 @@ func Companion(doc any, companion string, m Match) (any, bool) {
 // SaysMeasured reports whether a companion value says the value beside it
 // was fully measured. An absent companion says nothing to the contrary, so
 // it reads as measured: a degraded subject's zero left without one fails K1,
-// and an omitted unknown_reason on a clean twin passes K3.
-func SaysMeasured(mode string, v any, present bool) bool {
+// and an omitted unknown_reason on a clean twin passes K3. The exception is
+// nonempty_means_known, whose empty value is the one omitempty drops.
+func (c Class) SaysMeasured(v any, present bool) bool {
 	if !present {
-		return true
+		return c.Mode != ModeNonemptyMeansKnown
 	}
-	switch mode {
+	switch c.Mode {
 	case ModeKnown, ModeComplete:
 		b, _ := v.(bool)
 		return b
-	case ModeLowerBound:
+	case ModeLowerBound, ModeInvertedBool:
 		b, _ := v.(bool)
 		return !b
 	case ModeUnknownReason:
 		s, _ := v.(string)
 		return s == ""
+	case ModeEnumKnown:
+		s, _ := v.(string)
+		return slices.Contains(c.KnownValues, s)
+	case ModeNonemptyMeansKnown:
+		s, _ := v.(string)
+		return s != ""
+	case ModeCountZeroMeansKnown:
+		n, ok := v.(float64)
+		return ok && n == 0
 	}
 	return true
 }
 
-// IsZero is 0 or [] (or an empty object, a map of counts with none).
+// SaysFloor reports whether a floor companion says the value is a floor. An
+// absent one does not, so a floor subject's count left without it fails K2.
+func (c Class) SaysFloor(v any, present bool) bool {
+	if !present {
+		return false
+	}
+	b, _ := v.(bool)
+	if c.FloorMode == ModeComplete {
+		return !b
+	}
+	return b
+}
+
+// IsZero is 0 or [] (or an empty object, a map of counts with none). A null
+// is zero too: a consumer reading it as "none" is the bug K1 looks for. A
+// class whose null means "not measured" says so with null_is_unknown, and
+// the checks read that null as an honest unknown before they ask IsZero.
 func IsZero(v any) bool {
 	switch x := v.(type) {
 	case float64:
@@ -184,6 +210,45 @@ func IsZero(v any) bool {
 	}
 	return false
 }
+
+// reading is what a class's companions say about one value.
+type reading struct {
+	measured bool // the value reads as a measurement
+	floor    bool // a companion says the value is a floor
+	detail   string
+}
+
+func (c Class) read(doc any, m Match) reading {
+	if c.NullIsUnknown && m.Value == nil {
+		return reading{detail: "null, which this class reads as not measured"}
+	}
+	if c.Class != ClassFlagged {
+		return reading{measured: true, detail: "classified " + c.Class + ", no companion"}
+	}
+	v, present := Companion(doc, c.Companion, m)
+	r := reading{measured: c.SaysMeasured(v, present)}
+	if c.Mode == ModeLowerBound {
+		r.floor = !r.measured
+	}
+	if present {
+		r.detail = fmt.Sprintf("companion %s = %v", c.Companion, v)
+	} else {
+		r.detail = "companion " + c.Companion + " absent"
+	}
+	if c.Floor != "" {
+		fv, fpresent := Companion(doc, c.Floor, m)
+		r.floor = c.SaysFloor(fv, fpresent)
+		if fpresent {
+			r.detail += fmt.Sprintf(", floor %s = %v", c.Floor, fv)
+		} else {
+			r.detail += ", floor " + c.Floor + " absent"
+		}
+	}
+	return r
+}
+
+// checksTwin: the class has something a clean twin can read wrong.
+func (c Class) checksTwin() bool { return c.Class == ClassFlagged || c.NullIsUnknown }
 
 func positive(v any) bool {
 	switch x := v.(type) {
@@ -257,32 +322,28 @@ func CheckKnownness(surface, target string, doc any, classes map[string]Class, s
 		for _, m := range Resolve(doc, path) {
 			for _, sub := range subjects.about(target, m.owner) {
 				v := Violation{Surface: surface, Path: m.Path, Subject: sub.ID}
-				companion, present := any(nil), false
-				if c.Class == ClassFlagged {
-					companion, present = Companion(doc, c.Companion, m)
-				}
-				measured := c.Class == ClassExact || SaysMeasured(c.Mode, companion, present)
+				r := c.read(doc, m)
 				degraded := slices.Contains(sub.UnknownFields, leaf) || (c.Class == ClassFlagged && sub.IsDegraded(c.Dimension))
 				id := func(check string) string { return check + ":" + surface + " " + path }
 				if degraded && IsZero(m.Value) {
 					evaluated = append(evaluated, id("K1"))
-					if measured {
+					if r.measured && !r.floor {
 						v.Check = "K1"
-						v.Detail = fmt.Sprintf("%v on a subject whose %s is not measured reads as measured (%s)", m.Value, c.Dimension, describe(c, companion, present))
+						v.Detail = fmt.Sprintf("%v on a subject whose %s is not measured reads as measured (%s)", m.Value, c.Dimension, r.detail)
 					}
 				}
 				if v.Check == "" && c.Dimension != "" && sub.IsLowerBound(c.Dimension) && positive(m.Value) {
 					evaluated = append(evaluated, id("K2"))
-					if c.Class != ClassFlagged || c.Mode != ModeLowerBound || measured {
+					if !r.floor {
 						v.Check = "K2"
-						v.Detail = fmt.Sprintf("%v on a subject whose %s count is a floor does not say lower bound (%s)", m.Value, c.Dimension, describe(c, companion, present))
+						v.Detail = fmt.Sprintf("%v on a subject whose %s count is a floor does not say lower bound (%s)", m.Value, c.Dimension, r.detail)
 					}
 				}
-				if v.Check == "" && c.Class == ClassFlagged && sub.Clean() && subjects.twins[sub.ID] {
+				if v.Check == "" && c.checksTwin() && sub.Clean() && subjects.twins[sub.ID] {
 					evaluated = append(evaluated, id("K3"))
-					if !measured {
+					if !r.measured || r.floor {
 						v.Check = "K3"
-						v.Detail = fmt.Sprintf("a clean twin's companion %s reads not measured (%v)", c.Companion, companion)
+						v.Detail = "a clean twin's value reads not measured or a floor (" + r.detail + ")"
 					}
 				}
 				if v.Check == "" {
@@ -294,14 +355,4 @@ func CheckKnownness(surface, target string, doc any, classes map[string]Class, s
 		}
 	}
 	return out, evaluated
-}
-
-func describe(c Class, companion any, present bool) string {
-	if c.Class != ClassFlagged {
-		return "classified " + c.Class + ", no companion"
-	}
-	if !present {
-		return "companion " + c.Companion + " absent"
-	}
-	return fmt.Sprintf("companion %s = %v", c.Companion, companion)
 }

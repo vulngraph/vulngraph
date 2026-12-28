@@ -243,17 +243,17 @@ func TestList_AnAccountLimitedCredentialIsNotListedAnotherAgentsCodeFix(t *testi
 	svc := NewService(codeFixListRepo{rows: rows}, planner{})
 	s111, _ := estatescope.New([]string{"111"})
 
-	got, _, err := svc.List(estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111), ProposalFilter{}, false)
+	got, err := svc.List(estatescope.With(agentKey(auth.RoleAdmin, "admin"), s111), ProposalFilter{}, false)
 	require.NoError(t, err)
 	var ids []string
-	for _, p := range got {
+	for _, p := range got.Items {
 		ids = append(ids, p.ID)
 	}
 	assert.ElementsMatch(t, []string{"a", "c"}, ids, "another agent's code fix, which names a repo, is not listed")
 
-	got, _, err = svc.List(session(auth.RoleViewer), ProposalFilter{}, false)
+	got, err = svc.List(session(auth.RoleViewer), ProposalFilter{}, false)
 	require.NoError(t, err)
-	assert.Len(t, got, 3, "people see every proposal")
+	assert.Len(t, got.Items, 3, "people see every proposal")
 }
 
 func TestProposeCodeFix_StoresTheNormalisedPath(t *testing.T) {

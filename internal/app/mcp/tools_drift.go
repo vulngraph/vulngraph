@@ -28,7 +28,7 @@ func (h *Handler) WithDriftAnalysis(reader DriftAnalysisReader) *Handler {
 		Annotations: annRead,
 		Description: "List advisory LLM analyses of inventory drift batches (one batch = the changes on one connector since the last batch), newest first. " +
 			"Every field is LLM-derived and advisory. scan_recommendation is recommended, not_needed or unknown; unknown means not analysed, never 'no scan needed'. " +
-			"enabled false means analysis is switched off, which is not a verdict.",
+			"enabled false means analysis is switched off, which is not a verdict. truncated means more analyses exist beyond the limit.",
 		InputSchema: objSchema(map[string]any{
 			"since": strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 720h, max 2160h)"),
 			"limit": intProp("max analyses to return (1-200, default 50)"),

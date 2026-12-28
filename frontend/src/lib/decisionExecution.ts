@@ -15,10 +15,10 @@ const planKey = (id: string) => ["decision-execution", id];
 // and a second admin sees it arrive without reloading.
 const AWAITING_POLL_MS = 5000;
 
-export function useDecisionExecution(decisionId: string, enabled: boolean) {
+export function useDecisionExecution(decisionId: string, enabled: boolean, cursor = "") {
   return useQuery({
-    queryKey: planKey(decisionId),
-    queryFn: () => api.get<DecisionExecutionPlan>(base(decisionId)),
+    queryKey: [...planKey(decisionId), cursor],
+    queryFn: () => api.get<DecisionExecutionPlan>(`${base(decisionId)}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
     enabled,
     refetchInterval: (q) => (q.state.data?.run?.status === "awaiting_second_admin" ? AWAITING_POLL_MS : false),
   });

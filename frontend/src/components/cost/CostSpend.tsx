@@ -119,6 +119,7 @@ function spendCard(q: Q<CostSpendSummary>) {
     value: usd(s.total_usd),
     muted: false,
     lines: [
+      ...(!s.totals_complete ? [`Incomplete total: ${s.partial_reason ?? "some spend is missing or stale"}.`] : []),
       `${shortDate(s.window_start)} to ${shortDate(s.window_end)} · ${SPEND_BASIS_SHORT}`,
       `${s.accounts_billed} AWS ${s.accounts_billed === 1 ? "account" : "accounts"} · ${s.connectors_reporting} of ${s.connectors_total} connectors reporting${
         s.connectors_not_priced ? ` · ${s.connectors_not_priced} not priced` : ""

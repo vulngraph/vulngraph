@@ -52,6 +52,10 @@ func (f *fakeService) PlanDecision(context.Context, string) (DecisionPlan, error
 	return f.plan, f.err
 }
 
+func (f *fakeService) PlanDecisionPage(ctx context.Context, id, _ string) (DecisionPlan, error) {
+	return f.PlanDecision(ctx, id)
+}
+
 func (f *fakeService) DryRunDecision(_ context.Context, _ string, inputs map[string]string, build RequestBuilder) (BoundPlan, ExecutionResult, error) {
 	f.gotInputs, f.gotReq = inputs, build(f.bound, true)
 	return f.bound, f.result, f.err

@@ -2085,12 +2085,24 @@
    "Type": "string"
   },
   {
+   "Path": "spend.partial_reason",
+   "Type": "string"
+  },
+  {
    "Path": "spend.services",
    "Type": "array"
   },
   {
    "Path": "spend.source",
    "Type": "string"
+  },
+  {
+   "Path": "spend.total_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.totals_complete",
+   "Type": "boolean"
   },
   {
    "Path": "spend.week",
@@ -2115,6 +2127,44 @@
   {
    "Path": "spend.window_days",
    "Type": "number"
+  }
+ ],
+ "get_decision_execution_audit": [
+  {
+   "Path": "audit",
+   "Type": "array"
+  },
+  {
+   "Path": "audit[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "audit[*].action",
+   "Type": "string"
+  },
+  {
+   "Path": "audit[*].actor",
+   "Type": "string"
+  },
+  {
+   "Path": "audit[*].details",
+   "Type": "string"
+  },
+  {
+   "Path": "audit[*].ts",
+   "Type": "string"
+  },
+  {
+   "Path": "audit_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "audit_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
   }
  ],
  "get_decisions_summary": [
@@ -5461,6 +5511,10 @@
    "Type": "string"
   },
   {
+   "Path": "skills_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "suppression_known",
    "Type": "boolean"
   }
@@ -5915,6 +5969,10 @@
    "Type": "number"
   },
   {
+   "Path": "scan_partial",
+   "Type": "boolean"
+  },
+  {
    "Path": "sort",
    "Type": "string"
   }
@@ -6084,6 +6142,10 @@
   },
   {
    "Path": "enabled",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
    "Type": "boolean"
   }
  ],
@@ -6728,6 +6790,10 @@
   },
   {
    "Path": "known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
    "Type": "boolean"
   }
  ],

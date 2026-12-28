@@ -4,6 +4,7 @@ package supersede
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,3 +100,40 @@ func TestPGRepo_CarryCopiesHumanStateOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{oldID}, links.Supersedes)
 }
+
+// The reasoning copy names its columns because reasoning_cache holds a
+// generated column. A column added to the table without being listed there
+// would silently not carry, so this pins the list to the live schema; the
+// whole-row copies must never meet a generated column at all.
+func TestCarryCopiesEveryReasoningColumn(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	listed := map[string]bool{}
+	for _, c := range strings.Split(reasoningCopyColumns, ",") {
+		listed[strings.TrimSpace(c)] = true
+	}
+	rows, err := pool.Query(ctx, `SELECT table_name, column_name, is_generated FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = ANY($1)`,
+		[]string{"reasoning_cache", "finding_suppressions", "decision_verdicts", "finding_alert_state", "notes", "code_fix_links"})
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var table, col, generated string
+		require.NoError(t, rows.Scan(&table, &col, &generated))
+		switch {
+		case table == "reasoning_cache" && generated != "NEVER":
+			require.False(t, listed[col], "generated column %s must not be copied", col)
+		case table == "reasoning_cache":
+			require.True(t, listed[col], "reasoning_cache.%s is not carried by CopyReasoningTo: list it in internal/db/queries/supersede.sql", col)
+		default:
+			require.Equal(t, "NEVER", generated, "%s.%s is generated: its whole-row copy in supersede.sql would fail; name its columns", table, col)
+		}
+	}
+	require.NoError(t, rows.Err())
+}
+
+// reasoningCopyColumns mirrors the column list of CopyReasoningTo.
+const reasoningCopyColumns = "finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint, queue_priority"

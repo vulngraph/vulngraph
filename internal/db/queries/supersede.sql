@@ -31,9 +31,12 @@ FROM finding_alert_state a WHERE a.finding_id = @old_id::text
 ON CONFLICT (finding_id) DO NOTHING;
 
 -- name: CopyReasoningTo :execrows
-INSERT INTO reasoning_cache
-SELECT (jsonb_populate_record(NULL::reasoning_cache,
-        to_jsonb(r) || jsonb_build_object('finding_id', @new_id::text))).*
+-- reasoning_cache holds a generated column (scan_class_rank, 00076), which
+-- Postgres refuses an explicit value for, so this copy names its columns
+-- instead of the whole row. TestCarryCopiesEveryReasoningColumn fails when a
+-- column is added without being listed here (or excluded as generated).
+INSERT INTO reasoning_cache (finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint, queue_priority)
+SELECT @new_id::text, r.fingerprint, r.plan_action_class, r.plan_summary, r.plan_rationale, r.outcome, r.decided_at, r.confidence_band, r.confidence_score, r.effective_n, r.sample_count, r.blast_radius, r.cove_concerns, r.safety_band, r.repeat_count, r.last_repeated_at, r.escalation_reason, r.blast_radius_known, r.context_fingerprint, r.blast_radius_lower_bound, r.logic_version, r.evidence_fingerprint, r.reuse_fingerprint, r.queue_priority
 FROM reasoning_cache r WHERE r.finding_id = @old_id::text
 ON CONFLICT (finding_id) DO NOTHING;
 

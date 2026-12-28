@@ -17,6 +17,7 @@ import (
 // leaves them as new, which is what they were before this existed.
 func (s *Service) inheritRekeyedDiscovery(ctx context.Context, chunk []Asset, byID map[string]time.Time) {
 	legacyOf := map[string]string{}
+	seen := map[string]bool{}
 	var legacy []string
 	for _, a := range chunk {
 		if a.Type != "package" {
@@ -26,7 +27,9 @@ func (s *Service) inheritRekeyedDiscovery(ctx context.Context, chunk []Asset, by
 			continue
 		}
 		if old, ok := purl.WithoutDistro(a.ID); ok {
-			if _, seen := legacyOf[a.ID]; !seen {
+			// Two releases' nodes of one package share the old id: ask once.
+			if !seen[old] {
+				seen[old] = true
 				legacy = append(legacy, old)
 			}
 			legacyOf[a.ID] = old

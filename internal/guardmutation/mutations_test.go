@@ -7364,8 +7364,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestOSVWorker_PredecessorHeldUntilItsSuccessorStands", Pkg: "./internal/jobs",
 		File: "internal/jobs/rekey_withdraw.go",
-		Old:  "\t\t\tif !read(q) {\n",
-		New:  "\t\t\tif false && !read(q) {\n",
+		Old:  "\t\t\tif !read(f, q) {\n",
+		New:  "\t\t\tif false && !read(f, q) {\n",
 		Why:  "a predecessor is withdrawn while the release-scoped node that replaced it has not been read",
 	},
 	{
@@ -7388,6 +7388,27 @@ var mutations = []Mutation{
 		Old:  "\t\tif !ok || !stillAsks(f) || superseded[e.FindingID] {\n",
 		New:  "\t\tif !ok || !stillAsks(f) || superseded[e.FindingID] && false {\n",
 		Why:  "the old and the re-keyed finding both ask the same question in the review queue",
+	},
+	{
+		Guard: "TestOSVWorker_UnsourcedSuccessorWithdrawsItsPredecessor", Pkg: "./internal/jobs",
+		File: "internal/jobs/rekey_withdraw.go",
+		Old:  "\tif question := r.unsourced[q]; question.asked != \"\" && raisedByQuery(f, question) {\n",
+		New:  "\tif question := r.unsourced[q]; false && question.asked != \"\" && raisedByQuery(f, question) {\n",
+		Why:  "the old finding of a host inventoried by binary name only (SSM, OS Config) is never withdrawn: its successor is never read in full",
+	},
+	{
+		Guard: "TestOSVWorker_UnsourcedSuccessorWithdrawsItsPredecessor", Pkg: "./internal/jobs",
+		File: "internal/jobs/rekey_withdraw.go",
+		Old:  "\treturn r.asked[q] && agedOut(f, time.Now())\n",
+		New:  "\treturn r.asked[q] && false && agedOut(f, time.Now())\n",
+		Why:  "an old finding no question provably raised stays open forever, past the absence fallback every other withheld finding is bounded by",
+	},
+	{
+		Guard: "TestVMVuln_SweepCarriesAPairMarkedWithoutPredecessor", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln.go",
+		Old:  "\t\tw.sweepRekeys(ctx, open, found)\n",
+		New:  "\n",
+		Why:  "a fleet finding an old worker wrote after the new one was marked as having no predecessor keeps its state stranded",
 	},
 	{
 		Guard: "TestWithoutRekeyedEdges", Pkg: "./internal/jobs",

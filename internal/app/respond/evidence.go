@@ -132,6 +132,15 @@ func stableIdentity(f finding.Finding, in reasoncache.FingerprintInput) reasonca
 		ids[i] = id
 	}
 	in.BlastAssetIDs = ids
+	// A member whose facts were unread counts by id (blastKinds).
+	kinds := make([]string, len(in.BlastKinds))
+	for i, k := range in.BlastKinds {
+		if k == "id="+f.ResourceID {
+			k = "id=" + oldResource
+		}
+		kinds[i] = k
+	}
+	in.BlastKinds = kinds
 	return in
 }
 

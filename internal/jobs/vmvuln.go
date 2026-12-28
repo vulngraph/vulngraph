@@ -258,6 +258,7 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 	}
 	resolved := 0
 	if openErr == nil {
+		w.sweepRekeys(ctx, open, found)
 		run.deletedMembers = w.unlistedMemberDeletions(ctx, run, open)
 		if resolved, err = w.reconcile(ctx, run, open, seen, found); err != nil {
 			logger.Warn().Err(err).Msg("vm_vuln: reconcile skipped")

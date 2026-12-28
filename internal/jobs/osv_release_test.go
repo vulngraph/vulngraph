@@ -129,6 +129,40 @@ func TestWithoutRekeyedEdges(t *testing.T) {
 	}, got)
 }
 
+// A Debian or Ubuntu host inventoried through SSM or OS Config reports binary
+// names only, so its release-scoped node is never read in full: every run
+// asks it by its binary's own name, a lower bound. Holding the predecessor
+// until a full read kept it open forever. It is withdrawn once departure is
+// proven when this run answered the successor with the same binary-name
+// question that raised it; a predecessor that question did not raise (an
+// image scan's) is withdrawn once it ages out, and not before.
+func TestOSVWorker_UnsourcedSuccessorWithdrawsItsPredecessor(t *testing.T) {
+	old := pkgFinding(rekeyCheck, legacyBrotli)
+	old.LastRecordedAt = lapsedAt
+	old.Metadata = map[string]string{advisoryQueryKey: "libbrotli1"}
+	imageRaised := pkgFinding("CVE-2026-0009", legacyBrotli)
+	imageRaised.LastRecordedAt = lapsedAt
+	imageRaised.Metadata = map[string]string{"origin": "container_image"}
+	agedImage := pkgFinding("CVE-2026-0010", legacyBrotli)
+	agedImage.LastRecordedAt = time.Now().Add(-absenceFallback - time.Hour)
+	agedImage.Metadata = map[string]string{"origin": "container_image"}
+	store := &fakeFindingStore{list: []finding.Finding{old, imageRaised, agedImage}}
+	// No source name: the SSM inventory of a Debian 12 host.
+	live := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
+	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+	w := &OSVWorker{querier: q, assets: &fakePackageStore{assets: []asset.Asset{live}}, findings: store,
+		departures: goneEvidence(legacyBrotli).readers(),
+		rekey:      rekeyCarry{carrier: newFakeSupersessionStore(map[string]map[string]string{}), findings: store}}
+
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+	require.Equal(t, []osv.Package{{Ecosystem: "Debian:12", Name: "libbrotli1", Version: "1.0.9-2+deb12u1"}}, q.queried,
+		"asked by its binary's own name")
+	require.Equal(t, map[string]finding.ResolutionReason{
+		old.ID:       finding.ReasonWithdrawn,
+		agedImage.ID: finding.ReasonWithdrawn,
+	}, store.reasons, "the image-raised finding still inside the fallback stays open")
+}
+
 func TestSplitRekeyed(t *testing.T) {
 	inv := packageInventory{ids: map[string]bool{qualifiedBrotli: true, "pkg:npm/lodash@4.17.21": true}}
 	gone := []finding.Finding{

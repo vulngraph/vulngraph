@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 )
 
@@ -56,4 +57,8 @@ func TestDecide_RekeyedFindingReusesTheCarriedPlan(t *testing.T) {
 	require.Equal(t, legacy, in.SeedID)
 	require.Contains(t, in.BlastAssetIDs, legacy)
 	require.NotContains(t, in.BlastAssetIDs, qualified)
+
+	// A member whose facts were unread counts by id, which is the stable one.
+	mapped := stableIdentity(fresh, reasoncache.FingerprintInput{BlastKinds: []string{"id=" + qualified, "id=pod-a"}})
+	require.Equal(t, []string{"id=" + legacy, "id=pod-a"}, mapped.BlastKinds)
 }

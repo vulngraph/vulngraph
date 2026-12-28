@@ -299,6 +299,11 @@ func TestVMVuln_RekeyedPurlIsWithdrawn(t *testing.T) {
 		{"same version, no carrier", qualified, true, false, ""},
 		{"newer version still vulnerable", newer, true, true, finding.ReasonResourceGone},
 		{"newer version cured", newer, false, true, finding.ReasonFixed},
+		// Not affected on its release: no finding is raised there, so the
+		// fleet finding takes its package finding's reason, withdrawn by
+		// refresh_osv once the successor stood; while that one is open it waits.
+		{"same version, not affected on the release", qualified, false, true, finding.ReasonWithdrawn},
+		{"same version, package finding still open", qualified, false, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inv := &fakeVMInventory{
@@ -311,6 +316,11 @@ func TestVMVuln_RekeyedPurlIsWithdrawn(t *testing.T) {
 				still := pkgCVE()
 				still.ID, still.ResourceID = "pkg-qualified", tc.runs
 				fs.byResource[tc.runs] = []finding.Finding{still}
+			}
+			if strings.HasPrefix(tc.name, "same version, not affected") {
+				withdrawn := pkgCVE()
+				withdrawn.ResolvedAt, withdrawn.ResolutionReason = time.Now(), finding.ReasonWithdrawn
+				fs.byResource[testPurl] = []finding.Finding{withdrawn}
 			}
 			w := &VMVulnWorker{assets: inv, findings: fs}
 			carrier := newFakeSupersessionStore(map[string]map[string]string{legacy.ID: humanState()})
@@ -329,6 +339,29 @@ func TestVMVuln_RekeyedPurlIsWithdrawn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// During a rolling deploy an old worker can write the predecessor after the
+// new fleet finding was marked as having none. The pass's own sweep carries
+// the pair anyway while the predecessor is open, so it is not stranded.
+func TestVMVuln_SweepCarriesAPairMarkedWithoutPredecessor(t *testing.T) {
+	qualified := testPurl + "?distro=ubuntu-22.04-lts"
+	fleet := "ami:111122223333/ami-1"
+	inv := &fakeVMInventory{
+		byType: map[string][]asset.Asset{"ec2_instance": {ec2("i-a", "", "ami-1", asset.PackageInventorySSM)}},
+		edges:  []asset.Edge{{SrcID: "i-a", SrcType: "ec2_instance", DstID: qualified, DstType: "package", EdgeType: "runs_package"}},
+	}
+	legacy := openFleet(dbutil.DeterministicID("vm-fleet", "CVE-2023-0286", testPurl, fleet), "ami", "111122223333/ami-1")
+	still := pkgCVE()
+	still.ID, still.ResourceID = "pkg-qualified", qualified
+	fs := &fakeVMVulnFindings{byResource: map[string][]finding.Finding{qualified: {still}}, open: []finding.Finding{legacy}}
+	next := dbutil.DeterministicID("vm-fleet", "CVE-2023-0286", qualified, fleet)
+	carrier := newFakeSupersessionStore(map[string]map[string]string{legacy.ID: humanState()})
+	carrier.checked[next] = true
+	w := &VMVulnWorker{assets: inv, findings: fs, rekey: rekeyCarry{carrier: carrier, findings: noFindings{}}}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshVMVulnArgs]{}))
+	require.Equal(t, humanState(), carrier.state[next])
+	require.Equal(t, map[finding.ResolutionReason][]string{finding.ReasonWithdrawn: {legacy.ID}}, fs.resolved)
 }
 
 // A host that left the inventory kept its fleet findings open for good when

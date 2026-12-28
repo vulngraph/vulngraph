@@ -62,15 +62,16 @@ func splitRekeyed(gone []finding.Finding, inv packageInventory) (rekeyed, rest [
 }
 
 // withdrawableRekeys returns the candidates whose successors stand: every
-// successor node read in full (read), and every open successor finding for
-// the same check carried (carried). listed holds the open finding ids.
-func withdrawableRekeys(candidates []finding.Finding, succ map[string][]string, read func(string) bool,
+// successor node read for the candidate (read), and every open successor
+// finding for the same check carried (carried). listed holds the open
+// finding ids.
+func withdrawableRekeys(candidates []finding.Finding, succ map[string][]string, read func(f finding.Finding, q string) bool,
 	listed map[string]time.Time, carried map[supersede.Pair]bool) []finding.Finding {
 	var out []finding.Finding
 	for _, f := range candidates {
 		ok := true
 		for _, q := range succ[f.ResourceID] {
-			if !read(q) {
+			if !read(f, q) {
 				ok = false
 				break
 			}
@@ -87,15 +88,47 @@ func withdrawableRekeys(candidates []finding.Finding, succ map[string][]string, 
 	return out
 }
 
+// rekeyRead is when refresh_osv counts a successor node as read for a
+// predecessor's withdrawal:
+//   - its advisories were read in full this run (not unverified);
+//   - or it is a source-keyed node with no source name (dpkg through SSM or
+//     OS Config), which is unverified on every run, and this run answered it
+//     with the same binary-name question that raised the predecessor
+//     (raisedByQuery): the answer is a lower bound, but it is the whole
+//     answer to that question, so the predecessor's finding is the new one's
+//     if it still stands;
+//   - or, failing both, the successor was asked at all (this run or under a
+//     stamp) and the predecessor was last observed before the absence
+//     fallback: nothing is left to judge it by, and withheld findings are
+//     bounded, never held open forever.
+type rekeyRead struct {
+	inv       packageInventory
+	unsourced map[string]unsourcedQuestion
+	asked     map[string]bool
+}
+
+func (r rekeyRead) read(f finding.Finding, q string) bool {
+	if !r.inv.ids[q] {
+		return false
+	}
+	if !r.inv.unverified[q] {
+		return true
+	}
+	if question := r.unsourced[q]; question.asked != "" && raisedByQuery(f, question) {
+		return true
+	}
+	return r.asked[q] && agedOut(f, time.Now())
+}
+
 // rekeyWithdrawals is refresh_osv's half: the departed re-keyed predecessors
 // whose successors stand, and the findings on a live release-less node once,
 // in addition, nothing on a read release still runs that node (the node a
 // lost-release image shared with real-release images keeps its findings for
 // those images until each is re-read onto its release-scoped node).
-func (w *OSVWorker) rekeyWithdrawals(ctx context.Context, inv packageInventory, departed, unknownRelease []finding.Finding,
+func (w *OSVWorker) rekeyWithdrawals(ctx context.Context, inv packageInventory, r rekeyRead, departed, unknownRelease []finding.Finding,
 	listed map[string]time.Time, carried map[supersede.Pair]bool) []finding.Finding {
 	succ := successorsOf(inv.ids)
-	read := func(purl string) bool { return inv.ids[purl] && !inv.unverified[purl] }
+	read := r.read
 	out := withdrawableRekeys(departed, succ, read, listed, carried)
 	if len(unknownRelease) == 0 {
 		return out

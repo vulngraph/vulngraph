@@ -13,6 +13,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
+	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // openFleetFindings reads every open vm_vuln finding, by id.
@@ -320,4 +321,19 @@ func (w *VMVulnWorker) packageReasons(ctx context.Context, fleetFindings []findi
 		}
 	}
 	return out, nil
+}
+
+// sweepRekeys carries the pairs this pass found whose predecessor is still an
+// open fleet finding, whatever a by-id read concluded before: during a
+// rolling deploy an old worker can write the predecessor after the new
+// finding was marked as having none. A failure is logged; the reconcile then
+// withholds the predecessor (carriedRekeys).
+func (w *VMVulnWorker) sweepRekeys(ctx context.Context, open map[string]finding.Finding, found []finding.Finding) {
+	listed := make(map[string]time.Time, len(open))
+	for id, f := range open {
+		listed[id] = firstSeenOf(f)
+	}
+	if _, err := w.rekey.sweep(ctx, pairsOf(found), listed); err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("vm_vuln: supersessions unreadable; re-keyed fleet findings withheld this pass")
+	}
 }

@@ -318,7 +318,7 @@ func (w *DistroAdvisoryWorker) reconcile(ctx context.Context, inv packageInvento
 		log.FromContext(ctx).Warn().Err(err).Msg("distro advisories: supersessions unreadable; no re-keyed finding withdrawn this run")
 		rekeyed = nil
 	} else {
-		rekeyed = withdrawableRekeys(rekeyed, successorsOf(inv.ids), verified, listed, carried)
+		rekeyed = withdrawableRekeys(rekeyed, successorsOf(inv.ids), func(_ finding.Finding, q string) bool { return verified(q) }, listed, carried)
 	}
 	if err := w.findings.Resolve(ctx, stale, finding.ReasonFixed); err != nil {
 		return 0, fmt.Errorf("reconcile: resolve fixed: %w", err)

@@ -23,12 +23,15 @@ func TestIngest_RekeyedPackageKeepsItsFirstDiscovery(t *testing.T) {
 	now := time.Now()
 	require.NoError(t, svc.Ingest(ctx, []Asset{
 		{ID: legacy + "?distro=debian-12", Type: "package", DiscoveredAt: now},
+		{ID: legacy + "?distro=debian-11", Type: "package", DiscoveredAt: now},
 		{ID: "pkg:deb/debian/libnew1@2.0-1?distro=debian-12", Type: "package", DiscoveredAt: now},
 	}, nil))
 
-	got, err := svc.Get(ctx, legacy+"?distro=debian-12")
-	require.NoError(t, err)
-	require.WithinDuration(t, firstSeen, got.FirstDiscoveredAt, time.Second)
+	for _, release := range []string{"debian-12", "debian-11"} {
+		got, err := svc.Get(ctx, legacy+"?distro="+release)
+		require.NoError(t, err)
+		require.WithinDuration(t, firstSeen, got.FirstDiscoveredAt, time.Second, "both releases a shared node split into keep it")
+	}
 	fresh, err := svc.Get(ctx, "pkg:deb/debian/libnew1@2.0-1?distro=debian-12")
 	require.NoError(t, err)
 	require.True(t, fresh.FirstDiscoveredAt.IsZero() || fresh.FirstDiscoveredAt.After(firstSeen.Add(time.Hour)),

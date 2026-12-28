@@ -174,8 +174,12 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// releaseUnknown: distribution packages whose release was not read
 	// (distro.ReleaseUnknown), by purl.
 	releaseUnknown := map[string]bool{}
+	// asked: the live purls refresh_osv has ever asked about, this run or
+	// under a stamp (the re-key withdrawal's aged-out fallback).
+	asked := map[string]bool{}
 	rescan := map[osv.Package]bool{}
 	queue := func(p osv.Package, h heldPurl) {
+		asked[h.id] = true
 		purlFor[p] = append(purlFor[p], h.id)
 		binaryName[h.id] = h.binary
 		if h.unsourced {
@@ -218,6 +222,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			}
 			if scannedAt, ok := alreadyScanned[p]; ok {
 				held[p] = append(held[p], h)
+				asked[a.ID] = true
 				// A zero FirstSeen is unknown: keep the skip rather than rescan
 				// every node without one on every run, except for a remapped
 				// kernel (stampedRemaps).
@@ -308,7 +313,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		// Still reconcile packages that left the inventory, and still regroup:
 		// VM inventories change between refreshes even when no package needed
 		// a fresh advisory lookup.
-		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown}, nil)
+		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked}, nil)
 		enqueueVMVuln(ctx)
 		enqueueBaseImages(ctx)
 		if err != nil {
@@ -338,7 +343,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		logger.Info().Int("packages", len(unsourced)).
 			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
 	}
-	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown}
+	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked}
 	if err := w.reconcile(ctx, inv, scope, pass.recorded); err != nil {
 		// Nothing is stamped: the stamp skips a package for osvRescanAfter, so
 		// a reconcile lost after it would leave its withdrawn advisories open
@@ -401,6 +406,7 @@ type reconcileScope struct {
 	unsourced      map[string]string
 	stampedRemaps  map[string]unsourcedQuestion
 	releaseUnknown map[string]bool
+	asked          map[string]bool
 }
 
 // reconcile runs reconcileSupplyChain and logs its outcome. A list or resolve
@@ -520,7 +526,7 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("osv: supersessions unreadable; no re-keyed finding withdrawn this run")
 	} else {
-		toWithdraw = append(toWithdraw, w.rekeyWithdrawals(ctx, inv, rekeyed, unknownRelease, listed, carried)...)
+		toWithdraw = append(toWithdraw, w.rekeyWithdrawals(ctx, inv, rekeyRead{inv: inv, unsourced: askedUnsourced, asked: scope.asked}, rekeyed, unknownRelease, listed, carried)...)
 	}
 	if err := w.findings.Resolve(ctx, toFix, finding.ReasonFixed); err != nil {
 		return 0, 0, fmt.Errorf("reconcileSupplyChain: resolve fixed: %w", err)

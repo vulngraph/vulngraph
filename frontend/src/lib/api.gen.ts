@@ -4875,6 +4875,12 @@ export interface components {
             code_links_known: boolean;
             /** @description The same check's finding across a Terraform state ownership (defined_in) edge: for a live finding, the IaC findings in the repository that declares the resource, matched by Terraform type and name; for an IaC finding, the live findings on the resources it declares. A declared finding never closes a live one. Absent when code_links_known is false or there are none. */
             code_links?: components["schemas"]["FindingCodeLink"][];
+            /** @description False when the finding's supersessions could not be read (or no reader is wired): superseded_by and supersedes are then absent, which is not the same as there being none. */
+            supersession_known: boolean;
+            /** @description The findings that replace this one: the same check raised again after its resource was re-keyed (a distribution package whose release joined its purl, so one node shared by two releases splits into two). Its suppression, verdict, notes, alert state, reasoning and code-fix links were copied to each. Absent when none. */
+            superseded_by?: string[];
+            /** @description The finding ids this finding replaced, the reverse of superseded_by. Absent when none. */
+            supersedes?: string[];
             where: components["schemas"]["FindingWhere"];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;

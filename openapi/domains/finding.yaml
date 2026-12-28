@@ -730,7 +730,7 @@ components:
     FindingContext:
       type: object
       description: Full assembled detail for one finding — the connected-graph context plus reasoning and score factors.
-      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, reasoning_known, reasoning_status, factors_known, score_logic_known, where]
+      required: [id, source, type, severity, title, score, known_exploited, detected_at, exposure, blast, provenance, impact, enrichment_state, score_band, must_fix_class, safety_class, owner_source, environment, suppression_known, is_suppressed, exception_expired, notes_known, code_links_known, supersession_known, reasoning_known, reasoning_status, factors_known, score_logic_known, where]
       properties:
         id: { type: string }
         source: { type: string }
@@ -836,6 +836,25 @@ components:
             declares. A declared finding never closes a live one. Absent when
             code_links_known is false or there are none.
           items: { $ref: '#/components/schemas/FindingCodeLink' }
+        supersession_known:
+          type: boolean
+          description: >
+            False when the finding's supersessions could not be read (or no reader
+            is wired): superseded_by and supersedes are then absent, which is not
+            the same as there being none.
+        superseded_by:
+          type: array
+          items: { type: string }
+          description: >
+            The findings that replace this one: the same check raised again after
+            its resource was re-keyed (a distribution package whose release joined
+            its purl, so one node shared by two releases splits into two). Its
+            suppression, verdict, notes, alert state, reasoning and code-fix links
+            were copied to each. Absent when none.
+        supersedes:
+          type: array
+          items: { type: string }
+          description: The finding ids this finding replaced, the reverse of superseded_by. Absent when none.
         where: { $ref: '#/components/schemas/FindingWhere' }
         narrative: { type: string, description: "Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing." }
         matched_url: { type: string, description: "Scanner-native: the exact URL/endpoint the check matched (including historical external-scanner evidence)." }

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 )
 
@@ -64,6 +65,11 @@ type FindingContext struct {
 	// "no link".
 	CodeLinks      []CodeLink
 	CodeLinksKnown bool
+	// Supersession is where this finding went after its resource was re-keyed,
+	// and what it replaced (supersede). SupersessionKnown is false when it
+	// could not be read (or no reader is wired): empty is then not "none".
+	Supersession      supersede.Links
+	SupersessionKnown bool
 	// OwnerLink is the repository a codeowners or iac owner was routed
 	// through (ownerLink); nil when none, or when it could not be read.
 	OwnerLink *OwnerLink

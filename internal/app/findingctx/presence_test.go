@@ -10,7 +10,38 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 )
+
+type fakeSupersessions struct {
+	links supersede.Links
+	err   error
+}
+
+func (f fakeSupersessions) Links(context.Context, string) (supersede.Links, error) {
+	return f.links, f.err
+}
+
+// A re-keyed finding names where it went; an unread supersession is unknown,
+// never "none".
+func TestContext_SupersessionLinks(t *testing.T) {
+	f := finding.Finding{ID: "old", Source: "supply_chain", ResourceType: "package", ResourceID: "pkg:deb/debian/x@1"}
+	s := svc(fakeFindings{f: f}, fakeReason{err: reasoncache.ErrNotFound}, fakeFactors{})
+	got, err := s.Context(t.Context(), "old")
+	require.NoError(t, err)
+	require.False(t, got.SupersessionKnown, "no reader wired")
+
+	s.WithSupersessions(fakeSupersessions{links: supersede.Links{SupersededBy: []string{"new-a", "new-b"}}})
+	got, err = s.Context(t.Context(), "old")
+	require.NoError(t, err)
+	require.True(t, got.SupersessionKnown)
+	require.Equal(t, []string{"new-a", "new-b"}, ToResponse(got).SupersededBy)
+
+	s.WithSupersessions(fakeSupersessions{err: errors.New("postgres unavailable")})
+	got, err = s.Context(t.Context(), "old")
+	require.NoError(t, err)
+	require.False(t, got.SupersessionKnown)
+}
 
 type fakeInventory struct{ err error }
 

@@ -34,6 +34,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/app/runtimeevent"
 	"github.com/vulngraph/vulngraph/internal/app/savedquery"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	collectgithub "github.com/vulngraph/vulngraph/internal/collect/github"
@@ -601,6 +602,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		EnrichMaxAge:         enrichMaxAge(ctx, getenv),
 		Forget:               forgetSvc,
 		Suppress:             suppressSvc,
+		Supersede:            supersede.NewService(supersede.NewPGRepo(pool)),
 		Notes:                noteSvc,
 		Claims:               noteSvc,
 		ContextClaims:        noteSvc,

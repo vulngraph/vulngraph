@@ -637,6 +637,13 @@ type FindingAlertState struct {
 	AlertedAt    time.Time
 }
 
+type FindingSupersession struct {
+	OldID     string
+	NewID     string
+	Reason    string
+	CarriedAt time.Time
+}
+
 type FindingSuppression struct {
 	FindingID        string
 	Reason           string

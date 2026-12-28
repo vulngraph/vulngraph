@@ -59,6 +59,8 @@ type DistroAdvisoryWorker struct {
 	findings FindingStore
 	// departures: see OSVWorker.departures.
 	departures departureReaders
+	// rekey carries a re-keyed finding's human state (rekey_carry.go).
+	rekey rekeyCarry
 }
 
 // Timeout: a cold start downloads every release's updateinfo (~40 MB
@@ -111,7 +113,11 @@ func (w *DistroAdvisoryWorker) Work(ctx context.Context, _ *river.Job[RefreshDis
 	}
 
 	for start := 0; start < len(found); start += distroAdvisoryRecordBatch {
-		if err := w.findings.RecordObserved(ctx, found[start:min(start+distroAdvisoryRecordBatch, len(found))]); err != nil {
+		batch := found[start:min(start+distroAdvisoryRecordBatch, len(found))]
+		if err := w.rekey.carry(ctx, batch); err != nil {
+			return fmt.Errorf("Work: record findings: %w", err)
+		}
+		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record findings: %w", err)
 		}
 	}

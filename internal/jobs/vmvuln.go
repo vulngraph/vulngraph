@@ -119,6 +119,8 @@ type VMVulnWorker struct {
 	// fleet that left collection is gone, not merely uncollected. nil
 	// leaves only the absence fallback.
 	deletions DeletionRecords
+	// rekey carries a re-keyed finding's human state (rekey_carry.go).
+	rekey rekeyCarry
 }
 
 func (VMVulnWorker) Timeout(_ *river.Job[RefreshVMVulnArgs]) time.Duration {
@@ -237,7 +239,11 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 		found = append(found, fleetFinding(g, exposed, open[fleetFindingID(g)].ResourceID, now))
 	}
 	for start := 0; start < len(found); start += vmVulnRecordBatch {
-		if err := w.findings.RecordObserved(ctx, found[start:min(start+vmVulnRecordBatch, len(found))]); err != nil {
+		batch := found[start:min(start+vmVulnRecordBatch, len(found))]
+		if err := w.rekey.carry(ctx, batch); err != nil {
+			return fmt.Errorf("Work: %w", err)
+		}
+		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record: %w", err)
 		}
 	}

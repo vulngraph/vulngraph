@@ -12,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/distro"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
@@ -92,6 +93,8 @@ type OSVWorker struct {
 	// judged on (package_departure.go). A missing reader proves nothing: no
 	// departure resolves except by aging out.
 	departures departureReaders
+	// rekey carries a re-keyed finding's human state (rekey_carry.go).
+	rekey rekeyCarry
 }
 
 func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
@@ -465,13 +468,18 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	var (
 		toFix, toWithdraw, departed []finding.Finding
 		cursor                      string
+		// listed and successors find the re-keyed pairs (rekeyCarry.sweep).
+		listed     = map[string]bool{}
+		successors []supersede.Pair
 	)
 	for {
 		batch, err := w.findings.List(ctx, finding.Filter{Source: "supply_chain", Limit: osvReconcilePageLimit, Cursor: cursor})
 		if err != nil {
 			return 0, 0, fmt.Errorf("reconcileSupplyChain: list: %w", err)
 		}
+		successors = append(successors, pairsOf(batch)...)
 		for _, f := range batch {
+			listed[f.ID] = true
 			switch {
 			case inv.gone(f):
 				departed = append(departed, f)
@@ -501,6 +509,11 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	toFix = append(toFix, upgraded...)
 	rekeyed, toGone := splitRekeyed(toGone, inv)
 	toWithdraw = append(toWithdraw, rekeyed...)
+	// Before any predecessor is withdrawn, its human state is on every open
+	// finding that supersedes it: the periodic half of the carry-over.
+	if err := w.rekey.sweep(ctx, successors, listed); err != nil {
+		return 0, 0, fmt.Errorf("reconcileSupplyChain: %w", err)
+	}
 	if err := w.findings.Resolve(ctx, toFix, finding.ReasonFixed); err != nil {
 		return 0, 0, fmt.Errorf("reconcileSupplyChain: resolve fixed: %w", err)
 	}

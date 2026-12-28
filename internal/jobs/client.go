@@ -18,6 +18,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -279,6 +280,9 @@ type Deps struct {
 	// the worker wires it.
 	Forget   scopeForgetter
 	Suppress *suppress.Service
+	// Supersede carries a re-keyed finding's human state to the finding that
+	// supersedes it (rekey_carry.go). Nil carries nothing.
+	Supersede *supersede.Service
 	// Notes purges expired notes. Nil leaves the purge a no-op.
 	Notes NotePurger
 	// Claims and ClaimTagKeys feed the hourly recheck of declared repo and team
@@ -542,14 +546,15 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	})
 	river.AddWorker(workers, &KEVWorker{fetcher: deps.KEVFetcher, findings: deps.Findings, additions: deps.KEVAdditions})
 	depReaders := newDepartureReaders(deps)
-	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, scanned: scannedStoreFor(pool), departures: depReaders})
-	river.AddWorker(workers, &VMVulnWorker{assets: deps.Assets, findings: deps.Findings, deletions: depReaders.deletions})
+	rekey := rekeyCarryFor(deps)
+	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, scanned: scannedStoreFor(pool), departures: depReaders, rekey: rekey})
+	river.AddWorker(workers, &VMVulnWorker{assets: deps.Assets, findings: deps.Findings, deletions: depReaders.deletions, rekey: rekey})
 	river.AddWorker(workers, &BaseImageWorker{
 		assets: deps.Assets, findings: deps.Findings,
 		catalogue: deps.BaseImageCatalogue, metrics: deps.Metrics, deletions: depReaders.deletions,
 	})
 	river.AddWorker(workers, &MalFeedWorker{querier: deps.MalFeed, assets: deps.Assets, findings: deps.Findings, pool: pool, metrics: deps.Metrics})
-	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders})
+	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders, rekey: rekey})
 	river.AddWorker(workers, &CorrelateWorker{
 		correlate:     deps.Correlate,
 		assets:        deps.ExposedAssets,
@@ -651,6 +656,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 			bases:  deps.Assets,
 			edges:  deps.Assets,
 			execs:  deps.ImageExecutables,
+			rekey:  rekeyCarryFor(deps),
 		})
 	}
 	if deps.driftAnalysisOn() {

@@ -213,14 +213,19 @@ func (a *AWS) findings(w http.ResponseWriter, r *http.Request, req Request) {
 	}
 	rows := make([]map[string]any, 0, len(body.FindingIDs))
 	for _, id := range body.FindingIDs {
-		i, err := strconv.ParseInt(id[4:], 16, 64)
-		if err != nil {
+		if len(id) <= 4 {
 			http.Error(w, "invalid finding id", http.StatusBadRequest)
 			return
 		}
-		instance := a.InstanceID(req.Scope, int(i)/max(a.Findings, 1))
+		parsed, err := strconv.ParseInt(id[4:], 16, 32)
+		if err != nil || parsed < 0 || parsed > 1_000_000 {
+			http.Error(w, "invalid finding id", http.StatusBadRequest)
+			return
+		}
+		i := int(parsed)
+		instance := a.InstanceID(req.Scope, i/max(a.Findings, 1))
 		rows = append(rows, map[string]any{"id": id, "accountId": a.Account, "region": req.Scope, "severity": 5,
-			"type":     fmt.Sprintf("Fixture:EC2/Threat%02d", int(i)%max(a.Findings, 1)),
+			"type":     fmt.Sprintf("Fixture:EC2/Threat%02d", i%max(a.Findings, 1)),
 			"title":    "Fixture finding " + id,
 			"resource": map[string]any{"resourceType": "Instance", "instanceDetails": map[string]string{"instanceId": instance}}})
 	}

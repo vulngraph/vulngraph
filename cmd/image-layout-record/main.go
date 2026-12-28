@@ -230,6 +230,9 @@ func readLayer(layer v1.Layer) (corpus.Layer, map[string][]byte, map[string]stri
 		if err != nil {
 			return rec, nil, nil, err
 		}
+		if strings.Contains(hdr.Name, "..") || strings.ContainsRune(hdr.Name, '\\') {
+			continue
+		}
 		p := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
 		if !wanted(p) {
 			continue
@@ -323,6 +326,10 @@ func write(dir string, l corpus.Layout, files map[string][]byte) error {
 			data = buf.Bytes()
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(f.Stored))
+		cleanDir := filepath.Clean(dir)
+		if !strings.HasPrefix(dst, cleanDir+string(os.PathSeparator)) {
+			return fmt.Errorf("unsafe output path %q", dst)
+		}
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}

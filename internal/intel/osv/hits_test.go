@@ -49,17 +49,18 @@ func TestHits_OnePerCVEAcrossDistroAdvisories(t *testing.T) {
 	}
 }
 
-// USN-6450-1 bundles four openssl CVEs (recorded, trimmed to Ubuntu 22.04).
+// USN-0000-1 bundles four openssl CVEs (a synthetic notice in the recorded
+// USN shape, one Ubuntu 22.04 entry).
 func TestHits_UbuntuNotice(t *testing.T) {
 	f := &fakeOSV{
-		vulnsByPkg: map[string][]string{"Ubuntu:22.04:LTS/openssl@3.0.2-0ubuntu1.10": {"USN-6450-1"}},
-		records:    map[string]string{"USN-6450-1": fixture(t, "USN-6450-1.json")},
+		vulnsByPkg: map[string][]string{"Ubuntu:22.04:LTS/openssl@3.0.2-0ubuntu1.10": {"USN-0000-1"}},
+		records:    map[string]string{"USN-0000-1": fixture(t, "USN-0000-1.json")},
 	}
 	openssl := Package{Ecosystem: "Ubuntu:22.04:LTS", Name: "openssl", Version: "3.0.2-0ubuntu1.10"}
 	got, _, err := newTestClient(f.server(t)).Query(context.Background(), []Package{openssl})
 	require.NoError(t, err)
 	require.Len(t, Hits(openssl, got[openssl]), 4)
-	require.Equal(t, "CVE-2023-2975", got[openssl][0].CVE(openssl), "CVE() is still the first, for a MAL-* alias")
+	require.Equal(t, "CVE-0000-0011", got[openssl][0].CVE(openssl), "CVE() is still the first, for a MAL-* alias")
 }
 
 func TestCheckIDs(t *testing.T) {
@@ -148,9 +149,9 @@ func TestHits_DistroRatingDecidesSeverity(t *testing.T) {
 		// NVD 9.8; Debian: "unimportant" (upstream calls it a non-security bug).
 		{"debian unimportant caps a critical", Package{Ecosystem: "Debian:13", Name: "glibc", Version: "2.41-12+deb13u3"},
 			[]string{"DEBIAN-CVE-2019-1010022"}, finding.SeverityLow, finding.SeverityCritical, "unimportant", false},
-		// NVD 7.5 for "krb5 through 1.16"; Ubuntu: negligible.
+		// NVD 7.5; Ubuntu: negligible (a synthetic record in the UBUNTU-CVE shape).
 		{"ubuntu negligible caps a high", Package{Ecosystem: "Ubuntu:22.04:LTS", Name: "krb5", Version: "1.19.2-2ubuntu0.13"},
-			[]string{"UBUNTU-CVE-2018-5709"}, finding.SeverityLow, finding.SeverityHigh, "negligible", false},
+			[]string{"UBUNTU-CVE-0000-0001"}, finding.SeverityLow, finding.SeverityHigh, "negligible", false},
 		// One record, two urgencies in one release: gcc-11 unimportant, gcc-12
 		// "not yet assigned" (no rating, so the vector stands). Both DISPUTED.
 		{"urgency is per package: gcc-11", Package{Ecosystem: "Debian:12", Name: "gcc-11", Version: "11.3.0-12"},

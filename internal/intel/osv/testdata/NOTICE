@@ -1,7 +1,7 @@
 OSV advisory test fixtures (internal/intel/osv/testdata)
 
-Each .json file here is one OSV.dev record (https://osv.dev/vulnerability/<id>)
-that was MODIFIED: trimmed to the fields and affected[] entries a test reads.
+Each .json file in the table below is one OSV.dev record
+(https://osv.dev/vulnerability/<id>) that was MODIFIED: trimmed to the fields and affected[] entries a test reads.
 They are third-party data, not covered by the repository's Apache-2.0 licence;
 each stays under its source's licence.
 
@@ -19,19 +19,22 @@ each stays under its source's licence.
   RHSA-2024_2447.json             (c) Red Hat, Inc.              CC BY 4.0
   SUSE-SU-2023_2620-1.json      SUSE security advisories,        CC BY 4.0
                                   (c) SUSE LLC
-  UBUNTU-CVE-2018-5709.json     Ubuntu Security Notices,         CC BY-SA 4.0
-  USN-6450-1.json                 (c) Canonical Ltd.             CC BY-SA 4.0
 
-  CC BY 4.0:    https://creativecommons.org/licenses/by/4.0/
-  CC BY-SA 4.0: https://creativecommons.org/licenses/by-sa/4.0/
+  CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
 
 Origins: Debian https://storage.googleapis.com/debian-osv/index.html;
 GitHub https://github.com/github/advisory-database; PyPI
 https://github.com/pypa/advisory-database; Red Hat
 https://access.redhat.com/security/data (originals at
 https://access.redhat.com/errata/<id>); SUSE
-https://ftp.suse.com/pub/projects/security/osv/; Ubuntu
-https://github.com/canonical/ubuntu-security-notices.
+https://ftp.suse.com/pub/projects/security/osv/.
 
-The two Ubuntu files are adaptations of CC BY-SA 4.0 material and are
-themselves licensed CC BY-SA 4.0, not Apache-2.0.
+== Synthetic Ubuntu-shaped fixtures ==
+
+  UBUNTU-CVE-0000-0001.json and USN-0000-1.json are synthetic, written for
+  these tests under the repository's Apache-2.0 licence. They follow the OSV
+  shape Ubuntu's records use (ecosystem strings, affected[] ranges, upstream
+  links, a severity[] entry of type "Ubuntu"), but their ids, CVE numbers and
+  text are fabricated and describe no real vulnerability. No Ubuntu Security
+  Notices data (CC BY-SA 4.0) is kept here: ShareAlike data does not suit an
+  Apache-2.0 repository.

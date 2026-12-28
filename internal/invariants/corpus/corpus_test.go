@@ -171,7 +171,7 @@ func TestLoadFS_AnswerNamingAnUnrecordedAdvisoryFails(t *testing.T) {
 func TestIDPrefix(t *testing.T) {
 	for id, want := range map[string]string{
 		"DEBIAN-CVE-2023-4039": "DEBIAN-CVE", "DSA-5611-1": "DSA", "DLA-4855-1": "DLA",
-		"RHSA-2024:2447": "RHSA", "USN-6450-1": "USN", "UBUNTU-CVE-2018-5709": "UBUNTU",
+		"RHSA-2024:2447": "RHSA", "USN-0000-1": "USN", "UBUNTU-CVE-0000-0001": "UBUNTU",
 	} {
 		require.Equal(t, want, IDPrefix(id), id)
 	}

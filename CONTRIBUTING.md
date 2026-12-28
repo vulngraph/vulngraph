@@ -32,7 +32,7 @@ request it requires the fast jobs, and in the merge queue it requires all of the
 | race detector | the listed packages the change touches | every listed package |
 | structural guards bite | the rows the change can affect (none when it selects every row) | every row, 16 shards |
 | migration numbering, dependency review | yes | no (they compare against a pull request's base) |
-| govulncheck, integration + spec contract, release stack, Docker smoke test (amd64, arm64), pipeline throughput soak (amd64, arm64) | no | yes |
+| govulncheck, integration + spec contract, invariant suite, release stack, Docker smoke test (amd64, arm64), pipeline throughput soak (amd64, arm64) | no | yes |
 
 So a pull request going green is not the whole gate: integration, govulncheck, the
 Docker build and the soak first run in the merge queue, and a failure there drops the
@@ -166,6 +166,12 @@ cd frontend && bun run lint && bun run test && bun run build  # typecheck, vites
 The integration tests run one package at a time (`-p 1`), as CI does: they all
 share the one compose ClickHouse, and the default cross-package parallelism can
 fail unrelated packages with dropped connections.
+
+When you add or change a read surface (an MCP read tool or a REST `GET`), the
+invariant suite's static checks ask you to classify its numbers and lists, and
+the suite itself runs it against a scripted estate: see
+[docs/invariants.md](docs/invariants.md) for running it locally, classifying a
+field and adding an invariant.
 
 Some files are generated and committed, and CI fails when one is out of date.
 If you touch what a file is derived from, regenerate it and commit the result:

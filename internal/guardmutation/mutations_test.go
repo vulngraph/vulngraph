@@ -4373,9 +4373,37 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAdminServicesAreWiredWithAudit", Pkg: "./cmd/graph",
 		File: "cmd/graph/serve.go",
-		Old:  "WithOrgDiscoverer(newAWSOrgDiscoverer()).\n\t\tWithAudit(adminAudit)",
-		New:  "WithOrgDiscoverer(newAWSOrgDiscoverer())",
+		Old:  "WithOrgDiscoverer(newOrgDiscoverer()).\n\t\tWithAudit(adminAudit)",
+		New:  "WithOrgDiscoverer(newOrgDiscoverer())",
 		Why:  "a connector switched to read_write, created, deleted or purged leaves no audit_events row, and nothing fails",
+	},
+	{
+		Guard: "TestOnlyTheInvariantSuiteAssignsSeams", Pkg: "./cmd/graph",
+		File: "cmd/graph/worker.go",
+		Old:  "\tif overrideCollectors != nil {\n",
+		New:  "\toverrideCollectors = nil\n\tif overrideCollectors != nil {\n",
+		Why:  "production code assigning a seam the invariant suite swaps: the suite would no longer be testing the production wiring",
+	},
+	{
+		Guard: "TestCapsMatchTheirSource", Pkg: "./internal/invariants",
+		File: "internal/app/govern/service.go",
+		Old:  "const pendingScanLimit = 1000",
+		New:  "const pendingScanLimit = 999",
+		Why:  "the queue's scan cap moves and the invariant suite keeps seeding 1000 and 1001 decisions: C1 and C2 no longer straddle the cap",
+	},
+	{
+		Guard: "TestK4EveryValueIsClassified", Pkg: "./internal/invariants",
+		File: "internal/invariants/knownness.yaml",
+		Old:  "    \"by_type.*\": {class: exact, dimension: \"collection\", proposed: true}\n    \"total\": {class: exact, dimension: \"collection\", proposed: true}\n  \"GET /api/assets/tag-values\":",
+		New:  "    \"by_type.*\": {class: exact, dimension: \"collection\", proposed: true}\n  \"GET /api/assets/tag-values\":",
+		Why:  "a number a GET returns has no knownness class, so no K check knows how it must read when its input is missing",
+	},
+	{
+		Guard: "TestParityCoversEveryAsGETTool", Pkg: "./internal/invariants",
+		File: "internal/invariants/parity.yaml",
+		Old:  `arg_gaps: ["month"]}`,
+		New:  `arg_gaps: []}`,
+		Why:  "a REST query parameter the mirroring MCP tool does not take stops being listed, so a filter added to one side goes unnoticed",
 	},
 
 	{

@@ -140,7 +140,7 @@ class CIPolicyTest(unittest.TestCase):
     # deliberate change here too.
     every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
     pr_only = {"dependency-review", "migration-order"}
-    queue_only = {"govulncheck", "integration", "release-stack", "docker-build", "pipeline-throughput"}
+    queue_only = {"govulncheck", "integration", "invariants", "release-stack", "docker-build", "pipeline-throughput"}
     docs_blind = {"lint", "race", "frontend", "helm"}
 
     def test_release_reuses_main_ci_instead_of_rerunning_it(self):

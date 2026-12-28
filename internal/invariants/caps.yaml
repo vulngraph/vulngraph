@@ -1,0 +1,65 @@
+# Caps catalogue (ADR 118). Each bound is seeded over (C1) and exactly at
+# (C2) its value. Over it, every surface listed must set its flag, and a count
+# over the cap must read as a lower bound, never as "could not be read". At it,
+# every flag must be clear. kind complete_above seeds a subject past a bound
+# that no longer applies at that size: every surface must read it complete.
+# The static check reads `value` back from `source`, so changing a bound
+# without changing this file fails.
+version: 1
+caps:
+  - id: pending_scan_limit
+    source: internal/app/govern/service.go pendingScanLimit
+    value: 1000
+    kind: cap
+    over_subject: decisions_over_cap
+    at_subject: decisions_at_cap
+    surfaces:
+      - call: {call: "GET /api/queue?limit=200", path: "$"}
+        flag: truncated
+        lower_bound: total_lower_bound
+        count: total
+      - call: {call: "mcp get_review_queue", args: {limit: 200}, path: "$"}
+        flag: truncated
+        lower_bound: total_lower_bound
+        count: total
+  - id: repo_packages_checked
+    source: internal/intel/osv/check.go maxRepoPackagesChecked
+    value: 2000
+    kind: cap
+    over_subject: repo_2001_packages
+    at_subject: repo_2000_packages
+    surfaces:
+      - call: {call: "GET /api/assets/{id}", path: "$"}
+        flag: advisory_check.state
+        over: unknown
+        reason: advisory_check.reason
+        count: advisory_check.packages
+      - call: {call: "GET /api/assets/{id}", path: "$"}
+        flag: risk_known
+        over: "false"
+  - id: kernel_advisory_pages
+    source: internal/intel/osv/osv.go maxQueryPages
+    value: 100
+    kind: complete_above
+    over_subject: kernel_host_10k
+    surfaces:
+      - call: {call: "GET /api/findings?resource_id={id}&limit=1", path: "$"}
+        flag: total_lower_bound
+        count: total
+    note: >-
+      The OSV query used to stop at 10 pages (about 10,000 advisories), which an
+      Ubuntu kernel passes. The subject carries 10,050 advisories, past the old
+      bound and far below 100 pages: every one must be read and none flagged.
+  - id: max_blast_radius
+    source: internal/app/mcp/tools_investigate.go max_blast_radius
+    value: 20
+    kind: arg
+    over_subject: blast_hub
+    surfaces:
+      - call: {call: "mcp investigate_resource", args: {identifier: "{id}"}, path: "$"}
+        flag: blast_radius_assets
+        listed: blast_radius_assets
+        count: blast_radius_count
+    note: >-
+      The bound is the max_blast_radius argument. C1 passes the walk's size
+      minus one and C2 its size; value is the documented default.

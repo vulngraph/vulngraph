@@ -698,6 +698,69 @@ jobs:
           # without it.
           TEST_CLICKHOUSE_ADMIN_URL: clickhouse://graph:graph@localhost:9000/graph
 
+  # ── Invariant suite (merge queue and main) ─────────────────────────────
+  # ADR 118, docs/invariants.md: the production worker and serve in one
+  # process against a scripted estate, every read surface checked against the
+  # knownness, parity and caps catalogues. Its own compose project, so it
+  # shares nothing with the integration job's datastores. Every external call
+  # goes to a loopback fixture; it needs no secret. The static halves (K4, the
+  # parity coverage guard) run in `unit` on every pull request, forks included.
+  invariants:
+    name: invariant suite
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    env:
+      COMPOSE_PROJECT_NAME: vulngraph-invariants
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.12"
+          cache: false
+      - name: Restore the Go caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-test-${{ runner.os }}-
+      - name: Start infra
+        run: docker compose up -d --wait --wait-timeout 180
+      - name: Apply migrations
+        run: go run ./cmd/graph migrate
+        env:
+          DATABASE_URL: postgres://graph:graph@localhost:5432/graph?sslmode=disable
+          CLICKHOUSE_URL: clickhouse://graph:graph@localhost:9000/graph
+      - name: Invariant suite
+        # The suite creates, migrates and drops a Postgres and a ClickHouse
+        # database of its own; the compose graph users are admins.
+        run: go test -tags=integration ./cmd/graph -run '^TestInvariantSuite$' -count=1 -timeout=25m
+        env:
+          TEST_DATABASE_URL: postgres://graph:graph@localhost:5432/graph?sslmode=disable
+          TEST_CLICKHOUSE_URL: clickhouse://graph:graph@localhost:9000/graph
+          TEST_CLICKHOUSE_ADMIN_URL: clickhouse://graph:graph@localhost:9000/graph
+          INVARIANT_REPORT_DIR: ${{ runner.temp }}/invariants
+          INVARIANT_SUITE: "1"
+      - name: Upload INVARIANT_REPORT and the recorded REST responses
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: invariant-report
+          path: ${{ runner.temp }}/invariants/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Infra logs on failure
+        if: failure()
+        run: docker compose ps -a && docker compose logs --tail 80
+
   # ── Release stack, least-privilege users ───────────────────────────────
   # The integration job uses the root docker-compose.yml's admin users. This
   # one boots deploy/docker-compose as shipped (the chart's postgres-init.sql
@@ -1295,7 +1358,7 @@ jobs:
   required:
     name: CI required
     if: always()
-    needs: [changes, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
+    needs: [changes, lint, unit, race, generated, govulncheck, guard-mutation, migration-order, secret-scan, frontend, integration, invariants, release-stack, helm, docker-build, pipeline-throughput, docs, dependency-review]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass
@@ -1311,7 +1374,7 @@ jobs:
           results = json.loads(os.environ["RESULTS"])
           every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
           pr_only = {"dependency-review", "migration-order"}
-          queue_only = {"govulncheck", "integration", "release-stack", "docker-build", "pipeline-throughput"}
+          queue_only = {"govulncheck", "integration", "invariants", "release-stack", "docker-build", "pipeline-throughput"}
           docs_blind = {"lint", "race", "frontend", "helm"}
           pull_request = os.environ["EVENT_NAME"] == "pull_request"
           expected = every_event | pr_only | queue_only

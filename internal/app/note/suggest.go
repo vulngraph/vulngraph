@@ -132,6 +132,7 @@ func (s *Service) suggestionsFor(ctx context.Context, accounts []string) ([]Sugg
 			continue
 		}
 		if att.Truncated || att.NewestSeen.IsZero() || now.Sub(att.NewestSeen) > graphschema.EdgeFreshnessWindow {
+			unread = append(unread, account)
 			continue
 		}
 		items = append(items, suggest(account, att, claims)...)

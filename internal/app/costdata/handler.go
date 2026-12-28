@@ -46,6 +46,30 @@ type AnomalyResponse struct {
 	PeriodDate    string  `json:"period_date"`
 }
 
+// AnomaliesResponse includes the collection coverage of the requested connector.
+type AnomaliesResponse struct {
+	Items               []AnomalyResponse `json:"items"`
+	CollectionKnown     bool              `json:"collection_known"`
+	UncoveredConnectors []string          `json:"uncovered_connectors"`
+}
+
+// NewAnomaliesPage marks unknown collection even when old snapshots exist.
+func NewAnomaliesPage(anomalies []CostAnomaly, report StatusReport, connectorID string) AnomaliesResponse {
+	out := AnomaliesResponse{Items: NewAnomaliesResponse(anomalies), UncoveredConnectors: []string{}}
+	if report.Run.Known && report.Run.Enabled {
+		for _, s := range report.Connectors {
+			if s.ConnectorID == connectorID && s.Outcome == OutcomeOK && s.SnapshotsStored > 0 {
+				out.CollectionKnown = true
+				break
+			}
+		}
+	}
+	if !out.CollectionKnown {
+		out.UncoveredConnectors = append(out.UncoveredConnectors, connectorID)
+	}
+	return out
+}
+
 // Snapshots handles GET /api/cost/snapshots?connector_id=X[&days=N].
 func (h *Handler) Snapshots(w http.ResponseWriter, r *http.Request) {
 	connectorID := r.URL.Query().Get("connector_id")
@@ -104,7 +128,13 @@ func (h *Handler) Anomalies(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"items": NewAnomaliesResponse(anomalies)})
+	report, err := h.svc.Report(r.Context())
+	if err != nil {
+		log.FromContext(r.Context()).Error().Err(err).Msg("cost collection status failed")
+		errs.WriteHTTPError(w, errs.Internal("failed to read cost collection status"))
+		return
+	}
+	writeJSON(r.Context(), w, http.StatusOK, NewAnomaliesPage(anomalies, report, connectorID))
 }
 
 // NewAnomaliesResponse is the items of GET /api/cost/anomalies.

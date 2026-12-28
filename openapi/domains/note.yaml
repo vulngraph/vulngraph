@@ -486,23 +486,25 @@ components:
             the claim's own audience; empty shows it to unlimited callers only. A claim only.
     NoteGap:
       type: object
-      required: [subject_kind, subject_id, account, lookups, credentials, suggestion]
+      required: [subject_kind, subject_id, account, lookups, credentials, credentials_at_least, suggestion]
       properties:
         subject_kind: { type: string, enum: [asset] }
         subject_id: { type: string }
         account: { type: string, description: 'Empty when the asset has none.' }
         lookups: { type: integer, description: 'Fix-location lookups over the window that found nothing.' }
-        credentials: { type: integer, description: 'Distinct credentials that looked it up (at most 8 for any one day).' }
+        credentials: { type: integer, description: 'Distinct retained credentials that looked it up; a lower bound when credentials_at_least is true.' }
+        credentials_at_least: { type: boolean, description: 'A daily credential list reached its cap, so the count may be incomplete.' }
         suggestion:
           oneOf:
             - { $ref: '#/components/schemas/NoteSuggestion' }
             - { type: 'null' }
     NoteGaps:
       type: object
-      required: [window_days, min_credentials, gaps, suggestions_known]
+      required: [window_days, min_credentials, gaps, suggestions_known, truncated]
       properties:
         window_days: { type: integer }
         min_credentials: { type: integer }
+        truncated: { type: boolean, description: 'True when more than 50 gaps matched.' }
         gaps:
           type: array
           items: { $ref: '#/components/schemas/NoteGap' }
@@ -537,7 +539,7 @@ components:
           items: { $ref: '#/components/schemas/NoteSuggestionException' }
     NoteSuggestions:
       type: object
-      required: [suggestions, unread_accounts]
+      required: [suggestions, unread_accounts, suggestions_known]
       properties:
         suggestions:
           type: array
@@ -548,7 +550,10 @@ components:
         unread_accounts:
           type: array
           items: { type: string }
-          description: Accounts read in this page whose attribution could not be read.
+          description: Accounts in this page whose attribution was missing, stale or truncated.
+        suggestions_known:
+          type: boolean
+          description: False when any account in this page has missing, stale or truncated attribution.
     AddNoteRequest:
       type: object
       required: [subject_kind, subject_id, expires_at]

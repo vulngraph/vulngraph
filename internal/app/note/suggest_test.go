@@ -204,6 +204,22 @@ func TestSuggestions_PagesAccountsAndReportsUnread(t *testing.T) {
 	require.Equal(t, "333", second.Items[0].Account)
 }
 
+func TestSuggestions_ListsStaleAndTruncatedAccountsAsUnread(t *testing.T) {
+	src := &fakeAttribution{accounts: []string{"111", "222", "333", "444"}, att: map[string]asset.AccountAttribution{
+		"111": {NewestSeen: testNow, Truncated: true},
+		"222": {NewestSeen: testNow.Add(-72 * time.Hour)},
+		"333": {},
+		"444": bigAccount(),
+	}}
+	svc, _ := suggestService(src)
+	page, err := svc.Suggestions(context.Background(), "", 20)
+	require.NoError(t, err)
+	require.Equal(t, []string{"111", "222", "333"}, page.Unread)
+	require.Empty(t, page.Items)
+	require.False(t, NewSuggestionsResponse(page).SuggestionsKnown)
+	require.True(t, NewSuggestionsResponse(SuggestionPage{}).SuggestionsKnown)
+}
+
 func TestSuggestions_Errors(t *testing.T) {
 	_, err := NewService(newFakeRepo()).Suggestions(context.Background(), "", 20)
 	require.ErrorIs(t, err, ErrSuggestionsUnavailable)

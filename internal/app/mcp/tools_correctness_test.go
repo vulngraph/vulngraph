@@ -56,10 +56,10 @@ func (f *fakeCorrectness) Unpin(context.Context, string) error {
 	return f.err
 }
 
-func (f *fakeCorrectness) RecheckNow(_ context.Context, ids []string, limit int) ([]correctness.Outcome, error) {
+func (f *fakeCorrectness) RecheckNow(_ context.Context, ids []string, limit int) (correctness.RecheckResult, error) {
 	f.calls = append(f.calls, "recheck")
 	f.ids, f.limit = ids, limit
-	return []correctness.Outcome{{CaseID: "c1", Result: correctness.ResultUnknown}}, f.err
+	return correctness.RecheckResult{Outcomes: []correctness.Outcome{{CaseID: "c1", Result: correctness.ResultUnknown}}, TotalCases: 2, Truncated: true}, f.err
 }
 
 func correctnessHandler(f *fakeCorrectness) *Handler { return newHandler().WithCorrectness(f) }
@@ -174,6 +174,8 @@ func TestRecheckTruthCases_IsARead(t *testing.T) {
 	assert.Equal(t, 5, f.limit)
 	assert.EqualValues(t, 1, out["unknown"])
 	assert.EqualValues(t, 0, out["pass"], "unknown is never counted as a pass")
+	assert.EqualValues(t, 2, out["total_cases"])
+	assert.Equal(t, true, out["truncated"])
 	assert.Equal(t, annRead, correctnessHandler(f).tools[toolRecheckTruthCases].Annotations)
 }
 

@@ -57,6 +57,9 @@ function censusHandler(overrides: Record<string, unknown> = {}) {
         total: 10000,
         by_class: { unattributed: 6000, workload: 3000, platform: 700, human_federation: 300 },
         stale_by_class: { unattributed: 1500, workload: 1000, platform: 100, human_federation: 20 },
+        unlisted_by_class: {},
+        roles_known: true,
+        accounts_unread: [],
       },
       admins: { confirmed: 0, unconfirmed: 0, unconfirmed_by_reason: {}, principals: [], principals_truncated: false, unknown: 0, unknown_by_reason: {} },
       staleness: {
@@ -66,6 +69,8 @@ function censusHandler(overrides: Record<string, unknown> = {}) {
         stale_accounts: [
           { account_id: "999900001111", provider: "aws", count: 2500, last_seen: "2026-06-19T19:50:53Z", age_days: 60 },
         ],
+        stale_accounts_total: 1,
+        stale_accounts_truncated: false,
       },
       generated_at: "2026-08-21T12:00:00Z",
       ...overrides,
@@ -178,6 +183,14 @@ test("Identity shows no admin note when every admin grant is confirmed", async (
   expect(screen.queryByText(/admin-wide grant, unconfirmed/)).not.toBeInTheDocument();
 });
 
+test("Identity names accounts whose role listing was not read", async () => {
+  server.use(meHandler("viewer"), censusHandler({
+    roles: { total: 0, by_class: {}, stale_by_class: {}, unlisted_by_class: {}, roles_known: false, accounts_unread: ["111122223333"] },
+  }), emptyAssetsHandler());
+  renderApp("/investigate/identity");
+  expect(await screen.findByText(/Role and workload counts are a lower bound/)).toHaveTextContent("111122223333");
+});
+
 // Roles an EKS cluster may assume with no connected cluster are named as such,
 // not lost in "unattributed".
 test("Identity names EKS trust-only roles and why their workload is unknown", async () => {
@@ -185,7 +198,7 @@ test("Identity names EKS trust-only roles and why their workload is unknown", as
   server.use(
     meHandler("viewer"),
     censusHandler({
-      roles: { total: 10, by_class: { workload_trust_only: 3, unattributed: 7 }, stale_by_class: {} },
+      roles: { total: 10, by_class: { workload_trust_only: 3, unattributed: 7 }, stale_by_class: {}, roles_known: true, accounts_unread: [] },
       workloads: {
         total: 0, by_provider: {}, by_type: { iam_role: 0 }, gcp_default_service_accounts: 0,
         programmatic_iam_users: 0, roles_referenced_not_collected: 0,
@@ -247,7 +260,7 @@ test("Machine roles admin chips and count come from the server admin verdict", a
   });
   server.use(
     meHandler("viewer"),
-    censusHandler({ roles: { total: 4, by_class: { workload: 4 }, stale_by_class: {} } }),
+    censusHandler({ roles: { total: 4, by_class: { workload: 4 }, stale_by_class: {}, roles_known: true, accounts_unread: [] } }),
     http.get("/api/assets", ({ request }) => {
       const type = new URL(request.url).searchParams.get("type");
       if (type === "gcp_service_account") {

@@ -51,7 +51,7 @@ import {
   type ConnectorDiskScan,
   type DeclaredEnvironment,
   type DiskScanMode,
-  type OrgAccount,
+  type OrgAccountListing,
   type OrgTestReport,
   type KubernetesTestReport,
   type CreateAPIKeyPayload,
@@ -1761,7 +1761,7 @@ export function useClearRuntimeExpected() {
 export function useOrgAccounts(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["connectors", id, "org-accounts"],
-    queryFn: () => api.get<OrgAccount[]>(`/api/connectors/${encodeURIComponent(id)}/org-accounts`),
+    queryFn: () => api.get<OrgAccountListing>(`/api/connectors/${encodeURIComponent(id)}/org-accounts`),
     enabled,
   });
 }
@@ -2200,4 +2200,3 @@ export function useGraphStats() {
     retry: false,
   });
 }
-

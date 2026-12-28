@@ -203,6 +203,7 @@ export function Cost() {
   const liveAnomalies: CostAnomaly[] = anomalyQueries.flatMap((q) => q.data?.items ?? []);
   const anomaliesLoading = anomalyQueries.some((q) => q.isLoading);
   const anomaliesFailed = anomalyQueries.some((q) => q.isError);
+  const anomaliesUncovered = anomalyQueries.flatMap((q) => q.data?.uncovered_connectors ?? []);
 
   const atRisk = atRiskQ.data;
   const byProvider = useMemo(() => {
@@ -314,6 +315,9 @@ export function Cost() {
           <FailureList rows={notCollecting} names={connectorName} requiredPermission={requiredPermission} />
         </div>
       )}
+      {anomaliesUncovered.length > 0 && (
+        <div style={warningBox}>Anomaly collection is unknown for: {anomaliesUncovered.map((id) => connectorName.get(id) ?? id).join(", ")}.</div>
+      )}
 
       {statusQ.isError ? (
         <EmptyState
@@ -340,6 +344,8 @@ export function Cost() {
         <div style={{ fontSize: 12, color: "var(--graph-text-3)", marginBottom: 28 }}>Loading spend anomalies…</div>
       ) : anomaliesFailed ? (
         <EmptyState message="Spend anomalies failed to load for at least one account. This is an error, not a quiet week." />
+      ) : liveAnomalies.length === 0 && (anomaliesUncovered.length > 0 || (spend?.connectors_not_priced ?? 0) > 0) ? (
+        <EmptyState message="Anomalies are unknown for connectors without current billing collection." />
       ) : liveAnomalies.length === 0 ? (
         <EmptyState message="Billing data is being collected and no service's latest day is above 2× its 7-day average." />
       ) : (

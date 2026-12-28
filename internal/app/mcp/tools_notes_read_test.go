@@ -218,6 +218,7 @@ func TestListNoteSuggestions_MatchesRESTAndPagesLikeIt(t *testing.T) {
 	require.Equal(t, []any{"000", 5}, *f.gotArgs)
 	require.Equal(t, "9 of 10 resources", got["suggestions"].([]any)[0].(map[string]any)["coverage"])
 	require.Equal(t, []any{"222"}, got["unread_accounts"], "accounts that could not be read are named, not silently dropped")
+	require.Equal(t, false, got["suggestions_known"])
 
 	callTool(t, adminCtx(), h, "list_note_suggestions", nil)
 	require.Equal(t, []any{"", note.DefaultSuggestionAccounts}, *f.gotArgs)

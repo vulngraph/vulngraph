@@ -4402,6 +4402,12 @@ export interface components {
         };
         /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as, has_role (EC2 instance profile) or federated_access edge (a person's federation excluded); `workload_trust_only` trusts an EKS cluster's OIDC provider with no edge naming the service account (the cluster is not connected); `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
         IdentityRoles: {
+            /** @description False when some AWS account swept in the last 30 days had its IAM role listing not read in full by its recent sweeps (listed in `accounts_unread`): its roles are missing or from an older listing, so `total`, `by_class` and the workload counts built on them are a lower bound, never "no roles" in that account. */
+            roles_known: boolean;
+            /** @description The swept AWS accounts whose newest complete role listing is missing or trails their newest sweep by more than 8 hours, sorted. */
+            accounts_unread: string[];
+            /** @description Why the role counts are a lower bound. Present only when `roles_known` is false. */
+            roles_unknown_reason?: string;
             total: number;
             by_class: {
                 [key: string]: number;
@@ -4473,8 +4479,12 @@ export interface components {
             total_by_type: {
                 [key: string]: number;
             };
-            /** @description Accounts whose NEWEST identity sighting is already past the threshold — collection has stopped. */
+            /** @description Accounts whose NEWEST identity sighting is already past the threshold — collection has stopped. The 20 largest; see `stale_accounts_truncated`. */
             stale_accounts: components["schemas"]["IdentityStaleAccount"][];
+            /** @description Every stale account, listed or not. */
+            stale_accounts_total: number;
+            /** @description True when `stale_accounts` lists fewer than `stale_accounts_total`. */
+            stale_accounts_truncated: boolean;
         };
         /** @description The identity surface's headline measure. Every headline number is accompanied by the population it excludes and by its staleness, so no narrowing is silent and a stale account cannot inflate a figure the UI calls current. */
         IdentityCensus: {
@@ -5453,8 +5463,10 @@ export interface components {
             suggestions: components["schemas"]["NoteSuggestion"][];
             /** @description Pass as cursor for the next page; absent on the last page. */
             next_cursor?: string;
-            /** @description Accounts read in this page whose attribution could not be read. */
+            /** @description Accounts in this page whose attribution was missing, stale or truncated. */
             unread_accounts: string[];
+            /** @description False when any account in this page has missing, stale or truncated attribution. */
+            suggestions_known: boolean;
         };
         NoteGap: {
             /** @enum {string} */
@@ -5464,13 +5476,17 @@ export interface components {
             account: string;
             /** @description Fix-location lookups over the window that found nothing. */
             lookups: number;
-            /** @description Distinct credentials that looked it up (at most 8 for any one day). */
+            /** @description Distinct retained credentials that looked it up; a lower bound when credentials_at_least is true. */
             credentials: number;
+            /** @description A daily credential list reached its cap, so the count may be incomplete. */
+            credentials_at_least: boolean;
             suggestion: components["schemas"]["NoteSuggestion"] | null;
         };
         NoteGaps: {
             window_days: number;
             min_credentials: number;
+            /** @description True when more than 50 gaps matched. */
+            truncated: boolean;
             gaps: components["schemas"]["NoteGap"][];
             /** @description False when the suggestions could not be read; a gap without one then says nothing. */
             suggestions_known: boolean;
@@ -5731,6 +5747,10 @@ export interface components {
             truth_case?: components["schemas"]["TruthCase"];
         };
         TruthRecheck: {
+            /** @description Number of matching cases before applying the limit. */
+            total_cases: number;
+            /** @description True when the limit excluded matching cases. */
+            truncated: boolean;
             pass: number;
             fail: number;
             unknown: number;
@@ -6075,10 +6095,14 @@ export interface components {
             user_daily_budget_usd: number;
             /** @description LLM_USER_MONTHLY_BUDGET_USD — the cap on one user's interactive spend per calendar month. 0 means unlimited. */
             user_monthly_budget_usd: number;
-            /** @description Estimated spend this month across every purpose. */
+            /** @description Recorded estimated spend across every purpose; a lower bound when unrecorded_known is false. */
             spent_usd: number;
+            /** @description Recorded interactive spend; a lower bound when unrecorded_known is false. */
             interactive_spent_usd: number;
+            /** @description Recorded background spend; a lower bound when unrecorded_known is false. */
             background_spent_usd: number;
+            /** @description False because failed ledger writes are held in process memory and may be lost on restart or belong to another process. */
+            unrecorded_known: boolean;
             /** @description Spend this process could not write to the ledger. It still counts against the budgets; non-zero means the ledger is understating. */
             unrecorded_usd: number;
             /** @description Models with calls this month that were charged at the deliberately high fallback price, from what each call stored, so calls made before a model was added to LLM_PRICES are included. Partial when price_source_known is false: calls recorded before the price source was stored are not in it. */
@@ -7073,6 +7097,18 @@ export interface components {
             last_seen_at: string;
             /** Format: date-time */
             status_changed_at: string;
+        };
+        OrgAccountListing: {
+            accounts: components["schemas"]["OrgAccount"][];
+            /** @description True if the latest discovery succeeded and discovery is enabled. */
+            discovery_known: boolean;
+            /**
+             * Format: date-time
+             * @description Last successful discovery, or null if none.
+             */
+            discovered_at: string | null;
+            /** @description Why discovery is unknown; empty when known. */
+            reason: string;
         };
         OrgMemberCheck: {
             account_id: string;
@@ -12145,7 +12181,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgAccount"][];
+                    "application/json": components["schemas"]["OrgAccountListing"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -13054,6 +13090,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description False when collection is disabled, unrecorded, failed or has no stored snapshots. */
+                        collection_known: boolean;
+                        /** @description The requested connector when collection is unknown. */
+                        uncovered_connectors: string[];
                         items: components["schemas"]["CostAnomaly"][];
                     };
                 };

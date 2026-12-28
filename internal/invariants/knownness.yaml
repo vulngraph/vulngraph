@@ -241,7 +241,7 @@ surfaces:
     "last_run.counts.volumes": {class: exact, dimension: "collection"}
     "modes": {class: exact, dimension: "collection"}
   "GET /api/connectors/{id}/org-accounts":
-    "$": {class: exact, dimension: "collection", proposed: true}
+    "accounts": {class: flagged, companion: "discovery_known", mode: "known", dimension: "collection"}
   "GET /api/correctness/reports":
     "reports": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "reports[*].links": {class: exact, dimension: "collection"}
@@ -258,10 +258,11 @@ surfaces:
     "truth_cases[*].expected": {class: exact, dimension: "collection"}
     "truth_cases[*].history": {class: exact, dimension: "collection"}
   "GET /api/cost/anomalies":
-    "items": {class: exact, dimension: "collection", proposed: true}
+    "items": {class: flagged, companion: "collection_known", mode: "known", dimension: "collection"}
     "items[*].delta_usd": {class: exact, dimension: "collection"}
     "items[*].latest_cost_usd": {class: exact, dimension: "collection"}
     "items[*].rolling_avg_usd": {class: exact, dimension: "collection"}
+    "uncovered_connectors": {class: exact, dimension: "collection"}
   "GET /api/cost/opportunities":
     "groups": {class: flagged, companion: "matched_monthly_is_floor", mode: "lower_bound", dimension: "collection"}
     "groups[*].count": {class: flagged, companion: "groups[*].monthly_is_floor", mode: "lower_bound", dimension: "collection"}
@@ -583,23 +584,25 @@ surfaces:
     "humans.federation.sso_permission_sets": {class: exact, dimension: "collection"}
     "humans.federation.sso_user_assignments": {class: exact, dimension: "collection"}
     "humans.with_corporate_email": {class: flagged, companion: "humans.unknown_reason", mode: "unknown_reason", dimension: "collection"}
-    "roles.by_class.*": {class: exact, dimension: "collection", proposed: true}
+    "roles.accounts_unread": {class: exact, dimension: "collection"}
+    "roles.by_class.*": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
     "roles.stale_by_class.*": {class: exact, dimension: "collection"}
-    "roles.total": {class: exact, dimension: "collection", proposed: true}
+    "roles.total": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
     "roles.unlisted_by_class.*": {class: exact, dimension: "collection"}
-    "staleness.stale_accounts": {class: exact, dimension: "collection", proposed: true}
+    "staleness.stale_accounts": {class: flagged, companion: "staleness.stale_accounts_truncated", mode: "lower_bound", dimension: "collection"}
     "staleness.stale_accounts[*].age_days": {class: exact, dimension: "collection"}
     "staleness.stale_accounts[*].count": {class: exact, dimension: "collection"}
+    "staleness.stale_accounts_total": {class: exact, dimension: "collection"}
     "staleness.stale_by_type.*": {class: exact, dimension: "collection"}
     "staleness.threshold_days": {class: exact, dimension: "collection"}
     "staleness.total_by_type.*": {class: exact, dimension: "collection"}
     "staleness.unlisted_by_type.*": {class: exact, dimension: "collection"}
-    "workloads.by_provider.*": {class: exact, dimension: "collection", proposed: true}
-    "workloads.by_type.*": {class: exact, dimension: "collection", proposed: true}
+    "workloads.by_provider.*": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
+    "workloads.by_type.*": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
     "workloads.gcp_default_service_accounts": {class: exact, dimension: "collection"}
     "workloads.programmatic_iam_users": {class: exact, dimension: "collection"}
     "workloads.roles_referenced_not_collected": {class: exact, dimension: "collection"}
-    "workloads.total": {class: exact, dimension: "collection", proposed: true}
+    "workloads.total": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
     "workloads.trust_only_roles": {class: exact, dimension: "collection"}
   "GET /api/intel/domains":
     "domains": {class: exact, dimension: "collection"}
@@ -617,11 +620,11 @@ surfaces:
     "[*].allowed_skills": {class: exact, dimension: "collection"}
     "[*].allowed_tools": {class: exact, dimension: "collection"}
   "GET /api/llm/usage":
-    "background_spent_usd": {class: exact, dimension: "collection", proposed: true}
+    "background_spent_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "default_price_used_for_models": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
     "default_priced_usd": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
     "interactive_budget_usd": {class: exact, dimension: "collection"}
-    "interactive_spent_usd": {class: exact, dimension: "collection", proposed: true}
+    "interactive_spent_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "lines": {class: exact, dimension: "collection"}
     "lines[*].cache_read_tokens": {class: exact, dimension: "collection"}
     "lines[*].cache_write_tokens": {class: exact, dimension: "collection"}
@@ -637,9 +640,9 @@ surfaces:
     "price_source_unknown_calls": {class: exact, dimension: "collection"}
     "price_source_unknown_for_models": {class: exact, dimension: "collection"}
     "price_source_unknown_usd": {class: exact, dimension: "collection"}
-    "spent_usd": {class: exact, dimension: "collection", proposed: true}
+    "spent_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "unpriced_models": {class: exact, dimension: "collection"}
-    "unrecorded_usd": {class: exact, dimension: "collection", proposed: true}
+    "unrecorded_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "user_daily_budget_usd": {class: exact, dimension: "collection"}
     "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "GET /api/notes":
@@ -651,8 +654,8 @@ surfaces:
   "GET /api/notes/context-repos":
     "$": {class: exact, dimension: "collection"}
   "GET /api/notes/gaps":
-    "gaps": {class: exact, dimension: "collection", proposed: true}
-    "gaps[*].credentials": {class: exact, dimension: "collection", proposed: true}
+    "gaps": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "gaps[*].credentials": {class: flagged, companion: "gaps[*].credentials_at_least", mode: "lower_bound", dimension: "collection"}
     "gaps[*].lookups": {class: exact, dimension: "collection"}
     "gaps[*].suggestion.exceptions": {class: exact, dimension: "collection"}
     "gaps[*].suggestion.matching": {class: exact, dimension: "collection"}
@@ -660,7 +663,7 @@ surfaces:
     "min_credentials": {class: exact, dimension: "collection"}
     "window_days": {class: exact, dimension: "collection"}
   "GET /api/notes/suggestions":
-    "suggestions": {class: exact, dimension: "collection", proposed: true}
+    "suggestions": {class: flagged, companion: "suggestions_known", mode: "known", dimension: "collection"}
     "suggestions[*].exceptions": {class: exact, dimension: "collection"}
     "suggestions[*].matching": {class: exact, dimension: "collection"}
     "suggestions[*].total": {class: exact, dimension: "collection"}
@@ -906,6 +909,8 @@ surfaces:
     "thresholds.min_daily_usd": {class: exact, dimension: "collection"}
     "thresholds.spike_multiple": {class: exact, dimension: "collection"}
   "mcp get_cost_summary":
+    "anomalies": {class: flagged, companion: "anomalies_collection_known", mode: "known", dimension: "collection"}
+    "anomalies_uncovered_connectors": {class: exact, dimension: "collection"}
     "collection.connectors": {class: exact, dimension: "collection"}
     "collection.snapshots_total": {class: exact, dimension: "collection"}
     "cost_at_risk.by_provider.aws": {class: exact, dimension: "collection"}
@@ -1135,36 +1140,38 @@ surfaces:
     "humans.federation.sso_permission_sets": {class: exact, dimension: "collection"}
     "humans.federation.sso_user_assignments": {class: exact, dimension: "collection"}
     "humans.with_corporate_email": {class: flagged, companion: "humans.unknown_reason", mode: "unknown_reason", dimension: "collection"}
-    "roles.by_class.workload": {class: exact, dimension: "collection", proposed: true}
-    "roles.total": {class: exact, dimension: "collection", proposed: true}
-    "staleness.stale_accounts": {class: exact, dimension: "collection", proposed: true}
+    "roles.accounts_unread": {class: exact, dimension: "collection"}
+    "roles.by_class.workload": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
+    "roles.total": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
+    "staleness.stale_accounts": {class: flagged, companion: "staleness.stale_accounts_truncated", mode: "lower_bound", dimension: "collection"}
+    "staleness.stale_accounts_total": {class: exact, dimension: "collection"}
     "staleness.threshold_days": {class: exact, dimension: "collection"}
     "staleness.total_by_type.iam_role": {class: exact, dimension: "collection"}
-    "workloads.by_provider.aws": {class: exact, dimension: "collection", proposed: true}
-    "workloads.by_type.iam_role": {class: exact, dimension: "collection", proposed: true}
+    "workloads.by_provider.aws": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
+    "workloads.by_type.iam_role": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
     "workloads.gcp_default_service_accounts": {class: exact, dimension: "collection"}
     "workloads.programmatic_iam_users": {class: exact, dimension: "collection"}
     "workloads.roles_referenced_not_collected": {class: exact, dimension: "collection"}
-    "workloads.total": {class: exact, dimension: "collection", proposed: true}
+    "workloads.total": {class: flagged, companion: "roles.roles_known", mode: "known", dimension: "collection"}
     "workloads.trust_only_roles": {class: exact, dimension: "collection"}
   "mcp get_llm_usage":
-    "background_spent_usd": {class: exact, dimension: "collection", proposed: true}
+    "background_spent_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "default_price_used_for_models": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
     "default_priced_usd": {class: flagged, companion: "price_source_known", mode: "known", dimension: "collection"}
     "interactive_budget_usd": {class: exact, dimension: "collection"}
-    "interactive_spent_usd": {class: exact, dimension: "collection", proposed: true}
+    "interactive_spent_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "lines": {class: exact, dimension: "collection"}
     "monthly_budget_usd": {class: exact, dimension: "collection"}
     "price_source_unknown_calls": {class: exact, dimension: "collection"}
     "price_source_unknown_for_models": {class: exact, dimension: "collection"}
     "price_source_unknown_usd": {class: exact, dimension: "collection"}
-    "spent_usd": {class: exact, dimension: "collection", proposed: true}
+    "spent_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "unpriced_models": {class: exact, dimension: "collection"}
-    "unrecorded_usd": {class: exact, dimension: "collection", proposed: true}
+    "unrecorded_usd": {class: flagged, companion: "unrecorded_known", mode: "known", dimension: "collection"}
     "user_daily_budget_usd": {class: exact, dimension: "collection"}
     "user_monthly_budget_usd": {class: exact, dimension: "collection"}
   "mcp get_note_gaps":
-    "gaps": {class: exact, dimension: "collection", proposed: true}
+    "gaps": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "min_credentials": {class: exact, dimension: "collection"}
     "window_days": {class: exact, dimension: "collection"}
   "mcp get_ownership_settings":
@@ -1288,7 +1295,7 @@ surfaces:
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "mcp list_note_suggestions":
-    "suggestions": {class: exact, dimension: "collection", proposed: true}
+    "suggestions": {class: flagged, companion: "suggestions_known", mode: "known", dimension: "collection"}
     "unread_accounts": {class: exact, dimension: "collection"}
   "mcp list_notes":
     "count": {class: exact, dimension: "collection", proposed: true}
@@ -1313,10 +1320,11 @@ surfaces:
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "mcp recheck_truth_cases":
-    "fail": {class: exact, dimension: "collection", proposed: true}
-    "outcomes": {class: exact, dimension: "collection", proposed: true}
-    "pass": {class: exact, dimension: "collection", proposed: true}
-    "unknown": {class: exact, dimension: "collection", proposed: true}
+    "fail": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "outcomes": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "pass": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
+    "total_cases": {class: exact, dimension: "collection"}
+    "unknown": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
   "mcp search_assets":
     "assets": {class: exact, dimension: "collection"}
     "assets[*].graph_base_score": {class: exempt, dimension: "collection", reason: "graph_base_score is the graph's stored base input (Asset.RiskScore, 0 below high and before the first sweep), documented as not a risk measure; the asset's risk is max_score, flagged on risk_known"}

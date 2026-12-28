@@ -35,6 +35,16 @@ func TestHandlerSummary(t *testing.T) {
 	require.Empty(t, got.PriceSourceNote)
 }
 
+func TestHandlerSummary_UnrecordedIsNotGloballyKnown(t *testing.T) {
+	h := NewHandler(newSvc(&fakeRepo{}, Budget{}))
+	rec := httptest.NewRecorder()
+	h.Summary(rec, httptest.NewRequest(http.MethodGet, "/api/llm/usage", nil))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Contains(t, got, "unrecorded_known")
+	require.Equal(t, false, got["unrecorded_known"])
+}
+
 // Calls recorded before the price source was stored make the default-price
 // list partial, and the response says so instead of an unqualified [].
 func TestHandlerSummary_PriceSourceUnknownForEarlierCalls(t *testing.T) {

@@ -1334,12 +1334,13 @@ WITH creds AS (
   WHERE day >= $3::date
   GROUP BY subject_kind, subject_id
 ), looks AS (
-  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups
+  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups,
+         bool_or(cardinality(credentials) >= $4::int)::boolean AS credentials_at_least
   FROM knowledge_gaps
   WHERE day >= $3::date
   GROUP BY subject_kind, subject_id
 )
-SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials
+SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials, l.credentials_at_least
 FROM looks l JOIN creds c USING (subject_kind, subject_id)
 WHERE c.n >= $1::bigint
 ORDER BY l.lookups DESC, l.subject_id
@@ -1350,19 +1351,26 @@ type TopKnowledgeGapsParams struct {
 	MinCredentials int64
 	MaxRows        int32
 	Since          pgtype.Date
+	MaxCredentials int32
 }
 
 type TopKnowledgeGapsRow struct {
-	SubjectKind string
-	SubjectID   string
-	Account     string
-	Lookups     int64
-	Credentials int64
+	SubjectKind        string
+	SubjectID          string
+	Account            string
+	Lookups            int64
+	Credentials        int64
+	CredentialsAtLeast bool
 }
 
 // Subjects asked about since @since by at least @min_credentials distinct credentials, most looked-up first.
 func (q *Queries) TopKnowledgeGaps(ctx context.Context, arg TopKnowledgeGapsParams) ([]TopKnowledgeGapsRow, error) {
-	rows, err := q.db.Query(ctx, topKnowledgeGaps, arg.MinCredentials, arg.MaxRows, arg.Since)
+	rows, err := q.db.Query(ctx, topKnowledgeGaps,
+		arg.MinCredentials,
+		arg.MaxRows,
+		arg.Since,
+		arg.MaxCredentials,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1376,6 +1384,7 @@ func (q *Queries) TopKnowledgeGaps(ctx context.Context, arg TopKnowledgeGapsPara
 			&i.Account,
 			&i.Lookups,
 			&i.Credentials,
+			&i.CredentialsAtLeast,
 		); err != nil {
 			return nil, err
 		}

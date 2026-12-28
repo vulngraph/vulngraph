@@ -172,12 +172,13 @@ WITH creds AS (
   WHERE day >= @since::date
   GROUP BY subject_kind, subject_id
 ), looks AS (
-  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups
+  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups,
+         bool_or(cardinality(credentials) >= @max_credentials::int)::boolean AS credentials_at_least
   FROM knowledge_gaps
   WHERE day >= @since::date
   GROUP BY subject_kind, subject_id
 )
-SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials
+SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials, l.credentials_at_least
 FROM looks l JOIN creds c USING (subject_kind, subject_id)
 WHERE c.n >= @min_credentials::bigint
 ORDER BY l.lookups DESC, l.subject_id

@@ -1773,6 +1773,18 @@
  ],
  "get_cost_summary": [
   {
+   "Path": "anomalies",
+   "Type": "array"
+  },
+  {
+   "Path": "anomalies_collection_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "anomalies_uncovered_connectors",
+   "Type": "array"
+  },
+  {
    "Path": "collection",
    "Type": "object"
   },
@@ -4049,12 +4061,20 @@
    "Type": "object"
   },
   {
+   "Path": "roles.accounts_unread",
+   "Type": "array"
+  },
+  {
    "Path": "roles.by_class",
    "Type": "object"
   },
   {
    "Path": "roles.by_class.workload",
    "Type": "number"
+  },
+  {
+   "Path": "roles.roles_known",
+   "Type": "boolean"
   },
   {
    "Path": "roles.stale_by_class",
@@ -4075,6 +4095,14 @@
   {
    "Path": "staleness.stale_accounts",
    "Type": "array"
+  },
+  {
+   "Path": "staleness.stale_accounts_total",
+   "Type": "number"
+  },
+  {
+   "Path": "staleness.stale_accounts_truncated",
+   "Type": "boolean"
   },
   {
    "Path": "staleness.stale_by_type",
@@ -4207,6 +4235,10 @@
    "Type": "array"
   },
   {
+   "Path": "unrecorded_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "unrecorded_usd",
    "Type": "number"
   },
@@ -4223,7 +4255,7 @@
    "Type": "number"
   }
  ],
- "get_note_gaps": [
+  "get_note_gaps": [
   {
    "Path": "gaps",
    "Type": "array"
@@ -4234,6 +4266,10 @@
   },
   {
    "Path": "suggestions_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
    "Type": "boolean"
   },
   {
@@ -6323,10 +6359,14 @@
    "Type": "boolean"
   }
  ],
- "list_note_suggestions": [
+  "list_note_suggestions": [
   {
    "Path": "suggestions",
    "Type": "array"
+  },
+  {
+   "Path": "suggestions_known",
+   "Type": "boolean"
   },
   {
    "Path": "unread_accounts",
@@ -6465,7 +6505,7 @@
    "Type": "boolean"
   }
  ],
- "recheck_truth_cases": [
+  "recheck_truth_cases": [
   {
    "Path": "fail",
    "Type": "number"
@@ -6477,6 +6517,14 @@
   {
    "Path": "pass",
    "Type": "number"
+  },
+  {
+   "Path": "total_cases",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
   },
   {
    "Path": "unknown",

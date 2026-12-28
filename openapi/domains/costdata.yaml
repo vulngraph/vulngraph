@@ -49,8 +49,15 @@ components:
               application/json:
                 schema:
                   type: object
-                  required: [items]
+                  required: [items, collection_known, uncovered_connectors]
                   properties:
+                    collection_known:
+                      type: boolean
+                      description: False when collection is disabled, unrecorded, failed or has no stored snapshots.
+                    uncovered_connectors:
+                      type: array
+                      description: The requested connector when collection is unknown.
+                      items: { type: string }
                     items:
                       type: array
                       items: { $ref: '#/components/schemas/CostAnomaly' }

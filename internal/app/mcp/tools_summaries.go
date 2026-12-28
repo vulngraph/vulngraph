@@ -42,6 +42,9 @@ func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 			"admins.unknown counts principals with no admin grant seen whose status is still unknown (admins.unknown_by_reason: policies_unread, unevaluable, not_evaluated). " +
 			"Zero confirmed admins with nonzero unconfirmed or unknown means admin is NOT KNOWN, never 'no admins'. " +
 			"roles.by_class: workload (an executes_as, has_role or federated_access edge proves it), workload_trust_only (trusts an EKS cluster's OIDC provider, no edge names the service account: the cluster is not connected; counted in workloads.trust_only_roles with workloads.trust_only_unknown_reason, not in workloads.total), human_federation, platform, unattributed. " +
+			"roles.roles_known false means some swept AWS account's IAM role listing was not read in full (roles.accounts_unread names them, roles.roles_unknown_reason says why): " +
+			"roles.total, roles.by_class and the workload counts are then a lower bound, never 'no roles' in those accounts. " +
+			"staleness.stale_accounts lists the 20 largest stale accounts; staleness.stale_accounts_total counts them all and stale_accounts_truncated says the list is cut. " +
 			"Use it for headline identity numbers instead of counting asset rows.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -289,7 +292,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
 			"a count with no dollar figure. total is the population; returned is only the page size. " +
 			"With connector_id (a connector from collection) it adds that connector's Cost page panels: anomalies (GET /api/cost/anomalies: a service whose latest daily cost departs from its rolling average, with delta_usd) " +
-			"and snapshots (GET /api/cost/snapshots: daily cost per account and service over days, default 30). Empty lists for a connector whose collection is not collected mean no data was stored, not zero spend.",
+			"and snapshots (GET /api/cost/snapshots: daily cost per account and service over days, default 30). anomalies_collection_known false and anomalies_uncovered_connectors identify missing or failed collection; old anomalies cannot establish a clean current result.",
 		InputSchema: objSchema(map[string]any{
 			"connector_id": strProp("optional: also return this connector's anomalies and daily snapshots"),
 			"days":         intProp(fmt.Sprintf("with connector_id: snapshot window in days (1-%d, default %d)", maxCostDays, defaultCostDays)),
@@ -376,7 +379,9 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: snapshots: %w", err)
 			}
-			out["anomalies"], out["snapshots"] = costdata.NewAnomaliesResponse(anomalies), costdata.NewSnapshotsResponse(snaps)
+			coverage := costdata.NewAnomaliesPage(anomalies, report, connectorID)
+			out["anomalies"], out["snapshots"] = coverage.Items, costdata.NewSnapshotsResponse(snaps)
+			out["anomalies_collection_known"], out["anomalies_uncovered_connectors"] = coverage.CollectionKnown, coverage.UncoveredConnectors
 			return out, nil
 		},
 	})
@@ -444,6 +449,7 @@ func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
 		Annotations: annRead,
 		Description: "This month's LLM spend and budgets, as GET /api/llm/usage (admin only): spend by purpose and model, the interactive/background split, " +
 			"the monthly, interactive and per-user budgets, and unrecorded spend. A budget of 0 means unlimited; monthly_budget_configured says whether one is set. " +
+			"unrecorded_known is false: unrecorded_usd is process-local and may miss other processes or earlier failures; recorded spend totals are lower bounds. " +
 			"default_price_used_for_models lists the models whose recorded calls were charged at the high fallback price, from what each call stored; " +
 			"price_source_known false means some calls were recorded before that was stored, so the list is partial (unknown for earlier calls), never complete. " +
 			"unpriced_models lists the models the current LLM_PRICES leaves at the fallback.",

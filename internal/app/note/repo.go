@@ -469,14 +469,14 @@ func (r *PGRepo) RecordGap(ctx context.Context, at time.Time, g Gap) error {
 // minCredentials distinct credentials, most looked up first.
 func (r *PGRepo) TopGaps(ctx context.Context, since time.Time, minCredentials, limit int) ([]GapRow, error) {
 	rows, err := r.q.TopKnowledgeGaps(ctx, sqlcgen.TopKnowledgeGapsParams{
-		Since: pgtype.Date{Time: since.UTC(), Valid: true}, MinCredentials: int64(minCredentials), MaxRows: int32(limit),
+		Since: pgtype.Date{Time: since.UTC(), Valid: true}, MinCredentials: int64(minCredentials), MaxRows: int32(limit), MaxCredentials: MaxGapCredentials,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("TopGaps: %w", err)
 	}
 	out := make([]GapRow, len(rows))
 	for i, row := range rows {
-		out[i] = GapRow{SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Account: row.Account, Lookups: int(row.Lookups), Credentials: int(row.Credentials)}
+		out[i] = GapRow{SubjectKind: row.SubjectKind, SubjectID: row.SubjectID, Account: row.Account, Lookups: int(row.Lookups), Credentials: int(row.Credentials), CredentialsAtLeast: row.CredentialsAtLeast}
 	}
 	return out, nil
 }

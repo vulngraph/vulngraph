@@ -203,7 +203,7 @@ func (h *Handler) registerNoteGaps(r NoteReader) {
 		Annotations: annRead,
 		Description: "Where agents asked for an asset's fix location over the last 7 days and nothing answered, for those that at least two distinct credentials asked about, " +
 			"as GET /api/notes/gaps: the subject, its account, how many lookups and credentials, and the deploys_from claim the account's IaC supports, if any " +
-			"(suggestions_known false means the suggestions could not be read, so a gap with no suggestion says nothing). " +
+			"(suggestions_known false means the suggestions could not be read, so a gap with no suggestion says nothing). truncated says more gaps matched; credentials_at_least says the credential count may be incomplete. " +
 			"A suggestion is a lead for a person to confirm, never a fact. Admin only, and only from a signed-in session, not an API key, like the REST route.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -232,7 +232,7 @@ func (h *Handler) registerNoteSuggestions(r NoteReader) {
 		Description: fmt.Sprintf("Account claims the account's own IaC supports, as GET /api/notes/suggestions: per account the relation, the proposed value, how many of its resources agree "+
 			"(matching of total, as coverage) and the resources that do not (exceptions). A suggestion is a lead for a person to confirm, never a fact. "+
 			"limit is the number of accounts read (1-%d, default %d); next_cursor, when present, is passed back as cursor for the next page. "+
-			"unread_accounts lists accounts whose attribution could not be read: they are not in suggestions, which says nothing about them. Admin only. "+
+			"suggestions_known is false and unread_accounts lists accounts whose attribution is missing, stale or truncated: suggestions says nothing about them. Admin only. "+
 			"Not available to a credential limited to some accounts.", note.MaxSuggestionAccounts, note.DefaultSuggestionAccounts),
 		InputSchema: objSchema(map[string]any{
 			"limit":  intProp(fmt.Sprintf("accounts to read (1-%d, default %d)", note.MaxSuggestionAccounts, note.DefaultSuggestionAccounts)),

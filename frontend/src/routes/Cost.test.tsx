@@ -94,7 +94,7 @@ function useCost(...handlers: Parameters<typeof server.use>) {
     ...handlers,
     http.get("/api/cost/summary", () => HttpResponse.json(notCollectedSpend)),
     http.get("/api/cost/opportunities", () => HttpResponse.json(noSavings)),
-    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [] })),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [], collection_known: true, uncovered_connectors: [] })),
   );
 }
 
@@ -238,7 +238,7 @@ test("a failing connector is shown even when others have billing data", async ()
         collection_state: "enabled",
       }),
     ),
-    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [] })),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [], collection_known: true, uncovered_connectors: [] })),
     connectorsHandler,
   );
 
@@ -294,6 +294,18 @@ test("a failed rollup says so instead of showing a clean zero", async () => {
 
   expect((await screen.findAllByText(/rollup (query )?failed/)).length).toBeGreaterThan(0);
   expect(screen.getAllByText("unknown").length).toBeGreaterThan(0);
+});
+
+test("old anomalies do not make failed collection look clean", async () => {
+  useCost(
+    meHandler("viewer"), costAtRiskHandler(), costStatusHandler(true), connectorsHandler,
+    http.get("/api/cost/summary", () => HttpResponse.json({ ...collectedSpend, connectors_not_priced: 0 })),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [], collection_known: false, uncovered_connectors: ["c-1"] })),
+  );
+  renderApp("/investigate/cost");
+  expect(await screen.findByText(/Anomaly collection is unknown for: aws-prod/)).toBeInTheDocument();
+  expect(screen.getByText(/Anomalies are unknown for connectors without current billing collection/)).toBeInTheDocument();
+  expect(screen.queryByText(/Billing data is being collected and no service/)).not.toBeInTheDocument();
 });
 
 test("billed spend is labelled actual, with its source, period and unpriced accounts", async () => {

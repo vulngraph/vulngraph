@@ -122,7 +122,7 @@ test("the accounts list shows each account's status and child health; viewers ca
     meHandler("viewer"),
     http.get("/api/connectors", () => HttpResponse.json([org])),
     http.get("/api/connectors/o1/org-accounts", () =>
-      HttpResponse.json([
+      HttpResponse.json({ discovery_known: true, discovered_at: "2026-10-09T00:00:00Z", reason: "", accounts: [
         {
           account_id: "222222222222",
           name: "prod",
@@ -148,7 +148,7 @@ test("the accounts list shows each account's status and child health; viewers ca
           last_seen_at: "2026-10-09T00:00:00Z",
           status_changed_at: "2026-10-05T00:00:00Z",
         },
-      ]),
+      ] }),
     ),
   );
   renderWithClient(<ConnectorsSection />);
@@ -172,10 +172,11 @@ test("an org member's dot is its connector health", async () => {
   server.use(
     meHandler("viewer"),
     http.get("/api/connectors", () => HttpResponse.json([org])),
-    http.get("/api/connectors/o1/org-accounts", () => HttpResponse.json([account])),
+    http.get("/api/connectors/o1/org-accounts", () => HttpResponse.json({ accounts: [account], discovery_known: false, discovered_at: "2026-10-09T00:00:00Z", reason: "discovery_failed" })),
   );
   renderWithClient(<ConnectorsSection />);
 
   fireEvent.click(await screen.findByRole("button", { name: "Accounts" }));
   expect(await screen.findByText("partial")).toBeInTheDocument();
+  expect(screen.getByText(/Account discovery is unknown \(discovery_failed\)/)).toBeInTheDocument();
 });

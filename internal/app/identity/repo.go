@@ -153,6 +153,17 @@ var (
 		GROUP BY account_id
 		HAVING max(last_seen) < now() - INTERVAL %d DAY`
 
+	// identityAccountSweeps is each AWS account's newest sweep: the AWS
+	// collector writes one aws_account_settings row per account on every
+	// sweep of its global services, whether or not its IAM read succeeded, so
+	// it is the denominator a missing role listing is measured against
+	// (unreadRoleAccounts).
+	identityAccountSweeps = `SELECT account_id, max(last_seen)
+		FROM assets FINAL
+		WHERE type = 'aws_account_settings' AND account_id != ''
+		  AND ` + asset.InventoryReadCond + `
+		GROUP BY account_id`
+
 	// identityRolesReferencedNotCollected counts roles a live workload edge
 	// points at that have no inventory row: a workload running as an identity in
 	// an account we are not collecting. A coverage hole, reported rather than
@@ -202,6 +213,8 @@ type censusInput struct {
 	SSOUserAssignments          int
 	RolesReferencedNotCollected int
 	StaleAccounts               []StaleAccount
+	// AccountSweeps is each AWS account's newest sweep (identityAccountSweeps).
+	AccountSweeps map[string]time.Time
 	// StaleByType / TotalByType carry staleness for types buildCensus does not
 	// hold rows for (GCP/K8s/Azure workload identities, directory identities).
 	StaleByType map[string]int
@@ -360,6 +373,26 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 		return nil
 	}, fmt.Sprintf(identityStaleAccounts, staleDays)); err != nil {
 		return censusInput{}, fmt.Errorf("censusInput: stale accounts: %w", err)
+	}
+
+	in.AccountSweeps = map[string]time.Time{}
+	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var (
+				account string
+				at      time.Time
+			)
+			if err := rows.Scan(&account, &at); err != nil {
+				return fmt.Errorf("scan account sweep: %w", err)
+			}
+			in.AccountSweeps[account] = at
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read account sweeps: %w", err)
+		}
+		return nil
+	}, identityAccountSweeps); err != nil {
+		return censusInput{}, fmt.Errorf("censusInput: account sweeps: %w", err)
 	}
 
 	return in, nil

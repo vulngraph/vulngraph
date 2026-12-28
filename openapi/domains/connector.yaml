@@ -174,9 +174,7 @@ components:
             description: Discovered accounts.
             content:
               application/json:
-                schema:
-                  type: array
-                  items: { $ref: '#/components/schemas/OrgAccount' }
+                schema: { $ref: '#/components/schemas/OrgAccountListing' }
           '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
@@ -289,6 +287,16 @@ components:
         first_seen_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
         status_changed_at: { type: string, format: date-time }
+    OrgAccountListing:
+      type: object
+      required: [accounts, discovery_known, discovered_at, reason]
+      properties:
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/OrgAccount' }
+        discovery_known: { type: boolean, description: 'True if the latest discovery succeeded and discovery is enabled.' }
+        discovered_at: { type: [string, 'null'], format: date-time, description: 'Last successful discovery, or null if none.' }
+        reason: { type: string, description: 'Why discovery is unknown; empty when known.' }
     OrgMemberCheck:
       type: object
       required: [account_id, ok, cause]

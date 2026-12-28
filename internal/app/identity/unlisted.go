@@ -1,6 +1,9 @@
 package identity
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // UnlistedGrace is how far a role's last sighting may trail its account's
 // newest complete role listing before the role reads as absent from it:
@@ -28,4 +31,31 @@ func markUnlisted(roles []Role) {
 		listed, ok := newest[roles[i].AccountID]
 		roles[i].Unlisted = ok && roles[i].LastSeen.Add(UnlistedGrace).Before(listed)
 	}
+}
+
+// unreadRoleAccounts lists, sorted, the AWS accounts swept within StaleAfter
+// whose role listing their recent sweeps did not read in full: no role of the
+// account came from a complete listing, or the newest one trails the
+// account's newest sweep (swept, its aws_account_settings sighting) by more
+// than UnlistedGrace. Such an account's roles are missing or from an older
+// listing, so a role count over it is a floor. An account no longer swept is
+// left to the staleness report.
+func unreadRoleAccounts(roles []Role, swept map[string]time.Time, now time.Time) []string {
+	listed := map[string]time.Time{}
+	for _, r := range roles {
+		if r.ListedComplete && r.LastSeen.After(listed[r.AccountID]) {
+			listed[r.AccountID] = r.LastSeen
+		}
+	}
+	out := []string{}
+	for account, at := range swept {
+		if IsStale(at, now) {
+			continue
+		}
+		if l, ok := listed[account]; !ok || l.Add(UnlistedGrace).Before(at) {
+			out = append(out, account)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

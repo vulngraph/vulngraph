@@ -99,10 +99,12 @@ type caseListResponse struct {
 
 // RecheckResponse counts and lists a re-check run now.
 type RecheckResponse struct {
-	Pass     int               `json:"pass"`
-	Fail     int               `json:"fail"`
-	Unknown  int               `json:"unknown"`
-	Outcomes []OutcomeResponse `json:"outcomes"`
+	Pass       int               `json:"pass"`
+	Fail       int               `json:"fail"`
+	Unknown    int               `json:"unknown"`
+	Outcomes   []OutcomeResponse `json:"outcomes"`
+	TotalCases int               `json:"total_cases"`
+	Truncated  bool              `json:"truncated"`
 }
 
 func optTimePtr(t time.Time) *time.Time {
@@ -147,8 +149,9 @@ func ToTruthCaseResponse(c TruthCase) TruthCaseResponse {
 }
 
 // ToRecheckResponse counts a re-check run now and maps its outcomes.
-func ToRecheckResponse(os []Outcome) RecheckResponse {
-	out := RecheckResponse{Outcomes: make([]OutcomeResponse, len(os))}
+func ToRecheckResponse(result RecheckResult) RecheckResponse {
+	os := result.Outcomes
+	out := RecheckResponse{Outcomes: make([]OutcomeResponse, len(os)), TotalCases: result.TotalCases, Truncated: result.Truncated}
 	for i, o := range os {
 		out.Outcomes[i] = OutcomeResponse{
 			CaseID: o.CaseID, ReportID: o.ReportID, Probe: o.Probe, Field: o.Field, Predicate: o.Predicate,

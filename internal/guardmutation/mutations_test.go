@@ -12620,7 +12620,7 @@ var mutations = []Mutation{
 		Guard: "TestRespondWorker_CancelsWhenFindingNoLongerQualifies", Pkg: "./internal/jobs",
 		File: "internal/jobs/respond.go",
 		Old:  "\tcase f.Resolved() && !threatCard:\n",
-		New:  "\tcase false:\n",
+		New:  "\tcase false && !threatCard:\n",
 		Why:  "a queued decide proposes a fix for a finding resolved since it was queued",
 	},
 	{

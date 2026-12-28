@@ -256,7 +256,7 @@ func startInstance(t *testing.T, ctx context.Context, pgDSN, chDSN string) *harn
 		"GRAPH_RPC_URL":       "http://127.0.0.1:" + rpc,
 		"GRAPH_RPC_SECRET":    "invariants-" + uuid.NewString(),
 		"GRAPH_SNAPSHOT_PATH": filepath.Join(t.TempDir(), "snapshot.gz"),
-		"GRAPH_MEMORY_MB":     "512",
+		"GRAPH_MEMORY_MB":     "4096",
 		"COOKIE_INSECURE":     "true",
 		"SYNC_INTERVAL":       "720h",
 		// The per-user budgets of the costly tools would hold the survey for

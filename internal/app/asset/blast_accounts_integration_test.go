@@ -55,8 +55,8 @@ func TestBlastAccountProjectionMatchesFullWalk(t *testing.T) {
 	repo := NewCHRepo(ch)
 	// The full detail walk can reference historical rows through fresh edges.
 	// Its narrow account projection must not reinterpret their account as unknown.
-	assets[2].Type, assets[2].LastSeen, assets[2].AccountID = "k8s_pod", time.Now().Add(-8*24*time.Hour), "historical-account"
-	assets[3].Type = "k8s_pod"
+	assets[2].Type, assets[2].LastSeen, assets[2].AccountID = "ebs_volume", time.Now().Add(-8*24*time.Hour), "historical-account"
+	assets[3].Type = "ebs_volume"
 	require.NoError(t, repo.UpsertAssets(ctx, assets))
 	// A sweep after every asset was first seen stands behind the walks.
 	require.NoError(t, repo.RecordSweep(ctx, ExposureReachabilityRule, time.Now()))

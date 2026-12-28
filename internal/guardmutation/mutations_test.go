@@ -13824,7 +13824,7 @@ var mutations = []Mutation{
 		Guard: "TestAnalyze_RefusingTrustWritesNoEscalationEdge", Pkg: "./internal/app/ciem",
 		File: "internal/app/ciem/privesc_refute.go",
 		Old:  "\t\tif len(targets) > 0 && refused == len(targets) && len(open) == 0 {\n",
-		New:  "\t\tif refused > 0 {\n",
+		New:  "\t\tif refused > 0 && len(open) >= 0 {\n",
 		Why:  "a path one target of which still admits the holder reads as refuted by trust, so its open finding closes on a partial sweep",
 	},
 	{

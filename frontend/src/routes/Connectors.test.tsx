@@ -110,6 +110,7 @@ test("an admin creates an aws connector with provider-specific fields", async ()
 });
 
 test("an aws connector can send the optional external_id its role's trust requires", async () => {
+  type CreateBody = { type?: string; config?: Record<string, string> };
   const captured: { body: CreateBody | null } = { body: null };
   server.use(
     meHandler("admin"),

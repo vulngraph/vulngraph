@@ -59,8 +59,8 @@ func ParseSeverity(s string) (Severity, bool) {
 //
 // Severity is the raw scanner input. Score is the contextual risk assessment
 // produced by enrichment (internal/app/enrich) — it is the value the product
-// surfaces and sorts on; severity is only an input to it. Score/ScoreBand/
-// EnrichedAt are zero until a finding has been enriched.
+// surfaces and sorts on; severity is only an input to it. A KEV-only update
+// advances EnrichedAt and clears ScoreBand until the finding is rescored.
 type Finding struct {
 	ID           string
 	Source       string // cspm, nuclei, supply_chain, ...
@@ -506,8 +506,8 @@ func (f Finding) MustFixReasonShown() string {
 type EnrichmentState string
 
 const (
-	// StateNeverEnriched: no enrichment has ever run. Every enrichment output on
-	// this finding is a zero value carrying no information.
+	// StateNeverEnriched: no current score is established, either because there
+	// is no enrichment or because a KEV update is awaiting rescoring.
 	StateNeverEnriched EnrichmentState = "never_enriched"
 	// StateStale: enriched, but longer ago than StaleEnrichmentAfter — the outputs
 	// reflect a prior state of the graph, and possibly a prior version of the
@@ -526,8 +526,8 @@ const StaleEnrichmentAfter = 48 * time.Hour
 // EnrichmentStateAt reports how far enrichment has got, as of now. Pure: the
 // caller supplies the clock so handlers and tests agree.
 func (f Finding) EnrichmentStateAt(now time.Time) EnrichmentState {
-	// Same sentinel convention as Resolved(): ClickHouse DateTime has no NULL, so
-	// an unset timestamp reads back as the 1970 epoch, not the Go zero time.
+	// A KEV update versions the enrichment row but clears the score band until
+	// rescoring. An unset timestamp reads back as the epoch, not Go's zero time.
 	if f.ScoreBand == "" || f.EnrichedAt.IsZero() || f.EnrichedAt.Year() <= 2000 {
 		return StateNeverEnriched
 	}

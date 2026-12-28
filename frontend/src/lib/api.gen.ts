@@ -4532,12 +4532,12 @@ export interface components {
         /** @enum {string} */
         Severity: "critical" | "high" | "medium" | "low" | "info";
         /**
-         * @description Urgency tier derived from the enriched score: page (critical), high, pipeline (medium), monitor (low). The empty string is a member: a finding that has never been enriched has no band, and the client must be able to distinguish that from a real band rather than from an absent key. Read it with enrichment_state.
+         * @description Urgency tier derived from the enriched score: page (critical), high, pipeline (medium), monitor (low). The empty string is a member: a finding without a current score has no band, including one awaiting rescoring after a KEV update. Read it with enrichment_state.
          * @enum {string}
          */
         ScoreBand: "" | "page" | "high" | "pipeline" | "monitor";
         /**
-         * @description How far enrichment has got on this finding. Exists because every enrichment output uses ""/0 for BOTH "the pipeline ran and the answer is genuinely nothing" and "the pipeline never ran" — so a blank must_fix_class or safety_class is only interpretable alongside this field. `never_enriched` = no enrichment has run, every output is an uninformative zero value. `stale` = enriched longer ago than twice the enrich freshness backstop (48h), so the outputs may reflect an older graph or an older scoring version. `enriched` = recent, and a blank output is a real verdict.
+         * @description How far enrichment has got on this finding. Exists because every enrichment output uses ""/0 for BOTH "the pipeline ran and the answer is genuinely nothing" and "the pipeline never ran" — so a blank must_fix_class or safety_class is only interpretable alongside this field. `never_enriched` = no current score is established, either because enrichment has not run or a KEV update is awaiting rescoring; earlier outputs may still be present. `stale` = enriched longer ago than twice the enrich freshness backstop (48h), so the outputs may reflect an older graph or an older scoring version. `enriched` = recent, and a blank output is a real verdict.
          * @enum {string}
          */
         EnrichmentState: "never_enriched" | "stale" | "enriched";

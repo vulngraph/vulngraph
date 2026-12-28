@@ -272,6 +272,71 @@ func reasonAndGuidance(c ClusterCoverage, clusterType string) (reason, guidance 
 	return ReasonNoKubernetesConnector, ConnectGuidance(clusterType)
 }
 
+// IsKubernetesType reports whether only a Kubernetes connector collects
+// assets of the type (k8s_pod, k8s_deployment, k8s_service_account, ...):
+// inside a managed cluster no such connector reads, there are none to count.
+func IsKubernetesType(t string) bool { return strings.HasPrefix(t, "k8s_") }
+
+// ClusterCoverageUnreadGap is CollectionGap's text when the coverage report
+// itself could not be read.
+const ClusterCoverageUnreadGap = "whether a Kubernetes connector reads inside every managed cluster could not be read, " +
+	"so a 0 or an empty list of Kubernetes assets here is not proof that none run"
+
+// CollectionGap says what a count or list of Kubernetes assets misses: the
+// managed clusters (of those keep admits) no Kubernetes connector reads
+// inside, whose workloads, pods, service accounts and RBAC were never
+// collected. "" when every cluster is covered or none is known.
+func (r ClusterCoverageReport) CollectionGap(keep func(ClusterCoverage) bool) string {
+	total := 0
+	var uncovered []ClusterCoverage
+	for _, c := range r.Clusters {
+		if keep != nil && !keep(c) {
+			continue
+		}
+		total++
+		if !c.Covered() {
+			uncovered = append(uncovered, c)
+		}
+	}
+	if len(uncovered) == 0 && !r.Truncated {
+		return ""
+	}
+	more := ""
+	if r.Truncated {
+		more = "; more managed clusters exist than were read, so more may be uncovered"
+	}
+	if len(uncovered) == 0 {
+		return "Kubernetes coverage was read for only some managed clusters" + more
+	}
+	why := gapReasons(uncovered)
+	if len(uncovered) == total {
+		return fmt.Sprintf("no Kubernetes connector reads inside any of the %d known managed clusters (%s), so their workloads, pods, "+
+			"service accounts and RBAC were never collected: a 0 or an empty list of Kubernetes assets here is not a count "+
+			"(the Connectors page lists the clusters and what to connect)%s", total, why, more)
+	}
+	return fmt.Sprintf("%d of the %d known managed clusters have no Kubernetes connector reading inside them (%s), so their workloads, pods, "+
+		"service accounts and RBAC were never collected: a count or list of Kubernetes assets here leaves them out "+
+		"(the Connectors page lists the clusters and what to connect)%s", len(uncovered), total, why, more)
+}
+
+// gapReasons counts the uncovered clusters by reason, in first-seen order:
+// "16 no Kubernetes connector for this cluster".
+func gapReasons(cs []ClusterCoverage) string {
+	var order []string
+	n := map[string]int{}
+	for _, c := range cs {
+		if n[c.Reason] == 0 {
+			order = append(order, c.Reason)
+		}
+		n[c.Reason]++
+	}
+	parts := make([]string, 0, len(order))
+	for _, r := range order {
+		parts = append(parts, fmt.Sprintf("%d %s", n[r], r))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // UncoveredBlastReason is an uncovered cluster's addition to its unmeasured
 // blast radius reason: "" when covered.
 func (c ClusterCoverage) UncoveredBlastReason() string {

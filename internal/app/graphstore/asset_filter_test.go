@@ -227,4 +227,33 @@ func TestFilterEngineAssetsFollowsTheLoadRule(t *testing.T) {
 		}
 	}
 	require.ElementsMatch(t, want, named, "the rule's always-kept types are alwaysKeepTypes")
+
+	// Every keep rule the loader applies is one the rule states, and back.
+	rules := make([]string, 0, len(engineKeeps))
+	for r := range engineKeeps {
+		rules = append(rules, r)
+		require.Contains(t, graphschema.LoadRule, r)
+	}
+	require.ElementsMatch(t, graphschema.LoadKeeps, rules, "filterEngineAssets keeps by exactly the rules LoadRule states")
+}
+
+// Each rule keeps the population it names, and only that: an IP target
+// group, an unread Classic Load Balancer and a read cluster are kept with no
+// edge and no score, as the load rule says.
+func TestFilterEngineAssets_KeepRulesKeepWhatTheyName(t *testing.T) {
+	assets := []asset.Asset{
+		{ID: "tg-ip", Type: "lb_target_group", Metadata: map[string]string{"target_type": "ip", "targets": "[]"}},
+		{ID: "tg-instance", Type: "lb_target_group", Metadata: map[string]string{"target_type": "instance", "targets": "[]"}},
+		{ID: "tg-unread", Type: "lb_target_group", Metadata: map[string]string{"target_type": "instance"}},
+		{ID: "clb-unread", Type: "load_balancer", Metadata: map[string]string{"type": "classic"}},
+		{ID: "clb-read", Type: "load_balancer", Metadata: map[string]string{"type": "classic", "instances": "[]"}},
+		{ID: "cluster-read", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.example.com/id/ABC", "service_accounts_complete": "true"}},
+		{ID: "cluster-partial", Type: "k8s_cluster", Metadata: map[string]string{"oidc_issuer": "https://oidc.example.com/id/DEF"}},
+	}
+	got := filterEngineAssets(assets, nil)
+	ids := make([]string, len(got))
+	for i, a := range got {
+		ids[i] = a.ID
+	}
+	require.ElementsMatch(t, []string{"tg-ip", "tg-unread", "clb-unread", "cluster-read"}, ids)
 }

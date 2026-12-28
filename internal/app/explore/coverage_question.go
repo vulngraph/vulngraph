@@ -20,23 +20,47 @@ func NLCoverage(question, cypher string) TypeFilter {
 	return f
 }
 
-// QuestionTypes are the asset type names a question could name: each run of
-// two or three words joined by underscores, its last word made singular
-// ("rds clusters" is rds_cluster). Only a name the inventory holds counts,
-// so the candidates need not all be types.
+// QuestionTypes are the asset type names a question could name: each word
+// and each run of two or three words joined by underscores, its last word
+// made singular ("packages" is package, "rds clusters" is rds_cluster), and
+// the types a common word stands for (questionSynonyms: "buckets" is
+// s3_bucket, gcs_bucket and oci_bucket). Only a name the inventory holds
+// counts, so the candidates need not all be types.
 func QuestionTypes(question string) []string {
 	words := questionWord.FindAllString(strings.ToLower(question), -1)
 	var out []string
-	for n := 2; n <= 3; n++ {
+	add := func(t string) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	for n := 1; n <= 3; n++ {
 		for i := 0; i+n <= len(words); i++ {
 			run := slices.Clone(words[i : i+n])
 			run[n-1] = singular(run[n-1])
-			if t := strings.Join(run, "_"); !slices.Contains(out, t) {
-				out = append(out, t)
+			add(strings.Join(run, "_"))
+			if n == 1 {
+				for _, t := range questionSynonyms[run[0]] {
+					add(t)
+				}
 			}
 		}
 	}
 	return out
+}
+
+// questionSynonyms are the asset types a common singular word in a question
+// stands for. A word standing for several types names them all, so a query
+// that reaches any one of them is no substitution (TypeFilter.substituted).
+var questionSynonyms = map[string][]string{
+	"image":      {"container_image"},
+	"bucket":     {"s3_bucket", "gcs_bucket", "oci_bucket"},
+	"repo":       {"github_repo"},
+	"repository": {"github_repo"},
+	"lambda":     {"lambda_function"},
+	"function":   {"lambda_function", "cloud_function"},
+	"workflow":   {"github_workflow"},
+	"pod":        {"k8s_pod"},
 }
 
 // singular is a plural English noun's singular, for the regular forms asset
@@ -66,8 +90,8 @@ func (f TypeFilter) substituted(resolved []string, inventory map[string]int) []s
 	}
 	var asked []string
 	for _, t := range f.Asked {
-		if inventory[t] == 0 || graphschema.IsSentinelNodeType(t) || !assetTypeName.MatchString(t) {
-			continue
+		if inventory[t] == 0 || graphschema.IsSentinelNodeType(t) || !assetTypeName.MatchString(t) || isOnDemandType(t) {
+			continue // an on-demand type has its own note (readsOnDemand)
 		}
 		if slices.Contains(resolved, t) {
 			return nil

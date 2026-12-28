@@ -11,6 +11,7 @@ import {
   useConnectors,
   useDecisionsSummary,
   useDriftEvents,
+  useDriftView,
   useFindingClusters,
   useFindingSummary,
   useGraphStats,
@@ -76,6 +77,10 @@ export function Home() {
   const exposures = useDriftEvents("24h", "new_exposure");
   // Changes are read on their own only when the feed was capped (Recent changes).
   const changes = useDriftEvents("24h", "changed", Boolean(drift.data?.truncated) || (drift.data?.events.length ?? 0) >= 200);
+  // The "newly exposed" count is what Drift's Exposure only filter lists as
+  // new (GET /api/drift/view exposed=true, as MCP summarize_drift exposed
+  // true): exposure changes, and first sightings with a public address.
+  const exposedView = useDriftView({ since: "24h", exposed: true, view: "flat", limit: 1 });
 
   const bands = summary.data?.by_band ?? {};
   // The page band IS the "fix now" number. The high band is fix-soon, so
@@ -191,11 +196,18 @@ export function Home() {
       (b.detected_at > a.detected_at ? 1 : -1)
     )
     .slice(0, 6);
-  const newExposures = exposures.data?.events.length ?? 0;
-  const exposuresLabel = !exposures.data
-    ? exposures.isError ? "newly exposed: unknown" : undefined
+  const exposedKind = (k: string) => exposedView.data?.by_kind.find((b) => b.value === k)?.count ?? 0;
+  const newlyExposed = exposedKind("new_exposure");
+  const firstSeenExposed = exposedKind("new_asset");
+  const newExposures = newlyExposed + firstSeenExposed;
+  const exposedFloor = exposedView.data && !exposedView.data.complete ? "+" : "";
+  const exposuresLabel = !exposedView.data
+    ? exposedView.isError ? "newly exposed: unknown" : undefined
     : newExposures > 0
-      ? `${fmt(newExposures)}${exposures.data.truncated ? "+" : ""} newly exposed`
+      ? [
+          newlyExposed > 0 && `${fmt(newlyExposed)}${exposedFloor} newly exposed`,
+          firstSeenExposed > 0 && `${fmt(firstSeenExposed)}${exposedFloor} first seen internet-facing`,
+        ].filter(Boolean).join(" · ")
       : "nothing newly exposed";
 
   // Graph size — feeds the footer's Correlate segment. Counts from a graph

@@ -62,6 +62,10 @@ type assetPage struct {
 	// ScanPartialNote says, on a short page the bounded scan cut, that the
 	// list is not over: an empty page with scan_partial read as "no prod assets".
 	ScanPartialNote string `json:"scan_partial_note,omitempty"`
+	// CollectionGap says, on a list of a Kubernetes type or provider, which
+	// managed clusters no Kubernetes connector reads inside: their assets
+	// were never collected, so an empty page there is not "none".
+	CollectionGap string `json:"collection_gap,omitempty"`
 }
 
 // scanPartialNote is ScanPartialNote's text.

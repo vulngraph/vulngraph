@@ -188,6 +188,18 @@ func BlastUnwalkedSeedReason(assetType, id string) string {
 	return BlastUnwalkedReason(assetType)
 }
 
+// BlastSinkReason returns why no walk can measure what holding a seed of
+// this type (or this account-level principal) reaches, or "": a blast sink
+// (blastSinkTypes) or an account's root. The asset page's structural walks
+// (out, both) still run from one, and count only a floor: what it reaches
+// beyond its recorded edges is the part the attacker walk calls unmeasured.
+func BlastSinkReason(assetType, id string) string {
+	if why := AccountRootReason(id); why != "" {
+		return why
+	}
+	return blastSinkTypes[assetType]
+}
+
 // BlastUnwalkedReason returns why a blast-radius walk cannot measure the
 // reach of an asset of this type, or "" when it can.
 func BlastUnwalkedReason(assetType string) string {
